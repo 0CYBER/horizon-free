@@ -687,29 +687,72 @@ pub fn run_managed(
     line: &dyn Fn(String),
     permission: crate::jars::Permission<'_>,
 ) -> Result<(), Problem> {
+    let root = runtime_root();
     let supervisor = command(dir, args).map_err(Problem::plain)?;
-    let mut engine =
-        horizon_server_launch::engine_command(Path::new(supervisor.get_program()), dir).map_err(
-            |error| {
-                let mut problem = Problem::plain(error.to_string());
-                if matches!(
-                    error,
-                    horizon_server_launch::EngineCommandError::Resources(_)
-                ) {
-                    problem.fix = Some(Fix::Prepare);
-                }
-                problem
-            },
-        )?;
-    crate::jars::prepare_launch(&mut engine, &crate::launch::Launch::default(), permission)
-        .map_err(|error| Problem::plain(error.to_string()))?;
+    let (release, mut engine) = managed_engine_command(&root, dir)?;
+    let prepared =
+        crate::jars::prepare_launch(&mut engine, &crate::launch::Launch::default(), permission);
+    // Preparation can take time (including waiting for consent). Do not use its result for
+    // another release if an update or rollback switched the shared runtime meanwhile.
+    check_current_release(&root, &release)?;
+    prepared.map_err(|error| Problem::plain(error.to_string()))?;
     // Windows has no holder for a supervisor-hosted engine: the game only leases units that are
     // already registered, so the launcher registers and holds the ones it computes, after the
     // release folder is published and before the supervisor starts the engine. The supervisor does
     // the same before every start, which covers a release an update switches to.
     #[cfg(windows)]
-    let _leases = lease_engine(&engine, &backend::data_dir())?;
+    let _leases = {
+        let leases = lease_engine(&engine, &backend::data_dir());
+        check_current_release(&root, &release)?;
+        leases?
+    };
     stream(dir, supervisor, line)
+}
+
+fn runtime_changed() -> Problem {
+    Problem::plain(crate::i18n::tr(
+        "The server runtime changed while preparing to start. Try again.",
+    ))
+}
+
+fn check_current_release(root: &Path, release: &Path) -> Result<(), Problem> {
+    if fs::canonicalize(root.join("current")).is_ok_and(|current| current.as_path() == release) {
+        Ok(())
+    } else {
+        Err(runtime_changed())
+    }
+}
+
+/// Read from one resolved release and refuse even a preflight error if it described a runtime
+/// that is no longer current. An ordinary Start retry then describes the newly selected release.
+fn with_current_release<T>(
+    root: &Path,
+    describe: impl FnOnce(&Path) -> Result<T, Problem>,
+) -> Result<(PathBuf, T), Problem> {
+    let release = fs::canonicalize(root.join("current")).map_err(|_| runtime_changed())?;
+    let described = describe(&release);
+    check_current_release(root, &release)?;
+    Ok((release, described?))
+}
+
+/// The preflight must agree with the installed runtime's readiness check, not the launcher build.
+fn managed_engine_command(root: &Path, dir: &Path) -> Result<(PathBuf, Command), Problem> {
+    with_current_release(root, |release| describe_managed_engine(release, dir))
+}
+
+fn describe_managed_engine(release: &Path, dir: &Path) -> Result<Command, Problem> {
+    let game_version = runtime_setup::validated_game_version(release).map_err(Problem::plain)?;
+    let command = horizon_server_launch::engine_command(&release.join(PROGRAM), dir, &game_version);
+    command.map_err(|error| {
+        let mut problem = Problem::plain(error.to_string());
+        if matches!(
+            error,
+            horizon_server_launch::EngineCommandError::Resources(_)
+        ) {
+            problem.fix = Some(Fix::Prepare);
+        }
+        problem
+    })
 }
 
 /// Marks the engine's own folder complete and holds the leases of every unit the game it runs

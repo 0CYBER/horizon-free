@@ -105,8 +105,14 @@ impl std::error::Error for EngineCommandError {
 
 /// Describe the engine the supervisor at `supervisor` would run in `dir`.
 /// Uses the same config, install/current, PATH, resources and command builder as the supervisor.
+/// `game_version` is the installed runtime's validated Minecraft version, which need not be
+/// the version this library (and the launcher) was compiled against.
 /// Does not launch the engine, run a preflight query, write properties, or download anything.
-pub fn engine_command(supervisor: &Path, dir: &Path) -> Result<Command, EngineCommandError> {
+pub fn engine_command(
+    supervisor: &Path,
+    dir: &Path,
+    game_version: &str,
+) -> Result<Command, EngineCommandError> {
     // Not `fs::canonicalize`: its `\\?\` prefix on Windows would reach the game's program and resources
     // paths, where a later `/` in a string no longer means a separator.
     let supervisor = dunce::canonicalize(supervisor).map_err(|source| EngineCommandError::Io {
@@ -117,8 +123,8 @@ pub fn engine_command(supervisor: &Path, dir: &Path) -> Result<Command, EngineCo
     let install = Install::around(&supervisor);
     let program = program_near(&config, dir, install.as_ref(), Some(&supervisor))
         .map_err(EngineCommandError::Program)?;
-    let resources =
-        resources(&config, dir, Some(&program)).map_err(EngineCommandError::Resources)?;
+    let resources = resources_for_version(&config, dir, Some(&program), game_version)
+        .map_err(EngineCommandError::Resources)?;
     command(&program, &resources, dir, config.engine.low_memory).map_err(|source| {
         EngineCommandError::Io {
             path: dir.to_owned(),
@@ -132,10 +138,18 @@ pub const GAME_VERSION: &str = horizon_core::version::VERSION_ID;
 
 /// Where the prepared game files may be, in the order they are tried.
 pub fn resource_candidates(config: &Config, dir: &Path, program: Option<&Path>) -> Vec<PathBuf> {
+    resource_candidates_for_version(config, dir, program, GAME_VERSION)
+}
+
+fn resource_candidates_for_version(
+    config: &Config,
+    dir: &Path,
+    program: Option<&Path>,
+    version: &str,
+) -> Vec<PathBuf> {
     if !config.engine.resources.is_empty() {
         return vec![dir.join(&config.engine.resources)];
     }
-    let version = GAME_VERSION;
     let mut out = vec![dir.join("resources")];
     // A release folder or a checkout: .local/horizon-client/<version> beside the program or above it.
     if let Some(program) = program {
@@ -149,7 +163,16 @@ pub fn resource_candidates(config: &Config, dir: &Path, program: Option<&Path>) 
 /// The prepared game files: a folder holding the manifest every `horizon-prepare` run writes
 /// (`asset-index.json` comes only with the optional sounds, which a server doesn't need).
 pub fn resources(config: &Config, dir: &Path, program: Option<&Path>) -> Result<PathBuf, String> {
-    let candidates = resource_candidates(config, dir, program);
+    resources_for_version(config, dir, program, GAME_VERSION)
+}
+
+fn resources_for_version(
+    config: &Config,
+    dir: &Path,
+    program: Option<&Path>,
+    version: &str,
+) -> Result<PathBuf, String> {
+    let candidates = resource_candidates_for_version(config, dir, program, version);
     candidates
         .iter()
         .find(|d| d.join("horizon-resources.json").is_file())
@@ -160,7 +183,7 @@ pub fn resources(config: &Config, dir: &Path, program: Option<&Path>) -> Result<
                 .map(|d| format!("  {}", d.display()))
                 .collect();
             format!(
-                "no prepared game files. Horizon reads them from your own copy of Minecraft 26.4.1:\n\
+                "no prepared game files. Horizon reads them from your own copy of Minecraft {version}:\n\
                  prepare them with `horizon-prepare --prepare --server-jar PATH` (or the launcher) and copy \
                  the folder to resources/ here, or set engine.resources in server.toml. Looked in:\n{}",
                 tried.join("\n")
@@ -255,7 +278,7 @@ mod tests {
         config.engine.resources = root.to_str().unwrap().into();
         config.engine.low_memory = true;
         std::fs::write(server.join("server.toml"), crate::config::render(&config)).unwrap();
-        let command = crate::engine_command(&supervisor, &server).unwrap();
+        let command = crate::engine_command(&supervisor, &server, GAME_VERSION).unwrap();
         assert_eq!(command.get_program(), game);
         assert_eq!(command.get_current_dir(), Some(server.as_path()));
         let args: Vec<_> = command.get_args().map(std::ffi::OsStr::to_owned).collect();
@@ -284,7 +307,7 @@ mod tests {
         config.engine.path = "../external-engine".into();
         std::fs::write(server.join("server.toml"), crate::config::render(&config)).unwrap();
         assert_eq!(
-            crate::engine_command(&supervisor, &server)
+            crate::engine_command(&supervisor, &server, GAME_VERSION)
                 .unwrap()
                 .get_program(),
             server.join("../external-engine")
@@ -292,14 +315,48 @@ mod tests {
         config.backups.every = "6 hours".into();
         std::fs::write(server.join("server.toml"), crate::config::render(&config)).unwrap();
         assert!(matches!(
-            crate::engine_command(&supervisor, &server),
+            crate::engine_command(&supervisor, &server, GAME_VERSION),
             Err(EngineCommandError::Configuration(_))
         ));
         std::fs::write(server.join("server.toml"), "not TOML").unwrap();
         assert!(matches!(
-            crate::engine_command(&supervisor, &server),
+            crate::engine_command(&supervisor, &server, GAME_VERSION),
             Err(EngineCommandError::Configuration(_))
         ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn launcher_describes_an_older_runtime_with_its_own_resources() {
+        let root = dunce::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "horizon-server-older-runtime-{}",
+                std::process::id()
+            ));
+        let release = root.join("runtime");
+        let server = root.join("server");
+        let older = release.join(".local/horizon-client/26.3");
+        let launcher = release.join(".local/horizon-client").join(GAME_VERSION);
+        for dir in [&older, &launcher, &server] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let supervisor = release.join(exe("horizon-server"));
+        std::fs::write(&supervisor, "not executable").unwrap();
+        std::fs::write(release.join(exe("horizon-engine")), "not executable").unwrap();
+        std::fs::write(server.join("server.toml"), "").unwrap();
+        std::fs::write(older.join("horizon-resources.json"), "{}").unwrap();
+        // Both versions are prepared: the launcher must not choose its own version.
+        std::fs::write(launcher.join("horizon-resources.json"), "{}").unwrap();
+        let command = engine_command(&supervisor, &server, "26.3").unwrap();
+        assert_eq!(
+            command.get_args().nth(1).map(Path::new),
+            Some(older.as_path())
+        );
+        std::fs::remove_file(older.join("horizon-resources.json")).unwrap();
+        let err = engine_command(&supervisor, &server, "26.3").unwrap_err();
+        assert!(matches!(err, EngineCommandError::Resources(_)));
+        assert!(err.to_string().contains("Minecraft 26.3:"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -328,7 +385,7 @@ mod tests {
         std::fs::write(server.join("server.toml"), "").unwrap();
         std::fs::create_dir_all(server.join("resources")).unwrap();
         std::fs::write(server.join("resources/horizon-resources.json"), "{}").unwrap();
-        let command = engine_command(&supervisor, &server).unwrap();
+        let command = engine_command(&supervisor, &server, GAME_VERSION).unwrap();
         assert_eq!(command.get_program(), root.join("current/horizon-engine"));
         assert_eq!(command.get_current_dir(), Some(server.as_path()));
         std::fs::remove_dir_all(root).unwrap();

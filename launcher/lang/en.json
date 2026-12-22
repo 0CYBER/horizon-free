@@ -1435,6 +1435,7 @@
   "The search didn't go through.": "The search didn't go through.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
   "The server is stopped.": "The server is stopped.",
+  "The server runtime changed while preparing to start. Try again.": "The server runtime changed while preparing to start. Try again.",
   "The server's log shows here while it runs.": "The server's log shows here while it runs.",
   "The shop didn't load.": "The shop didn't load.",
   "The shop isn't selling right now. Nothing was charged.": "The shop isn't selling right now. Nothing was charged.",

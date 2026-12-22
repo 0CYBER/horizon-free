@@ -1067,6 +1067,7 @@
   "The results of benchmarks you run, for the community results on playhorizon.dev.": "您运行的基准测试结果，将用于 playhorizon.dev 上的社区排行榜。",
   "The same program a VPS runs, started from here with buttons.": "与 VPS 上运行的程序相同,在这里用按钮启动。",
   "The server is stopped.": "服务器已停止。",
+  "The server runtime changed while preparing to start. Try again.": "服务端运行时在准备启动期间发生了变更。请重试。",
   "The server's log shows here while it runs.": "服务器运行时会在此处显示日志。",
   "The shop didn't load.": "商店未能加载。",
   "The shop isn't selling right now. Nothing was charged.": "商店目前不在销售。未扣任何费用。",

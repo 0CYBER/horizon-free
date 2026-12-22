@@ -61,7 +61,7 @@ fn read_validated_game_version(dir: &Path) -> Result<Option<String>, String> {
 
 /// The validated Minecraft version for `dir`, defaulting to `VANILLA_VERSION` when no
 /// `research-lock.json` exists.
-fn validated_game_version(dir: &Path) -> Result<String, String> {
+pub(super) fn validated_game_version(dir: &Path) -> Result<String, String> {
     Ok(read_validated_game_version(dir)?
         .unwrap_or_else(|| horizon_platform::version::VANILLA_VERSION.to_owned()))
 }
