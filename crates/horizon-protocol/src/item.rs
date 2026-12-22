@@ -1686,7 +1686,7 @@ impl PartialEq for WirePatch {
 }
 
 /// A non-empty item stack.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Stack {
     pub item: i32,
     pub count: i32,
@@ -1695,6 +1695,25 @@ pub struct Stack {
     /// The patch as it was read; [`DelimitedSlot`] writes it in place of
     /// `added` and `removed` when set. Only for a stack nobody has edited.
     pub wire: WirePatch,
+}
+/// The derive's equality, but `removed` element by element: `Vec`'s is a
+/// `memcmp`, which on two empty lists (nearly every stack, compared each tick
+/// it is tracked) costs AVX-512 CPUs a suppressed fault each time.
+impl PartialEq for Stack {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            item,
+            count,
+            added,
+            removed,
+            wire,
+        } = self;
+        *item == other.item
+            && *count == other.count
+            && *added == other.added
+            && removed.iter().eq(&other.removed)
+            && *wire == other.wire
+    }
 }
 impl Stack {
     pub fn new(item: i32, count: i32) -> Self {

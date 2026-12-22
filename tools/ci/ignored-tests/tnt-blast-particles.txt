@@ -1,0 +1,2 @@
+# A server with no window makes no blast particles (needs the prepared resources to boot a game).
+horizon-client game::wind::wind_charged_tests::a_server_with_no_window_makes_no_blast_particles lib daily game-boot

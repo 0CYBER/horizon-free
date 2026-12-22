@@ -2277,13 +2277,17 @@ impl Game<'_> {
         let block_count = targets.len();
         let small = radius < 2.0 || interaction == BlockInteraction::Keep;
         let emitter = effects.emitter(small);
-        self.particles.explosion(
-            center,
-            emitter,
-            block_count,
-            radius,
-            &effects.block_particles,
-        );
+        // A server with no window never draws these (each client makes its own
+        // from the packet), and ticking the debris costs a chain reaction.
+        if self.serving.is_none() && self.options.dedicated.is_none() {
+            self.particles.explosion(
+                center,
+                emitter,
+                block_count,
+                radius,
+                &effects.block_particles,
+            );
+        }
         self.lan_explode(center, small, radius, block_count, pushed, effects);
         Ok(())
     }

@@ -679,7 +679,9 @@ impl ServerEntity {
         }
         let passengers = riding.passengers(e.id);
         let held: &[i32] = self.passengers.as_ref().map_or(&[], |p| p.as_slice());
-        if passengers != held {
+        // Not `!=`: that is a `memcmp`, which on two empty slices (nearly every
+        // entity) costs AVX-512 CPUs a suppressed fault each time.
+        if !passengers.iter().eq(held) {
             out.push(riding.set_passengers(e.id));
             self.passengers
                 .get_or_insert_with(|| Box::new(Vec::new()))
