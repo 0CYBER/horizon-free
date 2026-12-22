@@ -312,6 +312,16 @@ struct Run<'a> {
     acknowledged: BTreeSet<Key>,
 }
 
+#[cfg(test)]
+fn test_run(report: &mut FaultReport, vfs: Arc<SimVfs>) -> Run<'_> {
+    Run {
+        seed: 0,
+        report,
+        vfs,
+        acknowledged: BTreeSet::new(),
+    }
+}
+
 impl Run<'_> {
     /// Run a store operation, account for the faults inside it.
     fn op<T>(
@@ -706,12 +716,7 @@ fn fault_oracle_rejects_live_rollback_after_clean_sync() {
     let root = Path::new("/world");
     let disk = Arc::new(SimVfs::new());
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs: disk.clone(),
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, disk.clone());
     let factory = reference_factory(Defect::StaleAfterCleanSync);
     let mut inst = Instance::default();
     let mut history = History::default();
@@ -748,12 +753,7 @@ fn fault_oracle_rejects_read_errors_for_acknowledged_values() {
     use crate::tests::{Defect, reference_factory};
 
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs: Arc::new(SimVfs::new()),
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, Arc::new(SimVfs::new()));
     let factory = reference_factory(Defect::UnreadableRecord);
     let mut inst = Instance::default();
     let store = run.open(&factory, Path::new("/world"), &mut inst).unwrap();
@@ -786,12 +786,7 @@ fn round_one_fault_oracle_rejects_sync_resurrecting_an_attempted_value() {
     let root = Path::new("/world");
     let vfs = Arc::new(SimVfs::new());
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs: vfs.clone(),
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs.clone());
     let mut inst = Instance::default();
     let mut history = History::default();
     let store = run.open(&factory, root, &mut inst).unwrap();
@@ -836,12 +831,7 @@ fn successful_sync_after_failed_write_covers_the_observed_version() {
         let root = Path::new("/world");
         let vfs = Arc::new(SimVfs::new());
         let mut report = FaultReport::default();
-        let mut run = Run {
-            seed: 0,
-            report: &mut report,
-            vfs: vfs.clone(),
-            acknowledged: BTreeSet::new(),
-        };
+        let mut run = test_run(&mut report, vfs.clone());
         let mut inst = Instance::default();
         let mut history = History::default();
         let store = run.open(&factory, root, &mut inst).unwrap();
@@ -922,12 +912,7 @@ fn successful_sync_after_repair_covers_acknowledged_write() {
         let root = Path::new("/world");
         let vfs = Arc::new(SimVfs::new());
         let mut report = FaultReport::default();
-        let mut run = Run {
-            seed: 0,
-            report: &mut report,
-            vfs: vfs.clone(),
-            acknowledged: BTreeSet::new(),
-        };
+        let mut run = test_run(&mut report, vfs.clone());
         let mut inst = Instance::default();
         let mut history = History::default();
         let store = run.open(&factory, root, &mut inst).unwrap();
@@ -1021,12 +1006,7 @@ fn round_three_live_observation_rejects_an_unreadable_synced_deletion() {
     store.sync().unwrap();
     history.synced_all();
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs: vfs.clone(),
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs.clone());
     run.observe(&*store, &mut history, &[key], "with faults paused");
     let rebooted = crate::testkit::cut_power(&vfs, Crash::LoseAll, &mut Rng::new(0));
     drop(store);
@@ -1048,12 +1028,7 @@ fn read_error_does_not_remove_the_synced_deletion_floor() {
     let store = factory(vfs.clone(), Path::new("/world")).unwrap();
     let key = Key::chunk(0, 0);
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs,
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs);
     let mut history = History::default();
     for value in [Some(b"old".as_slice()), None] {
         store.write(&[(key, value)]).unwrap();
@@ -1087,12 +1062,7 @@ fn live_read_rejects_a_version_older_than_the_last_sync() {
     history.synced_all();
     vfs.set_faults(fail_once(Op::Read));
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs,
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs);
     let mut inst = Instance::default();
     let Outcome::Ok(got) = run.op("read", &mut inst, || store.read(key)) else {
         panic!("the broken store did not return stale bytes");
@@ -1116,12 +1086,7 @@ fn review_live_read_rejects_the_synced_value_after_a_read_fault() {
     let store = factory(vfs.clone(), Path::new("/world")).unwrap();
     let key = Key::chunk(0, 0);
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs,
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs);
     let mut inst = Instance::default();
     let mut history = History::default();
     for value in [b"old", b"new"] {
@@ -1162,12 +1127,7 @@ fn failed_batch_cannot_leave_an_intermediate_value() {
             .unwrap();
     let key = Key::chunk(0, 0);
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs,
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs);
     let mut history = History::default();
     let mut inst = Instance::default();
     store.write(&[(key, Some(b"old"))]).unwrap();
@@ -1208,12 +1168,7 @@ fn read_fault_does_not_excuse_maintenance_rollback_or_recovery_after_refusal() {
     .unwrap();
     let key = Key::chunk(0, 0);
     let mut report = FaultReport::default();
-    let mut run = Run {
-        seed: 0,
-        report: &mut report,
-        vfs,
-        acknowledged: BTreeSet::new(),
-    };
+    let mut run = test_run(&mut report, vfs);
     let mut history = History::default();
     let mut inst = Instance::default();
     for value in [b"old", b"new"] {
@@ -1590,12 +1545,7 @@ fn review_fault_recovery_checks_listings_for_an_unwritten_kind() {
         let vfs = Arc::new(SimVfs::new());
         let store = factory(vfs.clone(), root).unwrap();
         let mut report = FaultReport::default();
-        let mut run = Run {
-            seed: 0,
-            report: &mut report,
-            vfs,
-            acknowledged: BTreeSet::new(),
-        };
+        let mut run = test_run(&mut report, vfs);
         let store = recover(
             &mut run,
             &factory,
