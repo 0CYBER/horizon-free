@@ -396,10 +396,8 @@ mod inside_walk_tests {
                     effects_from_blocks(&mut mob, w, &mut level.level(), &mut events);
                 });
                 let contacts = CONTACTS.lock().unwrap().clone();
-                let x_first: Vec<_> = contacts.iter().filter(|p| p[2] == 1).collect();
-                let z_last: Vec<_> = contacts.iter().filter(|p| p[2] == 2).collect();
                 assert_eq!(
-                    x_first.len(),
+                    contacts.iter().filter(|p| p[2] == 1).count(),
                     2,
                     "the x cells of the move come first: {contacts:?}"
                 );
@@ -408,7 +406,6 @@ mod inside_walk_tests {
                         > contacts.iter().rposition(|p| p[2] == 1),
                     "the z cell the box enters comes after the x cells: {contacts:?}"
                 );
-                let _ = z_last;
             },
         );
         assert!(ran, "the vanilla test resources must be available");
