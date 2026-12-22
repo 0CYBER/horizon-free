@@ -1,0 +1,3 @@
+ids = ["hook:client_level_event", "type:ClientLevelEventEvent"]
+why = "Adds a client hook that hears each level event (LevelEventHandler.levelEvent: a block destroyed, a splash potion, a spawner burst, a lava fizz, bone meal and the rest) with vanilla's numeric event id, the block position and the event's data, before the game plays its own sound and particles. A mod could not otherwise add its own effects to a vanilla level event."
+migrate = "Additive. Register client_level_event(event, pos, data) and add your own particles or sounds; the game plays its own as before. With no listener nothing changes."

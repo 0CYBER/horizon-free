@@ -1,0 +1,3 @@
+# The client_level_event hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::client_level_event::tests::a_mod_hears_each_level_event lib daily resources
+horizon-client game::native_hooks::client_level_event::tests::the_integrated_server_does_not_tell_the_mods lib daily resources
