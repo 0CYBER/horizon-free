@@ -66,6 +66,8 @@ struct Cached {
     /// tick loop, while an `Rc` cannot move with the level to a region's thread.
     /// [`RandomTickSections::next_masked`] hands out a plain copy (four words),
     /// so nothing in the loop counts references.
+    /// Indexed by section, and only as long as the highest ticking section
+    /// asked for: most of a column is air above the ground.
     masks: Vec<Option<RandomTickMask>>,
 }
 impl Cached {
@@ -75,7 +77,7 @@ impl Cached {
         if self.chunk.as_ptr() != Arc::as_ptr(chunk) {
             if self.read.len() != chunk.sections.len() || self.sections.base != chunk.min_y() {
                 self.read = chunk.sections.iter().map(|_| Weak::new()).collect();
-                self.masks = vec![None; chunk.sections.len()];
+                self.masks = Vec::new();
                 self.sections = Sections {
                     mask: SectionMask::EMPTY,
                     base: chunk.min_y(),
@@ -87,7 +89,9 @@ impl Cached {
                 }
                 // `isRandomlyTicking`: the blocks themselves, not the palette,
                 // which keeps the states no block uses any more.
-                self.masks[i] = None;
+                if let Some(mask) = self.masks.get_mut(i) {
+                    *mask = None;
+                }
                 if section.blocks.has(&mut *random) {
                     self.sections.mask.insert(i);
                 } else {
@@ -108,7 +112,8 @@ impl Cached {
     ) -> Option<(i32, RandomTickMask)> {
         let y = self.sections.next_from(from_y)?;
         let index = ((y - self.sections.base) >> 4) as usize;
-        let mask = self.masks[index].get_or_insert_with(|| {
+        let slot = mask_slot(&mut self.masks, self.sections.mask, index);
+        let mask = slot.get_or_insert_with(|| {
             RandomTickSections::candidate_mask(&chunk.sections[index], &mut candidate)
         });
         Some((y, *mask))
@@ -135,16 +140,29 @@ impl Cached {
     ) -> Option<(i32, RandomTickMask)> {
         let y = self.sections.next_from(from_y)?;
         let index = ((y - self.sections.base) >> 4) as usize;
-        if self.masks.get(index).is_some_and(Option::is_none) {
+        if self.masks.get(index).is_none_or(Option::is_none) {
             let chunk = self.chunk.upgrade()?;
-            self.masks[index] = Some(RandomTickSections::candidate_mask(
-                &chunk.sections[index],
-                &mut candidate,
-            ));
+            *mask_slot(&mut self.masks, self.sections.mask, index) = Some(
+                RandomTickSections::candidate_mask(&chunk.sections[index], &mut candidate),
+            );
         }
         let mask = self.masks.get(index)?.as_ref()?;
         Some((y, *mask))
     }
+}
+/// The mask of section `index`, growing `masks` to reach it: at once to the
+/// highest section of `ticking`, with no spare room.
+fn mask_slot(
+    masks: &mut Vec<Option<RandomTickMask>>,
+    ticking: SectionMask,
+    index: usize,
+) -> &mut Option<RandomTickMask> {
+    if index >= masks.len() {
+        let len = ticking.iter().last().map_or(index, |top| top.max(index)) + 1;
+        masks.reserve_exact(len - masks.len());
+        masks.resize(len, None);
+    }
+    &mut masks[index]
 }
 /// Set the bits of `bits` for the 16-block groups `first..=last` (`last < 256`),
 /// a whole word at a time.
@@ -313,7 +331,7 @@ impl RandomTickSections {
             let cached = Self::cached_entry(&mut self.chunks, key);
             cached.refresh(chunk, &mut |id| facts.get(BlockStateId(id)).random_ticks);
             for i in cached.sections.mask.iter() {
-                if cached.masks.get(i).is_some_and(Option::is_none) {
+                if cached.masks.get(i).is_none_or(Option::is_none) {
                     todo.push((key, i, Arc::clone(&chunk.sections[i])));
                 }
             }
@@ -325,7 +343,7 @@ impl RandomTickSections {
         });
         for ((key, i, _), mask) in todo.into_iter().zip(masks) {
             if let Some(cached) = self.chunks.get_mut(&key) {
-                cached.masks[i] = Some(mask);
+                *mask_slot(&mut cached.masks, cached.sections.mask, i) = Some(mask);
             }
         }
     }
@@ -412,6 +430,20 @@ mod tests {
     use super::*;
     use crate::chunk::SECTIONS;
     use crate::chunk::Section;
+
+    #[test]
+    fn masks_reach_only_the_highest_ticking_section() {
+        let mut chunk = Chunk::empty(0, 0);
+        let (low, high) = (chunk.min_y() + 2 * 16, chunk.min_y() + 5 * 16);
+        chunk.set(0, low, 0, 1);
+        chunk.set(0, high, 0, 1);
+        let chunk = Arc::new(chunk);
+        let mut cached = Cached::default();
+        cached.refresh(&chunk, &mut |state| state == 1);
+        let first = cached.masked_from(&chunk, |state| state == 1, chunk.min_y());
+        assert_eq!(first.map(|(y, _)| y), Some(low));
+        assert_eq!((cached.masks.len(), cached.masks.capacity()), (6, 6));
+    }
 
     #[test]
     fn palette_masks_preserve_positions_and_rng() {
