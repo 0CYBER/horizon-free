@@ -587,13 +587,28 @@ impl<'a> Bench<'a> {
         over
     }
 
+    /// The answers to the pings among what the server sent since the client last read it
+    /// (ClientCommonPacketListenerImpl.handlePing): one each, in order, and none it did not send.
+    fn pongs(&mut self) -> Vec<S> {
+        let mut pongs = Vec::new();
+        while let Ok(out) = self.out.try_recv() {
+            let crate::lan::Out::Packet(body) = out else {
+                continue;
+            };
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if let Ok(C::Ping(ping)) = C::decode(id, &body[reader.position()..]) {
+                pongs.push(S::Pong(Ping { id: ping.id }));
+            }
+        }
+        pongs
+    }
+
     /// One client tick with these keys and this look, as a vanilla client sends it
     /// (LocalPlayer.tick, sendPosition): its packets, and whether it was on the ground.
     fn step(&mut self, input: u8, yaw: f32, claim: Claim, count: u64) -> (Vec<S>, bool) {
-        // The ping that ended the server's last tick, answered first.
-        let mut packets = vec![S::Pong(Ping {
-            id: self.hub.ticks as u32 as i32,
-        })];
+        // The pings the server sent since, answered first.
+        let mut packets = self.pongs();
         // A teleport the server sent: the client goes there and says so.
         if let Some((id, at)) = self.hub.guests[0].awaiting_teleport {
             self.teleports += 1;
@@ -644,7 +659,7 @@ impl<'a> Bench<'a> {
         if self.client.sprinting != self.told.4 {
             let action = if self.client.sprinting { 1 } else { 2 };
             packets.push(S::PlayerCommand(play::PlayerCommand {
-                id: 0,
+                id: self.hub.guests[0].entity_id,
                 action,
                 data: 0,
             }));
@@ -727,7 +742,7 @@ fn place(f: &Vanilla, world: &World, rng: &mut Rng, high: bool) -> Vec3 {
     Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5)
 }
 
-/// An honest client wherever it goes: `ground` never flags it, the server never sends it back
+/// An honest client wherever it goes: `ground` and `packets` never flag it, the server never sends it back
 /// (`moved wrongly`, `moved too quickly`), vanilla's floating kick never comes, and what it says of
 /// the ground stands.
 #[test]
@@ -753,11 +768,16 @@ fn an_honest_clients_packets_are_never_flagged_sent_back_or_kicked() {
                     ticks += 1;
                     let (input, yaw) = pilot.next(&mut rng);
                     let grounded = bench.tick(input, yaw, Claim::Honest, 0);
+                    // As at the end of every server tick; the client answers in its next one.
+                    bench.hub.anticheat_ping();
                     let level = bench.level(Check::Ground);
+                    let packets = bench.level(Check::Packets);
                     let wrong = if let Some(reason) = bench.kicked() {
                         Some(format!("kicked: {reason}"))
                     } else if level > 0.0 {
                         Some(format!("ground level {level}"))
+                    } else if packets > 0.0 {
+                        Some(format!("packets level {packets}"))
                     } else if bench.teleports > 0 {
                         Some("sent back".to_owned())
                     } else if !bench.warns.is_empty() {

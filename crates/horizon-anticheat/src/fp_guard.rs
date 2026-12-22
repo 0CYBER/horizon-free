@@ -298,7 +298,9 @@ pub fn cap_by_signals(
 pub struct CircuitBreakerConfig {
     pub enabled: bool,
     pub window_ms: f64,
+    /// This many players flagged by one check within the window trip it.
     pub max_distinct_players: u8,
+    /// So do this many flags, from three players or more: each player counts for at most a third of them.
     pub max_flags_in_window: u16,
     pub cooldown_ms: f64,
     pub downgrade_to: CheckMode,
@@ -352,6 +354,10 @@ struct BreakerSample {
 
 const BREAKER_RING_CAP: usize = 32;
 
+/// Fewest players whose flags together can reach `max_flags_in_window`: a check that flags only one or two
+/// players a lot has found cheaters, not failed.
+const BREAKER_MIN_PLAYERS: u8 = 3;
+
 fn mode_rank(mode: CheckMode) -> u8 {
     match mode {
         CheckMode::Disabled => 0,
@@ -376,7 +382,6 @@ pub struct BreakerTrip {
 #[derive(Clone, Debug)]
 pub struct CircuitBreaker {
     ring: [[BreakerSample; BREAKER_RING_CAP]; CHECKS],
-    cursor: [usize; CHECKS],
     tripped_until: [f64; CHECKS],
 }
 
@@ -384,7 +389,6 @@ impl Default for CircuitBreaker {
     fn default() -> Self {
         Self {
             ring: [[BreakerSample::default(); BREAKER_RING_CAP]; CHECKS],
-            cursor: [0; CHECKS],
             tripped_until: [0.0; CHECKS],
         }
     }
@@ -427,18 +431,35 @@ impl CircuitBreaker {
         if now_ms < self.tripped_until[i] {
             return None;
         }
-        let c = self.cursor[i];
-        self.ring[i][c] = BreakerSample {
-            ts_ms: now_ms,
-            player_id,
-        };
-        self.cursor[i] = (c + 1) % BREAKER_RING_CAP;
+        // A player at their share of the flags replaces their own oldest sample, so nobody can fill the ring
+        // alone or push the other players' samples out of it.
+        let share = usize::from(
+            cfg.max_flags_in_window
+                .div_ceil(u16::from(BREAKER_MIN_PLAYERS)),
+        );
+        let ring = &mut self.ring[i];
+        let in_window = |s: &BreakerSample| s.ts_ms > 0.0 && now_ms - s.ts_ms <= cfg.window_ms;
+        let at_share = ring
+            .iter()
+            .filter(|s| in_window(s) && s.player_id == player_id)
+            .count()
+            >= share;
+        if let Some(oldest) = ring
+            .iter_mut()
+            .filter(|s| !at_share || (in_window(s) && s.player_id == player_id))
+            .min_by(|a, b| a.ts_ms.total_cmp(&b.ts_ms))
+        {
+            *oldest = BreakerSample {
+                ts_ms: now_ms,
+                player_id,
+            };
+        }
 
         let mut total: u16 = 0;
         let mut distinct = [0u128; BREAKER_RING_CAP];
         let mut distinct_len: usize = 0;
         for sample in &self.ring[i] {
-            if sample.ts_ms > 0.0 && now_ms - sample.ts_ms <= cfg.window_ms {
+            if in_window(sample) {
                 total = total.saturating_add(1);
                 if !distinct[..distinct_len].contains(&sample.player_id) {
                     distinct[distinct_len] = sample.player_id;
@@ -447,7 +468,9 @@ impl CircuitBreaker {
             }
         }
         let distinct_u8 = distinct_len.min(usize::from(u8::MAX)) as u8;
-        if distinct_u8 >= cfg.max_distinct_players || total >= cfg.max_flags_in_window {
+        if distinct_u8 >= cfg.max_distinct_players
+            || (distinct_u8 >= BREAKER_MIN_PLAYERS && total >= cfg.max_flags_in_window)
+        {
             self.tripped_until[i] = now_ms + cfg.cooldown_ms;
             self.ring[i] = [BreakerSample::default(); BREAKER_RING_CAP];
             return Some(BreakerTrip {
@@ -530,5 +553,52 @@ mod tests {
             ),
             CheckMode::FlagAndTemporaryRestriction
         );
+    }
+
+    #[test]
+    fn one_flooding_player_never_trips_the_breaker_or_hides_a_storm() {
+        let cfg = CircuitBreakerConfig::default();
+        let mut cb = CircuitBreaker::default();
+        let configured = CheckMode::FlagAndTemporaryRestriction;
+        // Ten flags a second for a minute, with an accomplice's and one other player's now and then.
+        let mut now = 10_000.0;
+        for n in 0..600u32 {
+            now += 100.0;
+            assert_eq!(cb.record_flag(Check::Combat, 1, now, &cfg), None, "{n}");
+            if n % 2 == 0 {
+                assert_eq!(cb.record_flag(Check::Combat, 2, now, &cfg), None, "{n}");
+            }
+            if n % 100 == 0 {
+                assert_eq!(cb.record_flag(Check::Combat, 3, now, &cfg), None, "{n}");
+            }
+            assert_eq!(
+                cb.effective_mode(Check::Combat, configured, &cfg, now),
+                configured
+            );
+        }
+        // Two more players flagged while the flood goes on: five in the window, a storm.
+        assert_eq!(cb.record_flag(Check::Combat, 4, now + 1.0, &cfg), None);
+        for n in 0..100 {
+            let now = now + 2.0 + f64::from(n);
+            assert_eq!(cb.record_flag(Check::Combat, 1, now, &cfg), None, "{n}");
+        }
+        let trip = cb
+            .record_flag(Check::Combat, 5, now + 200.0, &cfg)
+            .expect("five players flagged");
+        assert_eq!(trip.distinct_players, 5);
+    }
+
+    #[test]
+    fn many_flags_shared_by_three_players_trip_the_breaker() {
+        let cfg = CircuitBreakerConfig::default();
+        let mut cb = CircuitBreaker::default();
+        let mut trip = None;
+        for n in 0..30u32 {
+            assert_eq!(trip, None, "{n}");
+            let player = u128::from(n % 3) + 1;
+            trip = cb.record_flag(Check::Ground, player, 10_000.0 + f64::from(n), &cfg);
+        }
+        let trip = trip.expect("30 flags, ten from each of three players");
+        assert_eq!((trip.distinct_players, trip.total_flags), (3, 30));
     }
 }

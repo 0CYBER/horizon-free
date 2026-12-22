@@ -560,10 +560,9 @@ fn raise_alone(bench: &mut Bench, yaw: f32) {
         bench.client.item_use_speed,
         bench.client.item_use_slows_sprint,
     ) = (Some(0.2), true);
-    let ping = S::Pong(Ping {
-        id: bench.hub.ticks as u32 as i32,
-    });
-    bench.serve(vec![ping, use_packet(yaw)]);
+    let mut packets = bench.pongs();
+    packets.push(use_packet(yaw));
+    bench.serve(packets);
     judged(bench);
 }
 

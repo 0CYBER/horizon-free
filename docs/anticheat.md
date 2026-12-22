@@ -74,6 +74,12 @@ alerts or temporary restrictions. Every flag records bounded structured context 
 `expected`, `temp_restriction_applied`). Temporary restrictions are suppressed during server lag
 (`MSPT > 40 ms` or post-stall grace).
 
+When one check flags many players at once, it is probably the check that is wrong. The circuit breaker
+(`[anticheat.circuit_breaker]`) then sets it to `log_only` for everyone for `cooldown_ms` (5 minutes) and warns the
+console: at `max_distinct_players` (5) flagged players within `window_ms` (30 seconds), or at `max_flags_in_window` (30)
+flags from three or more players, where each player counts for at most a third of those flags. One or two players
+flooding a check with flags never switch it off.
+
 In chat an alert is one short line, `[AC] Steve failed prediction (VL 12.4), sent back`; hover it for the severity,
 confidence, ping and what it saw.
 

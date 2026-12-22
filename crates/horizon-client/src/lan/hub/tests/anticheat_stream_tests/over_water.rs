@@ -115,9 +115,6 @@ fn a_player_standing_on_a_floating_boat_is_not_flagged() {
         for i in 0..40u32 {
             let x = 20.5 + f64::from(i % 4) * 0.02;
             bench.serve(vec![
-                S::Pong(Ping {
-                    id: bench.hub.ticks as u32 as i32,
-                }),
                 S::MovePlayerPos(play::MovePlayerPos {
                     x,
                     y: top,
