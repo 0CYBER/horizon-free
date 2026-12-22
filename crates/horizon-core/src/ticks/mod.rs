@@ -629,7 +629,7 @@ mod tests {
         level.finish_tick().unwrap();
     }
     #[test]
-    fn a_stopped_pass_keeps_duplicate_ticks_and_removed_chunk_ticks() {
+    fn a_stopped_pass_keeps_duplicate_ticks_and_drops_a_removed_chunks() {
         let mut level = LevelTicks::default();
         let dup_a = SavedTick {
             kind: TickTypeId(0),
@@ -676,7 +676,7 @@ mod tests {
             ScheduleResult::Added
         );
         let removed = level.remove_chunk(ChunkPos::new(1, 0)).unwrap();
-        assert_eq!(removed.count(), 1);
+        assert_eq!(removed.count(), 0);
         level.stop_tick().unwrap();
         assert_eq!(level.count(), 2);
         level.begin_tick(6, 10, |_| true).unwrap();
@@ -689,6 +689,20 @@ mod tests {
         assert_eq!(kept[1].trigger_tick, 5);
         assert_eq!(kept[0].priority, TickPriority::High);
         assert_eq!(kept[1].priority, TickPriority::Normal);
+        level.finish_tick().unwrap();
+    }
+    #[test]
+    fn a_collected_tick_still_runs_when_its_chunk_is_removed() {
+        let mut level = level();
+        level.schedule(tick(0, 0, 5, 0, 0));
+        let collected = tick(0, 1, 5, 0, 1);
+        level.schedule(collected);
+        level.begin_tick(5, 10, |_| true).unwrap();
+        level.next_tick().unwrap().unwrap();
+        level.remove_chunk(ChunkPos::new(0, 0)).unwrap();
+        assert!(level.will_tick_this_tick(collected.pos, collected.kind));
+        assert_eq!(level.next_tick().unwrap(), Some(collected));
+        assert_eq!(level.next_tick().unwrap(), None);
         level.finish_tick().unwrap();
     }
     #[test]
@@ -1209,32 +1223,12 @@ impl LevelTicks {
         self.chunks.insert(key, ticks);
         Ok(())
     }
+    /// LevelTicks.removeContainer: ticks of the chunk already collected for this pass still run.
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<ChunkTicks> {
         let key = pos.pack();
         self.dirty_chunks.remove(&key);
         self.deadlines.remove(key);
-        let mut chunk = self.chunks.remove(&key)?;
-        if self.collecting {
-            let mut replaced = FxHashSet::default();
-            for tick in &self.to_run {
-                if tick.pos.chunk().pack() == key && chunk.has_scheduled(tick.pos, tick.kind) {
-                    replaced.insert(tick.key());
-                }
-            }
-            if !replaced.is_empty() {
-                chunk.remove_if(|tick| replaced.contains(&tick.key()));
-            }
-            self.to_run.retain(|&tick| {
-                if tick.pos.chunk().pack() == key {
-                    chunk.restore(tick);
-                    false
-                } else {
-                    true
-                }
-            });
-            self.to_run_set.clear();
-        }
-        Some(chunk)
+        self.chunks.remove(&key)
     }
     pub fn chunk(&self, pos: ChunkPos) -> Option<&ChunkTicks> {
         self.chunks.get(&pos.pack())
@@ -1472,7 +1466,8 @@ impl LevelTicks {
     /// [`Self::finish_tick`] for a pass that may have stopped early: due ticks it did not reach
     /// go back to their chunks with the time and order they had, so the next pass runs them. Each
     /// replaces a tick of its kind and position scheduled during the pass: the first one wins, as
-    /// in [`ChunkTicks::schedule`].
+    /// in [`ChunkTicks::schedule`]. One whose chunk was removed during the pass has no queue to go
+    /// back to and is dropped.
     pub fn stop_tick(&mut self) -> Result<(), TickError> {
         if !self.collecting {
             return Err(TickError::NotCollecting);
