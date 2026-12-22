@@ -3,6 +3,16 @@
 use super::*;
 use horizon_core::jmath::Floor;
 
+/// The last [`Game::random_tick_chunks`] answer and what it was read from.
+#[derive(Default)]
+pub(super) struct TickingList {
+    /// The tickets' revision, the chunk map's membership revision and its touch cursor.
+    read: Option<(u64, u64, (u64, u64))>,
+    chunks: Vec<(i32, i32)>,
+    /// Changes each time `chunks` is made again; never shared by two lists.
+    generation: u64,
+}
+
 impl Game<'_> {
     /// ServerLevel.tick block phases: scheduled ticks, random ticks in the
     /// chunks the tickets simulate, block events and moving pistons.
@@ -382,11 +392,14 @@ impl Game<'_> {
                 .rules
                 .int_at(horizon_client::gamerules::vanilla::RANDOM_TICK_SPEED)
                 > 0;
+        scratch.ticking.clear();
         if random_ticks_on {
-            self.random_tick_chunks(&mut scratch.ticking);
-        } else {
-            scratch.ticking.clear();
+            self.keep_random_tick_chunks(&mut scratch.ticking_list);
+            scratch
+                .ticking
+                .extend_from_slice(&scratch.ticking_list.chunks);
         }
+        let list = scratch.ticking_list.generation;
         laps.lap("tb_chunks");
         if random_ticks_on && !scratch.ticking.is_empty() {
             self.with_level(|b, level, ticks| {
@@ -404,17 +417,34 @@ impl Game<'_> {
                     });
                 }
                 horizon_client::spans::time("random_ticks", || {
-                    for (x, z) in scratch.ticking.drain(..) {
+                    // With no randomly ticking section in any of them, the chunks' ticks
+                    // are their precipitation draws alone, made in one run until one of
+                    // the precipitation ticks changes something.
+                    let at = |level: &GameLevel<'_>| {
+                        (
+                            level.world.revision,
+                            level.world.chunks.membership_revision(),
+                        )
+                    };
+                    let begin = at(level);
+                    let (mut next, mut drawn) = (0, None);
+                    if level.random_tick_sections.known_all_empty(list, begin) {
+                        drawn = b.tick_chunks_precipitation(
+                            level,
+                            ticks,
+                            &scratch.ticking,
+                            |level| at(level) != begin,
+                        );
+                        next = drawn.unwrap_or(scratch.ticking.len());
+                    }
+                    for &(x, z) in &scratch.ticking[next..] {
                         // A chunk read with no randomly ticking section, with no block
                         // changed and no chunk loaded or unloaded since: only the
                         // precipitation draws of `tickChunk` are left.
-                        let stamp = (
-                            level.world.revision,
-                            level.world.chunks.membership_revision(),
-                        );
+                        let stamp = at(level);
                         let pos = horizon_core::position::ChunkPos::new(x, z);
-                        let mut precipitated = false;
-                        if level.random_tick_sections.known_empty((x, z), stamp) {
+                        let mut precipitated = drawn.take().is_some();
+                        if !precipitated && level.random_tick_sections.known_empty((x, z), stamp) {
                             b.tick_chunk_precipitation(level, ticks, pos);
                             // Precipitation may have changed a block (water to ice):
                             // vanilla reads the sections after it, so then run the
@@ -486,6 +516,13 @@ impl Game<'_> {
                             level.random_tick_sections.put_back((x, z), cursor);
                         }
                     }
+                    if at(level) == begin && !level.random_tick_sections.known_all_empty(list, begin)
+                    {
+                        level
+                            .random_tick_sections
+                            .note_all_empty(list, &scratch.ticking, begin);
+                    }
+                    scratch.ticking.clear();
                 });
             });
         }
@@ -540,6 +577,38 @@ impl Game<'_> {
             levels.random_ticking(x, z) && ticking_chunk(&self.world, x, z)
         }));
         out.sort_unstable();
+    }
+    /// [`Self::random_tick_chunks`] in `list`, made again only when the tickets, the loaded
+    /// chunks or a written chunk's readiness changed since it was last made.
+    fn keep_random_tick_chunks(&self, list: &mut TickingList) {
+        let chunks = &self.world.chunks;
+        let tickets = self.tickets.revision();
+        let membership = chunks.membership_revision();
+        let cursor = chunks.touch_cursor();
+        // An aliased map lists a chunk under keys other than the one it is written at.
+        if let Some((was_tickets, was_membership, was_cursor)) = list.read
+            && was_tickets == tickets
+            && was_membership == membership
+            && !chunks.alias().is_some()
+            && let Some(mut touched) = chunks.touched_since(was_cursor)
+        {
+            let levels = self.tickets.levels();
+            // Past one key a listed chunk, making the list again is the cheaper way.
+            let mut left = list.chunks.len();
+            if touched.all(|&(x, z)| {
+                let ticks = levels.random_ticking(x, z) && ticking_chunk(&self.world, x, z);
+                let listed = list.chunks.binary_search(&(x, z)).is_ok();
+                left = left.saturating_sub(1);
+                left > 0 && ticks == listed
+            }) {
+                list.read = Some((tickets, membership, cursor));
+                return;
+            }
+        }
+        self.random_tick_chunks(&mut list.chunks);
+        list.read = Some((tickets, membership, cursor));
+        static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        list.generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     /// Track which chunks are ticking (Ticks needs chunk load/unload).
     pub(super) fn sync_tick_chunks(&mut self) {
@@ -798,6 +867,68 @@ pub(in crate::game) fn standing_feet(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "daily"]
+    fn air_chunks_draw_the_same_however_the_ticking_list_is_kept() {
+        use horizon_client::{chunk::Chunk, motion::PlayerMotion};
+        use horizon_core::{
+            geometry::Vec3,
+            position::ChunkPos,
+            random::{LegacyRandom, LevelRandom, RandomSource},
+        };
+        use std::sync::Arc;
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.build_registries();
+            game.set_allow_commands(true);
+            for cx in -2..=2 {
+                for cz in -2..=2 {
+                    let mut chunk = Chunk::empty(cx, cz);
+                    chunk.lit = true;
+                    game.world.chunks.insert((cx, cz), Arc::new(chunk));
+                    let _ = game.block_ticks.add_empty_chunk(ChunkPos::new(cx, cz));
+                }
+            }
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
+            game.update_chunk_tickets();
+            game.world.random = LevelRandom::for_level(LegacyRandom::new(12345));
+            assert!(game.run_command("gamerule random_tick_speed 50"));
+
+            // `tickChunk` draws `nextInt(48)` `randomTickSpeed` times in each ticking
+            // chunk, and takes a random position for each 0.
+            let mut random = LegacyRandom::new(12345);
+            let mut position = game.block_ticks.random_tick_value;
+            let mut tick = |game: &mut crate::game::Game<'_>, chunks: usize| {
+                for _ in 0..chunks * 50 {
+                    if random.next_int_bound(48).unwrap() == 0 {
+                        position = position.wrapping_mul(3).wrapping_add(1_013_904_223);
+                    }
+                }
+                game.tick_blocks().unwrap();
+                assert_eq!(game.world.random.state(), random.state());
+                assert_eq!(game.block_ticks.random_tick_value, position);
+            };
+            // The middle 3 x 3 have their neighbours.
+            for _ in 0..3 {
+                tick(game, 9);
+            }
+            // A block written: the chunks are read again, the draws stand.
+            assert!(game.run_command("setblock 5 64 5 minecraft:stone"));
+            tick(game, 9);
+            tick(game, 9);
+            // A chunk that stops being lit leaves the list, and comes back.
+            for (lit, chunks) in [(false, 8), (true, 9)] {
+                Arc::make_mut(game.world.chunks.get_mut(&(0, 0)).unwrap()).lit = lit;
+                tick(game, chunks);
+                tick(game, chunks);
+            }
+            // So does one whose neighbour unloads.
+            game.world.chunks.remove(&(2, 0));
+            tick(game, 6);
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn random_tick_speed_zero_and_empty_block_events_skip_without_breaking_active_ticks() {

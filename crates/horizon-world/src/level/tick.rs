@@ -2108,20 +2108,44 @@ impl Behaviours {
         ticks: &mut Ticks,
         chunk: ChunkPos,
     ) {
+        self.tick_chunks_precipitation(level, ticks, &[(chunk.x, chunk.z)], |_| false);
+    }
+    /// [`Self::tick_chunk_precipitation`] for each of `chunks` in order, the draws that miss
+    /// consumed in one run. After a precipitation tick `changed` is asked; when it says so,
+    /// that chunk's draws are finished and its index returned: the caller runs the rest of its
+    /// tick and goes on from the next chunk.
+    pub fn tick_chunks_precipitation<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        chunks: &[(i32, i32)],
+        mut changed: impl FnMut(&L) -> bool,
+    ) -> Option<usize> {
         let speed = level.game_rules().random_tick_speed;
         if speed <= 0 {
-            return;
+            return None;
         }
-        let (min_x, min_z) = (chunk.x * 16, chunk.z * 16);
-        horizon_threads::work::set_chunk(chunk.x, chunk.z);
-        for _ in 0..speed {
-            if level.random().next_int_bound(48).unwrap_or(1) == 0 {
-                let pos = ticks.block_random_pos(min_x, 0, min_z, 15);
-                if let Some(info) = level.precipitation(pos) {
-                    self.sim(level, ticks).precipitation_tick(info);
+        let speed = speed as u64;
+        let mut end = chunks.len() as u64 * speed;
+        let (mut drawn, mut stopped) = (0, None);
+        while drawn < end {
+            let Some(misses) = level.random().skip_nonzero_draws(48, end - drawn) else {
+                break;
+            };
+            let index = ((drawn + misses) / speed) as usize;
+            drawn += misses + 1;
+            let (x, z) = chunks[index];
+            horizon_threads::work::set_chunk(x, z);
+            let pos = ticks.block_random_pos(x * 16, 0, z * 16, 15);
+            if let Some(info) = level.precipitation(pos) {
+                self.sim(level, ticks).precipitation_tick(info);
+                if stopped.is_none() && changed(level) {
+                    stopped = Some(index);
+                    end = (index as u64 + 1) * speed;
                 }
             }
         }
+        stopped
     }
     /// [`Self::tick_chunk_random`], where `next_ticking` may also give the
     /// section's [`RandomTickMask`]: a drawn position in a clear group is not
@@ -2161,6 +2185,8 @@ impl Behaviours {
         // still in flight, as `PistonBaseBlock.checkIfExtend`
         // (PistonBaseBlock.java:108) asks.
         let (min_x, min_z) = (chunk.x * 16, chunk.z * 16);
+        // The precipitation draws name their chunk only where one hits.
+        horizon_threads::work::set_chunk(chunk.x, chunk.z);
         let mut from = level.min_y();
         let mut mask = None;
         while let Some((min_y, update)) = next_ticking(level, from) {

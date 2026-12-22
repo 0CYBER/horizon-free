@@ -1078,6 +1078,7 @@ impl ResizeState {
 #[derive(Default)]
 struct TickScratch {
     ticking: Vec<(i32, i32)>,
+    ticking_list: block_ticks::TickingList,
     inside: Vec<BlockPos>,
     standing: Vec<(BlockPos, bool, f64, u32)>,
     boat_cells: Vec<BlockPos>,

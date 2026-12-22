@@ -734,6 +734,14 @@ pub struct ChunkTickets {
     stored: Levels,
     /// Sections kept still ([`Paused`]).
     paused: Option<Arc<Paused>>,
+    /// [`Self::revision`].
+    revision: u64,
+}
+
+/// A process-wide number, never 0: tickets swapped between levels never share one by chance.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl ChunkTickets {
@@ -815,6 +823,7 @@ impl ChunkTickets {
 
     /// Moves the levels from the `old` tickets to the `new` ones, which share their distances.
     fn advance(&mut self, old: &Sources, new: Sources) {
+        self.revision = next_revision();
         self.fields.apply(old, &new);
         self.fields.propagate();
         if let Some(map) = self
@@ -857,6 +866,7 @@ impl ChunkTickets {
 
     /// The levels of `sources` from nothing, and with `emit` the changes from the levels before.
     fn rebuild(&mut self, sources: Option<Sources>, emit: bool) {
+        self.revision = next_revision();
         let levels = match &sources {
             Some(s) => {
                 self.fields = field::Propagated::new(field::Params::new(s, self.recording));
@@ -943,6 +953,10 @@ impl ChunkTickets {
     /// unloaded.
     pub fn take_changes(&mut self) -> Vec<LevelChange> {
         std::mem::take(&mut self.changes)
+    }
+    /// Changes whenever [`Self::levels`] may answer differently.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
     pub fn levels(&self) -> Levels {
         let mut levels = if self.alias.is_some() {
@@ -1061,6 +1075,7 @@ impl ChunkTickets {
         let paused = paused.filter(|p| !p.sections.is_empty());
         if self.paused.as_deref() != paused.as_ref() {
             self.paused = paused.map(Arc::new);
+            self.revision = next_revision();
         }
     }
     /// A level's tickets as `TicketStorage.activateAllDeactivatedTickets`
