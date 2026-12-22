@@ -3997,7 +3997,7 @@ fn optimize_stamps_level_data_when_the_run_opens() {
         horizon_world::DATA_VERSION,
         "level.dat is stamped at create, before the upgrader finishes"
     );
-    f.title.end_optimize(false);
+    f.title.end_optimize();
 }
 
 #[test]
