@@ -2491,7 +2491,7 @@ pub(crate) mod tests {
                 chunks.insert((x, z), c);
             }
         }
-        let lit: Vec<_> = chunks
+        chunks
             .keys()
             .map(|&(x, z)| {
                 let region: [[Option<&Chunk>; 3]; 3] = std::array::from_fn(|dz| {
@@ -2502,8 +2502,7 @@ pub(crate) mod tests {
                 c.lit = true;
                 ((x, z), Arc::new(c))
             })
-            .collect();
-        lit.into_iter().collect()
+            .collect()
     }
     fn sky(world: &HashMap<(i32, i32), Arc<Chunk>>, x: i32, y: i32, z: i32) -> u8 {
         world[&(x >> 4, z >> 4)].light(x & 15, y, z & 15) >> 4
