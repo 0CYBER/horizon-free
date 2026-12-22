@@ -1891,15 +1891,10 @@ mod order_tests {
     use horizon_world::level::pistons::MovingPiston;
     use std::sync::Arc;
 
-    /// A stone pushes a primed TNT east, into the cell a second stone is
-    /// sliding north out of (half way there). The TNT collides with that
-    /// stone at its progress when the push happens
-    /// (`PistonMovingBlockEntity.getCollisionShape`): gone already when it
-    /// ticked first, still in the way when it ticks second (#11399). A block
-    /// moving the push's own way would not collide at all (`NOCLIP`).
-    #[test]
-    #[ignore = "daily"]
-    fn a_pushed_entity_meets_the_other_moving_blocks_as_they_are_at_its_push() {
+    fn order_game<'a>(
+        resources: &'a mut Option<Arc<crate::game::Resources>>,
+        case: &str,
+    ) -> Game<'a> {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
         let settings = Settings::default();
         let loaded = load_resources(
@@ -1918,23 +1913,37 @@ mod order_tests {
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         options.resources = root.clone();
         options.game_dir = Some(
-            std::env::temp_dir().join(format!("horizon-piston-order-unit-{}", std::process::id())),
+            std::env::temp_dir().join(format!("horizon-piston-{case}-unit-{}", std::process::id())),
         );
         options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
         let mut game = Game::new(
-            &loaded.resources,
+            resources.insert(loaded.resources),
             loaded.pack,
             loaded.gui.unwrap(),
             options,
             settings,
             Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
+                root,
             )),
             None,
         )
         .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
+        game
+    }
+
+    /// A stone pushes a primed TNT east, into the cell a second stone is
+    /// sliding north out of (half way there). The TNT collides with that
+    /// stone at its progress when the push happens
+    /// (`PistonMovingBlockEntity.getCollisionShape`): gone already when it
+    /// ticked first, still in the way when it ticks second (#11399). A block
+    /// moving the push's own way would not collide at all (`NOCLIP`).
+    #[test]
+    #[ignore = "daily"]
+    fn a_pushed_entity_meets_the_other_moving_blocks_as_they_are_at_its_push() {
+        let mut resources = None;
+        let mut game = order_game(&mut resources, "order");
         let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let moving = registry.default_state("minecraft:moving_piston").unwrap();
@@ -2025,41 +2034,8 @@ mod order_tests {
             Box::new(Gate(cancel.clone())),
         )]
         .into();
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
-            std::env::temp_dir().join(format!("horizon-piston-budget-unit-{}", std::process::id())),
-        );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
-        game.build_registries();
-        game.set_allow_commands(true);
+        let mut resources = None;
+        let mut game = order_game(&mut resources, "budget");
         let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let moving = registry.default_state("minecraft:moving_piston").unwrap();
@@ -2125,42 +2101,8 @@ mod order_tests {
     #[test]
     #[ignore = "daily"]
     fn a_pushed_tnt_loses_velocity_into_a_wall() {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(std::env::temp_dir().join(format!(
-            "horizon-piston-velocity-unit-{}",
-            std::process::id()
-        )));
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
-        game.build_registries();
-        game.set_allow_commands(true);
+        let mut resources = None;
+        let mut game = order_game(&mut resources, "velocity");
         let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let moving = registry.default_state("minecraft:moving_piston").unwrap();
@@ -2218,41 +2160,8 @@ mod order_tests {
     #[test]
     #[ignore = "daily"]
     fn a_pushed_tnt_bounces_on_slime() {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
-            std::env::temp_dir().join(format!("horizon-piston-slime-unit-{}", std::process::id())),
-        );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
-        game.build_registries();
-        game.set_allow_commands(true);
+        let mut resources = None;
+        let mut game = order_game(&mut resources, "slime");
         let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let slime = registry.default_state("minecraft:slime_block").unwrap();
