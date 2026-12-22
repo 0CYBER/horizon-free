@@ -716,7 +716,7 @@ impl EyeOfEnder {
     fn update_delta(old: glam::DVec3, position: glam::DVec3, target: glam::DVec3) -> glam::DVec3 {
         let horizontal = glam::DVec3::new(target.x - position.x, 0.0, target.z - position.z);
         let length = horizontal.length();
-        let old_horizontal = old.x.hypot(old.z);
+        let old_horizontal = (old.x * old.x + old.z * old.z).sqrt();
         let mut wanted_speed = old_horizontal + 0.0025 * (length - old_horizontal);
         let mut y = old.y;
         if length < 1.0 {
@@ -1818,7 +1818,7 @@ impl Game<'_> {
         );
         // EyeOfEnder.signalTo.
         let delta = target - start;
-        let horizontal = delta.x.hypot(delta.z);
+        let horizontal = (delta.x * delta.x + delta.z * delta.z).sqrt();
         let target = if horizontal > 12.0 {
             start
                 + glam::DVec3::new(

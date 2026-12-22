@@ -148,7 +148,7 @@ impl Game<'_> {
         let mut y = f64::from(yt) + if rail.shape.is_slope() { 1.0 } else { 0.0 };
         let (e0, e1) = rail.shape.exits();
         let (mut xd, mut zd) = (f64::from(e1[0] - e0[0]), f64::from(e1[2] - e0[2]));
-        let dd = xd.hypot(zd);
+        let dd = (xd * xd + zd * zd).sqrt();
         xd /= dd;
         zd /= dd;
         x += xd * offs;
@@ -1890,17 +1890,7 @@ impl Game<'_> {
             return true;
         }
         // ServerPlayer.getLastClientMoveIntent: getInputVector((left, 0, forward), 1, yRot).
-        let left = f64::from(i8::from(keys.left) - i8::from(keys.right));
-        let forward = f64::from(i8::from(keys.forward) - i8::from(keys.backward));
-        let len = left.hypot(forward);
-        let (left, forward) = if len > 1.0 {
-            (left / len, forward / len)
-        } else {
-            (left, forward)
-        };
-        let r = self.yaw.to_radians();
-        let (s, co) = (f64::from(r.sin()), f64::from(r.cos()));
-        let intent = [left * co - forward * s, forward * co + left * s];
+        let intent = cart_rider_intent(keys, self.yaw);
         let id = self.carts[i].id;
         let result =
             self.with_entity_held_out(id, |game| section_steps::tick_riding(game, id, i, intent));
@@ -3935,6 +3925,26 @@ mod default_on_rails_tests {
             );
         });
     }
+
+    #[test]
+    fn cart_rider_intent_uses_vanilla_sine_table() {
+        let keys = Keys {
+            left: true,
+            forward: true,
+            ..Keys::default()
+        };
+        let intent = cart_rider_intent(keys, 37.42);
+        // Vanilla's 65536-entry Mth table at 37.42°, worked out from its formula.
+        assert_eq!(intent, [0.13192018374812897, 0.9912603702316614]);
+    }
+}
+
+/// `ServerPlayer.getLastClientMoveIntent`: `Entity.getInputVector((left, 0, forward), 1, yaw)`.
+fn cart_rider_intent(keys: Keys, yaw: f32) -> [f64; 2] {
+    let left = f64::from(i8::from(keys.left) - i8::from(keys.right));
+    let forward = f64::from(i8::from(keys.forward) - i8::from(keys.backward));
+    let v = horizon_world::living_air::input_vector(Vec3::new(left, 0.0, forward), 1.0, yaw);
+    [v.x, v.z]
 }
 
 #[cfg(test)]

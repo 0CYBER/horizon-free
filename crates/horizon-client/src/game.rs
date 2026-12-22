@@ -2598,16 +2598,14 @@ fn ray_box(eye: [f64; 3], dir: [f64; 3], reach: f64, b: Aabb) -> Option<f64> {
     }
     (t0 <= t1).then_some(t0)
 }
-/// `Entity.calculateViewVector`, which `Minecraft.pick` aims with: float radians through `Mth.sin` and
-/// `Mth.cos`, vanilla's 65536-entry table. A placement's cursor and an interaction's point come from this ray, and
-/// the exact trigonometry below moved them by up to ~1e-4 of a block.
+/// `Entity.calculateViewVector`: float radians through `Mth.sin` and `Mth.cos`,
+/// vanilla's 65536-entry table.
 fn pick_view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
-    let v = horizon_world::view_direction::view_vector(pitch, yaw);
-    [v.x, v.y, v.z]
+    view_vector(yaw, pitch)
 }
 fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
-    let (y, p) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
-    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
+    let v = horizon_world::view_direction::view_vector(pitch, yaw);
+    [v.x, v.y, v.z]
 }
 /// `Level.canHaveWeather`: sky light, no ceiling, and not the End (the one
 /// level the rule names by id).
