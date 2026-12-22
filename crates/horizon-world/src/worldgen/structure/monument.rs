@@ -1858,7 +1858,7 @@ mod tests {
                 "{id}"
             );
         }
-        let mut empty = tag.clone();
+        let mut empty = tag;
         *empty.get_mut("Children").unwrap() = Tag::List(Vec::new());
         assert!(read(&empty).is_none());
     }
