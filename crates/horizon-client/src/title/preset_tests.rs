@@ -573,6 +573,47 @@ fn registered_world_preset_editor_commits_only_on_done_and_saves_its_dimensions(
             .enabled
     );
 }
+
+#[test]
+fn alt_cycling_uses_extended_world_preset_tag_from_selected_packs() {
+    let mut f = Fixture::new();
+    let data = f.root.join("mod-data/data/example/worldgen/world_preset");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("secret.json"),
+        r#"{"dimensions":{"minecraft:overworld":{"type":"minecraft:overworld","generator":{"type":"minecraft:debug"}}}}"#,
+    )
+    .unwrap();
+    let tags = f
+        .root
+        .join("mod-data/data/minecraft/tags/worldgen/world_preset");
+    fs::create_dir_all(&tags).unwrap();
+    fs::write(
+        tags.join("extended.json"),
+        r#"{"values":["example:secret"]}"#,
+    )
+    .unwrap();
+    f.title
+        .set_preset_data_source(crate::resource_source::ResourceSource::directory(
+            f.root.join("mod-data"),
+        ));
+    f.title.enter_singleplayer();
+    f.title.set_alt_down(true);
+    let Mode::Create { options, .. } = &mut f.title.mode else {
+        panic!("create")
+    };
+    assert!(!options.preset_order.iter().any(|id| id == "example:secret"));
+    assert!(options.alt_preset_order.iter().any(|id| id == "example:secret"));
+    options.cycle_preset(-1);
+    assert_eq!(options.preset_id(), "example:secret");
+    assert!(options.dimensions().is_some());
+    let packs = options.data_packs.clone();
+    f.title.set_data_packs(packs);
+    let Mode::Create { options, .. } = &f.title.mode else {
+        panic!("create")
+    };
+    assert_eq!(options.preset_id(), "example:secret", "kept on refresh");
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);

@@ -348,6 +348,7 @@ impl GeneratorData {
                     .or_insert(quantize_parameter_report(&fs::read_to_string(&path)?)?);
             }
         }
+        apply_multi_noise_parameter_lists(&mut presets, ov)?;
         let source_catalog =
             BiomeSourceCatalog::new(&biome_set, &biome_tags, &presets.keys().cloned().collect())?;
         let carvers = CarverCatalog::from_json(&read_bundle(dir, ov, "carvers")?)?;
@@ -897,5 +898,110 @@ impl GeneratorData {
             return None;
         }
         self.biome_tags.get(tag).map(Vec::as_slice)
+    }
+}
+
+/// Apply `data/<ns>/worldgen/multi_noise_biome_source_parameter_list/<path>.json`
+/// records from selected packs (`MultiNoiseBiomeSourceParameterList.DIRECT_CODEC`),
+/// refusing unknown preset names.
+fn apply_multi_noise_parameter_lists(
+    presets: &mut BTreeMap<String, String>,
+    ov: &WorldgenOverrides,
+) -> Result<(), GeneratorError> {
+    let mut entries = ov
+        .entries(overrides::MULTI_NOISE_PARAMETER_LISTS)
+        .peekable();
+    if entries.peek().is_none() {
+        return Ok(());
+    }
+    let builtin_overworld = presets.get("minecraft:overworld").cloned();
+    let builtin_nether = presets.get("minecraft:nether").cloned();
+    for (id, json) in entries {
+        let value: Value = serde_json::from_str(json)
+            .map_err(|e| resource(format!("multi_noise_biome_source_parameter_list {id}: {e}")))?;
+        let raw_preset = value.get("preset").and_then(Value::as_str).ok_or_else(|| {
+            resource(format!(
+                "multi_noise_biome_source_parameter_list {id}: missing preset"
+            ))
+        })?;
+        let preset_id = super::super::density::identifier(raw_preset).map_err(|e| {
+            resource(format!(
+                "multi_noise_biome_source_parameter_list {id}: invalid preset {raw_preset}: {e}"
+            ))
+        })?;
+        let table = match preset_id.as_str() {
+            "minecraft:overworld" => builtin_overworld.as_deref(),
+            "minecraft:nether" => builtin_nether.as_deref(),
+            _ => {
+                return Err(resource(format!(
+                    "multi_noise_biome_source_parameter_list {id}: unknown preset: {preset_id}"
+                )));
+            }
+        }
+        .ok_or_else(|| {
+            resource(format!(
+                "multi_noise_biome_source_parameter_list {id}: missing built-in preset {preset_id}"
+            ))
+        })?;
+        presets.insert(id.to_owned(), table.to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod multi_noise_parameter_list_tests {
+    use super::*;
+
+    #[test]
+    fn pack_multi_noise_parameter_lists_resolve_and_swap_builtins() {
+        let mut presets = BTreeMap::from([
+            (
+                "minecraft:overworld".to_owned(),
+                "overworld-table".to_owned(),
+            ),
+            ("minecraft:nether".to_owned(), "nether-table".to_owned()),
+        ]);
+        let mut ov = WorldgenOverrides::default();
+        ov.set(
+            overrides::MULTI_NOISE_PARAMETER_LISTS,
+            "pack:custom",
+            r#"{"preset":"overworld"}"#.to_owned(),
+        );
+        ov.set(
+            overrides::MULTI_NOISE_PARAMETER_LISTS,
+            "minecraft:overworld",
+            r#"{"preset":"minecraft:nether"}"#.to_owned(),
+        );
+        ov.set(
+            overrides::MULTI_NOISE_PARAMETER_LISTS,
+            "minecraft:nether",
+            r#"{"preset":"minecraft:overworld"}"#.to_owned(),
+        );
+        apply_multi_noise_parameter_lists(&mut presets, &ov).unwrap();
+        assert_eq!(presets["pack:custom"], "overworld-table");
+        assert_eq!(presets["minecraft:overworld"], "nether-table");
+        assert_eq!(presets["minecraft:nether"], "overworld-table");
+    }
+
+    #[test]
+    fn unknown_multi_noise_parameter_list_preset_refuses_load() {
+        let mut presets = BTreeMap::from([
+            (
+                "minecraft:overworld".to_owned(),
+                "overworld-table".to_owned(),
+            ),
+            ("minecraft:nether".to_owned(), "nether-table".to_owned()),
+        ]);
+        let mut ov = WorldgenOverrides::default();
+        ov.set(
+            overrides::MULTI_NOISE_PARAMETER_LISTS,
+            "pack:bad",
+            r#"{"preset":"pack:unknown"}"#.to_owned(),
+        );
+        let err = apply_multi_noise_parameter_lists(&mut presets, &ov).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown preset: pack:unknown"),
+            "{err}"
+        );
     }
 }

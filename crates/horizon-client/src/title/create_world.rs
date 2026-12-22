@@ -39,6 +39,8 @@ pub struct WorldOptions {
     pub presets: std::collections::BTreeMap<String, horizon_core::nbt::Tag>,
     /// The enabled `minecraft:normal` world-preset tag's selection order.
     pub preset_order: Vec<String>,
+    /// The enabled `minecraft:extended` world-preset tag's Alt-selection order.
+    pub alt_preset_order: Vec<String>,
     /// The open tab: Game, World or More.
     pub tab: usize,
     /// Survival locked to Hard, one life (`SelectedGameMode.HARDCORE`).
@@ -110,6 +112,10 @@ impl Default for WorldOptions {
             restored_preset: None,
             presets: Default::default(),
             preset_order: crate::save::WorldPreset::ALL
+                .iter()
+                .map(|p| p.id().into())
+                .collect(),
+            alt_preset_order: crate::save::WorldPreset::EXTENDED
                 .iter()
                 .map(|p| p.id().into())
                 .collect(),

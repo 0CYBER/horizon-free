@@ -20,10 +20,20 @@ pub const NOISE_SETTINGS: &str = "settings";
 /// The bundle and pack folder of world presets.
 pub const WORLD_PRESETS: &str = "world_presets";
 pub const WORLD_PRESET_FOLDER: &str = "worldgen/world_preset";
+/// The bundle and pack folder of flat level generator presets.
+pub const FLAT_LEVEL_GENERATOR_PRESETS: &str = "flat_level_generator_presets";
+pub const FLAT_LEVEL_GENERATOR_PRESET_FOLDER: &str = "worldgen/flat_level_generator_preset";
+/// The bundle and pack folder of multi-noise biome source parameter lists.
+pub const MULTI_NOISE_PARAMETER_LISTS: &str = "multi_noise_biome_source_parameter_lists";
+pub const MULTI_NOISE_PARAMETER_LIST_FOLDER: &str =
+    "worldgen/multi_noise_biome_source_parameter_list";
+/// The tag bundles for world presets and flat level generator presets.
+pub const WORLD_PRESET_TAGS: &str = "world_preset_tags";
+pub const FLAT_LEVEL_GENERATOR_PRESET_TAGS: &str = "flat_level_generator_preset_tags";
 
 /// Pack folders (`data/<ns>/<kind>/`) the chunk generator reads, and the
 /// bundle each joins.
-const KINDS: [(&str, &str); 17] = [
+const KINDS: [(&str, &str); 19] = [
     ("dimension", DIMENSIONS),
     ("dimension_type", DIMENSION_TYPES),
     ("worldgen/biome", "biomes"),
@@ -32,8 +42,16 @@ const KINDS: [(&str, &str); 17] = [
     ("worldgen/carver", "carvers"),
     ("worldgen/feature", "features"),
     ("worldgen/density_function", "densities"),
+    (
+        FLAT_LEVEL_GENERATOR_PRESET_FOLDER,
+        FLAT_LEVEL_GENERATOR_PRESETS,
+    ),
     ("worldgen/material_condition", "conditions"),
     ("worldgen/material_rule", "rules"),
+    (
+        MULTI_NOISE_PARAMETER_LIST_FOLDER,
+        MULTI_NOISE_PARAMETER_LISTS,
+    ),
     ("worldgen/noise", "noises"),
     ("worldgen/noise_settings", NOISE_SETTINGS),
     ("worldgen/placed_feature", "placed_features"),
@@ -44,11 +62,16 @@ const KINDS: [(&str, &str); 17] = [
     (WORLD_PRESET_FOLDER, WORLD_PRESETS),
 ];
 /// Tag folders the chunk generator reads, and the tag bundle each joins.
-const TAG_KINDS: [(&str, &str); 4] = [
+const TAG_KINDS: [(&str, &str); 6] = [
     ("tags/block", "block_tags"),
     ("tags/fluid", "fluid_tags"),
     ("tags/worldgen/biome", "biome_tags"),
     ("tags/worldgen/carver", "carver_tags"),
+    ("tags/worldgen/world_preset", WORLD_PRESET_TAGS),
+    (
+        "tags/worldgen/flat_level_generator_preset",
+        FLAT_LEVEL_GENERATOR_PRESET_TAGS,
+    ),
 ];
 /// The pack folders the worldgen resolver reads, in walk order.
 pub const PACK_KINDS: [&str; 5] = [
@@ -692,6 +715,34 @@ mod tests {
             add("data/minecraft/worldgen/world_preset/normal.json", "{}"),
             PackFile::Read
         );
+        assert_eq!(
+            add(
+                "data/p/worldgen/flat_level_generator_preset/glass.json",
+                "9"
+            ),
+            PackFile::Read
+        );
+        assert_eq!(
+            add(
+                "data/p/worldgen/multi_noise_biome_source_parameter_list/custom.json",
+                "10"
+            ),
+            PackFile::Read
+        );
+        assert_eq!(
+            add(
+                "data/minecraft/tags/worldgen/world_preset/normal.json",
+                "{}"
+            ),
+            PackFile::Read
+        );
+        assert_eq!(
+            add(
+                "data/minecraft/tags/worldgen/flat_level_generator_preset/visible.json",
+                "{}"
+            ),
+            PackFile::Read
+        );
         assert_eq!(add("data/p/function/f.mcfunction", ""), PackFile::Other);
         assert_eq!(
             o.add_file("file/p", "data/p/worldgen/noise/x.json", || None),
@@ -707,8 +758,12 @@ mod tests {
         assert_eq!(get("features"), [("minecraft:water_delta", "7")]);
         assert_eq!(get("state_providers"), [("p:stony_cliffs", "8")]);
         assert_eq!(get(WORLD_PRESETS), [("minecraft:normal", "{}")]);
+        assert_eq!(get(FLAT_LEVEL_GENERATOR_PRESETS), [("p:glass", "9")]);
+        assert_eq!(get(MULTI_NOISE_PARAMETER_LISTS), [("p:custom", "10")]);
         assert_eq!(get("structures"), []);
         assert_eq!(o.tags("biome_tags").count(), 1);
+        assert_eq!(o.tags(WORLD_PRESET_TAGS).count(), 1);
+        assert_eq!(o.tags(FLAT_LEVEL_GENERATOR_PRESET_TAGS).count(), 1);
     }
 
     /// The horizonwow preset pack catalog (issue #21526): the two

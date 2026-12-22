@@ -282,9 +282,13 @@ impl State {
     pub fn settings(&self) -> &FlatSettings {
         &self.settings
     }
-    pub(super) fn new(root: &Path, current: Option<FlatSettings>) -> Self {
+    pub(super) fn new(
+        root: &Path,
+        packs: &[&crate::datapack::DataPack],
+        current: Option<FlatSettings>,
+    ) -> Self {
         let settings = current.unwrap_or_default();
-        let (presets, blocks, biomes) = load(root);
+        let (presets, blocks, biomes) = load(root, packs);
         Self {
             page: Page::Layers,
             share: settings.to_share(),
@@ -355,80 +359,178 @@ impl State {
     }
 }
 
-/// `<root>/data/<namespace>/worldgen/flat_level_generator_preset/<path>.json`,
-/// in the order of the `visible` tag, plus the block and biome ids the share
-/// text is checked against.
-fn load(root: &Path) -> (Vec<Preset>, BTreeSet<String>, BTreeSet<String>) {
-    let mut presets = Vec::new();
-    let tag_path =
-        root.join("data/minecraft/tags/worldgen/flat_level_generator_preset/visible.json");
-    if let Ok(text) = std::fs::read_to_string(tag_path)
-        && let Ok(tag) = serde_json::from_str::<Value>(&text)
-    {
-        fn members(root: &Path, tag: &Value, active: &mut BTreeSet<String>) -> Vec<String> {
-            horizon_world::tag_layers::TagLayers::from_file(tag).build(|id| {
-                if !active.insert(id.to_owned()) {
-                    return Vec::new();
-                }
-                let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
-                let file = root.join(format!(
-                    "data/{namespace}/tags/worldgen/flat_level_generator_preset/{path}.json"
-                ));
-                let out = std::fs::read(file)
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                    .map(|v| members(root, &v, active))
-                    .unwrap_or_default();
-                active.remove(id);
-                out
-            })
-        }
-        for id in members(root, &tag, &mut BTreeSet::new()) {
-            let Some((namespace, path)) = id.split_once(':') else {
+/// Flat presets from `worldgen/flat_level_generator_preset` in selected packs
+/// over `<root>/data/<namespace>/worldgen/flat_level_generator_preset/<path>.json`,
+/// in the order of the merged `minecraft:visible` tag, plus the block and biome ids
+/// the share text is checked against.
+fn load(
+    root: &Path,
+    packs: &[&crate::datapack::DataPack],
+) -> (Vec<Preset>, BTreeSet<String>, BTreeSet<String>) {
+    let (files, filters) = crate::datapack::layered_pack_files(
+        packs,
+        &[
+            "tags/worldgen/flat_level_generator_preset",
+            "worldgen/flat_level_generator_preset",
+        ],
+    );
+    let mut tags = horizon_world::worldgen::tags::TagDefinitions::default();
+    load_builtin_flat_preset_tags(root, &filters, &mut tags);
+    let mut pack_presets = std::collections::BTreeMap::<String, Value>::new();
+    for (pack, file) in files {
+        let Some((namespace, rest)) = file.strip_prefix("data/").and_then(|f| f.split_once('/'))
+        else {
+            continue;
+        };
+        if let Some(path) = rest
+            .strip_prefix("worldgen/flat_level_generator_preset/")
+            .and_then(|p| p.strip_suffix(".json"))
+        {
+            let Some(value) = pack
+                .read(&file)
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else {
                 continue;
             };
+            pack_presets.insert(format!("{namespace}:{path}"), value);
+        } else if let Some(path) = rest
+            .strip_prefix("tags/worldgen/flat_level_generator_preset/")
+            .and_then(|p| p.strip_suffix(".json"))
+        {
+            let Some(json) = pack.read(&file).and_then(|b| String::from_utf8(b).ok()) else {
+                continue;
+            };
+            if let Err(error) = tags.apply_json(&format!("{namespace}:{path}"), &pack.id, &json) {
+                log::warn!("Invalid flat preset tag {file}: {error}");
+            }
+        }
+    }
+    let mut resolved = std::collections::BTreeMap::<String, Preset>::new();
+    let visible = match tags.build(|id, _| {
+        if resolved.contains_key(id) {
+            return Some(id.to_owned());
+        }
+        let value = if let Some(v) = pack_presets.get(id) {
+            v.clone()
+        } else {
+            if filters
+                .iter()
+                .any(|f| f.hides_resource("worldgen/flat_level_generator_preset", id, ".json"))
+            {
+                return None;
+            }
+            let (namespace, path) = id.split_once(':')?;
             let path = root.join(format!(
                 "data/{namespace}/worldgen/flat_level_generator_preset/{path}.json"
             ));
-            let Ok(text) = std::fs::read_to_string(path) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            let Some(settings) = preset_settings(&value) else {
-                continue;
-            };
-            presets.push(Preset {
+            let text = std::fs::read_to_string(path).ok()?;
+            serde_json::from_str::<Value>(&text).ok()?
+        };
+        let settings = preset_settings(&value)?;
+        resolved.insert(
+            id.to_owned(),
+            Preset {
                 id: id.to_owned(),
                 display: value["display"]
                     .as_str()
                     .unwrap_or("minecraft:grass_block")
                     .to_owned(),
                 settings,
-            });
+            },
+        );
+        Some(id.to_owned())
+    }) {
+        Ok(mut built) => built.tags.remove("minecraft:visible").unwrap_or_default(),
+        Err(error) => {
+            log::warn!("Invalid flat preset tags: {error}");
+            Vec::new()
         }
-    }
+    };
+    let presets = visible
+        .into_iter()
+        .filter_map(|id| resolved.get(&id).cloned())
+        .collect();
     let blocks = registry_ids(root, "minecraft:block");
     let biomes = json_keys(&root.join("worldgen/biomes.json"));
     (presets, blocks, biomes)
 }
+fn load_builtin_flat_preset_tags(
+    root: &Path,
+    filters: &[horizon_world::pack_filter::PackFilter],
+    tags: &mut horizon_world::worldgen::tags::TagDefinitions,
+) {
+    fn walk(
+        dir: &Path,
+        namespace: &str,
+        prefix: &str,
+        filters: &[horizon_world::pack_filter::PackFilter],
+        tags: &mut horizon_world::worldgen::tags::TagDefinitions,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if path.is_dir() {
+                let next = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                walk(&path, namespace, &next, filters, tags);
+            } else if let Some(stem) = name.strip_suffix(".json") {
+                let rel_id = if prefix.is_empty() {
+                    stem.to_owned()
+                } else {
+                    format!("{prefix}/{stem}")
+                };
+                let rel_path = format!("tags/worldgen/flat_level_generator_preset/{rel_id}.json");
+                if horizon_world::pack_filter::any_hides(filters, namespace, &rel_path) {
+                    continue;
+                }
+                if let Ok(json) = std::fs::read_to_string(&path)
+                    && let Err(error) =
+                        tags.apply_json(&format!("{namespace}:{rel_id}"), "vanilla", &json)
+                {
+                    log::warn!("Invalid built-in flat preset tag {rel_path}: {error}");
+                }
+            }
+        }
+    }
+    let Ok(namespaces) = std::fs::read_dir(root.join("data")) else {
+        return;
+    };
+    let mut namespaces: Vec<_> = namespaces.flatten().collect();
+    namespaces.sort_by_key(|e| e.file_name());
+    for entry in namespaces {
+        let Some(namespace) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let tag_dir = entry
+            .path()
+            .join("tags/worldgen/flat_level_generator_preset");
+        if tag_dir.is_dir() {
+            walk(&tag_dir, &namespace, "", filters, tags);
+        }
+    }
+}
 fn preset_settings(value: &Value) -> Option<FlatSettings> {
     let settings = value.get("settings")?;
-    let layers = settings
-        .get("layers")?
-        .as_array()?
+    let list = settings.get("layers")?.as_array()?;
+    let layers = list
         .iter()
-        .filter_map(|layer| {
+        .map(|layer| {
             Some(FlatLayer {
                 block: layer.get("block")?.as_str()?.to_owned(),
                 height: layer.get("height")?.as_i64()? as i32,
             })
         })
-        .collect::<Vec<_>>();
-    if layers.is_empty() {
-        return None;
-    }
+        .collect::<Option<Vec<_>>>()?;
     let structure_overrides = settings
         .get("structure_overrides")
         .map(|value| match value {
@@ -1103,7 +1205,7 @@ fn item_name(id: &str) -> String {
     pretty(name)
 }
 fn preset_name(id: &str) -> String {
-    let key = format!("flat_world_preset.{}", id.replace(':', "."));
+    let key = format!("flat_world_preset.{}", id.replace([':', '/'], "."));
     lang::get_or(&key, &pretty(id.strip_prefix("minecraft:").unwrap_or(id)))
 }
 fn pretty(name: &str) -> String {
@@ -1253,7 +1355,7 @@ mod tests {
     /// (`Entry.select`), so stepping through the list keeps what was typed there.
     #[test]
     fn only_a_press_puts_a_preset_in_the_share_box() {
-        let mut state = State::new(Path::new("missing"), None);
+        let mut state = State::new(Path::new("missing"), &[], None);
         let mut settings = FlatSettings::default();
         settings.layers.clear();
         let share = settings.to_share();
@@ -1311,5 +1413,66 @@ mod tests {
         assert_eq!(layer_item("dirt"), "minecraft:dirt");
         assert_eq!(layer_item("minecraft:water"), "minecraft:water_bucket");
         assert_eq!(layer_item("minecraft:lava"), "minecraft:lava_bucket");
+    }
+
+    #[test]
+    fn flat_presets_load_and_filter_from_selected_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "root/data/minecraft/tags/worldgen/flat_level_generator_preset/visible.json",
+            r#"{"values":["minecraft:classic_flat","minecraft:the_void"]}"#,
+        );
+        write(
+            "root/data/minecraft/worldgen/flat_level_generator_preset/classic_flat.json",
+            r#"{"display":"minecraft:grass_block","settings":{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1}]}}"#,
+        );
+        write(
+            "root/data/minecraft/worldgen/flat_level_generator_preset/the_void.json",
+            r#"{"display":"minecraft:barrier","settings":{"biome":"minecraft:the_void","layers":[]}}"#,
+        );
+        write("pack_a/pack.mcmeta", r#"{"pack":{"description":"a"}}"#);
+        write(
+            "pack_a/data/minecraft/tags/worldgen/flat_level_generator_preset/visible.json",
+            r#"{"values":["pack:glass",{"id":"pack:blocked","required":false}]}"#,
+        );
+        write(
+            "pack_a/data/pack/worldgen/flat_level_generator_preset/glass.json",
+            r#"{"display":"minecraft:glass","settings":{"biome":"minecraft:desert","layers":[{"block":"minecraft:glass","height":2}]}}"#,
+        );
+        write(
+            "pack_a/data/pack/worldgen/flat_level_generator_preset/blocked.json",
+            r#"{"display":"minecraft:stone","settings":{"biome":"minecraft:plains","layers":[{"block":"minecraft:stone","height":1}]}}"#,
+        );
+        write(
+            "pack_a/data/minecraft/worldgen/flat_level_generator_preset/classic_flat.json",
+            r#"{"display":"minecraft:sand","settings":{"biome":"minecraft:desert","layers":[{"block":"minecraft:sand","height":3}]}}"#,
+        );
+        write(
+            "pack_b/pack.mcmeta",
+            r#"{"pack":{"description":"b"},"filter":{"block":[{"namespace":"^pack$","path":"^worldgen/flat_level_generator_preset/blocked\\.json$"}]}}"#,
+        );
+        let pack_a = crate::datapack::DataPack::from_source(
+            "file/a".into(),
+            crate::resource_source::ResourceSource::directory(dir.path().join("pack_a")),
+        );
+        let pack_b = crate::datapack::DataPack::from_source(
+            "file/b".into(),
+            crate::resource_source::ResourceSource::directory(dir.path().join("pack_b")),
+        );
+        let state = State::new(&dir.path().join("root"), &[&pack_a, &pack_b], None);
+        let ids: Vec<&str> = state.presets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["minecraft:classic_flat", "minecraft:the_void", "pack:glass"]
+        );
+        assert_eq!(state.presets[0].display, "minecraft:sand");
+        assert_eq!(state.presets[0].settings.biome, "minecraft:desert");
+        assert_eq!(state.presets[2].display, "minecraft:glass");
+        assert_eq!(state.presets[2].settings.layers[0].block, "minecraft:glass");
     }
 }

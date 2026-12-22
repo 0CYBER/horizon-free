@@ -1782,7 +1782,7 @@ pub fn selected_split<'a>(
 /// The files of `packs` under `kinds`, lowest priority first, with each pack's
 /// `filter` section hiding matching files from every pack below it (and never
 /// its own), matching [`DataStore::load`].
-fn layered_pack_files<'a>(
+pub fn layered_pack_files<'a>(
     packs: &[&'a DataPack],
     kinds: &[&str],
 ) -> (Vec<(&'a DataPack, String)>, Vec<PackFilter>) {
