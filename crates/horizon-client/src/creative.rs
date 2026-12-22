@@ -2248,13 +2248,7 @@ mod tests {
     use horizon_core::nbt::Tag;
 
     fn stack(item: &str, count: u32) -> ItemStack {
-        ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: format!("minecraft:{item}").into(),
-            count,
-            damage: 0,
-            extra: None,
-        }
+        ItemStack::new_arc(format!("minecraft:{item}").into(), count)
     }
 
     #[test]
