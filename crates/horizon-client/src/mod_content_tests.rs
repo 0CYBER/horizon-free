@@ -386,7 +386,7 @@ fn state_light_compiles_in_final_order_and_relights_across_a_chunk_boundary() {
             world.insert((x, z), Arc::new(chunk));
         }
     }
-    let lit: Vec<_> = world
+    world = world
         .keys()
         .map(|&(x, z)| {
             let region = std::array::from_fn(|dz| {
@@ -402,7 +402,6 @@ fn state_light_compiles_in_final_order_and_relights_across_a_chunk_boundary() {
             ((x, z), Arc::new(chunk))
         })
         .collect();
-    world = lit.into_iter().collect();
     let level = |world: &HashMap<(i32, i32), Arc<Chunk>>, x: i32| {
         world[&(x >> 4, 0)].light(x & 15, 64, 8) & 15
     };
