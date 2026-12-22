@@ -9,6 +9,7 @@
 use core::arch::aarch64::*;
 
 pub(crate) mod light;
+pub(crate) mod nibble;
 
 use crate::{Isa, Simd, WithSimd, private};
 

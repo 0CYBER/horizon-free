@@ -22,6 +22,11 @@ All arithmetic enforces strict IEEE-754 separate multiply and add (never contrac
 
 The `unpack` module provides pure-integer bit-array and palette-plane primitives across all 7 backends: `unpack_u4_to_u16`, `unpack_u4_mapped_u32`, `unpack_u8_to_u16`, `scan_u4_plane_hits`, and section-level `scan_u4_section_heights` (single dispatch across all 16 Y-planes with zero inter-plane `vzeroupper`).
 
+Specialized slice-level modules cover bulk bit/nibble kernels without adding integer lane types to `Simd`:
+- `unpack`: 4-bit / 8-bit `SimpleBitStorage` and mapped `PalettedContainer` unpacking.
+- `nibble`: 4-bit light nibble row packing (`pack_nibbles_from_u8_rows`, `pack_both_nibbles_from_u8_rows`), fused single-pass strided section classification & packing (`classify_and_pack_strided_section`), bulk row unpacking (`unpack_nibble_rows_to_u8`), and `DataLayer` / row merging (`merge_nibble_layers`, `merge_nibble_rows`).
+- `swar`: 100% safe, zero-cost `Swar4x16` / `Swar8x8` lane-packed `u64` wrappers used both as the portable `Scalar` reference and for zero-dispatch inline single-row unpacking.
+
 ## Writing a kernel
 
 Use [`kernel!`] + [`F32<S>`] + [`Wisdom`] — no manual `WithSimd` structs or `OnceLock` boilerplate:

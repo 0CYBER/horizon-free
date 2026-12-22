@@ -1127,27 +1127,41 @@ fn light_chunk_with_scratch(
 /// worker snapshot sections.
 fn pack_lighting(sections: usize, h: usize, light: &[u8], sky_light: bool) -> Vec<Light> {
     let open = if sky_light { 0xF0 } else { 0x00 };
-    let mut data = [open; 4096];
+    let mut sky_rows = [0u64; 256];
+    let mut block_rows = [0u64; 256];
     (0..sections)
         .map(|si| {
-            if si * 16 >= h {
+            let y0 = si * 16;
+            if y0 >= h {
                 return Light::Uniform(open);
             }
-            for ly in 0..16 {
-                let y = si * 16 + ly;
-                if y >= h {
-                    let out_row = ly << 8;
-                    data[out_row..out_row + 256].fill(open);
-                    continue;
-                }
-                let y_offset = y * (W * W);
-                for lz in 0..16 {
-                    let p_row = y_offset + (16 + lz) * W + 16;
-                    let out_row = (ly << 8) | (lz << 4);
-                    data[out_row..out_row + 16].copy_from_slice(&light[p_row..p_row + 16]);
-                }
+            let valid_y = (h - y0).min(16);
+            let base = y0 * (W * W) + 16 * W + 16;
+            let kind = horizon_simd::nibble::classify_and_pack_strided_section(
+                light,
+                base,
+                W * W,
+                W,
+                valid_y,
+                open,
+                &mut sky_rows,
+                &mut block_rows,
+            );
+            match (kind.sky_varies, kind.block_varies) {
+                (false, false) => Light::Uniform(kind.first),
+                (true, false) => Light::Sky(
+                    crate::chunk::NibbleRows::from_rows(&sky_rows),
+                    kind.first & 15,
+                ),
+                (false, true) => Light::Block(
+                    crate::chunk::NibbleRows::from_rows(&block_rows),
+                    kind.first >> 4,
+                ),
+                (true, true) => Light::Full(Box::new(crate::chunk::FullLight {
+                    sky: crate::chunk::NibbleRows::from_rows(&sky_rows),
+                    block: crate::chunk::NibbleRows::from_rows(&block_rows),
+                })),
             }
-            Light::from_slice(&data)
         })
         .collect()
 }
@@ -1279,13 +1293,42 @@ pub fn light_from_layers<L: AsRef<[u8]>>(
             continue;
         }
         let mut data = [0u8; 4096];
-        for (i, packed) in data.iter_mut().enumerate() {
-            let s = sky.map_or(above[i & 255], |a| nibble(a.as_ref(), i));
-            let b = block.as_ref().map_or(0, |a| nibble(a.as_ref(), i));
-            *packed = s << 4 | b;
+        let sky_arr: Option<&[u8; 2048]> = sky.and_then(|s| s.as_ref().try_into().ok());
+        let blk_arr: Option<&[u8; 2048]> = block.as_ref().and_then(|b| b.as_ref().try_into().ok());
+        match (sky_arr, blk_arr) {
+            (Some(s), Some(b)) => {
+                horizon_simd::nibble::merge_nibble_layers(s, b, &mut data);
+            }
+            (None, Some(b)) if sky.is_none() => {
+                let mut sky_layer = [0u8; 2048];
+                let mut plane = [0u8; 128];
+                for (dst, pair) in plane.iter_mut().zip(above.as_chunks::<2>().0) {
+                    *dst = (pair[0] & 15) | ((pair[1] & 15) << 4);
+                }
+                for chunk in sky_layer.as_chunks_mut::<128>().0 {
+                    *chunk = plane;
+                }
+                horizon_simd::nibble::merge_nibble_layers(&sky_layer, b, &mut data);
+            }
+            (None, None) if sky.is_none() && block.is_none() => {
+                let mut plane = [0u8; 256];
+                for (dst, &a) in plane.iter_mut().zip(&above) {
+                    *dst = a << 4;
+                }
+                for chunk in data.as_chunks_mut::<256>().0 {
+                    *chunk = plane;
+                }
+            }
+            _ => {
+                for (i, packed) in data.iter_mut().enumerate() {
+                    let s = sky.map_or(above[i & 255], |a| nibble(a.as_ref(), i));
+                    let b = block.as_ref().map_or(0, |a| nibble(a.as_ref(), i));
+                    *packed = s << 4 | b;
+                }
+            }
         }
-        for (i, a) in above.iter_mut().enumerate() {
-            *a = data[i] >> 4;
+        for (a, &d) in above.iter_mut().zip(&data[..256]) {
+            *a = d >> 4;
         }
         let new_light = Light::from_slice(&data);
         let current = &chunk.sections[si];
@@ -1318,13 +1361,40 @@ pub fn update_light_layers<L: AsRef<[u8]>>(
         }
         let old = &chunk.sections[si].light;
         let mut data = [0u8; 4096];
-        for (i, packed) in data.iter_mut().enumerate() {
-            let was = old.get(i);
-            let s = sky.map_or(was >> 4, |a| nibble(a.as_ref(), i));
-            let b = block.as_ref().map_or(was & 15, |a| nibble(a.as_ref(), i));
-            *packed = s << 4 | b;
+        let sky_arr: Option<&[u8; 2048]> = sky.and_then(|s| s.as_ref().try_into().ok());
+        let blk_arr: Option<&[u8; 2048]> = block.as_ref().and_then(|b| b.as_ref().try_into().ok());
+        match (sky_arr, blk_arr) {
+            (Some(s), Some(b)) => {
+                horizon_simd::nibble::merge_nibble_layers(s, b, &mut data);
+            }
+            (Some(s), None) if block.is_none() => {
+                let mut old_block = [0u8; 2048];
+                old.write_layer(false, &mut old_block);
+                horizon_simd::nibble::merge_nibble_layers(s, &old_block, &mut data);
+            }
+            (None, Some(b)) if sky.is_none() => {
+                let mut old_sky = [0u8; 2048];
+                old.write_layer(true, &mut old_sky);
+                horizon_simd::nibble::merge_nibble_layers(&old_sky, b, &mut data);
+            }
+            _ => {
+                for (i, packed) in data.iter_mut().enumerate() {
+                    let was = old.get(i);
+                    let s = sky.map_or(was >> 4, |a| nibble(a.as_ref(), i));
+                    let b = block.as_ref().map_or(was & 15, |a| nibble(a.as_ref(), i));
+                    *packed = s << 4 | b;
+                }
+            }
         }
-        if (0..4096).all(|i| old.get(i) == data[i]) {
+        let unchanged = match old {
+            Light::Uniform(v) => data.iter().all(|&b| b == *v),
+            _ => {
+                let mut prev = [0u8; 4096];
+                old.copy_run(0, &mut prev);
+                prev == data
+            }
+        };
+        if unchanged {
             continue;
         }
         let section = Arc::make_mut(&mut chunk.sections[si]);
@@ -2974,6 +3044,221 @@ pub(crate) mod tests {
             Vec::<usize>::new(),
             "no sky storage"
         );
+    }
+
+    #[test]
+    fn pack_lighting_matches_staging_reference_including_partial_heights() {
+        fn ref_pack_lighting(
+            sections: usize,
+            h: usize,
+            light: &[u8],
+            sky_light: bool,
+        ) -> Vec<Light> {
+            let open = if sky_light { 0xF0 } else { 0x00 };
+            let mut data = [open; 4096];
+            (0..sections)
+                .map(|si| {
+                    if si * 16 >= h {
+                        return Light::Uniform(open);
+                    }
+                    for ly in 0..16 {
+                        let y = si * 16 + ly;
+                        if y >= h {
+                            let out_row = ly << 8;
+                            data[out_row..out_row + 256].fill(open);
+                            continue;
+                        }
+                        let y_offset = y * (W * W);
+                        for lz in 0..16 {
+                            let p_row = y_offset + (16 + lz) * W + 16;
+                            let out_row = (ly << 8) | (lz << 4);
+                            data[out_row..out_row + 16].copy_from_slice(&light[p_row..p_row + 16]);
+                        }
+                    }
+                    Light::from_slice(&data)
+                })
+                .collect()
+        }
+
+        let mut rng = 0x517C_C1B7_2722_0A95u64;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 56) as u8
+        };
+
+        for h in [0usize, 1, 7, 15, 16, 23, 32, 39] {
+            let sections = 4;
+            let mut buf = vec![0xAAu8; h * (W * W)];
+            for si in 0..sections {
+                for ly in 0..16 {
+                    let y = si * 16 + ly;
+                    if y >= h {
+                        break;
+                    }
+                    for lz in 0..16 {
+                        let row = y * (W * W) + (16 + lz) * W + 16;
+                        for lx in 0..16 {
+                            buf[row + lx] = match si {
+                                0 => 0x00,                   // uniform
+                                1 => (next() & 0xF0) | 0x04, // sky-only
+                                2 => 0xC0 | (next() & 0x0F), // block-only
+                                _ => next(),                 // full random
+                            };
+                        }
+                    }
+                }
+            }
+            for sky_light in [false, true] {
+                let got = pack_lighting(sections, h, &buf, sky_light);
+                let want = ref_pack_lighting(sections, h, &buf, sky_light);
+                assert_eq!(got.len(), want.len());
+                for (si, (g, w)) in got.iter().zip(&want).enumerate() {
+                    assert!(
+                        light_exact_eq(g, w),
+                        "pack_lighting mismatch h={h} sky_light={sky_light} si={si}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn layer_import_and_update_match_scalar_reference_all_combinations() {
+        let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rand_layer = |len: usize| -> Vec<u8> {
+            (0..len)
+                .map(|_| {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    (rng >> 56) as u8
+                })
+                .collect()
+        };
+
+        // Non-uniform `above` array exercising every nibble 0..15.
+        let above_init: [u8; 256] = std::array::from_fn(|i| ((i * 7 + 3) & 15) as u8);
+
+        for sky_light in [false, true] {
+            // Cover (None, None), (Some(2048), None), (None, Some(2048)), (Some(2048), Some(2048)),
+            // uniform sky, and short/padded non-2048 layers in one column.
+            let mut layers: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = vec![(None, None); SECTIONS];
+            layers[12] = (Some(rand_layer(2048)), Some(rand_layer(2048)));
+            layers[11] = (None, Some(rand_layer(2048)));
+            layers[10] = (None, None);
+            layers[9] = (Some(rand_layer(2048)), None);
+            layers[8] = (Some(vec![0x66; 2048]), Some(rand_layer(2048)));
+            layers[7] = (Some(rand_layer(2048)), Some(vec![0x22; 2048]));
+            layers[6] = (None, Some(rand_layer(2048)));
+            layers[5] = (Some(rand_layer(2048)), Some(rand_layer(2050))); // non-2048 fallback arm
+
+            // Reference scalar computation for `light_from_layers`.
+            let mut ref_above = above_init;
+            let mut expected_sections = vec![[0u8; 4096]; SECTIONS];
+            for si in (0..SECTIONS).rev() {
+                let sky = layers[si].0.as_ref().filter(|_| sky_light);
+                let block = layers[si].1.as_ref();
+                let mut data = [0u8; 4096];
+                for (i, packed) in data.iter_mut().enumerate() {
+                    let s = sky.map_or(ref_above[i & 255], |a| nibble(a, i));
+                    let b = block.map_or(0, |a| nibble(a, i));
+                    *packed = (s << 4) | b;
+                }
+                for (i, a) in ref_above.iter_mut().enumerate() {
+                    *a = data[i] >> 4;
+                }
+                expected_sections[si] = data;
+            }
+
+            let mut chunk = Chunk::empty(0, 0);
+            light_from_layers(&mut chunk, &layers, above_init, sky_light);
+            for (si, want) in expected_sections.iter().enumerate() {
+                assert_eq!(
+                    *chunk.sections[si].light.to_array(),
+                    *want,
+                    "light_from_layers mismatch sky_light={sky_light} si={si}"
+                );
+            }
+
+            // Now test `update_light_layers` starting from all 4 `Light` variants
+            // (Uniform, Sky, Block, Full) and every update combination + no-op unchanged updates.
+            let sky_u = rand_layer(2048);
+            let blk_u = rand_layer(2048);
+            let uniform_arr = [0x94u8; 4096];
+            let sky_only_arr: [u8; 4096] =
+                std::array::from_fn(|i| (((i * 3) & 15) as u8) << 4 | 0x05);
+            let blk_only_arr: [u8; 4096] = std::array::from_fn(|i| 0xB0 | (((i * 5) & 15) as u8));
+            let full_arr: [u8; 4096] = std::array::from_fn(|i| {
+                ((((i * 7) & 15) as u8) << 4) | (((i * 11 + 1) & 15) as u8)
+            });
+
+            let seed_lights = [
+                Light::Uniform(0x94),
+                Light::from_slice(&sky_only_arr),
+                Light::from_slice(&blk_only_arr),
+                Light::full(&full_arr),
+            ];
+            let seed_arrays = [uniform_arr, sky_only_arr, blk_only_arr, full_arr];
+
+            for (v_idx, (seed_light, seed_arr)) in seed_lights.iter().zip(&seed_arrays).enumerate()
+            {
+                let mut c = Chunk::empty(0, 0);
+                for si in 0..8 {
+                    Arc::make_mut(&mut c.sections[si]).light = seed_light.clone();
+                }
+                // Extract exact layers of `seed_light` for unchanged no-op cases.
+                let mut same_sky = [0u8; 2048];
+                let mut same_blk = [0u8; 2048];
+                seed_light.write_layer(true, &mut same_sky);
+                seed_light.write_layer(false, &mut same_blk);
+
+                let mut updates: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> =
+                    vec![(None, None); SECTIONS];
+                updates[0] = (Some(sky_u.clone()), Some(blk_u.clone())); // both changed
+                updates[1] = (Some(sky_u.clone()), None); // sky only changed
+                updates[2] = (None, Some(blk_u.clone())); // block only changed
+                updates[3] = (Some(same_sky.to_vec()), Some(same_blk.to_vec())); // unchanged both
+                updates[4] = (Some(same_sky.to_vec()), None); // unchanged sky
+                updates[5] = (None, Some(same_blk.to_vec())); // unchanged block
+                updates[6] = (Some(rand_layer(2050)), None); // non-2048 fallback arm
+
+                let mut want_changed = Vec::new();
+                let mut want_after = vec![*seed_arr; 8];
+                for si in 0..8 {
+                    let s_opt = updates[si].0.as_ref().filter(|_| sky_light);
+                    let b_opt = updates[si].1.as_ref();
+                    if s_opt.is_none() && b_opt.is_none() {
+                        continue;
+                    }
+                    let mut next = [0u8; 4096];
+                    for (i, dst) in next.iter_mut().enumerate() {
+                        let was = seed_arr[i];
+                        let s = s_opt.map_or(was >> 4, |a| nibble(a, i));
+                        let b = b_opt.map_or(was & 15, |a| nibble(a, i));
+                        *dst = (s << 4) | b;
+                    }
+                    if next != *seed_arr {
+                        want_changed.push(si);
+                        want_after[si] = next;
+                    }
+                }
+
+                let got_changed = update_light_layers(&mut c, &updates, sky_light);
+                assert_eq!(
+                    got_changed, want_changed,
+                    "update_light_layers changed mismatch sky_light={sky_light} variant={v_idx}"
+                );
+                for si in 0..8 {
+                    assert_eq!(
+                        *c.sections[si].light.to_array(),
+                        want_after[si],
+                        "update_light_layers data mismatch sky_light={sky_light} variant={v_idx} si={si}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

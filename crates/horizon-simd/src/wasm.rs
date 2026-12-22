@@ -8,6 +8,8 @@
 use core::arch::wasm32::*;
 
 pub(crate) mod light;
+#[cfg(target_endian = "little")]
+pub(crate) mod nibble;
 
 use crate::{Isa, Simd, WithSimd, private};
 

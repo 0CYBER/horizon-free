@@ -36,7 +36,7 @@ impl std::fmt::Debug for NibbleRows {
 
 #[inline(always)]
 fn spread(v: u8) -> u64 {
-    u64::from(v & 15) * 0x1111_1111_1111_1111
+    horizon_simd::swar::Swar4x16::splat(v).to_raw()
 }
 
 impl NibbleRows {
@@ -59,15 +59,17 @@ impl NibbleRows {
         Self::from_packed(light, 0)
     }
 
+    /// Both high (sky) and low (block) nibbles of packed light in a single SIMD pass.
+    pub fn from_high_and_low(light: &[u8; 4096]) -> (Self, Self) {
+        let mut sky = [0u64; ROWS];
+        let mut block = [0u64; ROWS];
+        horizon_simd::nibble::pack_both_nibbles_from_u8_rows(light, &mut sky, &mut block);
+        (Self::from_rows(&sky), Self::from_rows(&block))
+    }
+
     fn from_packed(light: &[u8; 4096], shift: u32) -> Self {
         let mut rows = [0u64; ROWS];
-        for (row, line) in rows.iter_mut().zip(light.as_chunks::<16>().0) {
-            let mut r = 0u64;
-            for (k, &v) in line.iter().enumerate() {
-                r |= u64::from((v >> shift) & 15) << (k * 4);
-            }
-            *row = r;
-        }
+        horizon_simd::nibble::pack_nibbles_from_u8_rows(light, shift, &mut rows);
         Self::from_rows(&rows)
     }
 
@@ -180,14 +182,59 @@ impl NibbleRows {
         out
     }
 
+    /// Materializes `dst.len()` consecutive rows starting at `start_row` without per-row width
+    /// dispatch.
+    fn resolve_rows(&self, start_row: usize, dst: &mut [u64]) {
+        match self.bits {
+            RAW => dst.copy_from_slice(&self.words[start_row..start_row + dst.len()]),
+            0 => dst.fill(self.words[0]),
+            1 => {
+                let pal = &self.words[4..];
+                for (k, slot) in dst.iter_mut().enumerate() {
+                    let r = start_row + k;
+                    let id = (self.words[r >> 6] >> (r & 63)) & 1;
+                    *slot = pal[id as usize];
+                }
+            }
+            2 => {
+                let pal = &self.words[8..];
+                for (k, slot) in dst.iter_mut().enumerate() {
+                    let r = start_row + k;
+                    let id = (self.words[r >> 5] >> ((r & 31) << 1)) & 3;
+                    *slot = pal[id as usize];
+                }
+            }
+            4 => {
+                let pal = &self.words[16..];
+                for (k, slot) in dst.iter_mut().enumerate() {
+                    let r = start_row + k;
+                    let id = (self.words[r >> 4] >> ((r & 15) << 2)) & 15;
+                    *slot = pal[id as usize];
+                }
+            }
+            8 => {
+                let pal = &self.words[32..];
+                for (k, slot) in dst.iter_mut().enumerate() {
+                    let r = start_row + k;
+                    let id = (self.words[r >> 3] >> ((r & 7) << 3)) & 0xFF;
+                    *slot = pal[id as usize];
+                }
+            }
+            bits => unreachable!("unexpected NibbleRows index width {bits}"),
+        }
+    }
+
     /// `out[k] = nibble(at + k) << shift | rest`, or `|=` it when `or` (two kinds into one packed run).
     #[inline]
     pub fn copy_run(&self, at: usize, out: &mut [u8], shift: u32, rest: u8, or: bool) {
+        if out.is_empty() {
+            return;
+        }
         let mut i = at;
         let mut dst = out;
-        while !dst.is_empty() {
+        let start = i & 15;
+        if start != 0 {
             let row = self.row(i >> 4);
-            let start = i & 15;
             let take = (16 - start).min(dst.len());
             let (now, later) = dst.split_at_mut(take);
             for (k, cell) in now.iter_mut().enumerate() {
@@ -196,6 +243,151 @@ impl NibbleRows {
             }
             i += take;
             dst = later;
+        }
+
+        let full_rows = dst.len() >> 4;
+        if full_rows > 0 {
+            let r0 = i >> 4;
+            let (bulk, tail) = dst.split_at_mut(full_rows << 4);
+            // Handle 1..3 full rows (e.g. single 16B rows in `Padded::fill` and
+            // `classes_differing_light`) inline via safe SWAR with zero runtime dispatch;
+            // dispatch outer SIMD only for bulk multi-row runs (`>= 4` rows / `>= 64` bytes).
+            if full_rows < 4 {
+                for (k, chunk) in bulk.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+                    horizon_simd::swar::Swar4x16::from_raw(self.row(r0 + k))
+                        .unpack_into_16(chunk, shift, rest, or);
+                }
+            } else if self.bits == RAW {
+                horizon_simd::nibble::unpack_nibble_rows_to_u8(
+                    &self.words[r0..r0 + full_rows],
+                    bulk,
+                    shift,
+                    rest,
+                    or,
+                );
+            } else if self.bits == 0 && !or {
+                let mut pattern = [0u8; 16];
+                horizon_simd::swar::Swar4x16::from_raw(self.words[0]).unpack_into_16(
+                    &mut pattern,
+                    shift,
+                    rest,
+                    false,
+                );
+                for chunk in bulk.as_chunks_mut::<16>().0 {
+                    *chunk = pattern;
+                }
+            } else {
+                let mut row_buf = [0u64; ROWS];
+                let mut done = 0;
+                while done < full_rows {
+                    let batch = (full_rows - done).min(ROWS);
+                    self.resolve_rows(r0 + done, &mut row_buf[..batch]);
+                    horizon_simd::nibble::unpack_nibble_rows_to_u8(
+                        &row_buf[..batch],
+                        &mut bulk[done << 4..(done + batch) << 4],
+                        shift,
+                        rest,
+                        or,
+                    );
+                    done += batch;
+                }
+            }
+            i += full_rows << 4;
+            dst = tail;
+        }
+
+        if !dst.is_empty() {
+            let row = self.row(i >> 4);
+            for (k, cell) in dst.iter_mut().enumerate() {
+                let v = (((row >> (k << 2)) & 15) as u8) << shift | rest;
+                *cell = if or { *cell | v } else { v };
+            }
+        }
+    }
+
+    /// Fused single-pass `out[k] = (sky(at + k) << 4) | block(at + k)` without read-modify-write.
+    #[inline]
+    pub(crate) fn copy_both_runs(sky: &Self, block: &Self, at: usize, out: &mut [u8]) {
+        if out.is_empty() {
+            return;
+        }
+        let mut i = at;
+        let mut dst = out;
+        let start = i & 15;
+        if start != 0 {
+            let r = i >> 4;
+            let s_row = sky.row(r);
+            let b_row = block.row(r);
+            let take = (16 - start).min(dst.len());
+            let (now, later) = dst.split_at_mut(take);
+            for (k, cell) in now.iter_mut().enumerate() {
+                let sh = (start + k) << 2;
+                let s = ((s_row >> sh) & 15) as u8;
+                let b = ((b_row >> sh) & 15) as u8;
+                *cell = (s << 4) | b;
+            }
+            i += take;
+            dst = later;
+        }
+
+        let full_rows = dst.len() >> 4;
+        if full_rows > 0 {
+            let r0 = i >> 4;
+            let (bulk, tail) = dst.split_at_mut(full_rows << 4);
+            if full_rows < 4 {
+                for (k, chunk) in bulk.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+                    horizon_simd::swar::Swar4x16::merge_into_16(
+                        horizon_simd::swar::Swar4x16::from_raw(sky.row(r0 + k)),
+                        horizon_simd::swar::Swar4x16::from_raw(block.row(r0 + k)),
+                        chunk,
+                    );
+                }
+            } else if sky.bits == RAW && block.bits == RAW {
+                horizon_simd::nibble::merge_nibble_rows(
+                    &sky.words[r0..r0 + full_rows],
+                    &block.words[r0..r0 + full_rows],
+                    bulk,
+                );
+            } else {
+                let mut sky_buf = [0u64; ROWS];
+                let mut blk_buf = [0u64; ROWS];
+                let mut done = 0;
+                while done < full_rows {
+                    let batch = (full_rows - done).min(ROWS);
+                    let s_slice: &[u64] = if sky.bits == RAW {
+                        &sky.words[r0 + done..r0 + done + batch]
+                    } else {
+                        sky.resolve_rows(r0 + done, &mut sky_buf[..batch]);
+                        &sky_buf[..batch]
+                    };
+                    let b_slice: &[u64] = if block.bits == RAW {
+                        &block.words[r0 + done..r0 + done + batch]
+                    } else {
+                        block.resolve_rows(r0 + done, &mut blk_buf[..batch]);
+                        &blk_buf[..batch]
+                    };
+                    horizon_simd::nibble::merge_nibble_rows(
+                        s_slice,
+                        b_slice,
+                        &mut bulk[done << 4..(done + batch) << 4],
+                    );
+                    done += batch;
+                }
+            }
+            i += full_rows << 4;
+            dst = tail;
+        }
+
+        if !dst.is_empty() {
+            let r = i >> 4;
+            let s_row = sky.row(r);
+            let b_row = block.row(r);
+            for (k, cell) in dst.iter_mut().enumerate() {
+                let sh = k << 2;
+                let s = ((s_row >> sh) & 15) as u8;
+                let b = ((b_row >> sh) & 15) as u8;
+                *cell = (s << 4) | b;
+            }
         }
     }
 
@@ -328,6 +520,78 @@ mod tests {
             NibbleRows::from_layer(&layer),
             NibbleRows::from_layer(&other)
         );
+    }
+
+    #[test]
+    fn copy_run_and_copy_both_runs_all_widths_and_spans() {
+        let cases = [
+            (1usize, 0u8, 101u64),
+            (2, 1, 103),
+            (4, 2, 107),
+            (12, 4, 109),
+            (80, 8, 113),
+            (256, RAW, 127),
+        ];
+        let spans = [
+            (0usize, 0usize),
+            (0, 1),
+            (5, 1),
+            (15, 2),
+            (0, 16),
+            (16, 16),
+            (17, 15),
+            (17, 16),
+            (17, 40),
+            (32, 32),
+            (64, 64),
+            (13, 99),
+            (4000, 96),
+            (4095, 1),
+            (0, 4096),
+        ];
+        for (distinct, expected_bits, seed) in cases {
+            let sky_layer = layer_with(distinct, seed);
+            let blk_layer = layer_with(distinct, seed ^ 0x55AA_33CC);
+            let mut packed = [0u8; 4096];
+            for (i, p) in packed.iter_mut().enumerate() {
+                *p = (nibble(&sky_layer, i) << 4) | nibble(&blk_layer, i);
+            }
+            let (sky, blk) = NibbleRows::from_high_and_low(&packed);
+            assert_eq!(sky.bits, expected_bits);
+            assert_eq!(blk.bits, expected_bits);
+            assert_eq!(sky, NibbleRows::from_high(&packed));
+            assert_eq!(blk, NibbleRows::from_low(&packed));
+
+            for &(at, len) in &spans {
+                for shift in [0u32, 4] {
+                    for rest in [0u8, 0x05, 0xA0] {
+                        for or in [false, true] {
+                            let init: Vec<u8> =
+                                (0..len).map(|k| ((k * 29 + 7) & 0xFF) as u8).collect();
+                            let mut got = init.clone();
+                            sky.copy_run(at, &mut got, shift, rest, or);
+                            for (k, &v) in got.iter().enumerate() {
+                                let nib = nibble(&sky_layer, at + k);
+                                let cur = (nib << shift) | rest;
+                                let want = if or { init[k] | cur } else { cur };
+                                assert_eq!(
+                                    v, want,
+                                    "copy_run mismatch bits={expected_bits} at={at} len={len} shift={shift} rest={rest:#x} or={or} k={k}"
+                                );
+                            }
+                        }
+                    }
+                }
+
+                let mut both = vec![0xCCu8; len];
+                NibbleRows::copy_both_runs(&sky, &blk, at, &mut both);
+                assert_eq!(
+                    &both[..],
+                    &packed[at..at + len],
+                    "copy_both_runs mismatch bits={expected_bits} at={at} len={len}"
+                );
+            }
+        }
     }
 }
 

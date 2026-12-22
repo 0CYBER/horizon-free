@@ -30,6 +30,9 @@
 //! - **FFTW3-style CPU wisdom (`select_best_isa`):** Interleaved alternating-order micro-probes
 //!   across verified runtime ISAs with minimum-sample noise immunity and 5% demotion hysteresis
 //!   favoring wider ISAs.
+//! - **Light nibble & SWAR primitives ([`nibble`], [`swar`]):** Outer-dispatched SIMD kernels for
+//!   4-bit light nibble packing/unpacking, single-pass strided section classification, and
+//!   `DataLayer` merging, backed by zero-cost safe `Swar4x16`/`Swar8x8` shift/mask/OR helpers.
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
@@ -43,6 +46,8 @@ mod x86;
 
 pub mod closest;
 pub mod light;
+pub mod nibble;
+pub mod swar;
 pub mod unpack;
 
 use core::ops::{
