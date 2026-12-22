@@ -3,7 +3,7 @@
 //! banners, and the loom rules of `LoomMenu` (selectable patterns, the
 //! six-layer limit and the result stack).
 use crate::{block_entity_render::DYES, items::ItemStack, items::Items};
-use horizon_core::nbt::Tag;
+use horizon_core::{identifier::parse_or_keep, nbt::Tag};
 use horizon_world::{loot::PackOverlay, tag_layers::TagLayers};
 use serde_json::Value;
 use std::{
@@ -44,13 +44,9 @@ pub struct Banners {
     pattern_tags: HashMap<String, Vec<Arc<str>>>,
 }
 
-/// `Identifier.parse`: an id or tag without a namespace is `minecraft`'s.
+/// `Identifier.parse`: an id or tag with an empty namespace is `minecraft`'s.
 fn namespaced(id: &str) -> String {
-    if id.contains(':') {
-        id.to_owned()
-    } else {
-        format!("minecraft:{id}")
-    }
+    parse_or_keep(id)
 }
 
 /// `MaterialMapper.apply`: `minecraft:<path>` becomes `entity/<dir>/<path>`,
@@ -252,10 +248,10 @@ impl Banners {
     }
 
     pub fn pattern(&self, id: &str) -> Option<&Pattern> {
-        let index = if id.contains(':') {
+        let index = if id.contains(':') && !id.starts_with(':') {
             self.by_id.get(id)
         } else {
-            self.by_id.get(format!("minecraft:{id}").as_str())
+            self.by_id.get(namespaced(id).as_str())
         };
         index.and_then(|&index| self.patterns.get(index))
     }
@@ -391,7 +387,7 @@ impl Banners {
     }
     fn extend_choices(&self, choices: &mut Vec<Arc<str>>, value: &str) {
         if let Some(tag) = value.strip_prefix('#') {
-            let key = (!tag.contains(':')).then(|| namespaced(tag));
+            let key = (!tag.contains(':') || tag.starts_with(':')).then(|| namespaced(tag));
             if let Some(members) = self.pattern_tags.get(key.as_deref().unwrap_or(tag)) {
                 choices.extend_from_slice(members);
             }
@@ -465,10 +461,23 @@ mod tests {
     }
     #[test]
     fn selectable_follow_the_pattern_item() {
-        let b = banners();
+        let mut b = banners();
+        b.insert_pattern(parse_pattern("minecraft:flower", &serde_json::json!({})));
         assert_eq!(b.selectable(None).len(), 1);
         let item = ItemStack::new("minecraft:flower_banner_pattern", 1);
         assert_eq!(&*b.selectable(Some(&item))[0], "minecraft:flower");
+
+        // A leading colon names the default namespace, as `Identifier.parse` reads it.
+        b.provided.insert(
+            Arc::from("minecraft:flower_banner_pattern"),
+            vec![Arc::from("#:pattern_item/flower")],
+        );
+        assert_eq!(b.selectable(Some(&item)), [Arc::from("minecraft:flower")]);
+        b.provided.insert(
+            Arc::from("minecraft:flower_banner_pattern"),
+            vec![Arc::from(":flower")],
+        );
+        assert_eq!(b.selectable(Some(&item)), [Arc::from("minecraft:flower")]);
     }
     #[test]
     fn prepared_dye_component() {
