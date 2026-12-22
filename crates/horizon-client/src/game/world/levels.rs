@@ -4349,6 +4349,22 @@ mod tests {
         assert!(failures.is_empty(), "reopened borders: {failures:#?}");
     }
 
+    fn generate_neighbour(game: &mut Game<'_>) {
+        // The world's level.dat has cheats off: the open read it after open_game's setting.
+        game.set_allow_commands(true);
+        assert!(game.run_command("forceload add 208 0 239 15"));
+        // As the dedicated server's loop: a tick, then the chunk streaming.
+        for _ in 0..2000 {
+            game.tick_world(true).unwrap();
+            game.update_world();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if game.run_command_quietly("execute if loaded 215 64 8") {
+                return;
+            }
+        }
+        panic!("the new chunk (13, 0) was not generated");
+    }
+
     /// `ImposterProtoChunk(…, false)`: a new chunk's features read a full
     /// neighbour but their ordinary `setBlockState` writes do not change it,
     /// while `BulkSectionAccess` (ores) writes its sections. Expected values
@@ -4376,21 +4392,7 @@ mod tests {
         copy(&source, &world);
         let mut resources = None;
         let mut game = open_game(&mut resources, &root, &home, &world);
-        // The world's level.dat has cheats off: the open read it after open_game's setting.
-        game.set_allow_commands(true);
-        assert!(game.run_command("forceload add 208 0 239 15"));
-        let mut loaded = false;
-        // As the dedicated server's loop: a tick, then the chunk streaming.
-        for _ in 0..2000 {
-            game.tick_world(true).unwrap();
-            game.update_world();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            if game.run_command_quietly("execute if loaded 215 64 8") {
-                loaded = true;
-                break;
-            }
-        }
-        assert!(loaded, "the new chunk (13, 0) was not generated");
+        generate_neighbour(&mut game);
         game.save_game().unwrap();
         let mut failures = Vec::new();
         for (p, want) in [
@@ -4439,21 +4441,7 @@ mod tests {
         {
             let mut resources = None;
             let mut game = open_game(&mut resources, &root, &home, &world);
-            // The world's level.dat has cheats off: the open read it after open_game's setting.
-            game.set_allow_commands(true);
-            assert!(game.run_command("forceload add 208 0 239 15"));
-            let mut loaded = false;
-            // As the dedicated server's loop: a tick, then the chunk streaming.
-            for _ in 0..2000 {
-                game.tick_world(true).unwrap();
-                game.update_world();
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                if game.run_command_quietly("execute if loaded 215 64 8") {
-                    loaded = true;
-                    break;
-                }
-            }
-            assert!(loaded, "the new chunk (13, 0) was not generated");
+            generate_neighbour(&mut game);
             game.save_game().unwrap();
         }
         let save = horizon_client::save::SaveDir::new(
@@ -4538,19 +4526,7 @@ mod tests {
         copy(&source, &world);
         let mut resources = None;
         let mut game = open_game(&mut resources, &root, &home, &world);
-        game.set_allow_commands(true);
-        assert!(game.run_command("forceload add 208 0 239 15"));
-        let mut loaded = false;
-        for _ in 0..2000 {
-            game.tick_world(true).unwrap();
-            game.update_world();
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            if game.run_command_quietly("execute if loaded 215 64 8") {
-                loaded = true;
-                break;
-            }
-        }
-        assert!(loaded, "the new chunk (13, 0) was not generated");
+        generate_neighbour(&mut game);
         assert_eq!(game.dim, Dim::Overworld);
         let mut want = vec![f32::MAX.to_bits(); 12];
         want.extend([70.0f32, 70.0, 69.0, 68.0].map(f32::to_bits));
