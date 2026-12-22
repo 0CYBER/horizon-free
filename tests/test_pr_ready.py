@@ -254,6 +254,21 @@ class PrReadyTests(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["env"]["CARGO_BUILD_JOBS"], "4")
         self.assertEqual(step.status, "pass")
 
+    def test_windows_cargo_tests_default_to_the_fixture_stack_size(self):
+        probe = "import os; print(os.getenv('RUST_MIN_STACK'), os.getenv('HORIZON_TEST_RESOURCES'))"
+        for supplied, expected in ((None, "16777216"), ("33554432", "33554432")):
+            with self.subTest(supplied=supplied):
+                env = os.environ.copy()
+                env["HORIZON_TEST_RESOURCES"] = "prepared"
+                env.pop("RUST_MIN_STACK", None)
+                if supplied is not None:
+                    env["RUST_MIN_STACK"] = supplied
+                step = pr_ready.Step("tests: horizon-client", shlex.join([sys.executable, "-c", probe]))
+                pr_ready.run_windows([step], verbose=False, environment=env)
+                self.assertEqual(step.status, "pass", step.output)
+                self.assertEqual(step.output.strip(), expected + " prepared")
+                self.assertEqual(env.get("RUST_MIN_STACK"), supplied)
+
     def test_paths_map_to_the_crates_that_own_them(self):
         self.assertEqual(pr_ready.touched_crates({"crates/horizon-core/src/jmath.rs", "crates/horizon-client/build.rs",
                                                   "xtask/src/main.rs", "tools/parity.py"}, PACKAGES),

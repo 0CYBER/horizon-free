@@ -1171,6 +1171,8 @@ def run_windows(steps, verbose, environment=None):
             command = [sys.executable, *shlex.split(CI_CLIPPY)[1:]]  # server clippy runs in CI (Linux)
         elif step.name.startswith("tests"):
             command = shlex.split(step.command)
+            # Match lab.game_env for the large game fixtures on Rust test threads.
+            env.setdefault("RUST_MIN_STACK", "16777216")
         elif step.name == "tokens.css up to date":
             command = shlex.split(step.command)
         elif step.name == "launcher rustfmt":
