@@ -1488,13 +1488,7 @@ impl Game<'_> {
                 while given < count {
                     let n = (count - given).min(max);
                     let rest = self
-                        .add_stack_to_inventory(ItemStack {
-                            stack_id: horizon_core::provenance::StackId::NONE,
-                            item: item.as_str().into(),
-                            count: n,
-                            damage: 0,
-                            extra: None,
-                        })
+                        .add_stack_to_inventory(ItemStack::new(item.as_str(), n))
                         .map_or(0, |r| r.count);
                     given += n - rest;
                     if rest > 0 {
