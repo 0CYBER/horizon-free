@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_lock::poison_lock;
 use std::sync::atomic::AtomicUsize;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -872,20 +873,6 @@ async fn changing_proxy_routes_never_reuses_a_previous_hosts_keepalive_pool() {
     assert!(engine
         .client_for_proxy(Some("socks3://127.0.0.1:9".into()))
         .is_err());
-}
-
-/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
-fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        std::thread::scope(|scope| {
-            let thread = scope.spawn(|| {
-                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                panic!("deliberately poisoned lock");
-            });
-            let _ = thread.join();
-        });
-    }));
-    assert!(lock.lock().is_err(), "the lock is poisoned");
 }
 
 #[test]

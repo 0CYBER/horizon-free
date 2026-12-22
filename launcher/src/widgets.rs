@@ -1149,6 +1149,7 @@ pub(crate) fn progress_bar(fraction: Option<(f32, f32)>, t: &Theme) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_lock::poison_lock;
 
     #[test]
     fn a_notices_copy_button_id_follows_its_text() {
@@ -1179,20 +1180,6 @@ mod tests {
             copied_message(&emoji),
             format!("Copied {}…", "a".repeat(78))
         );
-    }
-
-    /// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
-    fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            std::thread::scope(|scope| {
-                let thread = scope.spawn(|| {
-                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    panic!("deliberately poisoned lock");
-                });
-                let _ = thread.join();
-            });
-        }));
-        assert!(lock.lock().is_err(), "the lock is poisoned");
     }
 
     #[test]

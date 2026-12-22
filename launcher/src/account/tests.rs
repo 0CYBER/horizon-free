@@ -1,6 +1,7 @@
 //! The sign-in chain against a local mock of the Microsoft, Xbox Live and Minecraft endpoints
 //! (recorded response shapes, mock tokens only), and the keychain abstraction in memory.
 use super::*;
+use crate::test_lock::poison_lock;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -2625,20 +2626,6 @@ fn a_status_read_gives_up_behind_a_long_operation() {
     assert!(session::lock_within(&other, Some(std::time::Duration::ZERO)).is_ok());
     drop(held);
     assert!(session::lock_within(&store, Some(std::time::Duration::from_secs(5))).is_ok());
-}
-
-/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
-fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        std::thread::scope(|scope| {
-            let thread = scope.spawn(|| {
-                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                panic!("deliberately poisoned lock");
-            });
-            let _ = thread.join();
-        });
-    }));
-    assert!(lock.lock().is_err(), "the lock is poisoned");
 }
 
 #[test]

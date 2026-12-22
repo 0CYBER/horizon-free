@@ -2,6 +2,7 @@
 //! (`crates/horizon-mod-package/tests/index/`), its files served from disk.
 use super::*;
 use crate::game_shader_api::tests::with_game;
+use crate::test_lock::poison_lock;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/horizon-mod-package/tests/index")
@@ -2221,20 +2222,6 @@ fn a_warm_index_follows_the_store_at_the_next_operation() {
     assert!(operation(&two).is_err());
     assert!(slot.lock().unwrap().is_none());
     assert!(index::record::read(home, None).is_err());
-}
-
-/// Poisons `lock` with a scoped thread that panics holding it, as a panicking launcher thread would.
-fn poison_lock<T: Send>(lock: &std::sync::Mutex<T>) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        std::thread::scope(|scope| {
-            let thread = scope.spawn(|| {
-                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                panic!("deliberately poisoned lock");
-            });
-            let _ = thread.join();
-        });
-    }));
-    assert!(lock.lock().is_err(), "the lock is poisoned");
 }
 
 #[test]

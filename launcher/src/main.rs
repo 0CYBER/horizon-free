@@ -98,6 +98,8 @@ mod shortcut_page;
 mod specimen;
 mod sticky;
 mod switch_page;
+#[cfg(test)]
+mod test_lock;
 mod theme;
 mod themes_page;
 mod titlebar;
