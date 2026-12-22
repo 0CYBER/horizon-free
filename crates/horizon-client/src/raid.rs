@@ -1096,28 +1096,22 @@ fn nearest<'a>(raids: impl Iterator<Item = (i32, &'a Raid)>, pos: [i32; 3]) -> O
 /// points of interest within 64 blocks (`BlockPos.containing`), else the
 /// omen's position.
 pub fn raid_center(omen_pos: [i32; 3], village_pois: &[[i32; 3]]) -> [i32; 3] {
-    let near: Vec<&[i32; 3]> = village_pois
-        .iter()
-        .filter(|p| {
-            (0..3).all(|i| i == 1 || (p[i] - omen_pos[i]).abs() <= 64)
-                && dist_sqr(**p, omen_pos) <= 4096.0
-        })
-        .collect();
-    if near.is_empty() {
-        return omen_pos;
-    }
-    let mut total = [0.0f64; 3];
-    for p in &near {
+    let mut total = [0.0; 3];
+    let mut count = 0usize;
+    for p in village_pois.iter().filter(|p| {
+        (0..3).all(|i| i == 1 || (p[i] - omen_pos[i]).abs() <= 64)
+            && dist_sqr(**p, omen_pos) <= 4096.0
+    }) {
+        count += 1;
         for i in 0..3 {
             total[i] += f64::from(p[i]);
         }
     }
-    let scale = 1.0 / near.len() as f64;
-    [
-        (total[0] * scale).floor() as i32,
-        (total[1] * scale).floor() as i32,
-        (total[2] * scale).floor() as i32,
-    ]
+    if count == 0 {
+        return omen_pos;
+    }
+    let scale = 1.0 / count as f64;
+    total.map(|v| (v * scale).floor() as i32)
 }
 
 // ------------------------------------------------------------------ codec
