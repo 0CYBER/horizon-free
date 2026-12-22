@@ -2284,6 +2284,112 @@ fn advance_inaudible(
         }
     }
 }
+/// Plays the sound file at `path` in the resources at `root` once on the default output, at
+/// `volume` on the output named `device` (the system default when empty or gone), for at most
+/// `seconds` (faded out over the last 0.3 s), on a thread of its own: the
+/// boot sound, before the game's mixer exists. Silent where [`output_disabled`] says so or
+/// the file is missing (resources not prepared yet).
+#[cfg(feature = "audio")]
+pub fn play_once(
+    root: std::path::PathBuf,
+    path: &'static str,
+    volume: f32,
+    seconds: f32,
+    device: String,
+) {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    if let Some(why) = output_disabled(|k| std::env::var_os(k)) {
+        log::info!("Horizon: boot sound skipped, {why}");
+        return;
+    }
+    std::thread::spawn(move || {
+        let source = ResourceSource::directory(root);
+        let Some((samples, rate, channels)) =
+            decode(&source, path, DecodeLimits::STATIC, None, || false)
+        else {
+            log::info!("Horizon: boot sound skipped, {path} is not prepared yet");
+            return;
+        };
+        let host = cpal::default_host();
+        let named = (!device.is_empty())
+            .then(|| host.output_devices().ok())
+            .flatten()
+            .and_then(|mut all| all.find(|d| d.name().is_ok_and(|n| n == device)));
+        let Some(device) = named.or_else(|| host.default_output_device()) else {
+            return;
+        };
+        let Ok(config) = device.default_output_config() else {
+            return;
+        };
+        let (out_channels, channels) = (config.channels() as usize, channels.max(1) as usize);
+        let step = rate as f32 / config.sample_rate().0 as f32;
+        let frames = (samples.len() / channels).min((seconds * rate as f32) as usize);
+        let fade = 0.3 * rate as f32;
+        let mut position = 0.0f32;
+        let fill = move |data: &mut [f32]| {
+            for frame in data.chunks_mut(out_channels) {
+                let (at, k) = (position as usize, position.fract());
+                let gain = volume * ((frames as f32 - position) / fade).clamp(0.0, 1.0);
+                for (c, out) in frame.iter_mut().enumerate() {
+                    let c = c.min(channels - 1);
+                    let sample = |f: usize| samples[f.min(frames - 1) * channels + c];
+                    // Linear between neighbours: the file's rate rarely matches the device's.
+                    *out = if at < frames {
+                        (sample(at) + (sample(at + 1) - sample(at)) * k) * gain
+                    } else {
+                        0.0
+                    };
+                }
+                position += step;
+            }
+        };
+        // Any sample format, like `open_device`: fill in f32, then convert.
+        fn open<T: cpal::SizedSample + cpal::FromSample<f32>>(
+            device: &cpal::Device,
+            config: &cpal::StreamConfig,
+            mut fill: impl FnMut(&mut [f32]) + Send + 'static,
+        ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError> {
+            let mut scratch = Vec::new();
+            device.build_output_stream(
+                config,
+                move |data: &mut [T], _| {
+                    scratch.resize(data.len(), 0.0f32);
+                    fill(&mut scratch);
+                    for (out, s) in data.iter_mut().zip(&scratch) {
+                        *out = T::from_sample(*s);
+                    }
+                },
+                |e| log::warn!("Horizon: boot sound stream error: {e}"),
+                None,
+            )
+        }
+        use cpal::SampleFormat as F;
+        let stream_config = config.config();
+        let stream = match config.sample_format() {
+            F::F32 => open::<f32>(&device, &stream_config, fill),
+            F::F64 => open::<f64>(&device, &stream_config, fill),
+            F::I16 => open::<i16>(&device, &stream_config, fill),
+            F::I32 => open::<i32>(&device, &stream_config, fill),
+            F::I8 => open::<i8>(&device, &stream_config, fill),
+            F::U16 => open::<u16>(&device, &stream_config, fill),
+            F::U32 => open::<u32>(&device, &stream_config, fill),
+            F::U8 => open::<u8>(&device, &stream_config, fill),
+            other => {
+                log::info!("Horizon: boot sound skipped, sample format {other}");
+                return;
+            }
+        };
+        if let Ok(stream) = stream
+            && stream.play().is_ok()
+        {
+            std::thread::sleep(std::time::Duration::from_secs_f32(
+                frames as f32 / rate as f32 + 0.2,
+            ));
+        }
+    });
+}
+#[cfg(not(feature = "audio"))]
+pub fn play_once(_: std::path::PathBuf, _: &'static str, _: f32, _: f32, _: String) {}
 /// Why the game should not open an output, if it should not:
 /// `HORIZON_NO_AUDIO`, or a virtual screen (`vscreen`), where agents and
 /// harnesses run the game and must stay off the user's speakers.

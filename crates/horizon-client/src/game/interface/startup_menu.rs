@@ -1423,11 +1423,21 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
-        let logs = horizon_client::logging::recent_lines();
         let Some(gui) = &self.gui else {
-            // The pack's screens do not exist yet: the boot screen holds the
-            // window, the wordmark and the console's lines while they load.
-            horizon_client::ui_theme::draw_boot(&self.boot, batch, &logs);
+            // The pack's screens do not exist yet: the boot screen's animated
+            // wordmark holds the window while they load.
+            horizon_client::ui_theme::draw_boot(
+                &self.boot,
+                batch,
+                // The boot sound is a Horizon extra; a fork without them boots silent.
+                if cfg!(feature = "horizon-extras") {
+                    self.settings.master_volume
+                } else {
+                    0.0
+                },
+                &self.vanilla_root,
+                &self.settings.sound_device,
+            );
             return;
         };
         // `Gui.setScreen` clears the focus of the screen it leaves
