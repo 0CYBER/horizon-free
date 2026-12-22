@@ -4846,9 +4846,8 @@ pub(crate) mod tests {
                 }
             });
             // Re-light initial world with the exact `sky_light` mode for this pass.
-            let keys: Vec<_> = w_new.keys().copied().collect();
-            let relit: Vec<_> = keys
-                .iter()
+            w_new = w_new
+                .keys()
                 .map(|&(cx, cz)| {
                     let region: [[Option<&Chunk>; 3]; 3] = std::array::from_fn(|dz| {
                         std::array::from_fn(|dx| {
@@ -4863,7 +4862,6 @@ pub(crate) mod tests {
                     ((cx, cz), Arc::new(c))
                 })
                 .collect();
-            w_new = relit.into_iter().collect();
             let mut w_ref = w_new.clone();
 
             let xz_coords = [-16, -15, -1, 0, 1, 7, 14, 15, 16, 17, 31];
