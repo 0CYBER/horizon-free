@@ -55,6 +55,7 @@ fn co_located_guests_own_distinct_streams_and_restore_the_saved_body() {
         tick_count: 142,
         invulnerable: true,
         invulnerable_time: 7,
+        no_gravity: false,
         impulse: horizon_world::living_fall::ImpulseContext {
             reset_grace_time: 12,
             impact_position: Some(Vec3::new(0.5, 80.0, 0.5)),
@@ -110,6 +111,7 @@ fn accepted_hit_moves_through_teleport_restore_but_not_respawn() {
         let mut player = guest(2);
         assert!(initialize(&resources, &mut player));
         player.motion.as_mut().unwrap().health.accepted_hit = Some(hit.clone());
+        player.motion.as_mut().unwrap().no_gravity = true;
         let previous = player.new_body(restore_all).unwrap();
         if restore_all {
             assert!(
@@ -131,6 +133,14 @@ fn accepted_hit_moves_through_teleport_restore_but_not_respawn() {
         assert!(
             player.carried_hit.is_none(),
             "initialization consumes the pending owner once"
+        );
+        assert_eq!(
+            player.motion.as_ref().unwrap().no_gravity, restore_all,
+            "no-gravity follows a teleport restore, not a respawn"
+        );
+        assert!(
+            !player.carried_no_gravity,
+            "initialization consumes the carried flag once"
         );
         let restored = player.motion.as_ref().unwrap().health.accepted_hit.as_ref();
         if restore_all {

@@ -3691,7 +3691,7 @@ impl LivingMotionWorld for MotionWorld<'_, '_, '_> {
         self.player.needs_sync = true;
     }
     fn no_gravity(&mut self) -> Result<bool> {
-        Ok(false)
+        Ok(self.player.no_gravity)
     }
     fn gravity_attribute(&mut self) -> Result<f64> {
         self.player.attribute("minecraft:gravity")

@@ -5957,9 +5957,14 @@ impl Hub {
                 if now.1.to_bits() != g.sent_air.1.to_bits() {
                     values.push((17, serializer::FLOAT, Value::Float(now.1)));
                 }
+                // Entity.DATA_NO_GRAVITY_ID (5): the player's own client stops falling too.
+                if m.no_gravity != g.sent_no_gravity {
+                    values.push((5, serializer::BOOLEAN, Value::Bool(m.no_gravity)));
+                }
                 if !values.is_empty() {
                     g.sent_air = now;
                     g.sent_frozen = frozen;
+                    g.sent_no_gravity = m.no_gravity;
                     g.send(&C::SetEntityData(play::SetEntityData {
                         id: g.entity_id,
                         values,
@@ -8610,6 +8615,7 @@ impl Hub {
             g.sent_score = 0;
             g.sent_air = (300, 0.0);
             g.sent_frozen = 0;
+            g.sent_no_gravity = false;
             // Respawn KEEP_ALL_DATA copies the old player's tracked values,
             // including shared flags. Preserve the publication baseline so a
             // flag cleared after the level change is still sent to that client.

@@ -3822,6 +3822,7 @@ pub(super) mod tests {
                         tick_count: 0,
                         invulnerable: false,
                         invulnerable_time: 0,
+                        no_gravity: false,
                         impulse: Default::default(),
                         spawn_extra_particles_on_fall: false,
                     });

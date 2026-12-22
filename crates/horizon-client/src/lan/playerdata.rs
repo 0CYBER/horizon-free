@@ -412,6 +412,10 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
             .and_then(|t| crate::save::number(t.get("Invulnerable")))
             .is_some_and(|v| v != 0),
         invulnerable_time: short("invulnerable_time", 0),
+        // Entity.load: `getByteOr("NoGravity", 0) != 0`; absent when unset.
+        no_gravity: extra
+            .and_then(|t| crate::save::number(t.get("NoGravity")))
+            .is_some_and(|v| v != 0),
         impulse: crate::save::saved_impulse(extra),
         // ServerPlayer.readAdditionalSaveData:
         // `getBooleanOr("spawn_extra_particles_on_fall", false)` (byte value).
@@ -921,6 +925,12 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
                 );
             } else {
                 map.remove(&"invulnerable_time".into());
+            }
+            // Entity.saveWithoutId writes NoGravity only while set (as TicksFrozen).
+            if body.no_gravity {
+                map.insert("NoGravity".into(), horizon_core::nbt::Tag::Byte(1));
+            } else {
+                map.remove(&"NoGravity".into());
             }
         }
     }

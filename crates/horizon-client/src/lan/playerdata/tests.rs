@@ -1153,6 +1153,7 @@ fn a_saved_burn_and_fall_come_back() {
         tick_count: 0,
         invulnerable: false,
         invulnerable_time: 0,
+        no_gravity: false,
         impulse: Default::default(),
         spawn_extra_particles_on_fall: false,
     });
@@ -1184,6 +1185,7 @@ fn a_saved_flag_and_window_come_back() {
         tick_count: 0,
         invulnerable: true,
         invulnerable_time: 41,
+        no_gravity: false,
         impulse: Default::default(),
         spawn_extra_particles_on_fall: false,
     });
@@ -1215,6 +1217,7 @@ fn a_saved_fall_particles_flag_comes_back_for_the_next_body() {
         food_tick_timer: 0,
         ticks_frozen: 0,
         tick_count: 0,
+        no_gravity: false,
         invulnerable: false,
         invulnerable_time: 0,
         impulse: Default::default(),
@@ -1341,6 +1344,7 @@ fn a_saved_motion_comes_back() {
         tick_count: 0,
         invulnerable: false,
         invulnerable_time: 0,
+        no_gravity: false,
         impulse: Default::default(),
         spawn_extra_particles_on_fall: false,
     });
@@ -1385,6 +1389,7 @@ fn a_saved_exhaustion_and_food_timer_come_back() {
         tick_count: 0,
         invulnerable: false,
         invulnerable_time: 0,
+        no_gravity: false,
         impulse: Default::default(),
         spawn_extra_particles_on_fall: false,
     });
@@ -1434,6 +1439,7 @@ fn a_saved_freeze_comes_back_and_a_thaw_clears_it() {
         tick_count: 0,
         invulnerable: false,
         invulnerable_time: 0,
+        no_gravity: false,
         impulse: Default::default(),
         spawn_extra_particles_on_fall: false,
     };
@@ -1449,6 +1455,38 @@ fn a_saved_freeze_comes_back_and_a_thaw_clears_it() {
     let (tag, back) = round_trip(&g);
     assert_eq!(tag.get("TicksFrozen"), None);
     assert_eq!(back.loaded_body.expect("a body").ticks_frozen, 0);
+}
+
+#[test]
+fn a_saved_no_gravity_comes_back_and_a_thaw_clears_it() {
+    // Entity.saveWithoutId writes NoGravity only while it is set; the
+    // key goes once it clears, as Entity.load reads it back.
+    let flying = |no_gravity| SavedBody {
+        fire_ticks: -20,
+        air: 300,
+        fall_distance: 0.0,
+        velocity: [0.0; 3],
+        food_exhaustion: 0.0,
+        food_tick_timer: 0,
+        ticks_frozen: 0,
+        no_gravity,
+        tick_count: 0,
+        invulnerable: false,
+        invulnerable_time: 0,
+        impulse: Default::default(),
+        spawn_extra_particles_on_fall: false,
+    };
+    let mut g = guest();
+    g.loaded_body = Some(flying(true));
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("NoGravity"), Some(&Tag::Byte(1)));
+    assert!(back.loaded_body.expect("a body").no_gravity);
+    // Gravity restored since: the key goes.
+    let mut g = back;
+    g.loaded_body = Some(flying(false));
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("NoGravity"), None);
+    assert!(!back.loaded_body.expect("a body").no_gravity);
 }
 
 #[test]

@@ -533,8 +533,26 @@ def entity_box_corpus():
         yield dict(position=vec((25.5,4,25.5)),entities=[vec((25,4,26))+vec((26,4+height,27)),vec((25,4+height+1.8,26))+vec((26,4+height+2.8,27))],
                    ops=[op('speed',single(.2))]+[tick(jumping=i%20==0) for i in range(60)])
 
+def no_gravity_corpus():
+    # The player's own no-gravity flag (Entity.DATA_NO_GRAVITY_ID): with it on the
+    # actor hovers through the tick's gravity, with it off it falls, and clearing
+    # the flag mid-run resumes falling (the flag is read every tick, not latched).
+    for start_y in (12, 20):
+        for jumping in (False, True):
+            ops = [op('no_gravity', True)]
+            ops += [op('simulation_tick', vec((0, 0, 0)), jumping=jumping) for _ in range(30)]
+            # Clear the flag mid-run: gravity resumes from the hover.
+            ops.append(op('no_gravity', False))
+            ops += [op('simulation_tick', vec((0, 0, 0)), jumping=False) for _ in range(30)]
+            yield dict(position=vec((25.5, start_y, 25.5)), ops=ops)
+    # The flag off from the start: the ordinary fall, for contrast.
+    yield dict(position=vec((25.5, 20, 25.5)),
+               ops=[op('no_gravity', False)] + [op('simulation_tick', vec((0, 0, 0)), jumping=False) for _ in range(40)])
+
+
 def corpus():
     yield from flight_corpus()
+    yield from no_gravity_corpus()
     yield from entity_box_corpus()
     yield from attribute_corpus(False)
     yield from portal_corpus()

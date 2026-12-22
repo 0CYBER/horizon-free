@@ -1030,6 +1030,12 @@ impl Game<'_> {
                                     self.use_start = super::super::using_item::UseStart::of(stack);
                                 }
                             }
+                            // Entity.DATA_NO_GRAVITY_ID: the server body stops falling, and so does this one.
+                            (5, Value::Bool(no_gravity)) => {
+                                if let Some(pl) = self.player.as_mut() {
+                                    pl.no_gravity = *no_gravity;
+                                }
+                            }
                             _ => {}
                         }
                     }

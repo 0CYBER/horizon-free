@@ -514,6 +514,7 @@ pub fn main() -> Result<()> {
                 "air" => world.player.air = op["value"].as_i64().unwrap() as i32,
                 "pitch" => world.player.pitch = single(&op["value"]),
                 "swimming" => world.player.swimming = op["value"].as_bool().unwrap(),
+                "no_gravity" => world.player.no_gravity = op["value"].as_bool().unwrap(),
                 "effect" => {
                     let on = op["value"].as_bool().unwrap();
                     let status = &mut world.player.status;

@@ -232,10 +232,11 @@ public final class VanillaSceneMotionOracle {
         @Override public boolean isFallFlying(){return statisticsFlags!=null&&statFlag(8);}
         @Override public boolean isAutoSpinAttack(){return false;}
         @Override public boolean isSpectator(){return false;}
-        @Override public boolean isNoGravity(){return false;}
+        @Override public boolean isNoGravity(){return noGravity;}
         // Effects as flags (Weaving for WebBlock.entityInside, water effects for
         // travel and breathing), set without the effects' callbacks.
         boolean weaving;Set<Holder<MobEffect>> effectFlags;
+        boolean noGravity;
         @Override public boolean hasEffect(Holder<MobEffect> effect){return weaving&&effect==net.minecraft.world.effect.MobEffects.WEAVING||effectFlags.contains(effect);}
         @Override public MobEffectInstance getEffect(Holder<MobEffect> effect){return null;}
         @Override public MoveSimulationType getMoveSimulationType(){return MoveSimulationType.SERVER_AND_CLIENT;}
@@ -484,6 +485,7 @@ public final class VanillaSceneMotionOracle {
                             ((EntityEquipment)field(LivingEntity.class,"equipment").get(p)).set(net.minecraft.world.entity.EquipmentSlot.FEET,stack);
                         }
                         case "frozen"->p.frozen=op.get("value").getAsInt();
+                        case "no_gravity"->p.noGravity=op.get("value").getAsBoolean();
                         case "portal_tick"->p.portalTick(op.get("creative").getAsBoolean());
                         case "weaving"->p.weaving=op.get("value").getAsBoolean();
                         case "flying"->{var a=p.getAbilities();a.flying=op.get("value").getAsBoolean();a.mayfly=op.has("may_fly")?op.get("may_fly").getAsBoolean():a.flying;if(op.has("speed"))a.setFlyingSpeed(single(op.get("speed")));}

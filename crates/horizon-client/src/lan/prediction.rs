@@ -1451,6 +1451,7 @@ fn sync(body: &mut PlayerMotion, server: &PlayerMotion) {
     (body.invulnerable, body.spectator, body.sleeping) =
         (server.invulnerable, server.spectator, server.sleeping);
     body.glider = server.glider;
+    body.no_gravity = server.no_gravity;
     (body.item_use_speed, body.item_use_slows_sprint) =
         (server.item_use_speed, server.item_use_slows_sprint);
     (

@@ -2578,6 +2578,92 @@ fn a_guests_frozen_ticks_go_to_its_client() {
     assert_eq!(sent_frozen(&rx), vec![0]);
 }
 
+/// `Entity.DATA_NO_GRAVITY_ID` (5) reaches a guest's own client only when the
+/// flag changes, and a level change resets the publication baseline so the
+/// client's new player (built from zero data) is told again.
+#[test]
+fn a_guests_no_gravity_flag_reaches_its_client() {
+    let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.local/horizon-client")
+                .join(horizon_core::VANILLA_VERSION)
+        });
+    if !root.join("movement-properties.nbt").exists() {
+        return;
+    }
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+    let mut body =
+        crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO).unwrap();
+    body.no_gravity = true;
+    let (mut hub, rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.motion = Some(Box::new(body)));
+    hub.sync_player_state(0);
+    assert_eq!(sent_no_gravity(&rx), vec![true]);
+    hub.sync_player_state(0);
+    assert_eq!(sent_no_gravity(&rx), Vec::<bool>::new());
+    hub.guests
+        .update(0, |g| g.motion.as_mut().unwrap().no_gravity = false);
+    hub.sync_player_state(0);
+    assert_eq!(sent_no_gravity(&rx), vec![false]);
+    // The level change resets the baseline (as `sent_frozen` and `sent_air`
+    // already do), so the cleared flag still reaches the client. A respawn
+    // keeps it: the respawned player's client is built from zero data, so the
+    // default false is sent again as a fresh dirty entry.
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let mut next_entity = 2;
+    let border = crate::worldborder::WorldBorder::default();
+    let ctx = TickCtx {
+        sea_level: 63,
+        world: &mut world,
+        entities: &[],
+        next_entity: &mut next_entity,
+        spawn: [0.5, 64.0, 0.5],
+        spawn_angle: [0.0; 2],
+        spawn_dimension: "minecraft:overworld",
+        difficulty: 2,
+        difficulty_locked: false,
+        clock_rate: 1.0,
+        tick_rate: 20.0,
+        tick_frozen: false,
+        tick_steps: Default::default(),
+        collision: None,
+        border: &border,
+        streaming: None,
+    };
+    hub.change_level(0, [100.5, 49.0, 0.5], 0.0, None, false, 0, &ctx);
+    hub.guests
+        .update(0, |g| g.motion.as_mut().unwrap().no_gravity = true);
+    hub.sync_player_state(0);
+    assert_eq!(sent_no_gravity(&rx), vec![true]);
+}
+
+/// The no-gravity flags (`Entity.DATA_NO_GRAVITY_ID`, index 5) of the
+/// `SetEntityData` packets the guest was sent.
+fn sent_no_gravity(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<bool> {
+    let mut sent = Vec::new();
+    while let Ok(out) = rx.try_recv() {
+        let crate::lan::Out::Packet(body) = out else {
+            continue;
+        };
+        let mut r = horizon_protocol::buf::Reader::new(&body);
+        let id = r.varint().unwrap();
+        if let Ok(C::SetEntityData(p)) = C::decode(id, r.rest()) {
+            for (index, serializer, value) in p.values {
+                if index == 5
+                    && serializer == horizon_protocol::entity_data::serializer::BOOLEAN
+                    && let Value::Bool(flag) = value
+                {
+                    sent.push(flag);
+                }
+            }
+        }
+    }
+    sent
+}
+
 /// The host and port of the transfer packets the guest was sent.
 fn sent_transfers(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(String, i32)> {
     let mut sent = Vec::new();

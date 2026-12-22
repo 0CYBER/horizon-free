@@ -45,6 +45,11 @@ pub(super) fn initialize(resources: &MotionResources, guest: &mut Guest) -> bool
     if let (Some(m), Some(ticks)) = (guest.motion.as_mut(), guest.carried_ticks.take()) {
         m.health.tick_count = ticks;
     }
+    if std::mem::take(&mut guest.carried_no_gravity)
+        && let Some(m) = guest.motion.as_mut()
+    {
+        m.no_gravity = true;
+    }
     // The saved golden hearts go on the first body of a player who
     // has been here before.
     let saved = guest.saved_absorption.take();
