@@ -1347,13 +1347,7 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
             return 0;
         }
         match b.data(state).class {
-            Class::RedstoneWire => {
-                if self.wire_signal_off {
-                    0
-                } else {
-                    self.wire_signal(state, pos, direction)
-                }
-            }
+            Class::RedstoneWire => self.wire_signal(state, pos, direction),
             Class::Comparator => self.vanilla_signal(state, pos, direction),
             Class::TrappedChest => {
                 if direction == Direction::Up {
