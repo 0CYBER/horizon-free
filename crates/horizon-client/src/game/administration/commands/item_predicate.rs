@@ -1358,13 +1358,7 @@ fn norm_hover_event(tag: &Tag, depth: usize) -> Option<NormHover> {
             let value = norm_text_component(c.get(&"value".into())?, depth + 1)?;
             Some(NormHover::ShowText(Box::new(value)))
         }
-        "show_item" => {
-            let mut out = c.clone();
-            let id = canonical_id(&tag_str(c.get(&"id".into())?)?);
-            out.insert("id".into(), Tag::String(id.as_str().into()));
-            Some(NormHover::Other(Tag::Compound(out)))
-        }
-        "show_entity" => {
+        "show_item" | "show_entity" => {
             let mut out = c.clone();
             let id = canonical_id(&tag_str(c.get(&"id".into())?)?);
             out.insert("id".into(), Tag::String(id.as_str().into()));
