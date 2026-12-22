@@ -30,6 +30,11 @@ impl Launcher {
         let hidden = self.shot_blur.hidden;
         ui::icon_button(
             "shots-privacy",
+            if hidden {
+                tr("Show the screenshots")
+            } else {
+                tr("Blur the screenshots")
+            },
             if hidden { "view-off-slash" } else { "view" },
             32.,
             17.,

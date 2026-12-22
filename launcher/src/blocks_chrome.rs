@@ -1,5 +1,6 @@
 //! The blocky look's top bar, sidebar and instance picker.
 use super::*;
+use crate::a11y::A11yName;
 
 impl Launcher {
     /// The top bar: the mark and name over the sidebar (in the title bar on Windows and Linux
@@ -84,6 +85,7 @@ impl Launcher {
             .children(self.account_menu(cx));
         let settings = shell::icon_button(
             "nav-Settings",
+            tr("Settings"),
             "sliders",
             40.,
             self.page == Page::Settings,
@@ -115,12 +117,14 @@ impl Launcher {
                 shell::action("topbar-smp", shell::Action::Quiet, &t)
                     .w(px(theme::CONTROL))
                     .px(px(0.))
+                    .a11y_name(tr("Horizon SMP"))
                     .child(play_icon)
             } else {
                 let count_only = matches!(layout, crate::glass_smp::BlockySmpLayout::CountOnly);
                 let mut el = shell::action("topbar-smp", shell::Action::Quiet, &t)
                     .px(px(if count_only { 10. } else { 12. }))
                     .gap(px(if count_only { 6. } else { 7. }))
+                    .a11y_name(tr("Horizon SMP"))
                     .child(play_icon);
                 match layout {
                     crate::glass_smp::BlockySmpLayout::Full => {
@@ -183,6 +187,7 @@ impl Launcher {
                         .relative()
                         .child(blocks::icon("heart", 15., shell::c(n.ink_soft))),
                 )
+                .a11y_name(tr("Sponsor"))
                 .child(shell::label(tr("Sponsor")))
                 .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))
         });
@@ -231,12 +236,11 @@ impl Launcher {
         let n = t.night;
         self.load_packs();
         let heading = |label: String| shell::heading(label, &t);
-        let add = shell::icon_button("add-instance", "plus", 24., false, &t).on_click(cx.listener(
-            |this, _: &ClickEvent, _, cx| {
+        let add = shell::icon_button("add-instance", tr("Add instance"), "plus", 24., false, &t)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_instance_dialog(None);
                 cx.notify();
-            },
-        ));
+            }));
         let items = self.instance_items(heading, cx);
         let list = div()
             .flex()

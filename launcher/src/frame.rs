@@ -348,6 +348,7 @@ impl Launcher {
                 .child(
                     ui::icon_button(
                         format!("side-more-{}", i.id),
+                        tr("More"),
                         "more-vertical",
                         32.,
                         18.,

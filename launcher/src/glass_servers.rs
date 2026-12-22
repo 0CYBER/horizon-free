@@ -144,6 +144,7 @@ impl Launcher {
             .gap(px(4.));
         let panel = ui::icon_button(
             "server-panel",
+            tr("Open the server's panel"),
             "dashboard-square-01",
             32.,
             17.,
@@ -166,9 +167,18 @@ impl Launcher {
         });
         let folder = dir.to_path_buf();
         corner = corner.child(
-            ui::icon_button("server-folder", "folder-01", 32., 17., 10., false, &t)
-                .tooltip(ui::tip(tr("Open the server's folder")))
-                .on_click(move |_, _, cx| crate::glass_toast::open(cx, &folder)),
+            ui::icon_button(
+                "server-folder",
+                tr("Open the server's folder"),
+                "folder-01",
+                32.,
+                17.,
+                10.,
+                false,
+                &t,
+            )
+            .tooltip(ui::tip(tr("Open the server's folder")))
+            .on_click(move |_, _, cx| crate::glass_toast::open(cx, &folder)),
         );
         // Start, or Restart and Stop.
         let mut buttons = div().flex().flex_none().items_center().gap(px(8.));
@@ -653,6 +663,7 @@ impl Launcher {
         let copy = |this: &Self, id: &'static str, text: String, cx: &mut Context<Self>| {
             ui::icon_button(
                 id,
+                trf("Copy {name}", &[("name", &text)]),
                 if copied { "tick-02" } else { "copy-01" },
                 36.,
                 17.,
@@ -761,6 +772,7 @@ impl Launcher {
             .map(|&(tab, label)| {
                 ui::pill_tab(
                     SharedString::from(format!("server-tab-{label}")),
+                    tr(label),
                     self.servers.tab == tab,
                     36.,
                     &t,

@@ -4,6 +4,7 @@
 //! besides (back up, copy, data packs, folder, delete). A server's row has Join, and Remove
 //! (clicked twice) under the pointer. Dark appearance only.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use gpui::{deferred, ExternalPaths};
 use horizon_launcher::worlds::World;
@@ -118,7 +119,8 @@ impl Launcher {
         facts.extend(w.version.clone());
         facts.push(glass_home::last_played(w.last_played));
         let hover = self.list_hover_listener(key.clone(), cx);
-        let mut row = ui::list_row(key.clone(), hovered || menu_open, hover, &t);
+        let mut row =
+            ui::list_row(key.clone(), hovered || menu_open, hover, &t).a11y_name(w.name.clone());
         if can_play {
             let folder = w.folder.clone();
             row = row
@@ -162,6 +164,7 @@ impl Launcher {
         };
         let more = ui::icon_button(
             SharedString::from(format!("{key}-more")),
+            tr("More for this world"),
             "more-horizontal",
             36.,
             17.,
@@ -439,6 +442,7 @@ impl Launcher {
                     .child(
                         ui::icon_button(
                             SharedString::from(format!("{key}-delete")),
+                            tr("Remove this server"),
                             "delete-02",
                             36.,
                             17.,
@@ -458,6 +462,7 @@ impl Launcher {
             }
         });
         ui::list_row(key, hovered || confirming, hover, &t)
+            .a11y_name(server.name.clone())
             .child(div().relative().flex_none().child(ui::dot(tone)))
             .when(pictures, |r| {
                 r.child(picture(icon.map(gpui::ImageSource::from), "globe-02"))

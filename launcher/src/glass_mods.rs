@@ -71,7 +71,7 @@ impl Launcher {
         let items: Vec<_> = KINDS
             .into_iter()
             .map(|(kind, label, _)| {
-                small_tab(format!("mods-tab-{label}").into(), kind == open, &t)
+                small_tab(format!("mods-tab-{label}").into(), label, kind == open, &t)
                     .child(tr(label).to_string())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.mods_set_kind(kind);
@@ -1064,8 +1064,8 @@ impl Launcher {
 
 /// The mockup's `Tabs` at size `sm`: 32 px, 13 px, white at 12 % on the open one.
 /// A tab of the Mods page's small strips: a [`ui::pill_tab`] 32 tall at 13 px.
-fn small_tab(id: SharedString, open: bool, t: &theme::Theme) -> Stateful<Div> {
-    ui::pill_tab(id, open, 32., t)
+fn small_tab(id: SharedString, label: &'static str, open: bool, t: &theme::Theme) -> Stateful<Div> {
+    ui::pill_tab(id, tr(label), open, 32., t)
         .flex_none()
         .gap(px(6.))
         .text_size(px(13.))

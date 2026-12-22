@@ -2,6 +2,7 @@
 //! sky with what it plays and whether it is ready, Play and the actions beside it, and a card with
 //! what's new and joining a friend.
 use super::*;
+use crate::a11y::A11yName;
 use crate::plate::alpha;
 use crate::shell::{action, c, label, Action};
 use theme::night;
@@ -266,10 +267,12 @@ impl Launcher {
                     action("play", Action::Main, &t)
                         .min_w(px(260.))
                         .cursor_default()
+                        .a11y_name(busy.clone())
                         .child(crate::glass_ui::tabular(label(busy))),
                 )
                 .children(self.prepare_job.as_ref().map(|_| {
                     action("download-cancel", Action::Quiet, &t)
+                        .a11y_name(tr("Cancel"))
                         .child(label(tr("Cancel").to_string()))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.cancel_preparation();
@@ -287,8 +290,17 @@ impl Launcher {
                 .max_w(px(360.))
                 .overflow_hidden()
                 .child(div().flex_none().size(px(6.)).bg(dot))
+                .a11y_name(status.clone())
                 .child(label(status).min_w_0().truncate())
         } else {
+            let shown = match state {
+                // The step a start is on, once it said one.
+                SelectedGameState::SelectedStarting => {
+                    self.play_step.now().unwrap_or(tr("Starting")).to_owned()
+                }
+                SelectedGameState::SelectedRunning { .. } => tr("Running").to_string(),
+                _ => tr("Play").to_string(),
+            };
             action("play", Action::Main, &t)
                 .min_w(px(180.))
                 .child(
@@ -296,14 +308,8 @@ impl Launcher {
                         .relative()
                         .child(blocks::icon("play", 20., c(t.night.on_accent))),
                 )
-                .child(label(match state {
-                    // The step a start is on, once it said one.
-                    SelectedGameState::SelectedStarting => {
-                        self.play_step.now().unwrap_or(tr("Starting")).to_owned()
-                    }
-                    SelectedGameState::SelectedRunning { .. } => tr("Running").to_string(),
-                    _ => tr("Play").to_string(),
-                }))
+                .a11y_name(shown.clone())
+                .child(label(shown))
         };
         match play_press(
             ready,
@@ -342,6 +348,7 @@ impl Launcher {
                     && self.pre_launch_stoppable())
                 .then(|| {
                     action("pre-launch-cancel", Action::Quiet, &t)
+                        .a11y_name(tr("Cancel"))
                         .child(label(tr("Cancel").to_string()))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.stop_pre_launch();
@@ -353,6 +360,7 @@ impl Launcher {
             .children((!java).then(|| self.picker(cx)))
             .child(
                 action("home-mods", Action::Quiet, &t)
+                    .a11y_name(tr("Mods"))
                     .child(label(tr("Mods").to_string()))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.go(Page::Mods);
@@ -361,6 +369,7 @@ impl Launcher {
             )
             .children(folder.map(|home| {
                 action("home-folder", Action::Quiet, &t)
+                    .a11y_name(tr("Folder"))
                     .child(label(tr("Folder").to_string()))
                     .on_click(move |_, _, cx| {
                         let _ = std::fs::create_dir_all(&home);
@@ -474,10 +483,17 @@ impl Launcher {
                 cx.stop_propagation();
                 cx.notify();
             }));
+        let field = crate::a11y::text_input(
+            "friend-code",
+            field,
+            tr("Paste an invite code"),
+            self.friend_code.text().to_string(),
+        );
         let field = line_edit::mouse(field, cx, |this| &mut this.friend_code);
         let valid = horizon_friends::invite::parse(self.friend_code.text()).is_some();
-        let mut join =
-            action("join-friend", Action::Raised, &t).child(label(tr("Join").to_string()));
+        let mut join = action("join-friend", Action::Raised, &t)
+            .a11y_name(tr("Join"))
+            .child(label(tr("Join").to_string()));
         if can_play && valid {
             join = join.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.join_friend();

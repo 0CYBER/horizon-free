@@ -888,6 +888,7 @@ impl Launcher {
             .child(
                 ui::icon_button(
                     "instance-close",
+                    tr("Close"),
                     "cancel-01",
                     36.,
                     18.,

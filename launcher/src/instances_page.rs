@@ -2,6 +2,7 @@
 //! dialog that makes one (empty, or a copy of the selected one) or changes its name, group and
 //! icon.
 use super::*;
+use crate::a11y::A11yName;
 use gpui::RenderImage;
 use horizon_launcher::instances::{self, Icon, Instance, Kind as InstanceKind};
 use servers_page::Field;
@@ -815,6 +816,7 @@ impl Launcher {
             );
         }
         let choose = shell::action("instance-picture", shell::Action::Quiet, &t)
+            .a11y_name(tr("Choose image…"))
             .child(shell::label(tr("Choose image…").to_string()))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.choose_instance_picture(cx);
@@ -846,6 +848,7 @@ impl Launcher {
             body = body.child(text(theme::CAPTION).text_color(t.danger).child(e));
         }
         let cancel = shell::action("instance-cancel", shell::Action::Quiet, &t)
+            .a11y_name(tr("Cancel"))
             .child(shell::label(tr("Cancel").to_string()));
         let label = match (editing, busy, copy) {
             (_, true, true) if !java => "Copying…",
@@ -855,10 +858,12 @@ impl Launcher {
         let save = shell::action("instance-save", shell::Action::Main, &t)
             .h(px(theme::CONTROL + 6.))
             .text_size(px(theme::night::UI.px))
+            .a11y_name(tr(label))
             .child(shell::label(tr(label).to_string()));
         // A modpack becomes an instance by being imported, on the Mods page.
         let import = (!editing && !busy).then(|| {
             shell::action("instance-import", shell::Action::Quiet, &t)
+                .a11y_name(tr("Import a modpack…"))
                 .child(shell::label(tr("Import a modpack…").to_string()))
                 .mr_auto()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

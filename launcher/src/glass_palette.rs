@@ -325,6 +325,8 @@ impl Launcher {
                 cx.stop_propagation();
                 cx.notify();
             }));
+        let field =
+            crate::a11y::text_input("palette-search", field, tr("Search commands"), raw.as_str());
 
         let mut rows = div()
             .id("palette-list")

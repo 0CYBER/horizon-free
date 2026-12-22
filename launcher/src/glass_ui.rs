@@ -2,7 +2,8 @@
 //! `components/launcher/launcher-ui.tsx` and its shell (`launcher-app.tsx`), at its sizes. White
 //! text and fills at a few opacities over [`glass`](crate::glass) plates; Geist throughout.
 use crate::{
-    hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover, track_press, Kind,
+    a11y::A11yName, hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover,
+    track_press, Kind,
 };
 use gpui::{
     canvas, div, prelude::*, px, rgb, rgba, svg, AnimationExt, AnyElement, App, ClickEvent, Div,
@@ -605,8 +606,10 @@ pub fn row_text(name: impl Into<SharedString>, state: (Tone, String)) -> Div {
 
 /// A square button with one icon (`ICON_BUTTON`): white at 65 %, white with a 8 % fill under
 /// the pointer, white with 12 % while `active`.
+#[allow(clippy::too_many_arguments)]
 pub fn icon_button(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     name: &'static str,
     size: f32,
     icon_size: f32,
@@ -615,6 +618,7 @@ pub fn icon_button(
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
+    let label: SharedString = label.into();
     let group = SharedString::from(format!("{id}-group"));
     let d = div()
         .id(id.clone())
@@ -639,7 +643,13 @@ pub fn icon_button(
     )
     .relative()
     .group_hover(group, |s| s.text_color(white(ink::FULL)));
-    keyboard(track_hover(d.child(glyph), id), t)
+    let a11y_id = id.clone();
+    crate::a11y::control(
+        a11y_id,
+        keyboard(track_hover(d.child(glyph), id), t),
+        gpui::Role::Button,
+        label,
+    )
 }
 
 /// A top-bar page, as the site's nav: a naked tab — no plate, no pill — its label brightening and
@@ -691,32 +701,39 @@ pub fn nav_tab(
         )
     };
     let label: SharedString = label.into();
-    keyboard(
-        track_hover(
-            div()
-                .id(id.clone())
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(36.))
-                .px(px(13.))
-                .rounded(px(radius::CONTROL))
-                .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
-                .text_size(px(14.5))
-                .line_height(px(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(white(if open { ink::FULL } else { ink::MUTED }))
-                .when(!open, |d| {
-                    d.hover(|s| s.text_color(white(ink::FULL)))
-                        .child(back_tint(radius::CONTROL, white(0.04)))
-                })
-                .child(div().relative().child(label))
-                .child(bar),
-            id,
+    let name = label.clone();
+    let a11y_id = id.clone();
+    crate::a11y::tab(
+        a11y_id,
+        keyboard(
+            track_hover(
+                div()
+                    .id(id.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(36.))
+                    .px(px(13.))
+                    .rounded(px(radius::CONTROL))
+                    .cursor_pointer()
+                    .font_family(horizon_theme::glass::FONT)
+                    .text_size(px(14.5))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(white(if open { ink::FULL } else { ink::MUTED }))
+                    .when(!open, |d| {
+                        d.hover(|s| s.text_color(white(ink::FULL)))
+                            .child(back_tint(radius::CONTROL, white(0.04)))
+                    })
+                    .child(div().relative().child(label))
+                    .child(bar),
+                id,
+            ),
+            t,
         ),
-        t,
+        name,
+        open,
     )
 }
 const MENU_FONT_SIZE: f32 = 14.;
@@ -852,50 +869,58 @@ pub fn solid(
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
-    keyboard(
-        div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(8.))
-            // `h` is the least height: a label that wraps in a narrow button (a long translation)
-            // grows it instead of spilling out of it.
-            .min_h(px(h))
-            .py(px(4.))
-            .px(px(16.))
-            .rounded(px(radius::CONTROL))
-            .text_center()
-            .bg(paper())
-            .cursor_pointer()
-            .hover(|s| {
-                s.opacity(0.94).shadow(vec![gpui::BoxShadow {
-                    color: gpui::black().opacity(0.25),
-                    offset: gpui::point(px(0.), px(4.)),
-                    blur_radius: px(14.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-            })
-            .active(|s| s.opacity(0.85))
-            .font_family(horizon_theme::glass::FONT)
-            .text_size(px(size))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(on_paper())
-            .child(label.into()),
-        t,
-    )
+    let label: SharedString = label.into();
+    let name = label.clone();
+    let a11y_id = id.clone();
+    let el = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        // `h` is the least height: a label that wraps in a narrow button (a long translation)
+        // grows it instead of spilling out of it.
+        .min_h(px(h))
+        .py(px(4.))
+        .px(px(16.))
+        .rounded(px(radius::CONTROL))
+        .text_center()
+        .bg(paper())
+        .cursor_pointer()
+        .hover(|s| {
+            s.opacity(0.94).shadow(vec![gpui::BoxShadow {
+                color: gpui::black().opacity(0.25),
+                offset: gpui::point(px(0.), px(4.)),
+                blur_radius: px(14.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+        })
+        .active(|s| s.opacity(0.85))
+        .font_family(horizon_theme::glass::FONT)
+        .text_size(px(size))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(on_paper())
+        .child(label);
+    crate::a11y::control(a11y_id, keyboard(el, t), gpui::Role::Button, name)
 }
 
 /// A big square button with one icon (`BIG_ICON`): 56 px, white at 8 %, 13 % under the pointer;
 /// the glyph white at 80 %, white under the pointer.
-pub fn big_icon(id: impl Into<SharedString>, name: &'static str, t: &Theme) -> Stateful<Div> {
+pub fn big_icon(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    name: &'static str,
+    t: &Theme,
+) -> Stateful<Div> {
     let id = id.into();
+    let label: SharedString = label.into();
+    let a11y_id = id.clone();
     let group = SharedString::from(format!("{id}-group"));
     let glyph = icon(name, 21., white(ink::STRONG))
         .group_hover(group.clone(), |s| s.text_color(white(ink::FULL)));
-    keyboard(
+    let el = keyboard(
         div()
             .id(id)
             .group(group)
@@ -912,7 +937,8 @@ pub fn big_icon(id: impl Into<SharedString>, name: &'static str, t: &Theme) -> S
             .child(back_edge(radius::LARGE, 0.05))
             .child(glyph.relative()),
         t,
-    )
+    );
+    crate::a11y::control(a11y_id, el, gpui::Role::Button, label)
 }
 
 /// A menu row with a note under its label (`MENU_ITEM`): 14 px medium over 12 px at 55 %, white
@@ -925,6 +951,9 @@ pub fn menu_item(
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
+    let name = label.clone();
+    let description = note.clone();
+    let a11y_id = id.clone();
     let d = div()
         .id(id.clone())
         .relative()
@@ -961,6 +990,8 @@ pub fn menu_item(
                         .child(note),
                 ),
         );
+    let d =
+        crate::a11y::control(a11y_id, d, gpui::Role::MenuItem, name).aria_description(description);
     if locked {
         return d.opacity(0.4);
     }
@@ -975,6 +1006,9 @@ pub fn pick_row(
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
+    let label: SharedString = label.into();
+    let name = label.clone();
+    let a11y_id = id.clone();
     let d = div()
         .id(id.clone())
         .relative()
@@ -994,10 +1028,16 @@ pub fn pick_row(
             text(14., FontWeight::NORMAL, ink::FULL)
                 .relative()
                 .truncate()
-                .child(label.into()),
+                .child(label),
         )
         .children(picked.then(|| icon("tick-02", 17., color(look().accent_soft)).relative()));
-    keyboard(track_hover(d, id), t)
+    crate::a11y::control(
+        a11y_id,
+        keyboard(track_hover(d, id), t),
+        gpui::Role::MenuItem,
+        name,
+    )
+    .aria_selected(picked)
 }
 
 /// A quiet button (`QUIET`): white at 8 %, 14 % under the pointer, 14 px medium, `h` tall.
@@ -1078,12 +1118,15 @@ pub fn progress_button(
 /// [`quiet`] with a 16 px icon before its label.
 pub fn quiet_icon(
     id: impl Into<SharedString>,
-    name: Option<&'static str>,
+    icon_name: Option<&'static str>,
     label: impl Into<SharedString>,
     h: f32,
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
+    let label: SharedString = label.into();
+    let name = label.clone();
+    let a11y_id = id.clone();
     let d = div()
         .id(id.clone())
         .relative()
@@ -1103,9 +1146,14 @@ pub fn quiet_icon(
         .font_weight(FontWeight::MEDIUM)
         .text_color(white(ink::FULL))
         .child(hover_edge(&id, radius::CONTROL, 0.06))
-        .children(name.map(|n| icon(n, 16., white(ink::FULL)).relative()))
-        .child(div().relative().child(label.into()));
-    keyboard(track_hover(d, id), t)
+        .children(icon_name.map(|n| icon(n, 16., white(ink::FULL)).relative()))
+        .child(div().relative().child(label));
+    crate::a11y::control(
+        a11y_id,
+        keyboard(track_hover(d, id), t),
+        gpui::Role::Button,
+        name,
+    )
 }
 
 /// A list row (`ROW`): `rounded-[12px] px-3 py-2.5`, white at 6 % under the pointer. `on_hover`
@@ -1120,6 +1168,7 @@ pub fn list_row(
 ) -> Stateful<Div> {
     let id = id.into();
     let key = id.clone();
+    let a11y_id = id.clone();
     let fill = if held && !hover_is(&id) {
         layer(radius::ROW)()
             .bg(white(fill::ROW_HOVER))
@@ -1142,7 +1191,7 @@ pub fn list_row(
             note_hover(&key, *hovered, window);
             on_hover(hovered, window, cx);
         });
-    keyboard(d, t)
+    crate::a11y::role(a11y_id, keyboard(d, t), gpui::Role::ListItem)
 }
 
 /// A list row's two lines: the name (14 px medium) and a note (13 px, white at 55 %).
@@ -1199,14 +1248,18 @@ pub fn link(
     label: impl Into<SharedString>,
     t: &Theme,
 ) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    let name = label.clone();
+    let a11y_id = id.clone();
     let d = div()
-        .id(id.into())
+        .id(id)
         .font_weight(FontWeight::MEDIUM)
         .text_color(white(ink::FULL))
         .cursor_pointer()
         .hover(|s| s.underline())
-        .child(label.into());
-    keyboard(d, t)
+        .child(label);
+    crate::a11y::control(a11y_id, keyboard(d, t), gpui::Role::Link, name)
 }
 
 /// A field (`WIDE_FIELD`): 44 px, round at 12, white at 7 %, 11 % with the focus, 14 px. Red at
@@ -1239,12 +1292,13 @@ pub fn field(focused: bool, invalid: bool) -> Div {
 /// white at 14 % with a white knob at 70 % on the left while off.
 pub fn toggle(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     on: bool,
     accent: u32,
     on_accent: u32,
     t: &Theme,
 ) -> Stateful<Div> {
-    keyboard(toggle_face(id, on, accent, on_accent), t)
+    keyboard(toggle_face(id, on, accent, on_accent), t).a11y_name(label)
 }
 
 /// The switch without a tab stop, for use inside a focusable label.
@@ -1255,6 +1309,7 @@ pub(super) fn toggle_face(
     on_accent: u32,
 ) -> Stateful<Div> {
     let id = id.into();
+    let a11y_id = id.clone();
     // One eased value moves everything together: the knob slides, the accent fills the track
     // and the knob takes its ink, and a flip partway turns back from where it is.
     let p = crate::motion::settle(&format!("{id}-switch"), on, SWITCH);
@@ -1273,7 +1328,7 @@ pub(super) fn toggle_face(
                 .bg(color(on_accent))
                 .opacity(lit),
         );
-    div()
+    let d = div()
         .id(id)
         .relative()
         .flex_none()
@@ -1292,7 +1347,8 @@ pub(super) fn toggle_face(
                 .bg(color(accent))
                 .opacity(lit),
         )
-        .child(knob)
+        .child(knob);
+    crate::a11y::switch(a11y_id, d, on)
 }
 
 /// A switch's flip: the knob's slide and the track's colour together, settling with a hint of
@@ -1308,6 +1364,8 @@ const SWITCH: horizon_theme::Motion = horizon_theme::Motion {
 /// `Ghost` its text button (white at 70 %, white on 6 % under the pointer).
 pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> Stateful<Div> {
     let look = look();
+    let name = label.clone();
+    let a11y_id = id.clone();
     let d = div()
         .relative()
         .flex()
@@ -1368,7 +1426,12 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
         .flex_none()
         .cursor_pointer()
         .child(face);
-    keyboard(track_hover(track_press(base, id.clone()), id), t)
+    crate::a11y::control(
+        a11y_id,
+        keyboard(track_hover(track_press(base, id.clone()), id), t),
+        gpui::Role::Button,
+        name,
+    )
 }
 
 /// A pill's resting place (left, width) and the slide it plays: when it began, and from where.
@@ -1479,31 +1542,43 @@ pub fn sliding_pill(id: &str, active: usize, base: impl Fn() -> Div) -> Option<A
 
 /// A tab of a [`pill_strip`], `h` tall: one weight open or not (the pill and the ink mark the
 /// open one, so no name changes width), a faint fill under the pointer otherwise.
-pub fn pill_tab(id: impl Into<SharedString>, on: bool, h: f32, t: &Theme) -> Stateful<Div> {
+pub fn pill_tab(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on: bool,
+    h: f32,
+    t: &Theme,
+) -> Stateful<Div> {
     let id = id.into();
-    keyboard(
-        track_hover(
-            div()
-                .id(id.clone())
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(7.))
-                .h(px(h))
-                .px(px(12.))
-                .rounded(px(radius::CONTROL))
-                .cursor_pointer()
-                .font_family(horizon_theme::glass::FONT)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(white(if on { ink::FULL } else { ink::BODY }))
-                .when(!on, |d| {
-                    d.child(hover_edge(&id, radius::CONTROL, 0.05))
-                        .hover(|s| s.text_color(white(ink::FULL)))
-                }),
-            id,
+    let a11y_id = id.clone();
+    crate::a11y::tab(
+        a11y_id,
+        keyboard(
+            track_hover(
+                div()
+                    .id(id.clone())
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(7.))
+                    .h(px(h))
+                    .px(px(12.))
+                    .rounded(px(radius::CONTROL))
+                    .cursor_pointer()
+                    .font_family(horizon_theme::glass::FONT)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(white(if on { ink::FULL } else { ink::BODY }))
+                    .when(!on, |d| {
+                        d.child(hover_edge(&id, radius::CONTROL, 0.05))
+                            .hover(|s| s.text_color(white(ink::FULL)))
+                    }),
+                id,
+            ),
+            t,
         ),
-        t,
+        label,
+        on,
     )
 }
 
@@ -1582,6 +1657,12 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .child(crate::tr(label))
             .child(pill_probe(key, i, origin))
             .on_click(move |_: &ClickEvent, window, cx| pick(value, window, cx));
+        let d = crate::a11y::radio(
+            SharedString::from(format!("{id}-{label}")),
+            d,
+            crate::tr(label),
+            active,
+        );
         seg = seg.child(keyboard(d, t));
     }
     let active = options

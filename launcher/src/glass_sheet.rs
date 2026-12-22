@@ -314,6 +314,7 @@ impl Launcher {
             .child(
                 ui::icon_button(
                     "sheet-close",
+                    tr("Close"),
                     "cancel-01",
                     36.,
                     18.,

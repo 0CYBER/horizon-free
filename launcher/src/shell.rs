@@ -145,28 +145,37 @@ pub fn tab(id: impl Into<SharedString>, label: &str, active: bool, t: &Theme) ->
     } else {
         d.child(hovered(&id, 1, t))
     };
-    keyboard(
-        track_hover(
-            d.child(
-                text(night::UI, c(if active { n.ink } else { n.ink_soft }))
-                    .relative()
-                    .child(label.to_string()),
+    let a11y_id = id.clone();
+    crate::a11y::tab(
+        a11y_id,
+        keyboard(
+            track_hover(
+                d.child(
+                    text(night::UI, c(if active { n.ink } else { n.ink_soft }))
+                        .relative()
+                        .child(label.to_string()),
+                ),
+                id,
             ),
-            id,
+            t,
         ),
-        t,
+        label,
+        active,
     )
 }
 
 /// A square button with one icon (Settings, the sidebar's `+`), cut in one step.
 pub fn icon_button(
     id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
     icon: &'static str,
     size: f32,
     active: bool,
     t: &Theme,
 ) -> Stateful<Div> {
     let id = id.into();
+    let label: SharedString = label.into();
+    let a11y_id = id.clone();
     let n = t.night;
     let d = div()
         .id(id.clone())
@@ -182,16 +191,21 @@ pub fn icon_button(
     } else {
         d.child(hovered(&id, 1, t))
     };
-    keyboard(
-        track_hover(
-            d.child(div().relative().child(crate::blocks::icon(
-                icon,
-                (size * 0.5).round(),
-                c(if active { n.ink } else { n.ink_soft }),
-            ))),
-            id,
+    crate::a11y::control(
+        a11y_id,
+        keyboard(
+            track_hover(
+                d.child(div().relative().child(crate::blocks::icon(
+                    icon,
+                    (size * 0.5).round(),
+                    c(if active { n.ink } else { n.ink_soft }),
+                ))),
+                id,
+            ),
+            t,
         ),
-        t,
+        gpui::Role::Button,
+        label,
     )
 }
 
@@ -281,7 +295,12 @@ pub fn action(id: impl Into<SharedString>, kind: Action, t: &Theme) -> Stateful<
                 d.bg(alpha(n.card_hi, n.card_hi_alpha * 0.5 * a))
             })),
     };
-    keyboard(track_hover(d, id), t).active(|s| s.opacity(theme::PRESSED))
+    let a11y_id = id.clone();
+    crate::a11y::role(
+        a11y_id,
+        keyboard(track_hover(d, id), t).active(|s| s.opacity(theme::PRESSED)),
+        gpui::Role::Button,
+    )
 }
 
 /// A label for an [`action`], over its hover layer.

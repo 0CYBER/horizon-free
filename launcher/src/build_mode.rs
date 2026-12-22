@@ -915,6 +915,7 @@ impl Launcher {
             .child(
                 ui::icon_button(
                     "native-build-log",
+                    tr("Mod build log"),
                     "computer-terminal-01",
                     32.,
                     16.,
@@ -929,8 +930,16 @@ impl Launcher {
                 })),
             )
             .child({
-                let stop =
-                    ui::icon_button("native-build-cancel", "stop", 32., 16., radius, false, &t);
+                let stop = ui::icon_button(
+                    "native-build-cancel",
+                    tr("Stop the build"),
+                    "stop",
+                    32.,
+                    16.,
+                    radius,
+                    false,
+                    &t,
+                );
                 match self.native_stopping {
                     true => stop.opacity(0.4).cursor_default(),
                     false => stop

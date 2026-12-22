@@ -501,6 +501,7 @@ impl Launcher {
                 let text = address.clone();
                 let copy = ui::icon_button(
                     "ts-copy",
+                    tr("Copy"),
                     if copied { "tick-02" } else { "copy-01" },
                     36.,
                     17.,

@@ -8,6 +8,7 @@
 //! asked for in one request and kept beside the image cache, the images through the Mods page's
 //! cache at the row's size), else the package's icon or the one its jar names, else a generic glyph.
 use super::*;
+use crate::a11y::A11yName;
 use crate::plate::alpha;
 use crate::shell::{c, Action};
 use build_mode::ModKind;
@@ -368,9 +369,12 @@ fn read_reporting(
                         Some(e) => (e.title.clone(), e.number.clone()),
                         None => horizon_port_pack::jar::read(&f.path())
                             .map(|j| (j.name, j.version))
-                            .unwrap_or_else(|_| {
-                                (jar.trim_end_matches(".jar").into(), String::new())
-                            }),
+                            .unwrap_or_default(),
+                    };
+                    // A jar that can't be read, or names nothing, goes by its file.
+                    let name = match name.trim().is_empty() {
+                        true => jar.trim_end_matches(".jar").into(),
+                        false => name,
                     };
                     let icon = images::jar_icon(&f.path(), images::ROW)
                         .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
@@ -881,6 +885,10 @@ impl Launcher {
             .gap(px(8.))
             .children((missing > 0 && !busy).then(|| {
                 shell::action("instance-mods-remove-missing", Action::Raised, &t)
+                    .a11y_name(trf(
+                        "Remove missing ({count})",
+                        &[("count", &missing.to_string())],
+                    ))
                     .child(shell::label(trf(
                         "Remove missing ({count})",
                         &[("count", &missing.to_string())],
@@ -892,6 +900,10 @@ impl Launcher {
             }))
             .children((updates > 0 && !busy).then(|| {
                 shell::action("instance-mods-update-all", Action::Raised, &t)
+                    .a11y_name(trf(
+                        "Update all ({count})",
+                        &[("count", &updates.to_string())],
+                    ))
                     .child(shell::label(trf(
                         "Update all ({count})",
                         &[("count", &updates.to_string())],
@@ -903,6 +915,7 @@ impl Launcher {
             }))
             .child(
                 shell::action("instance-mods-add", Action::Raised, &t)
+                    .a11y_name(tr("Add mods"))
                     .child(shell::label(tr("Add mods").to_string()))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.go(Page::Mods);
@@ -1055,6 +1068,7 @@ impl Launcher {
                 Action::Raised,
                 &t,
             )
+            .a11y_name(trf("Remove {name}", &[("name", &row.name)]))
             .child(shell::label(tr("Remove").to_string()));
             div().child(match busy {
                 true => remove.opacity(theme::DISABLED),

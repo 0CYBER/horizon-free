@@ -14,6 +14,7 @@ mod launcher_render;
 mod launcher_setup;
 mod widgets;
 pub(crate) use widgets::*;
+mod a11y;
 mod agents_page;
 mod blocks;
 mod build_mode;

@@ -47,7 +47,7 @@ impl Launcher {
                 };
                 let on = tab == open;
                 let ink_of = white(if on { ink::FULL } else { ink::BODY });
-                ui::pill_tab(format!("home-tab-{tab:?}"), on, 38., &t)
+                ui::pill_tab(format!("home-tab-{tab:?}"), name, on, 38., &t)
                     // Each grows from its own width, so long names keep their room.
                     .flex_auto()
                     .min_w_0()

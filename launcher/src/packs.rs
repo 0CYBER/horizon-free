@@ -295,6 +295,11 @@ fn read_keyed(
         }
         Kind::Shader => return None,
     };
+    // A manifest may leave the name empty, and the row and its switch need one.
+    let title = match title.trim().is_empty() {
+        true => file.clone(),
+        false => title,
+    };
     let enabled = on.contains(&file)
         || (kind == Kind::Shader && key.as_deref().is_some_and(|k| on.iter().any(|i| i == k)));
     Some((

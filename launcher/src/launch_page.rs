@@ -827,6 +827,7 @@ impl Launcher {
                     Some(
                         ui::toggle(
                             SharedString::from(format!("hook-{label}")),
+                            tr(label),
                             on,
                             self.look.accent,
                             self.look.on_accent,

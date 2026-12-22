@@ -3,6 +3,7 @@
 //! The launcher's own controls fit in: the filter and Update all in the head, a mod's update
 //! and its on/off `Toggle` at the row's end. Dark appearance only.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use build_mode::ModKind;
 use glass_home_lists::Listener;
@@ -366,7 +367,8 @@ impl Launcher {
                 tr("Remove"),
                 32.,
                 &t,
-            );
+            )
+            .a11y_name(trf("Remove {name}", &[("name", &row.name)]));
             div().child(match busy {
                 true => chip.opacity(0.4).cursor_default(),
                 false => chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -378,6 +380,7 @@ impl Launcher {
             div().children(row.has_switch().then(|| {
                 ui::toggle(
                     SharedString::from(format!("mod-switch-{}", row.file)),
+                    row.name.clone(),
                     row.on,
                     self.look.accent,
                     self.look.on_accent,
@@ -422,6 +425,7 @@ impl Launcher {
             )),
         };
         ui::list_row(key, hovered, hover, &t)
+            .a11y_name(row.name.clone())
             .child(select)
             .child(div().flex_none().opacity(dim).child(icon))
             .child(
@@ -618,6 +622,7 @@ impl Launcher {
         let confirming = self.mods.route_open.as_deref() == Some(again.as_str());
         let button = ui::icon_button(
             format!("mod-more-{}", row.file),
+            trf("More for {name}", &[("name", &row.name)]),
             "more-vertical",
             32.,
             18.,

@@ -59,7 +59,7 @@ impl Launcher {
         // that it takes what is left, and the puzzle (the Mods tab below does the same) gives
         // way to it.
         let wide = self.window_width >= WIDE;
-        let mods = ui::big_icon("home-mods", "puzzle", &self.theme)
+        let mods = ui::big_icon("home-mods", tr("Mods"), "puzzle", &self.theme)
             .tooltip(ui::tip(tr("Mods in this instance")))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.home_tab = home_tabs::HomeTab::Mods;
@@ -74,12 +74,17 @@ impl Launcher {
                 None => "Edit this instance: its name, icon, version and more",
             };
             Some(
-                ui::big_icon("home-settings", "pencil-edit-02", &this.theme)
-                    .tooltip(ui::tip(tr(tip)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::General);
-                        cx.notify();
-                    })),
+                ui::big_icon(
+                    "home-settings",
+                    tr("Instance settings"),
+                    "pencil-edit-02",
+                    &this.theme,
+                )
+                .tooltip(ui::tip(tr(tip)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::General);
+                    cx.notify();
+                })),
             )
         };
         let actions = if wide {
@@ -1411,6 +1416,12 @@ impl Launcher {
                 cx.stop_propagation();
                 cx.notify();
             }));
+        let field = crate::a11y::text_input(
+            "friend-code",
+            field,
+            tr("Paste an invite code"),
+            self.friend_code.text().to_string(),
+        );
         let field = line_edit::mouse(field, cx, |this| &mut this.friend_code);
         let valid = horizon_friends::invite::parse(self.friend_code.text()).is_some();
         let can = valid && (tag.is_empty() || self.can_start(tag));
