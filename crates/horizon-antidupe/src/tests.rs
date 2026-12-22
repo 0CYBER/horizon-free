@@ -4065,11 +4065,10 @@ fn aged_missing_ids_are_retired_at_a_save() {
             .clone()
     };
     let chunk = |cx| Place::EntityChunk { dim: 0, cx, cz: 0 };
-    let (gone, kept, late, own);
-    {
+    let gone = {
         let ledger = scratch.ledger();
-        let id = ledger.reserve(4).start;
-        (gone, kept, late, own) = (id, id + 1, id + 2, id + 3);
+        let gone = ledger.reserve(4).start;
+        let (kept, late, own) = (gone + 1, gone + 2, gone + 3);
         let gear = |id, uuid| totem(id, Location::Entity { uuid, slot: 0 });
         let census = |tick, cx, held: &[Held]| {
             ledger.census(&Census {
@@ -4112,7 +4111,8 @@ fn aged_missing_ids_are_retired_at_a_save() {
             status(&*ledger)
         );
         assert!(drain(&*ledger).is_empty());
-    }
+        gone
+    };
     let ledger = scratch.ledger();
     let mine = ledger
         .query(0, &horizon_core::provenance::Query::Status)
@@ -4127,7 +4127,6 @@ fn aged_missing_ids_are_retired_at_a_save() {
         held: &[totem(gone, Location::Entity { uuid: 12, slot: 0 })],
     });
     assert_alert(&*ledger, gone, AlertKind::Resurrection);
-    let _ = (kept, late, own);
 }
 
 #[test]
