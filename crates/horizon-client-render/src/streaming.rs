@@ -1778,10 +1778,16 @@ impl<W> GeneratorWorkers<W> {
 }
 /// What a pool worker keeps for one streamer between its jobs: the face visibility table and its occlusion
 /// cache (like vanilla's per-thread cache: cloning it per job copied every
-/// state and face shape), the mesher's scratch, and the chunk lighting scratch.
+/// state and face shape), and the mesher's scratch.
 struct WorkerLocal {
     faces: Faces,
     mesh_scratch: MeshScratch,
+}
+/// What a pool worker keeps between its jobs for every streamer sharing it (one, and its forks):
+/// the generator's worker and the chunk lighting scratch. A server's regions are each a fork, so
+/// one of these per streamer would be one per region.
+struct PoolWorker<W> {
+    generator: W,
     light_scratch: Option<LightScratch>,
 }
 /// A streamer's jobs, run by the process's shared pool (`horizon_threads::jobs`).
@@ -1790,7 +1796,7 @@ struct Jobs<G: ChunkGenerator> {
     generator: Arc<G>,
     light: Arc<LightTables>,
     locals: PerWorker<WorkerLocal>,
-    workers: Arc<GeneratorWorkers<G::Worker>>,
+    workers: Arc<GeneratorWorkers<PoolWorker<G::Worker>>>,
 }
 impl<G: ChunkGenerator> Source for Jobs<G> {
     fn next(&self) -> Option<Rank> {
@@ -1883,14 +1889,16 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
                 WorkerLocal {
                     faces: None,
                     mesh_scratch: MeshScratch::default(),
-                    light_scratch: None,
                 }
             },
             |local| {
                 self.workers.with(
                     worker,
-                    || self.generator.worker(),
-                    |generator| self.run_job(job.job, generator, local),
+                    || PoolWorker {
+                        generator: self.generator.worker(),
+                        light_scratch: None,
+                    },
+                    |shared| self.run_job(job.job, shared, local),
                 )
             },
         );
@@ -1916,14 +1924,15 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
     }
     fn idle(&self, worker: usize) {
         // A server nobody is on, a client standing still: free the
-        // generator's buffers (and the mesher's face cache and scratch,
-        // and the lighting scratch) until the next job needs them.
-        self.workers
-            .release_idle(worker, |generator| self.generator.idle(generator));
+        // generator's buffers and the lighting scratch (and the mesher's
+        // face cache and scratch) until the next job needs them.
+        self.workers.release_idle(worker, |shared| {
+            self.generator.idle(&mut shared.generator);
+            shared.light_scratch = None;
+        });
         self.locals.with_existing(worker, |local| {
             local.faces = None;
             local.mesh_scratch = MeshScratch::default();
-            local.light_scratch = None;
         });
     }
     fn all_idle(&self) {
@@ -1935,12 +1944,20 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
     }
 }
 impl<G: ChunkGenerator> Jobs<G> {
-    fn run_job(&self, job: Job, worker: &mut G::Worker, local: &mut WorkerLocal) -> Option<Done> {
+    fn run_job(
+        &self,
+        job: Job,
+        shared_worker: &mut PoolWorker<G::Worker>,
+        local: &mut WorkerLocal,
+    ) -> Option<Done> {
         let (generator, shared, light) = (&self.generator, &self.shared, &self.light);
+        let PoolWorker {
+            generator: worker,
+            light_scratch,
+        } = shared_worker;
         let WorkerLocal {
             faces,
             mesh_scratch,
-            light_scratch,
         } = local;
         let done = match job {
             Job::Generate(x, z, read) => match generator.load(x, z) {
@@ -2107,7 +2124,7 @@ impl Streaming {
         generator: Arc<G>,
         context: Arc<WorkerContext>,
         threads: usize,
-        generator_workers: Arc<GeneratorWorkers<G::Worker>>,
+        generator_workers: Arc<GeneratorWorkers<PoolWorker<G::Worker>>>,
     ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(BinaryHeap::new()),
