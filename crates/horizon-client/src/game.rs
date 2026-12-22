@@ -12345,9 +12345,7 @@ impl<'a> Game<'a> {
             debug_refresh: Default::default(),
             gpu_utilization: 0.0,
             gpu_culling_auto: horizon_client::autotune::GpuCullingAuto::with_integrated(
-                horizon_client::gfx::adapter()
-                    .map(|a| a.kind == "integrated")
-                    .unwrap_or(false),
+                horizon_client::gfx::adapter().is_some_and(|a| a.kind == "integrated"),
             ),
             dynamic_resolution: Default::default(),
             rendered_mobs: Default::default(),
