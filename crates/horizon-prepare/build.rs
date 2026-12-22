@@ -28,8 +28,8 @@ fn main() {
         ));
     }
     let mut hash = sha2::Sha256::new();
-    for (name, data) in files {
-        let data: Vec<u8> = data.into_iter().filter(|b| *b != b'\r').collect();
+    for (name, mut data) in files {
+        data.retain(|b| *b != b'\r');
         hash.update(format!("{name}\0{}\0", data.len()));
         hash.update(&data);
     }

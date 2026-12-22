@@ -85,9 +85,9 @@ pub fn sources_sha256(crate_dir: &Path) -> Option<String> {
         files.push((format!("src/{name}"), data));
     }
     let mut hash = sha2::Sha256::new();
-    for (name, data) in files {
+    for (name, mut data) in files {
         // Line endings as checked out: a Windows checkout's CRLF is the same source.
-        let data: Vec<u8> = data.into_iter().filter(|b| *b != b'\r').collect();
+        data.retain(|b| *b != b'\r');
         hash.update(format!("{name}\0{}\0", data.len()));
         hash.update(&data);
     }
