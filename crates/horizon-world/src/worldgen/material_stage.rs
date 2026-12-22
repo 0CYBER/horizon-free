@@ -478,6 +478,31 @@ where
     std::mem::swap(&mut context, inputs.density_context);
     result
 }
+/// Extension hooks only trigger in eroded_badlands and frozen_ocean/deep_frozen_ocean.
+/// When the caller supplies a possible-biome bitset and numbers biomes, the
+/// per-column biome lookup can be skipped if none of those three biomes can appear
+/// in the 3x3 region. The lookup clones a name `Arc` every worker shares.
+fn extensions_possible<R: RandomSource, S: MaterialSurfaceQueries>(
+    worker: &MaterialConditions<R, S>,
+) -> bool {
+    match worker.possible_biome_ids() {
+        Some(bits) => [
+            "minecraft:eroded_badlands",
+            "minecraft:frozen_ocean",
+            "minecraft:deep_frozen_ocean",
+        ]
+        .into_iter()
+        .any(|name| match worker.biome_index(name) {
+            Some(Some(id)) => {
+                let id = id as usize;
+                bits.get(id / 64).is_some_and(|w| w & (1 << (id % 64)) != 0)
+            }
+            Some(None) => false,
+            None => true,
+        }),
+        None => true,
+    }
+}
 fn build_columns<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
     chunk: &mut TerrainChunk<'_, B>,
     rule: &MaterialRule,
@@ -494,26 +519,7 @@ where
     let (mut variants, cached_slot) = worker.prepare_shared_surface(rule, shared)?;
     let cx = chunk.position().x.wrapping_shl(4);
     let cz = chunk.position().z.wrapping_shl(4);
-    // Extension hooks only trigger in eroded_badlands and frozen_ocean/deep_frozen_ocean.
-    // When the caller supplies a possible-biome bitset and numbers biomes, skip the
-    // per-column biome lookup if none of those three biomes can appear in the 3x3 region.
-    let check_extensions = match worker.possible_biome_ids() {
-        Some(bits) => [
-            "minecraft:eroded_badlands",
-            "minecraft:frozen_ocean",
-            "minecraft:deep_frozen_ocean",
-        ]
-        .into_iter()
-        .any(|name| match worker.biome_index(name) {
-            Some(Some(id)) => {
-                let id = id as usize;
-                bits.get(id / 64).is_some_and(|w| w & (1 << (id % 64)) != 0)
-            }
-            Some(None) => false,
-            None => true,
-        }),
-        None => true,
-    };
+    let check_extensions = extensions_possible(worker);
     let mut cache = COLUMN_CACHE
         .try_with(|slot| {
             slot.try_borrow_mut()
@@ -1000,6 +1006,7 @@ where
                 }
             }
         }
+        let check_extensions = extensions_possible(&worker);
         // fill_solid_run counts replacements of the default air state. On
         // existing terrain (including other air states), keep raw writes.
         let fresh = (0..chunk.height() as usize / 16)
@@ -1044,11 +1051,18 @@ where
                         }
                     }
                     let top_plus_one = by0.wrapping_add(col_top).wrapping_add(1);
-                    let biome = worker
-                        .biome_at(BlockPos::new(bx, top_plus_one, bz))?
-                        .ok_or(MaterialRuleError::MissingBiome)?;
+                    // Only the extension hooks read the column's biome.
+                    let biome = if check_extensions {
+                        Some(
+                            worker
+                                .biome_at(BlockPos::new(bx, top_plus_one, bz))?
+                                .ok_or(MaterialRuleError::MissingBiome)?,
+                        )
+                    } else {
+                        None
+                    };
                     let mut top_index = col_top;
-                    if biome.as_ref() == "minecraft:eroded_badlands" {
+                    if biome.as_deref() == Some("minecraft:eroded_badlands") {
                         top_index = {
                             let is_water =
                                 |state: BlockStateId| chunk.same_block(state, water_block);
@@ -1222,10 +1236,12 @@ where
                             }
                         }
                     }
-                    if matches!(
-                        biome.as_ref(),
-                        "minecraft:frozen_ocean" | "minecraft:deep_frozen_ocean"
-                    ) {
+                    if let Some(biome) = biome.as_deref()
+                        && matches!(
+                            biome,
+                            "minecraft:frozen_ocean" | "minecraft:deep_frozen_ocean"
+                        )
+                    {
                         let minimum = worker.minimum_surface_level()?;
                         let mut column = FrozenColumn {
                             chunk,
@@ -1245,7 +1261,7 @@ where
                             minimum,
                             |position, sea| {
                                 worker
-                                    .melts_frozen_ocean(&biome, position, sea)
+                                    .melts_frozen_ocean(biome, position, sea)
                                     .map_err(SurfaceError::from)
                             },
                         )?;
