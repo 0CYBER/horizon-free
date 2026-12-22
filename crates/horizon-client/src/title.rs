@@ -1836,8 +1836,6 @@ impl Title {
             .iter()
             .enumerate()
             .filter(|(_, w)| self.matches_search(w))
-            .collect::<Vec<_>>()
-            .into_iter()
     }
     /// The world list's top, bottom, rows' left edge and content height.
     fn world_list(&self, worlds: &[WorldEntry], (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
