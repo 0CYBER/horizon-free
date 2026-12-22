@@ -1264,10 +1264,9 @@ mod tests {
         }
         fn text_to_nbt(&self, text: &crate::Text) -> Result<Tag, crate::TextFormError> {
             match &text.content {
-                crate::text::TextContent::Literal(s) if s == "bad" => {
-                    Err(crate::TextFormError::Malformed)
+                crate::text::TextContent::Literal(s) if s != "bad" => {
+                    Ok(Tag::String(s.as_str().into()))
                 }
-                crate::text::TextContent::Literal(s) => Ok(Tag::String(s.as_str().into())),
                 _ => Err(crate::TextFormError::Malformed),
             }
         }
