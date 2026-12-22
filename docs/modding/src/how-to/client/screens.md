@@ -257,6 +257,33 @@ focused): the grab is then asked for again when the window gets the focus back. 
 grab; Escape or `mod_screen_close` back to the world grabs the pointer for the world as before, and a screen
 that replaces the mod's gets a free pointer.
 
+## Moving the pointer
+
+A screen that puts the pointer on what it edits, as Create's value settings board does
+(`ValueSettingsScreen.setCursor`, which calls `GLFW.glfwSetCursorPos`), moves it with
+`ClientHost::set_pointer(at)`, in GUI pixels, from any hook while a screen is open:
+
+```rust,ignore
+// screen_init_post or screen_mouse_scrolled_pre: the pointer onto the row being edited.
+host.set_pointer([row_x + 8.0, row_y + 4.0]);
+```
+
+- `cursor()` reads the new position at once. The move itself follows the hook, before the next
+  input event or frame, as GLFW's cursor callback follows the call: until then `screen.mouse` is
+  where the pointer was, then the next screen mouse events, a drag if a button is held, and
+  `screen_render_post`'s `screen.mouse` are at `at`. A controller driving the menu keeps it: the
+  move is not the mouse taking over.
+- The window's pointer goes to `at` times the GUI scale (`Window.getGuiScale`), in window pixels,
+  where Create's `setCursor` puts it. As with GLFW, it moves only while the window has the focus. An
+  agent's run (`--offscreen`, or a window no one has clicked) moves the game's pointer and leaves the
+  person's where it is. `horizon-ctl input-log --origin game` lists each move with the window pixel it
+  went to.
+- It returns `false` and moves nothing when no screen is open, when the world or a mod's screen
+  holds the pointer (`mod_screen_grab_pointer`), for a splitscreen player without the mouse, and for
+  a coordinate that is not finite. Going back to the world before the move is made cancels it (the
+  world grabs the pointer); a screen that replaced the screen gets it, as vanilla's free pointer
+  stays where it is from screen to screen.
+
 ## Grabbing and releasing the pointer in the world
 
 A mod that looks around without holding the pointer (free-look, freecam, a HUD editor over the

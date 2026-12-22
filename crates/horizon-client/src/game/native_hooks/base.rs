@@ -5134,8 +5134,18 @@ impl Game<'_> {
     pub(in crate::game) fn screen_title(&self) -> Option<String> {
         self.remote_menu_title().map(|t| t.plain())
     }
-    /// Where the mouse is, in GUI pixels.
+    /// Where the mouse is, in GUI pixels: where a mod moves it (`set_pointer`) from the call on.
     pub(in crate::game) fn cursor(&self) -> [f32; 2] {
+        let (x, y) = self
+            .pointer_request
+            .get()
+            .unwrap_or_else(|| self.cursor.input());
+        [x, y]
+    }
+    /// Where the screens hear the mouse, in GUI pixels (`MouseHandler.xpos`, `ypos`): a mod's
+    /// `set_pointer` moves it when the move is made, as the cursor callback moves vanilla's, so a
+    /// press and the slot it lands on agree.
+    pub(in crate::game) fn screen_mouse(&self) -> [f32; 2] {
         self.cursor.input().into()
     }
     /// A line of text at `(x, y)` in GUI pixels, in `argb` as vanilla's `GuiGraphics` takes it

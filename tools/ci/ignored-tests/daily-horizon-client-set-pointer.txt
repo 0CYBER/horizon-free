@@ -1,0 +1,2 @@
+# A mod screen moves the pointer (ClientHost::set_pointer, horizon-rust/horizon#21417).
+horizon-client game::set_pointer_tests::a_screen_moves_the_pointer_at_every_gui_scale lib daily resources # Prepared assets, a window and Vulkan.

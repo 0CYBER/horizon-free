@@ -17,6 +17,22 @@ pub trait ClientInputClientHost {
     #[access(ClientSetup)]
     fn cursor(&self) -> [f32; 2];
     /// Side: client.
+    /// `GLFW.glfwSetCursorPos` from a screen (Create's `ValueSettingsScreen.setCursor`): moves the
+    /// pointer to `at`, in GUI pixels as `cursor` reads them, while a screen is open and the
+    /// pointer is free. `cursor` reads `at` at once. The move itself comes after the running
+    /// hook, before the next input or frame, as the cursor-position callback vanilla's
+    /// `MouseHandler` then gets: until then the screens' `screen.mouse` is where the pointer was,
+    /// then the next screen mouse events (a drag, if a button is held) and
+    /// `screen_render_post`'s `screen.mouse` are at `at`. The window's pointer goes to `at` times
+    /// the GUI scale in window pixels, while the window has the focus (as GLFW's), and not in an
+    /// agent's run (`--offscreen`, a window no one has clicked), which moves the game's pointer
+    /// only. False, with nothing moved, when no screen is open, while a mod screen grabs the
+    /// pointer (`mod_screen_grab_pointer`), for a splitscreen player without the mouse, and for a
+    /// coordinate that is not finite. Going back to the world before the move is made (it grabs
+    /// the pointer) cancels it; a screen that replaced the screen gets it, as vanilla's free
+    /// pointer stays where it is from screen to screen.
+    #[access(ClientSetup)]
+    fn set_pointer(&self, at: [f32; 2]) -> bool;
     /// Whether the mouse pointer is grabbed (`MouseHandler.mouseGrabbed`):
     /// held and hidden in the window, turning the player in the world or read
     /// by a grabbing mod screen, as opposed to free over a screen or after

@@ -2306,6 +2306,8 @@ struct Game<'a> {
     saved_for_exit: bool,
     /// A mod's read-only screen hook can queue the primary client's quit.
     client_quit: std::cell::Cell<ClientQuit>,
+    /// Where a mod's screen hook moves the pointer next (`set_pointer`), in GUI pixels.
+    pointer_request: std::cell::Cell<Option<(f32, f32)>>,
     pending_save: Option<saving::ClosingSave>,
     /// File paths dropped onto the window during the current event-loop pass,
     /// flushed once in `idle` (`about_to_wait`) to `screen_files_dropped`.
@@ -12319,6 +12321,7 @@ impl<'a> Game<'a> {
             text_selection: Default::default(),
             saved_for_exit: false,
             client_quit: std::cell::Cell::new(ClientQuit::Running),
+            pointer_request: std::cell::Cell::new(None),
             pending_save: None,
             pending_dropped_files: Vec::new(),
             server_tick_deadline: None,

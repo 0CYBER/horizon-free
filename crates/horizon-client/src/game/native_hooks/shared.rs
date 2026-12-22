@@ -137,7 +137,7 @@ impl Game<'_> {
             title: None,
             rect: [0.0, 0.0, batch.width, batch.height],
             slots: 0,
-            mouse: self.cursor(),
+            mouse: self.screen_mouse(),
             partial_tick: self.clock.fraction() as f32,
         }))
     }
@@ -446,6 +446,11 @@ impl Game<'_> {
         }
         let had_grab = self.native_screen_pointer.grab;
         self.native_screen_pointer.screen_changed(screen);
+        if screen == Screen::Playing {
+            // Back to the world, which grabs the pointer (`MouseHandler.grabMouse`): a move a
+            // mod asked for and not yet made is gone, as the grab leaves vanilla's pointer.
+            self.pointer_request.set(None);
+        }
         if had_grab && !matches!(screen, Screen::Mod | Screen::Playing) {
             // Another screen replaced a grabbing mod screen: it takes a free pointer.
             self.capture(false);
@@ -525,7 +530,7 @@ impl Game<'_> {
             } else {
                 self.slot_count()
             },
-            mouse: self.cursor(),
+            mouse: self.screen_mouse(),
             partial_tick: self.clock.fraction() as f32,
         })
     }
@@ -1371,7 +1376,7 @@ impl Game<'_> {
             } else {
                 self.slot_count()
             },
-            mouse: self.cursor(),
+            mouse: self.screen_mouse(),
             partial_tick: self.clock.fraction() as f32,
         })
     }
@@ -1388,7 +1393,7 @@ impl Game<'_> {
             title: None,
             rect: [0.0, 0.0, batch.width, batch.height],
             slots: 0,
-            mouse: self.cursor(),
+            mouse: self.screen_mouse(),
             partial_tick: self.clock.fraction() as f32,
         }))
     }

@@ -335,6 +335,70 @@ impl Game<'_> {
             window.set_cursor_visible(!self.captured);
         }
     }
+    /// `GLFW.glfwSetCursorPos` from a mod's screen (`ClientHost::set_pointer`; Create's
+    /// `ValueSettingsScreen.setCursor`): queues the pointer's move to `at`, in GUI pixels, for
+    /// `apply_pointer_request` once the running hook returns. False, with nothing queued, for a
+    /// coordinate that is not finite or when the pointer isn't free over a screen.
+    pub(in crate::game) fn set_pointer(&self, at: [f32; 2]) -> bool {
+        if !at.iter().all(|v| v.is_finite()) || !self.pointer_free_over_screen() {
+            return false;
+        }
+        self.pointer_request.set(Some((at[0], at[1])));
+        true
+    }
+
+    /// The screen hooks' screen is open, and this player's pointer is free over it: not grabbed
+    /// by the world or a mod's screen, and not another splitscreen player's.
+    fn pointer_free_over_screen(&self) -> bool {
+        self.keyboard_mouse && !self.captured && self.screen_view_now().is_some()
+    }
+
+    /// The move `set_pointer` queued, as GLFW makes it: the window's pointer goes to the GUI
+    /// position times the GUI scale (while the window has the focus, and never in an agent's
+    /// run, `internal_grab`), and `MouseHandler.onMove` hears of it, here a `CursorMoved` of the
+    /// game's own (`InputOrigin::Game`) through the window's handler, so the cursor, the screen's
+    /// drag and the input log follow as for the mouse's own motion, without taking the menu from
+    /// a controller. Dropped when the screen closed or the pointer was grabbed since.
+    pub(in crate::game) fn apply_pointer_request(&mut self, event_loop: &dyn EventLoopCtl) {
+        let Some((x, y)) = self.pointer_request.take() else {
+            return;
+        };
+        if !self.pointer_free_over_screen() {
+            return;
+        }
+        let Some(scale) = self.gui_batch().map(|batch| batch.scale) else {
+            return;
+        };
+        let position =
+            winit::dpi::PhysicalPosition::new(f64::from(x * scale), f64::from(y * scale));
+        if let Some(window) = &self.window
+            && self.focused
+            && !self.internal_grab()
+        {
+            let [vx, vy] = self.view_at.map(f64::from);
+            let at = winit::dpi::PhysicalPosition::new(vx + position.x, vy + position.y);
+            let _ = window.set_cursor_position(at);
+        }
+        let id = self
+            .window
+            .as_ref()
+            .map_or_else(winit::window::WindowId::dummy, |w| w.id());
+        self.pointer_moved_by_game(position);
+        self.handle_window_event(
+            event_loop,
+            id,
+            WindowEvent::CursorMoved {
+                device_id: winit::event::DeviceId::dummy(),
+                position,
+            },
+            super::input_trace::InputOrigin::Game,
+        );
+        // A controller's pointer goes on from there.
+        if self.pad.menu.pos.is_some() {
+            self.pad.menu.pos = Some(self.cursor.input());
+        }
+    }
+
     /// Whether the mouse pointer is grabbed (`MouseHandler.mouseGrabbed`):
     /// held and hidden in the window, turning the player in the world or read
     /// by a grabbing mod screen, as opposed to free over a screen or after

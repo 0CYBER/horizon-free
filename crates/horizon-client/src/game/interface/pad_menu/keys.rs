@@ -339,6 +339,16 @@ impl Game<'_> {
         }
     }
 
+    /// The game moved the pointer to `position` itself (`set_pointer`): the mouse is now there,
+    /// so the `CursorMoved` that tells of it is no bumped mouse taking the menu from the pad
+    /// (`key_focus_mouse`).
+    pub(in crate::game) fn pointer_moved_by_game(
+        &mut self,
+        position: winit::dpi::PhysicalPosition<f64>,
+    ) {
+        self.pad.menu.real_pointer = Some(position);
+    }
+
     /// The real mouse, before the screen takes it: where it is, and a press
     /// or a scroll hands it the pointer back from the keyboard, at the
     /// place the mouse left it (`setLastInputType(MOUSE)`).
