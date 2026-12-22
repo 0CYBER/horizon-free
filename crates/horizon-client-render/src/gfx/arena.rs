@@ -1438,23 +1438,7 @@ mod tests {
             page,
             start,
             translucent_at,
-            solid,
-            solid_slots: u64::from(solid) * 4,
-            packed: false,
-            packed_far: false,
-            sides: crate::mesher::Sides::unsorted(solid),
-            translucent,
-            has_opaque_translucent: translucent > 0,
-            sort: super::super::translucency::SortState::new(Vec::new()),
-            sorted_indices: None,
-            flat_id: None,
-            gpu_id: None,
-            gpu_fading: false,
-            uploaded: None,
-            fading: None,
-            leaving: None,
-            animated_layers: Box::new([]),
-            ray_looks: Default::default(),
+            ..crate::gfx::tests::section(solid, translucent, None)
         };
         for split in [true, false] {
             let mut arena = Arena::new(&device, stride, 4 * GRAIN, false);
@@ -1656,26 +1640,9 @@ mod tests {
         );
         let q = (GRAIN / 4) as u32;
         let mut section = SectionGpu {
-            page: 0,
-            start: 0,
             translucent_at: (0, at),
-            solid: q,
-            solid_slots: u64::from(q) * 4,
-            packed: false,
-            packed_far: false,
-            sides: crate::mesher::Sides::unsorted(q),
-            translucent: 2 * q,
-            has_opaque_translucent: true,
-            sort: super::super::translucency::SortState::new(Vec::new()),
-            sorted_indices: None,
             flat_id: Some(id),
-            gpu_id: None,
-            gpu_fading: false,
-            uploaded: None,
-            fading: None,
-            leaving: None,
-            animated_layers: Box::new([]),
-            ray_looks: Default::default(),
+            ..crate::gfx::tests::section(q, 2 * q, None)
         };
         translucent.close(0);
         let mut budget = u64::MAX;
@@ -1897,26 +1864,9 @@ mod tests {
             let span = len.next_multiple_of(GRAIN);
             // Its range here at `at`; the other one names a page that is not there.
             let mesh = |at: (u32, u64), solid: u32, translucent: u32| SectionGpu {
-                page: 0,
-                start: 0,
                 translucent_at: if indices { (7, 7) } else { at },
-                solid,
-                solid_slots: u64::from(solid) * 4,
-                packed: false,
-                packed_far: false,
-                sides: crate::mesher::Sides::unsorted(solid),
-                translucent,
-                has_opaque_translucent: translucent > 0,
-                sort: super::super::translucency::SortState::new(Vec::new()),
                 sorted_indices: (translucent > 0).then_some(if indices { at } else { (7, 7) }),
-                flat_id: None,
-                gpu_id: None,
-                gpu_fading: false,
-                uploaded: None,
-                fading: None,
-                leaving: None,
-                animated_layers: Box::new([]),
-                ray_looks: Default::default(),
+                ..crate::gfx::tests::section(solid, translucent, None)
             };
             let mut uploads = super::super::upload::Uploads::new(&device);
             let mut encoder = device.create_command_encoder(&Default::default());
