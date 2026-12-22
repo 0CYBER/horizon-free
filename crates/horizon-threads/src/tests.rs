@@ -137,6 +137,18 @@ fn default_workers_are_unchanged_on_uniform_systems() {
 
 /// Only a positive number overrides the machine's count.
 #[test]
+fn far_thread_cap_parses() {
+    assert_eq!(crate::parse_far_thread_cap(Some("3".into())), Some(3));
+    assert_eq!(crate::parse_far_thread_cap(Some(" 1 ".into())), Some(1));
+    assert_eq!(crate::parse_far_thread_cap(Some("off".into())), None);
+    assert_eq!(crate::parse_far_thread_cap(Some("0".into())), None);
+    // Unset or unreadable: the platform default (2 on Android, no cap elsewhere).
+    let default = cfg!(target_os = "android").then_some(2);
+    assert_eq!(crate::parse_far_thread_cap(None), default);
+    assert_eq!(crate::parse_far_thread_cap(Some("lots".into())), default);
+}
+
+#[test]
 fn worker_count_override_parses() {
     for (value, parsed) in [
         (None, None),

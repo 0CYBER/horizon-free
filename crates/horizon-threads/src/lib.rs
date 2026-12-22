@@ -59,6 +59,34 @@ pub fn worker_count() -> usize {
     })
 }
 
+/// The most threads each far terrain pool (sampling, meshing and decoration of
+/// the distant terrain, `Lod`) may start, or `None` for no cap.
+///
+/// Far terrain is background work, but on a handheld it still runs on every
+/// core the SoC has and holds it hot while the frame and the server tick need
+/// the same power budget: two samplers, two meshers and one decorator keep it
+/// moving (a cold build takes longer, a built one costs the same) at a
+/// fraction of the heat. Android defaults to 2; `HORIZON_FAR_THREADS=N` sets it
+/// anywhere (`0` or `off` removes the cap); a value that isn't a number is
+/// ignored.
+pub fn far_thread_cap() -> Option<usize> {
+    static CAP: OnceLock<Option<usize>> = OnceLock::new();
+    *CAP.get_or_init(|| parse_far_thread_cap(std::env::var("HORIZON_FAR_THREADS").ok()))
+}
+
+fn parse_far_thread_cap(value: Option<String>) -> Option<usize> {
+    match value.as_deref().map(str::trim) {
+        Some("off") | Some("0") => None,
+        Some(v) => match v.parse::<usize>() {
+            // "00" and "+0" are zero too: no cap.
+            Ok(0) => None,
+            Ok(n) => Some(n),
+            Err(_) => cfg!(target_os = "android").then_some(2),
+        },
+        None => cfg!(target_os = "android").then_some(2),
+    }
+}
+
 /// The CPUs this process may use, for sizing a pool: `std::thread::available_parallelism`,
 /// except while the server thread holds a core of its own ([`server_core`]), when the calling
 /// thread's own mask is narrower than the process's (the server thread's is that core alone,
@@ -1277,5 +1305,20 @@ mod low_end_platform_tests {
         assert!(super::physical_core_count().is_some_and(|c| c > 0));
         // `performance_cores()` returns `Some` on hybrid CPUs and `None` on homogeneous CPUs; either must not panic.
         let _ = super::performance_cores();
+    }
+}
+
+#[cfg(test)]
+mod far_thread_cap_tests {
+    #[test]
+    fn a_far_thread_cap_of_zero_however_written_is_no_cap() {
+        for zero in ["0", "00", "+0", " 0 ", "off"] {
+            assert_eq!(
+                super::parse_far_thread_cap(Some(zero.into())),
+                None,
+                "{zero:?}"
+            );
+        }
+        assert_eq!(super::parse_far_thread_cap(Some("3".into())), Some(3));
     }
 }

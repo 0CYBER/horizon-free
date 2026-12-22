@@ -67,11 +67,25 @@ const MAX_REFRESHED: usize = 64;
 /// from starving its mesher, and `meshing_threads` keeps the frame and the
 /// ticks a core either way.
 fn sampling_threads(cores: usize) -> usize {
-    if cores >= 8 {
+    let threads = if cores >= 8 {
         (cores * 2 / 3).min(8)
     } else {
         (cores / 4).clamp(1, 3)
+    };
+    capped(threads, far_cap())
+}
+/// [`horizon_threads::far_thread_cap`], left out of this crate's unit tests so
+/// the sizing they expect does not change with the platform or the environment.
+fn far_cap() -> Option<usize> {
+    if cfg!(test) {
+        None
+    } else {
+        horizon_threads::far_thread_cap()
     }
+}
+/// A pool's threads under a far thread cap.
+fn capped(threads: usize, cap: Option<usize>) -> usize {
+    cap.map_or(threads, |cap| threads.min(cap.max(1)))
 }
 /// The sampling threads a source gets: what it asks for
 /// (`LodSource::waiting_samplers`), else [`sampling_threads`] of the cores.
@@ -88,9 +102,10 @@ fn queued_samples(cores: usize, waiting: Option<usize>) -> usize {
 /// Tile meshing used to be one worker with a whole selection batch at a time.
 /// It now has its own pool, sized so ticks and the frame keep a core.
 fn meshing_threads(cores: usize) -> usize {
-    cores
+    let threads = cores
         .saturating_sub(sampling_threads(cores) + 1)
-        .clamp(1, 16)
+        .clamp(1, 16);
+    capped(threads, far_cap())
 }
 /// While the near terrain loads on a machine with four threads or fewer, far
 /// terrain starts one sample job at most this often and no detail: it would
@@ -8034,6 +8049,14 @@ mod tests {
         }
         // A machine's own sampling keeps its queue.
         assert_eq!(queued_samples(12, None), 8 * QUEUED_PER_SAMPLER);
+    }
+
+    #[test]
+    fn a_far_thread_cap_bounds_a_pool_and_leaves_it_a_thread() {
+        assert_eq!(
+            [None, Some(2), Some(16), Some(0)].map(|c| capped(8, c)),
+            [8, 2, 8, 1]
+        );
     }
 
     #[test]

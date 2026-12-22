@@ -105,7 +105,11 @@ impl Builder {
         // ticks and the frame leave, so more cores can share it: a third of
         // the threads, rounded up (a 4-thread machine's one thread left idle
         // time while the far trees and structures came in).
-        let count = horizon_threads::worker_count().div_ceil(3).clamp(1, 12);
+        let mut count = horizon_threads::worker_count().div_ceil(3).clamp(1, 12);
+        if let Some(cap) = horizon_threads::far_thread_cap() {
+            // Half the far cap: decoration is the heaviest far pool.
+            count = count.min(cap.div_ceil(2).max(1));
+        }
         let threads = (0..count)
             .map(|_| Self::spawn(terrain.clone(), shared.clone(), tx.clone(), background))
             .collect();
