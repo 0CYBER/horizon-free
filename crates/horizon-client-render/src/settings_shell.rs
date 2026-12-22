@@ -261,6 +261,27 @@ pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title
     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
 }
 
+fn register_tab(
+    name: &str,
+    rect: [f32; 4],
+    (has, open, focused): (bool, bool, bool),
+    cursor: (f32, f32),
+) -> bool {
+    let [x, y, w, h] = rect;
+    crate::widgets::record(name, rect, has);
+    let hover = has && ui::hovered(cursor, x, y, w, h);
+    crate::widgets::narratable(|| {
+        crate::widgets::Narratable::button(name.to_owned(), rect, has)
+            .hovered(hover)
+            .focused(focused)
+    });
+    crate::widgets::widget_cursor(hover, has);
+    if has {
+        crate::widgets::target_as(rect, crate::widgets::Kind::Tab(open));
+    }
+    hover
+}
+
 /// A page in the page list: the open page on a plate with the accent's bar beside it, the
 /// others bare text. `has`: something to show under it.
 pub(crate) fn page_tab(
@@ -273,17 +294,7 @@ pub(crate) fn page_tab(
     draw_open_bg: bool,
 ) {
     let [px, py, pw, ph] = rect;
-    crate::widgets::record(name, rect, has);
-    let hover = has && ui::hovered(cursor, px, py, pw, ph);
-    crate::widgets::narratable(|| {
-        crate::widgets::Narratable::button(name.to_owned(), rect, has)
-            .hovered(hover)
-            .focused(focused)
-    });
-    crate::widgets::widget_cursor(hover, has);
-    if has {
-        crate::widgets::target_as(rect, crate::widgets::Kind::Tab(open));
-    }
+    let hover = register_tab(name, rect, (has, open, focused), cursor);
     if open && draw_open_bg {
         style::open_page(batch, atlas, rect);
     }
@@ -929,18 +940,7 @@ fn strip_place(
     (has, open, focused): (bool, bool, bool),
     cursor: (f32, f32),
 ) {
-    let [x, y, w, h] = rect;
-    crate::widgets::record(name, rect, has);
-    let hover = has && ui::hovered(cursor, x, y, w, h);
-    crate::widgets::narratable(|| {
-        crate::widgets::Narratable::button(name.to_owned(), rect, has)
-            .hovered(hover)
-            .focused(focused)
-    });
-    crate::widgets::widget_cursor(hover, has);
-    if has {
-        crate::widgets::target_as(rect, crate::widgets::Kind::Tab(open));
-    }
+    register_tab(name, rect, (has, open, focused), cursor);
     if focused {
         style::ring(batch, atlas, ring, style::WHITE);
     }
