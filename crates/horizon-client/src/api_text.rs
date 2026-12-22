@@ -913,15 +913,14 @@ fn discard_api_text(root: Text) {
             }) => nbt::discard_tag(tag),
             _ => {}
         }
-        #[allow(clippy::single_match)] // TODO(arismoko/horizon#2273): rewrite as `if let`.
-        match text.style.click {
-            Some(
-                TextClick::ShowDialog(tag)
-                | TextClick::Custom {
-                    payload: Some(tag), ..
-                },
-            ) => nbt::discard_tag(tag),
-            _ => {}
+        if let Some(
+            TextClick::ShowDialog(tag)
+            | TextClick::Custom {
+                payload: Some(tag), ..
+            },
+        ) = text.style.click
+        {
+            nbt::discard_tag(tag);
         }
     }
 }
@@ -978,15 +977,14 @@ impl<'a> Payloads<'a> {
                     keep(&p.metadata)?;
                 }
             }
-            #[allow(clippy::single_match)] // TODO(arismoko/horizon#2273): rewrite as `if let`.
-            match &text.style.click {
-                Some(
-                    TextClick::ShowDialog(tag)
-                    | TextClick::Custom {
-                        payload: Some(tag), ..
-                    },
-                ) => keep(tag)?,
-                _ => {}
+            if let Some(
+                TextClick::ShowDialog(tag)
+                | TextClick::Custom {
+                    payload: Some(tag), ..
+                },
+            ) = &text.style.click
+            {
+                keep(tag)?;
             }
             if let Some(TextHover::Item {
                 components: Some(tag),
