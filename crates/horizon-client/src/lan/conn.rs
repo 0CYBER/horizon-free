@@ -4024,6 +4024,32 @@ impl KeepAliveWatch {
 }
 
 #[cfg(test)]
+fn test_play_conn(lan: &crate::lan::Lan, conn: u32, uuid: u128, pending: Option<i64>) -> PlayConn {
+    PlayConn {
+        payload_sender: PlayerSender::disabled(),
+        payload_transport: Transport::empty(),
+        conn,
+        shared: lan.shared.clone(),
+        uuid,
+        name: if uuid == 1 { "Owner" } else { "p" }.to_owned(),
+        required_pack: false,
+        rate: None,
+        watch: Arc::new(KeepAliveWatch {
+            start: Instant::now(),
+            alive: Arc::new(AtomicI64::new(-1)),
+        }),
+        latency: Arc::new(AtomicI32::new(0)),
+        sent_at: pending.map(|id| (id, Instant::now())),
+        next_keep_alive: Instant::now(),
+        counted: None,
+        undrained: Arc::default(),
+        packet_counts: Arc::default(),
+        deferred: None,
+        far: None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     include!("profession_join_tests.rs");
 
@@ -5968,28 +5994,7 @@ mod tests {
             ..crate::lan::NetConfig::loopback(0, "Sequence".into(), 8)
         };
         let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let mut c = PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 1,
-            shared: lan.shared.clone(),
-            uuid: 2,
-            name: "p".to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: Arc::default(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let mut c = test_play_conn(&lan, 1, 2, None);
         // The bodies after the packets' one-byte VarInt ids.
         let packets = |sequence: i32| {
             [
@@ -6068,26 +6073,8 @@ mod tests {
         // A level with no far terrain, so that a request is refused on the spot.
         seat.settle([0.0; 3], "minecraft:overworld", None, None);
         let mut c = PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 1,
-            shared: lan.shared.clone(),
-            uuid: 2,
-            name: "p".to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: Arc::default(),
-            packet_counts: Arc::default(),
-            deferred: None,
             far: Some(seat),
+            ..test_play_conn(&lan, 1, 2, None)
         };
         let lod = |data: Vec<u8>| {
             let packet = play::Serverbound::CustomPayload(cfg::CustomPayload {
@@ -6255,28 +6242,7 @@ mod tests {
             ..crate::lan::NetConfig::loopback(0, "KeepAlive".into(), 8)
         };
         let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let conn = |uuid: u128, pending: Option<i64>| PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 1,
-            shared: lan.shared.clone(),
-            uuid,
-            name: if uuid == 1 { "Owner" } else { "p" }.to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: pending.map(|id| (id, Instant::now())),
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: Arc::default(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let conn = |uuid: u128, pending: Option<i64>| test_play_conn(&lan, 1, uuid, pending);
         let answer = |c: &mut PlayConn, id: i64| c.packet(KEEP_ALIVE, id.to_be_bytes().to_vec());
         // The pending one: accepted.
         let mut c = conn(2, Some(7));
@@ -6318,28 +6284,7 @@ mod tests {
             ..crate::lan::NetConfig::loopback(0, "Cookie".into(), 8)
         };
         let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let conn = |uuid: u128| PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 1,
-            shared: lan.shared.clone(),
-            uuid,
-            name: if uuid == 1 { "Owner" } else { "p" }.to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: Arc::default(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let conn = |uuid: u128| test_play_conn(&lan, 1, uuid, None);
         // The body after the packet's one-byte VarInt id.
         let response = play::Serverbound::CookieResponse(cfg::CookieResponse {
             key: "minecraft:test".into(),
@@ -6895,29 +6840,7 @@ mod handshake_hook_tests {
         let filler = NetEvent::Left(99, String::with_capacity((96 << 20) - 4096));
         lan.shared.events.send(filler).unwrap();
 
-        let undrained = Arc::new(Undrained::default());
-        let mut c = PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 7,
-            shared: lan.shared.clone(),
-            uuid: 7,
-            name: "p".to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: undrained.clone(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let mut c = test_play_conn(&lan, 7, 7, None);
         let encoded = play::Serverbound::AcceptTeleportation(play::AcceptTeleportation {
             id: 42,
             x: 0.0,
@@ -6953,29 +6876,8 @@ mod handshake_hook_tests {
     fn play_conn_closes_on_an_event_larger_than_the_ingress_budget() {
         use io_pool::Verdict;
         let lan = lan();
-        let undrained = Arc::new(Undrained::default());
-        let mut c = PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 9,
-            shared: lan.shared.clone(),
-            uuid: 9,
-            name: "p".to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: undrained.clone(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let mut c = test_play_conn(&lan, 9, 9, None);
+        let undrained = c.undrained.clone();
         // Reserved, never written: the charge is the capacity, not touched pages.
         let huge = play::Serverbound::Unknown(999, Vec::with_capacity(96 << 20));
         assert!(undrained.handed(5));
@@ -6996,29 +6898,8 @@ mod handshake_hook_tests {
         let filler = NetEvent::Left(99, String::with_capacity((96 << 20) - 4096));
         lan.shared.events.send(filler).unwrap();
 
-        let undrained = Arc::new(Undrained::default());
-        let mut c = PlayConn {
-            payload_sender: PlayerSender::disabled(),
-            payload_transport: Transport::empty(),
-            conn: 8,
-            shared: lan.shared.clone(),
-            uuid: 8,
-            name: "p".to_owned(),
-            required_pack: false,
-            rate: None,
-            watch: Arc::new(KeepAliveWatch {
-                start: Instant::now(),
-                alive: Arc::new(AtomicI64::new(-1)),
-            }),
-            latency: Arc::new(AtomicI32::new(0)),
-            sent_at: None,
-            next_keep_alive: Instant::now(),
-            counted: None,
-            undrained: undrained.clone(),
-            packet_counts: Arc::default(),
-            deferred: None,
-            far: None,
-        };
+        let mut c = test_play_conn(&lan, 8, 8, None);
+        let undrained = c.undrained.clone();
         let encoded = play::Serverbound::AcceptTeleportation(play::AcceptTeleportation {
             id: 1,
             x: 0.0,
