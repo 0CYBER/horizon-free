@@ -159,6 +159,16 @@ pub trait ClientSession {
             crate::world::phase::LoadAccess::ClientSetup,
         )
     }
+    /// The listed players' skins as the Tab overlay draws them: each player's skin texture path
+    /// and whether it uses the slim model. What this client has been sent; None outside a
+    /// logged-in client world. Sends nothing.
+    fn client_player_skins(&self) -> Option<ClientPlayerSkins> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_player_skins",
+            "client_player_skins",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
     /// Side: client.
     /// Side: client.
     /// The title, subtitle and action bar on screen now. Each is None once its timer has run

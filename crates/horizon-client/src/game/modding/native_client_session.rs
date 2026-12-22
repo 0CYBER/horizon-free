@@ -185,6 +185,13 @@ impl Game<'_> {
         )
     }
 
+    /// The listed players' skins as the Tab overlay draws them ([`player_skins`]); None outside
+    /// a logged-in client world.
+    pub(super) fn native_client_player_skins(&self) -> Option<mod_api::ClientPlayerSkins> {
+        let remote = self.native_session()?;
+        Some(player_skins(&remote.listed_player_skins()))
+    }
+
     /// The local player's item use (`isUsingItem`, `getUsedItemHand`, `getTicksUsingItem`,
     /// `getUseItemRemainingTicks`); None when no item is in use or outside a logged-in client
     /// world.
@@ -757,6 +764,18 @@ fn waypoints(waypoints: &horizon_client::locator_bar::ClientWaypoints) -> mod_ap
     mod_api::ClientWaypoints::new(entries)
 }
 
+/// `Remote::listed_player_skins` as `ClientPlayerSkin`s, so the read cannot drift from what the
+/// tab list draws.
+fn player_skins(skins: &[(u128, String, bool, bool)]) -> mod_api::ClientPlayerSkins {
+    let entries = skins
+        .iter()
+        .map(|(uuid, skin, slim, show_hat)| {
+            mod_api::ClientPlayerSkin::new(*uuid, skin.clone(), *slim, *show_hat)
+        })
+        .collect();
+    mod_api::ClientPlayerSkins::new(entries)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::native_entity_refs::tests::with_client_game;
@@ -1187,6 +1206,29 @@ pub(super) mod tests {
             let hook = game.client_session().client_fishing_hook().unwrap();
             assert_eq!(hook.position, mod_api::Vec3::new(4.0, 5.0, 6.0));
         });
+    }
+
+    /// The listed players' skins as `client_player_skins` reads them: the resolved path, the
+    /// slim flag, and hat visibility, joined on UUID.
+    #[test]
+    fn the_player_skins_read_as_the_tab_list_draws_them() {
+        let skins = player_skins(&[
+            (1, "skins/abc123".to_owned(), true, false),
+            (2, "entity/player/wide/steve".to_owned(), false, true),
+            (3, "entity/player/slim/alex".to_owned(), true, false),
+        ]);
+        assert_eq!(skins.entries.len(), 3, "every listed player's skin");
+        assert_eq!(skins.entries[0].uuid, 1);
+        assert_eq!(skins.entries[0].skin, "skins/abc123");
+        assert!(skins.entries[0].slim, "a downloaded slim skin stays slim");
+        assert!(!skins.entries[0].show_hat, "a hidden hat stays hidden");
+        assert_eq!(skins.entries[1].uuid, 2);
+        assert_eq!(skins.entries[1].skin, "entity/player/wide/steve");
+        assert!(!skins.entries[1].slim, "a wide default is not slim");
+        assert!(skins.entries[1].show_hat, "a shown hat stays shown");
+        assert_eq!(skins.entries[2].uuid, 3);
+        assert!(skins.entries[2].slim, "a slim default is slim");
+        assert!(!skins.entries[2].show_hat, "a default can hide its hat");
     }
 
     /// A lectern read follows the block entity this client tracks.

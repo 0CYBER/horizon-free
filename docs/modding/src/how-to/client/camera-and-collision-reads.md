@@ -223,6 +223,14 @@ These read the local player as the client sees it. None of them sends packets.
   Before the bobber has floated on water it only reflects the surroundings at its
   block, so a cast still in flight over land or high above water reads false. It is
   `None` outside a world or when no hook is out.
+- `ClientHost::client_session().client_player_skins()` is the listed players' skins as the Tab
+  overlay draws them: `ClientPlayerSkins { entries }`. Each `ClientPlayerSkin` has the player's
+  `uuid`, the skin texture path `skin` (`skins/<hash>` for a downloaded skin, or a default like
+  `entity/player/wide/steve`), `slim` for the Alex model, and `show_hat` for whether the overlay
+  draws the hat layer. Draw the face with a `GuiDraw::Blit` of uv [8, 8], src [8, 8] over
+  tex [64, 64], then the hat at uv [40, 8] when `show_hat` is true, the same blits the tab list
+  uses. Entries come in no order; join on `uuid`. It is what this client has been sent and
+  changes as skins download; `None` outside a world.
 - `ClientHost::client_session().client_lectern(pos)` is the lectern block entity this client
   tracks at `pos`: `ClientLectern { pos, book, page }`, the book stack on it (or none) and its
   zero-based current page, read without opening the lectern screen. It is `None` outside a
