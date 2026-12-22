@@ -691,6 +691,19 @@ fn sea_level_takes_a_host(host: &dyn Host, level: LevelRef) -> Option<i32> {
     level.sea_level(host)
 }
 
+/// Compile-only: a mod reads positional temperature and precipitation from a handle on a shared host.
+#[allow(dead_code)]
+fn level_climate_takes_a_host(
+    host: &dyn Host,
+    level: LevelRef,
+    pos: [i32; 3],
+) -> (Option<f32>, Option<crate::BiomePrecipitation>) {
+    (
+        level.temperature_at(host, pos),
+        level.precipitation_at(host, pos),
+    )
+}
+
 /// Compile-only: a client mod reads column heights of the world its window shows.
 #[allow(dead_code)]
 fn client_heights_take_a_client_host(host: &dyn ClientHost) -> Result<Vec<Option<i32>>, String> {

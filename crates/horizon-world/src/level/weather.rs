@@ -28,13 +28,7 @@ impl Behaviours {
         pos: BlockPos,
         sea: i32,
     ) -> BiomePrecipitation {
-        if !settings.has_precipitation {
-            BiomePrecipitation::None
-        } else if settings.height_adjusted(pos, sea) < 0.15 {
-            BiomePrecipitation::Snow
-        } else {
-            BiomePrecipitation::Rain
-        }
+        settings.precipitation_at(pos, sea)
     }
     /// `getHeightmapPos(MOTION_BLOCKING, pos)`: the sea level + 1 outside
     /// -30000000 <= x, z < 30000000 (`Level.getHeight`), else scanning down

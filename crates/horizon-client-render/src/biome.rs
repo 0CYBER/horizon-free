@@ -129,9 +129,9 @@ impl BiomeInfo {
             .collect()
     }
 
-    /// `Biome.getHeightAdjustedTemperature`: the frozen modifier, then cooler
-    /// with height above `sea_level + 17`.
-    pub fn temperature_at(&self, pos: BlockPos, sea_level: i32) -> f32 {
+    fn temperature_settings(
+        &self,
+    ) -> horizon_world::worldgen::biome_temperature::BiomeTemperatureSettings {
         use horizon_world::worldgen::biome_temperature::{
             BiomeTemperatureSettings, TemperatureModifier,
         };
@@ -145,7 +145,22 @@ impl BiomeInfo {
             has_precipitation: self.precipitation,
             downfall: self.downfall,
         }
-        .height_adjusted(pos, sea_level)
+    }
+
+    /// `Biome.getHeightAdjustedTemperature`: the frozen modifier, then cooler
+    /// with height above `sea_level + 17`.
+    pub fn temperature_at(&self, pos: BlockPos, sea_level: i32) -> f32 {
+        self.temperature_settings().height_adjusted(pos, sea_level)
+    }
+
+    /// `Biome.getPrecipitationAt(pos, seaLevel)`: `None` without precipitation,
+    /// `Rain` when the height-adjusted temperature is at least `0.15`, else `Snow`.
+    pub fn precipitation_at(
+        &self,
+        pos: BlockPos,
+        sea_level: i32,
+    ) -> horizon_world::worldgen::biome_temperature::Precipitation {
+        self.temperature_settings().precipitation_at(pos, sea_level)
     }
     /// `Biome.getPrecipitationAt` in the Overworld (sea level 63): None
     /// without precipitation, else whether it falls as snow
@@ -1260,6 +1275,25 @@ mod climate_tests {
         );
         assert_eq!(biomes.properties("minecraft:nowhere"), None);
         assert_eq!(biomes.properties(""), None);
+
+        use horizon_world::worldgen::biome_temperature::Precipitation;
+        let info = |name: &str| biomes.get(*biomes.index.get(name).unwrap());
+        let cool_hill = BlockPos::new(0, 200, 0);
+        let sea_pos = BlockPos::new(0, 64, 0);
+        assert_eq!(info("minecraft:plains").temperature_at(sea_pos, 63), 0.8);
+        assert!(info("minecraft:plains").temperature_at(cool_hill, 63) < 0.8);
+        assert_eq!(
+            info("minecraft:plains").precipitation_at(sea_pos, 63),
+            Precipitation::Rain
+        );
+        assert_eq!(
+            info("minecraft:desert").precipitation_at(sea_pos, 63),
+            Precipitation::None
+        );
+        assert_eq!(
+            info("minecraft:snowy_plains").precipitation_at(sea_pos, 63),
+            Precipitation::Snow
+        );
     }
 }
 

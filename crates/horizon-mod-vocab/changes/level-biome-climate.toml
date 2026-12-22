@@ -1,0 +1,3 @@
+ids = ["type:BiomePrecipitation", "handle:LevelRef::temperature_at", "handle:LevelRef::precipitation_at"]
+why = "Adds positional biome climate queries on LevelRef (`temperature_at` and `precipitation_at`, returning `BiomePrecipitation`) that resolve the biome at a block position and apply its temperature modifier and the level's sea-level altitude cooling."
+migrate = "Additive. Call `level.temperature_at(host, pos)` or `level.precipitation_at(host, pos)` on a server or client host; both return `None` for a stale or unavailable level or an unloaded column."

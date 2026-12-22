@@ -69,3 +69,17 @@ pub struct BiomeProperties {
     /// `temperature_modifier: frozen` (the frozen oceans).
     pub frozen: bool,
 }
+/// What kind of precipitation falls in a biome at a position (`Biome.Precipitation`):
+/// what `level_precipitation_at` reads after applying the biome's temperature modifier
+/// and the level's sea-level altitude cooling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum BiomePrecipitation {
+    /// The biome has no precipitation (`has_precipitation: false`).
+    None,
+    /// Warm enough to rain at this position (adjusted temperature `>= 0.15`).
+    Rain,
+    /// Cold enough to snow at this position (adjusted temperature `< 0.15`).
+    Snow,
+}

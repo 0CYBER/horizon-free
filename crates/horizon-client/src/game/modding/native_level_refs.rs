@@ -533,6 +533,43 @@ impl Game<'_> {
         world_biomes!(self).properties(biome)
     }
 
+    /// `Biome.getHeightAdjustedTemperature` for the zoomed biome at `pos` using the level's sea level.
+    pub(super) fn level_temperature_at(&self, level: LevelRef, pos: [i32; 3]) -> Option<f32> {
+        let biome = self.native_biome_index(level, pos, true)?;
+        let sea_level = crate::game::Dim::sea_level_of_id(level.dimension_id());
+        Some(
+            world_biomes!(self)
+                .get(biome)
+                .temperature_at(block_pos(pos), sea_level),
+        )
+    }
+
+    /// `Biome.getPrecipitationAt` for the zoomed biome at `pos` using the level's sea level.
+    pub(super) fn level_precipitation_at(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+    ) -> Option<mod_api::BiomePrecipitation> {
+        let biome = self.native_biome_index(level, pos, true)?;
+        let sea_level = crate::game::Dim::sea_level_of_id(level.dimension_id());
+        Some(
+            match world_biomes!(self)
+                .get(biome)
+                .precipitation_at(block_pos(pos), sea_level)
+            {
+                horizon_world::worldgen::biome_temperature::Precipitation::None => {
+                    mod_api::BiomePrecipitation::None
+                }
+                horizon_world::worldgen::biome_temperature::Precipitation::Rain => {
+                    mod_api::BiomePrecipitation::Rain
+                }
+                horizon_world::worldgen::biome_temperature::Precipitation::Snow => {
+                    mod_api::BiomePrecipitation::Snow
+                }
+            },
+        )
+    }
+
     /// `ServerLevel.getLogicalHeight`: the dimension's logical height, not its build height.
     pub(super) fn level_logical_height(&self, level: LevelRef) -> Option<i32> {
         Some(self.native_level_read_world(level)?.shape.logical_height)
