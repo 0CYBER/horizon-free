@@ -52,9 +52,10 @@ pub fn extrude(model: &Part, skin: &[u8], size: usize, depth: f32) -> Option<Par
 
 fn explode(part: &mut Part, skin: &[u8], size: usize, depth: f32, changed: &mut bool) {
     // A limb or body split to bend (`Part::split_limbs`) keeps the half of its sleeve, trouser leg
-    // or jacket that turns in a child of its own.
+    // or jacket that turns, and the band that fills the bend, in children of their own.
     let name = part.name.as_str();
-    if OUTER_PARTS.contains(&name) || super::LIMBS.iter().any(|l| l.half_overlay == name) {
+    let split = |l: &super::Limb| l.half_overlay == name || l.filler_overlay == name;
+    if OUTER_PARTS.contains(&name) || super::LIMBS.iter().any(split) {
         let mut polygons = Vec::with_capacity(part.polygons.len() * 8);
         for polygon in &part.polygons {
             polygons.extend(extrude_polygon(polygon, skin, size, depth, changed));
@@ -250,6 +251,19 @@ mod tests {
         for v in top {
             assert!(v[2] > 1.4, "the slab is pushed out: {v:?}");
         }
+    }
+
+    #[test]
+    fn the_band_filling_a_bent_outer_layer_is_extruded_with_it() {
+        let mut band = Part {
+            name: super::super::LIMBS[0].filler_overlay.to_owned(),
+            pose: [0.0; 9],
+            polygons: vec![face()],
+            children: Vec::new(),
+        };
+        let mut changed = false;
+        explode(&mut band, &skin([255; 4]), SIZE, DEPTH, &mut changed);
+        assert!(changed && band.polygons.len() > 1);
     }
 
     #[test]

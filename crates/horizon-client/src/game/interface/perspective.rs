@@ -1377,7 +1377,7 @@ impl Game<'_> {
             .filter(|s| chest == Some(&*s.item));
         let mut base = horizon_client::mobs::render::base_transform(m, partial, camera);
         // The wings hang from the shoulders: a body a mod bent carries them on its chest.
-        if let Some(upper) = horizon_client::mobs::render::upper_body(m) {
+        if let Some(upper) = horizon_client::mobs::render::upper_body(m, self.res.mob_data()) {
             base *= upper;
         }
         let wearer = Wearer {

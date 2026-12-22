@@ -368,6 +368,11 @@ impl Part {
         self.children.iter_mut().find_map(|c| c.find_mut(name))
     }
 
+    /// Whether this part or any part under it is called `name`.
+    pub fn has_part(&self, name: &str) -> bool {
+        self.name == name || self.children.iter().any(|c| c.has_part(name))
+    }
+
     /// Moves the half of this one-cube part that turns (`limb.upper_turns`) into a child, the
     /// part's `Limb::half` (`first`) or its outer layer's, and adds the band `filler`, if any (first
     /// among the children when `first`, so the halves draw before an outer layer).

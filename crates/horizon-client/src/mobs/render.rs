@@ -2284,7 +2284,7 @@ pub fn cape(
     let (z, y, x) = (now * by).to_euler(glam::EulerRot::ZYX);
     (pose[3], pose[4], pose[5]) = (x, y, z);
     // It hangs from the shoulders: a body a mod bent (`set_player_pose`) carries it on its chest.
-    if let Some(upper) = anim::upper_body(m.mod_pose.as_deref()) {
+    if let Some(upper) = upper_body(m, data) {
         *pose = anim::carried(upper, *pose);
     }
     // RenderTypes.entitySolid with OverlayTexture.NO_OVERLAY.
@@ -2292,8 +2292,29 @@ pub fn cape(
 }
 /// The matrix (in blocks) of the upper half of `m`'s body in the body's space when a mod bent it
 /// at the waist (`set_player_pose`), for what hangs from the shoulders: the elytra's wings.
-pub fn upper_body(m: &Mob) -> Option<glam::Mat4> {
-    anim::upper_body(m.mod_pose.as_deref())
+/// `None` when the body model drawn for `m` (a CEM custom model, a 3D skin layer, or its type's
+/// own) has no split upper half for the bend to turn, as in [`anim::upper_body`]: a body that
+/// cannot bend carries nothing.
+pub fn upper_body(m: &Mob, data: &MobData) -> Option<glam::Mat4> {
+    let (model_key, _) = body(m);
+    let cem = data
+        .cem
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cem.is_empty()
+        && let Some(custom) = cem.layer_of(cem_key(&model_key), m)
+    {
+        return anim::upper_body(m.mod_pose.as_deref(), &custom.model);
+    }
+    drop(cem);
+    if let Some(skin_3d) = &m.skin_3d {
+        return anim::upper_body(m.mod_pose.as_deref(), skin_3d);
+    }
+    let model = match m.kind.layer(&model_key) {
+        Some(layer) => layer,
+        None => &m.kind.model,
+    };
+    anim::upper_body(m.mod_pose.as_deref(), model)
 }
 /// `Deadmau5EarsLayer.submit` with `PlayerEarsModel`: the player model's
 /// head carrying two 6x6x1 ears (the model's other cubes are cleared),
