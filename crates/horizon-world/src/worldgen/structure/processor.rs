@@ -759,10 +759,10 @@ impl Processor {
                     .collect::<Result<_, _>>()?,
             ),
             "minecraft:block_rot" => Self::BlockRot {
-                rottable: match value.get("rottable_blocks") {
-                    Some(v) => Some(holder_set(v, bindings)?),
-                    None => None,
-                },
+                rottable: value
+                    .get("rottable_blocks")
+                    .map(|v| holder_set(v, bindings))
+                    .transpose()?,
                 integrity: float_range(value, "integrity", 0., 1.)?,
             },
             "minecraft:gravity" => Self::Gravity {
