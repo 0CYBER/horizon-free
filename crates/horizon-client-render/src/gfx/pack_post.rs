@@ -545,6 +545,8 @@ struct Pass {
     written: u16,
     /// Buffers whose mip chain is regenerated right before it (6.1.7).
     mipmaps: u16,
+    /// Buffers this pass may read beyond mip level 0 (or query via `NumLevels`).
+    mip_reads: u16,
     /// Reads the per-draw block (`DrawUniforms`).
     draw: bool,
     /// What `texture` reads instead of the block atlas.
@@ -625,8 +627,17 @@ impl Pass {
 struct Mips {
     /// Every level, for sampling.
     all: wgpu::TextureView,
-    /// From the second level down: its attachment, and a bind group over the level above.
-    levels: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+    /// From the second level down: its attachment, a bind group over the level above, and
+    /// whether the level above has even width and height (`DownPipelines::even`).
+    levels: Vec<(wgpu::TextureView, wgpu::BindGroup, bool)>,
+}
+
+/// Downsampling pipelines for one mipmapped format: one-tap hardware bilinear for even-by-even
+/// source levels, and the exact weighted box filter for odd source dimensions.
+struct DownPipelines {
+    even: wgpu::RenderPipeline,
+    odd: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
 }
 
 /// The picture a pack's `final` draws at the world's size while the window is another: it is
@@ -839,8 +850,8 @@ pub struct PackPost {
     mipped: u16,
     /// Buffers whose mip chain matches their first level, this frame.
     mips_valid: u16,
-    /// The downsampling pipeline of each format with mipmaps.
-    down: HashMap<wgpu::TextureFormat, (wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    /// The downsampling pipelines of each format with mipmaps.
+    down: HashMap<wgpu::TextureFormat, DownPipelines>,
     /// The per-draw uniforms of gbuffers programs.
     draws: DrawUniforms,
     /// On devices using the attribute stream, resolve model/fluid ids at upload.
@@ -861,6 +872,9 @@ pub struct PackPost {
     /// Actual attachment load ops recorded during `run()` for post passes.
     #[cfg(test)]
     recorded_post_loads: Vec<(String, u32, wgpu::LoadOp<wgpu::Color>)>,
+    /// `(pass_name, buffer)` mipmap chains regenerated during `run()`.
+    #[cfg(test)]
+    recorded_mipmaps: Vec<(String, usize)>,
     /// `depthtex0` at the screen's centre, read back for `centerDepthSmooth`.
     center_depth: Option<super::pack_center_depth::CenterDepth>,
     export_depth_since: Option<std::time::Instant>,
@@ -1198,6 +1212,213 @@ fn atlas_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static>
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         anisotropy_clamp: anisotropy,
         ..Default::default()
+    }
+}
+
+/// Builds both even (hardware bilinear) and odd (exact weighted box) downsampling pipelines
+/// for `format`, sharing one bind group layout and `pack_post.wgsl` shader module.
+fn down_pipelines(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> DownPipelines {
+    let float = wgpu::TextureSampleType::Float { filterable: true };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("fs_down"),
+        entries: &[
+            texture_entry(0, float),
+            entry(
+                2,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("fs_down"),
+        bind_group_layouts: &[Some(&layout)],
+        ..Default::default()
+    });
+    let make = |entry_point: &str| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(entry_point),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_full"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                targets: &[target(format)],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    DownPipelines {
+        even: make("fs_down_even"),
+        odd: make("fs_down"),
+        layout,
+    }
+}
+
+/// Bitmask of `colortex` buffers in `samplers` whose texture binding appears in `mip_bindings`.
+/// Callers only invoke this for non-shadow passes (shadow-space passes never bind colortex mip
+/// chains).
+fn color_mip_reads(
+    samplers: &[Binding],
+    mip_bindings: &std::collections::BTreeSet<(u32, u32)>,
+) -> u16 {
+    samplers.iter().fold(0u16, |mask, s| match s.source {
+        Source::Color(b) if mip_bindings.contains(&(0, s.binding)) => mask | (1u16 << b),
+        _ => mask,
+    })
+}
+
+/// Whether `PackPost::sizes_differ` can skip `pass` at some render size.
+fn pass_can_skip_for_size(
+    pass: &Pass,
+    sizes: &[Option<horizon_shaders::BufferSize>; BUFFERS],
+) -> bool {
+    if pass.group.shadow() || pass.group == Group::Final {
+        return false;
+    }
+    let mut it = pass.writes.iter().map(|&(_, b)| sizes[b]);
+    let Some(first) = it.next() else {
+        return false;
+    };
+    it.any(|s| s != first)
+}
+
+/// Clears `pass.mipmaps` bits that no reachable pass can observe beyond mip level 0 before an
+/// unconditional write clears `mips_valid` or the frame ends (`self.mips_valid = 0`).
+///
+/// Buffers subject to any flip without a write (`unwritten_flips`: `deferred_pre`, `composite_pre`,
+/// or `pass.flip & !pass.written`, including flips carried from dropped passes) can switch `main`
+/// back to an earlier physical side while `mips_valid` stays set; whenever any pass reads such a
+/// buffer beyond level 0, all of its mipmap requests are retained conservatively.
+fn prune_dead_mipmaps(
+    passes: &mut [Pass],
+    opaque_mip_reads: u16,
+    translucent_mip_reads: u16,
+    unwritten_flips: u16,
+    sizes: &[Option<horizon_shaders::BufferSize>; BUFFERS],
+) {
+    struct PassInfo {
+        group: Group,
+        is_render: bool,
+        can_skip_size: bool,
+        written: u16,
+        self_mip_reads: u16,
+        compute_mip_reads: u16,
+    }
+    let info: Vec<PassInfo> = passes
+        .iter()
+        .map(|p| PassInfo {
+            group: p.group,
+            is_render: matches!(p.pipeline, Pipeline::Render(_)),
+            can_skip_size: pass_can_skip_for_size(p, sizes),
+            written: p.written,
+            self_mip_reads: p.mip_reads,
+            compute_mip_reads: p.compute.iter().fold(0u16, |m, c| m | c.mip_reads),
+        })
+        .collect();
+    let any_mip_read = info
+        .iter()
+        .fold(opaque_mip_reads | translucent_mip_reads, |m, p| {
+            m | p.self_mip_reads | p.compute_mip_reads
+        });
+
+    for (i, pass) in passes.iter_mut().enumerate() {
+        if pass.mipmaps == 0 {
+            continue;
+        }
+        if !info[i].is_render {
+            // Compute-only passes return before `self.mipmap` runs in `PackPost::run`.
+            pass.mipmaps = 0;
+            continue;
+        }
+        let mut live_mask = 0u16;
+        for b in 0..BUFFERS {
+            let bit = 1u16 << b;
+            if pass.mipmaps & bit == 0 {
+                continue;
+            }
+            if any_mip_read & bit == 0 {
+                continue;
+            }
+            if unwritten_flips & bit != 0 {
+                live_mask |= bit;
+                continue;
+            }
+            // `pass.compute` ran before `pass`'s mipmaps, so start with `pass`'s own draw.
+            if info[i].self_mip_reads & bit != 0 {
+                live_mask |= bit;
+                continue;
+            }
+            // Whenever `pass` actually executes `self.mipmap`, there is no early return before
+            // `self.mips_valid &= !pass.written` right after its draw, so writing `b` here clears
+            // bit `b` before any subsequent pass or gbuffer phase can observe it.
+            if info[i].written & bit != 0 {
+                continue;
+            }
+            let mut checked_opaque =
+                !matches!(info[i].group, Group::Setup | Group::Begin | Group::Prepare);
+            let mut checked_translucent = !matches!(
+                info[i].group,
+                Group::Setup | Group::Begin | Group::Prepare | Group::Deferred
+            );
+            let mut live = false;
+            let mut killed = false;
+            for next in &info[i + 1..] {
+                if !checked_opaque
+                    && !matches!(next.group, Group::Setup | Group::Begin | Group::Prepare)
+                {
+                    checked_opaque = true;
+                    if opaque_mip_reads & bit != 0 {
+                        live = true;
+                        break;
+                    }
+                }
+                if !checked_translucent && matches!(next.group, Group::Composite | Group::Final) {
+                    checked_translucent = true;
+                    if translucent_mip_reads & bit != 0 {
+                        live = true;
+                        break;
+                    }
+                }
+                if (next.compute_mip_reads | next.self_mip_reads) & bit != 0 {
+                    live = true;
+                    break;
+                }
+                if next.group != Group::Setup
+                    && next.is_render
+                    && !next.can_skip_size
+                    && next.written & bit != 0
+                {
+                    killed = true;
+                    break;
+                }
+            }
+            if !live && !killed {
+                if !checked_opaque && opaque_mip_reads & bit != 0 {
+                    live = true;
+                }
+                if !checked_translucent && translucent_mip_reads & bit != 0 {
+                    live = true;
+                }
+            }
+            if live {
+                live_mask |= bit;
+            }
+        }
+        pass.mipmaps = live_mask;
     }
 }
 
@@ -2442,6 +2663,13 @@ fn build_pass(
     } else {
         0
     };
+    let mip_reads = if p.group.shadow() {
+        0
+    } else {
+        let mut mip_bindings = horizon_shaders::module_mip_read_bindings(&program.vertex);
+        mip_bindings.extend(horizon_shaders::module_mip_read_bindings(&program.fragment));
+        color_mip_reads(&samplers, &mip_bindings)
+    };
     let make_module = |mut m: naga::Module, label: &str| {
         share_samplers(&mut m, &slots);
         storage_formats_of(&mut m, &entries);
@@ -2723,6 +2951,7 @@ fn build_pass(
         shadow_reads: shadow_reads | shadow_images(&images),
         written,
         mipmaps: p.mipmaps,
+        mip_reads,
         draw,
         atlas: geometry.and_then(|g| g.atlas.clone()),
         material_maps: geometry.is_some_and(|g| g.material_maps) || atlas_maps,
@@ -2797,6 +3026,12 @@ fn build_compute(
         notes,
         pack,
     )?;
+    let mip_reads = if group.shadow() {
+        0
+    } else {
+        let mip_bindings = horizon_shaders::module_mip_read_bindings(&c.module);
+        color_mip_reads(&samplers, &mip_bindings)
+    };
     let local = c.module.entry_points[0].workgroup_size;
     let created = checked(device, || {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2883,6 +3118,7 @@ fn build_compute(
         shadow_reads: shadow_reads | shadow_images(&images),
         written,
         mipmaps: 0,
+        mip_reads,
         draw: false,
         atlas: None,
         material_maps: atlas_maps,
@@ -2970,6 +3206,16 @@ impl PackPost {
             .rev()
             .find(|(pass, loc, _)| pass == name && *loc == location)
             .map(|(_, _, load)| *load)
+    }
+
+    #[cfg(test)]
+    pub(super) fn mipped_mask(&self) -> u16 {
+        self.mipped
+    }
+
+    #[cfg(test)]
+    pub(super) fn recorded_mipmaps(&self) -> &[(String, usize)] {
+        &self.recorded_mipmaps
     }
 
     /// The shared atlas's normal and specular paged maps (`paged_maps.rs`), which the programs
@@ -4150,34 +4396,97 @@ impl PackPost {
             formats[b].sample_type(None, Some(device.features()))
                 == Some(wgpu::TextureSampleType::Float { filterable: true })
         };
+        let asked_all = passes.iter().fold(0u16, |m, p| m | p.mipmaps);
+        let filterable_asked = (0..BUFFERS)
+            .filter(|&b| asked_all & 1 << b != 0 && filterable(b))
+            .fold(0u16, |m, b| m | 1 << b);
+        if asked_all & !filterable_asked != 0 {
+            notes.push(format!(
+                "mipmaps of unfilterable buffers are not generated (buffers {:#b})",
+                asked_all & !filterable_asked
+            ));
+        }
+        let opaque_mip_reads = sky
+            .iter()
+            .flat_map(|s| s.basic.iter().chain(&s.textured))
+            .chain(&terrain)
+            .chain(&terrain_cutout)
+            .chain(entities.iter().flat_map(|e| {
+                e.passes
+                    .iter()
+                    .zip(e.late)
+                    .filter(|&(_, late)| !late)
+                    .filter_map(|(p, _)| p.as_ref())
+            }))
+            .chain(&clouds)
+            .chain(&lines)
+            .chain(hand.iter().map(|h| &h.0))
+            .chain(
+                mod_passes
+                    .iter()
+                    .filter(|m| {
+                        matches!(
+                            m.slot,
+                            horizon_shaders::ModPassSlot::AfterSky
+                                | horizon_shaders::ModPassSlot::AfterOpaqueGbuffers
+                        )
+                    })
+                    .map(|m| &m.pass),
+            )
+            .flat_map(|p| std::iter::once(p).chain(&p.compute))
+            .fold(0u16, |m, p| m | p.mip_reads);
+        let translucent_mip_reads = water
+            .iter()
+            .chain(weather.iter().take(1).flatten())
+            .chain(entities.iter().flat_map(|e| {
+                e.passes
+                    .iter()
+                    .zip(e.late)
+                    .filter(|&(_, late)| late)
+                    .filter_map(|(p, _)| p.as_ref())
+            }))
+            .chain(&hand_water)
+            .chain(
+                mod_passes
+                    .iter()
+                    .filter(|m| {
+                        matches!(
+                            m.slot,
+                            horizon_shaders::ModPassSlot::AfterTranslucentGbuffers
+                                | horizon_shaders::ModPassSlot::AfterWeather
+                        )
+                    })
+                    .map(|m| &m.pass),
+            )
+            .flat_map(|p| std::iter::once(p).chain(&p.compute))
+            .fold(0u16, |m, p| m | p.mip_reads);
+        let deferred_pre = mask(&post.deferred_pre);
+        let composite_pre = mask(&post.composite_pre);
+        let unwritten_flips = deferred_pre
+            | composite_pre
+            | passes.iter().fold(0u16, |m, p| m | (p.flip & !p.written));
+        let mut passes = passes;
+        prune_dead_mipmaps(
+            &mut passes,
+            opaque_mip_reads,
+            translucent_mip_reads,
+            unwritten_flips,
+            &sizes,
+        );
         let asked = passes.iter().fold(0u16, |m, p| m | p.mipmaps);
         let mipped = (0..BUFFERS)
             .filter(|&b| asked & 1 << b != 0 && filterable(b))
             .fold(0u16, |m, b| m | 1 << b);
-        if asked & !mipped != 0 {
-            notes.push(format!(
-                "mipmaps of unfilterable buffers are not generated (buffers {:#b})",
-                asked & !mipped
-            ));
-        }
         let mut down = HashMap::new();
-        for b in (0..BUFFERS).filter(|b| mipped & 1 << b != 0) {
-            down.entry(formats[b]).or_insert_with(|| {
-                helper(
-                    device,
-                    "vs_full",
-                    "fs_down",
-                    &[
-                        texture_entry(0, float),
-                        entry(
-                            2,
-                            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        ),
-                    ],
-                    &[target(formats[b])],
-                    None,
-                )
+        if mipped != 0 {
+            let down_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Shader pack helpers"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("pack_post.wgsl").into()),
             });
+            for b in (0..BUFFERS).filter(|b| mipped & 1 << b != 0) {
+                down.entry(formats[b])
+                    .or_insert_with(|| down_pipelines(device, &down_module, formats[b]));
+            }
         }
         let white = [255u8; 4];
         let black = [0u8; 4];
@@ -4220,7 +4529,6 @@ impl PackPost {
         // Three-channel RGB buffers keep alpha = 1 via `ColorWrites::COLOR`, so a full-screen
         // overwrite clears them with `Color::BLACK` (alpha = 1) instead of loading DRAM tiles,
         // unless a storage image (`colorimgN`) can write arbitrary alpha into an RGBA-backed texture.
-        let mut passes = passes;
         let rgb_storage = rgb & storage;
         if rgb_storage != 0 {
             for pass in &mut passes {
@@ -4300,6 +4608,8 @@ impl PackPost {
             recorded_shadow_terrain_passes: Vec::new(),
             #[cfg(test)]
             recorded_post_loads: Vec::new(),
+            #[cfg(test)]
+            recorded_mipmaps: Vec::new(),
             center_depth: None,
             export_depth_since: None,
             custom,
@@ -4463,6 +4773,8 @@ impl PackPost {
         self.main = 0;
         #[cfg(test)]
         self.recorded_post_loads.clear();
+        #[cfg(test)]
+        self.recorded_mipmaps.clear();
         self.mips_valid = 0;
         self.rgb_unset = true;
         self.final_target = None;
@@ -5979,17 +6291,18 @@ impl PackPost {
     }
 
     /// Regenerates the mip chain of buffer `b`'s side that programs read.
-    fn mipmap(&mut self, encoder: &mut wgpu::CommandEncoder, b: usize) {
-        let (Some(targets), Some((pipeline, _))) = (&self.targets, self.down.get(&self.formats[b]))
-        else {
+    fn mipmap(&mut self, encoder: &mut wgpu::CommandEncoder, b: usize, _pass_name: &str) {
+        let (Some(targets), Some(down)) = (&self.targets, self.down.get(&self.formats[b])) else {
             return;
         };
         let Some(mips) = &targets.mips[b] else { return };
+        #[cfg(test)]
+        self.recorded_mipmaps.push((_pass_name.to_owned(), b));
         let side = &mips[usize::from(self.main & 1 << b != 0)];
         // Timed as one pass per buffer (its first level), so the pass timer shows the chains.
         let label = format!("mipmaps colortex{b}");
         let mut first = true;
-        for (attachment, group) in &side.levels {
+        for (attachment, group, even) in &side.levels {
             let timestamp_writes = if std::mem::take(&mut first) {
                 self.timing.as_mut().and_then(|t| t.writes(&label))
             } else {
@@ -6007,7 +6320,7 @@ impl PackPost {
                 )],
                 ..Default::default()
             });
-            rp.set_pipeline(pipeline);
+            rp.set_pipeline(if *even { &down.even } else { &down.odd });
             rp.set_bind_group(0, group, &[]);
             rp.draw(0..3, 0..1);
         }
@@ -6578,6 +6891,8 @@ impl PackPost {
         self.main = 0;
         #[cfg(test)]
         self.recorded_post_loads.clear();
+        #[cfg(test)]
+        self.recorded_mipmaps.clear();
         let main = |m: u16, i: usize| usize::from(m & 1 << i != 0);
         let view = |m: u16, i: usize, alt: bool| {
             targets.color[i]
@@ -6844,7 +7159,7 @@ impl PackPost {
             }
             let stale = pass.mipmaps & self.mipped & !self.mips_valid;
             for b in (0..BUFFERS).filter(|b| stale & 1 << b != 0) {
-                self.mipmap(encoder, b);
+                self.mipmap(encoder, b, &pass.name);
             }
             self.mips_valid |= stale;
             let final_pass = pass.group == Group::Final;
@@ -8118,6 +8433,9 @@ mod overwrite_load_tests;
 
 #[cfg(test)]
 mod depth_prepass_tests;
+
+#[cfg(test)]
+mod fast_mipmap_tests;
 
 #[cfg(test)]
 mod shadow_parts_tests;
