@@ -379,10 +379,11 @@ fn mirror_version(version: &str) -> Option<(&str, u64)> {
         .unwrap_or(version);
     let (core, n) = version.split_once("-mirror.")?;
     let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    let parts: Vec<&str> = core.split('.').collect();
-    (parts.len() == 3 && parts.iter().all(|p| number(p)) && number(n))
-        .then(|| n.parse().ok().map(|n| (core, n)))
-        .flatten()
+    let mut parts = core.split('.');
+    if parts.clone().count() != 3 || !parts.all(number) || !number(n) {
+        return None;
+    }
+    Some((core, n.parse().ok()?))
 }
 
 /// Whether the launcher in place, `installed` (its `--version`), is one the bridge may replace:
