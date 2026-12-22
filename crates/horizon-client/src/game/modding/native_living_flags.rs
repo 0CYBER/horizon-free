@@ -542,7 +542,6 @@ pub(in crate::game) mod tests {
             assert!(game.mob_set_baby(mob_ref, true));
             assert_eq!(game.mobs[0].extra.age, -24000);
             assert_eq!(game.living_baby(mob), Some(true));
-            let _ = &mob_ref;
             // The glide flag clears the way the game's own glide end does.
             game.mobs[0].extra.fall_flying = true;
             game.mobs[0].extra.fall_fly_ticks = 9;
