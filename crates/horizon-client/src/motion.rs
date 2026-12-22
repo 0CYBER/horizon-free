@@ -2169,10 +2169,10 @@ impl MotionWorld<'_, '_, '_> {
     fn inside_quiet_holds(&mut self, at: Vec3) -> bool {
         let (key, facts) = self.inside_quiet_key(at);
         let bounds = self.player.dimensions.bounds(at);
-        match self.player.inside_quiet.as_mut() {
-            Some(quiet) => quiet.holds(&*self.scene, bounds, key, facts),
-            None => false,
-        }
+        self.player
+            .inside_quiet
+            .as_mut()
+            .is_some_and(|quiet| quiet.holds(&*self.scene, bounds, key, facts))
     }
     /// Keeps that the cells around this body's box at `at` hold only air.
     fn keep_inside_quiet(&mut self, at: Vec3) {
