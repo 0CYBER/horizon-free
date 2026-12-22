@@ -165,7 +165,8 @@ def entity_case(case, floor, summon):
 
 
 STEPPED = set()  # the cases player_case reads tick by tick
-COW = 'minecraft:cow {pos} {{active_effects:[{{id:"minecraft:slowness",amplifier:127b,duration:1000}}]}}'
+# The cow must stay where it lands: a slowness effect given this way left it free to walk off the wool and be heard.
+COW = 'minecraft:cow {pos} {{attributes:[{{id:"minecraft:movement_speed",base:0.0d}}]}}'
 CASES = {}
 for floor_name in ('stone', 'wool', 'carpet', 'slab'):
     CASES[f'hurt-{floor_name}'] = player_case(f'hurt-{floor_name}', floor_name, 'hurt')
