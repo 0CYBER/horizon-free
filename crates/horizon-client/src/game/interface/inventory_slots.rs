@@ -463,11 +463,19 @@ impl Game<'_> {
     }
     pub(super) fn draw_inventory_slots(&mut self, batch: &mut HudBatch, ox: f32, oy: f32) {
         let drag = self.drag_view();
+        // Container slots are focus targets where the pad could reach them
+        // before: the inventory screen (containers included) and the
+        // creative inventory tab. Station screens register in their own
+        // draw loops.
+        let focusable = self.screen == Screen::Inventory || self.creative_inventory_open();
         let hovered_extra = self
             .slot_at(batch, self.cursor.pixel().0, self.cursor.pixel().1)
             .filter(|&slot| self.inventory_extra_slot(slot).is_some());
         for i in self.slots() {
             let (sx, sy) = self.slot_position(i);
+            if focusable {
+                horizon_client::widgets::target_as([ox + sx, oy + sy, 16.0, 16.0], horizon_client::widgets::Kind::Slot);
+            }
             if i == 564 && self.offhand.is_none() {
                 batch.sprite(
                     &self.gui.atlas,

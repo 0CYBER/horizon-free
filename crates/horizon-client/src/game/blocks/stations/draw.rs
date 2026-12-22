@@ -604,6 +604,10 @@ impl Game<'_> {
             let Some((sx, sy)) = self.slot_position_any(i) else {
                 continue;
             };
+            horizon_client::widgets::target_as(
+                [ox + sx, oy + sy, 16.0, 16.0],
+                horizon_client::widgets::Kind::Slot,
+            );
             let stack = self.slot_mut(i).clone();
             self.draw_slot_item(batch, drag.as_ref(), i, &stack, ox + sx, oy + sy);
         }

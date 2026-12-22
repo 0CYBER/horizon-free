@@ -655,6 +655,10 @@ impl Game<'_> {
         self.draw_hovered_slot_highlight(batch, false, ox, oy);
         for i in slots {
             let (sx, sy) = self.slot_position(i);
+            horizon_client::widgets::target_as(
+                [ox + sx, oy + sy, 16.0, 16.0],
+                horizon_client::widgets::Kind::Slot,
+            );
             if let Some(stack) = self.slot_mut(i).clone() {
                 self.draw_item(batch, &stack, ox + sx, oy + sy);
             }

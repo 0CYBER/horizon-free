@@ -28,6 +28,9 @@ mod pointer;
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 #[path = "pad_menu/tab_drop_tests.rs"]
 mod tab_drop_tests;
+#[cfg(test)]
+#[path = "pad_menu/slot_target_tests.rs"]
+mod slot_target_tests;
 
 use super::event_loop::EventLoopCtl;
 use super::{
@@ -522,22 +525,17 @@ impl Game<'_> {
             || self.book.is_some()
             || self.prompt_open()
         {
+            // Slots register at draw time now; an overlay over the container
+            // keeps them out of reach, as the synthesis did.
+            targets.retain(|t| t.kind != Kind::Slot);
             return targets;
         }
         let Some(batch) = self.gui_batch() else {
             return targets;
         };
-        let slot = |x: f32, y: f32| Target {
-            rect: [x, y, SLOT_SIZE, SLOT_SIZE],
-            kind: Kind::Slot,
-        };
         match self.screen {
             Screen::Inventory => {
                 let (ox, oy) = self.inventory_origin(&batch);
-                targets.extend(self.slots().into_iter().map(|i| {
-                    let (x, y) = self.slot_position(i);
-                    slot(ox + x, oy + y)
-                }));
                 targets.extend(
                     self.station_targets()
                         .into_iter()
@@ -550,26 +548,6 @@ impl Game<'_> {
             }
             Screen::Creative => {
                 let (ox, oy) = Self::creative_origin(&batch);
-                if self.creative_inventory_open() {
-                    targets.extend(self.slots().into_iter().map(|i| {
-                        let (x, y) = self.slot_position(i);
-                        slot(ox + x, oy + y)
-                    }));
-                    // Destroy Item is no slot of the menu, and is clicked like one.
-                    targets.extend(self.pad_destroy_slot());
-                } else {
-                    for r in 0..5 {
-                        for c in 0..9 {
-                            targets.push(slot(
-                                ox + 9.0 + c as f32 * 18.0,
-                                oy + 18.0 + r as f32 * 18.0,
-                            ));
-                        }
-                    }
-                    for c in 0..9 {
-                        targets.push(slot(ox + 9.0 + c as f32 * 18.0, oy + 112.0));
-                    }
-                }
                 for (i, t) in self.creative_screen.tabs.iter().enumerate() {
                     // A tab of another page of mods' tabs isn't drawn: its place is another's.
                     if !self.creative_screen.on_page(t) {

@@ -64,6 +64,9 @@ impl Game<'_> {
             && self.book.is_none()
             && let Ok((ox, oy)) = self.gui_origin()
         {
+            // Draw-time slot targets are pad focus only; the slot-{i} nodes
+            // below are the one authoritative source here, with game ids.
+            nodes.retain(|n| n.kind != Kind::Slot);
             nodes.extend(self.slots().into_iter().map(|i| {
                 let (x, y) = self.slot_position(i);
                 Node {
