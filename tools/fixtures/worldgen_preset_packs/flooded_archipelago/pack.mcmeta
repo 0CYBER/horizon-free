@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Horizon preset pack flooded_archipelago: islands under water (sea_level 128) behind a world preset",
+    "min_format": [
+      121,
+      0
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}

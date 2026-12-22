@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Horizon preset pack summit_peaks: amplified-style peaks behind a world preset",
+    "min_format": [
+      121,
+      0
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}

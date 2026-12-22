@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Horizon preset pack hollow_depths: full-thickness caves and canyon rifts to y=200",
+    "min_format": [
+      121,
+      0
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}

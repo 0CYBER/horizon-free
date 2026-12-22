@@ -711,6 +711,136 @@ mod tests {
         assert_eq!(o.tags("biome_tags").count(), 1);
     }
 
+    /// The horizonwow preset pack catalog (issue #21526): the two
+    /// override packs and every pack's noise settings are pack kinds the
+    /// generator reads today, and so are the world_preset wrappers now that
+    /// datapack presets load (#19722). The JSON is the
+    /// delivered catalog under tools/fixtures/worldgen_preset_packs/,
+    /// pinned here so a tuning edit cannot drift from the validated files.
+    #[test]
+    fn preset_pack_catalog_files_classify_as_documented() {
+        const DROWNED: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/drowned_ridges/data/minecraft/worldgen/noise_settings/overworld.json"
+        );
+        const HOLLOW_CAVE: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/hollow_depths/data/minecraft/worldgen/carver/cave.json"
+        );
+        const HOLLOW_CANYON: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/hollow_depths/data/minecraft/worldgen/carver/canyon.json"
+        );
+        const HOLLOW_EXTRA: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/hollow_depths/data/minecraft/worldgen/carver/cave_extra_underground.json"
+        );
+        const SUMMIT_SETTINGS: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/summit_peaks/data/horizonwow/worldgen/noise_settings/summit_peaks.json"
+        );
+        const SUMMIT_PRESET: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/summit_peaks/data/horizonwow/worldgen/world_preset/summit_peaks.json"
+        );
+        const SKY_SETTINGS: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/sky_archipelago/data/horizonwow/worldgen/noise_settings/sky_archipelago.json"
+        );
+        const SKY_PRESET: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/sky_archipelago/data/horizonwow/worldgen/world_preset/sky_archipelago.json"
+        );
+        const GARDEN_SETTINGS: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/sky_garden/data/horizonwow/worldgen/noise_settings/sky_garden.json"
+        );
+        const GARDEN_PRESET: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/sky_garden/data/horizonwow/worldgen/world_preset/sky_garden.json"
+        );
+        const FLOODED_SETTINGS: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/flooded_archipelago/data/horizonwow/worldgen/noise_settings/flooded_archipelago.json"
+        );
+        const FLOODED_PRESET: &str = include_str!(
+            "../../../../tools/fixtures/worldgen_preset_packs/flooded_archipelago/data/horizonwow/worldgen/world_preset/flooded_archipelago.json"
+        );
+        let mut o = WorldgenOverrides::default();
+        let text = |t: &str| {
+            let t = t.to_owned();
+            move || Some(t)
+        };
+        for (file, json) in [
+            (
+                "data/minecraft/worldgen/noise_settings/overworld.json",
+                DROWNED,
+            ),
+            ("data/minecraft/worldgen/carver/cave.json", HOLLOW_CAVE),
+            ("data/minecraft/worldgen/carver/canyon.json", HOLLOW_CANYON),
+            (
+                "data/minecraft/worldgen/carver/cave_extra_underground.json",
+                HOLLOW_EXTRA,
+            ),
+            (
+                "data/horizonwow/worldgen/noise_settings/summit_peaks.json",
+                SUMMIT_SETTINGS,
+            ),
+            (
+                "data/horizonwow/worldgen/noise_settings/sky_archipelago.json",
+                SKY_SETTINGS,
+            ),
+            (
+                "data/horizonwow/worldgen/noise_settings/sky_garden.json",
+                GARDEN_SETTINGS,
+            ),
+            (
+                "data/horizonwow/worldgen/noise_settings/flooded_archipelago.json",
+                FLOODED_SETTINGS,
+            ),
+        ] {
+            assert_eq!(
+                o.add_file("file/catalog", file, text(json)),
+                PackFile::Read,
+                "{file}"
+            );
+        }
+        for (file, json) in [
+            (
+                "data/horizonwow/worldgen/world_preset/summit_peaks.json",
+                SUMMIT_PRESET,
+            ),
+            (
+                "data/horizonwow/worldgen/world_preset/sky_archipelago.json",
+                SKY_PRESET,
+            ),
+            (
+                "data/horizonwow/worldgen/world_preset/sky_garden.json",
+                GARDEN_PRESET,
+            ),
+            (
+                "data/horizonwow/worldgen/world_preset/flooded_archipelago.json",
+                FLOODED_PRESET,
+            ),
+        ] {
+            assert_eq!(
+                o.add_file("file/catalog", file, text(json)),
+                PackFile::Read,
+                "{file}"
+            );
+        }
+        let setting_ids: Vec<&str> = o.entries(NOISE_SETTINGS).map(|(id, _)| id).collect();
+        assert_eq!(
+            setting_ids,
+            [
+                "horizonwow:flooded_archipelago",
+                "horizonwow:sky_archipelago",
+                "horizonwow:sky_garden",
+                "horizonwow:summit_peaks",
+                "minecraft:overworld",
+            ]
+        );
+        let drowned: serde_json::Value = serde_json::from_str(DROWNED).expect("drowned settings");
+        assert_eq!(drowned["sea_level"], 256);
+        assert!(drowned.get("aquifers").is_none());
+        let flooded: serde_json::Value =
+            serde_json::from_str(FLOODED_SETTINGS).expect("flooded settings");
+        assert_eq!(flooded["sea_level"], 128);
+        for carver in [HOLLOW_CAVE, HOLLOW_CANYON, HOLLOW_EXTRA] {
+            let carver: serde_json::Value = serde_json::from_str(carver).expect("hollow carver");
+            assert_eq!(carver["y"]["min_inclusive"]["absolute"], -64);
+            assert_eq!(carver["y"]["max_inclusive"]["absolute"], 200);
+        }
+    }
     #[test]
     fn dedicated_presets_use_pack_priority_and_keep_legacy_names() {
         let bundled = BTreeMap::from([

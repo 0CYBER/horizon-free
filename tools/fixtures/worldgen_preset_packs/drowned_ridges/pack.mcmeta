@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Horizon preset pack drowned_ridges: flooded overworld (sea_level 256, aquifers removed)",
+    "min_format": [
+      121,
+      0
+    ],
+    "max_format": [
+      121,
+      0
+    ]
+  }
+}
