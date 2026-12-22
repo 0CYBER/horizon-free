@@ -6817,13 +6817,7 @@ fn a_predicted_throw_from_a_slot_swings_the_hand() {
         item_names: None,
     };
     let mut menu = Menu::new(Kind::Inventory);
-    let cobblestone = ItemStack {
-        stack_id: horizon_core::provenance::StackId::NONE,
-        item: "minecraft:cobblestone".into(),
-        count: 16,
-        damage: 0,
-        extra: None,
-    };
+    let cobblestone = ItemStack::new("minecraft:cobblestone", 16);
     // The first hotbar slot of InventoryMenu.
     menu.set_slot(&env, 36, Some(cobblestone));
     let (sent, threw) = super::predict_clicks(&mut menu, &env, &[(36, 0, Input::Throw)]).unwrap();
