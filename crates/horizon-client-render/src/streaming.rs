@@ -19,7 +19,8 @@ use horizon_threads::jobs::{Class, PerWorker, Rank, Registration, Source};
 use horizon_world::worldgen::decoration_order::DecorationOrder;
 use std::{
     collections::{BinaryHeap, HashSet, VecDeque},
-    sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, TryLockError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, TryLockError},
+    time::Instant,
 };
 
 /// How long a worker waits with nothing to do before it gives back its
@@ -61,7 +62,8 @@ impl ProtoSnapshot<'_> {
 /// (FEATURES, which may write into neighbours), then conversion of a chunk
 /// whose eight neighbours are decorated into a final column. Implementations
 /// must be thread-safe; each worker of the shared pool
-/// (`horizon_threads::jobs`) keeps one `Worker` per streamer.
+/// (`horizon_threads::jobs`) keeps one `Worker` per streamer, shared with the streamer's
+/// forks ([`Streaming::fork`]).
 pub trait ChunkGenerator: Send + Sync + 'static {
     type Worker: Send + 'static;
     fn worker(&self) -> Self::Worker;
@@ -1707,12 +1709,51 @@ impl GenerationScan {
         }
     }
 }
-/// What a pool worker keeps for one streamer between its jobs: the
-/// generator's worker, and the face visibility table and its occlusion
+/// The generator's worker of each pool worker: one set for a streamer and its forks, so
+/// a level split into regions does not make one per region (each holds megabytes of
+/// sampling buffers, caches and the compiled surface rule).
+struct GeneratorWorkers<W> {
+    /// Each with when its last job ended.
+    slots: Box<[Mutex<Option<(W, Instant)>>]>,
+}
+impl<W> GeneratorWorkers<W> {
+    fn new(workers: usize) -> Self {
+        Self {
+            slots: (0..workers.max(1)).map(|_| Mutex::new(None)).collect(),
+        }
+    }
+    /// `f` with pool worker `worker`'s generator worker, made by `init` the first time.
+    fn with<R>(&self, worker: usize, init: impl FnOnce() -> W, f: impl FnOnce(&mut W) -> R) -> R {
+        let mut slot = self.slots[worker % self.slots.len()]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (state, used) = slot.get_or_insert_with(|| (init(), Instant::now()));
+        let done = f(state);
+        *used = Instant::now();
+        done
+    }
+    /// `release` on pool worker `worker`'s generator worker if no streamer sharing it has
+    /// had a job on it for [`IDLE_RELEASE`]: one quiet region must not take the buffers
+    /// from under the busy ones.
+    fn release_idle(&self, worker: usize, release: impl FnOnce(&mut W)) {
+        let mut slot = match self.slots[worker % self.slots.len()].try_lock() {
+            Ok(slot) => slot,
+            // A job that panicked while holding it, which `with` recovers from too.
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // A job is running on it.
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if let Some((state, used)) = slot.as_mut()
+            && used.elapsed() >= IDLE_RELEASE
+        {
+            release(state);
+        }
+    }
+}
+/// What a pool worker keeps for one streamer between its jobs: the face visibility table and its occlusion
 /// cache (like vanilla's per-thread cache: cloning it per job copied every
 /// state and face shape) and the mesher's scratch.
-struct WorkerLocal<W> {
-    worker: W,
+struct WorkerLocal {
     faces: Faces,
     mesh_scratch: MeshScratch,
 }
@@ -1721,7 +1762,8 @@ struct Jobs<G: ChunkGenerator> {
     shared: Arc<Shared>,
     generator: Arc<G>,
     light: Arc<LightTables>,
-    locals: PerWorker<WorkerLocal<G::Worker>>,
+    locals: PerWorker<WorkerLocal>,
+    workers: Arc<GeneratorWorkers<G::Worker>>,
 }
 impl<G: ChunkGenerator> Source for Jobs<G> {
     fn next(&self) -> Option<Rank> {
@@ -1812,12 +1854,17 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
             || {
                 let _tag = horizon_threads::heap_tag("stream.worker_state");
                 WorkerLocal {
-                    worker: self.generator.worker(),
                     faces: None,
                     mesh_scratch: MeshScratch::default(),
                 }
             },
-            |local| self.run_job(job.job, local),
+            |local| {
+                self.workers.with(
+                    worker,
+                    || self.generator.worker(),
+                    |generator| self.run_job(job.job, generator, local),
+                )
+            },
         );
         if let Some((kind, started)) = started {
             // A generation job that found the column saved loaded it.
@@ -1843,8 +1890,9 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
         // A server nobody is on, a client standing still: free the
         // generator's buffers (and the mesher's face cache and scratch)
         // until the next job needs them.
+        self.workers
+            .release_idle(worker, |generator| self.generator.idle(generator));
         self.locals.with_existing(worker, |local| {
-            self.generator.idle(&mut local.worker);
             local.faces = None;
             local.mesh_scratch = MeshScratch::default();
         });
@@ -1858,10 +1906,9 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
     }
 }
 impl<G: ChunkGenerator> Jobs<G> {
-    fn run_job(&self, job: Job, local: &mut WorkerLocal<G::Worker>) -> Option<Done> {
+    fn run_job(&self, job: Job, worker: &mut G::Worker, local: &mut WorkerLocal) -> Option<Done> {
         let (generator, shared, light) = (&self.generator, &self.shared, &self.light);
         let WorkerLocal {
-            worker,
             faces,
             mesh_scratch,
         } = local;
@@ -2002,6 +2049,17 @@ impl Streaming {
         context: Arc<WorkerContext>,
         threads: usize,
     ) -> Self {
+        let workers = Arc::new(GeneratorWorkers::new(
+            horizon_threads::jobs::pool().threads(),
+        ));
+        Self::with_workers(generator, context, threads, workers)
+    }
+    fn with_workers<G: ChunkGenerator>(
+        generator: Arc<G>,
+        context: Arc<WorkerContext>,
+        threads: usize,
+        generator_workers: Arc<GeneratorWorkers<G::Worker>>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(BinaryHeap::new()),
             context: RwLock::new(context.clone()),
@@ -2019,6 +2077,7 @@ impl Streaming {
             generator: generator.clone(),
             light: context.light.clone(),
             locals: horizon_threads::jobs::PerWorker::new(pool.threads()),
+            workers: generator_workers.clone(),
         });
         let jobs = pool.register(source);
         // The work kept in flight is sized for the workers this streamer may
@@ -2026,7 +2085,14 @@ impl Streaming {
         let workers = threads.clamp(1, pool.threads());
         let forker: Arc<dyn Fn(Arc<WorkerContext>, usize) -> Streaming + Send + Sync> = {
             let generator = generator.clone();
-            Arc::new(move |context, threads| Streaming::new(generator.clone(), context, threads))
+            Arc::new(move |context, threads| {
+                Streaming::with_workers(
+                    generator.clone(),
+                    context,
+                    threads,
+                    generator_workers.clone(),
+                )
+            })
         };
         let non_air_sections = {
             let generator = generator.clone();
@@ -9555,6 +9621,56 @@ mod reload_tests {
         assert_eq!(streaming.generation_scan.next, 0);
         assert!(streaming.foreign.capacity() < foreign_cap);
         assert!(streaming.failed.capacity() < failed_cap);
+    }
+
+    #[test]
+    fn a_streamer_and_its_forks_keep_one_generator_worker_per_pool_worker() {
+        use horizon_world::registry::BlockStateId;
+        /// The thread each generator worker was made on: a pool worker is one thread.
+        #[derive(Default)]
+        struct Made(std::sync::Mutex<Vec<std::thread::ThreadId>>);
+        impl ChunkGenerator for Made {
+            type Worker = ();
+            fn worker(&self) {
+                self.0.lock().unwrap().push(std::thread::current().id());
+            }
+            fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+                Box::new((x, z))
+            }
+            fn finish(&self, _: Proto) -> Chunk {
+                Chunk::empty(0, 0)
+            }
+            fn load(&self, x: i32, z: i32) -> Option<Chunk> {
+                Some(Chunk::empty(x, z))
+            }
+        }
+        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
+        let context = Arc::new(WorkerContext {
+            assets: Arc::new(assets),
+            render: Arc::new(render),
+            tables: Arc::new(tables),
+            biomes: Arc::new(biomes),
+            light: Arc::new(crate::light::tests::tables()),
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        });
+        let generator = Arc::new(Made::default());
+        let mut level = Streaming::new(generator.clone(), context, 2);
+        level.mesh = false;
+        level.radius = 3;
+        let regions: Vec<_> = (0..8).map(|_| level.fork()).collect();
+        for mut streaming in regions {
+            let mut world = World::new(BlockStateId(0), 0);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !world.chunks.contains_key(&(3, 3)) || !world.chunks.contains_key(&(-3, -3)) {
+                assert!(std::time::Instant::now() < deadline, "columns not loaded");
+                let _ = streaming.update(&mut world);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let made = generator.0.lock().unwrap();
+        let threads: std::collections::HashSet<_> = made.iter().collect();
+        assert_eq!(made.len(), threads.len(), "{made:?}");
     }
 
     #[test]
