@@ -24,6 +24,8 @@ that commit's SDK.
    registry dependency. Each slice is checked against `sdk.json`, unpacked into its own folder and
    used again on later builds after a quick check of its file names and sizes. Install the
    launcher's pinned Rust toolchain and required linker tools if needed; the player's Rust is not used.
+   The toolchain archives come from the official Rust server, or from a mirror set in
+   `RUSTUP_DIST_SERVER`; each archive is still checked against its pinned SHA-256 and length.
 5. Compile the mods against the SDK's game libraries. Registry dependencies use the mod's supplied
    lockfile and the same immutable SDK. The launcher asks for permission before executing dependency
    build scripts or procedural macros. Cargo downloads those dependencies, and horizon-mixins when

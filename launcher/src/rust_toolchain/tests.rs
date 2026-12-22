@@ -280,6 +280,22 @@ fn a_stopped_unpack_writes_no_further_file() {
 }
 
 #[test]
+fn rust_archives_can_come_from_a_dist_mirror() {
+    assert_eq!(
+        super::dist_base_from(None),
+        "https://static.rust-lang.org/dist/2026-10-15"
+    );
+    assert_eq!(
+        super::dist_base_from(Some("   ")),
+        "https://static.rust-lang.org/dist/2026-10-15"
+    );
+    assert_eq!(
+        super::dist_base_from(Some(" https://mirror.example/rust-static/ ")),
+        "https://mirror.example/rust-static/dist/2026-10-15"
+    );
+}
+
+#[test]
 fn a_component_archive_unpacks_as_its_installer_would() {
     let dir = std::env::temp_dir().join(format!("horizon-rust-unpack-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
