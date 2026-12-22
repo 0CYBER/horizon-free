@@ -1488,6 +1488,10 @@ impl Launcher {
         let java = self.mods.java.clone();
         let home = self.mods.home();
         std::thread::spawn(move || {
+            // One for all of them: each would read the game's mod calls again.
+            let _game = java
+                .is_none()
+                .then(|| horizon_launcher::game_shader_api::for_home(&home));
             let mut found = HashMap::new();
             for e in entries {
                 // A Horizon row whose file is missing offers Remove, not an update. (A Java
@@ -1500,7 +1504,7 @@ impl Launcher {
                 };
                 let newer = match &java {
                     Some(target) => java_instance::update_for(&*source, target, &home, &e),
-                    None => installed::update_for(&*source, &e),
+                    None => installed::update_for(&*source, &home, &e),
                 };
                 if let Ok(Some(v)) = newer {
                     found.insert(

@@ -49,6 +49,13 @@ impl Target {
     }
 }
 
+/// The installed version the running operation picks for, when mods can be compared with it.
+pub(super) fn game_tag() -> Option<String> {
+    let target = crate::game_shader_api::wasm_target()?;
+    target.game()?;
+    target.tag.clone()
+}
+
 struct Game {
     build: String,
     pins: HashMap<String, File>,
@@ -212,7 +219,7 @@ mod tests {
     use crate::browser::horizon::{
         install_from, install_planned, install_version, installable, project_of,
         tests::{sample, wasm_importing},
-        Files,
+        update_from, Files,
     };
     use horizon_release_sign::dist::Tag;
 
@@ -391,6 +398,38 @@ built_with = "test"
             assert_eq!(install(Err("changed".into())).unwrap_err(), "changed");
             assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
             assert_eq!(install(Ok(())).unwrap()[0].version, "1.0.0");
+        });
+    }
+
+    #[test]
+    fn update_offers_an_older_version_only_for_an_untouched_build_the_game_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = registry(dir.path());
+        let p = &index.projects[0];
+        let home = dir.path().join("profile");
+        fs::create_dir_all(&home).unwrap();
+        let entry = || installed::Installed::load(&home).unwrap().entries[0].clone();
+        let offer =
+            || update_from(&index, &Files::LOCAL, &home, &entry()).map(|v| v.map(|v| v.number));
+        on_build(dir.path(), NEW, || {
+            install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap();
+            assert_eq!(offer().unwrap(), None);
+        });
+        let file = home.join(entry().file);
+        on_build(dir.path(), OLD, || {
+            assert_eq!(offer().unwrap().as_deref(), Some("1.0.0"));
+            let ours = fs::read(&file).unwrap();
+            fs::write(&file, b"changed by hand").unwrap();
+            assert_eq!(offer().unwrap(), None);
+            fs::write(&file, ours).unwrap();
+            let item = project_of(&index, p).unwrap();
+            install_from(&index, &Files::LOCAL, &item, &home, &|_, _| {}).unwrap();
+            assert_eq!(entry().version, "1.0.0");
+            // The newer one still doesn't fit: nothing to offer.
+            assert_eq!(offer().unwrap(), None);
+        });
+        on_build(dir.path(), NEW, || {
+            assert_eq!(offer().unwrap().as_deref(), Some("2.0.0"));
         });
     }
 

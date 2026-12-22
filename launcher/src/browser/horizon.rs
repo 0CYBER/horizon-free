@@ -11,7 +11,7 @@ use super::{
 };
 use crate::i18n::{tr, trf};
 use horizon_platform::mod_package::index::{self, Index, Trust};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1792,6 +1792,85 @@ fn install_from(
         .project(&project.id)
         .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
     install_planned(index, files, p, home, || Ok(()), progress)
+}
+
+/// The version updating mod `entry` of game folder `home` would install, when it is another one.
+/// An installed build the game refuses gets the newest version that fits, even an older one: only
+/// ever offered, as [`auto`] goes forward alone. A file changed by hand and a modpack's own mods
+/// are never moved back.
+pub fn update_for(home: &Path, entry: &installed::Entry) -> Result<Option<Version>, String> {
+    let l = loaded()?;
+    update_from(&l.index, &l.files, home, entry)
+}
+
+/// [`update_for`] from `index`.
+fn update_from(
+    index: &Index,
+    files: &Files,
+    home: &Path,
+    entry: &installed::Entry,
+) -> Result<Option<Version>, String> {
+    let p = index
+        .project(&entry.project)
+        .ok_or_else(|| format!("{} isn't in Horizon's registry.", entry.title))?;
+    let _game = crate::game_shader_api::for_home(home);
+    let listed = installable(index, p);
+    let other = |v: Option<&index::Version>| {
+        v.filter(|v| v.version != entry.version)
+            .map(|v| version_of(index, p, v))
+    };
+    let installed = installed::Installed::load(home)?;
+    let mut planner = InstallPlanner::new(index, home, &installed);
+    // Only a plain file is read: a pipe in its place would block here.
+    let plain = p.kind == index::Kind::Mod
+        && !auto::in_pack(home)
+        && fs::symlink_metadata(home.join(&entry.file)).is_ok_and(|m| m.is_file());
+    let current = plain.then(|| planner.installed_satisfying(p, None));
+    let Some(current) = current.flatten() else {
+        return Ok(other(listed));
+    };
+    // What an install would choose: whether a version fits shows only in its own file. Asked once
+    // for this game, file and offered versions, as the Mods page checks each time it opens.
+    static CHOSEN: Mutex<BTreeMap<[String; 4], String>> = Mutex::new(BTreeMap::new());
+    let chosen = || CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
+    let list = p.versions.iter().map(|v| v.file.sha256.as_str());
+    let list = list.filter(|sha256| index.revoked(&p.id, sha256).is_none());
+    let list = index::sha256(list.collect::<String>().as_bytes());
+    let key = wasm::game_tag().map(|tag| [tag, p.id.clone(), current.file.sha256.clone(), list]);
+    let known = key.as_ref().and_then(|key| chosen().get(key).cloned());
+    if let Some(v) = known
+        .and_then(|known| p.versions.iter().find(|v| v.version == known))
+        .filter(|v| planner.installable_now(p, v))
+    {
+        return Ok(other(Some(v)));
+    }
+    if listed.is_some_and(|v| v.version == current.version) {
+        let path = home.join(&entry.file);
+        let package = horizon_platform::mod_package::Package::read(&path)?;
+        if package_refusal(p, current, &package, &path)?.is_none() {
+            if let Some(key) = key {
+                chosen().insert(key, current.version.clone());
+            }
+            return Ok(None);
+        }
+    }
+    // Outside the game folder: without its lock, an install could clear a staging folder in it.
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+    planner.downloads = Some(Downloads {
+        files,
+        folder: staging.path(),
+        progress: &|_, _| {},
+        paths: HashMap::new(),
+    });
+    let v = match planner.choose(p, None, false) {
+        // Not checked (offline, say): a newer version stays on offer, and installing it says why.
+        Err(_) if listed.is_some_and(|v| v.version != current.version) => return Ok(other(listed)),
+        v => v?,
+    };
+    if let (Some(key), Some(v)) = (key, v) {
+        chosen().insert(key, v.version.clone());
+    }
+    Ok(other(v))
 }
 
 /// Installs the version of `p` that `home`'s game can load, and what it needs.

@@ -2812,14 +2812,14 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     None => "Nothing installed from the browser yet.".into(),
                 });
             }
-            for e in chosen {
+            let update = |e: &installed::Entry| -> Result<(), String> {
                 let Some(source) = horizon_launcher::browser::source(e.source) else {
                     println!("{}: {} isn't available here.", e.title, e.source.label());
-                    continue;
+                    return Ok(());
                 };
                 let newer = match &java {
                     Some(target) => java_instance::update_for(&*source, target, &home, e)?,
-                    None => installed::update_for(&*source, e)?,
+                    None => installed::update_for(&*source, &home, e)?,
                 };
                 match newer {
                     None => println!("{} {}: up to date.", e.title, e.number),
@@ -2839,6 +2839,12 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                         }
                     }
                 }
+                Ok(())
+            };
+            // One mod that can't be updated doesn't hold up the others.
+            let failed: Vec<_> = chosen.into_iter().filter_map(|e| update(e).err()).collect();
+            if !failed.is_empty() {
+                return Err(failed.join("\n"));
             }
         }
         ModsCmd::AddGithub {
