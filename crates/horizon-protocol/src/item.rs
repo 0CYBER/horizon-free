@@ -437,39 +437,23 @@ impl Component {
                 Self::AttackRange(values)
             }
             PROFILE => {
-                fn properties(r: &mut Reader) -> Result<Vec<(String, String, Option<String>)>> {
-                    let n = r.count(1024)?;
-                    let mut out = r.vec_for(n)?;
-                    for _ in 0..n {
-                        let name = r.string(32767)?;
-                        let value = r.string(32767)?;
-                        let signature = if r.bool()? {
-                            Some(r.string(32767)?)
-                        } else {
-                            None
-                        };
-                        Reader::grow_charged(&mut out, n);
-                        out.push((name, value, signature));
-                    }
-                    Ok(out)
-                }
                 // Either<GameProfile, Partial>: the partial form carries
                 // optional fields, the resolved one a UUID, a name and the
                 // properties.
-                let (name, id, properties) = if r.u8()? == 0 {
+                let (name, id) = if r.u8()? == 0 {
                     let name = if r.bool()? { Some(r.string(64)?) } else { None };
                     let id = if r.bool()? { Some(r.uuid()?) } else { None };
-                    (name, id, properties(r)?)
+                    (name, id)
                 } else {
                     let id = Some(r.uuid()?);
                     let name = Some(r.string(64)?);
-                    (name, id, properties(r)?)
+                    (name, id)
                 };
                 // PlayerSkin.Patch: three texture ids and the model type.
                 Self::Profile(Profile {
                     name,
                     id,
-                    properties,
+                    properties: read_profile_properties(r, 1024, 32767)?,
                     skin: SkinPatch::read(r)?,
                 })
             }
@@ -850,26 +834,34 @@ impl Component {
     }
 }
 
-fn read_optional_profile(r: &mut Reader) -> Result<Profile> {
-    let name = if r.bool()? { Some(r.string(16)?) } else { None };
-    let id = if r.bool()? { Some(r.uuid()?) } else { None };
-    let n = r.count(16)?;
-    let mut properties = r.vec_for(n)?;
+fn read_profile_properties(
+    r: &mut Reader,
+    count_limit: usize,
+    name_limit: usize,
+) -> Result<Vec<(String, String, Option<String>)>> {
+    let n = r.count(count_limit)?;
+    let mut out = r.vec_for(n)?;
     for _ in 0..n {
-        let name = r.string(64)?;
+        let name = r.string(name_limit)?;
         let value = r.string(32767)?;
         let signature = if r.bool()? {
             Some(r.string(32767)?)
         } else {
             None
         };
-        Reader::grow_charged(&mut properties, n);
-        properties.push((name, value, signature));
+        Reader::grow_charged(&mut out, n);
+        out.push((name, value, signature));
     }
+    Ok(out)
+}
+
+fn read_optional_profile(r: &mut Reader) -> Result<Profile> {
+    let name = if r.bool()? { Some(r.string(16)?) } else { None };
+    let id = if r.bool()? { Some(r.uuid()?) } else { None };
     Ok(Profile {
         name,
         id,
-        properties,
+        properties: read_profile_properties(r, 16, 64)?,
         skin: SkinPatch::default(),
     })
 }
