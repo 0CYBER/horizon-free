@@ -101,7 +101,7 @@ fn without_a_resolver_the_friends_icon_is_inactive_and_opens_nothing() {
         .buttons(480.0, 262.0)
         .into_iter()
         .filter(|b| b.icon.is_some())
-        .map(|b| (b.label.clone(), b.enabled, b.x))
+        .map(|b| (b.label, b.enabled, b.x))
         .collect();
     // Same place and look as with one, only greyed; Language and Accessibility stay active.
     let friends = icons.iter().find(|(label, ..)| label == "Friends").unwrap();
@@ -120,15 +120,13 @@ fn without_a_resolver_the_friends_icon_is_inactive_and_opens_nothing() {
         .buttons(480.0, 262.0)
         .into_iter()
         .filter(|b| b.icon.is_some())
-        .map(|b| (b.label.clone(), b.x, b.y))
+        .map(|b| (b.label, b.x))
         .collect();
     assert_eq!(
-        with.iter()
-            .map(|(l, x, _)| (l.clone(), *x))
-            .collect::<Vec<_>>(),
+        with,
         icons
-            .iter()
-            .map(|(l, _, x)| (l.clone(), *x))
+            .into_iter()
+            .map(|(l, _, x)| (l, x))
             .collect::<Vec<_>>()
     );
     crate::net::JOINS_FRIENDS_IN_TEST.set(false);
