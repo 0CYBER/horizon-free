@@ -48,6 +48,7 @@ name = "Soft Light"
 version = "1.0.0"
 api = "0.2"                # the shader API line the WGSL is written for
 post_opaque = true         # optional, let post passes read the world before translucent terrain
+blocks = true              # optional, needs [[post]] or [[before_world]]: `block_at`, the blocks around the camera, in the passes that name it
 description = "..."        # optional, like authors and license
 shared = ["common.wgsl"]   # optional: WGSL put before every stage's file, in order
 
@@ -355,6 +356,13 @@ An overlay showing what each pass draws (F3 already shows what each costs).
   holds it when it is made and again whenever its `keep` clears it, in place of zeros, so a pack ships a noise volume,
   a star catalogue or a lookup table instead of generating it. A pack's `.bin` files may take 64 MiB together,
   besides the 8 MiB of the rest (#25550).
+- 2026-12-20: API 0.2 (addition, experimental): `blocks = true` at the manifest root gives the post, compute and
+  `[[before_world]]` passes whose files name them the blocks around the camera: `block_at(cell)` returns a
+  `GridBlock` with the block's `[[materials]]` id (as `RayHit.material` reports it), its fluid and the fluid's amount,
+  and whether it isn't air, over a 128³ grid moved in 16-block steps (`block_cell`, `block_corner`, `block_grid`,
+  bindings 85 and 86). For packs that voxelize the world: caustics, water depth, flood-fill light (#25548). The
+  names are taken only in the passes that name one, and a pack without the key, or whose files name none, binds
+  nothing and builds no grid. An older 0.2 build refuses a pack with the key.
 - 2026-12-20: API 0.2 (addition, experimental; an older 0.2 build refuses a pack that uses it): a kept buffer's
   `element` may be `"atomic<f32>"`, for light splatted by many invocations at once (#25315). A compute pass that writes
   such a buffer `x` gets `x_add(i, value)`, `x_load(i)` and `x_store(i, value)` in place of the array, and a stage that

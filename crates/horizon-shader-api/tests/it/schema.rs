@@ -1323,6 +1323,10 @@ fn ray_tracing_is_a_key_for_a_pack_with_a_post_pass_or_a_material_stage() {
         let e = Manifest::parse(&format!("{SMALLEST}{list}")).unwrap_err();
         assert!(e.to_string().contains(message), "{e}");
     }
+    // `block_at` reads the material ids too: a post-only pack with `blocks` may declare them.
+    let blocks = Manifest::parse(&format!("blocks = true\n{SMALLEST}{materials}")).unwrap();
+    assert!(blocks.blocks && blocks.material.is_none());
+    assert_eq!(blocks.sprite_materials(sprites), [(5, 7)]);
     // `trace` is a name like any other for a pack that doesn't ask.
     let named = SMALLEST.replace(
         "[[post]]\n",

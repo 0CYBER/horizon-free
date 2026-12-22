@@ -809,3 +809,81 @@ fn a_pack_s_own_name_collides_only_with_its_own_stage_s_prelude() {
                 fn post(input: PostInput) -> vec4<f32> { return EntityInput(input.color).color; }\n";
     check(&pack(Some(("post.wgsl", post)))).unwrap();
 }
+
+/// `blocks = true` brings `blocks.txt` to the post, compute and `[[before_world]]` stages whose
+/// files name one of them, and nothing to the others; those stages read the grid
+/// (`reads_blocks`). Without the key a file that calls `block_at` doesn't compile, and a pack's
+/// own `block_at` stands.
+#[test]
+fn blocks_bring_their_names_to_the_stages_that_name_them() {
+    let manifest = |key: &str| {
+        format!(
+            "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n{key}\
+             [[resource]]\nname = \"r\"\nbuffer = 16\nelement = \"u32\"\nkeep = \"view\"\n\
+             [[before_world]]\nfile = \"before_world.wgsl\"\ndispatch = [1, 1, 1]\n\
+             workgroup = [1, 1, 1]\nwrites = [\"r\"]\n[[post]]\nfile = \"compute.wgsl\"\n\
+             compute = true\ndispatch = [1, 1, 1]\nworkgroup = [1, 1, 1]\nwrites = [\"r\"]\n\
+             [[post]]\nfile = \"post.wgsl\"\n"
+        )
+    };
+    let reads = "fn compute(input: ComputeInput) {\n    \
+                 let b: GridBlock = block_at(block_cell(vec3<f32>(0.0, -1.0, 0.0)));\n    \
+                 r[0] = b.material + u32(b.fluid == BLOCK_FLUID_WATER) * b.fluid_level + u32(b.filled);\n}\n";
+    let plain = "fn compute(input: ComputeInput) {}\n";
+    let post = "fn post(input: PostInput) -> vec4<f32> {\n    \
+                return input.color * f32(block_at(vec3<i32>(0)).material);\n}\n";
+    let pack = |key: &str, compute: &str, post: &str| {
+        let files = [
+            (MANIFEST, manifest(key)),
+            ("before_world.wgsl", reads.to_owned()),
+            ("compute.wgsl", compute.to_owned()),
+            ("post.wgsl", post.to_owned()),
+        ];
+        Pack::from_files(
+            (files.iter())
+                .map(|(n, t)| ((*n).to_owned(), t.as_bytes().to_vec()))
+                .collect(),
+        )
+        .unwrap()
+    };
+    let with = pack("blocks = true\n", plain, post);
+    let base = pack("", plain, post);
+    let report = check(&with).unwrap();
+    for (kind, named) in [
+        (StageKind::BeforeWorld, true),
+        (StageKind::Compute, false),
+        (StageKind::Post, true),
+    ] {
+        let file = format!("{}.wgsl", kind.name());
+        let mut want = prelude_names(&compose(&base, kind, &file), kind);
+        if named {
+            want.extend(listed("blocks"));
+        }
+        assert_eq!(
+            prelude_names(&compose(&with, kind, &file), kind),
+            want,
+            "{kind:?}"
+        );
+        let stage = report.stages.iter().find(|s| s.kind == kind).unwrap();
+        assert_eq!(stage.reads_blocks(), named, "{kind:?}");
+    }
+    let problems = messages(check(&pack("", plain, post)));
+    assert!(
+        problems.iter().any(|p| p.contains("block_at")),
+        "{problems:#?}"
+    );
+    let own = "fn block_at(c: vec3<i32>) -> f32 { return f32(c.x); }\n\
+               fn post(input: PostInput) -> vec4<f32> { return input.color * block_at(vec3<i32>(1)); }\n";
+    let mut files = pack("", plain, own).files;
+    files.insert("before_world.wgsl".into(), plain.as_bytes().to_vec());
+    check(&Pack::from_files(files).unwrap()).unwrap();
+}
+
+/// `blocks = true` needs a pass to read them.
+#[test]
+fn blocks_need_a_post_or_before_world_pass() {
+    let text = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\nblocks = true\n\
+                [sky]\nfile = \"sky.wgsl\"\n";
+    let why = horizon_shader_api::Manifest::parse(text).unwrap_err();
+    assert!(why.contains("blocks needs"), "{why}");
+}

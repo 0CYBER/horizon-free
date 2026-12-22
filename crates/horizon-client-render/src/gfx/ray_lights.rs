@@ -67,7 +67,7 @@ pub fn source(
 
 /// The id `RayHit.material` reports on the first face, of `layers`, whose sprite layer has one
 /// in `materials` (sorted by layer); 0 where none does.
-fn material_of(layers: impl IntoIterator<Item = u32>, materials: &[(u32, u32)]) -> u32 {
+pub(super) fn material_of(layers: impl IntoIterator<Item = u32>, materials: &[(u32, u32)]) -> u32 {
     let id = |layer| (materials.binary_search_by_key(&layer, |m| m.0).ok()).map(|i| materials[i].1);
     layers.into_iter().find_map(id).unwrap_or(0)
 }

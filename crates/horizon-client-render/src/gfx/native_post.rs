@@ -330,6 +330,9 @@ pub(super) fn scaled(size: [u32; 2], scale: f32) -> [u32; 2] {
 
 pub struct NativePost {
     passes: Vec<(String, wgpu::RenderPipeline)>,
+    /// The blocks around the camera and their corner (bindings 85 and 86,
+    /// `block_grid::BlockGrid`), where a pass of the pack reads them.
+    blocks: Option<(wgpu::TextureView, wgpu::Buffer)>,
     layout: wgpu::BindGroupLayout,
     /// `layout`'s entries, which the scene's join (`trace`), the passes built against the
     /// scene where the device traces rays, and the scene's generation `groups` hold (none
@@ -408,6 +411,9 @@ pub struct NativeFrame {
     /// The light sources a `[ray_tracing]` pack's rays aim at, where its files name them
     /// (`NativePack::build` adds them).
     pub ray_lights: Option<super::ray_lights::RayLights>,
+    /// The blocks around the camera, where a pass's files name them (`blocks = true`;
+    /// `NativePack::build` adds them).
+    pub block_grid: Option<super::block_grid::BlockGrid>,
     pub group: wgpu::BindGroup,
     /// The world's depth before translucent terrain (the material stage's `opaque_depth`,
     /// binding 6), copied each frame.
@@ -767,6 +773,7 @@ impl NativeFrame {
             textures,
             block_light,
             ray_lights: None,
+            block_grid: None,
             pbr,
             entity_maps: None,
             buffer,
@@ -1492,6 +1499,69 @@ fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::Bi
     }
 }
 
+/// The blocks around the camera (`BLOCK_IDS_BINDING`, an `r32uint` 3D texture) and their corner
+/// (`BLOCK_GRID_BINDING`), for every post, compute and `[[before_world]]` pass of a pack where one
+/// reads them.
+fn block_grid_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
+    use horizon_shader_api::stages::{BLOCK_GRID_BINDING, BLOCK_IDS_BINDING};
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding: BLOCK_IDS_BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Uint,
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: BLOCK_GRID_BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+    ]
+}
+
+/// Whether `binding` is one of `block_grid_entries`'.
+pub(super) fn is_block_binding(binding: u32) -> bool {
+    use horizon_shader_api::stages::{BLOCK_GRID_BINDING, BLOCK_IDS_BINDING};
+    [BLOCK_IDS_BINDING, BLOCK_GRID_BINDING].contains(&binding)
+}
+
+/// Whether a pass of the post chain itself (a `[[post]]` entry, raster or compute) reads the
+/// blocks: its layouts hold `block_grid_entries` only then, so a pack whose `[[before_world]]`
+/// passes alone read them doesn't spend a texture slot of every post pass on the grid.
+pub(super) fn post_reads_blocks(stages: &[CheckedStage]) -> bool {
+    (stages.iter()).any(|s| s.kind != StageKind::BeforeWorld && s.reads_blocks())
+}
+
+impl NativePost {
+    /// The group entries of `block_grid_entries`, where the pack reads the blocks.
+    pub(super) fn block_group_entries(&self) -> Vec<wgpu::BindGroupEntry<'_>> {
+        use horizon_shader_api::stages::{BLOCK_GRID_BINDING, BLOCK_IDS_BINDING};
+        (self.blocks.iter())
+            .flat_map(|(view, corner)| {
+                [
+                    wgpu::BindGroupEntry {
+                        binding: BLOCK_IDS_BINDING,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: BLOCK_GRID_BINDING,
+                        resource: corner.as_entire_binding(),
+                    },
+                ]
+            })
+            .collect()
+    }
+}
+
 /// A LabPBR map's array, read by the material entries (`native_material.rs`).
 fn pbr_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -1612,6 +1682,7 @@ impl NativePost {
         let targets = manifest.post_targets();
         let plan = plan(&kept::outputs(manifest, &targets, constants));
         let float = wgpu::TextureSampleType::Float { filterable: true };
+        let post_blocks = post_reads_blocks(&stages);
         let mut entries = vec![
             frame_entry(wgpu::ShaderStages::FRAGMENT),
             texture_entry(1, float),
@@ -1643,6 +1714,9 @@ impl NativePost {
                 texture_entry(POST_OPAQUE_COLOR_BINDING, float),
             ]);
         }
+        if frame.block_grid.is_some() {
+            entries.extend(block_grid_entries());
+        }
         if manifest.entity_hand == horizon_shader_api::Hand::Scene {
             entries.push(texture_entry(POST_HAND_MASK_BINDING, float));
         }
@@ -1653,6 +1727,9 @@ impl NativePost {
             }));
         let (stages, kept) =
             kept::chain_cancellable(device, manifest, stages, &entries, constants, cancel)?;
+        // The `[[before_world]]` passes' layouts (in `kept`) take the grid from `entries`; the
+        // post chain's only where one of its passes reads it.
+        entries.retain(|e| post_blocks || !is_block_binding(e.binding));
         let layout = super::native_pack::checked(device, || {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Native shader pack post"),
@@ -1723,6 +1800,7 @@ impl NativePost {
         };
         Ok(Self {
             passes,
+            blocks: (frame.block_grid.as_ref()).map(|g| (g.view.clone(), g.corner.clone())),
             layout,
             entries,
             trace: None,
@@ -2025,6 +2103,11 @@ impl NativePost {
                         resource: wgpu::BindingResource::TextureView(color),
                     },
                 ]);
+            }
+            // The grid where this pass's layout holds it (`post_reads_blocks`).
+            let base = kept::pass(&self.kept, pass).map_or(&self.entries, |p| &p.entries);
+            if base.iter().any(|e| is_block_binding(e.binding)) {
+                entries.extend(self.block_group_entries());
             }
             if let Some(hand_mask) = &self.hand_mask {
                 entries.push(wgpu::BindGroupEntry {

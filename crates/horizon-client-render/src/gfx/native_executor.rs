@@ -55,6 +55,31 @@ impl ExternalPipeline for NativePack {
         if let Some(lights) = &mut self.frame.ray_lights {
             lights.clear();
         }
+        if let Some(grid) = &mut self.frame.block_grid {
+            grid.clear();
+        }
+    }
+
+    fn set_block_words(&mut self, words: super::block_grid::Words) {
+        if let Some(grid) = &mut self.frame.block_grid {
+            grid.set_words(words);
+        }
+    }
+
+    fn reads_blocks(&self) -> bool {
+        self.frame.block_grid.is_some()
+    }
+
+    fn feed_blocks(
+        &mut self,
+        queue: &wgpu::Queue,
+        camera: glam::DVec3,
+        chunks: &crate::chunk_map::ChunkMap,
+        revision: (u64, u64),
+    ) {
+        if let Some(grid) = &mut self.frame.block_grid {
+            grid.update(queue, camera, chunks, revision);
+        }
     }
 
     fn reset_history(&mut self) {

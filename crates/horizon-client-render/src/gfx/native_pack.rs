@@ -559,6 +559,11 @@ impl NativePack {
         if report.stages.iter().any(CheckedStage::traces_lights) && super::rt::query::on(device) {
             frame.ray_lights = Some(super::ray_lights::RayLights::new(device));
         }
+        // The blocks around the camera, for the post, compute and `[[before_world]]` passes whose
+        // files name them: their groups take the grid as they are made, and the game feeds it.
+        if report.stages.iter().any(CheckedStage::reads_blocks) {
+            frame.block_grid = Some(super::block_grid::BlockGrid::new(device));
+        }
         let reach = report.manifest.kept.reach;
         frame.epochs = (kept.as_ref()).map(|_| super::native_post::kept::Epochs::new(reach));
         check_cancelled(cancel)?;

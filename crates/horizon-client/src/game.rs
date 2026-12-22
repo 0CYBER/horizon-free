@@ -9695,6 +9695,14 @@ impl Game<'_> {
                     self.gpu_pass_detail,
                 );
                 self.native_shaders.hand_over(renderer);
+                // A pack whose passes read the blocks around the camera (`blocks = true`).
+                if !frame.title && renderer.reads_blocks() {
+                    renderer.feed_blocks(
+                        frame.camera,
+                        &self.world.chunks,
+                        frame.shadow_scene_revision,
+                    );
+                }
                 renderer.stage_prepared_draws(&prepared_draws);
                 renderer.stage_particle_quads(&mut self.particle_quads);
                 consume(renderer, &frame)

@@ -121,6 +121,15 @@ impl CheckedStage {
         (self.scene.as_ref()).is_some_and(|module| binds(module, RAY_LIGHTS_BINDING))
     }
 
+    /// Whether the stage reads the blocks around the camera: its pack has `blocks = true` and its
+    /// own files name them (`stages::BLOCK_NAMES`), so the renderer binds the grid in this pass's
+    /// layout (bindings 85 and 86) and keeps it for the pack.
+    pub fn reads_blocks(&self) -> bool {
+        binds(&self.module, crate::stages::BLOCK_IDS_BINDING)
+            || (self.scene.as_ref())
+                .is_some_and(|module| binds(module, crate::stages::BLOCK_IDS_BINDING))
+    }
+
     /// Whether the stage against the scene reads a terrain hit's look (`RAY_LOOK_FIELDS`), so the
     /// renderer binds the scene's looks for it (`RAY_LOOKS_BINDING`).
     pub fn traces_looks(&self) -> bool {

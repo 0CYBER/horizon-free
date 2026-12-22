@@ -730,6 +730,32 @@ kept texture takes its two versions' size of the post targets' budget (Limits); 
 256 invocations; 33554432 invocations a dispatch and 67108864 a frame over every
 compute pass, `[[before_world]]` and `[[post]]` together, counted as whole workgroups, a `"pixels"` dispatch as 3840×2160 (R isn't known at load).
 
+### Blocks around the camera
+
+With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute
+and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack
+without the key, have none of them, and pay nothing for the grid. They read a grid of 128³ blocks around the
+player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game
+builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks
+change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an
+edit.
+
+- `var block_ids: texture_3d<u32>` (binding 85): one `r32uint` texel a block; read it through
+  `block_at`.
+- `var<uniform> block_grid: vec4<f32>` (binding 86): xyz the grid's corner, camera-relative, in
+  blocks; w the side of a cell, 1, or 0 while the grid holds no blocks of the current world yet (after a world
+  change, until its first rebuild lands), when `block_at` reads air everywhere.
+- `struct GridBlock { material: u32, fluid: u32, fluid_level: u32, filled: bool }`: the pack's `[[materials]]`
+  id of the block's model, as `RayHit.material` and `RayLight.material` report it (from one fixed model of the
+  state, its first face whose sprite has an id), 0 for none; the fluid in it, a waterlogged block's included
+  (`BLOCK_FLUID_NONE`, `BLOCK_FLUID_WATER`, `BLOCK_FLUID_LAVA`, `BLOCK_FLUID_OTHER` for a mod's); the fluid's
+  amount, 1 to 8 (8 a source or a falling column), 0 without one; and whether the block is anything but air.
+- `fn block_cell(position: vec3<f32>) -> vec3<i32>`: the cell holding a camera-relative point (it may lie
+  outside the grid).
+- `fn block_corner(cell: vec3<i32>) -> vec3<f32>`: a cell's camera-relative corner, its lowest x, y and z.
+- `fn block_at(cell: vec3<i32>) -> GridBlock`: the block in a cell; air (every field 0) outside the grid and in
+  chunks not loaded.
+
 ### Motion guide
 
 How each pixel's surface moved since last frame, for temporal passes (TAA, denoisers, light caches) that reproject a

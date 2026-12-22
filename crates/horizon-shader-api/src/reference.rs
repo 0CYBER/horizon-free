@@ -579,6 +579,36 @@ adds it to the light colour, and the expression above leaves it out.
 
 ";
 
+/// `blocks = true`: the blocks around the camera.
+fn blocks() -> String {
+    use crate::stages::{BLOCK_GRID, BLOCK_GRID_BINDING, BLOCK_IDS_BINDING};
+    format!(
+        "### Blocks around the camera\n\n\
+         With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute\n\
+         and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack\n\
+         without the key, have none of them, and pay nothing for the grid. They read a grid of {BLOCK_GRID}³ blocks around the\n\
+         player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game\n\
+         builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks\n\
+         change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an\n\
+         edit.\n\n\
+         - `var block_ids: texture_3d<u32>` (binding {BLOCK_IDS_BINDING}): one `r32uint` texel a block; read it through\n  \
+         `block_at`.\n\
+         - `var<uniform> block_grid: vec4<f32>` (binding {BLOCK_GRID_BINDING}): xyz the grid's corner, camera-relative, in\n  \
+         blocks; w the side of a cell, 1, or 0 while the grid holds no blocks of the current world yet (after a world\n  \
+         change, until its first rebuild lands), when `block_at` reads air everywhere.\n\
+         - `struct GridBlock {{ material: u32, fluid: u32, fluid_level: u32, filled: bool }}`: the pack's `[[materials]]`\n  \
+         id of the block's model, as `RayHit.material` and `RayLight.material` report it (from one fixed model of the\n  \
+         state, its first face whose sprite has an id), 0 for none; the fluid in it, a waterlogged block's included\n  \
+         (`BLOCK_FLUID_NONE`, `BLOCK_FLUID_WATER`, `BLOCK_FLUID_LAVA`, `BLOCK_FLUID_OTHER` for a mod's); the fluid's\n  \
+         amount, 1 to 8 (8 a source or a falling column), 0 without one; and whether the block is anything but air.\n\
+         - `fn block_cell(position: vec3<f32>) -> vec3<i32>`: the cell holding a camera-relative point (it may lie\n  \
+         outside the grid).\n\
+         - `fn block_corner(cell: vec3<i32>) -> vec3<f32>`: a cell's camera-relative corner, its lowest x, y and z.\n\
+         - `fn block_at(cell: vec3<i32>) -> GridBlock`: the block in a cell; air (every field 0) outside the grid and in\n  \
+         chunks not loaded.\n\n"
+    )
+}
+
 /// The post stage's motion guide: `{binding}` stands for `MOTION_BINDING`.
 const MOTION_NOTES: &str = "\
 ### Motion guide
@@ -764,6 +794,7 @@ pub fn markdown() -> String {
                     `scene_depth` still contain the scene after translucency.\n\n";
             out += &ray_tracing();
             out += &kept();
+            out += &blocks();
             out += &MOTION_NOTES.replace("{binding}", &MOTION_BINDING.to_string());
         }
     }

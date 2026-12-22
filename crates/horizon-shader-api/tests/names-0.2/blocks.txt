@@ -1,0 +1,13 @@
+# The blocks around the camera: a post, compute or [[before_world]] stage of a pack with
+# `blocks = true` gets them where its files name one, on top of its own list, and a pack without
+# the key none (tests/it/names.rs).
+BLOCK_FLUID_LAVA
+BLOCK_FLUID_NONE
+BLOCK_FLUID_OTHER
+BLOCK_FLUID_WATER
+GridBlock
+block_at
+block_cell
+block_corner
+block_grid
+block_ids

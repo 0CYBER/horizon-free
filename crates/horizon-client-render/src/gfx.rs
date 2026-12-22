@@ -784,6 +784,7 @@ pub mod safe_start;
 pub use hdr::{Calibration as HdrCalibration, Output as HdrOutput};
 pub use output::{DisplayReading, EffectiveOutput, FrameConfiguration, FrameRequest};
 
+pub mod block_grid;
 pub mod block_light;
 mod custom_sky;
 mod displace;
@@ -6496,6 +6497,29 @@ impl Renderer {
         }
         self.flat_on = on;
         Ok(())
+    }
+    /// Whether the running pack's passes read the blocks around the camera (`blocks = true`).
+    pub fn reads_blocks(&self) -> bool {
+        self.external.as_ref().is_some_and(|p| p.reads_blocks())
+    }
+    /// Each block state's texel of the blocks around the camera the running pack reads
+    /// (`block_grid::word`).
+    pub fn set_block_words(&mut self, words: block_grid::Words) {
+        if let Some(pipeline) = &mut self.external {
+            pipeline.set_block_words(words);
+        }
+    }
+    /// The world's blocks around the player's `camera` this frame, for a pack that reads them,
+    /// with their revision (blocks, loaded chunks).
+    pub fn feed_blocks(
+        &mut self,
+        camera: DVec3,
+        chunks: &crate::chunk_map::ChunkMap,
+        revision: (u64, u64),
+    ) {
+        if let Some(pipeline) = self.external.as_mut().filter(|p| p.reads_blocks()) {
+            pipeline.feed_blocks(&self.queue, camera, chunks, revision);
+        }
     }
     /// Whether one of Horizon's own packs reads the water mirror, which needs the frame's
     /// `water_plane`.

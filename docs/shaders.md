@@ -535,6 +535,23 @@ file = "entity.wgsl"
 reads = ["cache"]
 ```
 
+### Blocks around the camera
+
+A pass that needs to know which block is where (a voxel light flood, caustics under glass, the depth of water
+below a point) sets `blocks = true` at the manifest root and calls `block_at` from a `[[post]]` (raster or compute) or
+`[[before_world]]` file:
+
+```wgsl
+let b = block_at(block_cell(position - vec3<f32>(0.0, 1.0, 0.0)));
+if b.fluid == BLOCK_FLUID_WATER { depth += f32(b.fluid_level) / 8.0; }
+if b.material == 12u { /* the pack's glass, by its [[materials]] id */ }
+```
+
+The grid is 128 blocks a side around the camera, in 16-block steps, and lags block edits by a frame or two (it is
+rebuilt off the render thread at most every 100 ms). Outside it, and in chunks not loaded, `block_at` reads air.
+Only the passes whose files name one of its names bind it. The full list is in the
+[reference](api/shaders-reference-0.2.md#blocks-around-the-camera).
+
 ## Options
 
 A picked pack with options gets a Shader Options... button at the top of the Shader Packs page. Float and int options

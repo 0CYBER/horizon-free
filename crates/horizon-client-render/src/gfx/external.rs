@@ -71,6 +71,24 @@ pub trait ExternalPipeline: Send + std::any::Any {
     }
     /// Every section is gone (a new world, a new dimension).
     fn world_cleared(&mut self) {}
+    /// Each block state's texel of the blocks around the camera its passes read
+    /// (`block_grid::word`), handed over once it runs.
+    fn set_block_words(&mut self, _words: super::block_grid::Words) {}
+    /// Whether its passes read the blocks around the camera: the game then hands over
+    /// `set_block_words` and feeds `feed_blocks` every world frame.
+    fn reads_blocks(&self) -> bool {
+        false
+    }
+    /// The world's blocks this frame, around the player's `camera`, with their revision (any
+    /// change to a block or to the loaded chunks moves it).
+    fn feed_blocks(
+        &mut self,
+        _queue: &wgpu::Queue,
+        _camera: glam::DVec3,
+        _chunks: &crate::chunk_map::ChunkMap,
+        _revision: (u64, u64),
+    ) {
+    }
     /// Forget what was kept from earlier frames: the next is drawn as a fresh pipeline's first.
     fn reset_history(&mut self) {}
     /// The window's drawable size changed.

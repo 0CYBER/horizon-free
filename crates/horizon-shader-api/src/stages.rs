@@ -2349,12 +2349,101 @@ fn motion_at(texel: vec2<i32>) -> MotionData {
 }
 ";
 
+/// The blocks around the camera (`blocks = true`), in group 3: one `r32uint` texel a block
+/// (`BLOCK_IDS_BINDING`) and the grid's corner (`BLOCK_GRID_BINDING`), in the post, compute and
+/// `[[before_world]]` stages whose files name one of `BLOCK_NAMES`.
+pub const BLOCK_IDS_BINDING: u32 = 85;
+pub const BLOCK_GRID_BINDING: u32 = 86;
+/// Blocks along each side of the grid: 128³ texels of 4 bytes, 8 MiB.
+pub const BLOCK_GRID: u32 = 128;
+/// A texel's bits: the `[[materials]]` id (bits 0 to 15), the fluid's level (16 to 19), the
+/// fluid (20 and 21, a `BLOCK_FLUID_` constant) and whether the block isn't air (22).
+pub const BLOCK_MATERIAL_MASK: u32 = 0xffff;
+pub const BLOCK_LEVEL_SHIFT: u32 = 16;
+pub const BLOCK_FLUID_SHIFT: u32 = 20;
+pub const BLOCK_FILLED: u32 = 1 << 22;
+
+/// The names `blocks = true` brings to a stage whose files name one of them.
+pub(crate) const BLOCK_NAMES: [&str; 10] = [
+    "block_ids",
+    "block_grid",
+    "GridBlock",
+    "block_at",
+    "block_cell",
+    "block_corner",
+    "BLOCK_FLUID_NONE",
+    "BLOCK_FLUID_WATER",
+    "BLOCK_FLUID_LAVA",
+    "BLOCK_FLUID_OTHER",
+];
+
+/// The blocks' declarations and helpers (`BLOCK_NAMES`).
+const BLOCKS: &str = "\
+// The blocks around the camera, one texel a block (`blocks = true`): read them through `block_at`.
+@group(3) @binding(85) var block_ids: texture_3d<u32>;
+// Where `block_ids` lies: xyz its corner, camera-relative, in blocks; w the side of a cell (1), or 0
+// while it holds no blocks of the current world (every cell reads air then).
+@group(3) @binding(86) var<uniform> block_grid: vec4<f32>;
+// `GridBlock.fluid`: none, water, lava, another (a mod's).
+const BLOCK_FLUID_NONE: u32 = 0u;
+const BLOCK_FLUID_WATER: u32 = 1u;
+const BLOCK_FLUID_LAVA: u32 = 2u;
+const BLOCK_FLUID_OTHER: u32 = 3u;
+struct GridBlock {
+    // The pack's `[[materials]]` id of the block's model, as `RayHit.material` reports it; 0 for none.
+    material: u32,
+    // A BLOCK_FLUID_ constant: the fluid in the block, a waterlogged block's included.
+    fluid: u32,
+    // The fluid's amount, 1 to 8 (8 a source or a falling column); 0 without a fluid.
+    fluid_level: u32,
+    // The block is anything but air: false outside the grid and in chunks not loaded.
+    filled: bool,
+}
+// The cell of the grid holding the camera-relative `position` (it may lie outside the grid).
+fn block_cell(position: vec3<f32>) -> vec3<i32> {
+    return vec3<i32>(floor(position - block_grid.xyz));
+}
+// The camera-relative corner of `cell` (its lowest x, y and z).
+fn block_corner(cell: vec3<i32>) -> vec3<f32> {
+    return block_grid.xyz + vec3<f32>(cell);
+}
+fn horizon_block_word(cell: vec3<i32>) -> u32 {
+    let size = vec3<i32>(textureDimensions(block_ids));
+    if block_grid.w == 0.0 || any(cell < vec3<i32>(0)) || any(cell >= size) {
+        return 0u;
+    }
+    return textureLoad(block_ids, cell, 0).r;
+}
+// The block in `cell` of the grid; air (every field 0) outside it.
+fn block_at(cell: vec3<i32>) -> GridBlock {
+    let v = horizon_block_word(cell);
+    return GridBlock(v & 0xffffu, (v >> 20u) & 3u, (v >> 16u) & 15u, (v & 0x400000u) != 0u);
+}
+";
+
+/// Whether `pack` has `blocks = true`.
+pub(crate) fn blocks_on(pack: &Pack) -> bool {
+    pack.manifest.blocks
+}
+
+/// Whether `texts`, a stage's files, name one of `BLOCK_NAMES`.
+fn names_blocks<'a>(mut texts: impl Iterator<Item = &'a str>) -> bool {
+    texts.any(|text| {
+        identifiers(text)
+            .iter()
+            .any(|(_, n)| BLOCK_NAMES.contains(n))
+    })
+}
+
 /// The binding of a pack's first `[[resource]]` in group 3, a texture's last-frame version the
 /// next; the others after, two each: 96 to 159 for `kept::MAX_RESOURCES`, past the ray scene's
 /// lights and looks (`RAY_LIGHTS_BINDING`, `RAY_LOOKS_BINDING`).
 pub const KEPT_BINDING: u32 = 96;
 
 const _: () = assert!(KEPT_BINDING > RAY_LOOKS_BINDING && KEPT_BINDING > RAY_LIGHTS_BINDING);
+const _: () = assert!(
+    KEPT_BINDING > BLOCK_GRID_BINDING && BLOCK_IDS_BINDING > POST_TRANSLUCENT_SURFACE_BINDING
+);
 
 /// How a pass binds a kept resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3022,6 +3111,14 @@ pub(crate) fn compose_traced(
     }
     if kind == StageKind::Post && pack.manifest.motion.is_some() {
         prelude += MOTION;
+    }
+    // Only the stages whose own files name them: a pass that doesn't has no binding 85.
+    let block_stage = matches!(
+        kind,
+        StageKind::Post | StageKind::Compute | StageKind::BeforeWorld
+    );
+    if block_stage && blocks_on(pack) && names_blocks(files.iter().map(source)) {
+        prelude += BLOCKS;
     }
     if kind == StageKind::Entity && pack.manifest.entity_surface {
         prelude += &entity_surface(m.surface_material);
