@@ -5,15 +5,35 @@ pub const KINDS: [&str; 7] = [
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static NANOS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 static COUNT: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+const UNSEEDED: u64 = u64::MAX;
+static EWMA_NANOS: [AtomicU64; 7] = [const { AtomicU64::new(UNSEEDED) }; 7];
 pub fn enable(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 pub(super) fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
+fn ewma_step(previous: u64, sample: u64) -> u64 {
+    let delta = sample as i128 - previous as i128;
+    (previous as i128 + delta / 8).clamp(0, u64::MAX as i128) as u64
+}
 pub(super) fn add(kind: usize, nanos: u64) {
-    NANOS[kind].fetch_add(nanos, Ordering::Relaxed);
-    COUNT[kind].fetch_add(1, Ordering::Relaxed);
+    if enabled() {
+        NANOS[kind].fetch_add(nanos, Ordering::Relaxed);
+        COUNT[kind].fetch_add(1, Ordering::Relaxed);
+    }
+    if EWMA_NANOS[kind]
+        .compare_exchange(UNSEEDED, nanos, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        let _ = EWMA_NANOS[kind].try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            Some(ewma_step(old, nanos))
+        });
+    }
+}
+pub(super) fn ewma_nanos(kind: usize) -> Option<u64> {
+    let value = EWMA_NANOS[kind].load(Ordering::Relaxed);
+    (value != UNSEEDED).then_some(value)
 }
 /// (kind, nanoseconds, count) since the last call; resets them.
 pub fn take() -> Vec<(&'static str, u64, u64)> {
