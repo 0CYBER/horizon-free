@@ -406,7 +406,7 @@ impl Game<'_> {
                 id,
                 position,
                 previous: position,
-                velocity: entity_nbt::motion(&tag),
+                velocity: entity_nbt::loaded_motion(&tag),
                 fuse,
                 on_ground: entity_nbt::flag(&tag, "OnGround"),
                 support: Default::default(),

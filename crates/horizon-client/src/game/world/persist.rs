@@ -542,10 +542,7 @@ fn collect_tag_uuids(tag: &Tag, out: &mut horizon_client::fast_hash::FxHashSet<[
         }
     }
 }
-fn tag_overlaps_uuids(
-    tag: &Tag,
-    uuids: &horizon_client::fast_hash::FxHashSet<[i32; 4]>,
-) -> bool {
+fn tag_overlaps_uuids(tag: &Tag, uuids: &horizon_client::fast_hash::FxHashSet<[i32; 4]>) -> bool {
     if entity_nbt::uuid(tag).is_some_and(|u| uuids.contains(&u)) {
         return true;
     }
@@ -1440,6 +1437,16 @@ impl Game<'_> {
         kind: &str,
     ) -> Option<super::commands::OtherEntity> {
         let mut position = entity_nbt::position(tag)?;
+        // `Entity.load` clamps Motion on every type, the ones kept as tags too.
+        if let Tag::Compound(c) = tag
+            && c.contains_key(&"Motion".into())
+        {
+            let m = entity_nbt::loaded_motion(&Tag::Compound(c.clone()));
+            c.insert(
+                "Motion".into(),
+                Tag::List([m.x, m.y, m.z].map(|v| Tag::Double(v.to_bits())).to_vec()),
+            );
+        }
         let item_transformation = (kind == "minecraft:item_display")
             .then(|| ItemDisplayTransformation::from_tag(tag.get("transformation")))
             .flatten();

@@ -423,7 +423,8 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
         });
     };
     let position = crate::entity_nbt::clamp_loaded_position(doubles3(tag, format::POSITION)?);
-    let velocity = doubles3(tag, format::VELOCITY)?;
+    // `Entity.load` drops a Motion component past 10.
+    let velocity = doubles3(tag, format::VELOCITY)?.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
     let rotation = match tag.get(format::ROTATION) {
         None => [0.0; 2],
         Some(Tag::List(values)) if values.len() == 2 => {

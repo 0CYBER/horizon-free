@@ -917,7 +917,7 @@ impl Game<'_> {
                     .ok_or_else(stale)?;
                 tnt.position = position;
                 tnt.previous = position;
-                tnt.velocity = entity_nbt::motion(&tag);
+                tnt.velocity = entity_nbt::loaded_motion(&tag);
                 tnt.rotation = entity_nbt::loaded_rotation_over(&tag, tnt.rotation);
                 tnt.fuse = super::super::persist::tnt_fuse(&tag);
                 tnt.on_ground = entity_nbt::flag(&tag, "OnGround");
@@ -1147,7 +1147,7 @@ impl Game<'_> {
                             p.position = pos;
                             p.previous = pos;
                         }
-                        p.velocity = entity_nbt::motion(&tag);
+                        p.velocity = entity_nbt::loaded_motion(&tag);
                         let [yaw, pitch] = entity_nbt::rotation(&tag);
                         p.yaw = yaw;
                         p.pitch = pitch;

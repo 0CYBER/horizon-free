@@ -1,7 +1,7 @@
 //! Thrown tridents: `AbstractArrow`, `Projectile` and `ThrownTrident` save data.
 use super::{
-    Base, Pickup, Tag, Vec3, flag, float, item_from_nbt, item_to_nbt, motion, number, owner_uuid,
-    position, put, rotation, string, text,
+    Base, Pickup, Tag, Vec3, flag, float, item_from_nbt, item_to_nbt, loaded_motion, number,
+    owner_uuid, position, put, rotation, string, text,
 };
 
 /// A thrown trident as `AbstractArrow` + `ThrownTrident` save it.
@@ -129,7 +129,7 @@ pub fn trident_from_nbt(tag: &Tag) -> Option<TridentNbt> {
     let [yaw, pitch] = rotation(tag);
     Some(TridentNbt {
         position: position(tag)?,
-        motion: motion(tag),
+        motion: loaded_motion(tag),
         yaw,
         pitch,
         in_ground: flag(tag, "inGround"),

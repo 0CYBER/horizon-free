@@ -1,0 +1,5 @@
+# Prepared-resource test for a fishing hook skipping its owner's root vehicle.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::fishing::root_vehicle_tests::a_flying_hook_skips_a_fellow_passenger_of_the_anglers_root_vehicle lib daily resources
+horizon-client game::fishing::root_vehicle_tests::a_flying_hook_skips_non_mob_passengers_of_the_anglers_root_vehicle lib daily resources
+horizon-client game::fishing::root_vehicle_tests::a_flying_hook_still_hits_a_dropped_item_sharing_the_anglers_root_vehicle lib daily resources

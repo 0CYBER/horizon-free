@@ -346,3 +346,22 @@ fn block_entity_components_survive_commands_and_chunk_reload() {
         read(game, chest, "{}");
     });
 }
+
+/// `/data merge` runs `Entity.load` on the live entity: a primed TNT's
+/// merged Motion component past 10 blocks a tick loads as 0, the others
+/// as merged.
+#[test]
+#[ignore = "daily"]
+fn a_data_merge_drops_a_tnt_motion_component_past_ten() {
+    with_command_game("tnt-merge-motion", |game| {
+        assert!(game.run_command("summon tnt 4.5 200 4.5 {UUID:[I;328,0,0,9]}"));
+        let Target::Tnt(id) = game.target_with_uuid([328, 0, 0, 9]).unwrap() else {
+            panic!("the summoned TNT is a primed TNT");
+        };
+        assert!(game.run_command(
+            "data merge entity 00000148-0000-0000-0000-000000000009 {Motion:[20d,-0.5d,3d]}"
+        ));
+        let tnt = game.tnts.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(tnt.velocity, Vec3::new(0.0, -0.5, 3.0));
+    });
+}
