@@ -1058,6 +1058,21 @@ fn nested_load_calls_do_not_extend_the_outer_deadline() {
         let entered = Cell::new(false);
         let mut random = Random(|| {
             entered.set(true);
+            // Busy-spinning exhausts the outer thread CPU budget so a nested Load cannot replenish it.
+            let cpu_start = thread_cpu();
+            let spin_cap = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < spin_cap {
+                let exhausted = matches!(
+                    cpu_start,
+                    Some(start)
+                        if thread_cpu()
+                            .is_some_and(|now| now.saturating_sub(start) >= Duration::from_millis(150))
+                );
+                if exhausted {
+                    break;
+                }
+                std::hint::spin_loop();
+            }
             for _ in 0..1000 {
                 epoch.increment_epoch();
             }
@@ -2069,7 +2084,7 @@ fn a_guest_call_that_answers_nothing_names_why() {
             100,
             &mut Limits::new("a+b".into(), 64)
         ),
-        "epoch deadline: the call ran past its budget of 100 ticks (about 100 ms)"
+        "epoch deadline: the call ran past its budget of 100 ms of thread CPU time or the wall-clock backstop"
     );
     assert_eq!(
         fault_reason(
@@ -2469,6 +2484,39 @@ fn epoch_ticker_parks_while_idle_and_interrupts_active_guest_calls() {
         ticker.stop();
         thread.join().unwrap();
     });
+}
+
+#[test]
+fn hook_budget_counts_cpu_time_not_wall_time() {
+    // A descheduled or sleeping hook: wall time far past the 100 ms budget,
+    // almost no CPU spent, so the group is not stopped.
+    assert!(deadline_continue(
+        100,
+        Some(Duration::from_millis(2)),
+        Duration::from_millis(850)
+    ));
+    // A genuinely looping hook spends its CPU budget and traps.
+    assert!(!deadline_continue(
+        100,
+        Some(Duration::from_millis(100)),
+        Duration::from_millis(100)
+    ));
+    // The wall-clock backstop interrupts at the next guest epoch check after a host call returns;
+    // it cannot end a synchronous host call while it is blocked.
+    assert!(!deadline_continue(
+        100,
+        Some(Duration::ZERO),
+        Duration::from_secs(5)
+    ));
+    // Without a thread CPU clock, wall time decides as before.
+    assert!(!deadline_continue(100, None, Duration::from_millis(100)));
+    assert!(deadline_continue(100, None, Duration::from_millis(50)));
+    // Load budgets keep wall-time semantics.
+    assert!(!deadline_continue(
+        horizon_mod_runtime::MAX_GUEST_CALL_BUDGET_MILLIS,
+        Some(Duration::ZERO),
+        Duration::from_millis(horizon_mod_runtime::MAX_GUEST_CALL_BUDGET_MILLIS)
+    ));
 }
 
 #[test]
