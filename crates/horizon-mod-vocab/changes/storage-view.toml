@@ -1,0 +1,9 @@
+ids = [
+    "type:StorageView",
+    "type:StorageViews",
+    "fn:storage_view",
+    "fn:storage_views",
+    "fn:non_empty_views",
+]
+why = "Storage mods can walk a handler's indices as live StorageView values through the storage_views iterator, or scan once for the non-empty views with non_empty_views, instead of hand-writing index loops and emptiness rules. Filtering is eager because it needs the host, so extraction through the collected views stays unblocked; a blank view's capacity is None and no blank-view bound is claimed."
+migrate = "Additive. Existing indexed ResourceHandler access is unchanged; views read live by index and hold no host."
