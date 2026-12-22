@@ -67,6 +67,24 @@ pub(super) fn with_session_tools(extra: &Value) -> Value {
     root
 }
 
+/// Advertise `/anticheat` to the moderators who may use it.
+pub(super) fn with_anticheat_tools(extra: &mut Value, level: u8) {
+    extra["children"]["anticheat"] = serde_json::json!({
+        "type": "literal",
+        "permissions": {"permission": {"level": level}},
+        "children": {
+            "top": {"type": "literal", "executable": true, "children": {
+                "minutes": {"type": "argument", "parser": "brigadier:integer",
+                            "properties": {"min": 1, "max": 60}, "executable": true}
+            }},
+            "alerts": {"type": "literal", "children": {
+                "on": {"type": "literal", "executable": true},
+                "off": {"type": "literal", "executable": true}
+            }}
+        }
+    });
+}
+
 /// Advertise forensic tools only when the server has a provenance sink.
 pub(super) fn with_provenance_tools(extra: &mut Value, level: u8, quarantine: bool) {
     extra["children"]["antidupe"] = serde_json::json!({

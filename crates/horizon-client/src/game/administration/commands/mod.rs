@@ -29,6 +29,7 @@ mod profiles;
 /// A dedicated server with two operators online, for the console's tests.
 #[cfg(test)]
 pub(in crate::game) use profiles::save_all_command_tests::{server_with_two_operators, world};
+pub(in crate::game) mod anticheat;
 pub(in crate::game) mod provenance;
 mod raid;
 pub(in crate::game) mod region_scatter;
@@ -1225,6 +1226,7 @@ impl Game<'_> {
             "fetchprofile" => self.cmd_fetchprofile(ctx),
             "publish" => self.cmd_publish(ctx),
             "unpublish" => self.cmd_unpublish(),
+            id if id.starts_with("anticheat.") => self.cmd_anticheat(id, ctx),
             id if id.starts_with("antidupe.") => self.cmd_provenance(id, ctx),
             id if id.starts_with("modprofile.") => self.cmd_modprofile(id),
             "debug" => self.cmd_debug(ctx),

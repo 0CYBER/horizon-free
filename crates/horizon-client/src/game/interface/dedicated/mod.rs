@@ -3063,7 +3063,11 @@ impl Game<'_> {
                 .get(ADMIN_FEEDBACK_PROPERTY)
                 .is_none_or(|v| v.trim() != "false");
         }
-        if self.provenance_on() {
+        if self.provenance_on()
+            || self
+                .lan
+                .as_ref()
+                .is_some_and(|h| h.hub.anticheat_command_level().is_some()) {
             self.refresh_provenance_commands();
         }
         log(

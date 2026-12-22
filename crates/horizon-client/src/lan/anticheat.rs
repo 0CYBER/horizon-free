@@ -9,7 +9,7 @@ use horizon_anticheat::{Check, CircuitBreaker, Config, FlagContext, GraceReason,
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::nbt::{JavaString, Tag};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     io::Write,
     path::Path,
     sync::{
@@ -31,8 +31,23 @@ const MSPT_WINDOW: usize = 20;
 /// Bounded capacity for the async flag-log channel.
 const LOG_CHANNEL_CAP: usize = 4096;
 
+/// Flags kept this long for `/anticheat top`.
+const RECENT_KEEP: Duration = Duration::from_secs(60 * 60);
+/// At most this many flags are kept; the oldest go first.
+const RECENT_CAP: usize = 4096;
+
+/// What `/anticheat` reads and sets, shared with the anticheats of the resident regions.
+#[derive(Default)]
+struct FlagBook {
+    /// Moderators who turned their chat alerts off (`/anticheat alerts off`) until the server stops.
+    muted: HashSet<u128>,
+    /// Every logged flag, oldest first: when, the player, the check and its level.
+    recent: VecDeque<(Instant, String, &'static str, f32)>,
+}
+
 pub struct Anticheat {
     pub config: Config,
+    book: Arc<Mutex<FlagBook>>,
     /// The thread writing `log`, started at the first flag: the tick only hands it the lines.
     /// Shared with the anticheats of the server's resident regions ([`Anticheat::for_region`]).
     log: Arc<Mutex<Option<LogWriter>>>,
@@ -113,6 +128,7 @@ impl Anticheat {
         Self {
             recorder,
             config,
+            book: Arc::default(),
             log: Arc::default(),
             dropped_logs: Arc::default(),
             lag_credits: Arc::default(),
@@ -139,6 +155,7 @@ impl Anticheat {
     pub fn for_region(&self) -> Self {
         Self {
             config: self.config.clone(),
+            book: Arc::clone(&self.book),
             log: Arc::clone(&self.log),
             dropped_logs: Arc::clone(&self.dropped_logs),
             tick_rate: self.tick_rate,
@@ -160,6 +177,72 @@ impl Anticheat {
             skips: SkipMetrics::default(),
             recorder: self.recorder.as_deref().map(|r| Box::new(r.for_region())),
         }
+    }
+
+    fn book(&self) -> std::sync::MutexGuard<'_, FlagBook> {
+        self.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn record_flag(&self, name: &str, check: &'static str, vl: f32) {
+        let now = Instant::now();
+        let mut book = self.book();
+        while book.recent.len() >= RECENT_CAP
+            || book
+                .recent
+                .front()
+                .is_some_and(|f| now.duration_since(f.0) > RECENT_KEEP)
+        {
+            book.recent.pop_front();
+        }
+        book.recent.push_back((now, name.to_owned(), check, vl));
+    }
+
+    /// Whether `uuid` gets the chat alerts (every moderator does until they turn them off).
+    pub fn alerts_on_for(&self, uuid: u128) -> bool {
+        !self.book().muted.contains(&uuid)
+    }
+
+    pub fn set_alerts_for(&self, uuid: u128, on: bool) {
+        let mut book = self.book();
+        if on {
+            book.muted.remove(&uuid);
+        } else {
+            book.muted.insert(uuid);
+        }
+    }
+
+    /// The players with the most flags in the last `window`, most first: one line each, with the
+    /// checks they failed and their highest level.
+    pub fn top_flags(&self, window: Duration, limit: usize) -> Vec<String> {
+        let now = Instant::now();
+        let book = self.book();
+        // (flags, highest level, flags per check in order of first failure)
+        let mut by_player: HashMap<&str, (u32, f32, Vec<(&str, u32)>)> = HashMap::new();
+        for (at, name, check, vl) in &book.recent {
+            if now.duration_since(*at) > window {
+                continue;
+            }
+            let entry = by_player.entry(name).or_default();
+            entry.0 += 1;
+            entry.1 = entry.1.max(*vl);
+            match entry.2.iter_mut().find(|(c, _)| c == check) {
+                Some((_, n)) => *n += 1,
+                None => entry.2.push((check, 1)),
+            }
+        }
+        let mut ranked: Vec<_> = by_player.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        ranked
+            .into_iter()
+            .take(limit)
+            .map(|(name, (flags, vl, checks))| {
+                let checks: Vec<String> = checks.iter().map(|(c, n)| format!("{c} x{n}")).collect();
+                format!(
+                    "{name}: {flags} flags, max VL {vl:.1} ({})",
+                    checks.join(", ")
+                )
+            })
+            .collect()
     }
 
     /// Monotonic wall-clock time (ms) for VL decay and restriction expiration.
@@ -381,6 +464,13 @@ fn alert_component(name: &str, check: &str, vl: f32, outcome: &str, hover: &str)
 }
 
 impl Hub {
+    /// The permission level that may use `/anticheat`, when the anticheat is on.
+    pub fn anticheat_command_level(&self) -> Option<u8> {
+        self.anticheat
+            .as_ref()
+            .map(|ac| ac.config.alert_level.max(1))
+    }
+
     /// Turn the anticheat on with these settings, or off (`config.enabled` false).
     pub fn set_anticheat(&mut self, config: Config) {
         // Guest state outlives a settings reload: the elapsed clock it was stamped on carries over.
@@ -1345,9 +1435,11 @@ impl Hub {
         };
         let log_line = format!("{name} failed {} ({ctx}): {detail}{action}", check.name());
         ac.write_log(&format!("{log_line} {}", client_context(&self.guests[i])));
+        ac.record_flag(&name, check.name(), v.vl);
 
         let send_alerts = ac.config.alerts;
         let alert_level = ac.config.alert_level;
+        let muted = ac.book().muted.clone();
         if v.alert {
             let mod_summary = format!(
                 "{name} failed {} (VL {:.1}, {}, conf {:.0}%, ping {}ms): {detail}{action}",
@@ -1370,8 +1462,16 @@ impl Hub {
                 let content = alert_component(&name, check.name(), v.vl, outcome, &hover);
                 self.system_message_to_guests(
                     content,
-                    |o| o.participates_online() && o.permission >= alert_level,
-                    |e| e.permission >= alert_level && e.chat_visibility != 2,
+                    |o| {
+                        o.participates_online()
+                            && o.permission >= alert_level
+                            && !muted.contains(&o.uuid)
+                    },
+                    |e| {
+                        e.permission >= alert_level
+                            && e.chat_visibility != 2
+                            && !muted.contains(&e.uuid)
+                    },
                 );
             }
         }
@@ -1627,6 +1727,28 @@ mod tests {
                 if msg.contains("[Anticheat]") && msg.contains("conf") && msg.contains("ping")
         )));
         drop(op_rx);
+    }
+
+    #[test]
+    fn top_flags_counts_each_players_flags_and_alerts_can_be_muted() {
+        let ac = Anticheat::new(Config::default());
+        ac.record_flag("Steve", "timer", 3.0);
+        ac.record_flag("Steve", "timer", 5.5);
+        ac.record_flag("Alex", "combat", 9.0);
+        ac.record_flag("Steve", "ground", 1.0);
+        assert_eq!(
+            ac.top_flags(Duration::from_secs(900), 10),
+            [
+                "Steve: 3 flags, max VL 5.5 (timer x2, ground x1)",
+                "Alex: 1 flags, max VL 9.0 (combat x1)",
+            ]
+        );
+        assert_eq!(ac.top_flags(Duration::from_secs(900), 1).len(), 1);
+        assert!(ac.alerts_on_for(7));
+        ac.set_alerts_for(7, false);
+        assert!(!ac.alerts_on_for(7));
+        ac.set_alerts_for(7, true);
+        assert!(ac.alerts_on_for(7));
     }
 
     #[test]

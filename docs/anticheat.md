@@ -77,6 +77,12 @@ alerts or temporary restrictions. Every flag records bounded structured context 
 In chat an alert is one short line, `[AC] Steve failed prediction (VL 12.4), sent back`; hover it for the severity,
 confidence, ping and what it saw.
 
+A moderator who finds the chat lines too many turns their own off with `/anticheat alerts off` (and back on with
+`/anticheat alerts on`; it lasts until the server stops, the flags still go to the log and the console). To see
+who flagged lately instead, `/anticheat top [minutes]` lists the players with the most flags in the last 15
+minutes (up to 60), each with their checks and highest level. Both need `alert_level` (at least 1); `alerts = false` in
+`server.toml` stops the chat lines for everyone.
+
 Every flag goes to `log`, with the time, the player, the check, its level, what it saw and what was done:
 
 ```
