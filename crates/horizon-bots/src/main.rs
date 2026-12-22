@@ -671,7 +671,7 @@ fn join_summary(mut times: Vec<u64>) -> serde_json::Value {
 /// An `--attack` target's UUID: a UUID as written (`8-4-4-4-12` hex), else
 /// the offline UUID of the player with that name (a name has no `-`).
 fn target_uuid(name: &str) -> u128 {
-    let hex: String = name.chars().filter(|&c| c != '-').collect();
+    let hex = name.replace('-', "");
     match u128::from_str_radix(&hex, 16) {
         Ok(uuid) if name.contains('-') && hex.len() == 32 => uuid,
         _ => offline_uuid(name),
