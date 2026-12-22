@@ -170,8 +170,7 @@ impl Game<'_> {
                 self.mobs
                     .iter()
                     .find(|m| m.id == id && !m.removed)
-                    .map(villager::sleeping)
-                    .unwrap_or(false),
+                    .is_some_and(villager::sleeping),
             ),
             _ => None,
         }
