@@ -573,6 +573,7 @@ mod tests {
                 random_ticks: false,
                 block_entity: false,
                 render_shape: RenderShape::Model,
+                spawn_terrain_particles: true,
                 destroy_overlay: true,
                 // Not the full cube's collision shape, like a bottom slab.
                 full_collision: false,
@@ -611,7 +612,8 @@ mod tests {
                 fact("minecraft:water", Fluid::Water, 8, 0),
                 fact("minecraft:stone_slab", Fluid::None, 0, sturdy_down),
                 fact("minecraft:water", Fluid::Water, 4, 0),
-            ],
+            ]
+            .into(),
             contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
