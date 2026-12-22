@@ -1797,10 +1797,10 @@ impl B {
                 }
             }
             B::LookAtTargetSink(t) => {
-                let visible = match mem(m).look_target.value() {
-                    Some(look) => tracker_visible(m, cx.w, look),
-                    None => false,
-                };
+                let visible = mem(m)
+                    .look_target
+                    .value()
+                    .is_some_and(|look| tracker_visible(m, cx.w, look));
                 if t.timed_out(now) || !visible {
                     self.do_stop(m, cx);
                 } else if let Some(at) = mem(m).look_target.value().and_then(|l| l.position(cx.w)) {
