@@ -126,6 +126,16 @@ impl List {
             .collect()
     }
 
+    /// Every server address in the file (shown and hidden Direct Connection entries alike),
+    /// without decoding their icons.
+    pub fn addresses(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|e| text(e, "ip"))
+            .filter(|ip| !ip.trim().is_empty())
+            .collect()
+    }
+
     /// Whether a shown server has `address`; without making the pictures [`List::servers`] makes.
     fn lists(&self, address: &str) -> bool {
         self.entries

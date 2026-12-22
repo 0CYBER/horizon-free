@@ -484,6 +484,12 @@ pub fn scrubber_for_home(game_home: &Path) -> Scrubber {
     for world in saves {
         s = s.term(world.file_name().to_string_lossy());
     }
+    for address in crate::server_list::List::load(game_home).addresses() {
+        let host = bare_host(address.trim());
+        if !host.is_empty() {
+            s = with_host(s, host);
+        }
+    }
     s
 }
 
@@ -630,22 +636,17 @@ fn bare_host(host: &str) -> &str {
     }
 }
 
-/// `scrubber` with `host` hidden in any case: a server may log the address
-/// as typed and later repeat it lower- or uppercased, and term replacement
-/// is case-sensitive. A host with fewer than three letters or digits (a
-/// bare `::1`) registers no term: as a substring it would mangle every
-/// longer address containing it (`fd00::1`).
+/// `scrubber` with `host` hidden in any case. A short name (`pi`) is hidden as a
+/// whole word. An address with fewer than three letters or digits (a bare `::1`)
+/// registers no term: it would mangle every longer address containing it
+/// (`fd00::1`).
 fn with_host(scrubber: Scrubber, host: &str) -> Scrubber {
-    if host.chars().filter(|c| c.is_ascii_alphanumeric()).count() < 3 {
+    if host.chars().filter(|c| c.is_ascii_alphanumeric()).count() < 3
+        && !host.chars().all(|c| c.is_ascii_alphanumeric())
+    {
         return scrubber;
     }
-    let mut scrubber = scrubber.term(host.to_owned());
-    for variant in [host.to_ascii_lowercase(), host.to_ascii_uppercase()] {
-        if variant != host {
-            scrubber = scrubber.term(variant);
-        }
-    }
-    scrubber
+    scrubber.term(host.to_owned())
 }
 
 /// `scrubber` plus, as terms, the addresses `text` itself names (a
@@ -691,15 +692,20 @@ fn named_hosts_scrubber(text: &str, scrubber: &Scrubber) -> Scrubber {
     scrubber
 }
 
+/// The last `keep` lines of `wide`, scrubbed with any server hosts named anywhere in `wide`
+/// (so a Connecting/Joining line that aged out of the kept tail still hides later mentions).
+pub(crate) fn report_log_tail(wide: &str, keep: usize, scrubber: &Scrubber) -> String {
+    let wide_lines: Vec<&str> = wide.lines().collect();
+    let kept = &wide_lines[wide_lines.len().saturating_sub(keep)..];
+    report_log_harvesting(&kept.join("\n"), wide, scrubber)
+}
+
 /// The end of the game's log as a bug report would carry it: scrubbed, without chat.
 pub fn log_for_report() -> Option<String> {
     // Harvest the named server addresses from a wide tail: the line that
     // names the server may have aged out of the 300 lines the report keeps.
     let (_, wide) = backend::read_logs(5000, false).ok()?;
-    let wide_lines: Vec<&str> = wide.lines().collect();
-    let kept = &wide_lines[wide_lines.len().saturating_sub(300)..];
-    let kept = kept.join("\n");
-    let mut log = report_log_harvesting(&kept, &wide, &scrubber());
+    let mut log = report_log_tail(&wide, 300, &scrubber());
     // Within the item's size, the newest lines first to stay.
     while log.len() > 64 * 1024 {
         let cut = log.find('\n').map_or(log.len(), |i| i + 1);

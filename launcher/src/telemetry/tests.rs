@@ -173,6 +173,29 @@ fn a_report_log_hides_a_host_named_only_outside_the_kept_tail() {
 }
 
 #[test]
+fn scrubber_for_home_hides_saved_server_hosts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut list = crate::server_list::List::load(root.path());
+    list.add("Private SMP", "secret-smp.example.net:25565")
+        .unwrap();
+    list.add("Home", "pi:25565").unwrap();
+    list.save(root.path()).unwrap();
+    assert_eq!(
+        scrubber_for_home(root.path()).scrub("connection to pi timed out, ping"),
+        "connection to <private> timed out, ping"
+    );
+    let scrubbed = report_log(
+        "[10:00:01] [Render thread/INFO]: Horizon: disconnected: kicked by SECRET-SMP.example.net",
+        &scrubber_for_home(root.path()),
+    );
+    assert!(
+        !scrubbed.to_lowercase().contains("secret-smp.example.net"),
+        "{scrubbed}"
+    );
+    assert!(scrubbed.contains("kicked by <private>"), "{scrubbed}");
+}
+
+#[test]
 fn an_ipv6_connecting_line_does_not_mangle_log_separators() {
     let log = "[10:00:00] [Server Connector #1/INFO]: Connecting to ::1, 25565\n\
             [10:00:01] [Render thread/INFO]: Horizon: disconnected: no route";

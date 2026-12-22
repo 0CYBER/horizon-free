@@ -19,6 +19,8 @@ pub const MAX_TOTAL: u64 = 8 << 20;
 pub const MAX_DATA: u64 = 64 << 20;
 /// Files in a `.hshader`.
 const MAX_ENTRIES: usize = 512;
+/// Subfolder nesting depth inside a pack folder (also stops symlink loops).
+const MAX_DEPTH: usize = 16;
 /// Files a pack may hold beside its manifest and WGSL.
 const EXTRAS: [&str; 5] = [
     "README.md",
@@ -227,7 +229,7 @@ impl Pack {
     pub fn read(path: &Path) -> Result<Pack, String> {
         let files = if path.is_dir() {
             let mut files = BTreeMap::new();
-            read_dir(path, "", &mut files, &mut Totals::default())?;
+            read_dir(path, "", &mut files, &mut Totals::default(), 0)?;
             files
         } else {
             read_zip(path)?
@@ -356,14 +358,18 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// A folder's files, refused once they add up to more than [`MAX_TOTAL`], or their `.bin` files
-/// to more than [`MAX_DATA`] (`totals` so far).
+/// A folder's files, refused once they add up to more than [`MAX_TOTAL`], their `.bin` files
+/// to more than [`MAX_DATA`] (`totals` so far), or they nest deeper than [`MAX_DEPTH`] levels.
 fn read_dir(
     dir: &Path,
     prefix: &str,
     files: &mut BTreeMap<String, Vec<u8>>,
     totals: &mut Totals,
+    depth: usize,
 ) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("over {MAX_DEPTH} folder levels deep"));
+    }
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -374,7 +380,7 @@ fn read_dir(
         let path = entry.path();
         let rel = format!("{prefix}{name}");
         if path.is_dir() {
-            read_dir(&path, &format!("{rel}/"), files, totals)?;
+            read_dir(&path, &format!("{rel}/"), files, totals, depth + 1)?;
         } else {
             let size = entry.metadata().map_err(|e| format!("{rel}: {e}"))?.len();
             let max = if is_data(&rel) { MAX_DATA } else { MAX_TOTAL };

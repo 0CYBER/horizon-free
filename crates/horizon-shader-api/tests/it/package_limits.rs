@@ -162,3 +162,15 @@ fn the_file_count_bound_holds_for_maps_folders_and_archives() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_deeply_nested_folder_is_refused() {
+    let dir = scratch("depth");
+    let mut nested = dir.clone();
+    for i in 0..17 {
+        nested.push(format!("d{i}"));
+    }
+    std::fs::create_dir_all(&nested).unwrap();
+    assert_eq!(Pack::read(&dir).unwrap_err(), "over 16 folder levels deep");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
