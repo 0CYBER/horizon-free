@@ -823,7 +823,7 @@ fn decode_component_value(
             }
             Ok(Tag::Int(n))
         }
-        "minecraft:map_id" => Ok(Tag::Int(expect_int(value, field)?)),
+        "minecraft:map_id" | "minecraft:dyed_color" => Ok(Tag::Int(expect_int(value, field)?)),
         "minecraft:ominous_bottle_amplifier" => {
             let n = expect_int(value, field)?;
             if !(0..=4).contains(&n) {
@@ -1048,7 +1048,6 @@ fn decode_component_value(
             }
             Ok(Tag::String(JavaString::from(s)))
         }
-        "minecraft:dyed_color" => Ok(Tag::Int(expect_int(value, field)?)),
         _ => {
             if value.is_null() {
                 return Err(ItemJsonCodecError::invalid_field(
