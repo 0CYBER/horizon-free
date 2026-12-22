@@ -778,9 +778,8 @@ impl Launcher {
                         }))
                     }
                     (Some(_), _) if stable => {
-                        let release = stable_update.clone();
                         main.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(release) = release.clone() {
+                            if let Some(release) = stable_update.clone() {
                                 this.install_stable_update(release);
                             }
                             cx.notify();
