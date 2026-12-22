@@ -1,0 +1,4 @@
+# `[material] translucent_surface = true`'s names: the post (and compute) stage of a pack with
+# the key gets them, on top of post.txt's, and a pack without it none (2026-12-21).
+scene_translucent_surface
+translucent_surface_at

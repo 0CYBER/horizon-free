@@ -944,7 +944,8 @@ pub struct CelestialVisibility {
 
 /// The world pass's part that draws a shader pack's solid terrain: the world's colour and
 /// depth loaded, and its `surface` target, cleared on the first of these passes, with its
-/// `albedo` target where the pack has one (`[material] surface_albedo`).
+/// `albedo` target where the pack has one (`[material] surface_albedo`). The translucent terrain's
+/// pass is the same with the translucent surface as `surface` (`[material] translucent_surface`).
 fn surface_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
@@ -13734,6 +13735,12 @@ impl Renderer {
         let albedo = material
             .and_then(|m| m.albedo)
             .filter(|_| !pack_draws_terrain);
+        // `[material] translucent_surface`: the target the translucent draws write beside the
+        // world's colour, in passes of their own around them. A pack's material never meets
+        // OIT: `improved_transparency_runs` is off while an executor (any native pack) runs.
+        let translucent_surface = material
+            .and_then(|m| m.translucent_surface)
+            .filter(|_| !pack_draws_terrain);
         // Solid terrain through the visibility buffer (`visbuffer`): flat frames without a
         // pack drawing terrain, a material stage, a surface target or a shadow pass.
         let mut vis_frame = (flat_frame || mesh_frame)
@@ -14952,7 +14959,7 @@ impl Renderer {
                 && !pack_draws_water
                 && oit.is_none()
                 && !(flat_frame && self.flat.is_some());
-            if (reads_opaque || per_section)
+            if (reads_opaque || per_section || translucent_surface.is_some())
                 && let Some(native) = &self.external
             {
                 drop(pass);
@@ -14964,17 +14971,33 @@ impl Renderer {
                         color: scaled.as_ref().map(|(c, _)| c),
                     });
                 }
-                pass = world_pass_after_culling(
-                    &mut encoder,
-                    world_view,
-                    world_depth,
-                    keep_depth,
-                    self.own_timing.as_mut(),
-                    "World after copy",
-                    world_pixels,
-                );
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                // The translucent draws' pass writes the translucent surface, cleared whether
+                // anything draws or not: a texel left from an earlier frame could match the
+                // depth.
+                pass = if let Some(target) = translucent_surface {
+                    terrain_pass(
+                        &mut encoder,
+                        target,
+                        None,
+                        true,
+                        false,
+                        self.own_timing.as_mut(),
+                        "World, translucent terrain",
+                    )
+                } else {
+                    let mut pass = world_pass_after_culling(
+                        &mut encoder,
+                        world_view,
+                        world_depth,
+                        keep_depth,
+                        self.own_timing.as_mut(),
+                        "World after copy",
+                        world_pixels,
+                    );
+                    pass.set_bind_group(0, &self.group, &[]);
+                    pack_frame(&mut pass);
+                    pass
+                };
             }
             match self.flat.as_ref().filter(|_| flat_frame) {
                 // The pack draws translucent terrain after its deferred programs.
@@ -15274,6 +15297,22 @@ impl Renderer {
                     );
                     pass.split(self.own_timing.as_mut(), "after translucent");
                 }
+            }
+            // What follows draws into the world's colour alone.
+            if translucent_surface.is_some() {
+                drop(pass);
+                pass = world_pass_after_culling(
+                    &mut encoder,
+                    world_view,
+                    world_depth,
+                    keep_depth,
+                    self.own_timing.as_mut(),
+                    "World after translucent",
+                    world_pixels,
+                );
+                pass.set_bind_group(0, &self.group, &[]);
+                pack_frame(&mut pass);
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // RenderLevelStageEvent.AfterTranslucentBlocks: after translucent terrain, here or
             // OIT's.

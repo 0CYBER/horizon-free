@@ -725,6 +725,7 @@ impl NativePack {
                 let targets = super::native_material::SurfaceTargets {
                     material: report.manifest.surface_material,
                     albedo: report.manifest.surface_albedo,
+                    translucent: report.manifest.translucent_surface,
                 };
                 NativeMaterial::new(
                     device,
@@ -905,8 +906,8 @@ impl NativePack {
     }
 
     /// Binds the water mirror the renderer drew this frame, and outside the title screen
-    /// fits the opaque copies, and the surface target (the material's or the entity stage's), to
-    /// its targets.
+    /// fits the opaque copies, the surface target (the material's or the entity stage's) and the
+    /// translucent surface target to its targets.
     pub fn prepare_world_targets(&mut self, world: WorldTargets<'_>) {
         let WorldTargets {
             device,
@@ -940,6 +941,16 @@ impl NativePack {
             [1, 1]
         };
         self.frame.fit_albedo(device, size);
+        let translucent = self
+            .material
+            .as_ref()
+            .is_some_and(|m| m.writes_translucent_surface);
+        let size = if translucent {
+            [depth.width(), depth.height()]
+        } else {
+            [1, 1]
+        };
+        self.frame.fit_translucent_surface(device, size);
         let hand_size = if self.entity.as_ref().is_some_and(|e| e.scene_hand) {
             [depth.width(), depth.height()]
         } else {
@@ -989,6 +1000,7 @@ impl NativePack {
                 depth,
                 &self.frame.surface_view,
                 &self.frame.albedo_view,
+                &self.frame.translucent_surface_view,
             ),
             size,
             display,
@@ -1936,6 +1948,14 @@ reads = ["hits"]
 
     /// A pack with a sky stage and the manifest's `stages` after it.
     fn pack(stages: &str) -> horizon_shader_api::Report {
+        pack_with(
+            stages,
+            "fn material(input: MaterialInput) -> Surface { return Surface(input.albedo); }\n",
+        )
+    }
+
+    /// `pack` with `material`'s own file in place of the one that returns the albedo.
+    fn pack_with(stages: &str, material: &str) -> horizon_shader_api::Report {
         use horizon_shader_api::{MANIFEST, Pack, check};
         let manifest = format!(
             "schema = 1\nid = \"t\"\nname = \"T\"\nversion = \"1\"\napi = \"0.2\"\n\
@@ -1950,7 +1970,7 @@ reads = ["hits"]
         ];
         // `[displacement]` takes its function from the material's file.
         let material = format!(
-            "fn material(input: MaterialInput) -> Surface {{ return Surface(input.albedo); }}\n{}",
+            "{material}{}",
             if stages.contains("[displacement]") {
                 "fn displacement(input: DisplacementInput) -> f32 { return 0.0; }\n"
             } else {
@@ -2326,6 +2346,8 @@ reads = ["hits"]
         let layers = pack.terrain_layers().unwrap();
         let shadow = pack.shadow.as_ref().unwrap();
         assert!(layers.displaced.is_some() && shadow.displaced.is_some());
+        // Without `[material] translucent_surface` the translucent draws have the colour alone.
+        assert!(layers.translucent_surface.is_none());
         // The terrain's group 0 (`terrain_layouts`) of blank resources.
         let array = texture(rgba, 2, sampled).create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -2452,6 +2474,211 @@ reads = ["hits"]
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         if let Some(e) = pollster::block_on(scope.pop()) {
             panic!("{e}");
+        }
+    }
+
+    /// `[material] translucent_surface`: of three translucent quads over one another, the
+    /// nearest one that doesn't `discard` is the one the translucent surface target stores, with
+    /// its own `set_surface` values and its own depth, whichever order they are drawn in, in the
+    /// unpacked layout and the packed one (`surface_material`). The quads are at depth 0.3, 0.6
+    /// and 0.8 (reversed depth, so 0.8 is nearest); the material gives the nearest one no
+    /// opacity, so it is cut, and writes its own depth as the smoothness.
+    #[test]
+    fn the_translucent_surface_keeps_the_frontmost_fragment_in_any_draw_order() {
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                required_limits: adapter.limits(),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        if !adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::INDEPENDENT_BLEND)
+        {
+            crate::gfx::test_gpu::skip_or_fail(format_args!("no independent blend"));
+            return;
+        }
+        let (globals, empty) = terrain_layouts(&device);
+        let shape = terrain_shape(&globals, &empty);
+        let texture = |format, layers, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 4,
+                    height: 4,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let sampled = wgpu::TextureUsages::TEXTURE_BINDING;
+        let rgba = wgpu::TextureFormat::Rgba8Unorm;
+        let array = texture(rgba, 2, sampled).create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let plain = texture(rgba, 1, sampled).create_view(&Default::default());
+        let sampler = device.create_sampler(&Default::default());
+        // The terrain's globals: `view_proj` the identity, so a vertex is its own clip position.
+        let mut globals_bytes = vec![0u8; 16384];
+        let identity = glam::Mat4::IDENTITY.to_cols_array();
+        globals_bytes[..64].copy_from_slice(bytemuck::cast_slice(&identity));
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: &globals_bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let resource = |binding: u32| match binding {
+            0 => uniform.as_entire_binding(),
+            2 | 4 => wgpu::BindingResource::Sampler(&sampler),
+            3 | 12 => wgpu::BindingResource::TextureView(&plain),
+            _ => wgpu::BindingResource::TextureView(&array),
+        };
+        let entries: Vec<_> = (0..=12)
+            .map(|binding| wgpu::BindGroupEntry {
+                binding,
+                resource: resource(binding),
+            })
+            .collect();
+        let terrain = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &globals,
+            entries: &entries,
+        });
+        // One triangle over the whole target at `z`, instanced once at the origin.
+        let quad = |z: f32| {
+            let corner = |x: f32, y: f32| {
+                crate::mesher::TerrainVertex::new([x, y, z], [0.0; 2], 0, u32::MAX, 0xf0f0)
+            };
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::cast_slice(&[
+                    corner(-1.0, -1.0),
+                    corner(3.0, -1.0),
+                    corner(-1.0, 3.0),
+                ]),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        };
+        let quads = [0.3, 0.6, 0.8].map(quad);
+        let origins = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 1.0]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let color = texture(rgba, 1, attachment).create_view(&Default::default());
+        let depth = texture(wgpu::TextureFormat::Depth32Float, 1, attachment)
+            .create_view(&Default::default());
+        // (the key's other settings, the smoothness the 0.6 quad stores)
+        for (packed, smoothness) in [("", 0.6f32.to_bits()), ("surface_material = true\n", 153)] {
+            let report = pack_with(
+                &format!(
+                    "[material]\nfile = \"material.wgsl\"\ncoverage = \"pack\"\n\
+                     translucent_surface = true\n{packed}"
+                ),
+                "fn material(input: MaterialInput) -> Surface {\n    \
+                 set_surface(vec3<f32>(0.0, 1.0, 0.0), input.position.z, 0.0);\n    \
+                 return Surface(vec4<f32>(1.0, 0.0, 0.0, select(0.5, 0.0, input.position.z > 0.7)));\n}\n",
+            );
+            let (mut pack, _) =
+                NativePack::new(&device, &queue, &shape, report, &[], Default::default()).unwrap();
+            pack.frame.fit_translucent_surface(&device, [4, 4]);
+            let layers = pack.terrain_layers().unwrap();
+            let target = layers
+                .translucent_surface
+                .expect("the key brings the target");
+            for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2]] {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        color_attachments: &[
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: &color,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: Default::default(),
+                            }),
+                            Some(wgpu::RenderPassColorAttachment {
+                                view: target,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: Default::default(),
+                            }),
+                        ],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    pass.set_pipeline(layers.translucent);
+                    pass.set_bind_group(0, &terrain, &[]);
+                    layers.bind(&mut pass);
+                    pass.set_vertex_buffer(1, origins.slice(..));
+                    for quad in order {
+                        pass.set_vertex_buffer(0, quads[quad].slice(..));
+                        pass.draw(0..3, 0..1);
+                    }
+                }
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: 256 * 4,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    target.texture().as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buffer,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(256),
+                            rows_per_image: None,
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: 4,
+                        height: 4,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                queue.submit([encoder.finish()]);
+                (buffer.slice(..)).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let bytes = buffer.slice(..).get_mapped_range().unwrap();
+                // The texel at (2, 2): row 2, column 2.
+                let texel: &[u32] = bytemuck::cast_slice(&bytes[2 * 256 + 2 * 16..][..16]);
+                let (y, w) = (texel[1], f32::from_bits(texel[3]));
+                let what = format!("{order:?}, {packed:?}: {texel:?}");
+                if packed.is_empty() {
+                    assert_eq!(y, smoothness, "{what}");
+                } else {
+                    assert_eq!(y & 0xff, smoothness, "{what}");
+                }
+                // The depth is the 0.6 quad's, a little under it as the terrain's vertex stage
+                // draws tiles.
+                assert!((w - 0.6).abs() < 0.01, "{what}");
+            }
         }
     }
 

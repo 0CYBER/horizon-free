@@ -417,6 +417,10 @@ pub struct TerrainLayers<'a> {
     /// `[material] surface_albedo = true`: the third target the solid layers write beside the
     /// surface (their draws are single-sampled then).
     pub albedo: Option<&'a wgpu::TextureView>,
+    /// `[material] translucent_surface = true`: the second target the translucent layer writes
+    /// beside the world's colour, as the solid layers' surface is laid out. The renderer clears
+    /// it every frame and draws the translucent terrain into it.
+    pub translucent_surface: Option<&'a wgpu::TextureView>,
     /// The layers read the world before translucent terrain: the renderer stops there for
     /// `ExternalPipeline::copy_opaque`.
     pub reads_opaque: bool,

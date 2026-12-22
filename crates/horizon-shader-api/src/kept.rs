@@ -337,6 +337,7 @@ fn resource(
     motion: bool,
     surface_material: bool,
     surface_albedo: bool,
+    translucent_surface: bool,
     hand_mask: bool,
 ) -> Result<Resource, String> {
     let name = &r.name;
@@ -350,6 +351,7 @@ fn resource(
             motion,
             surface_material,
             surface_albedo,
+            translucent_surface,
             hand_mask,
         ) && !builtin(n)
     };
@@ -635,6 +637,7 @@ pub(crate) fn check(
     motion: bool,
     surface_material: bool,
     surface_albedo: bool,
+    translucent_surface: bool,
     hand_mask: bool,
     resets: Vec<(String, String)>,
 ) -> Result<Kept, String> {
@@ -652,6 +655,7 @@ pub(crate) fn check(
             motion,
             surface_material,
             surface_albedo,
+            translucent_surface,
             hand_mask,
         )?;
         let names = r.names();

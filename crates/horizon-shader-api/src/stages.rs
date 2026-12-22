@@ -598,21 +598,31 @@ fn post_surface(packed: bool) -> String {
     }
 }
 
-const POST_SURFACE: &str = "\
-// The solid terrain's surface at a pixel, as the material stage's `set_surface` left it.
-struct SurfaceData {
-    // False where the sky, an entity, water, glass or a particle shows instead.
-    present: bool,
-    // A unit vector in world axes.
-    normal: vec3<f32>,
-    smoothness: f32,
-    // The pack's own value, passed through.
-    data: f32,
+/// The post prelude's `translucent_surface_at`, under `[material] translucent_surface`: the
+/// same decoder as `surface_at`, over the translucent layer's target.
+fn post_translucent_surface(packed: bool) -> &'static str {
+    if packed {
+        POST_TRANSLUCENT_SURFACE_PACKED
+    } else {
+        POST_TRANSLUCENT_SURFACE
+    }
 }
-fn surface_at(texel: vec2<i32>) -> SurfaceData {
-    let size = vec2<i32>(textureDimensions(scene_surface));
+
+/// A reader of the surface target `$texture` called `$name`, for the full float layout: the
+/// text of `surface_at` and `translucent_surface_at`, so the two decode alike.
+macro_rules! surface_reader {
+    ($name:literal, $texture:literal) => {
+        concat!(
+            "fn ",
+            $name,
+            "(texel: vec2<i32>) -> SurfaceData {
+    let size = vec2<i32>(textureDimensions(",
+            $texture,
+            "));
     let t = clamp(texel, vec2<i32>(0), size - 1);
-    let s = bitcast<vec4<f32>>(textureLoad(scene_surface, t, 0));
+    let s = bitcast<vec4<f32>>(textureLoad(",
+            $texture,
+            ", t, 0));
     let depth_size = vec2<i32>(textureDimensions(scene_depth));
     let depth = textureLoad(scene_depth, clamp(texel, vec2<i32>(0), depth_size - 1), 0);
     // The terrain's own depth is stored with it: anything drawn nearer since hides it. The
@@ -627,24 +637,25 @@ fn surface_at(texel: vec2<i32>) -> SurfaceData {
     return SurfaceData(present, select(vec3<f32>(0.0), normalize(n), present),
         select(0.0, s.y, present), select(0.0, s.z, present));
 }
-";
-
-const POST_SURFACE_PACKED: &str = "\
-// The solid terrain's surface at a pixel, as the material stage's `set_surface` left it.
-struct SurfaceData {
-    present: bool,
-    normal: vec3<f32>,
-    smoothness: f32,
-    data: f32,
-    reflectance: f32,
-    porosity: f32,
-    emission: f32,
-    id: u32,
+"
+        )
+    };
 }
-fn surface_at(texel: vec2<i32>) -> SurfaceData {
-    let size = vec2<i32>(textureDimensions(scene_surface));
+
+/// `surface_reader!` for `[material] surface_material`'s packed layout.
+macro_rules! surface_reader_packed {
+    ($name:literal, $texture:literal) => {
+        concat!(
+            "fn ",
+            $name,
+            "(texel: vec2<i32>) -> SurfaceData {
+    let size = vec2<i32>(textureDimensions(",
+            $texture,
+            "));
     let t = clamp(texel, vec2<i32>(0), size - 1);
-    let s = textureLoad(scene_surface, t, 0);
+    let s = textureLoad(",
+            $texture,
+            ", t, 0);
     let depth_size = vec2<i32>(textureDimensions(scene_depth));
     let depth = textureLoad(scene_depth, clamp(texel, vec2<i32>(0), depth_size - 1), 0);
     let z = bitcast<f32>(s.w);
@@ -660,7 +671,64 @@ fn surface_at(texel: vec2<i32>) -> SurfaceData {
         select(0.0, material.y, present), select(0.0, material.z, present),
         select(0.0, material.w, present), select(0u, s.z >> 16u, present));
 }
-";
+"
+        )
+    };
+}
+
+const POST_SURFACE: &str = concat!(
+    "\
+// The solid terrain's surface at a pixel, as the material stage's `set_surface` left it.
+struct SurfaceData {
+    // False where the sky, an entity, water, glass or a particle shows instead.
+    present: bool,
+    // A unit vector in world axes.
+    normal: vec3<f32>,
+    smoothness: f32,
+    // The pack's own value, passed through.
+    data: f32,
+}
+",
+    surface_reader!("surface_at", "scene_surface")
+);
+
+const POST_SURFACE_PACKED: &str = concat!(
+    "\
+// The solid terrain's surface at a pixel, as the material stage's `set_surface` left it.
+struct SurfaceData {
+    present: bool,
+    normal: vec3<f32>,
+    smoothness: f32,
+    data: f32,
+    reflectance: f32,
+    porosity: f32,
+    emission: f32,
+    id: u32,
+}
+",
+    surface_reader_packed!("surface_at", "scene_surface")
+);
+
+/// What `translucent_surface_at` is, above it in both layouts.
+macro_rules! translucent_surface_comment {
+    () => {
+        "\
+// The frontmost translucent terrain's (water, glass, ice) surface at a pixel, as the material
+// stage's `set_surface` left it for that fragment. `present` where it is the frontmost thing
+// in `scene_depth`, which then holds its depth.
+"
+    };
+}
+
+const POST_TRANSLUCENT_SURFACE: &str = concat!(
+    translucent_surface_comment!(),
+    surface_reader!("translucent_surface_at", "scene_translucent_surface")
+);
+
+const POST_TRANSLUCENT_SURFACE_PACKED: &str = concat!(
+    translucent_surface_comment!(),
+    surface_reader_packed!("translucent_surface_at", "scene_translucent_surface")
+);
 
 const POST_ALBEDO: &str = "\
 struct AlbedoData {
@@ -1951,6 +2019,7 @@ impl StageKind {
             false,
             false,
             false,
+            false,
         )
     }
 
@@ -2001,6 +2070,7 @@ impl StageKind {
         step: bool,
         surface_material: bool,
         surface_albedo: bool,
+        translucent_surface: bool,
     ) -> String {
         let rays = rays && tracing != Tracing::None;
         let mut out = match tracing {
@@ -2051,6 +2121,9 @@ impl StageKind {
             StageKind::Post | StageKind::Compute => {
                 out += POST_HELPERS;
                 out += &post_surface(surface_material);
+                if translucent_surface {
+                    out += post_translucent_surface(surface_material);
+                }
                 if surface_albedo {
                     out += POST_ALBEDO;
                 }
@@ -2215,6 +2288,9 @@ pub const POST_OPAQUE_COLOR_BINDING: u32 = 15;
 /// The solid terrain's albedo in post and compute stages under `[material] surface_albedo`.
 pub const POST_ALBEDO_BINDING: u32 = 12;
 
+/// The frontmost translucent terrain's surface in post and compute stages under `[material]
+/// translucent_surface`, past the LabPBR maps' 82 and 83 (binding 12 is `scene_albedo`'s).
+pub const POST_TRANSLUCENT_SURFACE_BINDING: u32 = 84;
 /// Where the first-person hand drew in post and compute stages under `[entity] hand = "scene"`.
 pub const POST_HAND_MASK_BINDING: u32 = 64;
 
@@ -2910,6 +2986,7 @@ pub(crate) fn compose_traced(
         step,
         m.surface_material,
         m.surface_albedo,
+        m.translucent_surface,
     ) + &texture_declarations(&pack.manifest.textures);
     if matches!(kind, StageKind::Post | StageKind::Compute) {
         prelude += &post_target_declarations(&pack.manifest);
@@ -2922,6 +2999,11 @@ pub(crate) fn compose_traced(
         if m.surface_albedo {
             prelude += &format!(
                 "@group({GROUP}) @binding({POST_ALBEDO_BINDING}) var scene_albedo: texture_2d<u32>;\n"
+            );
+        }
+        if m.translucent_surface {
+            prelude += &format!(
+                "@group({GROUP}) @binding({POST_TRANSLUCENT_SURFACE_BINDING}) var scene_translucent_surface: texture_2d<u32>;\n"
             );
         }
         if m.entity_hand == crate::manifest::Hand::Scene {
