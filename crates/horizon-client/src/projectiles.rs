@@ -2488,6 +2488,16 @@ impl Projectile {
         }
     }
 }
+
+#[cfg(test)]
+const UNTARGETED_BULLET: ProjectileKind = ProjectileKind::ShulkerBullet {
+    target: None,
+    dir: None,
+    steps: 0,
+    delta: [0.0; 3],
+    seed: 0,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3086,17 +3096,7 @@ mod tests {
     /// reports `isOnFire` false, fire or not.
     #[test]
     fn a_burning_shulker_bullet_burns_up_on_the_on_fire_tick() {
-        let mut p = Projectile::new(
-            ProjectileKind::ShulkerBullet {
-                target: None,
-                dir: None,
-                steps: 0,
-                delta: [0.0; 3],
-                seed: 0,
-            },
-            Vec3::new(0.5, 120.0, 0.5),
-            None,
-        );
+        let mut p = Projectile::new(UNTARGETED_BULLET, Vec3::new(0.5, 120.0, 0.5), None);
         p.fire_ticks = 300;
         assert!(!p.on_fire(), "ShulkerBullet.isOnFire is always false");
         let (keep, hit) = p.tick(&Empty(vec![]));
@@ -3111,17 +3111,7 @@ mod tests {
     /// `isOnFire`, and no block ignited it), so the next tick's flag is off.
     #[test]
     fn a_shulker_bullet_off_the_damage_ticks_loses_its_fire() {
-        let mut p = Projectile::new(
-            ProjectileKind::ShulkerBullet {
-                target: None,
-                dir: None,
-                steps: 0,
-                delta: [0.0; 3],
-                seed: 0,
-            },
-            Vec3::new(0.5, 120.0, 0.5),
-            None,
-        );
+        let mut p = Projectile::new(UNTARGETED_BULLET, Vec3::new(0.5, 120.0, 0.5), None);
         p.fire_ticks = 99;
         let w = Empty(vec![]);
         let (keep, _) = p.tick(&w);
@@ -3139,19 +3129,7 @@ mod tests {
     /// before its hit lands; in water it is simply extinguished.
     #[test]
     fn a_shulker_bullet_in_fire_or_lava_burns_up_but_water_puts_it_out() {
-        let bullet = |at: Vec3| {
-            Projectile::new(
-                ProjectileKind::ShulkerBullet {
-                    target: None,
-                    dir: None,
-                    steps: 0,
-                    delta: [0.0; 3],
-                    seed: 0,
-                },
-                at,
-                None,
-            )
-        };
+        let bullet = |at: Vec3| Projectile::new(UNTARGETED_BULLET, at, None);
         let mut in_fire = bullet(Vec3::new(0.5, 99.5, 0.5));
         let (keep, hit) = in_fire.tick(&Fire {
             targets: vec![],
@@ -3195,17 +3173,7 @@ mod tests {
     #[test]
     fn a_shulker_bullet_in_lava_on_its_first_tick_burns_up_before_moving() {
         let bullet = |age: u32| {
-            let mut p = Projectile::new(
-                ProjectileKind::ShulkerBullet {
-                    target: None,
-                    dir: None,
-                    steps: 0,
-                    delta: [0.0; 3],
-                    seed: 0,
-                },
-                Vec3::new(0.5, 120.0, 0.5),
-                None,
-            );
+            let mut p = Projectile::new(UNTARGETED_BULLET, Vec3::new(0.5, 120.0, 0.5), None);
             p.velocity = Vec3::new(0.3, 0.0, 0.0);
             p.fire_ticks = 300;
             p.age = age;
@@ -3718,19 +3686,7 @@ mod tests {
     /// NoGravity), then the move, no drag. 20 ticks from y 110 fall 8.4.
     #[test]
     fn a_shulker_bullet_without_a_target_falls_unless_no_gravity() {
-        let bullet = || {
-            Projectile::new(
-                ProjectileKind::ShulkerBullet {
-                    target: None,
-                    dir: None,
-                    steps: 0,
-                    delta: [0.0; 3],
-                    seed: 0,
-                },
-                Vec3::new(0.5, 110.0, 0.5),
-                None,
-            )
-        };
+        let bullet = || Projectile::new(UNTARGETED_BULLET, Vec3::new(0.5, 110.0, 0.5), None);
         let w = Empty(vec![]);
         let mut falling = bullet();
         let mut held = bullet();
@@ -4288,13 +4244,7 @@ mod render_light_tests {
     /// by the base class, and an ordinary arrow keeps the level's light.
     #[test]
     fn only_the_full_bright_projectiles_override_the_block_light() {
-        let bullet = shot(ProjectileKind::ShulkerBullet {
-            target: None,
-            dir: None,
-            steps: 0,
-            delta: [0.0; 3],
-            seed: 0,
-        });
+        let bullet = shot(UNTARGETED_BULLET);
         assert_eq!(bullet.block_light_override(), Some(15));
         assert_eq!(
             shot(ProjectileKind::SmallFireball).block_light_override(),
