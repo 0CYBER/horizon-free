@@ -406,6 +406,20 @@ fn round_one_damaged_dirty_marker_does_not_commit_a_cold_root() {
     );
 }
 
+fn newest_index(file: &dyn VFile) -> (Vec<u8>, usize, format::Root, format::Tables) {
+    let mut bytes = vec![0u8; file.len().unwrap() as usize];
+    file.read_at(&mut bytes, 0).unwrap();
+    let (copy, r) = (0..4)
+        .filter_map(|c| {
+            format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0).map(|r| (c, r))
+        })
+        .max_by_key(|(_, r)| r.seq)
+        .unwrap();
+    let start = (r.index_unit as usize) << r.unit_shift;
+    let tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+    (bytes, copy, r, tables)
+}
+
 fn newest_root(file: &dyn VFile) -> format::Root {
     let mut header = vec![0; format::HEADER_BYTES as usize];
     crate::vfs::read_exact_at(file, &mut header, 0).unwrap();
@@ -1245,16 +1259,7 @@ mod faults {
         drop(store);
         let path = root.join("r.0.0.sr");
         let file = vfs.open(&path, false).unwrap();
-        let mut bytes = vec![0u8; file.len().unwrap() as usize];
-        file.read_at(&mut bytes, 0).unwrap();
-        let (copy, mut r) = (0..4)
-            .filter_map(|c| {
-                format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0).map(|r| (c, r))
-            })
-            .max_by_key(|(_, r)| r.seq)
-            .unwrap();
-        let start = (r.index_unit as usize) << r.unit_shift;
-        let mut tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+        let (bytes, copy, mut r, mut tables) = newest_index(&*file);
         let (unit, _) = format::unpack(tables[0].1[0].0);
         tables[0].1[0].0 = format::pack(unit, u32::MAX - 1);
         let index = format::encode_index(&tables);
@@ -1491,16 +1496,7 @@ fn a_region_with_an_uncommitted_root_is_repaired_before_a_commit_covers_it() {
     // The newest root of the region: a flush far above the committed one, and the
     // entry of `key` with a checksum its bytes do not match.
     let file = vfs.open(&root.join("r.0.0.sr"), false).unwrap();
-    let mut bytes = vec![0u8; file.len().unwrap() as usize];
-    file.read_at(&mut bytes, 0).unwrap();
-    let (copy, mut r) = (0..4)
-        .filter_map(|c| {
-            format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0).map(|r| (c, r))
-        })
-        .max_by_key(|(_, r)| r.seq)
-        .unwrap();
-    let start = (r.index_unit as usize) << r.unit_shift;
-    let mut tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+    let (bytes, copy, mut r, mut tables) = newest_index(&*file);
     let entries = &mut tables
         .iter_mut()
         .find(|(kind, _)| *kind == KIND_CHUNK)
@@ -1546,16 +1542,7 @@ fn overlapping_index_entries_never_cost_another_record() {
     drop(store);
     // Point key 0's entry at key 1's extent, with a checksum that matches those bytes.
     let file = vfs.open(&root.join("r.0.0.sr"), false).unwrap();
-    let mut bytes = vec![0u8; file.len().unwrap() as usize];
-    file.read_at(&mut bytes, 0).unwrap();
-    let (copy, mut r) = (0..4)
-        .filter_map(|c| {
-            format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0).map(|r| (c, r))
-        })
-        .max_by_key(|(_, r)| r.seq)
-        .unwrap();
-    let start = (r.index_unit as usize) << r.unit_shift;
-    let mut tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+    let (bytes, copy, mut r, mut tables) = newest_index(&*file);
     let (unit, len) = format::unpack(tables[0].1[1].0);
     let at = (unit as usize) << r.unit_shift;
     tables[0].1[0] = (
@@ -1611,16 +1598,7 @@ fn a_stray_checksum_word_on_an_empty_slot_does_not_survive_a_rewrite() {
     drop(store);
 
     let file = vfs.open(&root.join("r.0.0.sr"), false).unwrap();
-    let mut bytes = vec![0u8; file.len().unwrap() as usize];
-    file.read_at(&mut bytes, 0).unwrap();
-    let (copy, mut r) = (0..4)
-        .filter_map(|c| {
-            format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0).map(|r| (c, r))
-        })
-        .max_by_key(|(_, r)| r.seq)
-        .unwrap();
-    let start = (r.index_unit as usize) << r.unit_shift;
-    let mut tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+    let (bytes, copy, mut r, mut tables) = newest_index(&*file);
     let entries = &mut tables
         .iter_mut()
         .find(|(kind, _)| *kind == KIND_CHUNK)
@@ -1656,14 +1634,7 @@ fn a_stray_checksum_word_on_an_empty_slot_does_not_survive_a_rewrite() {
     drop(store);
 
     let file = vfs.open(&root.join("r.0.0.sr"), false).unwrap();
-    let mut bytes = vec![0u8; file.len().unwrap() as usize];
-    file.read_at(&mut bytes, 0).unwrap();
-    let r = (0..4)
-        .filter_map(|c| format::Root::decode(&bytes[c * format::COPY_BYTES..], 0, 0))
-        .max_by_key(|r| r.seq)
-        .unwrap();
-    let start = (r.index_unit as usize) << r.unit_shift;
-    let tables = format::decode_index(&bytes[start..start + r.index_len as usize]).unwrap();
+    let (_, _, _, tables) = newest_index(&*file);
     let entries = &tables
         .iter()
         .find(|(kind, _)| *kind == KIND_CHUNK)
