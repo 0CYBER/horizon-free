@@ -3,7 +3,7 @@
 pub use horizon_platform::protocol::{
     Error, PROTOCOL_VERSION,
     buf::{Reader, Writer, write_varint},
-    connection::{Closer, ConnReader, ConnWriter, Connection},
+    connection::{Closer, ConnReader, ConnWriter, Connection, Framed},
     crypto::{KeyExchange, OPTION_COMPRESSION, offline_uuid},
     ids, login_client, login_server,
     packets::{Empty, handshake, login, status},

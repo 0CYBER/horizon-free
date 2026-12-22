@@ -544,6 +544,14 @@ impl ConnReader {
     pub fn is_memory(&self) -> bool {
         self.memory
     }
+    /// How this reader frames packets on the wire.
+    pub fn framing(&self) -> Framing {
+        if self.memory {
+            Framing::Memory
+        } else {
+            Framing::Network(self.threshold)
+        }
+    }
 
     /// No bytes remain from a partial frame when the peer closes.
     pub fn at_frame_boundary(&self) -> bool {
@@ -795,7 +803,7 @@ impl ConnReader {
     }
 }
 /// Immutable post-login packet framing for a connection.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {
     /// Private local transport, without network packet limits.
     Memory,
@@ -1051,6 +1059,34 @@ impl ConnWriter {
             return Ok(());
         }
         self.send_contents(&self.contents(body)?)
+    }
+    /// Send a batch of packet bodies (optionally reusing already-compressed frame contents when
+    /// the framing matches) in a single coalesced write to the underlying stream.
+    pub fn send_batch_framed(
+        &mut self,
+        items: &[(&[u8], Option<&[u8]>)],
+        scratch: &mut Vec<u8>,
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        if items.len() == 1 && items[0].1.is_none() {
+            return self.send(items[0].0);
+        }
+        scratch.clear();
+        // Kept frames are only good for a body that goes out unchanged.
+        let plain = self.for_client_is_plain() && self.adapter.is_none();
+        let mut contents = Vec::new();
+        for &(body, kept_frame) in items {
+            match kept_frame {
+                Some(frame) if plain => self.frame_into(frame, scratch),
+                _ => self.frame_body_into(body, &mut contents, scratch)?,
+            }
+        }
+        if !scratch.is_empty() {
+            self.write_framed(scratch)?;
+        }
+        Ok(())
     }
     /// Frame one packet body (VarInt id + payload) into `out` without writing it yet,
     /// mirroring [`Self::send`] for batched writers.
