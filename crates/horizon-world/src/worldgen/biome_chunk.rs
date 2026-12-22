@@ -38,8 +38,9 @@ pub struct BlockBiomeChunk<T> {
 #[derive(Clone, Debug)]
 enum BlockBiomeSection<T> {
     Uniform(T),
-    /// Distinct biomes and one index into them per block.
-    Paletted(Vec<T>, Box<[u8; 4096]>),
+    /// Distinct biomes and one index into them per block, 1, 2, 4 or 8 bits
+    /// wide ([`pack_indices`]): the width is told by the length.
+    Paletted(Vec<T>, Box<[u8]>),
     Dense(Box<[T; 4096]>),
 }
 
@@ -47,7 +48,7 @@ impl<T: Clone + PartialEq> BlockBiomeSection<T> {
     /// Compact a section as baked: one value per block.
     fn from_dense(values: Box<[T; 4096]>) -> Self {
         let mut palette: Vec<T> = Vec::new();
-        let mut indices = Box::new([0u8; 4096]);
+        let mut indices = [0u8; 4096];
         for (slot, value) in indices.iter_mut().zip(values.iter()) {
             let id = match palette.iter().position(|known| known == value) {
                 Some(id) => id,
@@ -63,24 +64,48 @@ impl<T: Clone + PartialEq> BlockBiomeSection<T> {
             return Self::Uniform(palette.swap_remove(0));
         }
         palette.shrink_to_fit();
+        let indices = match palette.len() {
+            2 => pack_indices::<1>(&indices),
+            3..=4 => pack_indices::<2>(&indices),
+            5..=16 => pack_indices::<4>(&indices),
+            _ => Box::from(indices),
+        };
         Self::Paletted(palette, indices)
     }
     fn get(&self, index: usize) -> &T {
         match self {
             Self::Uniform(value) => value,
-            Self::Paletted(palette, indices) => &palette[usize::from(indices[index])],
+            Self::Paletted(palette, indices) => {
+                // 512, 1024, 2048 or 4096 bytes: 1, 2, 4 or 8 bits a block.
+                let width = indices.len().trailing_zeros() - 9;
+                let byte = indices[index >> (3 - width)];
+                let shift = (index & (7 >> width)) << width;
+                let mask = u8::MAX >> (8 - (1 << width));
+                &palette[usize::from(byte >> shift & mask)]
+            }
             Self::Dense(values) => &values[index],
         }
     }
     fn heap_bytes(&self) -> usize {
         match self {
             Self::Uniform(_) => 0,
-            Self::Paletted(palette, _) => {
-                palette.capacity() * std::mem::size_of::<T>() + std::mem::size_of::<[u8; 4096]>()
+            Self::Paletted(palette, indices) => {
+                palette.capacity() * std::mem::size_of::<T>() + indices.len()
             }
             Self::Dense(_) => std::mem::size_of::<[T; 4096]>(),
         }
     }
+}
+/// `indices` at `BITS` bits each, the first in the lowest bits of a byte.
+fn pack_indices<const BITS: usize>(indices: &[u8; 4096]) -> Box<[u8]> {
+    indices
+        .chunks_exact(8 / BITS)
+        .map(|run| {
+            run.iter()
+                .rev()
+                .fold(0, |byte, &index| byte << BITS | index)
+        })
+        .collect()
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum BiomeFillError<E> {
@@ -610,6 +635,33 @@ impl<T: Clone> BiomeRegion<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_baked_section_reads_back_at_the_index_width_its_palette_needs() {
+        // Distinct biomes, and the bytes of one index per block at the fewest
+        // bits among 1, 2, 4 and 8 that hold them.
+        for (distinct, bytes) in [
+            (2, 512),
+            (3, 1024),
+            (4, 1024),
+            (5, 2048),
+            (16, 2048),
+            (17, 4096),
+        ] {
+            let values: Box<[u16; 4096]> = Box::new(std::array::from_fn(|i| {
+                ((i * 7 + i / 16) % distinct) as u16
+            }));
+            let section = BlockBiomeSection::from_dense(values.clone());
+            assert!(
+                (0..4096).all(|i| *section.get(i) == values[i]),
+                "{distinct}"
+            );
+            let BlockBiomeSection::Paletted(palette, indices) = section else {
+                panic!("{distinct} biomes are paletted");
+            };
+            assert_eq!((palette.len(), indices.len()), (distinct, bytes));
+        }
+    }
 
     #[test]
     fn bake_block_biomes_matches_biome_zoom_and_stays_in_margin() {
