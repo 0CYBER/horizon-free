@@ -2645,7 +2645,7 @@ impl Menu {
                     return None;
                 }
             }
-            Kind::Dispenser => {
+            Kind::Dispenser | Kind::Crafter | Kind::CrafterBlock => {
                 after_take = true;
                 if index < 9 {
                     if !self.move_to(env, &mut stack, 9, 45, true) {
@@ -2968,16 +2968,6 @@ impl Menu {
                         return None;
                     }
                 } else if !self.move_to(env, &mut stack, 3, 39, false) {
-                    return None;
-                }
-            }
-            Kind::Crafter | Kind::CrafterBlock => {
-                after_take = true;
-                if index < 9 {
-                    if !self.move_to(env, &mut stack, 9, 45, true) {
-                        return None;
-                    }
-                } else if !self.move_to(env, &mut stack, 0, 9, false) {
                     return None;
                 }
             }
