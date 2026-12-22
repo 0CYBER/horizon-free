@@ -1232,18 +1232,7 @@ mod tests {
             let stand = game.entity(43).unwrap();
             assert_eq!(stand.fire_ticks(game), Some(23));
 
-            game.spawn_item(
-                ItemStack {
-                    stack_id: horizon_core::provenance::StackId::NONE,
-                    item: "minecraft:stone".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                },
-                [0.0; 3],
-                [0.0; 3],
-                0,
-            );
+            game.spawn_item(ItemStack::new("minecraft:stone", 1), [0.0; 3], [0.0; 3], 0);
             game.dropped[0].fire_ticks = 19;
             let item = game.entity(game.dropped[0].id).unwrap();
             assert_eq!(item.fire_ticks(game), Some(19));
@@ -1352,18 +1341,7 @@ mod tests {
             let mob = game.entity(42).unwrap();
             assert_eq!(mob.tick_count(game), Some(2401));
 
-            game.spawn_item(
-                ItemStack {
-                    stack_id: horizon_core::provenance::StackId::NONE,
-                    item: "minecraft:stone".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                },
-                [0.0; 3],
-                [0.0; 3],
-                0,
-            );
+            game.spawn_item(ItemStack::new("minecraft:stone", 1), [0.0; 3], [0.0; 3], 0);
             game.dropped[0].ticks = 77;
             game.dropped[0].age = 5000;
             let item = game.entity(game.dropped[0].id).unwrap();
@@ -1456,18 +1434,7 @@ mod tests {
             assert_eq!(mob.portal_cooldown(game), Some(299));
 
             // The other kinds the level carries through portals.
-            game.spawn_item(
-                ItemStack {
-                    stack_id: horizon_core::provenance::StackId::NONE,
-                    item: "minecraft:stone".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                },
-                [0.0; 3],
-                [0.0; 3],
-                0,
-            );
+            game.spawn_item(ItemStack::new("minecraft:stone", 1), [0.0; 3], [0.0; 3], 0);
             let item = game.dropped[0].id;
             game.orbs.push(ExperienceOrb {
                 attachment_lifetime: Default::default(),
@@ -1803,18 +1770,7 @@ mod tests {
         use horizon_client::items::ItemStack;
 
         with_game(|game| {
-            game.spawn_item(
-                ItemStack {
-                    stack_id: horizon_core::provenance::StackId::NONE,
-                    item: "minecraft:stone".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                },
-                [0.0; 3],
-                [0.0; 3],
-                0,
-            );
+            game.spawn_item(ItemStack::new("minecraft:stone", 1), [0.0; 3], [0.0; 3], 0);
             let item = game.entity(game.dropped[0].id).unwrap();
             assert!(item.set_portal_cooldown(game, 40));
             assert_eq!(item.portal_cooldown(game), Some(40));
@@ -1891,13 +1847,7 @@ mod tests {
         with_player(|game, _player| {
             let start_y = 10.0;
             game.spawn_item(
-                ItemStack {
-                    stack_id: horizon_core::provenance::StackId::NONE,
-                    item: "minecraft:stone".into(),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                },
+                ItemStack::new("minecraft:stone", 1),
                 [0.5, start_y, 0.5],
                 [0.0; 3],
                 40,
