@@ -2975,7 +2975,7 @@ impl ParticleEngine {
                 q.size_curve = Size::GrowIn;
                 q
             }
-            T::DustColorTransition => {
+            T::Dust | T::DustColorTransition => {
                 let mut q = Particle::moving(r, ty, p, v);
                 q.friction = 0.96;
                 q.speed_up_when_y_blocked = true;
@@ -2987,18 +2987,18 @@ impl ParticleEngine {
                 q.lifetime = ((base as f32 * o.scale).max(1.0)) as i32;
                 let factor = r.next_float() * 0.4 + 0.6;
                 let mut randomize = |c: f32| (r.next_float() * 0.2 + 0.8) * c * factor;
-                let from = [
-                    randomize(o.color[0]),
-                    randomize(o.color[1]),
-                    randomize(o.color[2]),
-                ];
-                let to = [
-                    randomize(o.to_color[0]),
-                    randomize(o.to_color[1]),
-                    randomize(o.to_color[2]),
-                ];
+                let [red, green, blue, _] = o.color;
+                let from = [red, green, blue].map(&mut randomize);
+                q.behaviour = if ty == T::DustColorTransition {
+                    Behaviour::Transition {
+                        from,
+                        to: o.to_color.map(randomize),
+                    }
+                } else {
+                    q.set_color(from[0], from[1], from[2]);
+                    Behaviour::Animated
+                };
                 q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Transition { from, to };
                 q.set = set;
                 q
             }
@@ -3043,29 +3043,6 @@ impl ParticleEngine {
                 q.behaviour = Behaviour::Shriek {
                     delay: o.scale as i32,
                 };
-                q
-            }
-            T::Dust => {
-                let mut q = Particle::moving(r, ty, p, v);
-                q.friction = 0.96;
-                q.speed_up_when_y_blocked = true;
-                for c in &mut q.velocity {
-                    *c *= f64::from(0.1f32);
-                }
-                q.size *= 0.75 * o.scale;
-                let base = (8.0 / (r.next_double() * 0.8 + 0.2)) as i32;
-                q.lifetime = ((base as f32 * o.scale).max(1.0)) as i32;
-                let factor = r.next_float() * 0.4 + 0.6;
-                let mut randomize = |c: f32| (r.next_float() * 0.2 + 0.8) * c * factor;
-                let rgb = [
-                    randomize(o.color[0]),
-                    randomize(o.color[1]),
-                    randomize(o.color[2]),
-                ];
-                q.set_color(rgb[0], rgb[1], rgb[2]);
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Animated;
-                q.set = set;
                 q
             }
             // FireworkParticles.SparkProvider (a rocket's trail).
