@@ -126,7 +126,7 @@ ones in this version.
 Set `log_only_unanswered = true` in `[anticheat.prediction]` to log delayed
 ping replies without adding violation points. Replay history stays bounded.
 Set `alerts_only = true` in `[anticheat.recorder]` to open windows on alerts
-(at most once per minute per player ring). Clean samples still apply.
+(at most one new window per minute per player, across regions). Clean samples still apply.
 Both default to false.
 
 Run `python3 tools/anticheat_review.py logs/anticheat.log --split YYYY-MM-DD`
@@ -181,7 +181,7 @@ unsent blocks near, loaded chunks, riptide, glide, fireworks), the flags with th
 around the way the replay's body took and where its collisions looked, as they were at the start, by name, with each later change in its place (bulk edits and
 a transaction's writes included; a chunk loaded or replaced whole after the path reached it marks its
 blocks incomplete). It holds the
-player's name and UUID, no address and no chat. The files are written by a thread of their own; when it
+player's name and UUID, no address and no chat. Combat snapshots hold only the players the recorded one can see. The files are written by a thread of their own; when it
 is behind, a window is dropped and counted; errors are logged once and never touch the game. Windows
 due together are made one a server tick, over all levels; a window open when its player changes level
 is made in the level it was recorded in. A stop makes the windows open in every level and takes at most

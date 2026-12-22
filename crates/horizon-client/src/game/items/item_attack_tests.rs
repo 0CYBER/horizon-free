@@ -176,6 +176,39 @@ fn a_part_cancels_the_blow_before_it_lands() {
     });
 }
 
+/// A blow a mod cancels teaches the combat recorder nothing of the player it named.
+#[test]
+#[ignore = "daily"]
+fn a_canceled_blow_records_nothing_of_its_target() {
+    let probe = Probe::default();
+    with_probe(&probe, || {
+        with_guests(|game| {
+            let dir = std::env::temp_dir().join(format!("horizon-pvp-cancel-{}", std::process::id()));
+            let mut config = horizon_anticheat::Config {
+                log: String::new(),
+                ..Default::default()
+            };
+            config.recorder.enabled = true;
+            config.recorder.dir = dir.to_string_lossy().into_owned();
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.set_anticheat(config);
+            hub.watch_combat(13);
+            hub.update_guest(13, |guest| guest.position = [3.0, 64.0, 5.0])
+                .unwrap();
+            hold(game, "minecraft:iron_sword");
+            let gi = game.guest_index(12).unwrap();
+
+            probe.0.lock().unwrap().cancel_attack = true;
+            assert!(!game.guest_attack(12, gi, 13).unwrap());
+            assert!(game.lan.as_ref().unwrap().hub.combatants_of(13).is_empty());
+            probe.0.lock().unwrap().cancel_attack = false;
+            let _ = game.guest_attack(12, gi, 13);
+            assert_eq!(game.lan.as_ref().unwrap().hub.combatants_of(13), [12]);
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    });
+}
+
 /// `swing_hand` asks the item in that hand first: a cancel starts no swing, a pass swings as
 /// before, and a hand holding an item without the Part is not asked.
 #[test]

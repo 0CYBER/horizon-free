@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 #[test]
 fn v12_combat_events_and_combatants_roundtrip_and_reconstruct_fight() {
@@ -728,6 +729,11 @@ fn a_respawn_or_level_change_ends_the_fight() {
     }
 }
 
+/// The server's clock goes on by `seconds`.
+fn wait(r: &Recorder, seconds: u64) {
+    r.incidents.lock().unwrap().ahead += Duration::from_secs(seconds);
+}
+
 fn death(r: &mut Recorder, tick: u64) {
     r.pvp_death(PvpDeath {
         victim_conn: 1,
@@ -752,10 +758,80 @@ fn a_death_respects_alerts_only_and_the_incident_limit() {
         assert_eq!(r.rings[&1].open.is_some(), !alerts_only);
         // Its window written, the next death within the minute opens none.
         r.rings.get_mut(&1).unwrap().open = None;
-        death(&mut r, 100 + 59 * TICKS);
+        wait(&r, 59);
+        death(&mut r, 200);
         assert!(r.rings[&1].open.is_none());
-        death(&mut r, 100 + 60 * TICKS);
+        wait(&r, 1);
+        death(&mut r, 300);
         assert_eq!(r.rings[&1].open.is_some(), !alerts_only);
+    }
+}
+
+#[test]
+fn the_incident_limit_goes_with_a_player_to_another_region() {
+    let (send, _recv) = std::sync::mpsc::sync_channel(16);
+    let mut settings = config();
+    settings.alerts_only = true;
+    let server = Recorder::with_sender(settings, send);
+    let (mut from, mut to) = (server.for_region(), server.for_region());
+    from.rings.insert(1, fighting_ring(1));
+    from.flag(1, "prediction", 5.0, 5.0, true, false, 100, true);
+    assert!(from.rings[&1].open.is_some());
+    to.rings.insert(1, fighting_ring(1));
+    to.flag(1, "prediction", 5.0, 5.0, true, false, 200, true);
+    assert!(to.rings[&1].open.is_none());
+}
+
+#[test]
+fn a_quiet_flag_opens_no_window_for_a_new_combatant() {
+    let (send, _recv) = std::sync::mpsc::sync_channel(16);
+    let mut settings = config();
+    settings.alerts_only = true;
+    let mut r = Recorder::with_sender(settings, send);
+    r.rings.insert(1, fighting_ring(1));
+    r.rings.insert(2, fighting_ring(2));
+    r.flag(1, "prediction", 5.0, 5.0, true, false, 10, true);
+    r.note_hit(1, 20, player(2));
+    r.flag(1, "prediction", 1.0, 6.0, true, false, 30, false);
+    assert!(r.rings[&2].open.is_none());
+    r.flag(1, "prediction", 5.0, 11.0, true, false, 40, true);
+    assert!(r.rings[&2].open.is_some());
+}
+
+/// A player hidden from the recorded one is in none of its combat snapshots.
+#[test]
+fn combat_snapshots_leave_out_a_player_the_recorded_one_cannot_see() {
+    use crate::lan::hub::tests::{add_alice, hub_with_a_guest};
+    let at = [2.5, 70.0, 3.5_f64 + 1.0 / 1024.0];
+    for hidden in [true, false] {
+        let (mut hub, _rx) = hub_with_a_guest();
+        let _alice = add_alice(&mut hub);
+        let dir = tempfile_dir("snapshot");
+        let mut settings = horizon_anticheat::Config {
+            log: String::new(),
+            ..Default::default()
+        };
+        settings.recorder.enabled = true;
+        settings.recorder.dir = dir.to_string_lossy().into_owned();
+        hub.set_anticheat(settings);
+        hub.guests
+            .update(0, |g| (g.placed, g.position) = (true, [0.5, 70.0, 0.5]));
+        hub.guests
+            .update(1, |g| (g.placed, g.position) = (true, at));
+        if hidden {
+            hub.set_hidden(2, Some(4));
+        }
+        let conn = hub.guests[0].conn;
+        let recorder = hub.anticheat.as_mut().unwrap().recorder.as_mut().unwrap();
+        recorder.rings.insert(conn, fighting_ring(1));
+        hub.record_nearby_combatants(&[]);
+        let recorder = hub.anticheat.as_ref().unwrap().recorder.as_ref().unwrap();
+        let data = &recorder.rings[&conn].segments[0].data;
+        let held = [at[2].to_le_bytes(), at[2].to_be_bytes()]
+            .iter()
+            .any(|part| data.windows(8).any(|w| w == part));
+        assert_eq!(held, !hidden);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -769,4 +845,32 @@ fn sealed_windows_waiting_to_be_written_are_bounded() {
     assert_eq!((ring.sealed.len(), ring.dropped), (MAX_SEALED, 46));
     let empty = fighting_ring(1).held();
     assert!(ring.held() > empty, "the participant headers count");
+}
+
+/// Regions count their own ticks, far apart: neither way round may one region's count end or
+/// prolong the minute another noted, and no region's sweep may drop it early.
+#[test]
+fn the_incident_limit_holds_between_regions_whose_ticks_differ() {
+    let (send, _recv) = std::sync::mpsc::sync_channel(16);
+    let mut settings = config();
+    settings.alerts_only = true;
+    let server = Recorder::with_sender(settings, send);
+    let mut regions = [10_000, 100_000, 500_000].map(|tick| (server.for_region(), tick));
+    let flag = |(region, tick): &mut (Recorder, u64)| {
+        region.rings.insert(1, fighting_ring(1));
+        region.flag(1, "prediction", 5.0, 5.0, true, false, *tick, true);
+        let opened = region.rings[&1].open.is_some();
+        region.rings.remove(&1);
+        opened
+    };
+    for first in [0, 1] {
+        assert!(flag(&mut regions[first]));
+        // Over to the other, back and over again, with a third region sweeping.
+        for next in [1 - first, first, 1 - first] {
+            regions[2].0.forget(regions[2].1);
+            regions[2].1 += TICKS;
+            assert!(!flag(&mut regions[next]), "from {first} to {next}");
+        }
+        wait(&server, 60);
+    }
 }

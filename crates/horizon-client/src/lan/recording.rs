@@ -6,6 +6,7 @@ use super::prediction::record::Worn;
 use super::prediction::window::{
     CombatEventKind, CombatantState, CrystalState, EquipSwapCause, Participant,
 };
+use super::recorder::Recorder;
 use horizon_anticheat::Check;
 
 impl Hub {
@@ -305,16 +306,19 @@ impl Hub {
     /// snapshots for placed players in this dimension when any other player or crystal is within
     /// 24 blocks. Zero allocations when solo or between 5 Hz ticks.
     pub fn record_nearby_combatants(&mut self, crystals: &[CrystalState]) {
-        let Some(recorder) = self
-            .anticheat
-            .as_deref_mut()
-            .and_then(|ac| ac.recorder.as_deref_mut())
-        else {
+        // Out of the hub for the pass, which also asks the hub who sees whom.
+        let Some(mut ac) = self.anticheat.take() else {
             return;
         };
-        if !recorder.recording() {
-            return;
+        if let Some(recorder) = ac.recorder.as_deref_mut()
+            && recorder.recording()
+        {
+            self.combatant_snapshots(recorder, crystals);
         }
+        self.anticheat = Some(ac);
+    }
+
+    fn combatant_snapshots(&self, recorder: &mut Recorder, crystals: &[CrystalState]) {
         let tick = self.ticks;
         let dim = &self.config.dimension;
         let radius_sq = 24.0 * 24.0;
@@ -332,6 +336,7 @@ impl Hub {
                     && !o.spectator()
                     && o.dimension == *dim
                     && dist_sq(o.position, pos) <= radius_sq
+                    && self.viewer_sees_guest(g, o)
             });
             let has_crystal = crystals.iter().any(|c| dist_sq(c.pos, pos) <= radius_sq);
             if !has_other_player && !has_crystal {
@@ -347,6 +352,7 @@ impl Hub {
                         && !o.spectator()
                         && o.dimension == *dim
                         && dist_sq(o.position, pos) <= radius_sq
+                        && self.viewer_sees_guest(g, o)
                 })
                 .map(|o| {
                     let vel = o.motion.as_deref().map_or([0.0f32; 3], |m| {
