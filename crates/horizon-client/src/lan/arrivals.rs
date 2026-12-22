@@ -2756,8 +2756,7 @@ mod hub_tests {
 
     #[test]
     fn a_confirmation_is_refused_for_a_player_that_is_not_imported_and_changes_nothing() {
-        let (record, mut hub, seen, _mine) = held_in_a_second_hub();
-        let _ = record;
+        let (_record, mut hub, seen, _mine) = held_in_a_second_hub();
         for args in ["", "nonsense", &format!("{UUID} now")] {
             assert!(confirm(&mut hub, args)["error"].is_string(), "{args:?}");
         }
