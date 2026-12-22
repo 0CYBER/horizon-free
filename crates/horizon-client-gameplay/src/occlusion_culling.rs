@@ -821,14 +821,13 @@ impl AsyncOcclusionCuller {
                     }
                 }
             })?;
-        let ray_plane_tx = plane_tx.clone();
         let ray_thread = std::thread::Builder::new()
             .name("entity-ray-cull".into())
             .spawn(move || {
                 let mut scratch = RayWorkerScratch::default();
                 while let Ok(mut job) = job_rx.recv() {
                     filter_rays(&mut job, &worker_generation, &mut scratch);
-                    if ray_plane_tx.send(job).is_err() {
+                    if plane_tx.send(job).is_err() {
                         break;
                     }
                 }
