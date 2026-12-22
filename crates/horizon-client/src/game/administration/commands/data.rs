@@ -135,6 +135,8 @@ impl Game<'_> {
                     | Target::Cart(_)
                     | Target::Tnt(_)
                     | Target::General(_)
+                    | Target::Projectile(_)
+                    | Target::Trident(_)
             ) && let Some(id) = crate::game::native_entities::target_id(t)
             {
                 g.put_mob_passengers(&mut body, id);
@@ -184,7 +186,8 @@ impl Game<'_> {
     }
     /// `Entity.saveWithoutId` of the projectile `p`, which may be out of the
     /// list while it lands its hit: what `/data get entity` reads, and an
-    /// entity predicate's `nbt` (`NbtPredicate.getEntityTagToCompare`).
+    /// entity predicate's `nbt` (`NbtPredicate.getEntityTagToCompare`),
+    /// its riders under `Passengers`.
     pub(in crate::game) fn projectile_nbt(
         &mut self,
         p: &horizon_client::projectiles::Projectile,
@@ -219,11 +222,22 @@ impl Game<'_> {
             .or_else(|| entity_nbt::throwable_to_nbt(p, uuid, owner, raw))
             .or_else(|| entity_nbt::spit_or_bullet_to_nbt(p, uuid, owner, target, raw))?;
         self.save_projectile_portal_cooldown(p, &mut tag);
+        self.put_landed_projectile_passengers(&mut tag, p.id);
         Some(tag)
     }
-    /// `Entity.saveWithoutId` of the trident `t` under its `uuid`; `t` may be
-    /// out of the list while it lands its hit.
+    /// `Entity.saveWithoutId` of the trident `t` under its `uuid`, its riders
+    /// under `Passengers`; `t` may be out of the list while it lands its hit.
     pub(in crate::game) fn trident_nbt(
+        &mut self,
+        t: &horizon_gameplay::trident::ThrownTrident,
+        uuid: [i32; 4],
+    ) -> Tag {
+        let mut tag = self.trident_body_nbt(t, uuid);
+        self.put_landed_projectile_passengers(&mut tag, t.id);
+        tag
+    }
+    /// [`Self::trident_nbt`] without the riders.
+    fn trident_body_nbt(
         &self,
         t: &horizon_gameplay::trident::ThrownTrident,
         uuid: [i32; 4],
@@ -428,7 +442,9 @@ impl Game<'_> {
             Target::Trident(id) => {
                 let uuid = self.uuid_for(id);
                 let t = self.tridents.iter().find(|t| t.id == id)?;
-                self.trident_nbt(t, uuid)
+                let mut tag = self.trident_body_nbt(t, uuid);
+                self.put_mob_passengers(&mut tag, id);
+                tag
             }
             Target::Spawner(id) => {
                 let s = self.ominous_spawners.iter().find(|s| s.id == id)?;

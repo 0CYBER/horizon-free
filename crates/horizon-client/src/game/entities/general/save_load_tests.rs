@@ -328,6 +328,41 @@ fn general_vehicle_ride_command_saves_mob_passenger_and_root_walks_mixed_tree() 
     });
 }
 
+/// A projectile whose hit lands after it left the level's list still writes a
+/// general rider once under `Passengers`: the by-mount walk lists it already.
+#[test]
+#[ignore = "daily"]
+fn a_landed_projectile_saves_its_general_rider_once() {
+    use horizon_client::{chunk::Chunk, projectiles::ProjectileKind};
+    with_types(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.build_registries();
+        game.world
+            .chunks
+            .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+        game.set_allow_commands(true);
+        assert!(game.run_command("summon minecraft:snowball 0.5 64 0.5 {NoGravity:1b}"));
+        let tag = record_tag("mymod:robot", [10, 20, 30, 40], b"rider", Vec::new());
+        game.load_listed("mymod:robot", None, None, tag).unwrap();
+        let robot = game.resident_entities.general.rows[0].id;
+        let index = game
+            .creatures
+            .projectiles
+            .iter()
+            .position(|p| p.kind == ProjectileKind::Snowball)
+            .unwrap();
+        let snowball = game.creatures.projectiles.get(index).unwrap().id;
+        // The link `load_passengers` makes for a rider of a saved vehicle.
+        game.link_loaded_passenger(robot, snowball);
+        let landed = game.creatures.projectiles.remove(index);
+        let nbt = game.projectile_nbt(&landed).unwrap();
+        let Some(Tag::List(riders)) = nbt.get("Passengers") else {
+            panic!("the landed projectile saved no Passengers");
+        };
+        assert_eq!(riders.len(), 1, "the robot rides once");
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn vetoed_general_rider_saves_as_root_when_mount_is_gone() {

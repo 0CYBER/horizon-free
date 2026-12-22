@@ -1398,8 +1398,14 @@ impl Game<'_> {
     /// `Entity.shouldBeSaved`: serialize the ordered object graph once per rider.
     /// Slots retain mixed-kind load order; mob mounts also retain off-level objects.
     pub(in crate::game) fn put_mob_passengers(&mut self, tag: &mut Tag, id: u32) {
+        let slots = self.ordered_passenger_slots(id);
+        self.put_passenger_slots(tag, slots);
+    }
+
+    /// The riders of `slots`, in that order, under `Passengers`.
+    pub(in crate::game) fn put_passenger_slots(&mut self, tag: &mut Tag, slots: Vec<PassengerSlot>) {
         let mut riders = Vec::new();
-        for slot in self.ordered_passenger_slots(id) {
+        for slot in slots {
             match slot {
                 PassengerSlot::Live(rider_id) => {
                     if let Some(object) = self.mob_object_slot(rider_id) {

@@ -32,12 +32,11 @@ impl Game<'_> {
     /// `TargetBlock.onProjectileHit`: a target block takes its power from
     /// where the projectile landed and resets after 20 ticks for an arrow, 8
     /// for any other projectile. A player's shot counts as a target hit;
-    /// `source` is the projectile itself, for the predicate's `nbt` (none for
-    /// a fishing bobber, which keeps no compound here).
+    /// `nbt` saves the projectile as it hit, for the predicate's `nbt`.
     pub(super) fn target_block_hit(
         &mut self,
         p: &ProjectileHitter,
-        source: Option<&horizon_client::projectiles::Projectile>,
+        nbt: impl FnOnce(&mut Self) -> Option<horizon_core::nbt::Tag>,
         pos: [i32; 3],
         at: Vec3,
         face: [i32; 3],
@@ -54,9 +53,7 @@ impl Game<'_> {
             self.native_target_hit(self.dim.id(), pos, strength);
             if p.owner == Some(Who::Player) && (p.guest.is_none() || p.guest == self.lan_acting) {
                 self.award_custom_stat("target_hit", 1);
-                let projectile = self.projectile_view(p.kind, p.position, |g| {
-                    source.and_then(|s| g.projectile_nbt(s))
-                });
+                let projectile = self.projectile_view(p.kind, p.position, nbt);
                 self.trigger_target_hit(&projectile, strength);
             }
         }

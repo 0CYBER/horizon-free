@@ -1,5 +1,17 @@
 # An entity predicate's nbt on a projectile: the test game reads the prepared 26.3 data.
 # PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_dragon_killed_by_damage_by_a_snowball_has_a_snowball_direct_entity lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_dragon_killed_by_damage_without_by_has_no_direct_entity lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_kill_by_arrow_tests_the_arrow_compound lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_landed_projectile_lists_mixed_riders_in_boarding_order lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_landed_snowball_keeps_its_rider_for_the_target lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_landed_trident_keeps_its_armor_stand_rider lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_projectile_compound_carries_its_passengers lib daily resources
 horizon-client game::creatures::projectile_nbt_predicate_tests::a_target_hit_tests_the_projectile_compound lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::a_target_sees_the_arrow_before_its_tick_ends lib daily resources
 horizon-client game::creatures::projectile_nbt_predicate_tests::a_thrown_snowball_is_tested_by_its_saved_item lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::an_arrow_on_a_target_is_tested_as_it_struck lib daily resources
 horizon-client game::creatures::projectile_nbt_predicate_tests::no_nbt_criterion_builds_no_compound lib daily resources
+horizon-client game::creatures::projectile_nbt_predicate_tests::the_killing_arrow_is_tested_not_an_earlier_one lib daily resources
+horizon-client game::fishing::incoming_block_hit_tests::a_bobber_on_a_target_is_tested_by_its_compound lib daily resources
+horizon-client game::general::save_load_tests::a_landed_projectile_saves_its_general_rider_once lib daily resources

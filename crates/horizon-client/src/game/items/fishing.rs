@@ -406,6 +406,44 @@ fn rebound(velocity: Vec3, hit: Vec3, at: Vec3) -> Vec3 {
     velocity.normalize().scale(hit.distance_squared(at))
 }
 impl Game<'_> {
+    /// `Entity.saveWithoutId` of the bobber `h`: `FishingHook.addAdditionalSaveData`
+    /// adds nothing, so its compound is the common entity fields alone. The
+    /// rotation and fall distance it isn't tracked with here are left out.
+    fn hook_nbt(&self, h: &Hook) -> horizon_core::nbt::Tag {
+        use horizon_core::nbt::Tag;
+        let raw = self.persist.raw.get(&h.id);
+        let mut tag = horizon_client::entity_nbt::entity_base_tag(
+            "minecraft:fishing_bobber",
+            h.position,
+            h.velocity,
+            [0.0; 2],
+            h.uuid,
+            raw,
+        );
+        if let Tag::Compound(map) = &mut tag {
+            map.remove(&"Rotation".into());
+            map.remove(&"fall_distance".into());
+            // `(short) remainingFireTicks`: the cast wraps, as for the other projectiles.
+            map.insert("Fire".into(), Tag::Short(h.base.fire_ticks as i16));
+            map.insert("OnGround".into(), Tag::Byte(i8::from(h.on_ground)));
+            map.insert(
+                "Invulnerable".into(),
+                Tag::Byte(i8::from(h.base.invulnerable)),
+            );
+            for (key, flag) in [
+                ("Silent", h.base.silent),
+                ("Glowing", h.base.glowing),
+                ("NoGravity", h.base.no_gravity),
+            ] {
+                if flag {
+                    map.insert(key.into(), Tag::Byte(1));
+                } else {
+                    map.remove(&key.into());
+                }
+            }
+        }
+        tag
+    }
     /// Run real `catchingFish` states for the vanilla differential harness.
     pub(super) fn fishing_tick_reference(&mut self) -> Vec<serde_json::Value> {
         self.world.weather.raining = false;
@@ -1250,7 +1288,13 @@ impl Game<'_> {
                     {
                         log::error!("fishing block impact: {error}");
                     }
-                    self.target_block_hit(&projectile, None, pos, hit.location, face);
+                    self.target_block_hit(
+                        &projectile,
+                        |g| Some(g.hook_nbt(&h)),
+                        pos,
+                        hit.location,
+                        face,
+                    );
                     // Projectile.onHit on a block: PROJECTILE_LAND.
                     self.projectile_landed_event(
                         h.id,

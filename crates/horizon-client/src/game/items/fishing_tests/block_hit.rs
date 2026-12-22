@@ -102,6 +102,44 @@ fn a_bobber_powers_a_target_block_and_counts_the_hit() {
     assert_eq!(game.stats.get("custom", "minecraft:target_hit"), 1);
 }
 
+/// `target_hit`'s projectile is the bobber's saved compound: `FishingHook`
+/// saves nothing of its own, so the common entity fields (its UUID here).
+#[test]
+#[ignore = "daily"]
+fn a_bobber_on_a_target_is_tested_by_its_compound() {
+    let scratch = std::env::temp_dir().join(format!("bobber-nbt-{}", std::process::id()));
+    let dir = scratch.join("data/testmod/advancement");
+    std::fs::create_dir_all(&dir).unwrap();
+    let criterion = |uuid: &str| {
+        format!(
+            r#"{{"trigger": "minecraft:target_hit", "conditions": {{"projectile":
+                {{"type": "minecraft:entity_properties", "entity": "this",
+                 "predicate": {{"minecraft:nbt": "{{UUID:[I;0,0,0,{uuid}]}}"}}}}}}}}"#
+        )
+    };
+    std::fs::write(
+        dir.join("bobber.json"),
+        format!(
+            r#"{{"criteria": {{"own": {}, "other": {}}}, "requirements": [["own"], ["other"]]}}"#,
+            criterion("7"),
+            criterion("8")
+        ),
+    )
+    .unwrap();
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.adv.tree = Arc::new(horizon_client::advancements::Tree::load(
+        &scratch.join("data"),
+    ));
+    assert!(game.run_command("setblock 4 64 2 minecraft:target"));
+    assert!(game.run_command("fill 0 63 0 3 63 4 minecraft:air"));
+    cast_east(&mut game, Vec3::new(2.7, 64.6, 2.5), "minecraft:target_hit");
+    std::fs::remove_dir_all(scratch).unwrap();
+    assert_eq!(game.stats.get("custom", "minecraft:target_hit"), 1);
+    assert!(game.adv.progress.has("testmod:bobber", "own"));
+    assert!(!game.adv.progress.has("testmod:bobber", "other"));
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_bobber_rings_a_floor_bell_on_its_side() {
@@ -229,7 +267,7 @@ fn an_impact_without_building_the_level_gives_what_the_level_gave() {
             for face in [[0, 1, 0], [0, 0, -1]] {
                 game.projectile_block_impact(&hitter, pos, at, face)
                     .unwrap();
-                game.target_block_hit(&hitter, None, pos, at, face);
+                game.target_block_hit(&hitter, |_| None, pos, at, face);
             }
             let state = game.world.block(pos[0], pos[1], pos[2]);
             let played: Vec<String> = game

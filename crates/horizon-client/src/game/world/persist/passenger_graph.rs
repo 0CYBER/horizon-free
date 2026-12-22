@@ -130,6 +130,41 @@ impl Game<'_> {
         slots
     }
 
+    /// `put_mob_passengers` for a projectile whose hit lands after it has left
+    /// the level's list (`Projectile.onHit` runs before the discard). Its
+    /// vehicle no longer counts as present, so its riders are walked from the
+    /// saved slots in boarding order, then the ones only the mount indexes
+    /// know follow; each rider is written once.
+    pub(in crate::game) fn put_landed_projectile_passengers(&mut self, tag: &mut Tag, id: u32) {
+        if self.level_entity(id as i32).is_some() {
+            self.put_mob_passengers(tag, id);
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut slots = Vec::new();
+        for slot in self.persist.passenger_slots.get(&id).cloned().unwrap_or_default() {
+            match slot {
+                PassengerSlot::Live(rider) => {
+                    let aboard = self
+                        .passenger_object_vehicle(rider)
+                        .is_none_or(|vehicle| vehicle == id);
+                    if aboard && seen.insert(rider) {
+                        slots.push(PassengerSlot::Live(rider));
+                    }
+                }
+                saved => slots.push(saved),
+            }
+        }
+        for slot in self.ordered_passenger_slots(id) {
+            if let PassengerSlot::Live(rider) = slot
+                && seen.insert(rider)
+            {
+                slots.push(PassengerSlot::Live(rider));
+            }
+        }
+        self.put_passenger_slots(tag, slots);
+    }
+
     pub(in crate::game) fn ordered_live_passengers(&self, vehicle: u32) -> Vec<u32> {
         let mut ids = Vec::new();
         if let Some(slots) = self.persist.passenger_slots.get(&vehicle) {

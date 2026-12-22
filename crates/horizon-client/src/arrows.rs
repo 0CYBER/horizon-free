@@ -224,12 +224,57 @@ pub struct ArrowState {
     pub events: Vec<ArrowEvent>,
     /// The speed (`deltaMovement.length()`) it hit a block at, before it stuck.
     pub hit_speed: f64,
+    /// This tick's block hit: what `AbstractArrow.onHitBlock` changed after
+    /// `super.onHitBlock` (`BlockState.onProjectileHit`) saw the arrow.
+    pub before_block_hit: Option<Box<BeforeBlockHit>>,
     /// Spawn position when this fresh arrow joined the level before its first tick.
     pub spawn_pos: Option<Vec3>,
     /// Spawn velocity when this fresh arrow joined the level before its first tick.
     pub spawn_velocity: Option<Vec3>,
     /// Spawn rotation (pitch, yaw) when this fresh arrow joined the level before its first tick.
     pub spawn_rot: Option<(f32, f32)>,
+}
+/// An arrow as `BlockState.onProjectileHit` sees it: still at the point it
+/// hit, with its flight's motion, crit, pierce level and sound, not yet in
+/// the ground ([`ArrowState::before_block_hit`]). Nor has the rest of the
+/// tick run: `Projectile.tick`'s `hasBeenShot` and `Entity.baseTick`'s fire
+/// countdown and lava fall damping come after `stepMoveAndHit` in vanilla,
+/// after the hit here too, but before the game reads the target block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BeforeBlockHit {
+    position: Vec3,
+    velocity: Vec3,
+    critical: bool,
+    in_ground: bool,
+    shake: i32,
+    crossbow_hit_sound: bool,
+    pierce: u8,
+    has_been_shot: bool,
+    fire_ticks: i32,
+    fall_distance: f64,
+}
+/// The arrow `p` as its block hit this tick found it, before
+/// `AbstractArrow.onHitBlock` stuck it: what a target block's `target_hit`
+/// reads. Any other projectile, or an arrow that hit no block, as it is.
+pub fn before_block_hit(p: &Projectile) -> std::borrow::Cow<'_, Projectile> {
+    let Some(b) = p.arrow.as_ref().and_then(|a| a.before_block_hit.as_deref()) else {
+        return std::borrow::Cow::Borrowed(p);
+    };
+    let mut struck = p.clone();
+    struck.position = b.position;
+    struck.velocity = b.velocity;
+    struck.set_critical(b.critical);
+    if let Some(a) = struck.arrow.as_mut() {
+        a.in_ground = b.in_ground;
+        a.shake = b.shake;
+        a.crossbow_hit_sound = b.crossbow_hit_sound;
+        a.pierce = b.pierce;
+        a.has_been_shot = b.has_been_shot;
+        a.fire_ticks = b.fire_ticks;
+        a.fall_distance = b.fall_distance;
+        a.before_block_hit = None;
+    }
+    std::borrow::Cow::Owned(struck)
 }
 impl fmt::Debug for ArrowState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -316,6 +361,7 @@ impl ArrowState {
             removed: false,
             events: Vec::new(),
             hit_speed: 0.0,
+            before_block_hit: None,
             spawn_pos: None,
             spawn_velocity: None,
             spawn_rot: None,
@@ -752,6 +798,7 @@ fn tick_with(
     // and stuck alike; ServerLevel.tickNonPassenger counts the tick.
     p.set_old_pos_and_rot();
     p.age += 1;
+    st.before_block_hit = None;
     let hit = Ticker {
         p,
         st: &mut st,
@@ -1245,7 +1292,21 @@ impl Ticker<'_, '_, '_, '_> {
         self.st.last_state = Some(state);
         // BlockState.onProjectileHit still sees the deltaMovement it hit at.
         self.st.hit_speed = self.p.velocity.length();
-        // Projectile.onHitBlock: BlockState.onProjectileHit.
+        // Projectile.onHitBlock: BlockState.onProjectileHit, before the arrow sticks below.
+        if !self.client {
+            self.st.before_block_hit = Some(Box::new(BeforeBlockHit {
+                position: self.p.position,
+                velocity: self.p.velocity,
+                critical: self.p.critical(),
+                in_ground: self.st.in_ground,
+                shake: self.st.shake,
+                crossbow_hit_sound: self.st.crossbow_hit_sound,
+                pierce: self.st.pierce,
+                has_been_shot: self.st.has_been_shot,
+                fire_ticks: self.st.fire_ticks,
+                fall_distance: self.st.fall_distance,
+            }));
+        }
         if !self.client
             && self.st.on_fire()
             && let Some(reaction) = self.block_reaction(state)

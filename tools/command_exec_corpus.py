@@ -2993,8 +2993,19 @@ def advancement_reward_fixtures(group_names):
         def arrow(nbt):
             return hit('minecraft:player_hurt_entity', {'damage': {'type': {'direct_entity': {
                 'minecraft:entity_type': 'minecraft:arrow', 'minecraft:nbt': nbt}}}})
+        def struck(nbt):
+            return hit('minecraft:target_hit', {'projectile': {
+                'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'minecraft:nbt': nbt}}})
+        def kill(nbt):
+            return hit('minecraft:player_killed_entity', {'killing_blow': {'direct_entity': {
+                'minecraft:entity_type': 'minecraft:arrow', 'minecraft:nbt': nbt}}})
         fixtures.update({'h24865:snow_target': target('snowball'), 'h24865:egg_target': target('egg'),
-                         'h24865:crit': arrow('{crit:1b}'), 'h24865:pick2': arrow('{pickup:2b}')})
+                         'h24865:crit': arrow('{crit:1b}'), 'h24865:pick2': arrow('{pickup:2b}'),
+                         'h24865:crit_target': struck('{crit:1b,inGround:0b}'),
+                         'h24865:stuck_target': struck('{inGround:1b}'),
+                         'h24865:rider_target': struck('{Passengers:[{id:"minecraft:armor_stand"}]}'),
+                         'h24865:crit_kill': kill('{crit:1b}'), 'h24865:plain_kill': kill('{crit:0b}'),
+                         'h24865:damage_kill': kill('{pickup:2b}')})
     if 'inventory changed components' in group_names:
         def sword(predicates):
             return {'criteria': {'held': {'trigger': 'minecraft:inventory_changed', 'conditions': {
@@ -7207,12 +7218,17 @@ def projectile_nbt_predicates():
     """`EntityNbtPredicate` on a projectile: `NbtPredicate.getEntityTagToCompare` is its `saveWithoutId`, so
     `target_hit`'s projectile and `player_hurt_entity`'s direct entity can be told apart by their saved data
     (#24865). The player's own snowball and arrow (Owner is the harness player); the egg and `pickup:2b`
-    criteria are the negative controls."""
+    criteria are the negative controls. A target block sees an arrow before `AbstractArrow.onHitBlock` sticks it:
+    still crit and not in the ground (`inGround:1b` the negative control). A snowball's compound carries its rider
+    as it lands, and `player_killed_entity`'s killing blow is the killing arrow's compound (`crit:0b` the negative
+    control). `/damage … by` an arrow gives the kill that arrow's compound."""
     owner = '[I;-1608632253,-450807400,-1786055591,-2146546415]'
     def granted(advancement, done):
         sign = 'if' if done else 'unless'
         return cmd(f'/execute {sign} entity @s[advancements={{{advancement}=true}}]', expect_result=1)
-    names = ('h24865:snow_target', 'h24865:egg_target', 'h24865:crit', 'h24865:pick2')
+    names = ('h24865:snow_target', 'h24865:egg_target', 'h24865:crit', 'h24865:pick2', 'h24865:crit_target',
+             'h24865:stuck_target', 'h24865:rider_target', 'h24865:crit_kill', 'h24865:plain_kill',
+             'h24865:damage_kill')
     ops = setup(*('/advancement revoke @s only ' + name for name in names), '/setblock 6 210 4 minecraft:target')
     ops += [cmd(f'/summon minecraft:snowball 4.5 210.5 4.5 {{NoGravity:1b,Motion:[1.0d,0d,0d],Owner:{owner}}}'),
             {'op': 'tick', 'n': 3},
@@ -7222,6 +7238,25 @@ def projectile_nbt_predicates():
                 f'Motion:[1.5d,0d,0d],Owner:{owner}}}'),
             {'op': 'tick', 'n': 3},
             granted('h24865:crit', True), granted('h24865:pick2', False)]
+    ops += [cmd('/summon minecraft:arrow 4.5 210.5 4.5 {NoGravity:1b,HasBeenShot:1b,crit:1b,'
+                f'Motion:[1.0d,0d,0d],Owner:{owner}}}'),
+            {'op': 'tick', 'n': 3},
+            granted('h24865:crit_target', True), granted('h24865:stuck_target', False)]
+    ops += [cmd('/summon minecraft:snowball 4.5 210.5 4.5 {NoGravity:1b,Motion:[1.0d,0d,0d],'
+                f'Owner:{owner},Passengers:[{{id:"minecraft:armor_stand",Marker:1b,NoGravity:1b}}]}}'),
+            {'op': 'tick', 'n': 3},
+            granted('h24865:rider_target', True)]
+    ops += setup('/summon minecraft:zombie 6.5 210 12.5 {NoAI:1b,NoGravity:1b,Health:1f}')
+    ops += [cmd('/summon minecraft:arrow 4.5 210.9 12.5 {NoGravity:1b,HasBeenShot:1b,crit:1b,'
+                f'Motion:[1.5d,0d,0d],Owner:{owner}}}'),
+            {'op': 'tick', 'n': 8},
+            granted('h24865:crit_kill', True), granted('h24865:plain_kill', False)]
+    ops += setup('/summon minecraft:zombie 6.5 210 16.5 {NoAI:1b,NoGravity:1b,Health:1f}',
+                 '/summon minecraft:arrow 2.5 215.5 16.5 {NoGravity:1b,pickup:2b,Tags:["h24865_by"]}')
+    ops += [cmd('/damage @e[type=minecraft:zombie,x=6.5,y=210,z=16.5,distance=..1,limit=1] 5 minecraft:arrow '
+                'by @e[type=minecraft:arrow,tag=h24865_by,limit=1] from @s'),
+            {'op': 'tick', 'n': 3},
+            granted('h24865:damage_kill', True)]
     return ops + setup('/kill @e[type=!player]', '/setblock 6 210 4 air')
 
 

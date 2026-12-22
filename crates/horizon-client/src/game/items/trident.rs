@@ -1018,6 +1018,12 @@ impl Game<'_> {
                         attack.projectile = Some(t.id as i32);
                         attack.projectile_is_arrow = true;
                         Self::set_projectile_weapon(&mut attack, Some(&t.stack));
+                        attack.direct_nbt = self
+                            .predicate_nbt(|g| {
+                                let uuid = g.uuid_for(t.id);
+                                Some(g.trident_nbt(&t, uuid))
+                            })
+                            .map(std::sync::Arc::new);
                         let mut hurt_events = Vec::new();
                         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
                             let from = Some([t.position.x, t.position.y, t.position.z]);

@@ -24,6 +24,15 @@ impl Game<'_> {
         Self::set_projectile_attack(&mut attack, shot);
         attack
     }
+    /// [`Attack::direct_nbt`] of the projectile `shot`: its compound while a
+    /// criterion may test `nbt`.
+    pub(in crate::game) fn projectile_attack_nbt(
+        &mut self,
+        shot: &Projectile,
+    ) -> Option<std::sync::Arc<horizon_core::nbt::Tag>> {
+        self.predicate_nbt(|g| g.projectile_nbt(shot))
+            .map(std::sync::Arc::new)
+    }
     /// The actual direct projectile's family and saved weapon, also for explicit damage sources.
     pub(in crate::game) fn set_projectile_attack(attack: &mut Attack, shot: &Projectile) {
         attack.projectile = Some(shot.id as i32);
@@ -61,7 +70,8 @@ impl Game<'_> {
         aim: Option<horizon_client::mobs::Aim>,
     ) -> bool {
         if self.combat.attack().projectile != Some(projectile.id as i32) {
-            let attack = self.projectile_attack(projectile);
+            let mut attack = self.projectile_attack(projectile);
+            attack.direct_nbt = self.projectile_attack_nbt(projectile);
             return self.with_attack(attack, |game| {
                 game.damage_projectile_with_weapon(projectile, id, amount, source, aim)
             });

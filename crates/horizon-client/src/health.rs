@@ -700,6 +700,9 @@ pub struct Attack {
     /// What it holds, or none when it is not known (no native mod listens: the game only
     /// records it then).
     pub held: Held,
+    /// The projectile's saved compound (`Entity.saveWithoutId`), only while an advancement
+    /// criterion may test `nbt`: a kill credited later reads its `killing_blow` from it.
+    pub direct_nbt: Option<std::sync::Arc<horizon_core::nbt::Tag>>,
 }
 /// The attack of a hit nobody started: environment damage, falls, a level built outside a hit.
 pub static NO_ATTACK: Attack = Attack {
@@ -714,6 +717,7 @@ pub static NO_ATTACK: Attack = Attack {
     projectile_weapon: None,
     player_uuid: None,
     held: [None, None],
+    direct_nbt: None,
 };
 /// Whether vanilla's factory for `damage_type` passes the projectile as
 /// `DamageSource.getDirectEntity` (`arrow`, `trident`, `thrown`, `spit`,

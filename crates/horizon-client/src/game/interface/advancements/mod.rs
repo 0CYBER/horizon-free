@@ -1181,19 +1181,27 @@ impl Game<'_> {
         at: Vec3,
         nbt: impl FnOnce(&mut Self) -> Option<horizon_core::nbt::Tag>,
     ) -> EntityView {
-        // The tree decides whether any criterion tests `nbt`: load it first,
-        // or the first hit after joining finds it empty and skips the compound.
-        self.load_advancements();
-        let nbt = if self.adv.tree.tests_nbt() {
-            nbt(self)
-        } else {
-            None
-        };
+        let nbt = self.predicate_nbt(nbt);
         EntityView {
             kind: kind.into(),
             position: [at.x, at.y, at.z],
             nbt,
             ..Default::default()
+        }
+    }
+    /// `nbt`'s compound for an entity predicate, made only while a criterion
+    /// may test `nbt`.
+    pub(in crate::game) fn predicate_nbt(
+        &mut self,
+        nbt: impl FnOnce(&mut Self) -> Option<horizon_core::nbt::Tag>,
+    ) -> Option<horizon_core::nbt::Tag> {
+        // The tree decides whether any criterion tests `nbt`: load it first,
+        // or the first hit after joining finds it empty and skips the compound.
+        self.load_advancements();
+        if self.adv.tree.tests_nbt() {
+            nbt(self)
+        } else {
+            None
         }
     }
     pub(super) fn item_entity_view(&self, e: &horizon_client::entities::ItemEntity) -> EntityView {

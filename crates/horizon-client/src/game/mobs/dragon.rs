@@ -171,6 +171,17 @@ pub(super) struct Fight {
     /// `player_killed_entity` trigger's `killing_blow`): its damage type and
     /// whether a player was behind it.
     last_blow: Option<(DamageKind, bool)>,
+    /// The saved compound of the projectile that dealt `last_blow`
+    /// ([`horizon_client::health::Attack::direct_nbt`]).
+    last_blow_nbt: Option<std::sync::Arc<horizon_core::nbt::Tag>>,
+    /// The direct entity's type `/damage ... by` named for `last_blow`
+    /// (`DamageSource.getDirectEntity`; `Some(None)`: an explicit source with
+    /// none), which the damage type cannot name. `None`: derive it from the
+    /// damage kind, as for a natural hit.
+    last_blow_direct: Option<(Option<String>, Option<[f64; 3]>)>,
+    /// The same, with the command's source position, while a `/damage`
+    /// command is hurting the dragon.
+    pub(super) command_direct: Option<(Option<String>, Option<[f64; 3]>)>,
     pub(super) dirty: bool,
     /// With regions on (game/runtime/region_level_data.rs): another game of the server holds the End's fight (the
     /// region that owns the island, or the server's), so this one neither reads, ticks nor writes one.
@@ -2488,6 +2499,8 @@ impl Game<'_> {
             return;
         }
         self.fight.last_blow = Some((kind, by.is_some()));
+        self.fight.last_blow_nbt = self.combat.attack().direct_nbt.clone();
+        self.fight.last_blow_direct = self.fight.command_direct.clone();
         self.credit_dragon_kill();
         if let Some(d) = self.dragon.as_mut() {
             d.handle_killing_blow();
@@ -2515,17 +2528,19 @@ impl Game<'_> {
         };
         let id = d.id;
         let blow = self.fight.last_blow.take();
+        let nbt = self.fight.last_blow_nbt.take();
+        let direct = self.fight.last_blow_direct.take();
         let guest = match who {
             // Another guest than the one acting: their state, as for a mob's kill.
             FightWho::Guest(conn) if self.lan_acting != Some(conn) => Some(conn),
             _ => None,
         };
         let credited = guest.is_some_and(|conn| {
-            self.as_guest(conn, |g| g.award_dragon_kill(id, &view, blow))
+            self.as_guest(conn, |g| g.award_dragon_kill(id, &view, blow, nbt.clone(), direct.clone()))
                 .is_some()
         });
         if !credited {
-            self.award_dragon_kill(id, &view, blow);
+            self.award_dragon_kill(id, &view, blow, nbt, direct);
         }
     }
     /// `ServerPlayer.awardKillScore` for the dragon, on the killer's state.
@@ -2534,6 +2549,8 @@ impl Game<'_> {
         id: u32,
         view: &horizon_client::advancements::EntityView,
         blow: Option<(DamageKind, bool)>,
+        nbt: Option<std::sync::Arc<horizon_core::nbt::Tag>>,
+        direct: Option<(Option<String>, Option<[f64; 3]>)>,
     ) {
         self.award_stat("killed", "minecraft:ender_dragon", 1);
         self.award_custom_stat("mob_kills", 1);
@@ -2555,6 +2572,35 @@ impl Game<'_> {
                     ..Default::default()
                 });
                 view.is_direct = false;
+            }
+            if let Some(explicit) = &direct {
+                // `/damage ... by`: the source names the actual direct entity; it is
+                // the causing one only when their types agree (`DamageSource.isDirect`).
+                match &explicit.0 {
+                    Some(ty) => {
+                        let same = view.source.as_ref().is_some_and(|s| s.kind == *ty);
+                        view.direct = if same {
+                            view.source.clone()
+                        } else {
+                            Some(horizon_client::advancements::EntityView {
+                                kind: ty.clone(),
+                                position: explicit.1.unwrap_or_default(),
+                                nbt: nbt.as_deref().cloned(),
+                                ..Default::default()
+                            })
+                        };
+                        view.is_direct = same;
+                    }
+                    None => {
+                        view.direct = None;
+                        view.is_direct = view.source.is_none();
+                    }
+                }
+            } else if super::creatures::projectile_entity(kind).is_some()
+                // The projectile that dealt the blow, as it hit.
+                && let Some(direct) = view.direct.as_mut()
+            {
+                direct.nbt = nbt.as_deref().cloned();
             }
             view
         });
