@@ -1,5 +1,143 @@
 use super::*;
 
+fn loaded_players_screen() -> Screen {
+    let mut realm = server(7, None);
+    realm.players = ["Ada", "Bea"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| PlayerInfo {
+            name: name.into(),
+            uuid: Some(format!("{:032x}", i + 1)),
+            ..Default::default()
+        })
+        .collect();
+    let mut screen = listed(vec![realm.clone()]);
+    screen.subscreen = configure_screen(realm.clone(), ConfigureTab::Players);
+    if let SubScreen::Configure {
+        detail,
+        subscription,
+        tier,
+        regions,
+        players_scroll,
+        ..
+    } = &mut screen.subscreen
+    {
+        *detail = Some(Ok(realm));
+        *subscription = Some(Ok(Subscription::default()));
+        *tier = Some(Ok(RealmTierConfiguration::default()));
+        *regions = Some(Ok(Vec::new()));
+        players_scroll.amount = 18.0;
+    }
+    screen
+}
+
+#[test]
+fn cancelling_removal_returns_to_the_original_players_page() {
+    for escape in [false, true] {
+        let mut screen = loaded_players_screen();
+        let _ = screen.click_player_action(PlayerAction::Remove(2));
+        assert!(
+            matches!(&screen.subscreen, SubScreen::Popup(Popup::Uninvite { player, .. }) if player.name == "Bea")
+        );
+        if escape {
+            assert!(!screen.escape());
+        } else {
+            let _ = screen.click(Some(51), 0.0, 0.0, (800.0, 300.0));
+        }
+        assert!(matches!(&screen.subscreen, SubScreen::Configure {
+            tab: ConfigureTab::Players, detail: Some(Ok(detail)), players_scroll, detail_job: None, ..
+        } if detail.players.len() == 2 && players_scroll.amount == 18.0));
+    }
+}
+
+#[test]
+fn invite_code_list_failure_restores_the_saved_players_page() {
+    for escape in [false, true] {
+        let mut screen = loaded_players_screen();
+        let parent = std::mem::replace(&mut screen.subscreen, SubScreen::Main);
+        screen.players_parent = Some(Box::new(parent));
+        screen.subscreen = SubScreen::InviteCodes {
+            server: server(7, None),
+            codes: None,
+            list_job: Some(Arc::new(Mutex::new(Some(Err(RealmsError::Timeout))))),
+            job: None,
+            error: None,
+            selected: None,
+        };
+        let _ = screen.poll();
+        assert!(matches!(screen.subscreen, SubScreen::Error { .. }));
+        assert!(screen.players_parent.is_none());
+        if escape {
+            assert!(!screen.escape());
+        } else {
+            let _ = screen.click(Some(91), 0.0, 0.0, (800.0, 300.0));
+        }
+        assert!(screen.players_ready());
+        assert!(matches!(&screen.subscreen, SubScreen::Configure {
+            tab: ConfigureTab::Players, detail: Some(Ok(detail)), players_scroll,
+            detail_job: None, subscription_job: None, tier_job: None, regions_job: None, ..
+        } if detail.players.len() == 2 && players_scroll.amount == 18.0));
+    }
+}
+
+#[test]
+fn confirmed_removal_updates_the_parent_without_waiting_for_the_request() {
+    let mut screen = loaded_players_screen();
+    let _ = screen.click_player_action(PlayerAction::Remove(2));
+    let SubScreen::Popup(Popup::Uninvite { player, parent }) = screen.subscreen.clone() else {
+        panic!("removal asks first");
+    };
+    assert!(
+        matches!(&*parent, SubScreen::Configure { detail: Some(Ok(detail)), .. } if detail.players.len() == 2)
+    );
+    let mut requested = Vec::new();
+    screen.confirm_player_removal(&player, *parent, |realm, uuid| {
+        requested.push((realm, uuid))
+    });
+    assert_eq!(requested, [(7, 2)]);
+    assert!(matches!(&screen.subscreen, SubScreen::Configure {
+        tab: ConfigureTab::Players, server, detail: Some(Ok(detail)), detail_job: None, ..
+    } if detail.players.len() == 1 && player_uuid(&detail.players[0]) == Some(1) && detail.players == server.players));
+}
+
+#[test]
+fn players_consumes_operator_and_invite_answers_without_reloading_the_parent() {
+    let mut screen = loaded_players_screen();
+    for result in [
+        Ok(client::Ops {
+            ops: vec!["Bea".into(), "ada".into()],
+        }),
+        Err(RealmsError::Timeout),
+    ] {
+        let SubScreen::Configure { member_job, .. } = &mut screen.subscreen else {
+            unreachable!()
+        };
+        *member_job = Some(Arc::new(Mutex::new(Some(result))));
+        let _ = screen.poll();
+        assert!(
+            matches!(&screen.subscreen, SubScreen::Configure { server, detail: Some(Ok(detail)), detail_job: None, error: None, .. }
+            if !detail.players[0].operator && detail.players[1].operator && detail.players == server.players)
+        );
+    }
+    let size = (800.0, 300.0);
+    let _ = screen.click(Some(67), 0.0, 0.0, size);
+    assert!(matches!(screen.subscreen, SubScreen::Invite { .. }));
+    assert!(!screen.escape());
+    let _ = screen.click(Some(67), 0.0, 0.0, size);
+    let SubScreen::Invite { job, .. } = &mut screen.subscreen else {
+        unreachable!()
+    };
+    let invited = vec![PlayerInfo {
+        name: "New member".into(),
+        ..Default::default()
+    }];
+    *job = Some(Arc::new(Mutex::new(Some(Ok(invited.clone())))));
+    let _ = screen.poll();
+    assert!(matches!(&screen.subscreen, SubScreen::Configure {
+        tab: ConfigureTab::Players, server, detail: Some(Ok(detail)), detail_job: None, players_scroll, ..
+    } if server.players == invited && detail.players == invited && players_scroll.amount == 18.0));
+}
+
 fn server(id: i64, owner_uuid: Option<&str>) -> RealmServer {
     RealmServer {
         id,
@@ -11,7 +149,7 @@ fn server(id: i64, owner_uuid: Option<&str>) -> RealmServer {
     }
 }
 
-fn listed(servers: Vec<RealmServer>) -> Screen {
+pub(super) fn listed(servers: Vec<RealmServer>) -> Screen {
     Screen {
         state: FetchState::Loaded(servers),
         subscreen: SubScreen::Main,
@@ -40,7 +178,8 @@ fn listed(servers: Vec<RealmServer>) -> Screen {
         popup_buttons: std::cell::Cell::new([[0.0; 4]; 2]),
         main_scroll: crate::ui::Scroll::default(),
         subscription_buttons: std::cell::Cell::new((0.0, 0.0)),
-        players_button_rects: std::cell::RefCell::new(Vec::new()),
+        players_list: players_list::PlayersList::default(),
+        players_parent: None,
         backup_row_buttons: std::cell::RefCell::new(Vec::new()),
         settings_scroll: crate::ui::Scroll::default(),
         settings_slider: None,
@@ -411,6 +550,7 @@ fn the_settings_buttons_leave_the_scroll_view() {
         detail: None,
         detail_job: None,
         deleting: None,
+        switching_slot: None,
         member_job: None,
         settings: Some(SettingsDraft::of(&server)),
         players_scroll: crate::ui::Scroll::default(),
@@ -556,7 +696,8 @@ fn inviting_an_empty_or_duplicate_name_asks_nothing() {
         popup_buttons: std::cell::Cell::new([[0.0; 4]; 2]),
         main_scroll: crate::ui::Scroll::default(),
         subscription_buttons: std::cell::Cell::new((0.0, 0.0)),
-        players_button_rects: std::cell::RefCell::new(Vec::new()),
+        players_list: players_list::PlayersList::default(),
+        players_parent: None,
         backup_row_buttons: std::cell::RefCell::new(Vec::new()),
         settings_scroll: crate::ui::Scroll::default(),
         settings_slider: None,
