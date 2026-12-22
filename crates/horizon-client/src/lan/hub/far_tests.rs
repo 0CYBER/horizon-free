@@ -188,7 +188,10 @@ fn saved_columns_beyond_the_read_limit_fill_the_gap_before_the_scan_wraps() {
     });
     let mut delivered = Vec::new();
     for _ in 0..8 {
-        hub.guests.update(0, |g| g.unacknowledged = 0);
+        hub.guests.update(0, |g| {
+            g.unacknowledged = 0;
+            g.sender.pending.store(0, Ordering::Relaxed);
+        });
         send_chunks(&mut hub, &mut world);
         delivered.extend(received(&rx).into_iter().map(|p| (p.x, p.z)));
         hub.far.as_mut().unwrap().finish_reads();

@@ -30,8 +30,10 @@ impl Hub {
 
     /// ServerboundPongPacket: the client has handled every packet of the server tick `id` (the ping
     /// [`Hub::anticheat_ping`] sent at its end).
-    pub(super) fn anticheat_pong(&mut self, i: usize, id: i32) {
+    /// True when the pong answers one of the record's pings (not a mod's).
+    pub(super) fn anticheat_pong(&mut self, i: usize, id: i32) -> bool {
         let ticks = self.ticks;
+        let mut heard = false;
         if self.recording() {
             self.guests.update(i, |g| {
                 // Ids are server ticks, cut to 32 bits.
@@ -39,9 +41,10 @@ impl Hub {
                 // Its source may have run ahead of this region's deadline clock.
                 let record = g.record.get_or_insert_default();
                 let sent = record.last_pinged().unwrap_or(ticks);
-                record.pong(u64::from(id as u32), sent);
+                heard = record.pong(u64::from(id as u32), sent);
             });
         }
+        heard
     }
 
     /// The end of a server tick, after everything it sent: a ping whose id is the tick to each

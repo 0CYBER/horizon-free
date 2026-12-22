@@ -560,12 +560,22 @@ pub struct Guest {
     /// column cannot starve the columns behind it.
     pub far_retry_deferred: bool,
     /// PlayerChunkSender: batches sent but not yet acknowledged, how many
-    /// may be (1 until the client's first acknowledgement, then 10), the
+    /// may be (1 until the client's first acknowledgement, then up to 10), the
     /// rate the client asks for and the chunks the next batch may hold.
     pub unacknowledged: u32,
     pub max_unacknowledged: u32,
     pub chunks_per_tick: f32,
     pub batch_quota: f32,
+    /// Batches still unacknowledged from before the last view jump: their
+    /// acknowledgements grow neither the rate nor the window.
+    pub stale_batches: u32,
+    /// Whether at least one chunk batch has been sent to this guest since login.
+    pub first_batch_sent: bool,
+    /// Observed baseline unanswered-ping floor for this connection (distinguishes
+    /// naturally high RTT from queue buildup caused by chunk bursts).
+    pub chunk_baseline_pings: Option<u64>,
+    /// Hub tick when `chunk_baseline_pings` last relaxed upward.
+    pub chunk_baseline_tick: u64,
     /// A mod's boxes of its level in which the level's blocks don't stop it (arismoko/horizon#3717): its moves
     /// are checked through them, and its body takes them at each turn. Not saved.
     pub collision_exclusions: horizon_world::collision_exclusions::CollisionExclusions,
@@ -1173,6 +1183,10 @@ impl Guest {
             max_unacknowledged: 1,
             chunks_per_tick: 9.0,
             batch_quota: 0.0,
+            stale_batches: 0,
+            first_batch_sent: false,
+            chunk_baseline_pings: None,
+            chunk_baseline_tick: 0,
             collision_exclusions: Default::default(),
             tracker: Tracker::default(),
             motion: None,

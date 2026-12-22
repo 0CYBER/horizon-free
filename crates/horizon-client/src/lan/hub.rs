@@ -84,6 +84,57 @@ pub mod game_event {
     pub const LEVEL_CHUNKS_LOAD_START: u8 = 13;
 }
 
+/// User-space outbound backlog at which chunk batches pause completely.
+const CHUNK_BACKPRESSURE_BYTES: usize = 256 << 10;
+/// User-space outbound backlog at which chunk batches throttle to small single-batch steps.
+const CHUNK_THROTTLE_BYTES: usize = 64 << 10;
+/// Excess unanswered per-tick pings (above the connection's observed RTT floor) at which chunk
+/// batches pause so the end-to-end TCP/proxy buffer can drain.
+const CHUNK_BACKPRESSURE_PINGS: u64 = 12;
+/// Excess unanswered per-tick pings at which chunk batches throttle to one small batch in flight.
+const CHUNK_THROTTLE_PINGS: u64 = 6;
+/// Maximum chunks per batch while a network link shows moderate queue buildup.
+const CHUNK_THROTTLE_BATCH: usize = 4;
+/// Chebyshev chunk-distance jump treated as a teleport / view reset for chunk pacing.
+const CHUNK_TELEPORT_JUMP_DISTANCE: i32 = 4;
+/// Vanilla initial chunks-per-tick ceiling before ACK-driven slow-start ramps up.
+const CHUNK_INITIAL_PER_TICK: f32 = 9.0;
+/// Maximum multiplicative step per `ChunkBatchReceived` ACK on network links so a single small
+/// batch cannot jump immediately from 9 to 64 chunks in one tick.
+const CHUNK_MAX_RATE_GROWTH: f32 = 2.0;
+
+fn chunk_excess_pings(g: &Guest) -> u64 {
+    let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
+    unanswered.saturating_sub(g.chunk_baseline_pings.unwrap_or(0))
+}
+
+fn chunk_is_throttled(g: &Guest) -> bool {
+    g.address != super::conn::MEMORY_ADDRESS
+        && (g.sender.pending.load(std::sync::atomic::Ordering::Relaxed) >= CHUNK_THROTTLE_BYTES
+            || chunk_excess_pings(g) >= CHUNK_THROTTLE_PINGS)
+}
+
+/// Maximum number of chunks the next batch may carry for `g`, or `None` when outbound congestion
+/// (user-space queue depth or end-to-end unanswered ping backlog above the link's RTT floor)
+/// should pause sending another batch. Memory connections are never throttled.
+pub(super) fn chunk_pacing_cap(g: &Guest) -> Option<usize> {
+    if g.address == super::conn::MEMORY_ADDRESS {
+        return Some(usize::MAX);
+    }
+    let pending = g.sender.pending.load(std::sync::atomic::Ordering::Relaxed);
+    let excess = chunk_excess_pings(g);
+    if pending >= CHUNK_BACKPRESSURE_BYTES || excess >= CHUNK_BACKPRESSURE_PINGS {
+        return None;
+    }
+    if pending >= CHUNK_THROTTLE_BYTES || excess >= CHUNK_THROTTLE_PINGS {
+        if g.unacknowledged >= 1 {
+            return None;
+        }
+        return Some(CHUNK_THROTTLE_BATCH);
+    }
+    Some(usize::MAX)
+}
+
 fn initial_recipe_book_packets(sync: &SyncData, book: &crate::recipe_book::Settings) -> [C; 2] {
     let settings = (0..4)
         .flat_map(|b| [u8::from(book.open[b]), u8::from(book.filtering[b])])
@@ -4633,6 +4684,7 @@ impl Hub {
                     g.send(&C::ChunkBatchFinished(play::ChunkBatchFinished {
                         size: size as i32,
                     }));
+                    g.first_batch_sent = true;
                     g.unacknowledged += 1;
                 }
                 if !overlays.is_empty() {
@@ -4694,10 +4746,26 @@ impl Hub {
             );
         }
         self.guests.update(i, |g| {
-            if g.center == Some((cx, cz)) {
+            let old_center = g.center;
+            if old_center == Some((cx, cz)) {
                 return;
             }
             g.center = Some((cx, cz));
+            // A teleport or dimension change queues a fresh view of hundreds of chunks.
+            // Reset network guests back to ACK-paced slow-start instead of blasting
+            // `max_unacknowledged * chunks_per_tick` (up to 640 chunks) unacknowledged.
+            let jumped = match old_center {
+                Some((ox, oz)) => {
+                    (cx - ox).abs().max((cz - oz).abs()) > CHUNK_TELEPORT_JUMP_DISTANCE
+                }
+                None => g.first_batch_sent,
+            };
+            if jumped && g.address != super::conn::MEMORY_ADDRESS {
+                g.max_unacknowledged = g.max_unacknowledged.min(1);
+                g.chunks_per_tick = g.chunks_per_tick.min(CHUNK_INITIAL_PER_TICK);
+                g.batch_quota = g.batch_quota.min(CHUNK_INITIAL_PER_TICK);
+                g.stale_batches = g.unacknowledged;
+            }
             if g.center_sent.take() != Some((cx, cz)) {
                 g.send(&C::SetChunkCacheCenter(play::SetChunkCacheCenter {
                     x: cx,
@@ -4770,11 +4838,12 @@ impl Hub {
             if self.ticks <= g.placed_at + 1 || g.unacknowledged >= g.max_unacknowledged {
                 return None;
             }
+            let pace_cap = chunk_pacing_cap(g)?;
             g.batch_quota = (g.batch_quota + g.chunks_per_tick).min(g.chunks_per_tick.max(1.0));
             if g.batch_quota < 1.0 || (g.chunk_queue.is_empty() && g.far_queue.is_empty()) {
                 return None;
             }
-            Some(g.batch_quota.floor() as usize)
+            Some((g.batch_quota.floor() as usize).min(pace_cap))
         })?;
         let g = &self.guests[i];
         // The integrated server's own player, still on the loading screen.
@@ -6432,21 +6501,78 @@ impl Hub {
                         // Worker decoding can put a batch's start and finish on different
                         // frames. Keep the in-process owner at the usual cap so waiting
                         // for a frame cannot throttle delivery to one column per tick.
-                        g.chunks_per_tick = if g.address == super::conn::MEMORY_ADDRESS {
-                            MAX_CHUNKS_PER_TICK
-                        } else if p.chunks_per_tick.is_nan() {
+                        if g.address == super::conn::MEMORY_ADDRESS {
+                            g.chunks_per_tick = MAX_CHUNKS_PER_TICK;
+                            if g.unacknowledged == 0 {
+                                g.batch_quota = 1.0;
+                            }
+                            g.max_unacknowledged = 10;
+                            return;
+                        }
+                        if g.stale_batches > 0 {
+                            g.stale_batches -= 1;
+                            if g.unacknowledged == 0 {
+                                g.batch_quota = 1.0;
+                            }
+                            return;
+                        }
+                        let requested = if p.chunks_per_tick.is_nan() {
                             0.01
                         } else {
                             p.chunks_per_tick.clamp(0.01, MAX_CHUNKS_PER_TICK)
                         };
+                        let congested = chunk_is_throttled(g);
+                        if congested {
+                            let damped = (g.chunks_per_tick * 0.5).max(CHUNK_THROTTLE_BATCH as f32);
+                            g.chunks_per_tick = requested.min(damped);
+                            g.max_unacknowledged = g.max_unacknowledged.saturating_sub(1).max(1);
+                        } else {
+                            let growth_cap = (g.chunks_per_tick * CHUNK_MAX_RATE_GROWTH)
+                                .max(CHUNK_INITIAL_PER_TICK);
+                            g.chunks_per_tick = requested.min(growth_cap);
+                            g.max_unacknowledged = (g.max_unacknowledged + 1).min(10);
+                        }
                         if g.unacknowledged == 0 {
                             g.batch_quota = 1.0;
                         }
-                        g.max_unacknowledged = 10;
                     });
                 }
                 S::Pong(p) => {
-                    self.anticheat_pong(i, p.id);
+                    let heard = self.anticheat_pong(i, p.id);
+                    let ticks = self.ticks;
+                    self.guests.update(i, |g| {
+                        // The pings still out when this one was answered, by tick
+                        // distance: the record's own count misses those sent before
+                        // the first pong made it, and would seed the baseline at 0.
+                        // A mod's ping has its own id, which says nothing of the queue.
+                        if let Some(last) = g
+                            .record
+                            .as_deref()
+                            .and_then(|r| r.last_pinged())
+                            .filter(|_| heard)
+                        {
+                            let unanswered = last.saturating_sub(u64::from(p.id as u32));
+                            match g.chunk_baseline_pings {
+                                None => {
+                                    g.chunk_baseline_pings = Some(unanswered);
+                                    g.chunk_baseline_tick = ticks;
+                                }
+                                Some(base) if unanswered < base => {
+                                    g.chunk_baseline_pings = Some(unanswered);
+                                    g.chunk_baseline_tick = ticks;
+                                }
+                                Some(base)
+                                    if unanswered > base
+                                        && g.unacknowledged == 0
+                                        && ticks.saturating_sub(g.chunk_baseline_tick) >= 100 =>
+                                {
+                                    g.chunk_baseline_pings = Some(base + 1);
+                                    g.chunk_baseline_tick = ticks;
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
                     // The event only tells the mods, and only of an answer to a ping the server
                     // sent (used up by it): nothing is queued for the rest, or with no listener.
                     // Without a listener the ledger is still kept, so one listening later is not

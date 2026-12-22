@@ -310,6 +310,9 @@ impl Hub {
         {
             return;
         }
+        let Some(pace_cap) = super::super::hub::chunk_pacing_cap(g) else {
+            return;
+        };
         let Some(view) = g.viewed.views.get(&self.config.dimension) else {
             return;
         };
@@ -320,7 +323,7 @@ impl Hub {
         let room = (cap.loaded_per_player as usize).saturating_sub(view.sent.len());
         let level = view.level;
         let rules = self.terrain_rules(g.conn);
-        let budget = (g.batch_quota.floor() as usize).min(room);
+        let budget = (g.batch_quota.floor() as usize).min(room).min(pace_cap);
         let taken: Vec<(usize, &Chunk)> = view
             .queue
             .iter()
