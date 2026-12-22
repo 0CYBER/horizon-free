@@ -889,7 +889,8 @@ enum Cmd {
     /// on|off, prune-old-versions on|off (delete old versions after an install, keeping the
     /// ones instances use and the newest few), keep-versions N (how many of the
     /// newest to keep; "default" is 2), proxy http://host:port|socks5://host:port
-    /// ("default" removes it), while-playing stay|minimize|hide (what the window does while the game runs), language
+    /// ("default" removes it), custom-cert-path PATH|default (a PEM or DER certificate;
+    /// "default" removes it), while-playing stay|minimize|hide (what the window does while the game runs), language
     /// system|en|fr|ru|de|zh|es|uk|pl (the window's language; system follows the computer's), accent
     /// violet|blue|teal|green|amber|red|pink|#rrggbb|DEGREES (a named accent, any colour, or any
     /// hue), background PATH (a picture behind Home; "default"
@@ -1063,7 +1064,7 @@ pub fn command() -> clap::Command {
 pub const AI_COMMANDS: [&str; 2] = ["mcp", "agent-config"];
 
 /// The keys `settings` sets.
-const SETTING_KEYS: [&str; 13] = [
+const SETTING_KEYS: [&str; 14] = [
     "selected-version",
     "minecraft-dir",
     "server-dir",
@@ -1072,6 +1073,7 @@ const SETTING_KEYS: [&str; 13] = [
     "keep-versions",
     "game-architecture",
     "proxy",
+    "custom-cert-path",
     "while-playing",
     "language",
     "accent",
@@ -1178,6 +1180,14 @@ fn set_setting(s: &mut backend::Settings, key: &str, value: &str) -> Result<(), 
                 return Err(why);
             } else {
                 s.proxy = Some(value.trim().to_string());
+            }
+        }
+        "custom-cert-path" => {
+            if value == "default" || value.is_empty() {
+                s.custom_cert_path = None;
+            } else {
+                horizon_launcher::proxy::validate_cert_file(value)?;
+                s.custom_cert_path = Some(value.to_string());
             }
         }
         _ => return Err(format!("No setting {key}.")),
@@ -1841,7 +1851,10 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 } else {
                     set_setting(&mut settings, &key, &value)?;
                     settings.save()?;
-                    horizon_launcher::proxy::announce(settings.proxy.clone());
+                    horizon_launcher::proxy::announce(
+                        settings.proxy.clone(),
+                        settings.custom_cert_path.clone(),
+                    );
                 }
             }
             let all = settings_json(&settings);

@@ -11,6 +11,7 @@ pub(super) fn settings_json(s: &backend::Settings) -> serde_json::Value {
         "keep_versions": s.keep_newest(),
         "game_args": s.game_args,
         "proxy": s.proxy,
+        "custom_cert_path": s.custom_cert_path,
         "desktop_entry": s.desktop_entry.unwrap_or(true),
         "cli_path": s.cli_path.unwrap_or(true),
         "while_playing": s.while_playing.name(),

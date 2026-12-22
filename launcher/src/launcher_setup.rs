@@ -255,6 +255,18 @@ impl Launcher {
             ),
             proxy_focused: false,
             proxy_focus: cx.focus_handle(),
+            cert_input: line_edit::LineEdit::new(
+                settings.custom_cert_path.clone().unwrap_or_default(),
+                256,
+                44,
+            ),
+            cert_focused: false,
+            cert_error: settings.custom_cert_path.as_ref().and_then(|path| {
+                horizon_launcher::proxy::validate_cert_file(path)
+                    .err()
+                    .map(|err| tr(&err).to_string())
+            }),
+            cert_focus: cx.focus_handle(),
             settings,
             settings_save_error: migration_error,
             links: backend::Links::default(),

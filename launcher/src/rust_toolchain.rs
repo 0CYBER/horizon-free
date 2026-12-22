@@ -392,6 +392,9 @@ impl Toolchain {
         }
         if let Some(proxy) = proxy {
             cmd.env("CARGO_HTTP_PROXY", proxy);
+            if let Some(cert) = crate::proxy::cert_for_programs() {
+                cmd.env("CARGO_HTTP_CAINFO", cert);
+            }
         }
         // These are the launcher's own settings, so add them after removing the player's Cargo
         // target overrides. The ARM64 target's linker is LLVM-MinGW's Clang driver; Rust and cc

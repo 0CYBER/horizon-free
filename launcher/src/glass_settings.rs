@@ -72,7 +72,7 @@ const INDEX: [&[&str]; 10] = [
         "Update mods automatically",
         "Memory",
     ],
-    &["Proxy"],
+    &["Proxy", "Custom Certificate"],
     &["Storage", "Disk space", "Cache"],
     &["Data collection", "Telemetry", "Crash reports"],
     &["No AI", "Agents", "MCP"],
@@ -693,7 +693,9 @@ impl Launcher {
         let launcher = section(0)
             .child(self.language_row(cx))
             .child(self.while_playing_row(n, cx));
-        let network = section(5).child(self.proxy_row(n, cx));
+        let network = section(5)
+            .child(self.proxy_row(n, cx))
+            .child(self.cert_row(n + 1, cx));
         let game = section(4)
             .child(self.game_architecture_row(n, cx))
             .child(self.game_args_row(n + 1, cx))

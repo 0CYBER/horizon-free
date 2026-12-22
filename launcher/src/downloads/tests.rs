@@ -5,6 +5,22 @@ use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
 };
+const TEST_PEM: &str = r#"-----BEGIN CERTIFICATE-----
+MIICbjCCAfOgAwIBAgIQYvYybOXE42hcG2LdnC6dlTAKBggqhkjOPQQDAzB4MQsw
+CQYDVQQGEwJFUzERMA8GA1UECgwIRk5NVC1SQ00xDjAMBgNVBAsMBUNlcmVzMRgw
+FgYDVQRhDA9WQVRFUy1RMjgyNjAwNEoxLDAqBgNVBAMMI0FDIFJBSVogRk5NVC1S
+Q00gU0VSVklET1JFUyBTRUdVUk9TMB4XDTE4MTIyMDA5MzczM1oXDTQzMTIyMDA5
+MzczM1oweDELMAkGA1UEBhMCRVMxETAPBgNVBAoMCEZOTVQtUkNNMQ4wDAYDVQQL
+DAVDZXJlczEYMBYGA1UEYQwPVkFURVMtUTI4MjYwMDRKMSwwKgYDVQQDDCNBQyBS
+QUlaIEZOTVQtUkNNIFNFUlZJRE9SRVMgU0VHVVJPUzB2MBAGByqGSM49AgEGBSuB
+BAAiA2IABPa6V1PIyqvfNkpSIeSX0oNnnvBlUdBeh8dHsVnyV0ebAAKTRBdp20LH
+sbI6GA60XYyzZl2hNPk2LEnb80b8s0RpRBNm/dfF/a82Tc4DTQdxz69qBdKiQ1oK
+Um8BA06Oi6NCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYD
+VR0OBBYEFAG5L++/EYZg8k/QQW6rcx/n0m5JMAoGCCqGSM49BAMDA2kAMGYCMQCu
+SuMrQMN0EfKVrRYj3k4MGuZdpSRea0R7/DjiT8ucRRcRTBQnJlU5dUoDzBOQn5IC
+MQD6SmxgiHPz7riYYqnOK8LZiqZwMR2vsJRM60/G49HzYqc8/5MuB1xJAWdpEgJy
+v+c=
+-----END CERTIFICATE-----"#;
 type Request = (String, Option<(u64, u64)>);
 #[derive(Default)]
 struct State {
@@ -543,7 +559,13 @@ async fn benchmark_download_pipeline() {
     for file in artifacts {
         assert_eq!(fs::read(file.path).await.unwrap(), body);
     }
-    println!("DOWNLOAD_BENCH mode={mode} files=2000 bytes={} seconds={elapsed:.4} mib_s={:.4} accepted_connections={} peak_requests={}",2000*body.len(),(2000*body.len()) as f64/(1<<20) as f64/elapsed,server.state.accepted.load(Relaxed),server.state.peak.load(Relaxed));
+    println!(
+        "DOWNLOAD_BENCH mode={mode} files=2000 bytes={} seconds={elapsed:.4} mib_s={:.4} accepted_connections={} peak_requests={}",
+        2000 * body.len(),
+        (2000 * body.len()) as f64 / (1 << 20) as f64 / elapsed,
+        server.state.accepted.load(Relaxed),
+        server.state.peak.load(Relaxed)
+    );
 }
 #[tokio::test]
 #[ignore = "daily"]
@@ -1180,4 +1202,57 @@ fn valid_sync_stops_hashing_once_the_stop_flag_is_signalled() {
     stop.store(true, Relaxed);
     let error = valid_sync(&sha1, Some(body.len() as u64), &path, 8, &stop).unwrap_err();
     assert_eq!(error.message, CANCELLED);
+}
+#[test]
+fn cached_client_rebuilds_when_certificate_contents_change() {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::proxy::announce(None, None);
+        }
+    }
+    let _lock = crate::proxy::TLS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // Always restore the global TLS setting, even if the test panics.
+    let _restore = Restore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cert_path = dir.path().join("cert.pem");
+    std::fs::write(&cert_path, TEST_PEM).unwrap();
+
+    // Set the cert (no proxy) so `client_for_proxy` takes the non-fast path and
+    // caches a cert-bearing client under a key that includes the cert's metadata.
+    crate::proxy::announce(None, Some(cert_path.to_str().unwrap().to_owned()));
+
+    let engine = Downloader::new(config()).unwrap();
+
+    // First call: builds and caches a client.
+    let _first = engine.client_for_proxy(None).unwrap();
+    let key1 = engine
+        .clients
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .proxy
+        .as_ref()
+        .map(|(k, _)| k.clone());
+    assert!(key1.is_some(), "a cert-bearing client should be cached");
+
+    // Rewrite the same path with a new mtime (same contents, same size).
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(&cert_path, TEST_PEM).unwrap();
+
+    // Second call: the cache key must change, so the client is rebuilt.
+    let _second = engine.client_for_proxy(None).unwrap();
+    let key2 = engine
+        .clients
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .proxy
+        .as_ref()
+        .map(|(k, _)| k.clone());
+    assert_ne!(
+        key1, key2,
+        "changing the certificate file's mtime must invalidate the cached reqwest client"
+    );
 }

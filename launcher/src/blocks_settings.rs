@@ -306,6 +306,7 @@ impl Launcher {
                     .child(self.while_playing_row(n + 3, cx))
                     .child(group("Network", "globe"))
                     .child(self.proxy_row(n + 4, cx))
+                    .child(self.cert_row(n + 5, cx))
                     .child(group("Game", "gamepad"))
                     .child(self.game_architecture_row(n + 5, cx))
                     .child(self.game_args_row(n + 6, cx))
@@ -722,13 +723,115 @@ impl Launcher {
         )
     }
 
+    /// Settings' Custom Certificate row: the path to a self-signed cert.
+    pub(crate) fn cert_row(&self, n: usize, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let focused = self.cert_focused;
+        let glass = glass_ui::flat();
+        let placeholder = tr("Path to certificate (PEM/DER)");
+        let field = div()
+            .id("cert-path")
+            .track_focus(&self.cert_focus)
+            .flex()
+            .items_center()
+            .w(px(300.))
+            .h(px(30.))
+            .px(px(12.))
+            .overflow_hidden()
+            .border_2()
+            .border_color(if focused { t.accent } else { t.outline })
+            .bg(t.well)
+            .font_family(theme::MONO)
+            .text_size(px(12.))
+            .cursor_text()
+            .child(if glass {
+                line_edit::content_in_width(&self.cert_input, &t, focused, placeholder)
+            } else {
+                line_edit::content_with(
+                    &self.cert_input,
+                    &t,
+                    focused,
+                    false,
+                    false,
+                    placeholder.into(),
+                )
+            })
+            .child(crate::pad_nav::field(&self.cert_focus))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                window.focus(&this.cert_focus, cx);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                match line_edit::handle(&mut this.cert_input, ev, cx) {
+                    line_edit::Key::Pass => return,
+                    line_edit::Key::Escape => window.blur(cx),
+                    line_edit::Key::Edited => this.save_cert(),
+                    _ => {}
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        let field = line_edit::mouse(field, cx, |this| &mut this.cert_input);
+        let detail = match (&self.cert_error, focused) {
+            (Some(err), false) => div()
+                .text_color(t.danger)
+                .child(err.clone())
+                .into_any_element(),
+            _ => div()
+                .child(tr(
+                    "Path to a custom certificate file to trust (e.g. for a local proxy). \
+     WARNING: This certificate will be trusted for ALL launcher HTTPS requests, including Microsoft sign-in. \
+     Empty means none: SSL_CERT_FILE is used instead when the launcher was started with one.",
+                ))
+                .into_any_element(),
+        };
+
+        if glass {
+            return glass_ui::setting_row_stacked(
+                tr("Custom Certificate"),
+                Some(detail),
+                glass_ui::wide_field(field, focused).into_any_element(),
+            );
+        }
+        index_row(
+            n,
+            tr("Custom Certificate"),
+            Some(detail),
+            Some(field.into_any_element()),
+            &t,
+        )
+    }
+
     /// Keeps the Proxy field in `settings.json`, and tells the parts that build their own agents
     /// (`horizon-port-pack`) which proxy to use.
     pub(crate) fn save_proxy(&mut self) {
         let value = self.proxy_input.text().trim().to_owned();
         self.settings.proxy = (!value.is_empty()).then_some(value);
         self.save_settings();
-        horizon_launcher::proxy::announce(self.settings.proxy.clone());
+        horizon_launcher::proxy::announce(
+            self.settings.proxy.clone(),
+            self.settings.custom_cert_path.clone(),
+        );
+    }
+
+    /// Keeps the Certificate field in `settings.json` and validates the path.
+    pub(crate) fn save_cert(&mut self) {
+        let value = self.cert_input.text().trim().to_owned();
+        self.cert_error = None;
+
+        if !value.is_empty() {
+            if let Err(err) = horizon_launcher::proxy::validate_cert_file(&value) {
+                self.cert_error = Some(tr(&err).to_string());
+                return;
+            }
+        }
+
+        self.settings.custom_cert_path = (!value.is_empty()).then_some(value);
+        self.save_settings();
+        horizon_launcher::proxy::announce(
+            self.settings.proxy.clone(),
+            self.settings.custom_cert_path.clone(),
+        );
     }
 
     /// Settings' Microsoft accounts: who is signed in and plays, the sign-in with its code. The

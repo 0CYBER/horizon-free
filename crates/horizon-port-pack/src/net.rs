@@ -12,8 +12,9 @@
 //! (`keep`), so the two agree whatever the player set — and there is one copy of the rules to
 //! change when they need it.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use ureq::rustls;
 
 /// What the launcher set, when it did.
 static PROXY: Mutex<Option<String>> = Mutex::new(None);
@@ -21,6 +22,15 @@ static PROXY: Mutex<Option<String>> = Mutex::new(None);
 /// Agents kept for reuse, named by the part that asked and the proxy they use: a fresh `Agent`
 /// starts a new connection pool, so building one per request costs a handshake per file.
 static KEPT: Mutex<Option<HashMap<String, ureq::Agent>>> = Mutex::new(None);
+
+static TLS_CONFIG: Mutex<Option<Arc<rustls::ClientConfig>>> = Mutex::new(None);
+static CONFIG_VERSION: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_tls_config(config: Option<Arc<rustls::ClientConfig>>) {
+    *lock(&TLS_CONFIG) = config;
+    CONFIG_VERSION.fetch_add(1, Ordering::Relaxed);
+    *lock(&KEPT) = None;
+}
 
 /// The proxy to use from now on: the launcher's setting, or None to fall back to the environment.
 /// The agents built so far are dropped when it changes, since they hold the address it replaces.
@@ -51,11 +61,11 @@ pub fn spec_for(url: &str) -> Option<String> {
 /// downloads (such as SDK mirrors) are not aborted mid-transfer.
 pub fn agent(url: &str) -> ureq::Agent {
     keep("port-pack", spec_for(url).as_deref(), |proxy| {
-        let builder = ureq::AgentBuilder::new().timeout_read(std::time::Duration::from_secs(30));
-        match proxy {
-            Some(proxy) => builder.proxy(proxy).build(),
-            None => builder.build(),
-        }
+        configure_builder(
+            ureq::AgentBuilder::new().timeout_read(std::time::Duration::from_secs(30)),
+            proxy,
+        )
+        .build()
     })
 }
 
@@ -63,13 +73,13 @@ pub fn agent(url: &str) -> ureq::Agent {
 /// per-read stalls and overall request time so slow-drip responses cannot hang verification.
 pub(crate) fn lookup_agent(url: &str) -> ureq::Agent {
     keep("port-pack-lookup", spec_for(url).as_deref(), |proxy| {
-        let builder = ureq::AgentBuilder::new()
-            .timeout_read(std::time::Duration::from_secs(30))
-            .timeout(std::time::Duration::from_secs(60));
-        match proxy {
-            Some(proxy) => builder.proxy(proxy).build(),
-            None => builder.build(),
-        }
+        configure_builder(
+            ureq::AgentBuilder::new()
+                .timeout_read(std::time::Duration::from_secs(30))
+                .timeout(std::time::Duration::from_secs(60)),
+            proxy,
+        )
+        .build()
     })
 }
 
@@ -98,14 +108,14 @@ pub(crate) fn get_from_hosts(
             "port-pack-no-redirect",
             spec_for(address).as_deref(),
             |proxy| {
-                let builder = ureq::AgentBuilder::new()
-                    .timeout_read(std::time::Duration::from_secs(30))
-                    .timeout(crate::fetch::MAX_TRANSFER)
-                    .redirects(0);
-                match proxy {
-                    Some(proxy) => builder.proxy(proxy).build(),
-                    None => builder.build(),
-                }
+                configure_builder(
+                    ureq::AgentBuilder::new()
+                        .timeout_read(std::time::Duration::from_secs(30))
+                        .timeout(crate::fetch::MAX_TRANSFER)
+                        .redirects(0),
+                    proxy,
+                )
+                .build()
             },
         );
         match agent
@@ -228,6 +238,21 @@ fn checked_url(address: &str, hosts: &[&str]) -> Result<url::Url, String> {
     Ok(url)
 }
 
+/// Applies the shared TLS configuration and proxy to a `ureq::AgentBuilder`.
+/// This ensures all agents use the same trust rules and routing.
+pub fn configure_builder(
+    mut builder: ureq::AgentBuilder,
+    proxy: Option<ureq::Proxy>,
+) -> ureq::AgentBuilder {
+    if let Some(p) = proxy {
+        builder = builder.proxy(p);
+    }
+    if let Some(config) = lock(&TLS_CONFIG).as_ref() {
+        builder = builder.tls_config(config.clone());
+    }
+    builder
+}
+
 /// The agent `url` is fetched with, built by `build` and then kept for the next request that names
 /// the same `slot` and proxy: a fresh `Agent` starts a new connection pool, so building one per
 /// request is a handshake per file, and a modpack's jars are fetched one after another.
@@ -239,12 +264,13 @@ pub fn keep(
     let proxy = spec.and_then(parse);
     // An address that isn't a proxy is used as none, and remembered as none.
     let key = format!(
-        "{slot} {}",
+        "{slot} {} v{}",
         if proxy.is_some() {
             spec.unwrap_or_default()
         } else {
             ""
-        }
+        },
+        CONFIG_VERSION.load(Ordering::Relaxed)
     );
     if let Some(agent) = lock(&KEPT).as_ref().and_then(|kept| kept.get(&key)) {
         return agent.clone();

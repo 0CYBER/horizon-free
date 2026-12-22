@@ -188,6 +188,7 @@ fn request_through(
     if let Some(proxy) = proxy {
         agent = agent.proxy(proxy);
     }
+    agent = crate::proxy::tls_config(agent);
     Request {
         inner: agent.build().request(method, url),
         proxied,
