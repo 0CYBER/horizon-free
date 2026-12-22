@@ -1962,9 +1962,8 @@ fn stream_pcm_growth_waits_for_other_stream_slack_to_trim() {
     assert_eq!(first.grow(4, 12, &|| false), Some(12));
     assert!(!first.record_len(4));
 
-    let budget_b = budget.clone();
     let second = std::thread::spawn(move || {
-        let mut pcm = StreamPcm::new(budget_b);
+        let mut pcm = StreamPcm::new(budget);
         pcm.grow(8, 8, &|| false)
     });
 
