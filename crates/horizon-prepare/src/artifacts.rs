@@ -2357,7 +2357,6 @@ mod tests {
             version_json: Some(own.join("meta/9.9.json")),
             client_jar: Some(own.join("instance/minecraft.jar")),
             libraries_dir: Some(own.join("shared/libs")),
-            assets_dir: None,
             ..Default::default()
         };
         let lock = Lock::read(&fixture.target).unwrap();
