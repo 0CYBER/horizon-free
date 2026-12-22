@@ -387,21 +387,13 @@ mod resource_wire_tests {
         assert_eq!(decoded.kind(), crate::PackageKind::Content);
         assert_eq!(decoded.side(), crate::Side::Both);
         assert!(decoded.depends_on("other"));
-        assert_eq!(decoded.dependencies()[0].version(), "^1");
-        assert_eq!(
-            decoded.dependencies()[0].kind(),
-            crate::DependencyKind::Optional
-        );
-        assert_eq!(
-            decoded.dependencies()[0].order(),
-            crate::DependencyOrder::Before
-        );
-        assert_eq!(decoded.dependencies()[0].side(), crate::Side::Server);
-        assert_eq!(decoded.dependencies()[0].reason(), Some("Shared library"));
-        assert_eq!(
-            decoded.dependencies()[0].url(),
-            Some("https://example.org/library")
-        );
+        let dependency = &decoded.dependencies()[0];
+        assert_eq!(dependency.version(), "^1");
+        assert_eq!(dependency.kind(), crate::DependencyKind::Optional);
+        assert_eq!(dependency.order(), crate::DependencyOrder::Before);
+        assert_eq!(dependency.side(), crate::Side::Server);
+        assert_eq!(dependency.reason(), Some("Shared library"));
+        assert_eq!(dependency.url(), Some("https://example.org/library"));
         assert_eq!(decoded.name(), "Test");
         assert_eq!(decoded.homepage(), Some("https://example.org"));
         assert_eq!(decoded.runtime(), Some(crate::PackageRuntime::Wasm));
