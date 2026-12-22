@@ -33,6 +33,7 @@ pub struct WorldDrawn<'a> {
     pub quad_indices: &'a wgpu::Buffer,
     pub block_sprites: BlockSpriteArrays<'a>,
     pub look: WorldLook,
+    pub shader_pack_active: bool,
 }
 /// The sky, fog, light and water the frame was drawn under: the environment values the world's
 /// shaders (and a shader pack's uniforms) are built from, for a mod pass that should match them.

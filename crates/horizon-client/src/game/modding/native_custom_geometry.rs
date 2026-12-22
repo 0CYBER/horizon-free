@@ -254,6 +254,41 @@ impl Game<'_> {
             .map_err(PipelineDrawError::Pipeline)?;
         draw.pipeline_screen(slot)
     }
+    /// Supply a per-frame shader-pack uniform declared by a registered pipeline's `PackBinding`.
+    /// Unknown names or mismatched types are ignored without panicking.
+    pub(super) fn native_world_draw_set_pack_uniform(
+        &self,
+        draw: &mut WorldGeometry,
+        name: &str,
+        value: mod_api::PackUniformValue,
+    ) {
+        if let Some((static_name, expected_ty)) =
+            horizon_client_render::mod_pipelines::lookup_pack_uniform(name)
+            && expected_ty == value.ty()
+        {
+            draw.set_pack_uniform(static_name, value);
+        }
+    }
+    /// Report how the active shader pack (if any) handles `pipeline`.
+    pub(super) fn native_world_draw_pack_override_state(
+        &self,
+        pipeline: RenderPipelineRef,
+    ) -> mod_api::PackOverrideState {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return mod_api::PackOverrideState::Inactive;
+        };
+        if renderer.shader_pack_kind().is_none() {
+            return mod_api::PackOverrideState::Inactive;
+        }
+        let Ok(slot) = self.pack.render.mod_pipelines.slot(pipeline) else {
+            return mod_api::PackOverrideState::Fallback;
+        };
+        if renderer.pack_bound_mod_slots().contains(&(slot as usize)) {
+            mod_api::PackOverrideState::PackProgram
+        } else {
+            mod_api::PackOverrideState::Fallback
+        }
+    }
     /// Queue a write into a mod pipeline's buffer, or refuse it whole: the handle is checked
     /// against the published pipelines, the place and range against its buffers.
     pub(super) fn native_world_draw_write_pipeline_buffer(

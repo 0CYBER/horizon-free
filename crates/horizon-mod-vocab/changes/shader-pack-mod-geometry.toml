@@ -1,0 +1,18 @@
+ids = [
+  "method:Hooks::register_render_pipelines",
+  "type:RenderPipeline",
+  "type:PipelineGeometryClass",
+  "type:PackPassSlot",
+  "type:PackDepthTarget",
+  "type:PackUniformType",
+  "type:PackUniformDecl",
+  "type:PackUniformValue",
+  "type:PackGlslInput",
+  "type:PackBinding",
+  "type:PackOverrideState",
+  "method:prelude::ClientOptionsClientHost::shader_pack_active",
+  "method:WorldDrawContext::set_pack_uniform",
+  "method:WorldDrawContext::pack_override_state",
+]
+why = "Lets client mods declare shader-pack geometry classes, depth_write, and optional pack bindings (program fallback chains, defines, auxiliary depth targets, per-frame uniforms, GLSL vertex inputs) on RenderPipeline, query whether a shader pack is active, and submit per-frame pack uniforms while routing mod world geometry through the active shader pack."
+migrate = "Rebuild wasm mods that implement Hooks::register_render_pipelines against the updated RenderPipeline wire layout; Rust source calling RenderPipeline::new requires no changes (defaults to PipelineGeometryClass::Basic, depth_write = false, pack_binding = None)."

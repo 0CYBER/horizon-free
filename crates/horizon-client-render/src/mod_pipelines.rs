@@ -11,10 +11,12 @@
 //! from the quad's vanilla-space colour and to the frame, which stores vanilla's 2.2 encoding
 //! in every format the renderer draws today.
 use mod_api::{
-    Identifier, PipelineBlend, PipelineBuffer, PipelineTexture, PipelineTextureError,
-    RenderPipeline, RenderPipelineError, RenderPipelineRef, WorldDepth,
+    Identifier, PackBinding, PackPassSlot, PackUniformType, PipelineBlend, PipelineBuffer,
+    PipelineGeometryClass, PipelineTexture, PipelineTextureError, RenderPipeline,
+    RenderPipelineError, RenderPipelineRef, WorldDepth,
 };
 use naga::valid::{Capabilities, ValidationFlags, Validator};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The folder under each namespace's `shaders` the WGSL fragment files are read from.
@@ -271,18 +273,304 @@ pub const VERTEX_ENTRY: &str = "horizon_vs_pipeline";
 pub const FRAGMENT_ENTRY: &str = "horizon_fs_pipeline";
 
 static REGISTERED: OnceLock<Vec<RenderPipeline>> = OnceLock::new();
+static UNIFORM_LOOKUP: OnceLock<HashMap<&'static str, (&'static str, PackUniformType)>> =
+    OnceLock::new();
+
+/// Built-in Iris/OptiFine sampler names that mod `PackBinding` depth targets may not claim.
+const RESERVED_PACK_SAMPLERS: &[&str] = &[
+    "texture",
+    "gtexture",
+    "tex",
+    "lightmap",
+    "normals",
+    "specular",
+    "noisetex",
+    "depthtex0",
+    "depthtex1",
+    "depthtex2",
+    "shadow",
+    "watershadow",
+    "shadowtex0",
+    "shadowtex1",
+    "shadowtex0HW",
+    "shadowtex1HW",
+    "horizonWaterMask",
+];
+
+fn is_reserved_pack_sampler(name: &str) -> bool {
+    horizon_shaders::buffer_index(name).is_some()
+        || horizon_shaders::shadow_color(name).is_some()
+        || RESERVED_PACK_SAMPLERS.contains(&name)
+}
+
+fn is_reserved_pack_uniform(name: &str) -> bool {
+    crate::gfx::pack_uniforms::NAMES.contains(&name)
+        || horizon_shaders::DRAW_UNIFORMS
+            .iter()
+            .any(|(reserved, _)| *reserved == name)
+        || name.starts_with("hz_")
+}
+
+/// Validates every registered pipeline's optional [`PackBinding`] for GLSL syntax, reserved
+/// Iris/OptiFine sampler and uniform names, and cross-mod collisions on defines, depth-target
+/// samplers, depth-target ids, and uniforms. Pipelines whose binding is invalid are logged and
+/// dropped. Sharing a [`mod_api::PackDepthTarget::id`] across pipelines owned by the same mod
+/// is permitted.
+pub fn validate_pack_bindings(pipelines: &mut Vec<RenderPipeline>) {
+    let mut defines: HashMap<String, (String, String)> = HashMap::new();
+    let mut depth_samplers = HashMap::new();
+    let mut depth_ids: HashMap<String, String> = HashMap::new();
+    let mut uniforms: HashMap<String, (String, Option<String>, PackUniformType)> = HashMap::new();
+    let mut kept = Vec::with_capacity(pipelines.len());
+
+    for pipeline in std::mem::take(pipelines) {
+        let Some(binding) = &pipeline.pack_binding else {
+            kept.push(pipeline);
+            continue;
+        };
+        let owner = pipeline.owner();
+        let refusal = validate_one_pack_binding(
+            owner,
+            binding,
+            &defines,
+            &depth_samplers,
+            &depth_ids,
+            &uniforms,
+        );
+        if let Err(reason) = refusal {
+            log::warn!(
+                "register_render_pipelines: mod {owner}: pipeline {} pack_binding refused: {reason}",
+                pipeline.id
+            );
+            continue;
+        }
+        for (name, value) in &binding.defines {
+            defines
+                .entry(name.clone())
+                .or_insert_with(|| (owner.to_owned(), value.clone()));
+        }
+        if let Some(target) = &binding.depth_target {
+            depth_samplers
+                .entry(target.sampler.clone())
+                .or_insert_with(|| (owner.to_owned(), target.id.clone()));
+            depth_ids
+                .entry(target.id.clone())
+                .or_insert_with(|| owner.to_owned());
+        }
+        for uniform in &binding.frame_uniforms {
+            uniforms
+                .entry(uniform.name.clone())
+                .or_insert_with(|| (owner.to_owned(), None, uniform.ty));
+            if let Some(prev) = &uniform.previous_name {
+                uniforms
+                    .entry(prev.clone())
+                    .or_insert_with(|| (owner.to_owned(), Some(uniform.name.clone()), uniform.ty));
+            }
+        }
+        kept.push(pipeline);
+    }
+    *pipelines = kept;
+}
+
+fn validate_one_pack_binding(
+    owner: &str,
+    binding: &PackBinding,
+    defines: &HashMap<String, (String, String)>,
+    depth_samplers: &HashMap<String, (String, String)>,
+    depth_ids: &HashMap<String, String>,
+    uniforms: &HashMap<String, (String, Option<String>, PackUniformType)>,
+) -> Result<(), String> {
+    binding.validate_syntax()?;
+    for (name, value) in &binding.defines {
+        if let Some((other, prev_value)) = defines.get(name) {
+            if other != owner {
+                return Err(format!(
+                    "define `{name}` collides between mod `{other}` and mod `{owner}`"
+                ));
+            }
+            if prev_value != value {
+                return Err(format!(
+                    "define `{name}` redeclared with conflicting value (`{prev_value}` vs `{value}`)"
+                ));
+            }
+        }
+    }
+    if let Some(target) = &binding.depth_target {
+        if is_reserved_pack_sampler(&target.sampler) {
+            return Err(format!(
+                "depth target sampler `{}` collides with a reserved shader-pack sampler",
+                target.sampler
+            ));
+        }
+        if let Some((other, id)) = depth_samplers.get(&target.sampler)
+            && (other != owner || id != &target.id)
+        {
+            return Err(format!(
+                "depth target sampler `{}` collides between mod `{other}` and mod `{owner}`",
+                target.sampler
+            ));
+        }
+        if let Some(other) = depth_ids.get(&target.id)
+            && other != owner
+        {
+            return Err(format!(
+                "depth target id `{}` collides between mod `{other}` and mod `{owner}`",
+                target.id
+            ));
+        }
+    }
+    for uniform in &binding.frame_uniforms {
+        for uname in std::iter::once(uniform.name.as_str()).chain(uniform.previous_name.as_deref())
+        {
+            if is_reserved_pack_uniform(uname) {
+                return Err(format!(
+                    "uniform `{uname}` collides with a reserved shader-pack uniform"
+                ));
+            }
+            let source = (uname != uniform.name).then_some(&uniform.name);
+            if let Some((other, previous_of, prev_ty)) = uniforms.get(uname) {
+                if other != owner || previous_of.as_ref() != source {
+                    return Err(format!(
+                        "uniform `{uname}` collides between mod `{other}` and mod `{owner}`"
+                    ));
+                }
+                if *prev_ty != uniform.ty {
+                    return Err(format!(
+                        "uniform `{uname}` redeclared with conflicting type ({prev_ty:?} vs {:?})",
+                        uniform.ty
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Publish the mods' registrations once at startup, as `register_render_pipelines` left them:
 /// each id once, in a namespace its mod owns. A pipeline's place in the list is its slot.
-pub fn register(pipelines: Vec<RenderPipeline>) {
+pub fn register(mut pipelines: Vec<RenderPipeline>) {
+    validate_pack_bindings(&mut pipelines);
     if REGISTERED.set(pipelines).is_err() {
         log::warn!("Render pipelines already registered; keeping the first list");
     }
 }
 
 /// The registered pipelines; none until registration publishes them.
-fn registered() -> &'static [RenderPipeline] {
+pub fn registered() -> &'static [RenderPipeline] {
     REGISTERED.get().map_or(&[], Vec::as_slice)
+}
+
+/// O(1) lookup of a declared mod shader-pack uniform name and its expected [`PackUniformType`],
+/// returning a `&'static str` key so per-frame submission allocates nothing.
+pub fn lookup_pack_uniform(name: &str) -> Option<(&'static str, PackUniformType)> {
+    let map = UNIFORM_LOOKUP.get_or_init(|| {
+        let mut map = HashMap::new();
+        for pipeline in registered() {
+            if let Some(binding) = &pipeline.pack_binding {
+                for uniform in &binding.frame_uniforms {
+                    map.entry(uniform.name.as_str())
+                        .or_insert((uniform.name.as_str(), uniform.ty));
+                }
+            }
+        }
+        map
+    });
+    map.get(name).copied()
+}
+
+fn pack_blend_for(blend: PipelineBlend) -> horizon_shaders::Blend {
+    use horizon_shaders::Factor;
+    match blend {
+        PipelineBlend::Additive => [Factor::SrcAlpha, Factor::One, Factor::Zero, Factor::One],
+        _ => [
+            Factor::SrcAlpha,
+            Factor::OneMinusSrcAlpha,
+            Factor::One,
+            Factor::OneMinusSrcAlpha,
+        ],
+    }
+}
+
+fn pack_slot_for(slot: PackPassSlot) -> horizon_shaders::ModPassSlot {
+    match slot {
+        PackPassSlot::Shadow => horizon_shaders::ModPassSlot::Shadow,
+        PackPassSlot::AfterSky => horizon_shaders::ModPassSlot::AfterSky,
+        PackPassSlot::AfterOpaqueGbuffers => horizon_shaders::ModPassSlot::AfterOpaqueGbuffers,
+        PackPassSlot::AfterTranslucentGbuffers => {
+            horizon_shaders::ModPassSlot::AfterTranslucentGbuffers
+        }
+        PackPassSlot::AfterWeather => horizon_shaders::ModPassSlot::AfterWeather,
+        _ => horizon_shaders::ModPassSlot::AfterTranslucentGbuffers,
+    }
+}
+
+/// Builds shader-pack program requests for all registered pipelines that carry a [`PackBinding`]
+/// or a non-default [`PipelineGeometryClass`].
+pub fn pack_program_requests() -> Vec<horizon_shaders::ModProgramRequest> {
+    pack_program_requests_of(registered())
+}
+
+/// Builds shader-pack program requests for `pipelines`. `default_blend` is slot-aware: `None`
+/// for `AfterOpaqueGbuffers` and `Shadow`, and derived from `pipeline.blend` for translucent,
+/// sky, and weather slots. Pipelines with `frame_uniforms` or `defines` but no explicit program
+/// chain still emit a request so their uniforms and defines are registered with the pack;
+/// pipelines with a non-default [`PipelineGeometryClass`] and no [`PackBinding`] also emit a
+/// request using their geometry class's default program chain and slot, while default `Basic`
+/// pipelines without a [`PackBinding`] stay on the fallback WGSL path.
+pub fn pack_program_requests_of(
+    pipelines: &[RenderPipeline],
+) -> Vec<horizon_shaders::ModProgramRequest> {
+    pipelines
+        .iter()
+        .enumerate()
+        .filter_map(|(pipeline_slot, pipeline)| {
+            if pipeline.pack_binding.is_none()
+                && pipeline.geometry_class == PipelineGeometryClass::Basic
+            {
+                return None;
+            }
+            let binding = pipeline.pack_binding.as_ref();
+            let slot = pipeline.effective_pack_slot();
+            let default_blend = match slot {
+                PackPassSlot::AfterOpaqueGbuffers | PackPassSlot::Shadow => None,
+                _ => Some(pack_blend_for(pipeline.blend)),
+            };
+            let programs = pipeline
+                .effective_pack_programs()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let (depth_target_id, depth_sampler, write_depth) =
+                match binding.and_then(|b| b.depth_target.as_ref()) {
+                    Some(t) => (Some(t.id.clone()), Some(t.sampler.clone()), t.write_depth),
+                    None => (None, None, pipeline.depth_write),
+                };
+            Some(horizon_shaders::ModProgramRequest {
+                pipeline_slot,
+                id: pipeline.id.to_string(),
+                programs,
+                slot: pack_slot_for(slot),
+                defines: binding.map_or_else(Vec::new, |b| b.defines.clone()),
+                depth_target_id,
+                depth_sampler,
+                write_depth,
+                through_walls: pipeline.depth == WorldDepth::ThroughWalls,
+                uniforms: binding.map_or_else(Vec::new, |b| {
+                    b.frame_uniforms
+                        .iter()
+                        .map(|u| (u.name.clone(), u.previous_name.clone()))
+                        .collect()
+                }),
+                glsl_declarations: binding
+                    .and_then(|b| b.glsl_input.as_ref())
+                    .map(|g| g.declarations.clone()),
+                glsl_vertex_body: binding
+                    .and_then(|b| b.glsl_input.as_ref())
+                    .map(|g| g.vertex_body.clone()),
+                default_blend,
+            })
+        })
+        .collect()
 }
 
 /// A compiled mod pipeline shader, ready for `gfx::mod_pipelines` to build on the GPU.
@@ -316,6 +604,10 @@ pub struct Built {
     pub buffers: Vec<u32>,
     /// Whether it writes the depth of its surface ([`RenderPipeline::writes_depth`]).
     pub depth_write: bool,
+    /// Geometry class for shader-pack integration.
+    pub geometry_class: PipelineGeometryClass,
+    /// Optional declarative shader-pack binding metadata.
+    pub pack_binding: Option<PackBinding>,
 }
 
 /// What a pipeline's shader binds beyond group 0, as its registration asks.
@@ -462,6 +754,8 @@ impl Pipelines {
                         scene_depth: pipeline.scene_depth,
                         buffers: pipeline.buffers.iter().map(|b| b.size).collect(),
                         depth_write: pipeline.depth_write,
+                        geometry_class: pipeline.geometry_class,
+                        pack_binding: pipeline.pack_binding.clone(),
                     }),
                     Err(reason) => {
                         let refusal = format!(
@@ -1537,6 +1831,244 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_textur
         assert!(
             err.contains("translator panicked") && err.contains("simulated backend ICE"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn pack_binding_validation_rejects_reserved_names_and_cross_mod_collisions() {
+        use mod_api::{PackDepthTarget, PackUniformDecl};
+
+        let make = |id: &str, binding: PackBinding| {
+            RenderPipeline::new(
+                Identifier::parse(id).unwrap(),
+                Identifier::parse(id).unwrap(),
+                PipelineBlend::Translucent,
+                WorldDepth::Tested,
+            )
+            .pack_binding(binding)
+        };
+
+        // Reserved sampler collision (colortex0 / depthtex0 / shadowcolor0).
+        let mut reserved_sampler = vec![
+            make(
+                "moda:bad_colortex",
+                PackBinding::new().depth_target(PackDepthTarget::new("a", "colortex0", true)),
+            ),
+            make(
+                "moda:bad_depth",
+                PackBinding::new().depth_target(PackDepthTarget::new("b", "depthtex0", true)),
+            ),
+            make(
+                "moda:bad_shadow",
+                PackBinding::new().depth_target(PackDepthTarget::new("c", "shadowcolor0", true)),
+            ),
+            make(
+                "moda:good",
+                PackBinding::new().depth_target(PackDepthTarget::new("ok", "modAuxDepth", true)),
+            ),
+        ];
+        validate_pack_bindings(&mut reserved_sampler);
+        assert_eq!(reserved_sampler.len(), 1);
+        assert_eq!(reserved_sampler[0].id.to_string(), "moda:good");
+
+        // Reserved uniform collision (`cameraPosition`, `renderStage`, `hz_target`).
+        let mut reserved_uniform = vec![
+            make(
+                "moda:bad_cam",
+                PackBinding::new().uniform(PackUniformDecl::new(
+                    "cameraPosition",
+                    PackUniformType::Vec3,
+                )),
+            ),
+            make(
+                "moda:bad_draw",
+                PackBinding::new()
+                    .uniform(PackUniformDecl::new("renderStage", PackUniformType::Int)),
+            ),
+            make(
+                "moda:ok_u",
+                PackBinding::new().uniform(
+                    PackUniformDecl::new("modCustomTime", PackUniformType::Float)
+                        .with_previous("prevModCustomTime"),
+                ),
+            ),
+        ];
+        validate_pack_bindings(&mut reserved_uniform);
+        assert_eq!(reserved_uniform.len(), 1);
+        assert_eq!(reserved_uniform[0].id.to_string(), "moda:ok_u");
+
+        // Cross-mod collision check via validate_one_pack_binding directly.
+        let mut defines = HashMap::new();
+        defines.insert(
+            "SHARED_DEF".to_owned(),
+            ("mod_a".to_owned(), "1".to_owned()),
+        );
+        let mut depth_samplers = HashMap::new();
+        depth_samplers.insert(
+            "modAuxDepth".to_owned(),
+            ("mod_a".to_owned(), "shared_depth".to_owned()),
+        );
+        let mut depth_ids = HashMap::new();
+        depth_ids.insert("shared_depth".to_owned(), "mod_a".to_owned());
+        let mut uniforms = HashMap::new();
+        uniforms.insert(
+            "modUniform".to_owned(),
+            ("mod_a".to_owned(), None, PackUniformType::Vec3),
+        );
+
+        // Same mod sharing depth_target.id, define with identical value, or uniform with
+        // identical type is permitted.
+        assert!(
+            validate_one_pack_binding(
+                "mod_a",
+                &PackBinding::new()
+                    .define("SHARED_DEF", "1")
+                    .depth_target(PackDepthTarget::new("shared_depth", "modAuxDepth", false))
+                    .uniform(PackUniformDecl::new("modUniform", PackUniformType::Vec3)),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_ok()
+        );
+        // Same mod redeclaring a define with a different value or a uniform with a different
+        // type is refused.
+        assert!(
+            validate_one_pack_binding(
+                "mod_a",
+                &PackBinding::new().define("SHARED_DEF", "2"),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_one_pack_binding(
+                "mod_a",
+                &PackBinding::new()
+                    .uniform(PackUniformDecl::new("modUniform", PackUniformType::Float)),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_err()
+        );
+        // Different mod collides on define, depth_id, depth_sampler, or uniform.
+        assert!(
+            validate_one_pack_binding(
+                "mod_b",
+                &PackBinding::new().define("SHARED_DEF", "1"),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_one_pack_binding(
+                "mod_b",
+                &PackBinding::new().depth_target(PackDepthTarget::new(
+                    "shared_depth",
+                    "otherSampler",
+                    true
+                )),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_one_pack_binding(
+                "mod_b",
+                &PackBinding::new()
+                    .uniform(PackUniformDecl::new("modUniform", PackUniformType::Vec3,)),
+                &defines,
+                &depth_samplers,
+                &depth_ids,
+                &uniforms,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pack_program_requests_are_slot_aware_and_keep_uniform_only_bindings() {
+        use mod_api::PackUniformDecl;
+
+        let opaque = RenderPipeline::new(
+            Identifier::parse("mine:opaque").unwrap(),
+            Identifier::parse("mine:opaque").unwrap(),
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        )
+        .geometry_class(PipelineGeometryClass::Terrain)
+        .pack_binding(PackBinding::new().programs(vec!["gbuffers_terrain".into()]));
+
+        let translucent = RenderPipeline::new(
+            Identifier::parse("mine:water").unwrap(),
+            Identifier::parse("mine:water").unwrap(),
+            PipelineBlend::Additive,
+            WorldDepth::Tested,
+        )
+        .geometry_class(PipelineGeometryClass::Translucent)
+        .pack_binding(PackBinding::new().programs(vec!["gbuffers_water".into()]));
+
+        let uniform_only = RenderPipeline::new(
+            Identifier::parse("mine:uniforms").unwrap(),
+            Identifier::parse("mine:uniforms").unwrap(),
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        )
+        .pack_binding(
+            PackBinding::new()
+                .define("MOD_ACTIVE", "1")
+                .uniform(PackUniformDecl::new("modPhase", PackUniformType::Float)),
+        );
+
+        let class_only = RenderPipeline::new(
+            Identifier::parse("mine:class_terrain").unwrap(),
+            Identifier::parse("mine:class_terrain").unwrap(),
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        )
+        .geometry_class(PipelineGeometryClass::Terrain);
+
+        let plain_basic = RenderPipeline::new(
+            Identifier::parse("mine:plain").unwrap(),
+            Identifier::parse("mine:plain").unwrap(),
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        );
+
+        let requests =
+            pack_program_requests_of(&[opaque, translucent, uniform_only, class_only, plain_basic]);
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0].default_blend, None);
+        assert!(requests[1].default_blend.is_some());
+        assert_eq!(requests[2].programs, ["gbuffers_basic"]);
+        assert_eq!(requests[2].uniforms.len(), 1);
+        assert_eq!(requests[2].defines, vec![("MOD_ACTIVE".into(), "1".into())]);
+        assert_eq!(requests[3].pipeline_slot, 3);
+        assert_eq!(
+            requests[3].slot,
+            horizon_shaders::ModPassSlot::AfterOpaqueGbuffers
+        );
+        assert_eq!(requests[3].default_blend, None);
+        assert_eq!(
+            requests[3].programs,
+            [
+                "gbuffers_terrain",
+                "gbuffers_textured_lit",
+                "gbuffers_textured",
+                "gbuffers_basic",
+            ]
         );
     }
 

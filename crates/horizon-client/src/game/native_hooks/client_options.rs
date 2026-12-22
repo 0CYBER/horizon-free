@@ -92,6 +92,14 @@ impl Game<'_> {
         self.settings.save(&Self::options_path());
         true
     }
+    /// Whether a shader pack is active in the current world (`IrisApi.isShaderPackInUse()`).
+    pub(in crate::game) fn shader_pack_active(&self) -> bool {
+        self.title.is_none()
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.shader_pack_kind().is_some())
+    }
     /// Applies one validated vanilla option change, as the Options screen would:
     /// only this option changes, and the normal live side effects and save run.
     pub(in crate::game) fn set_client_option(

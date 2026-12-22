@@ -4,8 +4,8 @@ use crate::gfx::world_primitives::{Batch, DEFAULT_CAPACITY as CAPACITY, STAGES};
 use crate::{gizmos, mesher::Vertex};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use mod_api::{
-    DrawError, InstanceError, ModelInstance, PipelineDrawError, PipelineQuad, RenderLevelStage,
-    WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
+    DrawError, InstanceError, ModelInstance, PackUniformValue, PipelineDrawError, PipelineQuad,
+    RenderLevelStage, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
 };
 
 /// Copies of resolved models accepted for one view. Reserved once, never grown in a frame.
@@ -44,6 +44,8 @@ pub struct WorldGeometry {
     /// a stage. They count against the quad capacity.
     pipeline_quads: Vec<PipelineVertex>,
     pipeline_runs: Vec<PipelineRun>,
+    /// Per-frame shader-pack uniform values submitted by mods via `set_pack_uniform`.
+    pack_uniforms: Vec<(&'static str, PackUniformValue)>,
     /// `PipelineFrame.time` for this view.
     time: f32,
     /// Writes into mod pipelines' buffers, in the order written, and what they write.
@@ -70,6 +72,7 @@ impl Default for WorldGeometry {
             quads: std::array::from_fn(|_| Vec::with_capacity(CAPACITY as usize * 4)),
             pipeline_quads: Vec::with_capacity(CAPACITY as usize * 4),
             pipeline_runs: Vec::with_capacity(CAPACITY as usize),
+            pack_uniforms: Vec::new(),
             time: 0.0,
             buffer_writes: Vec::new(),
             buffer_bytes: Vec::new(),
@@ -93,6 +96,7 @@ impl WorldGeometry {
         self.quads.iter_mut().for_each(Vec::clear);
         self.pipeline_quads.clear();
         self.pipeline_runs.clear();
+        self.pack_uniforms.clear();
         self.buffer_writes.clear();
         self.buffer_bytes.clear();
         self.buffer_written.clear();
@@ -379,6 +383,19 @@ impl WorldGeometry {
             }),
         }
     }
+    /// Record a validated per-frame shader-pack uniform value. If `name` was already set in this
+    /// view, overwrite its value in place without allocating.
+    pub fn set_pack_uniform(&mut self, name: &'static str, value: PackUniformValue) {
+        if let Some((_, existing)) = self.pack_uniforms.iter_mut().find(|(k, _)| *k == name) {
+            *existing = value;
+        } else {
+            self.pack_uniforms.push((name, value));
+        }
+    }
+    /// Per-frame shader-pack uniform values submitted in this view.
+    pub fn pack_uniforms(&self) -> &[(&'static str, PackUniformValue)] {
+        &self.pack_uniforms
+    }
     /// Queue a write of `bytes` from byte `offset` into buffer `buffer` of the mod pipeline in
     /// `slot`, whose buffers have `sizes`, or refuse it whole: no such buffer, past its end, an
     /// offset or length that isn't a multiple of 4, or more this view than the buffer holds.
@@ -440,6 +457,7 @@ impl WorldGeometry {
                 writes: &self.buffer_writes,
                 bytes: &self.buffer_bytes,
             },
+            pack_uniforms: &self.pack_uniforms,
         }
     }
     /// [`Self::batch`] for a frame drawn with the resources that built `pipelines`, the set

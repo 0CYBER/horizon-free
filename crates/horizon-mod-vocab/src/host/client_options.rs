@@ -101,4 +101,10 @@ pub trait ClientOptionsClientHost {
     /// [`Self::fullbright`] is held off by the server.
     #[access(ClientSetup)]
     fn set_fullbright(&mut self, on: bool) -> bool;
+    /// Side: client.
+    /// Whether a shader pack is active in the current world (`IrisApi.isShaderPackInUse()`).
+    /// Returns `false` on the title screen (when no world is active) or when no shader pack is
+    /// loaded.
+    #[access(ClientSetup)]
+    fn shader_pack_active(&self) -> bool;
 }

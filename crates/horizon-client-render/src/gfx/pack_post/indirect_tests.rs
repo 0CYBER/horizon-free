@@ -186,6 +186,7 @@ fn changing_indirect_shadow_arguments_bypasses_only_the_indirect_shadow_cache() 
                 &mut encoder,
                 &mut |_, _, _, _, _| {},
                 &frame,
+                None,
             );
             gpu.queue.submit([encoder.finish()]);
         }

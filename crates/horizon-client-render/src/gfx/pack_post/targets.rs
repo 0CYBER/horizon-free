@@ -227,6 +227,22 @@ impl PackPost {
             let view = t.create_view(&Default::default());
             (t, view)
         });
+        let mod_depths = self
+            .aux_depth_sampled
+            .iter()
+            .enumerate()
+            .map(|(i, &sampled)| {
+                sampled.then(|| {
+                    let t = texture(
+                        &format!("Shader pack mod aux depth {i}"),
+                        depth32,
+                        wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    );
+                    let view = t.create_view(&Default::default());
+                    (t, view)
+                })
+            })
+            .collect();
         let scratch = std::array::from_fn(|i| {
             (self.copied & 1 << i != 0).then(|| {
                 // A copy also read as an image before a dispatch.
@@ -262,6 +278,7 @@ impl PackPost {
             depth1,
             depth2,
             water_mask,
+            mod_depths,
             mips,
         }
     }

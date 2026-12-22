@@ -104,6 +104,8 @@ pub struct WorldDrawn<'a> {
     /// that should sit in the same light: the fog's colour and distances, the sun's and moon's
     /// directions (with a shader pack's `sunPathRotation`), the light's colours, under water.
     pub look: WorldLook,
+    /// Whether a shader pack drew this world frame.
+    pub shader_pack_active: bool,
 }
 
 /// The block sprite arrays ([`WorldDrawn::block_sprites`]): each texture a whole square layer,
@@ -514,6 +516,7 @@ pub fn install() {
                     filtered: v.block_sprites.filtered,
                 },
                 look: v.look,
+                shader_pack_active: v.shader_pack_active,
             })
         },
         hand_drawn: |v| {

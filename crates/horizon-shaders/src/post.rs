@@ -482,6 +482,9 @@ pub enum ShadowCulling {
     Reversed,
 }
 
+mod mod_bindings;
+pub use mod_bindings::{ModPassSlot, ModPostProgram, ModProgramRequest};
+
 #[derive(Clone)]
 pub struct Post {
     /// The folder the programs came from: `""` for `shaders` itself, else `world0`...
@@ -589,12 +592,18 @@ pub struct Post {
     pub config: Config,
     /// Programs skipped and why, as `program: message` or `file:line: message`.
     pub notes: Vec<String>,
+    /// Resolved pack programs for mod-registered `RenderPipeline`s with `PackBinding`.
+    pub mod_programs: Vec<ModPostProgram>,
+    /// Auxiliary depth samplers declared by mods: `(sampler_name, depth_target_id)`.
+    pub mod_depth_samplers: Vec<(String, String)>,
+    /// Previous-frame uniform mappings declared by mods: `(previous_name, current_name)`.
+    pub mod_uniform_previous: Vec<(String, String)>,
 }
 
 impl Post {
     /// Every program that loaded: the passes', what draws the game's geometry, the shadow
-    /// pass's and its composites.
-    fn every_program(&self) -> impl Iterator<Item = &PostProgram> {
+    /// pass's and its composites, and any mod-bound pack programs.
+    pub fn every_program(&self) -> impl Iterator<Item = &PostProgram> {
         let draws = [
             &self.terrain,
             &self.terrain_cutout,
@@ -607,12 +616,16 @@ impl Post {
             &self.entities_translucent,
             &self.particles,
             &self.particles_translucent,
+            &self.beacon_beam,
             &self.damaged_block,
             &self.clouds,
+            &self.lines,
             &self.weather,
             &self.hand,
+            &self.hand_water,
             &self.shadow,
             &self.shadow_water,
+            &self.shadow_water_plain,
             &self.shadow_entities,
             &self.shadow_block,
         ];
@@ -620,6 +633,7 @@ impl Post {
             .iter()
             .chain(draws.into_iter().flatten())
             .chain(&self.shadow_comp)
+            .chain(self.mod_programs.iter().map(|m| &m.program))
     }
 
     /// The fewest bytes each storage buffer (`bufferObject.<n>`, set 4) needs for every stage
@@ -724,6 +738,8 @@ pub struct GameInputs {
     pub terrain_geometry: Option<crate::GeometryInputs>,
     /// Entities and block entities read vertex by vertex, for the same.
     pub entity_geometry: Option<crate::GeometryInputs>,
+    /// Declarative shader-pack bindings from mod-registered `RenderPipeline`s.
+    pub mod_programs: Vec<ModProgramRequest>,
 }
 
 /// Loads the post-processing programs of `folder` and, for the geometry `inputs` describes, the
@@ -816,7 +832,90 @@ pub fn load_post(
         },
         config: Config::default(),
         notes: Vec::new(),
+        mod_programs: Vec::new(),
+        mod_depth_samplers: Vec::new(),
+        mod_uniform_previous: Vec::new(),
     };
+    let mut macros_with_mods = macros.clone();
+    // Mod defines, previous-uniform names, and depth samplers whose declarations disagree
+    // are dropped entirely (with a note) rather than silently keeping the first or last
+    // value: a shared name bound to the wrong value/source breaks the other pipeline.
+    // Registration validation refuses such pipelines outright; this guards unvalidated
+    // requests.
+    let mut mod_defines: Vec<(String, String)> = Vec::new();
+    let mut conflicted_defines: Vec<String> = Vec::new();
+    let mut conflicted_previous: Vec<String> = Vec::new();
+    let mut conflicted_samplers: Vec<String> = Vec::new();
+    for req in &inputs.mod_programs {
+        for (name, value) in &req.defines {
+            if conflicted_defines.contains(name) {
+                continue;
+            }
+            match mod_defines.iter().position(|(d, _)| d == name) {
+                Some(pos) if mod_defines[pos].1 != *value => {
+                    let first = mod_defines[pos].1.clone();
+                    mod_defines.remove(pos);
+                    conflicted_defines.push(name.clone());
+                    post.notes.push(format!(
+                        "mod define `{name}` declared with both `{first}` and `{value}`; \
+                         it is left undefined"
+                    ));
+                }
+                Some(_) => {}
+                None => mod_defines.push((name.clone(), value.clone())),
+            }
+        }
+        if let (Some(sampler), Some(id)) = (&req.depth_sampler, &req.depth_target_id)
+            && !conflicted_samplers.contains(sampler)
+        {
+            match post
+                .mod_depth_samplers
+                .iter()
+                .position(|(s, _)| s == sampler)
+            {
+                Some(pos) if post.mod_depth_samplers[pos].1 != *id => {
+                    let first = post.mod_depth_samplers[pos].1.clone();
+                    post.mod_depth_samplers.remove(pos);
+                    conflicted_samplers.push(sampler.clone());
+                    post.notes.push(format!(
+                        "mod depth sampler `{sampler}` declared for both `{first}` and \
+                         `{id}`; its depth target is left unbound"
+                    ));
+                }
+                Some(_) => {}
+                None => post.mod_depth_samplers.push((sampler.clone(), id.clone())),
+            }
+        }
+        for (current, prev) in &req.uniforms {
+            let Some(prev) = prev else { continue };
+            if conflicted_previous.contains(prev) {
+                continue;
+            }
+            match post
+                .mod_uniform_previous
+                .iter()
+                .position(|(p, _)| p == prev)
+            {
+                Some(pos) if post.mod_uniform_previous[pos].1 != *current => {
+                    let first = post.mod_uniform_previous[pos].1.clone();
+                    post.mod_uniform_previous.remove(pos);
+                    conflicted_previous.push(prev.clone());
+                    post.notes.push(format!(
+                        "mod previous uniform `{prev}` declared for both `{first}` and \
+                         `{current}`; it is left untracked"
+                    ));
+                }
+                Some(_) => {}
+                None => post
+                    .mod_uniform_previous
+                    .push((prev.clone(), current.clone())),
+            }
+        }
+    }
+    for (name, value) in &mod_defines {
+        macros_with_mods.define(name, value);
+    }
+    let macros = &macros_with_mods;
     let options = crate::with_options(pack, macros);
     for e in &properties.entries {
         if let Some(n) = e.key.strip_prefix("bufferObject.") {
@@ -1200,6 +1299,8 @@ pub fn load_post(
     loader.post.weather = weather;
     loader.post.hand = hand;
     loader.post.hand_water = hand_water;
+    loader.post.mod_programs =
+        mod_bindings::load_mod_programs(&mut loader, properties, &inputs.mod_programs);
     let flag = |key: &str| properties.get(key).map(|v| v.trim() == "true");
     loader.post.translucent_late = flag("separateEntityDraws").unwrap_or(false);
     // Keep the legacy timing here. The renderer moves ordinary mixed particles earlier
@@ -1259,18 +1360,24 @@ fn load_shadow(
             )
         })
     };
-    let reads = (post.programs.iter())
-        .chain(gbuffers.into_iter().flatten())
-        .flat_map(|p| {
-            let stages = p.program.iter().map(|q| &q.interface);
-            stages.chain(p.compute.iter().map(|(_, c)| &c.interface))
-        })
-        .any(|i| {
-            i.samplers.iter().any(|s| {
-                SHADOW_SAMPLERS.contains(&s.name.as_str())
-                    || config::shadow_color(&s.name).is_some_and(|n| n < loader.post.shadow_colors)
-            }) || image_reads(i)
-        })
+    let reads = post
+        .mod_programs
+        .iter()
+        .any(|m| m.slot == ModPassSlot::Shadow)
+        || (post.programs.iter())
+            .chain(gbuffers.into_iter().flatten())
+            .chain(post.mod_programs.iter().map(|m| &m.program))
+            .flat_map(|p| {
+                let stages = p.program.iter().map(|q| &q.interface);
+                stages.chain(p.compute.iter().map(|(_, c)| &c.interface))
+            })
+            .any(|i| {
+                i.samplers.iter().any(|s| {
+                    SHADOW_SAMPLERS.contains(&s.name.as_str())
+                        || config::shadow_color(&s.name)
+                            .is_some_and(|n| n < loader.post.shadow_colors)
+                }) || image_reads(i)
+            })
         || post.lines.iter().any(|program| {
             program
                 .program
@@ -3986,6 +4093,7 @@ blend.composite1.colortex3 = ONE ONE ONE ONE
             split_terrain_parts: false,
             terrain_geometry: None,
             entity_geometry: None,
+            mod_programs: Vec::new(),
         };
         let post = load_post(&pack, "", &Properties::default(), &macros, &inputs);
         let (terrain, water) = (post.terrain.unwrap(), post.water.unwrap());

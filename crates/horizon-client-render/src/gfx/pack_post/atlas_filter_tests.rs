@@ -236,6 +236,7 @@ fn changing_the_atlas_sampler_redraws_cached_shadows() {
             &mut encoder,
             &mut |_, _, _, _, _| {},
             &frame,
+            None,
         );
         gpu.queue.submit([encoder.finish()]);
         shadow_draws(&gpu, post)
