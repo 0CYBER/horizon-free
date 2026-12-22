@@ -71,6 +71,18 @@ fn canonical_id(raw: &str) -> String {
         })
 }
 
+/// A missing field is valid. A present field must decode.
+fn optional_field<T>(
+    c: &Compound,
+    key: &str,
+    decode: impl FnOnce(&Tag) -> Option<T>,
+) -> Option<Option<T>> {
+    match c.get(&JavaString::from(key)) {
+        Some(v) => decode(v).map(Some),
+        None => Some(None),
+    }
+}
+
 fn tag_str(tag: &Tag) -> Option<String> {
     match tag {
         Tag::String(s) => Some(s.to_string_lossy()),
@@ -1369,10 +1381,7 @@ fn norm_hover_event(tag: &Tag, depth: usize) -> Option<NormHover> {
 }
 
 fn norm_text_contents(c: &Compound, depth: usize) -> Option<NormContents> {
-    let kind = match c.get(&"type".into()) {
-        Some(v) => Some(tag_str(v)?),
-        None => None,
-    };
+    let kind = optional_field(c, "type", tag_str)?;
     let kind_name = match kind.as_deref() {
         Some(
             k @ ("text" | "translatable" | "keybind" | "score" | "selector" | "nbt" | "object"),
@@ -1405,10 +1414,7 @@ fn norm_text_contents(c: &Compound, depth: usize) -> Option<NormContents> {
         "text" => Some(NormContents::Plain(tag_str(c.get(&"text".into())?)?)),
         "translatable" => {
             let key = tag_str(c.get(&"translate".into())?)?;
-            let fallback = match c.get(&"fallback".into()) {
-                Some(v) => Some(tag_str(v)?),
-                None => None,
-            };
+            let fallback = optional_field(c, "fallback", tag_str)?;
             let args = match c.get(&"with".into()) {
                 Some(v) => list_slice(v)?
                     .iter()
@@ -1440,10 +1446,9 @@ fn norm_text_contents(c: &Compound, depth: usize) -> Option<NormContents> {
         }
         "selector" => {
             let pattern = tag_str(c.get(&"selector".into())?)?;
-            let separator = match c.get(&"separator".into()) {
-                Some(v) => Some(Box::new(norm_text_component(v, depth + 1)?)),
-                None => None,
-            };
+            let separator = optional_field(c, "separator", |v| {
+                norm_text_component(v, depth + 1).map(Box::new)
+            })?;
             Some(NormContents::Selector { pattern, separator })
         }
         "nbt" => {
@@ -1452,10 +1457,9 @@ fn norm_text_contents(c: &Compound, depth: usize) -> Option<NormContents> {
                 Some(v) => component_bool(v)?,
                 None => false,
             };
-            let separator = match c.get(&"separator".into()) {
-                Some(v) => Some(Box::new(norm_text_component(v, depth + 1)?)),
-                None => None,
-            };
+            let separator = optional_field(c, "separator", |v| {
+                norm_text_component(v, depth + 1).map(Box::new)
+            })?;
             let (source_kind, source) = if let Some(v) = c.get(&"block".into()) {
                 ("block", tag_str(v)?)
             } else if let Some(v) = c.get(&"entity".into()) {
@@ -1473,14 +1477,10 @@ fn norm_text_contents(c: &Compound, depth: usize) -> Option<NormContents> {
             })
         }
         "object" => {
-            let obj_kind = match c.get(&"object".into()) {
-                Some(v) => Some(tag_str(v)?),
-                None => None,
-            };
-            let fallback = match c.get(&"fallback".into()) {
-                Some(v) => Some(Box::new(norm_text_component(v, depth + 1)?)),
-                None => None,
-            };
+            let obj_kind = optional_field(c, "object", tag_str)?;
+            let fallback = optional_field(c, "fallback", |v| {
+                norm_text_component(v, depth + 1).map(Box::new)
+            })?;
             match obj_kind.as_deref() {
                 Some("atlas") | None if c.contains_key(&"sprite".into()) => {
                     let sprite = canonical_id(&tag_str(c.get(&"sprite".into())?)?);
@@ -1547,36 +1547,13 @@ fn norm_text_component(tag: &Tag, depth: usize) -> Option<NormComponent> {
                     .collect::<Option<Vec<_>>>()?,
                 None => Vec::new(),
             };
-            let color = match c.get(&"color".into()) {
-                Some(v) => Some(parse_text_color(&tag_str(v)?)?),
-                None => None,
-            };
-            let shadow_color = match c.get(&"shadow_color".into()) {
-                Some(v) => Some(parse_shadow_color(v)?),
-                None => None,
-            };
-            let opt_bool = |key: &str| -> Option<Option<bool>> {
-                match c.get(&JavaString::from(key)) {
-                    Some(v) => Some(Some(component_bool(v)?)),
-                    None => Some(None),
-                }
-            };
-            let font = match c.get(&"font".into()) {
-                Some(v) => Some(canonical_id(&tag_str(v)?)),
-                None => None,
-            };
-            let insertion = match c.get(&"insertion".into()) {
-                Some(v) => Some(tag_str(v)?),
-                None => None,
-            };
-            let click_event = match c.get(&"click_event".into()) {
-                Some(v) => Some(norm_click_event(v)?),
-                None => None,
-            };
-            let hover_event = match c.get(&"hover_event".into()) {
-                Some(v) => Some(norm_hover_event(v, depth)?),
-                None => None,
-            };
+            let color = optional_field(c, "color", |v| parse_text_color(&tag_str(v)?))?;
+            let shadow_color = optional_field(c, "shadow_color", parse_shadow_color)?;
+            let opt_bool = |key| optional_field(c, key, component_bool);
+            let font = optional_field(c, "font", tag_str)?.map(|id| canonical_id(&id));
+            let insertion = optional_field(c, "insertion", tag_str)?;
+            let click_event = optional_field(c, "click_event", norm_click_event)?;
+            let hover_event = optional_field(c, "hover_event", |v| norm_hover_event(v, depth))?;
             Some(NormComponent {
                 contents,
                 siblings,
@@ -1776,10 +1753,7 @@ fn norm_filterable_str(tag: &Tag) -> Option<(String, Option<String>)> {
         Tag::String(s) => Some((s.to_string_lossy(), None)),
         Tag::Compound(c) => {
             let raw = c.get(&"raw".into()).and_then(tag_str)?;
-            let filtered = match c.get(&"filtered".into()) {
-                Some(v) => Some(tag_str(v)?),
-                None => None,
-            };
+            let filtered = optional_field(c, "filtered", tag_str)?;
             Some((raw, filtered))
         }
         _ => None,
@@ -1833,10 +1807,7 @@ fn norm_written_book(tag: &Tag) -> Option<NormWrittenBook> {
                     && let Some(raw) = pc.get(&"raw".into())
                 {
                     let raw_c = norm_text_component(raw, 0)?;
-                    let filt_c = match pc.get(&"filtered".into()) {
-                        Some(f) => Some(norm_text_component(f, 0)?),
-                        None => None,
-                    };
+                    let filt_c = optional_field(pc, "filtered", |v| norm_text_component(v, 0))?;
                     Some((raw_c, filt_c))
                 } else {
                     Some((norm_text_component(p, 0)?, None))
@@ -2138,18 +2109,9 @@ fn norm_equippable(tag: &Tag) -> Option<NormEquippable> {
             range_bits: None,
         },
     };
-    let asset_id = match c.get(&"asset_id".into()) {
-        Some(v) => Some(canonical_id(&tag_str(v)?)),
-        None => None,
-    };
-    let camera_overlay = match c.get(&"camera_overlay".into()) {
-        Some(v) => Some(canonical_id(&tag_str(v)?)),
-        None => None,
-    };
-    let allowed_entities = match c.get(&"allowed_entities".into()) {
-        Some(v) => Some(norm_holder_set(v)?),
-        None => None,
-    };
+    let asset_id = optional_field(c, "asset_id", tag_str)?.map(|id| canonical_id(&id));
+    let camera_overlay = optional_field(c, "camera_overlay", tag_str)?.map(|id| canonical_id(&id));
+    let allowed_entities = optional_field(c, "allowed_entities", norm_holder_set)?;
     let mut flags = [true, true, true, false, false];
     for (slot_flag, (key, default)) in flags.iter_mut().zip([
         ("dispensable", true),
@@ -2235,10 +2197,7 @@ fn norm_tool(tag: &Tag) -> Option<NormTool> {
                 }
                 None => None,
             };
-            let correct_for_drops = match rc.get(&"correct_for_drops".into()) {
-                Some(v) => Some(component_bool(v)?),
-                None => None,
-            };
+            let correct_for_drops = optional_field(rc, "correct_for_drops", component_bool)?;
             Some(NormToolRule {
                 blocks,
                 speed_bits,
@@ -2338,14 +2297,8 @@ fn norm_potion_contents(tag: &Tag) -> Option<NormPotionContents> {
             custom_name: None,
         }),
         Tag::Compound(c) => {
-            let potion = match c.get(&"potion".into()) {
-                Some(v) => Some(canonical_id(&tag_str(v)?)),
-                None => None,
-            };
-            let custom_color = match c.get(&"custom_color".into()) {
-                Some(v) => Some(int_of(v)? as i32),
-                None => None,
-            };
+            let potion = optional_field(c, "potion", tag_str)?.map(|id| canonical_id(&id));
+            let custom_color = optional_field(c, "custom_color", int_of)?.map(|n| n as i32);
             let custom_effects = match c.get(&"custom_effects".into()) {
                 Some(v) => list_slice(v)?
                     .iter()
@@ -2353,10 +2306,7 @@ fn norm_potion_contents(tag: &Tag) -> Option<NormPotionContents> {
                     .collect::<Option<Vec<_>>>()?,
                 None => Vec::new(),
             };
-            let custom_name = match c.get(&"custom_name".into()) {
-                Some(v) => Some(tag_str(v)?),
-                None => None,
-            };
+            let custom_name = optional_field(c, "custom_name", tag_str)?;
             Some(NormPotionContents {
                 potion,
                 custom_color,
