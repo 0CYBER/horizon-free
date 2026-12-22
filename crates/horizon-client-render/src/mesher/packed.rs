@@ -37,6 +37,10 @@ pub const WHITE: u32 = 0xFF_FFFF;
 pub const FULL: u32 = 1 << 31;
 /// Word 5's bit of a compact 1/16-block-grid rectangle record.
 pub const RECT: u32 = 1 << 30;
+/// Word 5's bit paired with `RECT` for a greedy-merged whole-block rectangle record whose
+/// `ext_u`/`ext_w` fields hold block counts (`1..=16`) and whose UVs repeat across the tile.
+/// Bit 25 of word 5 stores `uv_swap`.
+pub const GREEDY: u32 = 1 << 29;
 const GRID: u32 = 16;
 /// The step of a corner's own alpha (words 3 and 4's codes): 255 / 5.
 pub const ALPHA_STEP: u32 = 51;
@@ -56,12 +60,41 @@ pub fn packing() -> bool {
     PACK.load(Ordering::Relaxed)
 }
 
+/// Whether every decoder of the records reads `GREEDY`: a shader pack's GLSL one
+/// (`gfx/pack_atlas.rs`) does not, so nothing is merged while a pack draws.
+static GREEDY_DECODABLE: AtomicBool = AtomicBool::new(true);
+
+pub fn greedy_decodable() -> bool {
+    GREEDY_DECODABLE.load(Ordering::Relaxed)
+}
+
+/// Sets `greedy_decodable`, replying whether that changed it.
+pub fn set_greedy_decodable(on: bool) -> bool {
+    GREEDY_DECODABLE.swap(on, Ordering::Relaxed) != on
+}
+
 /// The order corners go round a face: (du, dw) of each step.
 const ROUND: [[u32; 2]; 4] = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 /// `quad`'s record, if one gives back its four vertices exactly. `tint`: what the mesher
 /// multiplied its grey levels by (`UNKNOWN_TINT` when it does not say).
 pub fn pack_quad(quad: &[TerrainVertex; 4], tint: u32) -> Option<[u32; 6]> {
+    pack_quad_with_size(quad, tint, 1, 1)
+}
+
+/// `pack_quad` for a possibly greedy-merged rectangle of `size_u x size_w` whole blocks
+/// (when `size_u > 1 || size_w > 1`, encoded as `RECT | GREEDY` with exact RGBA and block-unit
+/// extents so UVs repeat cleanly on the GPU without overflowing `u16`).
+pub fn pack_quad_with_size(
+    quad: &[TerrainVertex; 4],
+    tint: u32,
+    size_u: u8,
+    size_w: u8,
+) -> Option<[u32; 6]> {
+    let greedy = size_u > 1 || size_w > 1;
+    if greedy && (size_u == 0 || size_u > 16 || size_w == 0 || size_w > 16) {
+        return None;
+    }
     let layer = quad[0].layer;
     if quad[1].layer != layer || quad[2].layer != layer || quad[3].layer != layer {
         return None;
@@ -102,11 +135,19 @@ pub fn pack_quad(quad: &[TerrainVertex; 4], tint: u32) -> Option<[u32; 6]> {
     let hi_w = p[0][w].max(p[1][w]).max(p[2][w]).max(p[3][w]);
     let ext_u = hi_u - lo_u;
     let ext_w = hi_w - lo_w;
-    if ext_u == 0 || ext_u > GRID || ext_w == 0 || ext_w > GRID {
+    let plane = p[0][axis];
+    if greedy {
+        if ((plane | lo_u | lo_w) & (GRID - 1)) != 0
+            || ext_u != u32::from(size_u) * GRID
+            || ext_w != u32::from(size_w) * GRID
+        {
+            return None;
+        }
+    } else if ext_u == 0 || ext_u > GRID || ext_w == 0 || ext_w > GRID {
         return None;
     }
-    let plane = p[0][axis];
-    let cube = ((plane | lo_u | lo_w) & (GRID - 1)) == 0 && ext_u == GRID && ext_w == GRID;
+    let cube =
+        !greedy && ((plane | lo_u | lo_w) & (GRID - 1)) == 0 && ext_u == GRID && ext_w == GRID;
     if !cube
         && (quad[1].color != quad[0].color
             || quad[2].color != quad[0].color
@@ -221,6 +262,19 @@ pub fn pack_quad(quad: &[TerrainVertex; 4], tint: u32) -> Option<[u32; 6]> {
             | dir << 17;
         words[5] |= orient << 12;
         pack_cube_color(quad, tint, &mut words)?;
+    } else if greedy {
+        let uv_swap = (p[1][u] == p[0][u]) == (uvs[1][0] != uvs[0][0]);
+        words[1] = (plane / GRID)
+            | (lo_u / GRID) << 9
+            | (lo_w / GRID) << 18
+            | (u32::from(size_u) - 1) << 27;
+        words[5] |= (u32::from(size_w) - 1) << 16
+            | (axis as u32) << 20
+            | start << 22
+            | dir << 24
+            | u32::from(uv_swap) << 25
+            | RECT
+            | GREEDY;
     } else {
         words[1] = plane | lo_u << 9 | lo_w << 18 | (ext_u - 1) << 27;
         words[5] |= (ext_w - 1) << 16 | (axis as u32) << 20 | start << 22 | dir << 24 | RECT;
@@ -232,7 +286,14 @@ pub fn pack_quad(quad: &[TerrainVertex; 4], tint: u32) -> Option<[u32; 6]> {
     // assert that reconstruction instead of paying for it on every quad.
     debug_assert!((0..4).all(|c| {
         let a = packed_vertex(&words, c);
-        bytemuck::bytes_of(&a) == bytemuck::bytes_of(&quad[c])
+        if greedy {
+            a.pos == quad[c].pos
+                && a.layer == quad[c].layer
+                && a.light == quad[c].light
+                && a.color == quad[c].color
+        } else {
+            bytemuck::bytes_of(&a) == bytemuck::bytes_of(&quad[c])
+        }
     }));
     Some(words)
 }
@@ -325,6 +386,7 @@ pub fn packed_vertex(words: &[u32; 6], corner: usize) -> TerrainVertex {
     let [w0, w1, w2, w3, w4, w5] = *words;
     let i = corner as u32;
     let rect = w5 & RECT != 0;
+    let greedy = rect && (w5 & GREEDY != 0);
     let (pos, color) = if rect {
         let axis = (w5 >> 20 & 3) as usize;
         let [du, dw] = round_corner(i, w5 >> 22 & 3, w5 >> 24 & 1);
@@ -332,7 +394,8 @@ pub fn packed_vertex(words: &[u32; 6], corner: usize) -> TerrainVertex {
         pos[axis] = w1 & 511;
         pos[(axis + 1) % 3] = (w1 >> 9 & 511) + du * ((w1 >> 27 & 15) + 1);
         pos[(axis + 2) % 3] = (w1 >> 18 & 511) + dw * ((w5 >> 16 & 15) + 1);
-        (pos.map(|c| c as f32 / GRID as f32), w0)
+        let scale = if greedy { 1.0 } else { GRID as f32 };
+        (pos.map(|c| c as f32 / scale), w0)
     } else {
         cube_corner(words, i)
     };
@@ -394,19 +457,35 @@ pub fn layout(solid: &[TerrainVertex], tints: &[u32]) -> Vec<[u32; 6]> {
 /// reusing `out`'s allocation with no intermediate scratch buffer and aborting early once
 /// too many quads spill to beat the uncompressed vertex layout.
 pub fn layout_into(solid: &[TerrainVertex], tints: &[u32], out: &mut Vec<[u32; 6]>) {
+    layout_into_with_greedy(solid, tints, &[], out);
+}
+
+/// `layout_into`, with optional per-quad `[size_u, size_w]` dimensions for greedy-merged quads.
+pub fn layout_into_with_greedy(
+    solid: &[TerrainVertex],
+    tints: &[u32],
+    greedy: &[[u8; 2]],
+    out: &mut Vec<[u32; 6]>,
+) {
     out.clear();
     let quads = solid.as_chunks::<4>().0;
     let n = quads.len().min(tints.len());
+    let has_greedy = greedy.iter().any(|&[su, sw]| su > 1 || sw > 1);
     let pad = n.next_multiple_of(4) - n;
-    if n + pad >= 4 * n {
+    if !has_greedy && n + pad >= 4 * n {
         return;
     }
-    let max_full = (3 * n - pad - 1) / 4;
+    let max_full = if has_greedy {
+        usize::MAX
+    } else {
+        (3 * n - pad - 1) / 4
+    };
     let had_cap = out.capacity() > 0;
     out.reserve(n + pad);
     let mut full = 0usize;
-    for (q, &t) in quads[..n].iter().zip(&tints[..n]) {
-        match pack_quad(q, t) {
+    for (i, (q, &t)) in quads[..n].iter().zip(&tints[..n]).enumerate() {
+        let [su, sw] = greedy.get(i).copied().unwrap_or([1, 1]);
+        match pack_quad_with_size(q, t, su, sw) {
             Some(words) => out.push(words),
             None => {
                 full += 1;
@@ -682,5 +761,37 @@ mod tests {
         assert_eq!(out.capacity(), 4100);
         assert_eq!(packed_quads(&out, 4096), 4095);
         assert_eq!(out[4095][5], FULL);
+    }
+
+    #[test]
+    fn greedy_rect_packs_and_unpacks_dimensions_without_conflicting_with_rect() {
+        let v = |pos: [f32; 3], uv: [u16; 2]| TerrainVertex {
+            pos,
+            uv,
+            layer: 12 | crate::mesher::OPAQUE_LAYER,
+            light: (15 << 12) | (8 << 4),
+            color: 0xFF_88_AA_CC,
+        };
+        let q = [
+            v([0.0, 2.0, 0.0], [0, 0]),
+            v([2.0, 2.0, 0.0], [32768, 0]),
+            v([2.0, 2.0, 3.0], [32768, 32768]),
+            v([0.0, 2.0, 3.0], [0, 32768]),
+        ];
+        // axis = 1 (y), u = 2 (z), w = 0 (x) => size_u = 3, size_w = 2
+        let words = pack_quad_with_size(&q, WHITE, 3, 2).expect("greedy quad packs");
+        assert_eq!(words[5] & (RECT | GREEDY), RECT | GREEDY);
+        assert_eq!(words[5] & FULL, 0);
+        for (c, expected) in q.iter().enumerate() {
+            let got = packed_vertex(&words, c);
+            assert_eq!(got.pos, expected.pos);
+            assert_eq!(got.layer, expected.layer);
+            assert_eq!(got.light, expected.light);
+            assert_eq!(got.color, expected.color);
+        }
+        // Single greedy quad must still pack rather than bail out to vertices.
+        let mut out = Vec::new();
+        layout_into_with_greedy(&q, &[WHITE], &[[3, 2]], &mut out);
+        assert_eq!(out[0][5] & (RECT | GREEDY), RECT | GREEDY);
     }
 }

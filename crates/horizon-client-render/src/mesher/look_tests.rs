@@ -417,6 +417,7 @@ pub(crate) fn meshed(
         &mut mesh.solid_tints,
         &mut mesh.solid_sources,
         &mut mesh.solid_looks,
+        &mut mesh.solid_greedy,
     );
     let records = packed::layout(&mesh.solid, &mesh.solid_tints);
     (mesh, records)

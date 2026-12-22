@@ -67,6 +67,7 @@ fn ms_vis_opaque(
             if (c.y & 0x80000000u) == 0u {
                 // Fast path: packed opaque visbuffer only needs corner positions (cube or RECT).
                 let rect = (c.y & 0x40000000u) != 0u;
+                let greedy = rect && (c.y & 0x20000000u) != 0u;
                 let orient = (c.y >> 12u) & 0x3ffffu;
                 let block = vec3<u32>(orient & 15u, (orient >> 4u) & 15u, (orient >> 8u) & 15u);
                 let axis = select((orient >> 12u) & 3u, (c.y >> 20u) & 3u, rect);
@@ -81,7 +82,7 @@ fn ms_vis_opaque(
                 let u_ext = ((a.y >> 27u) & 15u) + 1u;
                 let w_base = (a.y >> 18u) & 511u;
                 let w_ext = ((c.y >> 16u) & 15u) + 1u;
-                let scale = select(1.0, 0.0625, rect);
+                let scale = select(select(1.0, 0.0625, rect), 1.0, greedy);
                 for (var corner = 0u; corner < 4u; corner++) {
                     let step = (start + select(corner, 4u - corner, dir == 1u)) & 3u;
                     let dw = step >> 1u;
@@ -193,6 +194,7 @@ fn ms_vis_cutout(
             let c = arena_page[slot * 3u + 2u];
             if (c.y & 0x80000000u) == 0u {
                 let rect = (c.y & 0x40000000u) != 0u;
+                let greedy = rect && (c.y & 0x20000000u) != 0u;
                 let orient = (c.y >> 12u) & 0x3ffffu;
                 let block = vec3<u32>(orient & 15u, (orient >> 4u) & 15u, (orient >> 8u) & 15u);
                 let axis = select((orient >> 12u) & 3u, (c.y >> 20u) & 3u, rect);
@@ -207,7 +209,10 @@ fn ms_vis_cutout(
                 let u_ext = ((a.y >> 27u) & 15u) + 1u;
                 let w_base = (a.y >> 18u) & 511u;
                 let w_ext = ((c.y >> 16u) & 15u) + 1u;
-                let scale = select(1.0, 0.0625, rect);
+                let scale = select(select(1.0, 0.0625, rect), 1.0, greedy);
+                let uv_swap = greedy && (c.y & 0x02000000u) != 0u;
+                let u_scale = select(1u, select(u_ext, w_ext, uv_swap), greedy);
+                let v_scale = select(1u, select(w_ext, u_ext, uv_swap), greedy);
                 let sel = b.x >> 24u;
                 let u0 = b.x & 63u;
                 let u1 = (b.x >> 6u) & 63u;
@@ -229,7 +234,10 @@ fn ms_vis_cutout(
                     let pos = position + origin.xyz;
                     let us = (sel >> (2u * corner)) & 1u;
                     let vs = (sel >> (2u * corner + 1u)) & 1u;
-                    let uv = vec2<f32>(vec2<u32>(select(u0, u1, us != 0u) << 10u, select(v0, v1, vs != 0u) << 10u)) * uv_step;
+                    let uv = vec2<f32>(vec2<u32>(
+                        select(u0, u1 * u_scale, us != 0u) << 10u,
+                        select(v0, v1 * v_scale, vs != 0u) << 10u,
+                    )) * uv_step;
                     var light = c.y;
                     if corner == 0u {
                         light = b.y >> 16u;

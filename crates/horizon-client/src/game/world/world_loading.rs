@@ -1694,6 +1694,11 @@ pub(super) fn make_streaming(
     streaming.cutout_leaves = settings.cutout_leaves;
     streaming.better_grass_mode = settings.better_grass_mode();
     streaming.opaque_ice = settings.horizon.opaque_ice;
+    horizon_client_render::mesher::set_greedy_meshing(
+        settings
+            .horizon
+            .greedy_meshing_effective(settings.smooth_lighting, settings.biome_blend),
+    );
     streaming.leaf_culling = settings
         .horizon
         .leaf_culling_effective(pack.packs_override_leaves);

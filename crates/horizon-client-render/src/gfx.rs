@@ -7814,6 +7814,10 @@ impl Renderer {
             return;
         }
         let pack = self.pack_post.as_ref().and_then(|p| p.1.as_ref()).is_some();
+        if packed::set_greedy_decodable(!pack) && crate::mesher::greedy_meshing() {
+            self.sections_dropped = true;
+            self.clear_sections(self.layout);
+        }
         let want = want_packed_layout(
             self.flat.is_some(),
             pack,

@@ -22,11 +22,12 @@ struct RtJob {
         return;
     }
     let c = section_corner(job.base + id.x).c;
+    let inputs = corner_inputs(c);
     let o = (job.out + id.x) * 6u;
     rt_out[o] = c.p.x;
     rt_out[o + 1u] = c.p.y;
     rt_out[o + 2u] = c.p.z;
-    rt_out[o + 3u] = c.r.x;
+    rt_out[o + 3u] = inputs.uv.x | (inputs.uv.y << 16u);
     rt_out[o + 4u] = c.r.y;
     rt_out[o + 5u] = c.r.z;
 }
