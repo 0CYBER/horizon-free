@@ -1,5 +1,20 @@
 use super::*;
 
+#[track_caller]
+fn assert_no_match_allocations(
+    ingredient: &Ingredient,
+    context: &horizon_world::native_load_context::LoopContext,
+    stack: &ItemStack,
+) {
+    let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
+        for _ in 0..100 {
+            assert!(ingredient.test_in(context, std::hint::black_box(stack)));
+        }
+    });
+    assert_eq!(allocations.calls, 0, "{allocations:?}");
+    assert_eq!(allocations.bytes, 0);
+}
+
 #[test]
 fn components_dyed_color_decodes_rgb_forms_and_matches_borrowed_values() {
     let mut items = Items::empty();
@@ -200,13 +215,7 @@ fn dye_components_compile_recipes_match_live_values_and_preserve_defaults() {
         Some(&Tag::String("red".into()))
     );
     assert!(ingredient.test_in(&context, &stack));
-    let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-        for _ in 0..100 {
-            assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-        }
-    });
-    assert_eq!(allocations.calls, 0, "{allocations:?}");
-    assert_eq!(allocations.bytes, 0);
+    assert_no_match_allocations(&ingredient, &context, &stack);
     for value in [
         Tag::String("blue".into()),
         Tag::String("RED".into()),
@@ -336,13 +345,7 @@ fn sheep_color_components_compile_recipes_and_match_live_values() {
     assert!(ingredient.test_in(&context, &stack));
     assert!(!absent.test_in(&context, &stack));
     assert!(recipes.craft(&context, &[Some(stack.clone())], 1).is_some());
-    let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-        for _ in 0..100 {
-            assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-        }
-    });
-    assert_eq!(allocations.calls, 0, "{allocations:?}");
-    assert_eq!(allocations.bytes, 0);
+    assert_no_match_allocations(&ingredient, &context, &stack);
     stack
         .data_mut()
         .set_loot_component("minecraft:custom_data", &Some(Tag::Int(1)));
@@ -591,13 +594,7 @@ fn shulker_color_components_compile_match_and_distinguish_absence_from_defaults(
                     .is_some()
             );
         }
-        let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-            for _ in 0..100 {
-                assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-            }
-        });
-        assert_eq!(allocations.calls, 0, "{allocations:?}");
-        assert_eq!(allocations.bytes, 0);
+        assert_no_match_allocations(&ingredient, &context, &stack);
         stack
             .data_mut()
             .set_loot_component("minecraft:repair_cost", &Some(Tag::Int(1)));
@@ -817,13 +814,7 @@ fn cat_collar_components_compile_recipes_match_live_values_and_preserve_defaults
         );
         assert!(ingredient.test_in(&context, &stack));
         assert!(recipes.craft(&context, &[Some(stack.clone())], 1).is_some());
-        let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-            for _ in 0..100 {
-                assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-            }
-        });
-        assert_eq!(allocations.calls, 0, "{allocations:?}");
-        assert_eq!(allocations.bytes, 0);
+        assert_no_match_allocations(&ingredient, &context, &stack);
         let other_color = if color == "red" { "blue" } else { "red" };
         for value in [
             Tag::String(other_color.into()),
@@ -1049,13 +1040,7 @@ fn wolf_collar_components_compile_recipes_match_live_values_and_preserve_default
         Some(&Tag::String("red".into()))
     );
     assert!(ingredient.test_in(&context, &stack));
-    let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-        for _ in 0..100 {
-            assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-        }
-    });
-    assert_eq!(allocations.calls, 0, "{allocations:?}");
-    assert_eq!(allocations.bytes, 0);
+    assert_no_match_allocations(&ingredient, &context, &stack);
     stack
         .data_mut()
         .set_loot_component("minecraft:repair_cost", &Some(Tag::Int(1)));
@@ -1284,13 +1269,7 @@ fn cushion_color_components_compile_recipes_and_match_live_defaults() {
             Some(&Tag::String(color.into()))
         );
         assert!(ingredient.test_in(&context, &stack));
-        let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-            for _ in 0..100 {
-                assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-            }
-        });
-        assert_eq!(allocations.calls, 0, "{allocations:?}");
-        assert_eq!(allocations.bytes, 0);
+        assert_no_match_allocations(&ingredient, &context, &stack);
         stack
             .data_mut()
             .set_loot_component("minecraft:repair_cost", &Some(Tag::Int(1)));
@@ -1478,13 +1457,7 @@ fn tropical_fish_base_color_recipes_match_independent_colors_and_defaults() {
         );
         assert!(ingredient.test_in(&context, &stack));
         assert!(recipes.craft(&context, &[Some(stack.clone())], 1).is_some());
-        let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-            for _ in 0..100 {
-                assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-            }
-        });
-        assert_eq!(allocations.calls, 0, "{allocations:?}");
-        assert_eq!(allocations.bytes, 0);
+        assert_no_match_allocations(&ingredient, &context, &stack);
         for value in [Tag::String("LIGHT_BLUE".into()), Tag::Int(3)] {
             stack
                 .data_mut()
@@ -1696,13 +1669,7 @@ fn tropical_fish_pattern_color_recipes_match_defaults_removals_and_distinct_fiel
         "unrequested extra components"
     );
     assert!(recipes.craft(&context, &[Some(stack.clone())], 1).is_some());
-    let (_, allocations) = horizon_threads::allocation_probe::measure(|| {
-        for _ in 0..100 {
-            assert!(ingredient.test_in(&context, std::hint::black_box(&stack)));
-        }
-    });
-    assert_eq!(allocations.calls, 0, "{allocations:?}");
-    assert_eq!(allocations.bytes, 0);
+    assert_no_match_allocations(&ingredient, &context, &stack);
     for value in [
         Tag::String("red".into()),
         Tag::String("LIGHT_BLUE".into()),
