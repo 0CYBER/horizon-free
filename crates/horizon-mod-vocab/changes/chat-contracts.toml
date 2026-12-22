@@ -1,0 +1,3 @@
+ids = ["hook:client_chat_send", "hook:client_chat_receive_game", "hook:client_chat_receive_overlay"]
+why = "Adds three Fabric-shaped chat contracts that compose after the combined client_chat and client_chat_received hooks: client_chat_send for typed chat send, client_chat_receive_game for non-overlay received lines, and client_chat_receive_overlay for action bar lines, each combining allow and modify in one hook."
+migrate = "Additive. Use client_chat_send to edit or block typed chat send, client_chat_receive_game and client_chat_receive_overlay to edit or cancel received lines. The combined client_chat and client_chat_received hooks are unchanged and run first."

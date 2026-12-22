@@ -45,7 +45,8 @@ pub(super) fn player_chat_info(p: &play::PlayerChat, signed: bool) -> mod_api::P
 impl Game<'_> {
     /// NeoForge's `ClientChatReceivedEvent` (`ClientHooks.onClientChat`,
     /// `onClientPlayerChat` and `onClientSystemChat`): mods may replace
-    /// `line` or cancel it. False when cancelled.
+    /// `line` or cancel it. `None` when cancelled; else the text to
+    /// narrate, which split-hook display edits do not change.
     pub(super) fn chat_received(
         &mut self,
         system: bool,
@@ -54,9 +55,12 @@ impl Game<'_> {
         chat_type: Option<i32>,
         player: Option<&mod_api::PlayerChatInfo>,
         line: &mut horizon_client::text::Text,
-    ) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ClientChatReceived) {
-            return true;
+    ) -> Option<horizon_client::text::Text> {
+        if !mod_api::__private::listened(mod_api::HookId::ClientChatReceived)
+            && !mod_api::__private::listened(mod_api::HookId::ClientChatReceiveGame)
+            && !mod_api::__private::listened(mod_api::HookId::ClientChatReceiveOverlay)
+        {
+            return Some(line.clone());
         }
         let registries = self.remote.as_ref().map(|r| Arc::clone(&r.registries));
         let name = chat_type
@@ -64,22 +68,52 @@ impl Game<'_> {
             .and_then(|(id, registries)| registries.name("minecraft:chat_type", id));
         // A line the API's text form cannot hold is not told, as before.
         let Ok(mut message) = horizon_client_lib::api_text::to_api(line) else {
-            return true;
+            return Some(line.clone());
         };
         let mut cancel = false;
-        self.native_client_chat_received(mod_api::__private::ClientChatReceivedCall {
-            system,
-            overlay,
-            sender,
-            chat_type: name,
-            player_message: player,
-            message: &mut message,
-            cancel: &mut cancel,
-        });
+        if mod_api::__private::listened(mod_api::HookId::ClientChatReceived) {
+            self.native_client_chat_received(mod_api::__private::ClientChatReceivedCall {
+                system,
+                overlay,
+                sender,
+                chat_type: name,
+                player_message: player,
+                message: &mut message,
+                cancel: &mut cancel,
+            });
+        }
+        let narration = if cancel {
+            None
+        } else if let Ok(text) = horizon_client_lib::api_text::to_engine(&message) {
+            Some(text)
+        } else {
+            Some(line.clone())
+        };
+        if !cancel && overlay {
+            if mod_api::__private::listened(mod_api::HookId::ClientChatReceiveOverlay) {
+                self.native_client_chat_receive_overlay(
+                    mod_api::__private::ClientChatReceiveOverlayCall {
+                        message: &mut message,
+                        cancel: &mut cancel,
+                    },
+                );
+            }
+        } else if !cancel
+            && mod_api::__private::listened(mod_api::HookId::ClientChatReceiveGame)
+        {
+            self.native_client_chat_receive_game(mod_api::__private::ClientChatReceiveGameCall {
+                system,
+                sender,
+                chat_type: name,
+                player_message: player,
+                message: &mut message,
+                cancel: &mut cancel,
+            });
+        }
         if let Ok(text) = horizon_client_lib::api_text::to_engine(&message) {
             *line = text;
         }
-        !cancel
+        if cancel { None } else { narration }
     }
 }
 

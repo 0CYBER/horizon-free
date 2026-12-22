@@ -233,7 +233,7 @@ impl Game<'_> {
             return false;
         }
         let (system, kind, player) = (false, Some(chat_type), player.as_ref());
-        if !error && !self.chat_received(system, false, sender, kind, player, &mut line) {
+        if !error && self.chat_received(system, false, sender, kind, player, &mut line).is_none() {
             return false;
         }
         let source = horizon_client::chat::ChatSource::Player;
