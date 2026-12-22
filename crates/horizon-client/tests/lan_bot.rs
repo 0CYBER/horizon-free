@@ -73,8 +73,7 @@ impl Bot {
         match C::decode(id, &payload) {
             Ok(p) => Ok(p),
             // The command tree has argument nodes the client side does not decode.
-            Err(e) if id == horizon_protocol::ids::play::clientbound::COMMANDS => {
-                let _ = e;
+            Err(_) if id == horizon_protocol::ids::play::clientbound::COMMANDS => {
                 Ok(C::Unknown(id, payload))
             }
             Err(e) => Err(format!("packet {id}: {e}")),
