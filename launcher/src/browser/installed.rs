@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 mod transaction;
-pub(super) use transaction::{checked, move_new, staging, write_atomic};
+pub(super) use transaction::{checked, move_new, staging, write_atomic, FileChange};
 
 pub(crate) const MANIFEST: &str = "mod-browser.json";
 /// The folders the browser installs into: an entry's `file` is always inside one of them.

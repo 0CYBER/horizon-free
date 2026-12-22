@@ -1780,7 +1780,8 @@ pub fn install_pinned(
     Ok(vec![entry])
 }
 
-/// [`install`] from `index`.
+/// [`install`] from `index`: plans the full dependency set under the game-home lock, then
+/// downloads, verifies, and activates all mods together as one staged change.
 fn install_from(
     index: &Index,
     files: &Files,
@@ -1874,8 +1875,8 @@ fn update_from(
 }
 
 /// Installs the version of `p` that `home`'s game can load, and what it needs.
-/// `before_publish` runs right before each file is published; what it returns (a lock) is
-/// held until that file is in place, never across the next download.
+/// `before_publish` runs once, after every download and check, right before the files are
+/// published; what it returns (a lock) is held until they are all in place.
 fn install_planned<G>(
     index: &Index,
     files: &Files,
@@ -1910,35 +1911,29 @@ fn install_planned<G>(
         newest
     };
     planner.add(p, v, false, 0)?;
-    let mut done = Vec::with_capacity(planner.steps.len());
-    for step in planner.steps {
-        let mut held = None;
-        let entry = install_version_with_jars_and_dep(
-            Install {
-                index,
-                files,
-                project: step.project,
-                version: step.version,
-            },
-            Some(step.dependency),
-            planner
+    let steps: Vec<StagedStep<'_>> = planner
+        .steps
+        .into_iter()
+        .map(|step| StagedStep {
+            project: step.project,
+            version: step.version,
+            as_dependency: Some(step.dependency),
+            staged: planner
                 .downloads
                 .as_ref()
                 .and_then(|d| d.paths.get(&step.version.file.sha256))
                 .map(PathBuf::as_path),
-            home,
-            |_| Ok(Some(true)),
-            || {
-                held = Some(before_publish()?);
-                Ok(())
-            },
-            progress,
-            |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
-        )?;
-        drop(held);
-        done.push(entry);
-    }
-    Ok(done)
+        })
+        .collect();
+    install_staged(
+        index,
+        files,
+        &steps,
+        home,
+        |_, _| Ok(Some(true)),
+        before_publish,
+        progress,
+    )
 }
 
 /// Downloads the newest version of the registry's data pack `project` into `folder`, checked
@@ -2313,6 +2308,39 @@ fn install_version_with_jars_and_commit(
     )
 }
 
+/// One registry project version in a staged batch install ([`install_staged`]).
+pub(super) struct StagedStep<'a> {
+    pub(super) project: &'a index::Project,
+    pub(super) version: &'a index::Version,
+    pub(super) as_dependency: Option<bool>,
+    /// A copy the caller already downloaded, to publish instead of fetching it again.
+    pub(super) staged: Option<&'a Path>,
+}
+
+/// Downloads, checks, and activates every step in `steps` as one atomic staged change under
+/// `home`'s lock. If any download, check, guard, jar preparation, or publish step fails, nothing
+/// in `home` is modified and any previously installed files stay intact.
+pub(super) fn install_staged<G>(
+    index: &Index,
+    files: &Files,
+    steps: &[StagedStep<'_>],
+    home: &Path,
+    guard: impl FnMut(usize, &Path) -> Result<Option<bool>, String>,
+    before_publish: impl FnOnce() -> Result<G, String>,
+    progress: &dyn Fn(&str, f32),
+) -> Result<Vec<installed::Entry>, String> {
+    install_staged_with_jars(
+        index,
+        files,
+        steps,
+        home,
+        guard,
+        before_publish,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn install_version_with_jars_and_dep(
     install: Install<'_>,
@@ -2322,206 +2350,321 @@ fn install_version_with_jars_and_dep(
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     before_publish: impl FnOnce() -> Result<(), String>,
     progress: &dyn Fn(&str, f32),
-    mut prepare_jars: impl FnMut(
+    prepare_jars: impl FnMut(
         &Path,
         &[horizon_platform::mod_package::manifest::JarRequirement],
     ) -> Result<(), crate::jars::PrepareError>,
 ) -> Result<installed::Entry, String> {
+    let mut guard = Some(guard);
+    let mut done = install_staged_with_jars(
+        install.index,
+        install.files,
+        &[StagedStep {
+            project: install.project,
+            version: install.version,
+            as_dependency,
+            staged,
+        }],
+        home,
+        |_, path| guard.take().expect("single step")(path),
+        before_publish,
+        progress,
+        prepare_jars,
+    )?;
+    Ok(done.pop().expect("single step produces one entry"))
+}
+
+struct PreparedFile<'a> {
+    project: &'a index::Project,
+    old: Option<installed::Entry>,
+    stale: Option<Stale>,
+    target: PathBuf,
+    staged_path: PathBuf,
+    entry: installed::Entry,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_staged_with_jars<G>(
+    index: &Index,
+    files: &Files,
+    steps: &[StagedStep<'_>],
+    home: &Path,
+    mut guard: impl FnMut(usize, &Path) -> Result<Option<bool>, String>,
+    before_publish: impl FnOnce() -> Result<G, String>,
+    progress: &dyn Fn(&str, f32),
+    mut prepare_jars: impl FnMut(
+        &Path,
+        &[horizon_platform::mod_package::manifest::JarRequirement],
+    ) -> Result<(), crate::jars::PrepareError>,
+) -> Result<Vec<installed::Entry>, String> {
+    if steps.is_empty() {
+        return Ok(Vec::new());
+    }
     let _game = crate::game_shader_api::for_home(home);
-    let Install {
-        index,
-        files,
-        project: p,
-        version: v,
-    } = install;
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
-    let project =
-        project_of(index, p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
-    if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
-        return Err(format!("{} was taken down: {}", p.name, r.reason));
-    }
-    // Every install comes here, a modpack's pinned ones too: refused before the download.
-    if p.kind == index::Kind::Shader {
-        crate::game_shader_api::said().map_err(|e| format!("{}: {e}.", p.name))?;
-    }
-    if needs_other_shader_api(p, v) {
-        return Err(format!("{} {}.", p.name, other_shader_api(&v.api)));
-    }
-    if let Some(why) = wasm::listed(v) {
-        return Err(format!("{}: {}", p.name, why));
-    }
-    if !v.targets(&p.kind, GAME) {
-        return Err(trf(
-            "{mod} has no version for {game} to install.",
-            &[("mod", &p.name), ("game", GAME)],
-        )
-        .to_string());
-    }
-    let native = p.kind == index::Kind::NativeMod;
-    let relative = match native {
-        true => format!("{}/{}.hmod", crate::native_mods::INSTALLED, p.id),
-        false => relative(project.kind, &p.id, &v.file.name)?,
-    };
     let mut list = installed::Installed::load(home)?;
-    let ours = |e: &installed::Entry| e.source == SourceId::Horizon && e.project == p.id;
-    let old = list.entries.iter().find(|e| ours(e)).cloned();
-    let stale = old
-        .as_ref()
-        .and_then(|old| stale_entry(home, old, native, &relative));
-    if let Some(old) = &old {
-        let mut different = old.kind != project.kind;
-        let path = home.join(&old.file);
-        if !different && stale.is_none() && project.kind == Kind::Mod {
-            let installed_native = index::native::holds(&path);
-            let kind = if installed_native {
-                index::Kind::NativeMod
-            } else {
-                index::Kind::Mod
-            };
-            index::inspect(&kind, &path)
-                .map_err(|e| format!("Cannot inspect installed {}: {e}", p.name))?;
-            different = installed_native != native;
+    let staging = installed::staging(home)?;
+
+    let mut done = Vec::with_capacity(steps.len());
+    let mut prepared = Vec::new();
+    let mut enable_changes: Vec<(&str, bool)> = Vec::new();
+    let mut jar_checks: Vec<(&str, PathBuf)> = Vec::new();
+    let mut old_jars = Vec::new();
+    let mut claimed_targets = std::collections::HashSet::new();
+    // What earlier steps of this batch move away from: a later step may install there.
+    let mut moved_projects = std::collections::HashSet::new();
+    let mut released = std::collections::HashSet::new();
+
+    // Phase 1: Validate, download, verify, and run guards for every step before
+    // touching any installed file, horizon-mods.txt, or mod-browser.json.
+    for (idx, step) in steps.iter().enumerate() {
+        let p = step.project;
+        let v = step.version;
+        let project =
+            project_of(index, p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
+        if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
+            return Err(format!("{} was taken down: {}", p.name, r.reason));
         }
-        if different {
+        // Every install comes here, a modpack's pinned ones too: refused before the download.
+        if p.kind == index::Kind::Shader {
+            crate::game_shader_api::said().map_err(|e| format!("{}: {e}.", p.name))?;
+        }
+        if needs_other_shader_api(p, v) {
+            return Err(format!("{} {}.", p.name, other_shader_api(&v.api)));
+        }
+        if let Some(why) = wasm::listed(v) {
+            return Err(format!("{}: {}", p.name, why));
+        }
+        if !v.targets(&p.kind, GAME) {
+            return Err(trf(
+                "{mod} has no version for {game} to install.",
+                &[("mod", &p.name), ("game", GAME)],
+            )
+            .to_string());
+        }
+        let native = p.kind == index::Kind::NativeMod;
+        let relative = match native {
+            true => format!("{}/{}.hmod", crate::native_mods::INSTALLED, p.id),
+            false => relative(project.kind, &p.id, &v.file.name)?,
+        };
+        let ours = |e: &installed::Entry| e.source == SourceId::Horizon && e.project == p.id;
+        let old = list.entries.iter().find(|e| ours(e)).cloned();
+        let stale = old
+            .as_ref()
+            .and_then(|old| stale_entry(home, old, native, &relative));
+        if let Some(old) = &old {
+            let mut different = old.kind != project.kind;
+            let path = home.join(&old.file);
+            if !different && stale.is_none() && project.kind == Kind::Mod {
+                let installed_native = index::native::holds(&path);
+                let kind = if installed_native {
+                    index::Kind::NativeMod
+                } else {
+                    index::Kind::Mod
+                };
+                index::inspect(&kind, &path)
+                    .map_err(|e| format!("Cannot inspect installed {}: {e}", p.name))?;
+                different = installed_native != native;
+            }
+            if different {
+                return Err(format!(
+                    "{} has a different installed kind: remove it before installing this version.",
+                    p.name
+                ));
+            }
+        }
+        if stale.is_none() && old.as_ref().is_some_and(|o| o.version == v.version) {
+            let old = old.expect("checked");
+            let installed_path = home.join(&old.file);
+            if p.kind == index::Kind::Mod {
+                let package = horizon_platform::mod_package::Package::read(&installed_path)?;
+                if let Some(why) = package_refusal(p, v, &package, &installed_path)? {
+                    return Err(why);
+                }
+            }
+            let enabled = guard(idx, &installed_path)?;
+            if project.kind == Kind::Mod {
+                jar_checks.push((p.name.as_str(), installed_path));
+            }
+            if let (Kind::Mod, Some(on)) = (project.kind, enabled) {
+                enable_changes.push((p.id.as_str(), on));
+            }
+            done.push(old);
+            continue;
+        }
+        let target = home.join(&relative);
+        let taken_by = list.entries.iter().find(|e| {
+            !ours(e)
+                && e.file == relative
+                && !(e.source == SourceId::Horizon && moved_projects.contains(e.project.as_str()))
+        });
+        let folder_mod = home.join(java::MODS_DIR).join(&p.id);
+        if let Some(other) = taken_by {
             return Err(format!(
-                "{} has a different installed kind: remove it before installing this version.",
-                p.name
+                "{relative} belongs to {}: remove it first.",
+                other.title
             ));
         }
-    }
-    if stale.is_none() && old.as_ref().is_some_and(|o| o.version == v.version) {
-        let old = old.expect("checked");
-        let installed_path = home.join(&old.file);
+        if !claimed_targets.insert(relative.clone()) {
+            return Err(trf(
+                "{file} is already claimed by this install.",
+                &[("file", &relative)],
+            ));
+        }
+        let clash = target.exists()
+            && old.as_ref().is_none_or(|o| o.file != relative)
+            && !released.contains(&relative);
+        if project.kind == Kind::Mod && (clash || (!native && folder_mod.exists())) {
+            return Err(format!(
+                "A mod with the id {} is already in {}: move it away first.",
+                p.id,
+                java::MODS_DIR
+            ));
+        }
+        if clash {
+            return Err(format!("{relative} is already there: move it away first."));
+        }
+        let line = format!("{} {}", p.name, v.version);
+        let file = &version_of(index, p, v).files[0];
+        let step_dir = staging.path().join(format!("step-{idx}"));
+        fs::create_dir(&step_dir).map_err(|e| format!("{}: {e}", step_dir.display()))?;
+        let path = match step.staged {
+            Some(path) => path.to_owned(),
+            None => fetch(file, &step_dir, files, &|f| progress(&line, f))?,
+        };
+        // A shader pack for a line the game serves and this launcher doesn't: the game checks it.
+        let served = match p.kind {
+            index::Kind::Shader => crate::game_shader_api::served(),
+            _ => vec![horizon_shader_api::API.to_owned()],
+        };
+        let checked = index::check_file_for(index, p, v, &path, &served).and_then(|trust| {
+            // Only Rust and TOML sources, for the mod the index names: nothing in it runs here.
+            match native {
+                true => {
+                    index::native::Bundle::read(&path).and_then(|b| match b.manifest.id == p.id {
+                        true => Ok(trust),
+                        false => Err(format!("it is {}, not {}", b.manifest.id, p.id)),
+                    })
+                }
+                false => Ok(trust),
+            }
+        });
+        let trust = checked?;
         if p.kind == index::Kind::Mod {
-            let package = horizon_platform::mod_package::Package::read(&installed_path)?;
-            if let Some(why) = package_refusal(p, v, &package, &installed_path)? {
+            let package = horizon_platform::mod_package::Package::read(&path)?;
+            if let Some(why) = package_refusal(p, v, &package, &path)? {
                 return Err(why);
             }
         }
-        let enabled = guard(&installed_path)?;
+        if let (Kind::Mod, Some(on)) = (project.kind, guard(idx, &path)?) {
+            enable_changes.push((p.id.as_str(), on));
+        }
         if project.kind == Kind::Mod {
-            ensure_mod_jars(home, &p.name, &installed_path, &mut prepare_jars, progress)?;
+            jar_checks.push((p.name.as_str(), path.clone()));
         }
-        before_publish()?;
-        if let (Kind::Mod, Some(on)) = (project.kind, enabled) {
-            java::set_enabled(home, &p.id, on)?;
+        if let Some(old_entry) = old
+            .as_ref()
+            .filter(|o| o.kind == Kind::Mod && stale.is_none())
+        {
+            old_jars.extend(crate::jars::listed_in_package(&home.join(&old_entry.file)));
         }
-        return Ok(old);
-    }
-    let target = home.join(&relative);
-    let taken_by = list.entries.iter().find(|e| !ours(e) && e.file == relative);
-    let folder_mod = home.join(java::MODS_DIR).join(&p.id);
-    if let Some(other) = taken_by {
-        return Err(format!(
-            "{relative} belongs to {}: remove it first.",
-            other.title
-        ));
-    }
-    let clash = target.exists() && old.as_ref().is_none_or(|o| o.file != relative);
-    if project.kind == Kind::Mod && (clash || (!native && folder_mod.exists())) {
-        return Err(format!(
-            "A mod with the id {} is already in {}: move it away first.",
-            p.id,
-            java::MODS_DIR
-        ));
-    }
-    if clash {
-        return Err(format!("{relative} is already there: move it away first."));
-    }
-    let line = format!("{} {}", p.name, v.version);
-    let file = &version_of(index, p, v).files[0];
-    let staging = installed::staging(home)?;
-    let path = match staged {
-        Some(path) => path.to_owned(),
-        None => fetch(file, staging.path(), files, &|f| progress(&line, f))?,
-    };
-    // A shader pack for a line the game serves and this launcher doesn't: the game checks it.
-    let served = match p.kind {
-        index::Kind::Shader => crate::game_shader_api::served(),
-        _ => vec![horizon_shader_api::API.to_owned()],
-    };
-    let checked = index::check_file_for(index, p, v, &path, &served).and_then(|trust| {
-        // Only Rust and TOML sources, for the mod the index names: nothing in it runs here.
-        match native {
-            true => index::native::Bundle::read(&path).and_then(|b| match b.manifest.id == p.id {
-                true => Ok(trust),
-                false => Err(format!("it is {}, not {}", b.manifest.id, p.id)),
+        if let (Some(Stale::Retired), Some(old_entry)) = (stale, &old) {
+            check_retired(home, old_entry, list.entries.iter().filter(|e| !ours(e)))?;
+        }
+        let entry = installed::Entry {
+            source: SourceId::Horizon,
+            project: p.id.clone(),
+            slug: p.id.clone(),
+            title: p.name.clone(),
+            kind: project.kind,
+            version: v.version.clone(),
+            number: v.version.clone(),
+            file: relative,
+            checksum: format!("SHA-256:{}", v.file.sha256),
+            page: project.page.clone(),
+            dependency: old.as_ref().map_or(step.as_dependency == Some(true), |o| {
+                o.dependency && step.as_dependency != Some(false)
             }),
-            false => Ok(trust),
+            verdict: Some(trust_label(trust).into()),
+            skipped: Vec::new(),
+            namespaces: Vec::new(),
+            required_deps: v.requirements().iter().map(|r| r.id.clone()).collect(),
+            pinned_deps: Default::default(),
+        };
+        if let Some(old) = &old {
+            moved_projects.insert(p.id.as_str());
+            if old.file != entry.file {
+                released.insert(old.file.clone());
+            }
         }
-    });
-    let trust = checked?;
-    if p.kind == index::Kind::Mod {
-        let package = horizon_platform::mod_package::Package::read(&path)?;
-        if let Some(why) = package_refusal(p, v, &package, &path)? {
-            return Err(why);
-        }
+        done.push(entry.clone());
+        prepared.push(PreparedFile {
+            project: p,
+            old,
+            stale,
+            target,
+            staged_path: path,
+            entry,
+        });
     }
-    let settings = if let (Kind::Mod, Some(on)) = (project.kind, guard(&path)?) {
-        Some(java::settings(home, &[&p.id], on.then_some(&p.id))?)
-    } else {
+
+    // Prepare any required original jars after all downloads and checks have passed,
+    // still before any installed file or manifest is touched.
+    for (name, path) in &jar_checks {
+        ensure_mod_jars(home, name, path, &mut prepare_jars, progress)?;
+    }
+
+    // Phase 2: Displace outdated files (rolling back any backup copies on error),
+    // then publish all file changes, horizon-mods.txt, and mod-browser.json together.
+    let _held = before_publish()?;
+    let settings = if enable_changes.is_empty() {
         None
+    } else {
+        Some(java::settings_many(home, &enable_changes)?)
     };
-    if project.kind == Kind::Mod {
-        ensure_mod_jars(home, &p.name, &path, &mut prepare_jars, progress)?;
-    }
-    before_publish()?;
-    let old_jars = old
-        .as_ref()
-        .filter(|o| o.kind == Kind::Mod && stale.is_none())
-        .map(|o| crate::jars::listed_in_package(&home.join(&o.file)))
-        .unwrap_or_default();
-    if let (Some(Stale::Retired), Some(old)) = (stale, &old) {
-        check_retired(home, old, list.entries.iter().filter(|e| !ours(e)))?;
-    }
-    let displaced = match (stale, &old) {
-        (Some(Stale::Outdated), Some(old)) => displace(home, old, &target)?,
-        _ => None,
-    };
-    let entry = installed::Entry {
-        source: SourceId::Horizon,
-        project: p.id.clone(),
-        slug: p.id.clone(),
-        title: p.name.clone(),
-        kind: project.kind,
-        version: v.version.clone(),
-        number: v.version.clone(),
-        file: relative,
-        checksum: format!("SHA-256:{}", v.file.sha256),
-        page: project.page.clone(),
-        dependency: old.as_ref().map_or(as_dependency == Some(true), |o| {
-            o.dependency && as_dependency != Some(false)
-        }),
-        verdict: Some(trust_label(trust).into()),
-        skipped: Vec::new(),
-        namespaces: Vec::new(),
-        required_deps: v.requirements().iter().map(|r| r.id.clone()).collect(),
-        pinned_deps: Default::default(),
-    };
-    list.entries.retain(|e| !ours(e));
-    list.entries.push(entry.clone());
-    list.publish(
-        home,
-        old.as_ref().map(|o| o.file.as_str()),
-        Some((&entry.file, &path)),
-        settings,
-        false,
-    )
-    .inspect_err(|_| {
-        if let Some(backup) = &displaced {
-            let _ = fs::remove_file(backup);
+    let mut displaced: Vec<(&str, &str, PathBuf)> = Vec::new();
+    for item in &prepared {
+        if let (Some(Stale::Outdated), Some(old_entry)) = (item.stale, &item.old) {
+            match displace(home, old_entry, &item.target) {
+                Ok(Some(backup)) => {
+                    displaced.push((&item.project.name, &item.entry.file, backup));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    for (_, _, backup) in &displaced {
+                        let _ = fs::remove_file(backup);
+                    }
+                    return Err(e);
+                }
+            }
         }
-    })?;
-    crate::jars::prune_unused(home, &old_jars);
-    if let Some(backup) = displaced {
-        eprintln!(
-            "{}: kept your previous {} as {}",
-            p.name,
-            entry.file,
-            backup.display()
-        );
     }
-    Ok(entry)
+    for item in &prepared {
+        list.entries
+            .retain(|e| !(e.source == SourceId::Horizon && e.project == item.project.id));
+        list.entries.push(item.entry.clone());
+    }
+    let file_changes: Vec<installed::FileChange<'_>> = prepared
+        .iter()
+        .map(|item| installed::FileChange {
+            old: item.old.as_ref().map(|o| o.file.as_str()),
+            new: Some((item.entry.file.as_str(), item.staged_path.as_path())),
+            directory: false,
+        })
+        .collect();
+    list.publish_batch(home, &file_changes, settings)
+        .inspect_err(|_| {
+            for (_, _, backup) in &displaced {
+                let _ = fs::remove_file(backup);
+            }
+        })?;
+
+    // Phase 3: Post-commit cleanup.
+    crate::jars::prune_unused(home, &old_jars);
+    for (name, file, backup) in displaced {
+        eprintln!("{name}: kept your previous {file} as {}", backup.display());
+    }
+    Ok(done)
 }
 
 /// The mod id of an installed mod (`horizon-mods/<id>`, `horizon-mods/<id>.hmod` or

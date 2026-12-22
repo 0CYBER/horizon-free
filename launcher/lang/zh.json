@@ -1943,6 +1943,7 @@
   "{error}. Original data was kept. Partial copies may remain in {target} and {build}. Retry with the same folder or another empty one": "{error}。原始数据已保留。部分副本可能仍保留在 {target} 和 {build} 中。请用同一文件夹或另一个空文件夹重试",
   "{error}. Original data was kept. Partial copies may remain in {target} and {build}; choose an empty folder to retry": "{error}。原始数据已保留。部分副本可能仍保留在 {target} 和 {build} 中；请选择一个空文件夹重试",
   "{file} is a native mod in the old format and is left out of this build: it needs a version made for the new SDK.": "{file} 是旧格式的原生模组，已从此构建中排除：它需要为新 SDK 制作的版本。",
+  "{file} is already claimed by this install.": "{file} 已被本次安装占用。",
   "{file}: {error}\nRemove it on the Mods page, or install a version of it that fixes this, then build again.": "{file}：{error}\n请在模组页面将其移除，或安装一个已修复此问题的版本，然后重新构建。",
   "{first} and {last}": "{first} 和 {last}",
   "{folder} holds something other than files and folders": "{folder} 中包含文件和文件夹以外的内容",

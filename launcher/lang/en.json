@@ -1813,6 +1813,7 @@
   "{file}: {error}": "{file}: {error}",
   "{file} does not match the checksum GitHub lists for it.": "{file} does not match the checksum GitHub lists for it.",
   "{file} is a native mod in the old format and is left out of this build: it needs a version made for the new SDK.": "{file} is a native mod in the old format and is left out of this build: it needs a version made for the new SDK.",
+  "{file} is already claimed by this install.": "{file} is already claimed by this install.",
   "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.": "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.",
   "{file} is not a Horizon game for this computer.": "{file} is not a Horizon game for this computer.",
   "{file} is on your desktop: it plays {name}.": "{file} is on your desktop: it plays {name}.",

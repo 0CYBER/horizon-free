@@ -224,6 +224,36 @@ pub(super) fn settings(home: &Path, ids: &[&str], enable: Option<&str>) -> Resul
     Ok(out)
 }
 
+/// Produces the new `horizon-mods.txt` content after applying multiple `(mod_id, enabled)` changes
+/// at once, preserving unrelated lines.
+pub(super) fn settings_many(home: &Path, changes: &[(&str, bool)]) -> Result<String, String> {
+    let path = home.join(MODS_LIST);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let keys: Vec<String> = changes.iter().map(|(id, _)| format!("mod.{id}")).collect();
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|l| {
+            l.split_once(':')
+                .is_none_or(|(k, _)| !keys.iter().any(|key| k.trim() == key))
+        })
+        .map(str::to_owned)
+        .collect();
+    for &(id, on) in changes {
+        if on {
+            lines.push(format!("mod.{id}:true"));
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
     for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {

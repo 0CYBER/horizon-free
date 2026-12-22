@@ -4,7 +4,7 @@
 //! mods in `home/horizon-mods/`, each downloaded and checked against the index like any
 //! registry mod, turned on or off as the pack says. The pack's overrides (settings, resource
 //! packs, a mod's saved settings) are copied in once, when it is installed.
-use super::{fetch, install_version_guarded, loaded, newest, Files, Index};
+use super::{fetch, install_staged, loaded, newest, Files, Index, StagedStep};
 use crate::browser::{java, FileRef};
 use horizon_platform::mod_package::{index as idx, modpack::Modpack};
 use serde::{Deserialize, Serialize};
@@ -169,8 +169,9 @@ fn install_version_in(
     let consents = crate::backend::Settings::load();
     let _lock = crate::browser::lock_home(&home).map_err(|e| e.to_string())?;
     crate::browser::installed::Installed::load(&home)?;
-    let mut mods = Vec::new();
-    let mut held_off = Vec::new();
+    let mut mods = Vec::with_capacity(pack.manifest.mods.len());
+    let mut steps = Vec::with_capacity(pack.manifest.mods.len());
+    let mut wanted_on = Vec::with_capacity(pack.manifest.mods.len());
     for m in &pack.manifest.mods {
         let found = index
             .project(&m.id)
@@ -185,29 +186,38 @@ fn install_version_in(
             .iter()
             .any(|s| s.split(' ').next() == Some(m.id.as_str()))
             .then(|| java::is_enabled(&home, &m.id));
-        let on = was.unwrap_or(m.on);
-        // Decide consent against the checked archive before publishing any enabled state.
-        let mut held = false;
-        install_version_guarded(
-            index,
-            files,
-            mp,
-            mv,
-            &home,
-            |path| {
-                held = on
-                    && mp.kind == idx::Kind::NativeMod
-                    && !crate::native_status::digest_of_archive(path)
-                        .is_some_and(|digest| consents.native_mod_consented(&mp.id, &digest));
-                Ok(Some(on && !held))
-            },
-            progress,
-        )?;
-        if held {
-            held_off.push(mp.name.clone());
-        }
+        wanted_on.push(was.unwrap_or(m.on));
+        steps.push(StagedStep {
+            project: mp,
+            version: mv,
+            as_dependency: None,
+            staged: None,
+        });
         mods.push(format!("{} {}", m.id, m.version));
     }
+    let mut held_off = Vec::new();
+    // Download, verify, and check native consent for every mod in the pack before
+    // activating any of them, then publish all mods and horizon-mods.txt together.
+    install_staged(
+        index,
+        files,
+        &steps,
+        &home,
+        |idx, path| {
+            let mp = steps[idx].project;
+            let on = wanted_on[idx];
+            let held = on
+                && mp.kind == idx::Kind::NativeMod
+                && !crate::native_status::digest_of_archive(path)
+                    .is_some_and(|digest| consents.native_mod_consented(&mp.id, &digest));
+            if held {
+                held_off.push(mp.name.clone());
+            }
+            Ok(Some(on && !held))
+        },
+        || Ok(()),
+        progress,
+    )?;
     // Settings once: the player's own changes to the profile stay on updates.
     let first = !work.join(RECORD).exists();
     let mut overrides = None;
