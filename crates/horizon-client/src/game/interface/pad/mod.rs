@@ -369,9 +369,8 @@ impl Pads {
         if self.feed_source != source {
             self.feed_source = source;
             self.seen = gamepad::Seen::broken();
-            self.menu.armed = None;
+            self.menu.drop_held();
             self.radial.cancel();
-            self.menu.stop_craft();
         }
         self.feed = Some(state);
     }
@@ -397,9 +396,8 @@ impl Pads {
     }
     /// A replay ended: let go of everything it held.
     pub(super) fn clear_injected(&mut self) {
-        self.menu.armed = None;
+        self.menu.drop_held();
         self.radial.cancel();
-        self.menu.stop_craft();
         self.injected = PadState::default();
     }
 
@@ -451,6 +449,8 @@ impl Game<'_> {
     /// Once per loop iteration: read the pads and act on button changes.
     pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
         self.pad.virtual_input = self.pad.injected != PadState::default();
+        // Before anything below lets go of the old pad's buttons as its own releases.
+        self.pad_source_lost(event_loop);
         let context = self.pad_context();
         if let Some(old) = self.pad.context.filter(|old| *old != context) {
             if old.screen != context.screen {
@@ -498,6 +498,8 @@ impl Game<'_> {
                 PadState::default()
             }
         };
+        // The read found another pad, or none.
+        self.pad_source_lost(event_loop);
         // A Nintendo pad going by its letters is read that way: its own, or the one
         // splitscreen's router feeds this player.
         let hardware = if self.pad.by_letter(&self.settings.controller) {
@@ -683,13 +685,19 @@ impl Game<'_> {
     }
 
     pub(super) fn pad_yield_input(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.pad_keyboard_yields();
         if self.pad.in_use {
             self.pad.in_use = false;
             self.pad_cancel_inputs(event_loop);
         }
     }
 
-    fn pad_button_logged(&mut self, event_loop: &dyn EventLoopCtl, button: Button, down: bool) {
+    pub(super) fn pad_button_logged(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        button: Button,
+        down: bool,
+    ) {
         if let Err(e) = self.pad_button(event_loop, button, down) {
             log::warn!("Horizon: controller {}: {e}", button.name());
         }
@@ -1113,6 +1121,14 @@ impl Game<'_> {
         self.pad_vibrate(rumble, pulse);
     }
 
+    /// The pad this player played with is gone (disconnected): nothing drives until another is
+    /// touched, and its on-screen keyboard closes, the text typed so far kept. It opens again
+    /// once a pad is back (`pad_auto_keyboard`). Splitscreen's router says so for its players.
+    pub(in crate::game) fn pad_lost(&mut self) {
+        self.pad.in_use = false;
+        self.pad_keyboard_yields();
+    }
+
     /// `horizon-ctl pad ...`.
     /// A controller came or went with no splitscreen router: say so on this view, in its one
     /// notice. Nothing here decides what the controller drives; a player who turned controllers
@@ -1120,7 +1136,7 @@ impl Game<'_> {
     fn pad_connection_notice(&mut self, change: Connection) {
         // The pad that was playing is gone: nothing is driving until another is touched.
         if matches!(change, Connection::Disconnected { active: true }) {
-            self.pad.in_use = false;
+            self.pad_lost();
         }
         if !self.settings.controller.enabled {
             return;
@@ -1226,9 +1242,8 @@ impl Game<'_> {
                 Ok(json!({ "ok": true }))
             }
             "release" => {
-                self.pad.menu.armed = None;
+                self.pad.menu.drop_held();
                 self.pad.radial.cancel();
-                self.direct_craft_stop();
                 self.pad.injected = PadState::default();
                 self.pad.taps.clear();
                 Ok(json!({ "ok": true }))

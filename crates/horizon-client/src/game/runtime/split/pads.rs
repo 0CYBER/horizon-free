@@ -90,6 +90,25 @@ impl Split<'_> {
                 PadEvent::Gone(id) => {
                     self.fresh.retain(|&p| p != id);
                     self.host.pad.played.gone(id);
+                    // The pad this player played with is gone: nothing drives until another is
+                    // touched, and its on-screen keyboard closes (`Game::pad_lost`).
+                    let gone_seat = if self.owners.pad_of(P1) == Some(id) {
+                        Some(P1)
+                    } else {
+                        self.guests
+                            .iter()
+                            .find(|g| self.owners.pad_of(g.seat) == Some(id))
+                            .map(|g| g.seat)
+                    };
+                    match gone_seat {
+                        Some(P1) => self.host.pad_lost(),
+                        Some(seat) => {
+                            if let Some(g) = self.guests.iter_mut().find(|g| g.seat == seat) {
+                                g.game.pad_lost();
+                            }
+                        }
+                        None => {}
+                    }
                     let choosing = self
                         .guests
                         .iter()

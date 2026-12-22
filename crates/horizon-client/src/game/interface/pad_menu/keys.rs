@@ -350,15 +350,26 @@ impl Game<'_> {
     }
 
     /// The real mouse, before the screen takes it: where it is, and a press
-    /// or a scroll hands it the pointer back from the keyboard, at the
+    /// or a scroll hands it the pointer back from the keyboard or the pad, at the
     /// place the mouse left it (`setLastInputType(MOUSE)`).
+    ///
+    /// Whether the event is the window telling again where the mouse already was (the pointer
+    /// came back over the window, the window was mapped again) while the pad or the keyboard's
+    /// focus has the pointer. Nothing moved, so the screen doesn't hear of it: the pointer stays
+    /// where they put it, and so does their focus.
     pub(in crate::game) fn key_focus_mouse(
         &mut self,
         event_loop: &dyn EventLoopCtl,
         event: &WindowEvent,
-    ) {
+    ) -> bool {
         if self.pad.menu.synthetic {
-            return;
+            return false;
+        }
+        if let WindowEvent::CursorMoved { position, .. } = event
+            && self.pad.menu.pos.is_some()
+            && self.pad.menu.real_pointer == Some(*position)
+        {
+            return true;
         }
         let takeover = match event {
             // Not while the pad holds the radial menu open: as for raw mouse motion in play
@@ -372,6 +383,10 @@ impl Game<'_> {
             _ => false,
         };
         if takeover {
+            // Moved at all, even to the crosshair itself, before the next poll's buttons.
+            if matches!(event, WindowEvent::CursorMoved { .. }) {
+                self.pad_gives_pointer();
+            }
             self.pad_yield_input(event_loop);
         }
         match event {
@@ -385,6 +400,7 @@ impl Game<'_> {
             WindowEvent::MouseWheel { .. } => self.key_focus_to_mouse(event_loop),
             _ => {}
         }
+        false
     }
 
     /// Only a press accepted by ScreenEvent.Pre may focus the widget under it.
@@ -412,14 +428,14 @@ impl Game<'_> {
         }
     }
 
-    /// The keyboard lets go of the pointer: it goes back to the real mouse.
+    /// The keyboard or the pad lets go of the pointer: it goes back to the real mouse, so a click
+    /// lands where the mouse is and not on what the pad had focused.
     fn key_focus_to_mouse(&mut self, event_loop: &dyn EventLoopCtl) {
-        if !std::mem::take(&mut self.pad.menu.keyboard) {
+        if !self.pad.menu.keyboard && self.pad.menu.pos.is_none() {
             return;
         }
+        self.pad_gives_pointer();
         let menu = &mut self.pad.menu;
-        menu.origin = menu.focus.take().map(|t| t.rect);
-        menu.pos = None;
         menu.pending = None;
         menu.nudge = None;
         let real = menu.real_pointer;
