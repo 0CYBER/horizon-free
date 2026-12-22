@@ -102,14 +102,14 @@ pub struct FrameGen {
 
 /// What runs on the GPU for one screen size.
 struct Gpu {
-    /// The frame-generation frames' own post: its pipelines write their surface
-    /// format, where the renderer's `Post` writes the frame's (a pack's float
-    /// one). The groups it binds sample the same float textures.
+    /// The interpolated world goes onto HDR's float frame before tone mapping.
+    /// In SDR it goes straight to the surface, even for a pack with a float world.
     present: super::world_post::Post,
     present_world: wgpu::BindGroup,
     present_output: wgpu::BindGroup,
     size: [u32; 2],
     format: wgpu::TextureFormat,
+    present_format: wgpu::TextureFormat,
     flow: optical_flow::OpticalFlow,
     interpolation: interpolation::Interpolation,
     /// This frame's world at the screen's size, and bindings that copy it or the
@@ -308,7 +308,7 @@ impl FrameGen {
             if self
                 .offscreen_generated
                 .as_ref()
-                .is_none_or(|t| t.size() != real.size())
+                .is_none_or(|t| t.size() != real.size() || t.format() != config.format)
             {
                 self.offscreen_generated = Some(frame(device, config));
             }
@@ -341,13 +341,19 @@ impl FrameGen {
         device: &wgpu::Device,
         config: &wgpu::SurfaceConfiguration,
         format: wgpu::TextureFormat,
+        hdr: bool,
     ) -> wgpu::TextureView {
         let size = [config.width, config.height];
-        if self
-            .gpu
-            .as_ref()
-            .is_none_or(|g| g.size != size || g.format != format)
-        {
+        // Match the attachment selected by draw_generated for both the reset
+        // copy and the interpolated frame. The PQ surface is a later pass.
+        let present_format = if hdr {
+            format
+        } else {
+            config.format.remove_srgb_suffix()
+        };
+        if self.gpu.as_ref().is_none_or(|g| {
+            g.size != size || g.format != format || g.present_format != present_format
+        }) {
             let world = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("Frame generation world"),
@@ -369,12 +375,13 @@ impl FrameGen {
                 })
                 .create_view(&Default::default());
             let interpolation = interpolation::Interpolation::new(device, size);
-            let present = super::world_post::Post::new(device, config.format);
+            let present = super::world_post::Post::new(device, present_format);
             let present_world = present.bind(device, &world);
             let present_output = present.bind(device, interpolation.output());
             self.gpu = Some(Gpu {
                 size,
                 format,
+                present_format,
                 flow: optical_flow::OpticalFlow::new(device, size),
                 present,
                 present_world,
@@ -546,7 +553,9 @@ impl super::Renderer {
         (view_target, target, generated): (&wgpu::TextureView, &wgpu::Texture, &wgpu::Texture),
     ) -> bool {
         let format = self.output.frame.format;
-        let world = self.frame_gen.world(&self.device, &self.config, format);
+        let world = self
+            .frame_gen
+            .world(&self.device, &self.config, format, self.hdr.is_some());
         // A native pack composes the picture itself: its post chain ran in the
         // frame (`run_post` on the scaled world), and its output pass replaces
         // the engine's resolve wherever the picture lands — the frame's world
@@ -667,8 +676,8 @@ impl super::Renderer {
     }
 }
 
-/// A frame to draw into, like the swapchain's. The 8-bit surface format: the pack's
-/// output pass and the overlays both draw their picture at it, as on the swapchain.
+/// A frame to present in the swapchain's format. With HDR this receives
+/// the last pass, after the world and overlays have been drawn.
 fn frame(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Frame generation frame"),

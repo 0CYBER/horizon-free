@@ -164,19 +164,54 @@ impl Run {
     /// One frame: `pixels` drawn onto the world at the screen's size, and the made frame's
     /// world onto `made`. Whether there is a made frame.
     fn frame(&mut self, pixels: &[[f32; 4]], made: &wgpu::TextureView) -> bool {
+        self.frame_to(pixels, made, Some(PEAK))
+    }
+
+    fn frame_to(
+        &mut self,
+        pixels: &[[f32; 4]],
+        made: &wgpu::TextureView,
+        peak: Option<f32>,
+    ) -> bool {
         let (device, queue) = (&self.device, &self.queue);
-        let world = self.fg.world(device, &self.config, FLOAT);
+        let world = self.fg.world(device, &self.config, FLOAT, peak.is_some());
         let mut encoder = device.create_command_encoder(&Default::default());
         let source = upload(device, queue, pixels);
         self.post
             .finish_with(&mut encoder, &world, &self.post.bind(device, &source), None);
         let made = self
             .fg
-            .generate(device, queue, &mut encoder, made, &self.camera, Some(PEAK));
+            .generate(device, queue, &mut encoder, made, &self.camera, peak);
         queue.submit([encoder.finish()]);
         self.camera.reproject = Some((Mat4::IDENTITY, bytemuck::Zeroable::zeroed()));
         made
     }
+}
+
+/// A native pack keeps the world float when output goes SDR. Only the
+/// destination of the copy changes, at the same size.
+#[test]
+fn changing_output_rebuilds_the_copy_even_when_the_world_stays_float() {
+    let Some(mut run) = Run::new() else {
+        return;
+    };
+    let pixels = light([0, 0]);
+    let hdr = texture(&run.device, FLOAT);
+    let view = hdr.create_view(&Default::default());
+    assert!(!run.frame(&pixels, &view));
+    assert!(run.frame(&pixels, &view));
+
+    run.config.format = wgpu::TextureFormat::Rgba8Unorm;
+    let sdr = texture(&run.device, run.config.format);
+    let screen = sdr.create_view(&Default::default());
+    assert!(!run.frame_to(&pixels, &screen, None));
+    assert!(run.frame_to(&pixels, &screen, None));
+    // The interpolation uses the fourth channel for inpainting.
+    assert_eq!(&of::read(&run.device, &run.queue, &sdr, 4)[..3], &[255; 3]);
+
+    run.config.format = wgpu::TextureFormat::Rgb10a2Unorm;
+    assert!(!run.frame(&pixels, &view));
+    assert!(read_float(&run.device, &run.queue, &hdr)[0][0] > 1.0);
 }
 
 /// A highlight at 8 times paper white among primaries, moving 4 pixels: the made frame has
