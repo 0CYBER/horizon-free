@@ -29,7 +29,7 @@ const SESSION_HEADER: &str = "x-horizon-session";
 /// How long a login link works.
 const LINK_LIFE: Duration = Duration::from_secs(600);
 /// Failed logins allowed per minute before the panel refuses them for a while.
-const FAILURES_PER_MINUTE: usize = 10;
+pub(crate) const FAILURES_PER_MINUTE: usize = 10;
 const SESSIONS: usize = 32;
 /// A session unused this long ends: an open page polls every second, so this ends closed tabs and asleep machines.
 const SESSION_IDLE: Duration = Duration::from_secs(12 * 60 * 60);
@@ -79,8 +79,8 @@ fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
     let mut response = Response::text(200, content_type, "")
         .with("Content-Length", body.len().to_string())
         .with("Cache-Control", "public, max-age=86400");
-    response.stream = Some(Box::new(move |mut stream: &std::net::TcpStream| {
-        let _ = std::io::Write::write_all(&mut stream, body);
+    response.stream = Some(Box::new(move |stream| {
+        let _ = std::io::Write::write_all(stream, body);
     }));
     response
 }

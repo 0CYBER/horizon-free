@@ -152,9 +152,12 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 
 | Key | Default | In `server.properties` | What it does |
 | --- | --- | --- | --- |
-| `bind` | `""` |  | the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address |
+| `bind` | `""` |  | the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address (any address with tls = true) |
 | `token` | `""` |  | its token (16 characters or more); "" a new random one at every start |
-| `allow_public` | `false` |  | legacy, ignored: the API is plain HTTP, so bind stays loopback/tailnet |
+| `tls` | `false` |  | true: serve HTTPS (PKCS12 keystore below, or a self-signed certificate in .horizon/); lets bind use any address |
+| `tls_keystore` | `""` |  | PKCS12 keystore file, relative to the server folder; "" generates a self-signed one in .horizon/ |
+| `tls_keystore_password` | `""` |  | its password (HORIZON_API_TLS_KEYSTORE_PASSWORD overrides it) |
+| `allow_public` | `false` |  | legacy, ignored: plain HTTP keeps bind on loopback/tailnet (use tls = true for another address) |
 
 ### `[transfer]`
 
@@ -182,7 +185,7 @@ Post the chat, joins, leaves and deaths to a Discord channel, drawn like the in-
 
 ## Control API (`/api/v1`)
 
-HTTP and JSON on 127.0.0.1. A running server writes its address and a random token to `.horizon/api.json`, readable only by its own user; every request sends `Authorization: Bearer <token>` and a `Host` that is that address. Errors answer `{"error": "..."}` with 400, 401, 403, 404, 405 or 409. The web panel uses the same routes with its session.
+HTTP (or HTTPS with `[api] tls = true`) and JSON on 127.0.0.1 by default. A running server writes its address and a random token to `.horizon/api.json`, readable only by its own user (plus `"tls": true` and the certificate's SHA-256 `"fingerprint"` when TLS is on); every request sends `Authorization: Bearer <token>` and a `Host` that is that address. Errors answer `{"error": "..."}` with 400, 401, 403, 404, 405 or 409. The web panel uses the same routes with its session.
 
 | Method | Path | Takes | Answers | What it does |
 | --- | --- | --- | --- | --- |
@@ -215,6 +218,6 @@ HTTP and JSON on 127.0.0.1. A running server writes its address and a random tok
 | `POST` | `/api/v1/whitelist` | `{"enabled": bool}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Turn the whitelist on or off |
 | `POST` | `/api/v1/whitelist/add` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Whitelist a player |
 | `POST` | `/api/v1/whitelist/remove` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Take a player off the whitelist (kicked if enforce-whitelist) |
-| `GET` | `/api/v1/config` | nothing | `{"config": {...}}`: server.toml's settings by section (`api.token` hidden) | The settings |
+| `GET` | `/api/v1/config` | nothing | `{"config": {...}}`: server.toml's settings by section (`api.token` and `api.tls_keystore_password` hidden) | The settings |
 | `PATCH` | `/api/v1/config` | `{"changes": {"world.difficulty": "hard", ...}}` | `saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running` | Change settings as `config set` does; not `engine.*`, `panel.*`, `api.*`, nor RCON, query or management keys |
 | `POST` | `/api/v1/panel/login` | nothing | `{"url": "..."}` | A one-time login link for the web panel (with the token only, not from the panel) |

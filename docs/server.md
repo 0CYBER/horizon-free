@@ -920,9 +920,14 @@ runtime or new dependency. Server-sent events can replace the polling later if a
 - **Auth.** Every call needs `Authorization: Bearer <token from .horizon/api.json>` (file mode 0600), and the
   `Host` header must name the address it listens on (as the panel's). `[api] bind` and `[api] token` fix the
   address and the token for a program that runs elsewhere (a moderation bot); `bind` takes loopback or a
-  tailnet address only — the API is plain HTTP, so no setting (`api.allow_public` is legacy and ignored)
-  opens it to a LAN or the internet, where the bearer token would travel in cleartext. The `Host` check
-  always applies.
+  tailnet address only while TLS is off (`api.allow_public` is legacy and ignored). That address check does
+  not encrypt traffic: HTTP stays plain, and `100.64.0.0/10` can belong to a network other than Tailscale, so
+  keep cleartext HTTP on loopback or a protected path such as a Tailscale or SSH tunnel. Setting
+  `[api] tls = true` serves HTTPS using the same PKCS12 setup as the
+  management protocol (`api.tls_keystore`, with password from `HORIZON_API_TLS_KEYSTORE_PASSWORD` else
+  `api.tls_keystore_password`, or a generated self-signed keystore in `.horizon/api-keystore.p12`), lets
+  `bind` use any address including `0.0.0.0`, and writes `tls: true` and the certificate's SHA-256
+  `fingerprint` to `.horizon/api.json`. The `Host` check always applies.
 - **MCP** (built, `mcp.rs`). `horizon-server mcp` is an MCP server on stdio, for Claude Code or any MCP client
   run as the same OS user. It reads the token itself, and its tools map one to one onto the API: `status`,
   `players`, `run_command`, `logs`, `events`, `kick`, `ban`, `pardon`, `ban_ip`, `pardon_ip`, `op`, `deop`,

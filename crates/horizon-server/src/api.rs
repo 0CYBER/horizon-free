@@ -8,7 +8,7 @@ use crate::{
     admin::{self, Action},
     backup, engine,
     http::{self, Request, Response},
-    panel, settings, update,
+    management_tls, panel, settings, update,
 };
 use horizon_server_launch::{Install, config::Config};
 use serde_json::{Value, json};
@@ -25,6 +25,12 @@ use std::{
 };
 
 const ENDPOINT: &str = ".horizon/api.json";
+/// Environment variable overriding `[api] tls_keystore_password`.
+pub const TLS_PASSWORD_VARIABLE: &str = "HORIZON_API_TLS_KEYSTORE_PASSWORD";
+/// Where a self-signed control API keystore goes, relative to the server's folder.
+pub const GENERATED_KEYSTORE: &str = ".horizon/api-keystore.p12";
+/// The generated keystore's password, readable only by the server's own user.
+pub const GENERATED_KEYSTORE_PASSWORD: &str = ".horizon/api-keystore-password";
 /// The log lines kept for `logs` and the panel's console.
 const LOG_LINES: usize = 2000;
 /// The samples kept for the panel's graphs: 10 minutes, one a second.
@@ -254,7 +260,7 @@ pub const ROUTES: [Route; 32] = [
         method: "GET",
         path: "/api/v1/config",
         takes: "",
-        answers: "`{\"config\": {...}}`: server.toml's settings by section (`api.token` hidden)",
+        answers: "`{\"config\": {...}}`: server.toml's settings by section (`api.token` and `api.tls_keystore_password` hidden)",
         what: "The settings",
     },
     Route {
@@ -721,33 +727,114 @@ impl Drop for Endpoint {
     }
 }
 
-/// Starts the API where `[api]` says (a free port of 127.0.0.1 by default) and writes where it is and its
-/// token (`[api] token`, or a random one).
+fn load_tls(
+    dir: &Path,
+    settings: &horizon_server_launch::config::Api,
+    host: &str,
+) -> Result<management_tls::Tls, String> {
+    load_tls_with_env(dir, settings, host, |var| std::env::var(var).ok())
+}
+
+fn load_tls_with_env(
+    dir: &Path,
+    settings: &horizon_server_launch::config::Api,
+    host: &str,
+    env_var: impl FnOnce(&str) -> Option<String>,
+) -> Result<management_tls::Tls, String> {
+    let (keystore, password) = if !settings.tls_keystore.trim().is_empty() {
+        (
+            settings.tls_keystore.trim().to_owned(),
+            env_var(TLS_PASSWORD_VARIABLE)
+                .unwrap_or_else(|| settings.tls_keystore_password.clone()),
+        )
+    } else {
+        let p12 = dir.join(GENERATED_KEYSTORE);
+        let pw_file = dir.join(GENERATED_KEYSTORE_PASSWORD);
+        let present = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+        if present(&p12) && !p12.is_file() {
+            return Err(format!(
+                "{GENERATED_KEYSTORE} exists but is not a regular file"
+            ));
+        }
+        if present(&pw_file) && !pw_file.is_file() {
+            return Err(format!(
+                "{GENERATED_KEYSTORE_PASSWORD} exists but is not a regular file"
+            ));
+        }
+        if p12.is_file() && pw_file.is_file() {
+            let pw = std::fs::read_to_string(&pw_file)
+                .map_err(|e| format!("{GENERATED_KEYSTORE_PASSWORD}: {e}"))?;
+            (
+                GENERATED_KEYSTORE.to_owned(),
+                pw.trim_end_matches(['\r', '\n']).to_owned(),
+            )
+        } else if p12.is_file() {
+            return Err(format!(
+                "{GENERATED_KEYSTORE} exists without {GENERATED_KEYSTORE_PASSWORD}; \
+                 remove {GENERATED_KEYSTORE} to regenerate it or configure api.tls_keystore"
+            ));
+        } else {
+            let pw = management_tls::generate_at(dir, GENERATED_KEYSTORE, host)?;
+            if let Err(e) = write_private(&pw_file, &pw) {
+                let _ = std::fs::remove_file(&p12);
+                return Err(format!("{GENERATED_KEYSTORE_PASSWORD}: {e}"));
+            }
+            (GENERATED_KEYSTORE.to_owned(), pw)
+        }
+    };
+    management_tls::load(dir, &keystore, &password)
+}
+
+/// Starts the API where `[api]` says (a free port of 127.0.0.1 by default) and writes where it is, its
+/// token (`[api] token`, or a random one), and when TLS is on, `tls: true` and its SHA-256 fingerprint.
 pub fn start(shared: Arc<Shared>) -> Result<Endpoint, String> {
     let settings = Config::load(&shared.dir)?.api;
-    let listener =
-        TcpListener::bind(settings.address()?).map_err(|e| format!("control API: {e}"))?;
+    let bind_address = settings.address()?;
+    let tls = if settings.tls {
+        Some(load_tls(
+            &shared.dir,
+            &settings,
+            &bind_address.ip().to_string(),
+        )?)
+    } else {
+        None
+    };
+    let listener = TcpListener::bind(bind_address).map_err(|e| format!("control API: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let token = match settings.token.trim() {
         "" => random_token(),
         token => token.to_owned(),
     };
-    // `settings.address()` has already refused every bind beyond loopback/tailnet: the API is plain
-    // HTTP, so its token never travels a public interface with no override left.
+    if let Some(tls) = &tls {
+        crate::supervisor::note(
+            &shared,
+            "INFO",
+            &format!("Control API TLS certificate SHA-256: {}", tls.fingerprint),
+        );
+    }
     let path = shared.dir.join(ENDPOINT);
-    write_private(
-        &path,
-        json!({ "address": address.to_string(), "token": token, "pid": std::process::id() })
-            .to_string(),
-    )
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    http::serve(listener, move |request| {
+    let mut endpoint = json!({
+        "address": address.to_string(),
+        "token": token,
+        "pid": std::process::id(),
+    });
+    if let Some(tls) = &tls {
+        endpoint["tls"] = json!(true);
+        endpoint["fingerprint"] = json!(tls.fingerprint);
+    }
+    write_private(&path, endpoint.to_string()).map_err(|e| format!("{}: {e}", path.display()))?;
+    let failures = Mutex::new(VecDeque::new());
+    let handle = move |request: &Request| {
         // A page in a browser can't send the token, and a rebound DNS name can't pass as this address.
         let authorised = request
             .header("authorization")
             .and_then(|h| h.strip_prefix("Bearer "))
             .is_some_and(|t| same_token(t.trim(), &token));
         if !authorised {
+            // Only wrong tokens are slowed: a stranger's guesses must not lock the owner out.
+            if !note_failure(&mut failures.lock().unwrap(), Instant::now()) {
+                return Response::error(429, "too many wrong tokens: wait a minute");
+            }
             return Response::error(401, "missing or wrong token (see .horizon/api.json)");
         }
         if !request
@@ -766,9 +853,23 @@ pub fn start(shared: Arc<Shared>) -> Result<Endpoint, String> {
             };
         }
         route(&shared, request)
-    })
-    .map_err(|e| e.to_string())?;
+    };
+    let served = match tls {
+        Some(tls) => http::serve_tls(listener, tls.config, handle),
+        None => http::serve(listener, handle),
+    };
+    served.map_err(|e| e.to_string())?;
     Ok(Endpoint(path))
+}
+
+/// Counts a wrong token; false once [`panel::FAILURES_PER_MINUTE`] of them came in the last minute.
+fn note_failure(failures: &mut VecDeque<Instant>, now: Instant) -> bool {
+    failures.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
+    if failures.len() >= panel::FAILURES_PER_MINUTE {
+        return false;
+    }
+    failures.push_back(now);
+    true
 }
 
 /// The API's routes, for the CLI (with the token) and the panel (with a session).
@@ -1064,10 +1165,25 @@ fn endpoint_wait() -> Duration {
     Duration::from_secs(5)
 }
 
+/// A local address to dial when the listener is bound to every interface (`0.0.0.0` or `::`).
+fn connect_address(address: SocketAddr) -> SocketAddr {
+    if address.ip().is_unspecified() {
+        let loopback = if address.is_ipv4() {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        } else {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+        };
+        SocketAddr::new(loopback, address.port())
+    } else {
+        address
+    }
+}
+
 /// The API of the server running in a folder, for the CLI.
 pub struct Client {
     address: SocketAddr,
     token: String,
+    tls_fingerprint: Option<String>,
 }
 
 impl Client {
@@ -1095,7 +1211,21 @@ impl Client {
             .and_then(|a| a.parse().ok())
             .ok_or_else(|| format!("{}: no address", path.display()))?;
         let token = v["token"].as_str().unwrap_or_default().to_owned();
-        Ok(Some(Self { address, token }))
+        let tls_fingerprint = if v["tls"].as_bool().unwrap_or(false) {
+            let fp = v["fingerprint"]
+                .as_str()
+                .filter(|fp| !fp.is_empty())
+                .ok_or_else(|| format!("{}: TLS enabled without fingerprint", path.display()))?;
+            management_tls::client_config_pinned(fp)?;
+            Some(fp.to_owned())
+        } else {
+            None
+        };
+        Ok(Some(Self {
+            address,
+            token,
+            tls_fingerprint,
+        }))
     }
 
     pub fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
@@ -1106,19 +1236,21 @@ impl Client {
     /// it (`Ok`) or stops answering.
     pub fn follow(&self, path: &str, mut each: impl FnMut(&Value)) -> Result<(), String> {
         use std::io::BufRead;
-        let mut stream =
-            std::net::TcpStream::connect_timeout(&self.address, Duration::from_secs(5))
-                .map_err(|e| e.to_string())?;
+        let address = connect_address(self.address);
         // The stream sends a comment every 15 s: a minute of silence is a server gone.
-        stream
-            .set_read_timeout(Some(Duration::from_secs(60)))
-            .map_err(|e| e.to_string())?;
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
-            self.address, self.token
+        let mut stream = http::ClientStream::connect(
+            address,
+            self.tls_fingerprint.as_deref(),
+            Duration::from_secs(60),
         )
         .map_err(|e| e.to_string())?;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
+            self.token
+        )
+        .map_err(|e| e.to_string())?;
+        stream.flush().map_err(|e| e.to_string())?;
         let mut lines = std::io::BufReader::new(stream).lines();
         let status = lines.next().and_then(Result::ok).unwrap_or_default();
         if status.split_whitespace().nth(1) != Some("200") {
@@ -1144,8 +1276,26 @@ impl Client {
         body: Option<&Value>,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let (status, text) = http::request(self.address, &self.token, method, path, body, timeout)
-            .map_err(|e| format!("the server didn't answer: {e}"))?;
+        let result = match self.tls_fingerprint.as_deref() {
+            Some(fp) => http::request_with_tls(
+                connect_address(self.address),
+                Some(fp),
+                &self.token,
+                method,
+                path,
+                body,
+                timeout,
+            ),
+            None => http::request(
+                connect_address(self.address),
+                &self.token,
+                method,
+                path,
+                body,
+                timeout,
+            ),
+        };
+        let (status, text) = result.map_err(|e| format!("the server didn't answer: {e}"))?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if status == 200 {
             Ok(value)
@@ -1192,6 +1342,19 @@ mod tests {
             Some("v2")
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn wrong_tokens_are_limited_per_minute() {
+        let (mut failures, start) = (VecDeque::new(), Instant::now());
+        for _ in 0..10 {
+            assert!(note_failure(&mut failures, start));
+        }
+        assert!(!note_failure(
+            &mut failures,
+            start + Duration::from_secs(59)
+        ));
+        assert!(note_failure(&mut failures, start + Duration::from_secs(60)));
     }
 
     #[test]
@@ -2072,7 +2235,7 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (server, _) = listener.accept().unwrap();
-            write(&server);
+            write(&mut http::Body::Plain(&server));
             server.shutdown(std::net::Shutdown::Write).unwrap();
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut client, &mut bytes).unwrap();
@@ -2313,6 +2476,298 @@ mod tests {
             ),
             ("hard", 50, 25566, 7)
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tls_test_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-server-api-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_api_config(dir: &Path, api_section: &str) {
+        let toml = format!("{}\n", config::TEMPLATE.split("[api]").next().unwrap()) + api_section;
+        // Keep everything after `[api]` (sections like `[transfer]`, `[discord]`) intact.
+        let rest = config::TEMPLATE
+            .split("[transfer]")
+            .nth(1)
+            .map(|s| format!("\n[transfer]{s}"))
+            .unwrap_or_default();
+        std::fs::write(dir.join(config::FILE), format!("{toml}{rest}")).unwrap();
+    }
+
+    #[test]
+    fn tls_false_serves_plain_http_and_refuses_public_bind() {
+        let dir = tls_test_dir("tls-off");
+        write_api_config(
+            &dir,
+            "[api]\nbind = \"0.0.0.0:0\"\ntoken = \"a-token-for-tls-testing\"\ntls = false\nallow_public = true\n",
+        );
+        let err = start(Shared::new(&dir))
+            .err()
+            .expect("0.0.0.0 without TLS must fail");
+        assert!(
+            err.contains("plain HTTP") && err.contains("tls = true"),
+            "{err}"
+        );
+
+        write_api_config(
+            &dir,
+            "[api]\nbind = \"127.0.0.1:0\"\ntoken = \"a-token-for-tls-testing\"\ntls = false\n",
+        );
+        let _lock = crate::supervisor::lock(&dir).unwrap();
+        let _endpoint = start(Shared::new(&dir)).unwrap();
+        let info: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT)).unwrap()).unwrap();
+        assert!(info.get("tls").is_none(), "{info}");
+        assert!(info.get("fingerprint").is_none(), "{info}");
+        let address: SocketAddr = info["address"].as_str().unwrap().parse().unwrap();
+        let (status, _) = http::request(
+            address,
+            "a-token-for-tls-testing",
+            "GET",
+            "/api/v1/status",
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(status, 200);
+        let client = Client::open(&dir).unwrap().unwrap();
+        assert_eq!(
+            client.call("GET", "/api/v1/status", None).unwrap()["pid"],
+            std::process::id()
+        );
+        drop(_endpoint);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tls_true_with_no_keystore_generates_reuses_and_pins() {
+        use std::io::Read;
+        let dir = tls_test_dir("tls-self-signed");
+        let token = "a-token-for-tls-testing-on-a-public-bind";
+        write_api_config(
+            &dir,
+            &format!("[api]\nbind = \"0.0.0.0:0\"\ntoken = \"{token}\"\ntls = true\n"),
+        );
+        let _lock = crate::supervisor::lock(&dir).unwrap();
+        let shared = Shared::new(&dir);
+        let endpoint = start(shared.clone()).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for file in [GENERATED_KEYSTORE, GENERATED_KEYSTORE_PASSWORD, ENDPOINT] {
+                let mode = std::fs::metadata(dir.join(file))
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600, "{file}");
+            }
+        }
+
+        let info: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT)).unwrap()).unwrap();
+        assert_eq!(info["tls"], true);
+        let fp = info["fingerprint"].as_str().unwrap().to_owned();
+        assert_eq!(fp.len(), 32 * 3 - 1, "{fp}");
+        let (_, logs) = shared.log.lock().unwrap().since(0);
+        assert!(
+            logs.iter()
+                .any(|l| l.contains(&format!("Control API TLS certificate SHA-256: {fp}"))),
+            "{logs:?}"
+        );
+
+        let bound: SocketAddr = info["address"].as_str().unwrap().parse().unwrap();
+        assert!(bound.ip().is_unspecified(), "{bound}");
+        let connect = connect_address(bound);
+
+        // Pinned request succeeds with the token.
+        let (status, body) = http::request_with_tls(
+            connect,
+            Some(&fp),
+            token,
+            "GET",
+            "/api/v1/status",
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            Client::open(&dir)
+                .unwrap()
+                .unwrap()
+                .call("GET", "/api/v1/status", None)
+                .unwrap()["pid"],
+            std::process::id()
+        );
+
+        // Wrong token and wrong Host stay enforced over TLS.
+        let (status, _) = http::request_with_tls(
+            connect,
+            Some(&fp),
+            "wrong-token-value",
+            "GET",
+            "/api/v1/status",
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(status, 401);
+        let mut wrong_host =
+            http::ClientStream::connect(connect, Some(&fp), Duration::from_secs(5)).unwrap();
+        write!(
+            wrong_host,
+            "GET /api/v1/status HTTP/1.1\r\nHost: evil.example:{}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
+            bound.port()
+        )
+        .unwrap();
+        wrong_host.flush().unwrap();
+        let mut wrong_host_text = String::new();
+        wrong_host.read_to_string(&mut wrong_host_text).unwrap();
+        assert!(
+            wrong_host_text.starts_with("HTTP/1.1 403 "),
+            "{wrong_host_text}"
+        );
+
+        // Wrong fingerprint is rejected during handshake.
+        let wrong_fp = "00:".repeat(31) + "00";
+        assert!(
+            http::request_with_tls(
+                connect,
+                Some(&wrong_fp),
+                token,
+                "GET",
+                "/api/v1/status",
+                None,
+                Duration::from_secs(5),
+            )
+            .is_err()
+        );
+
+        // Plain HTTP to the TLS listener gets no HTTP reply.
+        let mut plain = std::net::TcpStream::connect(connect).unwrap();
+        plain
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let _ = write!(
+            plain,
+            "GET /api/v1/status HTTP/1.1\r\nHost: {connect}\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        let mut raw = Vec::new();
+        let _ = plain.read_to_end(&mut raw);
+        assert!(!raw.starts_with(b"HTTP"), "{raw:?}");
+
+        // Restarting reuses the generated keystore and fingerprint.
+        drop(endpoint);
+        let endpoint2 = start(Shared::new(&dir)).unwrap();
+        let info2: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT)).unwrap()).unwrap();
+        assert_eq!(info2["fingerprint"], fp);
+        drop(endpoint2);
+
+        // A keystore without its password file fails cleanly instead of replacing the cert.
+        std::fs::remove_file(dir.join(GENERATED_KEYSTORE_PASSWORD)).unwrap();
+        let err = start(Shared::new(&dir))
+            .err()
+            .expect("missing password file must fail");
+        assert!(err.contains(GENERATED_KEYSTORE_PASSWORD), "{err}");
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tls_true_with_keystore_and_env_password_precedence() {
+        let dir = tls_test_dir("tls-keystore");
+        let token = "a-token-for-tls-testing";
+        let keystore_pw = management_tls::generate_at(&dir, "custom.p12", "127.0.0.1").unwrap();
+        let expected_fp = management_tls::load(&dir, "custom.p12", &keystore_pw)
+            .unwrap()
+            .fingerprint;
+
+        // Config password works when env var is not set.
+        write_api_config(
+            &dir,
+            &format!(
+                "[api]\nbind = \"127.0.0.1:0\"\ntoken = \"{token}\"\ntls = true\ntls_keystore = \"custom.p12\"\ntls_keystore_password = \"{keystore_pw}\"\n"
+            ),
+        );
+        let _lock = crate::supervisor::lock(&dir).unwrap();
+        let _endpoint = start(Shared::new(&dir)).unwrap();
+        let info: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT)).unwrap()).unwrap();
+        assert_eq!(info["fingerprint"], expected_fp);
+        let address: SocketAddr = info["address"].as_str().unwrap().parse().unwrap();
+        let (status, _) = http::request_with_tls(
+            address,
+            Some(&expected_fp),
+            token,
+            "GET",
+            "/api/v1/status",
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(status, 200);
+        drop(_endpoint);
+
+        // Env var overrides a wrong config password.
+        write_api_config(
+            &dir,
+            &format!(
+                "[api]\nbind = \"127.0.0.1:0\"\ntoken = \"{token}\"\ntls = true\ntls_keystore = \"custom.p12\"\ntls_keystore_password = \"wrong-config-password\"\n"
+            ),
+        );
+        assert!(start(Shared::new(&dir)).is_err());
+
+        let wrong_cfg = Config::load(&dir).unwrap().api;
+        assert!(load_tls_with_env(&dir, &wrong_cfg, "127.0.0.1", |_| None).is_err());
+        let overridden = load_tls_with_env(&dir, &wrong_cfg, "127.0.0.1", |var| {
+            assert_eq!(var, TLS_PASSWORD_VARIABLE);
+            Some(keystore_pw.clone())
+        })
+        .unwrap();
+        assert_eq!(overridden.fingerprint, expected_fp);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tls_true_streams_backup_download() {
+        let dir = tls_test_dir("tls-stream");
+        let token = "a-token-for-tls-testing";
+        std::fs::create_dir_all(dir.join("backups")).unwrap();
+        let payload = "PK\x03\x04".repeat(4096);
+        std::fs::write(
+            dir.join("backups/2026-12-19T00-00-00Z-tls.zip"),
+            payload.as_bytes(),
+        )
+        .unwrap();
+        write_api_config(
+            &dir,
+            &format!("[api]\nbind = \"127.0.0.1:0\"\ntoken = \"{token}\"\ntls = true\n"),
+        );
+        let _endpoint = start(Shared::new(&dir)).unwrap();
+        let info: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(ENDPOINT)).unwrap()).unwrap();
+        let address: SocketAddr = info["address"].as_str().unwrap().parse().unwrap();
+        let fp = info["fingerprint"].as_str().unwrap();
+        let (status, body) = http::request_with_tls(
+            address,
+            Some(fp),
+            token,
+            "GET",
+            "/api/v1/backups/download?name=2026-12-19T00-00-00Z-tls.zip",
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(body.as_bytes(), payload.as_bytes());
+        drop(_endpoint);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

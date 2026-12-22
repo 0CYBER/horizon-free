@@ -113,11 +113,12 @@ pub fn markdown() -> String {
     let _ = writeln!(w, "## Control API (`/api/v1`)\n");
     let _ = writeln!(
         w,
-        "HTTP and JSON on 127.0.0.1. A running server writes its address and a random token to \
-         `.horizon/api.json`, readable only by its own user; every request sends \
-         `Authorization: Bearer <token>` and a `Host` that is that address. Errors answer \
-         `{{\"error\": \"...\"}}` with 400, 401, 403, 404, 405 or 409. The web panel uses the same \
-         routes with its session.\n"
+        "HTTP (or HTTPS with `[api] tls = true`) and JSON on 127.0.0.1 by default. A running server \
+         writes its address and a random token to `.horizon/api.json`, readable only by its own user \
+         (plus `\"tls\": true` and the certificate's SHA-256 `\"fingerprint\"` when TLS is on); every \
+         request sends `Authorization: Bearer <token>` and a `Host` that is that address. Errors \
+         answer `{{\"error\": \"...\"}}` with 400, 401, 403, 404, 405 or 409. The web panel uses the \
+         same routes with its session.\n"
     );
     let _ = writeln!(
         w,

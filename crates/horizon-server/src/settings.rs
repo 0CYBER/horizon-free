@@ -352,10 +352,14 @@ pub fn changeable_remotely(key: &str) -> bool {
                 || matches!(field, "enable-rcon" | "enable-query" | "query.port")))
 }
 
-/// The settings as JSON, the API's token and the Discord webhook hidden.
+/// The settings as JSON, the API's secrets and the Discord webhook hidden.
 pub fn shown(dir: &Path) -> Result<Value, String> {
     let mut table = toml::Table::try_from(config::Config::load(dir)?).map_err(|e| e.to_string())?;
-    for (section, field) in [("api", "token"), ("discord", "webhook")] {
+    for (section, field) in [
+        ("api", "token"),
+        ("api", "tls_keystore_password"),
+        ("discord", "webhook"),
+    ] {
         if let Some(secret) = table
             .get_mut(section)
             .and_then(|a| a.get_mut(field))
@@ -909,6 +913,25 @@ mod tests {
         assert!(apply(&dir, &["virtual_operator.unknown=1"], None).is_err());
         assert_eq!(config::Config::load(&dir).unwrap(), cfg);
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shown_hides_api_tls_keystore_password() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-settings-tls-pw-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = config::TEMPLATE.replace(
+            "tls_keystore_password = \"\"",
+            "tls_keystore_password = \"super-secret-keystore-pass\"",
+        );
+        std::fs::write(dir.join(config::FILE), toml).unwrap();
+        let shown = shown(&dir).unwrap();
+        assert!(shown["config"].is_null());
+        assert_eq!(shown["api"]["tls_keystore_password"], "(set)");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

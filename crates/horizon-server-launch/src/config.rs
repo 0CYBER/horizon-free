@@ -85,9 +85,12 @@ bind = "127.0.0.1:8130"      # the web panel: this computer only, or a tailnet a
 allow_public = false         # legacy, ignored: the panel is plain HTTP, so bind stays loopback/tailnet
 
 [api]
-bind = ""                    # the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address
+bind = ""                    # the control API: "" a free port on 127.0.0.1; or a fixed one, like 127.0.0.1:8131 or a tailnet address (any address with tls = true)
 token = ""                   # its token (16 characters or more); "" a new random one at every start
-allow_public = false         # legacy, ignored: the API is plain HTTP, so bind stays loopback/tailnet
+tls = false                  # true: serve HTTPS (PKCS12 keystore below, or a self-signed certificate in .horizon/); lets bind use any address
+tls_keystore = ""            # PKCS12 keystore file, relative to the server folder; "" generates a self-signed one in .horizon/
+tls_keystore_password = ""   # its password (HORIZON_API_TLS_KEYSTORE_PASSWORD overrides it)
+allow_public = false         # legacy, ignored: plain HTTP keeps bind on loopback/tailnet (use tls = true for another address)
 
 # A proxy handing players over between servers (docs/server.md). Not vanilla's accepts-transfers (the transfer packet).
 [transfer]
@@ -644,31 +647,36 @@ impl Default for Panel {
 impl Panel {
     /// Where the panel listens; `None` when it is off.
     pub fn address(&self) -> Result<Option<std::net::SocketAddr>, String> {
-        listen_address("panel", &self.bind, 8130)
+        listen_address("panel", &self.bind, 8130, false)
     }
 }
 
-/// The control API's fixed address and token (docs/api/server.md); by default neither: a free port on
-/// 127.0.0.1 and a random token, both written to `.horizon/api.json`.
+/// The control API's fixed address, token and optional TLS settings (docs/api/server.md); by default
+/// a free port on 127.0.0.1, a random token and plain HTTP, written to `.horizon/api.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Api {
     pub bind: String,
     pub token: String,
-    /// Kept so older files still parse; ignored. The API is plain HTTP, so no setting opens it beyond
-    /// loopback/tailnet (see [`listen_address`]).
+    /// Serve HTTPS using `management_tls.rs`. When `true`, `bind` accepts any address, `0.0.0.0` included.
+    pub tls: bool,
+    /// PKCS12 keystore file (relative to the server folder). Empty generates a self-signed one in `.horizon/`.
+    pub tls_keystore: String,
+    /// Password for `tls_keystore`; overridden by `HORIZON_API_TLS_KEYSTORE_PASSWORD`.
+    pub tls_keystore_password: String,
+    /// Kept so older files still parse; ignored. Plain HTTP stays on loopback/tailnet (see [`listen_address`]).
     pub allow_public: bool,
 }
 
 impl Api {
     /// Where the API listens: `bind`, or a free port on 127.0.0.1.
     pub fn address(&self) -> Result<std::net::SocketAddr, String> {
-        Ok(listen_address("api", &self.bind, 8131)?
+        Ok(listen_address("api", &self.bind, 8131, self.tls)?
             .unwrap_or_else(|| (std::net::Ipv4Addr::LOCALHOST, 0).into()))
     }
 
     fn check(&self) -> Result<(), String> {
-        self.address()?;
+        let address = self.address()?;
         let token = self.token.trim();
         if !token.is_empty() && (token.len() < 16 || token.chars().any(|c| !c.is_ascii_graphic())) {
             return Err(
@@ -676,18 +684,26 @@ impl Api {
                     .into(),
             );
         }
+        if !token.is_empty() && token.len() < 32 && !private(address.ip()) {
+            return Err(
+                "api.token must be 32 characters or more when api.bind is not loopback or tailnet \
+                 (or \"\": a random one)"
+                    .into(),
+            );
+        }
         Ok(())
     }
 }
 
-/// A `bind` setting: `None` when empty; anything but this computer or the tailnet is refused, with no
-/// override. Both listeners are plain HTTP, so a public bind would put the API token (or a panel session)
-/// on the wire in cleartext — full console to anyone who can sniff or guess the path. `allow_public` stays
-/// in the structs only so older files still parse; it no longer opens anything.
+/// A `bind` setting: `None` when empty; without TLS, anything but this computer or the tailnet is refused,
+/// with no override. Plain HTTP would put the API token (or a panel session) on the wire in cleartext — full
+/// console to anyone who can sniff or guess the path. `allow_public` stays in the structs only so older files
+/// still parse; it no longer opens anything.
 fn listen_address(
     what: &str,
     bind: &str,
     example_port: u16,
+    tls: bool,
 ) -> Result<Option<std::net::SocketAddr>, String> {
     if bind.trim().is_empty() {
         return Ok(None);
@@ -697,12 +713,17 @@ fn listen_address(
             "{what}.bind is \"{bind}\": use an address and a port, like 127.0.0.1:{example_port}"
         )
     })?;
-    if !private(address.ip()) {
+    if !tls && !private(address.ip()) {
+        let tls_hint = if what == "api" {
+            ", or set [api] tls = true"
+        } else {
+            ""
+        };
         return Err(format!(
             "{what}.bind is \"{bind}\": the {what} is plain HTTP and listens only on this computer \
              (127.0.0.1) or a tailnet address (100.64.0.0/10, fd7a:115c:a1e0::/48); allow_public cannot \
-             open it further. Reach it from elsewhere over Tailscale or SSH forwarding, or put a TLS \
-             reverse proxy in front of a loopback or tailnet bind"
+             open it further. Reach it from elsewhere over Tailscale or SSH forwarding, put a TLS \
+             reverse proxy in front of a loopback or tailnet bind{tls_hint}"
         ));
     }
     Ok(Some(address))
@@ -1290,6 +1311,9 @@ pub fn render(config: &Config) -> String {
         ("panel", "allow_public"),
         ("api", "bind"),
         ("api", "token"),
+        ("api", "tls"),
+        ("api", "tls_keystore"),
+        ("api", "tls_keystore_password"),
         ("api", "allow_public"),
         ("transfer", "enabled"),
         ("transfer", "expect_seconds"),
@@ -2541,16 +2565,25 @@ words_file = \"../a.txt\"
         assert!(error.contains("Tailscale"), "{error}");
         assert!(panel("localhost", false).address().is_err());
 
-        let api = |bind: &str, allow_public| Api {
+        let api = |bind: &str, tls, allow_public| Api {
             bind: bind.into(),
             token: String::new(),
+            tls,
+            tls_keystore: String::new(),
+            tls_keystore_password: String::new(),
             allow_public,
         };
-        assert!(api("127.0.0.1:8131", false).address().is_ok());
-        assert!(api("100.101.102.103:8131", true).address().is_ok());
-        assert!(api("0.0.0.0:8131", true).address().is_err());
-        assert!(api("192.168.1.2:8131", true).address().is_err());
-        assert!(api("[::]:8131", true).address().is_err());
+        assert!(api("127.0.0.1:8131", false, false).address().is_ok());
+        assert!(api("100.101.102.103:8131", false, true).address().is_ok());
+        assert!(api("0.0.0.0:8131", false, true).address().is_err());
+        assert!(api("192.168.1.2:8131", false, true).address().is_err());
+        assert!(api("[::]:8131", false, true).address().is_err());
+        let error = api("0.0.0.0:8131", false, true).address().unwrap_err();
+        assert!(error.contains("tls = true"), "{error}");
+        assert!(api("0.0.0.0:8131", true, false).address().is_ok());
+        assert!(api("192.168.1.2:8131", true, false).address().is_ok());
+        assert!(api("[::]:8131", true, false).address().is_ok());
+        assert!(api("203.0.113.10:8131", true, false).address().is_ok());
     }
 
     #[test]

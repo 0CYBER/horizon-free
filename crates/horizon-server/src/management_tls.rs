@@ -41,9 +41,14 @@ pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
+/// `getKeystorePassword`: the environment variable `var`, else `fallback`.
+pub fn password_from(var: &str, fallback: &str) -> String {
+    std::env::var(var).unwrap_or_else(|_| fallback.to_owned())
+}
+
 /// `getKeystorePassword`: the environment's, else server.properties'.
 pub fn password(from_properties: &str) -> String {
-    std::env::var(PASSWORD_VARIABLE).unwrap_or_else(|_| from_properties.to_owned())
+    password_from(PASSWORD_VARIABLE, from_properties)
 }
 
 /// `createFrom`: the keystore at `path` (relative to the server's folder, vanilla's working directory).
@@ -92,6 +97,12 @@ pub fn load(dir: &Path, path: &str, password: &str) -> Result<Tls, String> {
 /// A keystore with a new self-signed certificate for localhost and `host`, written to [`GENERATED`] for its
 /// owner only; its password.
 pub fn generate(dir: &Path, host: &str) -> Result<String, String> {
+    generate_at(dir, GENERATED, host)
+}
+
+/// A keystore with a new self-signed certificate for localhost and `host`, written to `path` (relative to
+/// `dir`) for its owner only; its password.
+pub fn generate_at(dir: &Path, path: &str, host: &str) -> Result<String, String> {
     let mut names: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(String::from).into();
     if !host.is_empty() && !matches!(host, "0.0.0.0" | "::") && !names.iter().any(|n| n == host) {
         names.push(host.to_owned());
@@ -111,12 +122,105 @@ pub fn generate(dir: &Path, host: &str) -> Result<String, String> {
     );
     let password = generate_secret_key(&mut OsEntropy);
     let data = store.writer(&password).write().map_err(|e| e.to_string())?;
-    let file = dir.join(GENERATED);
+    let file = dir.join(path);
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    crate::api::write_private(&file, &data).map_err(|e| format!("{GENERATED}: {e}"))?;
+    crate::api::write_private(&file, &data).map_err(|e| format!("{path}: {e}"))?;
     Ok(password)
+}
+
+/// A rustls client config that accepts only the leaf certificate matching `sha256_hex` (with or without `:`).
+pub fn client_config_pinned(sha256_hex: &str) -> Result<Arc<rustls::ClientConfig>, String> {
+    let sha256 = parse_fingerprint(sha256_hex)?;
+    let provider = Arc::new(ring_provider());
+    let verifier = Arc::new(PinnedFingerprint {
+        sha256,
+        provider: provider.clone(),
+    });
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+fn parse_fingerprint(text: &str) -> Result<[u8; 32], String> {
+    let hex: String = text.chars().filter(|c| *c != ':').collect();
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("invalid TLS SHA-256 fingerprint: {text:?}"));
+    }
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+            .map_err(|_| format!("invalid TLS SHA-256 fingerprint: {text:?}"))?;
+    }
+    Ok(out)
+}
+
+#[derive(Debug)]
+struct PinnedFingerprint {
+    sha256: [u8; 32],
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinnedFingerprint {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let digest = Sha256::digest(end_entity.as_ref());
+        let diff = digest
+            .iter()
+            .zip(self.sha256.iter())
+            .fold(0u8, |d, (a, b)| d | (a ^ b));
+        if diff != 0 {
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
+        }
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
 }
 
 /// SHA-256 of a certificate, as `keytool -list` prints it.
@@ -160,5 +264,12 @@ mod tests {
             "Supplied keystore is not a file or does not exist: 'nope.p12'"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_fingerprint_rejects_non_ascii_without_panicking() {
+        let malformed = format!("a\u{20AC}{}", "0".repeat(60));
+        assert_eq!(malformed.len(), 64);
+        assert!(parse_fingerprint(&malformed).is_err());
     }
 }

@@ -5,7 +5,14 @@
     "headers": [],
     "body": {
       "config": {
-        "api": {"allow_public": false, "bind": "", "token": "(set)"},
+        "api": {
+          "allow_public": false,
+          "bind": "",
+          "tls": false,
+          "tls_keystore": "",
+          "tls_keystore_password": "",
+          "token": "(set)"
+        },
         "backups": {"every": "6h", "keep": 12},
         "discord": {
           "enabled": true,
