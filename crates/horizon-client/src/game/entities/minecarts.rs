@@ -2796,14 +2796,16 @@ pub(super) fn emit_model_faces(
             color =
                 horizon_client::hud_layout::multiply(color, horizon_client::mobs::render::abgr(t));
         }
+        // Block models use culling block render types: shade the front face by the
+        // normal and drop back faces (`cull_back`), or keep the baked colour and cull.
         let normal = if diffuse {
             let n = normals
                 .face(quad.facing)
                 .to_array()
                 .map(|v| (v.clamp(-1.0, 1.0) * 127.0) as i8);
-            [n[0], n[1], n[2], 127]
+            crate::mesher::cull_back([n[0], n[1], n[2], 127])
         } else {
-            [0; 4]
+            crate::mesher::CULL_BACK
         };
         let light = if diffuse {
             let emission = u32::from(quad.light_emission) * 16;

@@ -2463,7 +2463,10 @@ mod tests {
                 assert!((v.pos[axis] - positions[i % 4][axis]).abs() < 0.00001);
             }
             assert_eq!(v.uv, uvs[i % 4]);
-            assert_eq!(v.normal, [-127, 0, 0, 127]);
+            assert_eq!(
+                v.normal,
+                [-127, 0, 0, horizon_client::mesher::SHADED_CULL_W]
+            );
             assert_eq!(v.light, 0xC030);
             assert_eq!(v.color, if i < 4 { 0xFF563412 } else { 0xFF20_4080 });
         }
@@ -3897,16 +3900,26 @@ mod tests {
         }
         let mut model = draw();
         six_faces(&mut model, true);
-        assert!(model.vertices.iter().all(|v| v.normal[3] == 127));
+        assert!(
+            model
+                .vertices
+                .iter()
+                .all(|v| horizon_client::mesher::culls_back(v.normal)),
+            "block model faces cull their back faces"
+        );
 
         let mut unshaded = draw();
         unshaded.shade = false;
         six_faces(&mut unshaded, false);
         six_faces(&mut unshaded, true);
         assert_eq!(unshaded.vertices.len(), 48);
-        for v in &unshaded.vertices {
+        for (i, v) in unshaded.vertices.iter().enumerate() {
             assert_eq!(v.color, u32::MAX);
-            assert_eq!(v.normal[3], 0, "no direction shading in the shader");
+            assert_eq!(
+                v.normal[3],
+                if i < 24 { 0 } else { 1 },
+                "no direction shading; model faces stay culled with the baked colour"
+            );
             assert_eq!(v.light, 0xF0F0);
         }
         // The model faces keep their outward normal for a shader pack's own lighting.

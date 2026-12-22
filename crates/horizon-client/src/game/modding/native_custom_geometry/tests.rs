@@ -1169,7 +1169,8 @@ fn drawn_models_support_color_hidden_faces_translucency_and_block_state_lookup()
             .unwrap();
         assert_eq!(be_draw.vertices_mut().len(), 6 * 4);
         assert!(be_draw.vertices_mut().iter().all(|v| {
-            v.light == horizon_client::mobs::render::FULL_BRIGHT && v.normal == [0; 4]
+            v.light == horizon_client::mobs::render::FULL_BRIGHT
+                && v.normal == horizon_client::mesher::CULL_BACK
         }));
     });
 }
