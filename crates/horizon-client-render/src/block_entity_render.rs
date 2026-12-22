@@ -3626,10 +3626,10 @@ impl BlockEntityRenderer {
                 {
                     let vertices = &closed[usize::from(scene.nether)][shulker_facing_index(facing)];
                     let origin = base.w_axis.truncate();
+                    let r = paint.sprite;
+                    let du = r.u1 - r.u0;
+                    let dv = r.v1 - r.v0;
                     if let Some(g) = paint.glow {
-                        let r = paint.sprite;
-                        let du = r.u1 - r.u0;
-                        let dv = r.v1 - r.v0;
                         let gdu = g.u1 - g.u0;
                         let gdv = g.v1 - g.v0;
                         out.reserve(vertices.len() * 2);
@@ -3652,9 +3652,6 @@ impl BlockEntityRenderer {
                             }
                         }
                     } else {
-                        let r = paint.sprite;
-                        let du = r.u1 - r.u0;
-                        let dv = r.v1 - r.v0;
                         out.reserve(vertices.len());
                         out.extend(vertices.iter().map(|v| Vertex {
                             pos: (Vec3::from_array(v.pos) + origin).to_array(),
