@@ -12,6 +12,7 @@ mod leaf_culling;
 mod lighting;
 pub mod meshlet;
 mod mod_geometry;
+mod mod_sprites;
 mod mod_tint;
 pub mod packed;
 mod pane;
@@ -39,6 +40,8 @@ use horizon_world::{
     registry::BlockStateId,
 };
 pub use mod_geometry::{ModelData, has_section_geometry, register_section_geometry};
+pub(crate) use mod_sprites::face_sprite_picker_sprites;
+pub use mod_sprites::{has_face_sprite_pickers, register_face_sprite_pickers};
 use mod_tint::ModLayer;
 pub use mod_tint::{
     ModTintValues, has_custom_block_tint_sources, register_block_tint_sources,
@@ -938,6 +941,8 @@ fn visibility_rows(open: &[u16; 256]) -> u64 {
 #[cfg(test)]
 mod mod_geometry_tests;
 #[cfg(test)]
+mod mod_sprites_tests;
+#[cfg(test)]
 mod mod_tint_tests;
 #[cfg(test)]
 mod particle_tests;
@@ -1137,6 +1142,8 @@ pub struct MeshTables {
     mod_tints: mod_tint::ModTints,
     /// The mods' section geometry renderers (`add_section_geometry`), in registration order.
     section_geometry: Arc<[mod_geometry::Renderer]>,
+    /// The states mods pick face sprites for (`register_face_sprite_pickers`).
+    face_pickers: mod_sprites::FacePickers,
     /// Resource packs' Polytone block and fluid colormaps (#11486), and the water's.
     colormaps: Vec<Arc<crate::environment::Colormap>>,
     water_colormap: Option<u16>,
@@ -1448,12 +1455,19 @@ impl MeshTables {
             water_colormap: None,
             mod_tints: mod_tint::ModTints::default(),
             section_geometry: mod_geometry::registered(),
+            face_pickers: mod_sprites::FacePickers::new(
+                assets.registry,
+                &render.sprite_layers,
+                mod_sprites::registered(),
+            ),
         };
         if let Some(registered) = mod_tint::registered() {
             tables.apply_tint_layers(assets.registry, registered, mod_tint_values)?;
-        } else if !tables.section_geometry.is_empty() {
+        } else if !tables.section_geometry.is_empty() || !tables.face_pickers.is_empty() {
             tables.mod_tints.values =
-                Some(mod_tint_values.ok_or("section geometry needs game-prepared metadata")?);
+                Some(mod_tint_values.ok_or(
+                    "section geometry or a face sprite picker needs game-prepared metadata",
+                )?);
         }
         Ok(tables)
     }
@@ -3378,10 +3392,23 @@ impl Mesher<'_> {
                 count += 1;
             }
         };
+        // A mod's face sprite picker first: its faces skip the packs' connected textures.
+        let modded = if better_grass.is_none() && !self.tables.face_pickers.is_empty() {
+            self.tables.face_pickers.pick(
+                self.tables,
+                tints,
+                (id, face.layer as u16),
+                q.facing,
+                [world.x, world.y, world.z],
+                self.nether_shading,
+            )
+        } else {
+            None
+        };
         let neighbour = |n: [i32; 3]| pad.blocks[(cell as isize + step_index(n)) as usize];
         let fused = face
             .fusion
-            .filter(|_| better_grass.is_none())
+            .filter(|_| better_grass.is_none() && modded.is_none())
             .and_then(|rule| {
                 fusion.pick(
                     rule,
@@ -3410,6 +3437,8 @@ impl Mesher<'_> {
                 });
             }
             Pick::Tile(side.tile)
+        } else if let Some((tile, _)) = modded {
+            Pick::Tile(tile)
         } else if let Some(pick) = fused {
             pick
         } else if connected.is_empty() {
@@ -3465,7 +3494,10 @@ impl Mesher<'_> {
         // land where the neighbours are: on a pane, tiles take the cube's own UVs.
         let standard = || q.positions.map(|p| standard_uv(q.facing, p));
         let tiled = !matches!(pick, Pick::Keep);
-        let corners = if better_grass.is_some() || state.pane && tiled {
+        let corners = if let Some((_, rect)) = modded {
+            // The face's own texture, squeezed into the rectangle of the picked sprite.
+            vertices(tint, q.uv.map(|uv| mod_sprites::squeeze(uv, rect)))
+        } else if better_grass.is_some() || state.pane && tiled {
             vertices(tint, standard())
         } else {
             // The face's own UVs, already packed: no per-vertex rounding.

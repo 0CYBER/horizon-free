@@ -158,9 +158,10 @@ impl MeshTables {
         let sources = has_custom_sources(by_block);
         // Section geometry reads the same values through its `level`.
         let values =
-            if sources || !self.section_geometry.is_empty() {
+            if sources || !self.section_geometry.is_empty() || !self.face_pickers.is_empty() {
                 Some(values.ok_or(
-                    "a block tint source or section geometry needs game-prepared metadata",
+                    "a block tint source, section geometry or a face sprite picker needs \
+                     game-prepared metadata",
                 )?)
             } else {
                 None
