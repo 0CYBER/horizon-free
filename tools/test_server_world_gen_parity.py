@@ -9,7 +9,8 @@ to the preset's classic ones) and `generate-structures`.
 
 Each case starts vanilla's server and Horizon's (`horizon-client --dedicated --nogui`) in a new folder, waits
 for `Done` and stops them. Compared exactly: the world's `data/minecraft/world_gen_settings.dat`, tag types
-included, and the warnings and errors logged while the world's settings are read (the `Worker-Main` lines;
+included (Horizon's own `horizon:world_preset` is checked apart), and the warnings and errors logged while the
+world's settings are read (the `Worker-Main` lines;
 the worker's number is left out). In a world without structures (`generate-structures=false`), also what
 `locate structure` answers on the console for a village and a mineshaft (ChunkGenerator.findNearestMapStructure
 finds none) and how many of the saved chunks hold structure starts or references (none:
@@ -105,6 +106,7 @@ REPLACED = {'bonus-chest-replaced': {
 # Cases whose world is made by a first start without ARGS.
 EXISTING = {'bonus-chest-existing'}
 BONUS_LOOT = 'minecraft:chests/spawn_bonus_chest'
+HORIZON_PRESET = 'horizon:world_preset'
 WORKER = re.compile(r'\[Worker-Main-\d+/(WARN|ERROR)\]: (.*)')
 LOCATE = ['locate structure #minecraft:village', 'locate structure minecraft:mineshaft']
 REPLY = re.compile(r'\]: (?:System chat: )?((?:Could not find|The nearest|Unknown|Incorrect).*)')
@@ -249,6 +251,12 @@ def run_case(label, command, build, case, data_format):
     out += [f'{m.group(1)}: {m.group(2)}' for l in server.lines if (m := WORKER.search(l))]
     settings = anvil_dump.plain(anvil_dump.read_dat(directory / 'world/data/minecraft/world_gen_settings.dat'),
                                 True, typed=True)
+    if label == 'horizon':
+        # Horizon also remembers the pack preset a world was made with, under a key of its own that vanilla ignores.
+        preset = settings['data'].pop(HORIZON_PRESET, None)
+        expected = props['level-type'] if case == 'pack-preset' else None
+        if preset != expected:
+            raise AssertionError(f'{case}: {HORIZON_PRESET} is {preset!r}, expected {expected!r}')
     out += json.dumps(settings, indent=1, sort_keys=True).splitlines()
     return out
 
