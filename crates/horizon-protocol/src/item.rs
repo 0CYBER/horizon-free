@@ -746,23 +746,7 @@ impl Component {
                     return;
                 }
                 w.u8(0);
-                w.bool(p.name.is_some());
-                if let Some(name) = &p.name {
-                    w.string(name);
-                }
-                w.bool(p.id.is_some());
-                if let Some(id) = p.id {
-                    w.uuid(id);
-                }
-                w.varint(p.properties.len() as i32);
-                for (name, value, signature) in &p.properties {
-                    w.string(name);
-                    w.string(value);
-                    w.bool(signature.is_some());
-                    if let Some(signature) = signature {
-                        w.string(signature);
-                    }
-                }
+                write_optional_profile(p, w);
                 p.skin.write(w);
             }
             Self::CustomModelData {
