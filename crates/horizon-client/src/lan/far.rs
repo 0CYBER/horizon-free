@@ -1,8 +1,10 @@
 //! Horizon's far ring (docs/hosting.md), off by default: past a dedicated server's view distance, up to
-//! its `max_view_distance`, each player is sent the chunks the world has saved. They are read on threads
-//! of their own and dropped once sent: nothing is generated, loaded or ticked for them, and only their
-//! positions stay (the player's `sent_chunks`). Bodies sent are kept a while for players walking back. A
+//! its `max_view_distance`, each player is sent the chunks the world has saved. Nothing is generated, loaded or
+//! ticked for them, and only their positions stay (the player's `sent_chunks`). The threads that read
+//! them, and the bodies read, are the whole server's ([`pool`]): a ring is one hub's side of it. A
 //! brake pulls the ring in while ticks run long and lets it out slowly once they are short again.
+
+mod pool;
 
 use super::{
     brake::{Brake, Pace},
@@ -14,37 +16,24 @@ use crate::{biome::Biomes, fast_hash::FxHashMap, save::SaveDir};
 use horizon_world::registry::BlockRegistry;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, mpsc},
-    time::{Duration, Instant},
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
 };
 
-/// Saved chunks being read at once, all players together.
-const ASKED: usize = 32;
-/// Far chunks a player's batch looks at before resuming at the next entry on its next tick.
-/// Waiting or missing chunks cannot block the rest of the ring.
-pub const LOOKS: usize = 2 * ASKED;
-/// The bodies kept for players coming back: this many bytes, this long.
-const KEPT_BYTES: usize = 96 << 20;
-/// ...and no more than this many bodies, whatever their size.
-const KEPT_COUNT: usize = 32_768;
-const KEPT_FOR: Duration = Duration::from_secs(300);
-/// How long a chunk the save doesn't have (or not as a full chunk with its light) is not looked for again.
-const MISSING_FOR: Duration = Duration::from_secs(30);
-/// Chunks waiting for the save's writer past which nothing is read: gameplay's saves go first.
-const WRITE_BACKLOG: usize = 512;
-const READERS: usize = 2;
+/// The fewest queued columns a player's batch looks at before resuming at the next one on its next
+/// tick (it looks further the more it needs). Waiting or missing chunks cannot block the rest of
+/// the ring.
+pub const LOOKS: usize = 64;
 
 /// A level's place in `Far::levels`, and a chunk of it.
-type Key = (usize, i32, i32, u64);
 type ColumnKey = (usize, i32, i32);
-type SavedBody = (Instant, Arc<[u8]>, Option<Faces>);
+type SavedBody = (Instant, Arc<[u8]>, Faces);
 type Variants = FxHashMap<u64, SavedBody>;
 fn protected_bytes((_, body, faces): &SavedBody) -> usize {
-    body.len() + faces.as_ref().map_or(0, Faces::bytes)
+    body.len() + faces.bytes()
 }
 
 type ReadBody = (Vec<u8>, Option<Faces>);
-type Done = (Key, Option<ReadBody>);
 
 /// What the readers read a level from.
 pub struct Source {
@@ -64,23 +53,11 @@ struct View {
 
 struct Level {
     name: String,
+    /// The level's id in the pool: the same for every ring reading the same save.
+    id: u32,
     source: Arc<Source>,
-    /// Bodies read of the level, with when.
-    bodies: FxHashMap<(i32, i32), (Instant, Arc<[u8]>)>,
+    /// Bodies with blocks concealed, each for the terrain rules of one player: this ring's alone.
     protected: FxHashMap<(i32, i32), Variants>,
-}
-
-impl Level {
-    fn kept_at(&self, x: i32, z: i32, generation: u64) -> Option<Instant> {
-        if generation == 0 {
-            self.bodies.get(&(x, z)).map(|(at, _)| *at)
-        } else {
-            self.protected
-                .get(&(x, z))?
-                .get(&generation)
-                .map(|(at, _, _)| *at)
-        }
-    }
 }
 
 /// A far chunk as [`Far::saved`] finds it.
@@ -99,20 +76,17 @@ pub struct Far {
     levels: Vec<Level>,
     /// The level in place (`set_level`).
     here: Option<usize>,
-    /// Every body kept, oldest first, with when it was read (a later read of the column leaves its
-    /// entry behind, skipped once it comes up).
-    order: VecDeque<(Key, Instant)>,
-    /// How many bodies are kept (the entries of `order` that are not left behind).
-    kept: usize,
+    pool: Arc<pool::Pool>,
+    /// This ring among the server's.
+    id: u32,
+    /// The player the batch being made is for, and the columns its list may hold.
+    player: u32,
+    window: usize,
+    /// The batch is full: what is found from here on is read ahead, not taken.
+    pub ahead: bool,
+    /// Every protected body kept, oldest first (a later read of one leaves its entry behind).
+    order: VecDeque<(ColumnKey, u64, Instant)>,
     bytes: usize,
-    /// The reads asked for, true once what they read is out of date.
-    asked: FxHashMap<Key, bool>,
-    protected_asked: usize,
-    missing: FxHashMap<ColumnKey, Instant>,
-    jobs: mpsc::Sender<(Key, Arc<Source>, Option<View>)>,
-    done: mpsc::Receiver<Done>,
-    /// How a column is read, kept to start a ring of a region's hub ([`Far::sibling`]).
-    read_one: Reader,
 }
 
 impl Far {
@@ -149,29 +123,12 @@ impl Far {
     }
 
     fn start(max: i32, read_one: Reader) -> Self {
-        let (jobs, asked) = mpsc::channel::<(Key, Arc<Source>, Option<View>)>();
-        let (read, done) = mpsc::channel();
-        let asked = Arc::new(Mutex::new(asked));
-        for n in 0..READERS {
-            let (asked, read, read_one) = (asked.clone(), read.clone(), read_one.clone());
-            // Encoding a chunk asks the mods for their block entities' update tags
-            // (`block_entity_update_tag`), which can enter a wasm mod: it needs the guest stack.
-            let _ = horizon_guest_stack::spawn(format!("Far chunk reader #{n}"), move || {
-                loop {
-                    // The far ring is gone once its sender is.
-                    let Ok((key @ (_, x, z, _), source, view)) = asked.lock().unwrap().recv()
-                    else {
-                        return;
-                    };
-                    let body = read_one(&source, x, z, view.as_ref());
-                    if read.send((key, body)).is_err() {
-                        return;
-                    }
-                }
-            });
-        }
+        Self::with_pool(max, pool::Pool::start(read_one))
+    }
+
+    fn with_pool(max: i32, pool: Arc<pool::Pool>) -> Self {
+        pool.rings.fetch_add(1, Ordering::Relaxed);
         Self {
-            read_one: read_one.clone(),
             max,
             brake: Reach {
                 limit: max,
@@ -179,21 +136,36 @@ impl Far {
             },
             levels: Vec::new(),
             here: None,
+            id: pool.id(),
+            pool,
+            player: 0,
+            window: usize::MAX,
+            ahead: false,
             order: VecDeque::new(),
-            kept: 0,
             bytes: 0,
-            asked: Default::default(),
-            protected_asked: 0,
-            missing: Default::default(),
-            jobs,
-            done,
         }
     }
 
-    /// A ring of its own with the same reach and readers, for a region's hub: it reads the saves on its own
-    /// threads and keeps its own bodies.
+    /// A ring with the same reach, for a region's hub: the same readers, bodies and budget.
     pub fn sibling(&self) -> Self {
-        Self::start(self.max, self.read_one.clone())
+        Self::with_pool(self.max, self.pool.clone())
+    }
+
+    /// The batch of the player on connection `conn` begins: the columns asked for from here on are
+    /// listed for them, in the order asked, in place of what the last batch listed.
+    pub fn serve(&mut self, conn: u32) {
+        self.player = conn;
+        self.window = usize::MAX;
+        self.ahead = false;
+        self.pool.serve((self.id, conn));
+    }
+
+    /// How many columns not sent yet the player's batch looks for, when their client takes `quota`
+    /// chunks now: this batch's, and the next's, read while this one is on its way. Fewer when the
+    /// bytes are short of that for every player.
+    pub fn window(&mut self, quota: usize) -> usize {
+        self.window = (2 * quota).min(self.pool.share());
+        self.window
     }
 
     /// How far the ring reaches now, the brake's: from the view distance up to `max`.
@@ -215,14 +187,15 @@ impl Far {
                 // Another world's level of the same name.
                 self.here = Some(i);
                 self.forget_level();
+                self.levels[i].id = self.pool.level(&save.root);
                 self.levels[i].source = source();
                 i
             }
             None => {
                 self.levels.push(Level {
                     name: name.to_owned(),
+                    id: self.pool.level(&save.root),
                     source: source(),
-                    bodies: Default::default(),
                     protected: Default::default(),
                 });
                 self.levels.len() - 1
@@ -245,8 +218,7 @@ impl Far {
             .protected
             .get(&(x, z))
             .and_then(|variants| variants.get(&generation))
-            .and_then(|(_, _, faces)| faces.as_ref())
-            .map_or(&[], Faces::concealed)
+            .map_or(&[], |(_, _, faces)| faces.concealed())
     }
 
     pub(super) fn saved_for_view(
@@ -275,144 +247,111 @@ impl Far {
         let Some(level) = self.here else {
             return Saved::Missing;
         };
-        let column = (level, x, z);
-        let key = (level, x, z, generation);
-        let source = &mut self.levels[level];
+        let column = (self.levels[level].id, x, z);
+        let variant = if generation == 0 {
+            (0, 0)
+        } else {
+            (self.id, generation)
+        };
         if generation == 0 {
-            if let Some((at, body)) = source.bodies.get(&(x, z)) {
-                if at.elapsed() < KEPT_FOR {
+            match self.pool.find(column, self.id, !self.ahead) {
+                pool::Found::Body(body) => return Saved::Body(body),
+                pool::Found::Missing => return Saved::Missing,
+                pool::Found::Unread => {}
+            }
+        } else {
+            match self.pool.claim(column, variant) {
+                Some(Some((body, faces))) => self.keep((level, x, z), generation, body, faces),
+                Some(None) => return Saved::Missing,
+                None => {}
+            }
+            if let Some((at, body, faces)) = self.levels[level]
+                .protected
+                .get_mut(&(x, z))
+                .and_then(|v| v.get_mut(&generation))
+            {
+                if at.elapsed() < pool::KEPT_FOR
+                    && world.is_some_and(|(world, rules)| faces.current(world, rules, (x, z)))
+                {
                     return Saved::Body(body.clone());
                 }
-                self.remove_body(key);
+                self.remove((level, x, z), generation);
             }
-        } else if let Some((at, body, faces)) = source
-            .protected
-            .get_mut(&(x, z))
-            .and_then(|v| v.get_mut(&generation))
-        {
-            if at.elapsed() < KEPT_FOR
-                && world
-                    .zip(faces.as_mut())
-                    .is_some_and(|((world, rules), faces)| faces.current(world, rules, (x, z)))
-            {
-                return Saved::Body(body.clone());
-            }
-            self.remove_body(key);
         }
-        match self.missing.get(&column) {
-            Some(at) if at.elapsed() < MISSING_FOR => return Saved::Missing,
-            Some(_) => {
-                self.missing.remove(&column);
-            }
-            None => {}
-        }
-        if self.asked.contains_key(&key) || self.asked.len() >= ASKED {
-            return Saved::Waiting;
-        }
-        let source = self.levels[level].source.clone();
-        if source.save.pending_writes() <= WRITE_BACKLOG
-            && self.jobs.send((key, source, view())).is_ok()
-        {
-            self.asked.insert(key, false);
-            self.protected_asked += usize::from(generation != 0);
-        }
+        self.pool.want(
+            (self.id, self.player),
+            self.window,
+            (column, variant),
+            &self.levels[level].source,
+            view,
+        );
         Saved::Waiting
     }
 
     #[cfg(test)]
     pub(super) fn finish_reads(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.asked.is_empty() {
-            self.poll();
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while !self.pool.idle() {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
     }
 
-    /// Takes in what the readers have read.
+    /// Once a pass: the server's readers follow what it can spare (`Pool::step`).
     pub fn poll(&mut self) {
-        while let Ok((key, body)) = self.done.try_recv() {
-            let Some(stale) = self.asked.remove(&key) else {
-                continue;
-            };
-            self.protected_asked -= usize::from(key.3 != 0);
-            match body {
-                _ if stale => {}
-                Some((body, faces)) => self.keep(key, body.into(), faces),
-                None => {
-                    if self.missing.len() >= 16_384 {
-                        self.missing.retain(|_, at| at.elapsed() < MISSING_FOR);
-                        if self.missing.len() >= 16_384 {
-                            self.missing.clear();
-                        }
-                    }
-                    self.missing.insert((key.0, key.1, key.2), Instant::now());
-                }
-            }
-        }
+        self.pool.step();
     }
 
-    fn keep(&mut self, key: Key, body: Arc<[u8]>, faces: Option<Faces>) {
-        let (level, x, z, generation) = key;
+    fn keep(&mut self, column: ColumnKey, generation: u64, body: Arc<[u8]>, faces: Faces) {
+        let (level, x, z) = column;
         let now = Instant::now();
-        self.bytes += body.len() + faces.as_ref().map_or(0, Faces::bytes);
-        let source = &mut self.levels[level];
-        let old = if generation == 0 {
-            source
-                .bodies
-                .insert((x, z), (now, body))
-                .map(|(_, b)| b.len())
-        } else {
-            source
-                .protected
-                .entry((x, z))
-                .or_default()
-                .insert(generation, (now, body, faces))
-                .as_ref()
-                .map(protected_bytes)
-        };
-        self.kept += usize::from(old.is_none());
-        self.bytes -= old.unwrap_or(0);
-        self.order.push_back((key, now));
-        while self.bytes > KEPT_BYTES || self.kept > KEPT_COUNT {
+        let saved = (now, body, faces);
+        self.count(protected_bytes(&saved), 0);
+        let old = self.levels[level]
+            .protected
+            .entry((x, z))
+            .or_default()
+            .insert(generation, saved);
+        self.count(0, old.as_ref().map_or(0, protected_bytes));
+        self.order.push_back((column, generation, now));
+        // The newest stays, whatever the others hold.
+        while self.order.len() > 1 && self.pool.protected.load(Ordering::Relaxed) > pool::BYTES / 2
+        {
             self.drop_oldest();
         }
-        // Entries left behind by a later read or a removal are swept once they are half the queue, so
-        // the scan's cost is spread over the insertions that made them.
-        if self.order.len() > KEPT_COUNT && self.order.len() >= 2 * self.kept {
-            let levels = &self.levels;
-            self.order.retain(|((level, x, z, generation), at)| {
-                levels[*level].kept_at(*x, *z, *generation) == Some(*at)
-            });
-        }
     }
 
-    /// Lets go of the oldest body kept (none when there is none).
+    /// The protected bodies kept grew by `more` bytes and shrank by `less`.
+    fn count(&mut self, more: usize, less: usize) {
+        self.bytes = self.bytes + more - less;
+        self.pool.protected.fetch_add(more, Ordering::Relaxed);
+        self.pool.protected.fetch_sub(less, Ordering::Relaxed);
+    }
+
+    /// Lets go of the oldest protected body kept (none when there is none).
     fn drop_oldest(&mut self) {
-        let Some((key @ (level, x, z, generation), at)) = self.order.pop_front() else {
+        let Some(((level, x, z), generation, at)) = self.order.pop_front() else {
             return;
         };
-        if self.levels[level].kept_at(x, z, generation) == Some(at) {
-            self.remove_body(key);
+        let kept = self.levels[level]
+            .protected
+            .get(&(x, z))
+            .and_then(|v| v.get(&generation));
+        if kept.is_some_and(|k| k.0 == at) {
+            self.remove((level, x, z), generation);
         }
     }
 
-    fn remove_body(&mut self, (level, x, z, generation): Key) {
-        let source = &mut self.levels[level];
-        if generation == 0 {
-            if let Some((_, body)) = source.bodies.remove(&(x, z)) {
-                self.bytes -= body.len();
-                self.kept -= 1;
-            }
-        } else if let Some(variants) = source.protected.get_mut(&(x, z)) {
-            if let Some(body) = variants.remove(&generation) {
-                self.bytes -= protected_bytes(&body);
-                self.kept -= 1;
-            }
-            if variants.is_empty() {
-                source.protected.remove(&(x, z));
-            }
+    fn remove(&mut self, (level, x, z): ColumnKey, generation: u64) {
+        let protected = &mut self.levels[level].protected;
+        let Some(variants) = protected.get_mut(&(x, z)) else {
+            return;
+        };
+        let body = variants.remove(&generation);
+        if variants.is_empty() {
+            protected.remove(&(x, z));
         }
+        self.count(0, body.as_ref().map_or(0, protected_bytes));
     }
 
     /// A column of the level in place changed: what was read of it is out of date.
@@ -420,60 +359,48 @@ impl Far {
         let Some(level) = self.here else {
             return;
         };
-        self.missing.remove(&(level, x, z));
-        self.remove_body((level, x, z, 0));
         if let Some(variants) = self.levels[level].protected.remove(&(x, z)) {
-            self.bytes -= variants.values().map(protected_bytes).sum::<usize>();
-            self.kept -= variants.len();
+            self.count(0, variants.values().map(protected_bytes).sum());
         }
-        if self.protected_asked == 0 {
-            if let Some(stale) = self.asked.get_mut(&(level, x, z, 0)) {
-                *stale = true;
-            }
-        } else {
-            for (&(l, px, pz, _), stale) in &mut self.asked {
-                if (l, px, pz) == (level, x, z) {
-                    *stale = true;
-                }
-            }
-        }
+        self.pool.changed((self.levels[level].id, x, z));
     }
 
-    /// The level in place has no players: what changes in it goes unlogged (`tick_level`), so nothing
-    /// read of it is kept.
+    /// The level in place has no players here: what changes in it goes unlogged (`tick_level`), so
+    /// nothing read of it is kept, unless another ring's players are being sent it.
     pub fn forget_level(&mut self) {
         let Some(level) = self.here else {
             return;
         };
-        let source = &mut self.levels[level];
-        self.kept -= source.bodies.len();
-        self.bytes -= source
-            .bodies
-            .drain()
-            .map(|(_, (_, b))| b.len())
-            .sum::<usize>();
-        let variants = source.protected.drain().flat_map(|(_, v)| v.into_values());
-        for body in variants {
-            self.bytes -= protected_bytes(&body);
-            self.kept -= 1;
-        }
-        self.missing.retain(|&(l, _, _), _| l != level);
-        for (_, stale) in self.asked.iter_mut().filter(|((l, ..), _)| *l == level) {
-            *stale = true;
-        }
+        let bytes = std::mem::take(&mut self.levels[level].protected)
+            .values()
+            .flat_map(|v| v.values())
+            .map(protected_bytes)
+            .sum();
+        self.count(0, bytes);
+        self.pool.forget(self.levels[level].id, self.id);
     }
 
     /// Once a second, with the average tick (`Brake::step`); what was kept too long is let go.
     pub fn brake(&mut self, mspt: f64, view: i32) {
         self.brake.step(mspt, view, self.max);
+        self.pool.report(mspt);
         while self
             .order
             .front()
-            .is_some_and(|(_, at)| at.elapsed() >= KEPT_FOR)
+            .is_some_and(|(.., at)| at.elapsed() >= pool::KEPT_FOR)
         {
             self.drop_oldest();
         }
-        self.missing.retain(|_, at| at.elapsed() < MISSING_FOR);
+    }
+}
+
+impl Drop for Far {
+    fn drop(&mut self) {
+        self.count(0, self.bytes);
+        self.pool.leave(self.id);
+        if self.pool.rings.fetch_sub(1, Ordering::Relaxed) == 1 {
+            self.pool.stop();
+        }
     }
 }
 
@@ -502,6 +429,10 @@ mod tests {
     use crate::lan::brake::{CALM_SECONDS, GROW_EVERY};
     use crate::save::LevelShape;
     use horizon_protocol::registry::Builtin;
+    use std::{
+        sync::{Mutex, atomic::AtomicUsize},
+        time::Duration,
+    };
 
     #[test]
     fn the_brake_pulls_in_fast_and_lets_out_slowly() {
@@ -540,9 +471,9 @@ mod tests {
     }
 
     /// Reads (x, z) as a body of x when x is even, none otherwise; counts them.
-    fn far(reads: Arc<std::sync::atomic::AtomicUsize>) -> Far {
+    fn far(reads: Arc<AtomicUsize>) -> Far {
         far_reading(Arc::new(move |_: &Source, x, _| {
-            reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            reads.fetch_add(1, Ordering::Relaxed);
             (x % 2 == 0).then(|| vec![x as u8])
         }))
     }
@@ -569,7 +500,6 @@ mod tests {
     /// `saved` until the read is in.
     fn read(far: &mut Far, x: i32, z: i32) -> Saved {
         for _ in 0..1000 {
-            far.poll();
             match far.saved(x, z) {
                 Saved::Waiting => std::thread::sleep(Duration::from_millis(1)),
                 done => return done,
@@ -580,9 +510,9 @@ mod tests {
 
     #[test]
     fn reads_are_kept_until_their_column_changes() {
-        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
         let mut far = far(reads.clone());
-        let count = || reads.load(std::sync::atomic::Ordering::Relaxed);
+        let count = || reads.load(Ordering::Relaxed);
         assert!(matches!(read(&mut far, 4, 1), Saved::Body(b) if *b == [4]));
         assert!(matches!(read(&mut far, 3, 1), Saved::Missing));
         assert_eq!(count(), 2);
@@ -597,20 +527,108 @@ mod tests {
         assert_eq!(count(), 3);
         // Nobody left in the level: nothing kept.
         far.forget_level();
-        assert!(matches!(far.saved(4, 1), Saved::Waiting));
-        assert_eq!(far.bytes, 0);
+        assert_eq!(far.pool.kept(), (0, 0));
+    }
+
+    /// A region's ring finds what another ring read: each column is read once for the server.
+    #[test]
+    fn rings_share_what_is_read() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut first = far(reads.clone());
+        let mut region = first.sibling();
+        let save = first.levels[0].source.save.clone();
+        region.set_level("overworld", &save, &first.levels[0].source.encoder);
+        assert!(matches!(read(&mut first, 4, 1), Saved::Body(_)));
+        assert!(matches!(region.saved(4, 1), Saved::Body(_)));
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        // The ring that read it has no players left; the other's still do.
+        region.serve(1);
+        region.window(1);
+        let _ = region.saved(6, 1);
+        first.forget_level();
+        assert!(matches!(region.saved(4, 1), Saved::Body(_)));
+    }
+
+    /// A ring whose readers are held until the lock is let go, and the reads made.
+    fn held(gate: &Arc<Mutex<()>>) -> (Far, Arc<Mutex<Vec<i32>>>) {
+        let gate = gate.clone();
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let made = reads.clone();
+        let far = far_reading(Arc::new(move |_: &Source, x, _| {
+            made.lock().unwrap().push(x);
+            drop(gate.lock());
+            Some(vec![0])
+        }));
+        (far, reads)
+    }
+
+    /// Asks for `count` chunks along x from `from`.
+    fn ask(far: &mut Far, from: i32, count: i32) {
+        for x in from..from + count {
+            let _ = far.saved(x, 0);
+        }
+    }
+
+    /// The readers take the players in turn, closest column first, and no count of reads stops
+    /// a player listing everything its batches need.
+    #[test]
+    fn players_take_turns_and_lists_have_no_fixed_length() {
+        let gate = Arc::new(Mutex::new(()));
+        let held_reads = gate.lock().unwrap();
+        let (mut far, reads) = held(&gate);
+        // Holds every reader, so the lists are all in before the next read starts.
+        far.serve(9);
+        far.window(64);
+        let threads = far.pool.threads;
+        ask(&mut far, -100, threads as i32);
+        while reads.lock().unwrap().len() < far.pool.threads {
+            std::thread::yield_now();
+        }
+        for conn in [1, 2] {
+            far.serve(conn);
+            assert_eq!(far.window(300), 600);
+            ask(&mut far, conn as i32 * 1000, 600);
+        }
+        drop(held_reads);
+        far.finish_reads();
+        let reads = reads.lock().unwrap();
+        let made = &reads[far.pool.threads..];
+        assert_eq!(made.len(), 1200);
+        // Two at the front of the queue are never far apart in turn.
+        for (i, &x) in made.iter().take(100).enumerate() {
+            let column = (x % 1000) as usize;
+            assert!(column.abs_diff(i / 2) <= far.pool.threads, "{i}: {x}");
+        }
     }
 
     #[test]
-    fn an_expired_missing_entry_can_deliver_a_saved_body() {
-        let mut far = far(Arc::default());
-        let key = (far.here.unwrap(), 4, 1);
-        let now = Instant::now();
-        far.missing.insert(key, now);
-        assert!(matches!(far.saved(4, 1), Saved::Missing));
-        // Advance only this entry's clock, without making the test wait 30 seconds.
-        far.missing.insert(key, now - MISSING_FOR);
-        assert!(matches!(read(&mut far, 4, 1), Saved::Body(b) if *b == [4]));
+    fn reads_of_places_a_player_left_are_not_made() {
+        let gate = Arc::new(Mutex::new(()));
+        let held_reads = gate.lock().unwrap();
+        let (mut far, reads) = held(&gate);
+        far.serve(1);
+        far.window(64);
+        ask(&mut far, 0, 128);
+        // Its next batch, somewhere else.
+        far.serve(1);
+        far.window(64);
+        ask(&mut far, 500, 1);
+        drop(held_reads);
+        far.finish_reads();
+        let reads = reads.lock().unwrap();
+        // Only those a reader had already started, and the one asked for since.
+        assert!(reads.len() <= far.pool.threads + 1);
+        assert!(reads.contains(&500));
+    }
+
+    #[test]
+    fn a_missing_chunk_is_looked_for_again_after_a_while() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut far = far(reads.clone());
+        assert!(matches!(read(&mut far, 3, 1), Saved::Missing));
+        far.pool.age(pool::MISSING_FOR);
+        assert!(matches!(read(&mut far, 3, 1), Saved::Missing));
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
     }
 
     /// The readers can enter a wasm mod (a block entity's update tag): they run on the guest stack.
@@ -627,37 +645,17 @@ mod tests {
     /// A read that a change overtook is not kept.
     #[test]
     fn a_read_overtaken_by_a_change_is_dropped() {
-        let mut far = far(Arc::default());
+        let gate = Arc::new(Mutex::new(()));
+        let held_reads = gate.lock().unwrap();
+        let (mut far, reads) = held(&gate);
         assert!(matches!(far.saved(6, 0), Saved::Waiting));
+        while reads.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
         far.changed(6, 0);
-        // Its answer comes back stale and is let go: asked again.
-        for _ in 0..1000 {
-            far.poll();
-            if far.asked.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(far.levels[0].bodies.is_empty());
+        drop(held_reads);
+        far.finish_reads();
+        assert_eq!(far.pool.kept(), (0, 0));
         assert!(matches!(read(&mut far, 6, 0), Saved::Body(_)));
-    }
-
-    /// The count limit evicts the oldest bodies, and entries a rewrite leaves behind are swept in
-    /// steps that spread their cost: the queue stays under twice the limit.
-    #[test]
-    fn kept_bodies_are_counted_and_stale_entries_swept_in_steps() {
-        let mut far = far(Arc::default());
-        let level = far.here.unwrap();
-        for x in 0..=KEPT_COUNT as i32 {
-            far.keep((level, x, 0, 0), Arc::from([0u8]), None);
-        }
-        assert_eq!(far.kept, KEPT_COUNT);
-        assert!(!far.levels[level].bodies.contains_key(&(0, 0)));
-        assert!(far.levels[level].bodies.contains_key(&(1, 0)));
-        for _ in 0..2 * KEPT_COUNT {
-            far.keep((level, 1, 0, 0), Arc::from([0u8]), None);
-            assert!(far.order.len() <= 2 * KEPT_COUNT + 1);
-        }
-        assert_eq!(far.kept, KEPT_COUNT);
     }
 }

@@ -276,6 +276,42 @@ fn wrapped_far_scan_removes_only_sent_columns_and_keeps_the_near_quota() {
     assert!(hub.guests[0].far_queue.is_empty());
 }
 
+/// Reading ahead looks past the quota, and the next batch still starts at the closest column.
+#[test]
+fn columns_read_ahead_are_sent_closest_first() {
+    let (mut hub, rx) = far_hub(|_, _| None);
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    for x in 12..18 {
+        lit(&mut world, (x, 0));
+    }
+    hub.guests
+        .update(0, |g| g.far_queue = (12..18).map(|x| (x, 0)).collect());
+    for first in [12, 14, 16] {
+        hub.guests.update(0, |g| g.unacknowledged = 0);
+        send_chunks(&mut hub, &mut world);
+        assert_eq!(
+            received(&rx).iter().map(|p| p.x).collect::<Vec<_>>(),
+            [first, first + 1]
+        );
+    }
+}
+
+/// Reads still out don't keep a batch with quota from the columns behind them.
+#[test]
+fn waiting_reads_don_t_hold_back_ready_columns() {
+    let (mut hub, rx) = far_hub(|_, _| None);
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    for x in 14..16 {
+        lit(&mut world, (x, 0));
+    }
+    hub.guests.update(0, |g| {
+        g.chunks_per_tick = 1.0;
+        g.far_queue = (12..16).map(|x| (x, 0)).collect();
+    });
+    send_chunks(&mut hub, &mut world);
+    assert_eq!(received(&rx).iter().map(|p| p.x).collect::<Vec<_>>(), [14]);
+}
+
 #[test]
 fn wrapped_far_batch_resumes_at_the_next_unsent_column() {
     let (mut hub, rx) = far_hub(|_, _| None);
@@ -289,8 +325,9 @@ fn wrapped_far_batch_resumes_at_the_next_unsent_column() {
     }
     for (ready, expected) in [
         (&[][..], vec![13, 16]),
-        (&[12, 14, 15, 17], vec![14, 15]),
-        (&[], vec![12, 17]),
+        // The first column it had to wait for, then on from there.
+        (&[12, 14, 15, 17], vec![15, 17]),
+        (&[], vec![12, 14]),
     ] {
         for &x in ready {
             lit(&mut world, (x, 0));

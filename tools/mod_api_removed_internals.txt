@@ -674,3 +674,9 @@ horizon_client_lib::multiplayer::valid_icon  kind=fn  #18759
 # A blast's collider table is a lazily read bit mask per column (`ColumnMask`), not a summed volume built up front.
 horizon_client::game::combat::AirMemo::built  kind=field  #26085
 horizon_core::geometry::summed_volume::SummedVolume  kind=struct  #26085
+
+# The server-wide far-ring pool replaces the per-ring reader and its work and result types.
+horizon_client_lib::lan::far::Done  kind=type  #25993
+horizon_client_lib::lan::far::Key  kind=type  #25993
+horizon_client_lib::lan::far::ReadBody  kind=type  #25993
+horizon_client_lib::lan::far::Reader  kind=type  #25993

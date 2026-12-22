@@ -327,8 +327,13 @@ the player's screen. To fill the ring, generate the world ahead of the players w
 The far ring goes after everything else: its chunks wait behind the ones inside `view_distance`, are paced
 by how fast each player's game takes them, and aren't read while the world's saves are behind. When the
 average tick goes over 50 ms, the ring pulls in by two chunks a second, never inside `view_distance`; after
-30 s of ticks under 45 ms, it grows back by one chunk every 5 s. What it sent is kept in memory for 5
-minutes (96 MB at most), so a player walking back isn't sent the save again.
+30 s of ticks under 45 ms, it grows back by one chunk every 5 s.
+
+No fixed number of chunks a second limits it. The server reads ahead what each player's next batches
+need, the players taking turns, on up to one thread for every two CPU cores (16 at most), shared by every
+region. While ticks run long or no CPU is idle, those threads are halved each second, down to two, and they
+come back one at a time after 30 calm seconds. What was read is kept in memory for up to 5 minutes, so a
+player walking back isn't sent the save again: 256 MB at most for the whole server.
 
 ### Other levels a mod shows a player: `max_viewed_*`
 
