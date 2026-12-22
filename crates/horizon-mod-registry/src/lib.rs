@@ -1350,6 +1350,50 @@ pub struct NativeBuildQuery {
     pub key: String,
 }
 
+async fn native_build_status(
+    inner: &Inner,
+    key: &str,
+    base: &str,
+    target: &str,
+) -> Result<(bool, Json<serde_json::Value>), Refusal> {
+    let tag = native_build::release_tag(base);
+    let archive_name = native_build::archive(key, target);
+    let sig_name = native_build::signature(key, target);
+
+    let gh = inner.config.github.clone();
+    let tag_clone = tag.clone();
+    let archive_clone = archive_name.clone();
+
+    let exists =
+        tokio::task::spawn_blocking(move || gh.release_asset_exists(&tag_clone, &archive_clone))
+            .await
+            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(github_down)?;
+
+    let base_url = format!(
+        "https://github.com/{}/releases/download/{}",
+        inner.config.github.repo, tag
+    );
+    let archive_url = format!("{base_url}/{archive_name}");
+    let sig_url = format!("{base_url}/{sig_name}");
+
+    if exists {
+        // A finished build no longer takes a running build's place.
+        inner.dispatched.lock().unwrap().remove(key);
+    }
+    let status = if exists { "ready" } else { "queued" };
+    let response = Json(json!({
+        "status": status,
+        "key": key,
+        "tag": tag,
+        "archive": archive_name,
+        "signature": sig_name,
+        "url": archive_url,
+        "sig_url": sig_url,
+    }));
+    Ok((exists, response))
+}
+
 async fn request_native_build(
     State(app): State<App>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -1394,47 +1438,10 @@ async fn request_native_build(
     let request = BuildRequest::new(&payload.target, &payload.base, mods).map_err(bad)?;
 
     let key = request.key();
-    let tag = native_build::release_tag(&request.base);
-    let archive_name = native_build::archive(&key, &request.target);
-    let sig_name = native_build::signature(&key, &request.target);
-
-    let gh = inner.config.github.clone();
-    let tag_clone = tag.clone();
-    let archive_clone = archive_name.clone();
-
-    let exists =
-        tokio::task::spawn_blocking(move || gh.release_asset_exists(&tag_clone, &archive_clone))
-            .await
-            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(github_down)?;
-
-    let base_url = format!(
-        "https://github.com/{}/releases/download/{}",
-        inner.config.github.repo, tag
-    );
-    let archive_url = format!("{base_url}/{archive_name}");
-    let sig_url = format!("{base_url}/{sig_name}");
-
-    let queued = Json(json!({
-        "status": "queued",
-        "key": key,
-        "tag": tag,
-        "archive": archive_name,
-        "signature": sig_name,
-        "url": archive_url,
-        "sig_url": sig_url,
-    }));
+    let (exists, response) =
+        native_build_status(&inner, &key, &request.base, &request.target).await?;
     if exists {
-        inner.dispatched.lock().unwrap().remove(&key);
-        return Ok(Json(json!({
-            "status": "ready",
-            "key": key,
-            "tag": tag,
-            "archive": archive_name,
-            "signature": sig_name,
-            "url": archive_url,
-            "sig_url": sig_url,
-        })));
+        return Ok(response);
     }
 
     // The same build dispatched recently is still on its way; otherwise this request takes one of
@@ -1446,7 +1453,7 @@ async fn request_native_build(
             .get(&key)
             .is_some_and(|(at, _)| at.elapsed() < DISPATCH_DEDUP_WINDOW)
         {
-            return Ok(queued);
+            return Ok(response);
         }
         let theirs = dispatched.values().filter(|(_, from)| *from == ip).count();
         if dispatched.len() >= BUILDS_RUNNING || theirs >= BUILDS_RUNNING_PER_ADDRESS {
@@ -1472,7 +1479,7 @@ async fn request_native_build(
     if dispatch.is_err() {
         inner.dispatched.lock().unwrap().remove(&key);
     }
-    dispatch.map(|()| queued)
+    dispatch.map(|()| response)
 }
 
 /// A native build request's mods checked against the registry, then its build dispatched.
@@ -1580,41 +1587,8 @@ async fn get_native_build(
         )));
     }
 
-    let tag = native_build::release_tag(&query.base);
-    let archive_name = native_build::archive(&query.key, &query.target);
-    let sig_name = native_build::signature(&query.key, &query.target);
-
-    let gh = app.0.config.github.clone();
-    let tag_clone = tag.clone();
-    let archive_clone = archive_name.clone();
-
-    let exists =
-        tokio::task::spawn_blocking(move || gh.release_asset_exists(&tag_clone, &archive_clone))
-            .await
-            .map_err(|e| Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(github_down)?;
-
-    let base_url = format!(
-        "https://github.com/{}/releases/download/{}",
-        app.0.config.github.repo, tag
-    );
-    let archive_url = format!("{base_url}/{archive_name}");
-    let sig_url = format!("{base_url}/{sig_name}");
-
-    if exists {
-        // A finished build no longer takes a running build's place.
-        app.0.dispatched.lock().unwrap().remove(&query.key);
-    }
-    let status = if exists { "ready" } else { "queued" };
-    Ok(Json(json!({
-        "status": status,
-        "key": query.key,
-        "tag": tag,
-        "archive": archive_name,
-        "signature": sig_name,
-        "url": archive_url,
-        "sig_url": sig_url,
-    })))
+    let (_, response) = native_build_status(&app.0, &query.key, &query.base, &query.target).await?;
+    Ok(response)
 }
 
 #[cfg(test)]
