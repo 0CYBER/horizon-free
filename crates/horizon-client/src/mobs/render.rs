@@ -1656,7 +1656,26 @@ pub fn base_transform_at(m: &Mob, alpha: f32, origin: glam::Mat4) -> glam::Mat4 
     base *= species_rotations(m, alpha);
     base *= glam::Mat4::from_scale(glam::Vec3::new(-1.0, -1.0, 1.0));
     base *= species_scale(m, alpha);
+    if let Some(root) = m.mod_pose.as_ref().and_then(|p| p.root) {
+        base *= mod_root(root);
+    }
     base * glam::Mat4::from_translation(glam::Vec3::new(0.0, -1.501, 0.0))
+}
+/// A mod's move, turn and scale of the whole model (`ModPose::root`), laid under the model after
+/// its scale as PlayerAnimationLibrary's `LivingEntityRendererMixin.doBodyTransform` does: turned
+/// and scaled about the middle of the body, 12 pixels (0.75 blocks of this flipped frame) above
+/// the feet, then moved by the offset.
+fn mod_root(r: [f32; 9]) -> glam::Mat4 {
+    let middle = glam::Vec3::new(0.0, 0.75, 0.0);
+    glam::Mat4::from_translation(glam::Vec3::new(r[0], r[1], r[2]) / 16.0 - middle)
+        * glam::Mat4::from_quat(glam::Quat::from_euler(
+            glam::EulerRot::ZYX,
+            r[5],
+            r[4],
+            r[3],
+        ))
+        * glam::Mat4::from_scale(glam::Vec3::new(r[6], r[7], r[8]))
+        * glam::Mat4::from_translation(middle)
 }
 /// `PufferfishRenderer.setupRotations`: `translate(0, cos(ageInTicks * 0.05) * 0.08, 0)`
 /// before the usual rotations, so a pufferfish bobs up and down.
@@ -2264,8 +2283,17 @@ pub fn cape(
     let now = glam::Quat::from_euler(glam::EulerRot::ZYX, pose[5], pose[4], pose[3]);
     let (z, y, x) = (now * by).to_euler(glam::EulerRot::ZYX);
     (pose[3], pose[4], pose[5]) = (x, y, z);
+    // It hangs from the shoulders: a body a mod bent (`set_player_pose`) carries it on its chest.
+    if let Some(upper) = anim::upper_body(m.mod_pose.as_deref()) {
+        *pose = anim::carried(upper, *pose);
+    }
     // RenderTypes.entitySolid with OverlayTexture.NO_OVERLAY.
     draw(model, base, &poses, uv, 0xFFFF_FFFF, light, 0, out);
+}
+/// The matrix (in blocks) of the upper half of `m`'s body in the body's space when a mod bent it
+/// at the waist (`set_player_pose`), for what hangs from the shoulders: the elytra's wings.
+pub fn upper_body(m: &Mob) -> Option<glam::Mat4> {
+    anim::upper_body(m.mod_pose.as_deref())
 }
 /// `Deadmau5EarsLayer.submit` with `PlayerEarsModel`: the player model's
 /// head carrying two 6x6x1 ears (the model's other cubes are cleared),
@@ -2315,6 +2343,24 @@ const BODY_PARTS: [&str; 6] = [
 /// The cubes of a part as `ModelPart.cubes` has them: min and max corners in
 /// model units. The part keeps six faces per cube, in cube order.
 fn cube_bounds(part: &Part) -> Vec<[f32; 6]> {
+    // A player limb or body split at the joint (`Part::split_limbs`) is still the one cube.
+    if let Some(limb) = super::LIMBS.iter().find(|l| l.part == part.name)
+        && let Some(half) = part.children.iter().find(|c| c.name == limb.half)
+    {
+        let mut b = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
+        for v in part
+            .polygons
+            .iter()
+            .chain(&half.polygons)
+            .flat_map(|f| f.vertices)
+        {
+            for k in 0..3 {
+                b[k] = b[k].min(v[k]);
+                b[3 + k] = b[3 + k].max(v[k]);
+            }
+        }
+        return vec![b];
+    }
     let size = if part.polygons.len().is_multiple_of(6) {
         6
     } else {
@@ -2387,6 +2433,23 @@ fn stuck_placements(
     .take(count.clamp(0, MAX_STUCK_DRAWN) as usize)
 }
 
+/// The part that carries what is stuck at height `y` of the cube `cube` (`cube_bounds`) of the
+/// part `name`: the half that turns (`Limb::half`) of a limb or body split at the joint, half way
+/// down, when `y` lies on that half's side (below the joint for a limb, above it for the body),
+/// so it moves with a bent forearm, shin or chest; else `name` itself.
+fn stuck_part(name: &str, cube: [f32; 6], y: f32) -> &str {
+    let Some(limb) = super::LIMBS.iter().find(|l| l.part == name) else {
+        return name;
+    };
+    let joint = (cube[1] + cube[4]) * 0.5;
+    let turns = if limb.upper_turns {
+        y < joint
+    } else {
+        y > joint
+    };
+    if turns { limb.half } else { name }
+}
+
 /// `StuckInBodyLayer.submit` (with `submitStuckItem`) for a player: `count`
 /// copies of `item` (`ArrowLayer`'s arrow model, `BeeStingerLayer`'s stinger)
 /// stuck in random cubes of the posed body, placed from a random source
@@ -2422,11 +2485,13 @@ pub fn stuck_in_body(
     for stuck in stuck_placements(id, count, on_surface, |part| cubes[part].len()) {
         let name = BODY_PARTS[stuck.part];
         let cube = cubes[stuck.part][stuck.cube];
-        let Some(mut t) = part_matrix(&model, base, &poses, name, 0.0) else {
-            return;
-        };
         let mid = stuck.mid;
         let lerp = |k: usize| cube[k] + mid[k] * (cube[3 + k] - cube[k]);
+        let Some(mut t) = part_matrix(&model, base, &poses, stuck_part(name, cube, lerp(1)), 0.0)
+            .or_else(|| part_matrix(&model, base, &poses, name, 0.0))
+        else {
+            return;
+        };
         t *= glam::Mat4::from_translation(glam::Vec3::new(lerp(0), lerp(1), lerp(2)) / 16.0);
         let (dx, dy, dz) = (
             -(mid[0] * 2.0 - 1.0),
@@ -3847,6 +3912,22 @@ fn hand_base(
     } else {
         part_matrix(model, base, poses, arm, offset)?
     };
+    // A bent arm (`set_player_pose`) carries the item on its forearm, about the arm's own
+    // joint: the hand's offset stays the one the arm gives it.
+    if avatar(m) {
+        let limb = &super::LIMBS[usize::from(left)];
+        if let Some(lower) = poses.pose_of(limb.half)
+            && lower != find_part(model, limb.half).map_or(lower, |p| p.pose)
+        {
+            let arm_m = part_matrix(model, base, poses, arm, 0.0)?;
+            // A zero scale (the arm's or the whole model's) leaves no arm to turn about: the
+            // matrix has no inverse, and the item stays where the arm has it.
+            let inverse = arm_m.inverse();
+            if inverse.is_finite() {
+                t = arm_m * posed(glam::Mat4::IDENTITY, lower) * inverse * t;
+            }
+        }
+    }
     if m.species() == Species::Vex {
         // `VexModel.translateToHand`: the held item is drawn at 0.55 scale.
         t *= glam::Mat4::from_scale(glam::Vec3::splat(0.55));
@@ -4730,6 +4811,108 @@ mod tests {
         assert_eq!(snap_to_face(0.75), 1.0);
         assert_eq!(snap_to_face(0.5), 0.5);
         assert_eq!(snap_to_face(0.1), 0.5);
+    }
+
+    /// What sticks in a split limb or body on the side of its joint that turns, half way down
+    /// the cube, rides that half (`stuck_in_body`), so it follows a bent forearm, shin or chest;
+    /// on the other side, or in a part that does not split, it stays on the part it was drawn for.
+    #[test]
+    fn a_stuck_item_past_the_joint_rides_the_half_that_turns() {
+        let arm = [-3.0, -2.0, -2.0, 1.0, 10.0, 2.0];
+        assert_eq!(stuck_part("right_arm", arm, 3.0), "right_arm");
+        assert_eq!(stuck_part("right_arm", arm, 5.0), "right_forearm");
+        let leg = [-2.0, 0.0, -2.0, 2.0, 12.0, 2.0];
+        assert_eq!(stuck_part("left_leg", leg, 11.0), "left_shin");
+        assert_eq!(stuck_part("left_leg", leg, 1.0), "left_leg");
+        // The body turns its upper half: what sticks in the chest bows with it.
+        let body = [-4.0, 0.0, -2.0, 4.0, 12.0, 2.0];
+        assert_eq!(stuck_part("body", body, 3.0), "chest");
+        assert_eq!(stuck_part("body", body, 9.0), "body");
+        assert_eq!(
+            stuck_part("head", [-4.0, -8.0, -4.0, 4.0, 0.0, 4.0], -1.0),
+            "head"
+        );
+    }
+
+    /// `ModPose::root` moves the model by its offset in pixels, and turns and scales it about the
+    /// middle of the body, 0.75 blocks above the feet (at y = 0 of this frame, the body's middle
+    /// at y = -0.75).
+    #[test]
+    fn a_mod_root_moves_in_pixels_and_turns_and_scales_about_the_middle() {
+        let rest = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let at = |r: [f32; 9], p: [f32; 3]| mod_root(r).transform_point3(glam::Vec3::from(p));
+        let near = |got: glam::Vec3, want: [f32; 3]| {
+            assert!(
+                got.abs_diff_eq(glam::Vec3::from(want), 1e-5),
+                "{got} != {want:?}"
+            );
+        };
+        // At rest nothing moves.
+        assert!(mod_root(rest).abs_diff_eq(glam::Mat4::IDENTITY, 1e-6));
+        // 16 pixels along x: a block.
+        let mut moved = rest;
+        moved[0] = 16.0;
+        near(at(moved, [0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+        near(at(moved, [0.5, -1.0, 2.0]), [1.5, -1.0, 2.0]);
+        // A quarter turn about z: the middle stays, the feet, 0.75 below it along +y of this
+        // frame, swing out to -x.
+        let mut turned = rest;
+        turned[5] = std::f32::consts::FRAC_PI_2;
+        near(at(turned, [0.0, -0.75, 0.0]), [0.0, -0.75, 0.0]);
+        near(at(turned, [0.0, 0.0, 0.0]), [-0.75, -0.75, 0.0]);
+        near(at(turned, [0.0, -1.75, 0.0]), [1.0, -0.75, 0.0]);
+        // Scaled per axis about the middle.
+        let mut scaled = rest;
+        scaled[6..9].copy_from_slice(&[2.0, 3.0, 4.0]);
+        near(at(scaled, [0.0, -0.75, 0.0]), [0.0, -0.75, 0.0]);
+        near(at(scaled, [1.0, 0.0, 1.0]), [2.0, 1.5, 4.0]);
+        // Turned, then moved: the offset is not turned with the model.
+        let mut both = turned;
+        both[0] = 16.0;
+        near(at(both, [0.0, 0.0, 0.0]), [0.25, -0.75, 0.0]);
+    }
+
+    /// A bent forearm (`set_player_pose`) turns the held item about the arm's joint; on an arm
+    /// scaled to nothing there is no joint to turn about (the arm's matrix has no inverse) and
+    /// the hand keeps the arm's own matrix, finite, instead of NaN.
+    #[test]
+    fn a_bent_forearm_on_an_arm_scaled_to_nothing_keeps_the_hand_finite() {
+        let rest = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let part = |name: &str, pose: [f32; 9], children: Vec<Part>| Part {
+            name: name.to_owned(),
+            pose,
+            polygons: Vec::new(),
+            children,
+        };
+        let arm = [-5.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let forearm = part("right_forearm", rest, Vec::new());
+        let model = part("root", rest, vec![part("right_arm", arm, vec![forearm])]);
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.id = "minecraft:player".into();
+        let mob = Mob::new(
+            1,
+            std::sync::Arc::new(kind),
+            horizon_core::geometry::Vec3::ZERO,
+            0.0,
+        );
+        let hand = |poses: &Poses| {
+            hand_base(&mob, &model, glam::Mat4::IDENTITY, poses, &[], false).unwrap()
+        };
+        let mut poses = Poses::new(&model);
+        let straight = hand(&poses);
+        // The elbow bent: the forearm leaves its rest pose.
+        *poses.get("right_forearm") = [0.0, 4.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let bent = hand(&poses);
+        assert!(bent.is_finite());
+        assert!(
+            !bent.abs_diff_eq(straight, 1e-4),
+            "the item turns with the forearm"
+        );
+        poses.get("right_arm")[6] = 0.0;
+        let flat = hand(&poses);
+        assert!(flat.is_finite(), "{flat}");
+        *poses.get("right_forearm") = rest;
+        assert_eq!(flat, hand(&poses), "the item stays where the arm has it");
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub mod particles;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
 pub mod player_chat;
+pub(crate) mod player_body_pose;
 pub(crate) mod posed_parts;
 pub(crate) mod recipe_view;
 pub(crate) mod recording;

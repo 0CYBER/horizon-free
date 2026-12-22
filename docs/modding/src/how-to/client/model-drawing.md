@@ -479,6 +479,70 @@ draw.model_part(&self.eyes, "mymod:entity/golem_eyes", 0xFFFFFF);
 draw.unlit(false);
 ```
 
+### Posing a player's body
+
+`set_player_pose(player, who, player_uuid, pose)` lets a mod pose a player's head, body, arms and legs, as an emote
+or a body tracker does. It is asked once a frame for each other player in the level and for this
+window's own player, before the frame draws any of them, and only while a mod listens: with none,
+nothing is posed or built. `player` is the render state at the frame's partial tick (`partial`,
+`age`), so a mod times its animation between ticks itself; `who` is the profile name and whether it
+is this window's own player, and `player_uuid` the profile's UUID, the one the server knows the player
+by, so a pose a mod's payload names by UUID finds its model. A player whose name or UUID the client
+doesn't know yet is not asked, as for `render_player_pre`.
+
+`pose` is a `PlayerBodyPose` holding the six `POSABLE_PARTS` (`Head`, `Body`, `RightArm`,
+`LeftArm`, `RightLeg`, `LeftLeg`): `at_rest(part)` before any animation, `vanilla(part)` as vanilla
+posed it this frame (walking, swinging, sneaking, a Horizon emote laid over it) and `get(part)` as
+it draws. Each is a `PartPose` relative to the part's parent, in model pixels (y down) and radians.
+`set(part, part_pose)` draws the part with that pose this frame; it says `PoseError::NotPosable` for
+an outer layer and `PoseError::NotFinite` for a pose with a NaN or infinite number. `reset(part)`
+gives the part back to vanilla, straight. A part no listener set draws as vanilla posed it.
+
+The arms, legs and body (`BENDABLE_PARTS`) also bend half way down, at the elbow, knee or waist,
+as bendy-lib bends them: `set_bend(part, axis, angle)` turns the limb's lower half (the body's
+upper half) by `angle` radians about the horizontal axis through the joint that is the model's x
+axis turned by `axis` radians about y. At `axis` 0 it bends as `x_rot` turns the part: a negative
+angle swings a forearm forwards (raised to the chest), a positive one bows the chest forwards; at
+`axis` π/2 it bends sideways. It says `PoseError::NotBendable` for any other part
+and `bend(part)` gives back `(axis, angle)`. The bend is relative to the limb's own pose, vanilla's
+or the one a mod set, and the sleeve or trouser leg, armour and a held item follow the lower half;
+the jacket, chestplate, cape and elytra follow the body's upper half. The head and arms are parts
+of their own, not the body's: to carry them with a bowing chest, turn their poses about the waist
+(6 pixels down the body, the joint) as well, as PlayerAnimationLibrary does for its `torso` bend.
+
+The whole model also moves, turns and scales as one: `set_root(part_pose)` takes a `PartPose`
+whose `x`, `y`, `z` move it in model pixels (y down: a negative `y` lifts it), whose rotations
+(radians, turned z, then y, then x) turn it about the middle of the body, 12 model pixels above
+the feet, and whose scales scale it about that point, as PlayerAnimationLibrary's `body` bone
+does. A whole turn or more is drawn as asked, not clamped, so a back flip goes round. Everything
+the model draws turns with it: its outer layers, armour, held items, cape, elytra and the layers
+mods added. The name tag and the shadow stay where vanilla puts them. `root()` gives it back,
+`reset_root()` draws the model where vanilla puts it again, and like the parts it lasts this
+frame only. It says `PoseError::NotFinite` for a NaN or infinite number.
+
+```rust,ignore
+fn set_player_pose(&self, _: &dyn ClientHost, event: &mut SetPlayerPoseEvent<'_>) {
+    // Wave: the right arm up, swinging at the frame's partial tick.
+    let t = event.player.age;
+    let mut arm = event.pose.vanilla(HumanoidPart::RightArm).unwrap();
+    arm.x_rot = -2.8;
+    arm.z_rot = 0.4 * (t * 0.5).sin();
+    let _ = event.pose.set(HumanoidPart::RightArm, arm);
+    // And the forearm bent forward, as far as it waves sideways.
+    let _ = event.pose.set_bend(HumanoidPart::RightArm, 0.0, -1.0 - arm.z_rot);
+}
+```
+
+- What a mod sets lasts this frame only: to hold a pose, set it every frame.
+- The outer layers follow the part they cover (the hat its head, a sleeve its arm), and so do
+  the armour, held items, cape, the layers mods added and the `parts` the post hooks get.
+- It is drawn the same on the GPU-posed path as on the CPU one. A bend turns a half whole (the
+  part is two boxes, not a bent mesh): a band between the halves fills the outer side, and at a
+  sharp bend its corners show a little past the part. A pack's custom player model (`.jem`) and
+  the first-person arms do not bend, and the `parts` the post hooks get give the arm, not the
+  forearm.
+- It is visual only, on this client: the server and other players see nothing of it.
+
 ## Text and animation in block entities
 
 `BlockEntityDrawContext::item_tinted` draws an item stack under the current pose like
