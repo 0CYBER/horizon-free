@@ -1595,10 +1595,9 @@ mod tests {
                             vec![]
                         },
                         dragon: (combo >= 3).then_some((50, 50)),
-                        viewed: Vec::new(),
-                        compact: Vec::new(),
                         view_distance: view,
                         simulation_distance: sim,
+                        ..Sources::default()
                     };
                     let a = Levels(
                         Some(Arc::new(compute(&s, false))),
@@ -1641,12 +1640,9 @@ mod tests {
         t.update(Some(Sources {
             players: players.to_vec(),
             forced: forced.to_vec(),
-            portal: Vec::new(),
-            dragon: None,
-            viewed: Vec::new(),
-            compact: Vec::new(),
             view_distance: view,
             simulation_distance: sim,
+            ..Sources::default()
         }));
         t.levels()
     }
@@ -1883,13 +1879,10 @@ mod tests {
         let sources = |dragon| {
             Some(Sources {
                 players: vec![(12, 0)],
-                forced: Vec::new(),
-                portal: Vec::new(),
                 dragon,
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: 12,
                 simulation_distance: 2,
+                ..Sources::default()
             })
         };
         t.update(sources(None));
@@ -1917,13 +1910,9 @@ mod tests {
         let s = |players: Vec<(i32, i32)>| {
             Some(Sources {
                 players,
-                forced: Vec::new(),
-                portal: Vec::new(),
-                dragon: None,
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: 2,
                 simulation_distance: 2,
+                ..Sources::default()
             })
         };
         t.update(s(vec![(0, 0), (5, 5)]));
@@ -1961,13 +1950,11 @@ mod tests {
             let s = Sources {
                 players,
                 forced,
-                portal: Vec::new(),
                 // Tiled maps hold the arena too.
                 dragon: (case % 3 == 0).then(|| (next(spread), next(spread))),
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: 2 + next(12).abs(),
                 simulation_distance: 2 + next(12).abs(),
+                ..Sources::default()
             };
             let Map::Grid { .. } = compute(&s, true) else {
                 panic!("case {case} fell back to the map");
@@ -2013,12 +2000,10 @@ mod tests {
             Some(Sources {
                 players: vec![(60, 40), (80, 80)],
                 forced: vec![(-30, 17)],
-                portal: Vec::new(),
                 dragon: Some((0, 0)),
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: 4,
                 simulation_distance: 12,
+                ..Sources::default()
             })
         };
         t.update(sources());
@@ -2066,12 +2051,10 @@ mod tests {
             let sources = Sources {
                 players: players.clone(),
                 forced: forced.clone(),
-                portal: Vec::new(),
                 dragon: (next(4) == 0).then(|| at(&mut next)),
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: next(12) + 2,
                 simulation_distance: next(12) + 2,
+                ..Sources::default()
             };
             let mut t = ChunkTickets::with_saved_portal(Vec::new());
             t.update(Some(sources.clone()));
@@ -2247,13 +2230,9 @@ mod tests {
     fn one_player(chunk: (i32, i32), view: i32, simulation: i32) -> Option<Sources> {
         Some(Sources {
             players: vec![chunk],
-            forced: Vec::new(),
-            portal: Vec::new(),
-            dragon: None,
-            viewed: Vec::new(),
-            compact: Vec::new(),
             view_distance: view,
             simulation_distance: simulation,
+            ..Sources::default()
         })
     }
 
@@ -2366,14 +2345,10 @@ mod tests {
         let mut t = ChunkTickets::default();
         t.record_changes(true);
         t.update(Some(Sources {
-            players: Vec::new(),
             forced: vec![(10, 10)],
-            portal: Vec::new(),
-            dragon: None,
-            viewed: Vec::new(),
-            compact: Vec::new(),
             view_distance: 2,
             simulation_distance: 2,
+            ..Sources::default()
         }));
         let loaded = t.take_changes();
         // A forced chunk is 31, 32 a ring out and 33 two rings out: 5x5.
@@ -2414,10 +2389,9 @@ mod tests {
                     .map(|_| ((next(spread), next(spread)), PORTAL_LEVEL))
                     .collect(),
                 dragon: (case % 4 == 0).then(|| (next(spread), next(spread))),
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: 2 + next(8).abs(),
                 simulation_distance: 2 + next(8).abs(),
+                ..Sources::default()
             };
             let (a, b) = (sources(), sources());
             let (old, new) = (compute_sparse(&a), compute_sparse(&b));
@@ -2617,13 +2591,9 @@ mod tests {
                 .collect();
             let s = Sources {
                 players: at.clone(),
-                forced: Vec::new(),
-                portal: Vec::new(),
-                dragon: None,
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: distance,
                 simulation_distance: distance,
+                ..Sources::default()
             };
             let rounds = 20;
             let t = std::time::Instant::now();
@@ -2717,10 +2687,9 @@ mod tiled_tests {
                     .chain([((16, -16), PORTAL_LEVEL)])
                     .collect(),
                 dragon: (case % 4 == 0).then(|| (next(100), next(100))),
-                viewed: Vec::new(),
-                compact: Vec::new(),
                 view_distance: [0, 2, 10, 32][case % 4],
                 simulation_distance: [32, 10, 2, 0][(case / 4) % 4],
+                ..Sources::default()
             };
             let expected = compute_sparse(&s);
             let tiled = Tiled::new(&s, true);
