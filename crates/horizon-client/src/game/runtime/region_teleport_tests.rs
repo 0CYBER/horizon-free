@@ -2401,6 +2401,50 @@ fn a_slow_region_falls_behind_alone_and_the_others_tick_twenty_times_a_second() 
     });
 }
 
+/// A region takes in the chunks its workers finish between its ticks, as the server's thread does: waiting for
+/// its next tick, each step of a chunk (generation, decoration, the final column, light) took a tick.
+#[test]
+#[ignore = "daily"]
+fn a_region_loads_a_chunk_between_its_ticks() {
+    on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, bots, _) = regions_apart(&mut resources, "region-pump", &["Alpha", "Bravo"]);
+        let uid = region_of_player(&mut game, "Bravo").unwrap();
+        let slot = game
+            .regions
+            .resident
+            .values_mut()
+            .flat_map(|s| s.games.iter_mut())
+            .find(|s| s.uid == uid)
+            .expect("the region's slot");
+        let soon = || Some(Instant::now() + Duration::from_secs(10));
+        assert!(slot.home(soon()).unwrap(), "a parked region");
+        let w = slot.game.as_deref_mut().unwrap();
+        let own = w.streaming.own.clone().expect("a region's streamer");
+        let chunk = (1..64)
+            .map(|d| (4800 >> 4, d))
+            .find(|&(x, z)| own(x, z).is_some() && !w.world.chunks.contains_key(&(x, z)))
+            .expect("ground the region owns and has not loaded");
+        w.streaming.set_forced(chunk.0, chunk.1, true);
+        // One tick at once, the next a second later: only what happens between them can load the chunk.
+        w.clock.set_rate(1.0);
+        let before = slot.cell.lock().ticks;
+        slot.release().unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(slot.home(soon()).unwrap(), "a parked region");
+        assert!(slot.cell.lock().ticks <= before + 1, "one tick at most");
+        let w = slot.game.as_deref().unwrap();
+        assert!(
+            w.world.chunks.get(&chunk).is_some_and(|c| c.lit),
+            "the chunk is loaded and lit between the ticks"
+        );
+        slot.release().unwrap();
+        for b in &bots {
+            assert!(b.seen.lock().unwrap().left.is_none(), "{} was kicked", b.name);
+        }
+    });
+}
+
 /// The watchdog: a region whose tick panics and one whose tick hangs are each let go alone. Their players are
 /// disconnected, their chunks are read again from disk by the next game that needs them (what was changed since
 /// the last save is gone), and the region left ticks 20 times a second throughout.

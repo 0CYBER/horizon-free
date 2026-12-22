@@ -296,6 +296,14 @@ impl Game<'_> {
         self.unload_chunk_contents(&unloaded);
         self.present_chunks(uploads, &unloaded);
     }
+    /// The server's part of `update_world`: what the workers finished taken in and the next jobs
+    /// handed out, with nothing a client draws.
+    pub(in crate::game) fn pump_chunk_lifecycle(&mut self) {
+        let (_, unloaded) = self.advance_chunk_streaming();
+        self.finish_loaded_chunks();
+        self.persist_unloaded_chunks(&unloaded);
+        self.unload_chunk_contents(&unloaded);
+    }
     /// Network ingress for this frame or tick: what a server sent, in order
     /// (a no-op on the server's own `Game`, which has no `remote`), and a
     /// studio replay's next step. Client work; nothing here simulates.

@@ -30,6 +30,7 @@ horizon-client game::autosave::autosave_retry_tests::an_autosave_that_finds_a_pa
 horizon-client game::region_teleport_tests::an_autosave_brings_no_region_home_and_each_region_writes_its_own_chunks_and_entities lib daily resources
 horizon-client game::region_teleport_tests::two_players_walk_together_until_their_regions_merge_and_apart_until_they_split_and_the_world_reopens_whole lib daily resources
 # Each region on its own schedule: a slow region falls behind alone; one that panics or hangs is let go alone.
+horizon-client game::region_teleport_tests::a_region_loads_a_chunk_between_its_ticks lib daily resources
 horizon-client game::region_teleport_tests::a_slow_region_falls_behind_alone_and_the_others_tick_twenty_times_a_second lib daily resources
 horizon-client game::region_teleport_tests::a_region_that_panics_or_hangs_is_let_go_alone_and_its_chunks_are_read_again_from_disk lib daily resources
 horizon-client game::region_teleport_tests::a_region_whose_tick_never_returns_is_let_go_after_the_limit_and_its_chunks_come_from_disk lib daily resources
@@ -70,6 +71,7 @@ horizon-client game::region_teleport_tests::region_pearls::a_players_pearls_leav
 horizon-client game::region_teleport_tests::region_pearls::a_pearl_that_lands_takes_its_thrower_whichever_region_it_lands_in lib daily resources
 # Lighting at a region's edge, saves with an entity crossing, selectors and the console's stop across regions.
 horizon-client-render streaming::tests::a_region_lights_the_chunks_at_its_edge lib daily resources
+horizon-client-render streaming::tests::passes_between_ticks_do_not_bring_the_unload_sweep_forward lib daily resources
 horizon-client game::region_entities_tests::an_entity_crossing_regions_during_a_save_round_is_saved_exactly_once lib daily resources
 horizon-client game::region_teleport_tests::commands::selectors_that_pick_a_few_or_filter_find_entities_and_players_in_every_region_with_no_landing lib daily resources
 horizon-client game::region_teleport_tests::commands::the_consoles_stop_brings_no_region_home_and_each_region_saves_its_players_and_ground lib daily resources

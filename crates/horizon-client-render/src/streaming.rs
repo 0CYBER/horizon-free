@@ -1305,6 +1305,8 @@ pub struct Streaming {
     order: u64,
     /// Ticks since the columns and protos that fell out of range were swept.
     scan_age: u8,
+    /// This update runs between two ticks: it does not count towards the sweep or the job caps' period.
+    pub between_ticks: bool,
     /// The centre and radius the sweep was last reset for.
     scan_area: ((i32, i32), i32),
     generating: FxHashSet<(i32, i32)>,
@@ -2177,6 +2179,7 @@ impl Streaming {
             scheduled_at: None,
             order: 0,
             scan_age: 0,
+            between_ticks: false,
             scan_area: ((i32::MIN, i32::MIN), i32::MIN),
             generating: Default::default(),
             failed: Default::default(),
@@ -2928,6 +2931,10 @@ impl Streaming {
             || !self.meshing.is_empty()
             || self.pending() != 0
     }
+    /// Whether the workers have finished something the next update takes in.
+    pub fn has_results(&self) -> bool {
+        !self.deferred.is_empty() || self.shared.done.has_pending()
+    }
     /// Columns a parked server must sweep and work still to collect after its
     /// last full column leaves. A proto checked out to a save comes back on
     /// completion; a late light result can outlive its column.
@@ -3072,7 +3079,8 @@ impl Streaming {
         // The sweep unloads columns, saving them and dropping their block entities' bindings:
         // never while a transaction is open, whose values may still be tentative. A due sweep
         // waits for the next update instead.
-        let sweep = (area != self.scan_area || self.scan_age >= 8)
+        let sweep = !self.between_ticks
+            && (area != self.scan_area || self.scan_age >= 8)
             && !world.block_entities.defers_retirement();
         if sweep {
             (self.scan_area, self.scan_age) = (area, 0);
@@ -3087,7 +3095,7 @@ impl Streaming {
                 }
                 self.foreign = foreign;
             }
-        } else {
+        } else if !self.between_ticks {
             self.scan_age = self.scan_age.saturating_add(1);
         }
         self.requeue();
@@ -3447,7 +3455,9 @@ impl Streaming {
             .scheduled_at
             .map(|at| now.saturating_duration_since(at));
         let scale = gap.map_or(1, |gap| in_flight_scale(gap, UPDATE_PERIOD));
-        self.scheduled_at = Some(now);
+        if !self.between_ticks {
+            self.scheduled_at = Some(now);
+        }
         // Decorate chunks whose 3x3 proto neighbourhood is available, in
         // vanilla's order: decoration is order dependent where write regions
         // overlap (see `DecorationOrder`).
@@ -6404,6 +6414,40 @@ mod tests {
         let want: Vec<_> = all_lit.iter().filter(|k| k.0 <= 0).copied().collect();
         assert!(held.iter().all(|k| k.0 <= 0));
         assert_eq!(lit, want, "held {held:?}");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn passes_between_ticks_do_not_bring_the_unload_sweep_forward() {
+        use horizon_world::registry::BlockStateId;
+        struct Unused;
+        impl ChunkGenerator for Unused {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+                Box::new(())
+            }
+            fn finish(&self, _: Proto) -> Chunk {
+                Chunk::empty(0, 0)
+            }
+        }
+        let mut streaming = Streaming::new(Arc::new(Unused), resources_context(), 1);
+        streaming.radius = -1;
+        let mut world = World::new(BlockStateId(0), 0);
+        let _ = streaming.update(&mut world);
+        world
+            .chunks
+            .insert((100, 0), Arc::new(Chunk::empty(100, 0)));
+        streaming.between_ticks = true;
+        for _ in 0..40 {
+            let _ = streaming.update(&mut world);
+        }
+        assert!(world.chunks.contains_key(&(100, 0)));
+        streaming.between_ticks = false;
+        for _ in 0..9 {
+            let _ = streaming.update(&mut world);
+        }
+        assert!(!world.chunks.contains_key(&(100, 0)));
     }
 
     #[test]
