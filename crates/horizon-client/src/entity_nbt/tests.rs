@@ -204,6 +204,8 @@ fn non_arrow_projectiles_round_trip_their_can_break_predicate() {
         shake: 0,
         dealt_damage: false,
         critical: false,
+        base_damage: 2.0,
+        pierce_level: 0,
         pickup: super::Pickup::Disallowed,
         left_owner: false,
         has_been_shot: false,
@@ -1731,6 +1733,8 @@ fn rocket_and_trident_round_trip() {
             shake: 3,
             dealt_damage: true,
             critical: true,
+            base_damage: -2.5,
+            pierce_level: 5,
             pickup: Pickup::CreativeOnly,
             left_owner: true,
             has_been_shot: true,
@@ -1758,6 +1762,11 @@ fn rocket_and_trident_round_trip() {
     // `AbstractArrow`: the crit flag round-trips through `crit`.
     assert!(t.critical);
     assert_eq!(tag.get("crit"), Some(&Tag::Byte(1)));
+    // `damage` (`putDouble`) and `PierceLevel` (`putByte`) as the trident holds
+    // them, not the defaults.
+    assert_eq!(tag.get("damage"), Some(&Tag::Double((-2.5_f64).to_bits())));
+    assert_eq!(tag.get("PierceLevel"), Some(&Tag::Byte(5)));
+    assert_eq!((t.base_damage, t.pierce_level), (-2.5, 5));
     assert!(t.left_owner && t.has_been_shot);
     assert_eq!(t.owner, Some([5, 6, 7, 8]));
     assert_eq!((t.yaw, t.pitch), (10.0, 20.0));
@@ -3103,6 +3112,8 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
     let loaded = trident_from_nbt(&raw).unwrap();
     // `getBooleanOr("crit", false)`: absent is not critical.
     assert!(!loaded.critical);
+    // `getDoubleOr("damage", 2.0)` and `getByteOr("PierceLevel", 0)`.
+    assert_eq!((loaded.base_damage, loaded.pierce_level), (2.0, 0));
     assert_eq!(loaded.pickup, Pickup::Disallowed);
     assert!(!loaded.left_owner && !loaded.has_been_shot);
     let trident = ItemStack::new("minecraft:trident", 1);
@@ -3117,6 +3128,8 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
             shake: 0,
             dealt_damage: false,
             critical: loaded.critical,
+            base_damage: loaded.base_damage,
+            pierce_level: loaded.pierce_level,
             pickup: loaded.pickup,
             left_owner: loaded.left_owner,
             has_been_shot: loaded.has_been_shot,
@@ -3135,6 +3148,17 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
     assert!(tag.get("LeftOwner").is_none());
     assert_eq!(tag.get("HasBeenShot"), Some(&Tag::Byte(0)));
     assert_eq!(tag.get("pickup"), Some(&Tag::Byte(0)));
+    assert_eq!(tag.get("damage"), Some(&Tag::Double(2.0_f64.to_bits())));
+    assert_eq!(tag.get("PierceLevel"), Some(&Tag::Byte(0)));
+    // Any number reads: an int `damage` is that many, a short `PierceLevel`
+    // keeps its low byte (`NumericTag.byteValue`).
+    let numbers = Tag::compound([
+        ("Pos", doubles(&[0.0, 0.0, 0.0])),
+        ("damage", Tag::Int(3)),
+        ("PierceLevel", Tag::Short(300)),
+    ]);
+    let loaded = trident_from_nbt(&numbers).unwrap();
+    assert_eq!((loaded.base_damage, loaded.pierce_level), (3.0, 44));
 }
 #[test]
 fn orb_age_narrows_to_a_signed_short_on_load_and_save() {
