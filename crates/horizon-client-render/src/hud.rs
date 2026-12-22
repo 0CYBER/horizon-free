@@ -7803,11 +7803,11 @@ texture=wide",
             root.to_path_buf(),
         ))
         .unwrap();
-        let _ = fs::remove_dir_all(&root);
         assert!(fonts.pixels.is_empty());
         let width = full.font.width("abba");
         assert!(width > 0.0);
         assert_eq!(fonts.font.width("abba"), width);
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn outlined_world_text_keeps_font_metrics_and_overrides_outline_color() {
@@ -7857,8 +7857,8 @@ texture=wide",
             root.to_path_buf(),
         ))
         .unwrap();
-        let _ = fs::remove_dir_all(&root);
         let (a, b) = (fonts.font.glyph('a').advance, fonts.font.glyph('b').advance);
+        let _ = fs::remove_dir_all(&root);
         assert_ne!(a, b);
         for _ in 0..20 {
             assert_eq!(fonts.font.random_glyph(&Default::default(), a).advance, a);

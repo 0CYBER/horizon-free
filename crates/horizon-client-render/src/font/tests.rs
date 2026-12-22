@@ -1657,6 +1657,8 @@ fn oversized_true_type_glyph_falls_through_to_following_bitmap_provider() {
     );
     let fitting = load(&fitting_root);
     let metrics = Font::metrics(&ResourceSource::directory(fitting_root.clone()));
+    // Its sets are read on first use: before the files go.
+    drop(metrics.loaded());
     let _ = std::fs::remove_dir_all(&fitting_root);
     let a_fit = fitting.glyph('A');
     assert!(a_fit.rect.is_some());
