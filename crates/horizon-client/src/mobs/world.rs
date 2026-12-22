@@ -1113,6 +1113,11 @@ pub fn visual_clip<W: DynamicCollisionWorld>(
 }
 
 #[cfg(test)]
+mod test_resources;
+#[cfg(test)]
+pub(super) use test_resources::TestResources;
+
+#[cfg(test)]
 #[path = "end_ambient_light_tests.rs"]
 mod end_ambient_light_tests;
 
@@ -1172,80 +1177,6 @@ pub(crate) fn with_resource_test_world(
     };
     run_test_world(&resources, others, mob_griefing, mob_drops, build, f)
 }
-/// What every mob test world reads from its resource root. Tests only read
-/// it (each builds its own `World` over it), so the vanilla root's copy is
-/// loaded once per test process: the load took most of a mob test's time.
-#[cfg(test)]
-struct TestResources {
-    assets: crate::assets::Assets,
-    facts: BlockFacts,
-    motion: crate::motion::MotionResources,
-    data: super::MobData,
-    types: super::MobTypes,
-    biomes: crate::biome::Biomes,
-    items: crate::items::Items,
-    collision: std::sync::Arc<BlockCollisionRegistry<'static>>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
-}
-#[cfg(test)]
-impl TestResources {
-    /// `None` when `root` has no prepared vanilla data.
-    fn load(root: &std::path::Path) -> Option<Self> {
-        if !root.join("entity-types.json").exists()
-            || !root.join("movement-properties.nbt").exists()
-        {
-            return None;
-        }
-        let assets = crate::assets::Assets::load(root).unwrap();
-        let registry = assets.registry;
-        let facts = BlockFacts::load(root, registry).unwrap();
-        let motion = crate::motion::MotionResources::load(root, &assets).unwrap();
-        let source = horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf());
-        let data = super::MobData::load(&source, &facts);
-        let types = super::MobTypes::load(root).unwrap();
-        let biomes = crate::biome::Biomes::load(&source).unwrap();
-        let defaults = horizon_world::item_defaults::read(root).unwrap();
-        let items = crate::items::Items::load(
-            root,
-            registry,
-            &facts,
-            &horizon_world::loot::PackOverlay::NONE,
-            &defaults,
-        )
-        .unwrap();
-        let collision = std::sync::Arc::new(crate::collisions::load(root, registry).unwrap());
-        let suffocation =
-            super::suffocation::bind(collision.clone(), &motion.causes_suffocation).unwrap();
-        Some(Self {
-            assets,
-            facts,
-            motion,
-            data,
-            types,
-            biomes,
-            items,
-            collision,
-            suffocation,
-        })
-    }
-    /// The checkout's prepared vanilla data, loaded on first use; `None`
-    /// when it is missing.
-    fn vanilla() -> Option<&'static Self> {
-        static VANILLA: std::sync::OnceLock<Option<TestResources>> = std::sync::OnceLock::new();
-        VANILLA
-            .get_or_init(|| {
-                let root = std::env::var_os("HORIZON_TEST_RESOURCES")
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| {
-                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("../../.local/horizon-client")
-                            .join(horizon_core::VANILLA_VERSION)
-                    });
-                Self::load(&root)
-            })
-            .as_ref()
-    }
-}
 /// Runs `f` over a fresh `World` (`build` places its blocks) on `resources`.
 #[cfg(test)]
 fn run_test_world(
@@ -1256,93 +1187,17 @@ fn run_test_world(
     build: impl FnOnce(&mut crate::world::World, &horizon_world::registry::BlockRegistry),
     f: impl FnOnce(&MobWorld<'_>, &super::MobTypes),
 ) -> bool {
-    let TestResources {
-        assets,
-        facts,
-        motion,
-        data,
-        types,
-        biomes,
-        items,
-        collision,
-        suffocation,
-    } = resources;
-    let registry = assets.registry;
+    let registry = resources.assets.registry;
     let air = registry.default_state("minecraft:air").unwrap();
     let mut world = crate::world::World::new(air, 0);
     build(&mut world, registry);
     let lid_openers = std::collections::HashMap::new();
     let w = MobWorld {
-        mob_maps: horizon_client::neoforge_mob_maps::NeoForgeMobMaps::vanilla(),
-        goal_host: None,
-        teams: Default::default(),
-        professions: crate::mobs::villager::profession_table(),
-        loop_context: crate::test_resources::server_loop_context(),
-        behaviours: None,
-        block_registries: None,
-        enabled_features: None,
-        api_level: None,
-        world: &world,
-        registry,
-        facts,
-        fluid_tables: &motion.fluids,
-        attributes: &motion.attributes,
-        movement: &motion.blocks,
-        climbing: &motion.climbing,
-        collision,
-        suffocation,
-        data,
-        player: None,
-        player_identity: None,
-        player_selection: None,
-        controlling_player_movement: None,
-        nearest_player: None,
-        others,
-        live_mobs: None,
-        dragon: None,
-        armor_stands: &[],
-        leash_boats: &[],
-        who_lookup: None,
-        foreign: None,
-        others_grid: None,
-        others_index: None,
-        passenger_objects: &[],
-        others_villagers: None,
-        village: None,
-        species_slots: None,
-        others_solid: None,
-        daylight: true,
-        monsters_burn: false,
-        entity_tags: None,
-        game_time: 1000,
-        day_time: 18000,
-        raining: false,
-        thundering: false,
-        level: horizon_core::LevelKey::OVERWORLD,
-        block_tags: &items.block_tags,
-        landing: &motion.landing,
-        biomes,
         mob_griefing,
-        universal_anger: false,
-        pvp: false,
         mob_drops,
-        max_entity_cramming: 24,
-        difficulty: super::spawning::LocalDifficulty::new(2, 18000, 0, 0.0),
-        dimension_type: horizon_world::dimension_type::DimensionFacts::overworld(),
-        world_seed: 0,
-        sea_level: 63,
-        items: Some(items),
-        lid_openers: &lid_openers,
-        mod_effects: None,
-        mob_hooks: None,
-        asks_animal_tame: false,
-        asks_living_destroy_block: false,
-        asks_baby_spawn: false,
-        asks_is_ladder: false,
-        border: None,
-        section_writer: None,
+        ..resources.world(&world, others, &lid_openers)
     };
-    f(&w, types);
+    f(&w, &resources.types);
     true
 }
 /// A player standing at `position` in survival, as mobs see one.
