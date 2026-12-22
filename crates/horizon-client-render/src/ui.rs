@@ -1897,11 +1897,9 @@ impl EditBox {
     fn layout(&mut self, atlas: &HudAtlas) {
         let len = char_len(&self.value);
         self.display = self.display.min(len);
-        let (value, inner) = (self.value.clone(), self.inner_width());
-        let visible = |d: usize| -> usize {
-            let rest: String = value.chars().skip(d).collect();
-            atlas.font.fit(&rest, inner)
-        };
+        let value = &self.edit.value;
+        let inner = self.inner_width();
+        let visible = |d| atlas.font.fit(&value[byte_index(value, d)..], inner);
         while self.cursor > self.display + visible(self.display) && self.display < len {
             self.display += 1;
         }
