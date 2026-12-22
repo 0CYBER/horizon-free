@@ -2067,7 +2067,8 @@ impl EditBox {
             .unwrap_or([self.x, self.y, self.width, self.height]);
         crate::widgets::target_as(rect, crate::widgets::Kind::Field);
         crate::widgets::narratable(|| {
-            crate::widgets::Narratable::edit_box(self.message.clone(), self.value.clone(), rect)
+            let value = format.map_or_else(|| self.value.clone(), Text::plain);
+            crate::widgets::Narratable::edit_box(self.message.clone(), value, rect)
                 .focused(self.focused)
         });
         if self.bordered {
@@ -2924,6 +2925,37 @@ mod tests {
             draw_caret(&mut caret, &value, &atlas, true),
             Cursor::NotAllowed
         );
+    }
+    #[test]
+    fn formatted_edit_box_narrates_formatted_value() {
+        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
+        ))
+        .unwrap();
+        let mut edit = EditBox::new(10.0, 10.0, 100.0, 20.0);
+        edit.message = "Password".into();
+        edit.focused = true;
+        edit.set_value("secret");
+        let masked = Text::literal("******");
+
+        crate::widgets::set_narrating(true);
+        crate::widgets::begin_screen(|| crate::widgets::ScreenInfo::new("login", "Login"));
+        edit.draw_hovered(
+            &mut HudBatch::scratch([640, 480]),
+            &atlas,
+            Some(&masked),
+            false,
+        );
+        crate::widgets::end_frame(1);
+        let narration = crate::widgets::take_last_narration();
+        crate::widgets::set_narrating(false);
+
+        assert_eq!(narration.items.len(), 1);
+        assert!(matches!(
+            &narration.items[0].what,
+            crate::widgets::What::EditBox { message, value, .. }
+                if message == "Password" && value == "******"
+        ));
     }
     #[test]
     fn held_scrollbars_follow_the_pointer_and_stop_at_the_ends() {

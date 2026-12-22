@@ -449,3 +449,79 @@ fn button_custom_sprites_forward_and_keep_input_behaviour() {
         Outcome::Pressed(custom)
     );
 }
+
+#[test]
+fn text_field_formatter_masks_view_without_altering_storage_editing_or_copying() {
+    let host = Fake::default();
+    let mut widgets = Widgets::new();
+    let id = widgets.add_text_field(
+        TextField::new([10.0, 10.0, 100.0, 20.0], 32)
+            .with_formatter(|text, _offset| "*".repeat(text.chars().count())),
+    );
+    widgets.text_field_mut(id).unwrap().set_value("hunter2");
+    assert_eq!(widgets.text_field(id).unwrap().value(), "hunter2");
+    assert_eq!(widgets.text_field(id).unwrap().formatted_value(), "*******");
+
+    // Drawn view (which also feeds EditBox narration) receives only the masked value.
+    let mut draw = Recorder::default();
+    widgets.draw(&mut draw, &host, [0.0, 0.0]).unwrap();
+    assert_eq!(draw.fields.len(), 1);
+    assert_eq!(draw.fields[0].value, "*******");
+
+    // Clicking, typing, and backspacing operate on the stored real value while drawing stays masked.
+    assert_eq!(
+        widgets.mouse_pressed(&host, [27.0, 15.0], 0, 0),
+        Outcome::Handled
+    );
+    assert_eq!(widgets.text_field(id).unwrap().edit.cursor, 2);
+    assert_eq!(widgets.char_typed(&host, '!'), Outcome::Changed(id));
+    assert_eq!(widgets.text_field(id).unwrap().value(), "hu!nter2");
+
+    draw.fields.clear();
+    widgets.draw(&mut draw, &host, [0.0, 0.0]).unwrap();
+    assert_eq!(draw.fields[0].value, "********");
+
+    // Copying copies the real value, not the masked characters.
+    assert_eq!(
+        widgets.key_pressed(&host, "key.keyboard.a", CONTROL),
+        Outcome::Handled
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert_eq!(
+            widgets.key_pressed(&host, "key.keyboard.c", CONTROL),
+            Outcome::Handled
+        );
+        assert_eq!(*host.clipboard.borrow(), "hu!nter2");
+    }
+
+    // Clone preserves the formatter and equality.
+    let field = widgets.text_field(id).unwrap().clone();
+    assert_eq!(&field, widgets.text_field(id).unwrap());
+    assert_eq!(field.formatted_value(), "********");
+
+    // Clearing the formatter restores verbatim drawing.
+    widgets.text_field_mut(id).unwrap().clear_formatter();
+    draw.fields.clear();
+    widgets.draw(&mut draw, &host, [0.0, 0.0]).unwrap();
+    assert_eq!(draw.fields[0].value, "hu!nter2");
+}
+
+#[test]
+fn text_field_formatter_keeps_character_positions_and_fullness() {
+    let host = Fake::default();
+    let mut widgets = Widgets::new();
+    let id = widgets.add_text_field(
+        TextField::new([10.0, 10.0, 100.0, 20.0], 2).with_formatter(|_, _| "*".into()),
+    );
+    let mut draw = Recorder::default();
+    // One emoji fills two UTF-16 units, its mask only one: still drawn as full.
+    widgets.text_field_mut(id).unwrap().set_value("\u{1F600}");
+    widgets.draw(&mut draw, &host, [0.0, 0.0]).unwrap();
+    assert_eq!(draw.fields[0].value, "*");
+    assert_eq!(draw.fields[0].max_length, 1);
+
+    // A formatter answering too few characters is filled out to the stored count.
+    widgets.text_field_mut(id).unwrap().set_value("ab");
+    assert_eq!(widgets.text_field(id).unwrap().formatted_value(), "**");
+}

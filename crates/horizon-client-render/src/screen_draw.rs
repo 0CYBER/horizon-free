@@ -940,7 +940,11 @@ impl TextField {
         ];
         crate::widgets::target_as(rect, crate::widgets::Kind::Field);
         crate::widgets::narratable(|| {
-            crate::widgets::Narratable::edit_box(self.message.clone(), self.value.clone(), rect)
+            let value = match format {
+                Some(f) => f(&self.value, 0).plain(),
+                None => self.value.clone(),
+            };
+            crate::widgets::Narratable::edit_box(self.message.clone(), value, rect)
                 .focused(self.focused)
         });
         if self.bordered {

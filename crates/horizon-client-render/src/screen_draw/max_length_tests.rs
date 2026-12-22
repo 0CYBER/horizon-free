@@ -49,3 +49,28 @@ fn a_hovered_chat_field_requests_its_cursor() {
     field.draw(&mut Vec::new(), &m, 0, None);
     assert_eq!(take_cursor(), Cursor::Arrow);
 }
+
+#[test]
+fn formatted_text_field_narrates_formatted_value() {
+    let atlas = atlas();
+    let m = Measure(&atlas.font);
+    let mut field = TextField::new(0, 0, 200, 20);
+    field.message = "Password".into();
+    field.focused = true;
+    field.set_value(&m, "secret");
+    let mask = |text: &str, _offset: usize| Text::literal("*".repeat(text.chars().count()));
+
+    crate::widgets::set_narrating(true);
+    crate::widgets::begin_screen(|| crate::widgets::ScreenInfo::new("login", "Login"));
+    field.draw_hovered(&mut Vec::new(), &m, 0, Some(&mask), false);
+    crate::widgets::end_frame(1);
+    let narration = crate::widgets::take_last_narration();
+    crate::widgets::set_narrating(false);
+
+    assert_eq!(narration.items.len(), 1);
+    assert!(matches!(
+        &narration.items[0].what,
+        crate::widgets::What::EditBox { message, value, .. }
+            if message == "Password" && value == "******"
+    ));
+}
