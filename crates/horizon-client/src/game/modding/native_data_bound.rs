@@ -8,6 +8,17 @@ impl Game<'_> {
         self.native_default_components_bound(cause);
         self.native_tags_updated(cause);
     }
+
+    /// The loot tables of this server data load are all loaded and readable
+    /// (Fabric's `LootTableEvents.ALL_LOADED`), once per load after
+    /// `announce_data_bound`. A load that published no snapshot (it failed)
+    /// stays silent.
+    pub(in crate::game) fn announce_loot_tables_all_loaded(&mut self, reload: bool) {
+        let Some(loot) = self.server_loot.get() else {
+            return;
+        };
+        self.native_loot_tables_all_loaded(reload, loot.tables().len());
+    }
 }
 
 #[cfg(test)]
@@ -54,6 +65,49 @@ mod tests {
             *heard.lock().unwrap(),
             [("bound", reload), ("tags", reload)]
         );
+    }
+
+    struct LootProbe(Arc<Mutex<Vec<(bool, usize)>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for LootProbe {
+        fn loot_tables_all_loaded(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::LootTablesAllLoadedEvent,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.reload, event.table_count));
+        }
+    }
+
+    /// The all-loaded notice fires once per load, not once per table: a
+    /// failed load (no snapshot) stays silent, then a first open and a
+    /// reload each fire once carrying the full table count.
+    #[test]
+    #[ignore = "daily"]
+    fn loot_tables_all_loaded_fires_once_per_load() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mods = vec![ModEntry::new("loot_probe", Box::new(LootProbe(heard.clone())))].into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                heard.lock().unwrap().clear();
+                game.server_loot.set(None);
+                game.announce_loot_tables_all_loaded(false);
+                assert!(heard.lock().unwrap().is_empty());
+                game.load_server_loot();
+                game.announce_loot_tables_all_loaded(false);
+                game.load_server_loot();
+                game.announce_loot_tables_all_loaded(true);
+            });
+        });
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 2);
+        assert!(!heard[0].0);
+        assert!(heard[1].0);
+        assert_eq!(heard[0].1, heard[1].1);
+        assert!(heard[0].1 > 100, "the full set, got {}", heard[0].1);
     }
 
     /// The bound notice's default read: the value the mod's

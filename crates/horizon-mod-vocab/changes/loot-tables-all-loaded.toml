@@ -1,0 +1,3 @@
+ids = ["hook:loot_tables_all_loaded", "method:Hooks::loot_tables_all_loaded", "type:LootTablesAllLoadedEvent"]
+why = "Adds the loot tables all-loaded notice (Fabric's LootTableEvents.ALL_LOADED), fired once after a server data load publishes the full table set, so a mod can rebuild an index over the tables once per load instead of once per table."
+migrate = "Additive. Listen to loot_tables_all_loaded to rebuild loot-derived caches; per-table changes stay on loot_table_load."

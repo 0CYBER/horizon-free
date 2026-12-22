@@ -18,7 +18,8 @@ pub trait Hooks {
         context = "data_load",
         version = 2,
         target = "horizon_world::loot::native_loot_table_load",
-        neoforge = "LootTableLoadEvent"
+        neoforge = "LootTableLoadEvent",
+        fabric = "LootTableEvents.MODIFY"
     )]
     fn loot_table_load();
 }

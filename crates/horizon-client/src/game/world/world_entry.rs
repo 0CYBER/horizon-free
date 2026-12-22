@@ -1197,6 +1197,7 @@ impl Game<'_> {
         self.sync_advancement_registries();
         self.adv.reset_tree();
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: true });
+        self.announce_loot_tables_all_loaded(true);
         self.resolve_enchantment_answers();
         self.resolve_enchant_particles();
         self.announce_data_maps_updated(mod_api::DataMapsUpdateCause::ServerReload);
