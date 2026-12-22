@@ -142,6 +142,8 @@ pub fn main() -> horizon_client::Result<()> {
             packs,
             &selected,
         );
+        // The oracle's last input is the mouse.
+        screen.mouse_input = true;
         for a in c["actions"].as_array().into_iter().flatten() {
             let f = |k: &str| a[k].as_f64().unwrap_or(0.0);
             match a["type"].as_str().unwrap_or_default() {

@@ -1977,6 +1977,8 @@ pub struct OptionsUi {
     focus_from_keyboard: bool,
     /// The shared keyboard/pad focus, which hides behind the pointer.
     pub nav_focus: Option<[f32; 4]>,
+    /// `Minecraft.getLastInputType().isMouse()`.
+    pub mouse_input: bool,
     /// Whether a focused slider is in value-editing mode (`AbstractSliderButton.canChangeValue`).
     pub(crate) can_change_value: bool,
     /// The current GUI size (w, h).
@@ -2073,6 +2075,7 @@ impl Default for OptionsUi {
             focus: None,
             focus_from_keyboard: false,
             nav_focus: None,
+            mouse_input: false,
             can_change_value: false,
             size: (427.0, 240.0),
             framebuffer: [1280, 720],

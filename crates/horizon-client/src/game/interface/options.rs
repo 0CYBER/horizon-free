@@ -7,6 +7,7 @@ use horizon_client::{
     hud::HudBatch,
     lang,
     options_ui::{Event, Page},
+    screen_narrator::InputType,
     window::{FrameContext, InactivityFpsLimit, framerate_limit},
 };
 use serde_json::{Value, json};
@@ -374,6 +375,7 @@ impl Game<'_> {
             .as_ref()
             .map_or(Default::default(), |r| r.output());
         self.ui.options.nav_focus = self.pad_focus_rect();
+        self.ui.options.mouse_input = self.narration.input_type() == InputType::Mouse;
         self.ui
             .options
             .draw_background(&self.settings, output, batch, &self.gui.atlas);

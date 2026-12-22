@@ -108,8 +108,9 @@ def cases(count):
                 return rng.choice([left, right]) + rng.randint(0, 199), rng.randint(top, top + 16)
             return rng.randint(0, width - 1), rng.randint(0, bottom - 1)
         def safe(x, y):
-            # Not the Open Pack Folder button: vanilla would open the folder.
-            return not (cx - 154 <= x < cx - 4 and height - 26 <= y < height - 6)
+            # Not the Open Pack Folder button: vanilla would open the folder. Nor Done: it closes the screen, which
+            # frees its pack icons, and nothing is left to compare.
+            return not ((cx - 154 <= x < cx - 4 or cx + 4 <= x < cx + 154) and height - 26 <= y < height - 6)
         actions = []
         for _ in range(rng.choice([0, 1, 2, 4, 8, 14])):
             r = rng.random()

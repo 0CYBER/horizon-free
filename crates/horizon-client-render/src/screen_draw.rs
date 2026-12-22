@@ -922,7 +922,8 @@ impl TextField {
     }
     /// [`Self::draw`] with the pointer's hover over the field: a hovered box
     /// asks for the I-beam, or the forbidden sign when it takes no input
-    /// (`EditBox.handleCursor`); not hovered asks for nothing.
+    /// (`EditBox.handleCursor`), and is highlighted (`isHighlighted`); not
+    /// hovered asks for nothing.
     pub fn draw_hovered(
         &self,
         out: &mut Vec<Draw>,
@@ -948,7 +949,7 @@ impl TextField {
                 .focused(self.focused)
         });
         if self.bordered {
-            let s = if self.focused {
+            let s = if self.focused || hovered {
                 "widget/text_field_highlighted"
             } else {
                 "widget/text_field"
