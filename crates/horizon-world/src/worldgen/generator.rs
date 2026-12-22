@@ -1162,11 +1162,7 @@ where
         context: &mut SamplerContext,
     ) -> Result<ProtoChunk, GeneratorError> {
         let data = &self.data;
-        let (min, height, sea) = (
-            self.settings.noise_min_y,
-            self.settings.noise_height,
-            self.settings.sea_level,
-        );
+        let (min, height) = (self.settings.noise_min_y, self.settings.noise_height);
         let mut clock = std::time::Instant::now();
         // The biome ids present, as a bitset: ascending like a sorted set. The
         // registry's ordinary ids fit in the stack array; retain a spill only
@@ -1580,7 +1576,6 @@ where
             .map_err(stage("heightmaps"))?;
         chunk.update_retro_gen_status(PreLightChunkStage::Terrain.status());
         chunk.set_generation_stage(PreLightChunkStage::Terrain);
-        let _ = sea;
         Ok(ProtoChunk {
             terrain: chunk,
             biomes: center,
