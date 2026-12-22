@@ -27,9 +27,24 @@ pub mod remote_chunks;
 
 use remote_chunks::ChunkFormat;
 
+/// The ring-slot index of the game's connection state: it names no column here.
+#[derive(Default)]
+pub struct RemoteChunkSlots;
+
+#[allow(dead_code)]
+impl RemoteChunkSlots {
+    fn insert(&mut self, _view_distance: i32, _pos: (i32, i32)) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+    fn record(&mut self, _view_distance: i32, _pos: (i32, i32)) {}
+}
+
 /// The fields of the game's connection state that `remote_chunks.rs` reads.
 #[allow(dead_code)]
 pub struct RemoteState {
+    chunk_center: (i32, i32),
+    view_distance: i32,
+    chunk_slots: RemoteChunkSlots,
     heard_level: Option<String>,
     chunk_format: Arc<ChunkFormat>,
     attachments: HashMap<Holder, ResidentAttachments>,
@@ -62,6 +77,16 @@ impl Game<'_> {
     fn client_jukeboxes_removed(&mut self, _column: (i32, i32)) {}
     fn remote_chunk_in_range(&self, _x: i32, _z: i32) -> bool {
         true
+    }
+    fn chunk_inside_remote_range(_center: (i32, i32), _distance: i32, _x: i32, _z: i32) -> bool {
+        true
+    }
+    fn forget_remote_columns(
+        &mut self,
+        _gone: &mut horizon_client::fast_hash::FxHashSet<(i32, i32)>,
+        _keep_terrain: bool,
+    ) -> Vec<(i32, i32)> {
+        Vec::new()
     }
     fn sync_block_entity(
         &mut self,

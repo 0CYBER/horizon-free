@@ -348,11 +348,33 @@ impl Game<'_> {
             .collect();
         self.forget_remote_columns(&mut gone, true)
     }
+    pub(super) fn set_remote_chunk_cache_radius_body(&mut self, distance: i32) {
+        self.streaming.radius = self.streaming_render_distance(Some(distance));
+        let Some(r) = self.remote.as_mut() else {
+            return;
+        };
+        let old_range = storage_range(r.view_distance);
+        let new_range = storage_range(distance);
+        let center = r.chunk_center;
+        r.view_distance = distance;
+        if old_range != new_range {
+            // ClientChunkCache.updateViewRadius: a new storage of that size.
+            self.drop_remote_chunks_out_of_range(center, distance);
+            let columns: Vec<(i32, i32)> = self.world.chunks.keys().copied().collect();
+            if let Some(r) = self.remote.as_mut() {
+                r.chunk_slots.rebuild(distance, &columns);
+            }
+        }
+    }
     /// Every column goes with the client level. Returns the positions it
     /// freed (`forget_remote_columns`).
     pub(super) fn forget_all_remote_columns_body(&mut self) -> Vec<(i32, i32)> {
         let mut gone = self.world.chunks.keys().copied().collect();
-        self.forget_remote_columns(&mut gone, false)
+        let freed = self.forget_remote_columns(&mut gone, false);
+        if let Some(r) = self.remote.as_mut() {
+            r.chunk_slots.clear();
+        }
+        freed
     }
     /// Forgets the `gone` columns (and empties the set): their chunks (freed on a thread
     /// of their own when there are many), their sections in the renderer and their block
@@ -399,6 +421,10 @@ impl Game<'_> {
         let gone_chunks: Vec<(i32, i32)> = gone.iter().copied().collect();
         self.world.block_entities.unload_chunks(&gone_chunks);
         if let Some(r) = self.remote.as_mut() {
+            let view_distance = r.view_distance;
+            for &pos in &freed_at {
+                r.chunk_slots.remove(view_distance, pos);
+            }
             r.attachments.retain(|holder, _| match *holder {
                 Holder::Chunk([x, z]) => !gone.contains(&(x, z)),
                 Holder::BlockEntity([x, _, z]) => !gone.contains(&(x >> 4, z >> 4)),

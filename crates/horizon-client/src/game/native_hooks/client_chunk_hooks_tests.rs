@@ -393,8 +393,8 @@ fn a_client_reports_the_piston_replay_before_the_matching_update() {
     });
 }
 
-/// The centre-move and radius drops tell one unload per dropped column and none for the
-/// kept ones; the client level going tells the rest.
+/// The out-of-range, radius, and slot-eviction drops tell one unload per dropped column and none
+/// for the kept ones; the client level going tells the rest.
 #[test]
 #[ignore = "daily"]
 fn every_route_that_frees_a_column_tells_its_unload() {
@@ -413,5 +413,20 @@ fn every_route_that_frees_a_column_tells_its_unload() {
         assert_eq!(without_blocks(take_calls()), unloaded([7, 0]));
         assert_eq!(game.forget_all_remote_columns(), [(13, 0)]);
         assert_eq!(without_blocks(take_calls()), unloaded([13, 0]));
+
+        // A slot collision in the ring cache evicts the old column before loading the new one.
+        let radius = game.remote.as_ref().unwrap().view_distance;
+        let view_range = (radius.max(2) + 3) * 2 + 1;
+        game.remote_chunk(&stone_column(game, 0, 0), None);
+        take_calls();
+        game.remote.as_mut().unwrap().chunk_center = (view_range, 0);
+        game.remote_chunk(&stone_column(game, view_range, 0), None);
+        assert_eq!(
+            take_calls(),
+            [
+                unload([0, 0], Some("minecraft:stone")),
+                load([view_range, 0], Some("minecraft:stone")),
+            ]
+        );
     });
 }

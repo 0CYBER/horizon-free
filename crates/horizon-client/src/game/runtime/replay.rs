@@ -1264,7 +1264,7 @@ impl Game<'_> {
                 hardcore: self.level.hardcore,
                 levels: vec![r.level.clone()],
                 max_players: 20,
-                chunk_radius: self.settings.render_distance,
+                chunk_radius: r.view_distance,
                 simulation_distance: self.settings.simulation_distance,
                 reduced_debug_info: false,
                 show_death_screen: true,
@@ -1299,13 +1299,12 @@ impl Game<'_> {
         } else {
             (glam::DVec3::ZERO, self.yaw, self.pitch)
         };
-        let chunk_x = (pos.x.floor() as i32) >> 4;
-        let chunk_z = (pos.z.floor() as i32) >> 4;
-
+        // The cache's own centre, not the player's chunk: playback must take and keep the same
+        // slots, also while a proxy switch holds the two apart.
         let center_chunk = horizon_protocol::packets::play::Clientbound::SetChunkCacheCenter(
             horizon_protocol::packets::play::SetChunkCacheCenter {
-                x: chunk_x,
-                z: chunk_z,
+                x: r.chunk_center.0,
+                z: r.chunk_center.1,
             },
         );
         record_cb(center_chunk);
@@ -1358,8 +1357,15 @@ impl Game<'_> {
             &registry,
         );
 
+        // In view first: no two of those share a cache slot, so playback keeps a column outside
+        // the view that shares one with a column inside.
+        let mut chunks: Vec<_> = self.world.chunks.iter().collect();
+        chunks.sort_unstable_by_key(|&(&(x, z), _)| {
+            let inside = Self::chunk_inside_remote_range(r.chunk_center, r.view_distance, x, z);
+            (!inside, x, z)
+        });
         let mut count = 0;
-        for chunk in self.world.chunks.values() {
+        for (_, chunk) in chunks {
             let level_chunk = encoder.encode(chunk, &self.world.block_entities);
             record_cb(
                 horizon_protocol::packets::play::Clientbound::LevelChunkWithLight(level_chunk),
@@ -1464,4 +1470,5 @@ mod tests {
         assert_eq!(replay.recording_error(Some(&status)), status.error);
         assert_eq!(replay.recording_error(Some(&status)), None);
     }
+
 }

@@ -22,11 +22,13 @@ mod use_item;
 mod block_entity_data;
 #[cfg(test)]
 mod block_entity_data_tests;
+mod chunk_cache;
 use super::raw_backlog::Received;
 use super::remote_chunks::{ChunkDecoder, ChunkFormat, Ingress, Next};
 use super::render_tick::{mob_tracking_body, player_tracking_body};
 use super::{Dim, Game, Mining, Screen, level_sounds::LevelSound};
 use crate::game::api_values::TryIntoApi;
+use chunk_cache::{RemoteChunkSlots, storage_range};
 use horizon_client::actions::Action;
 use horizon_client::first_person::{Hand, SwingAnimation};
 use horizon_client::input_queue::InputQueue;
@@ -911,6 +913,8 @@ pub(super) struct Remote {
     clock_game_time: i64,
     /// `ClientChunkCache.Storage`'s view centre (ClientboundSetChunkCacheCenterPacket).
     pub(in crate::game) chunk_center: (i32, i32),
+    /// Ring-indexed slots mirroring `ClientChunkCache.Storage` eviction on slot reuse.
+    pub(in crate::game) chunk_slots: RemoteChunkSlots,
     /// Received events a frame left for the next one, in order, with each
     /// item's arrival time so `BACKLOG_LIMIT` tracks the front item's age
     /// instead of staying overdue for an entire continuous chunk stream.
@@ -1211,7 +1215,7 @@ impl Game<'_> {
     pub(super) fn remote_chunk_in_range(&self, x: i32, z: i32) -> bool {
         self.remote_chunk_in_range_body(x, z)
     }
-    fn chunk_inside_remote_range(center: (i32, i32), distance: i32, x: i32, z: i32) -> bool {
+    pub(in crate::game) fn chunk_inside_remote_range(center: (i32, i32), distance: i32, x: i32, z: i32) -> bool {
         Self::chunk_inside_remote_range_body(center, distance, x, z)
     }
     pub(in crate::game) fn drop_remote_chunks_out_of_range(

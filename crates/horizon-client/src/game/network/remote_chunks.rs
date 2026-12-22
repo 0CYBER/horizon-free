@@ -1278,6 +1278,22 @@ impl Game<'_> {
             }
         };
         let (x, z) = (p.x, p.z);
+        // The column takes its ring slot, new or sent again. A replay also plays columns the
+        // recording client ignored as outside its view: those are tracked and evict nothing.
+        let evicted = match self.remote.as_mut() {
+            Some(r) if Self::chunk_inside_remote_range(r.chunk_center, r.view_distance, x, z) => {
+                r.chunk_slots.insert(r.view_distance, (x, z))
+            }
+            Some(r) => {
+                r.chunk_slots.record(r.view_distance, (x, z));
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        if !evicted.is_empty() {
+            let mut gone = evicted.into_iter().collect();
+            self.forget_remote_columns(&mut gone, true);
+        }
         // A column sent again while it is resident (a bulk edit): only what changed is lit and meshed again.
         let resident = self.world.chunks.contains_key(&(x, z));
         if resident {
