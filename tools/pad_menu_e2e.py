@@ -81,8 +81,8 @@ Cases:
 - creative_destroy_slot: the creative inventory's Destroy Item slot is a target: a held D-pad stops at the hotbar's
   end, a fresh press steps onto it, a drag doesn't; A and X there destroy the carried stack and no other, and Y
   empties the inventory.
-- osk_labels: the on-screen keyboard over chat draws its keys' labels, in Horizon's look and with no menu style given
-  (`HORIZON_MENU_STYLE=vanilla`, where the overlays have no fonts of their own and use the pack's).
+- osk_labels: the on-screen keyboard over chat draws its keys' labels in the game's look, where the overlays have no
+  fonts of their own and use the pack's.
 - first_press_lands: on an inventory opened from the keyboard, or after the mouse moved, the first press of the left
   stick, View, A, X or Y lands the crosshair and changes nothing in the inventory; the next one acts.
 - keyboard_leaves_with_pad: the mouse taking over closes chat's on-screen keyboard and keeps chat and its text; the
@@ -2429,25 +2429,22 @@ def label_pixels(rows, width, channels, row, left, units):
 
 
 def osk_labels(args, name):
-    failures = []
-    for look, env in (('horizon', None), ('vanilla', {'HORIZON_MENU_STYLE': 'vanilla'})):
-        game = Game(args, f'{name}-{look}', world=True, env=env)
-        check = Check()
-        try:
-            game.pad('up')
-            time.sleep(SETTLE)
-            check(game.menu()['keyboard'], f'{look}: the keyboard did not open over chat')
-            path = game.home / 'keyboard.png'
-            game.ctl('screenshot', path, timeout=120)
-            shot(game, f'osk-labels-{look}')
-            rows, width, channels = png_rows(path)
-            for key, (row, left, units) in LABELLED_KEYS.items():
-                ink = label_pixels(rows, width, channels, row, left, units)
-                check(ink >= LABEL_PIXELS, f'{look}: the {key} key draws no label ({ink} bright pixels)')
-        finally:
-            game.quit()
-        failures += check.failures
-    return failures
+    game = Game(args, name, world=True)
+    check = Check()
+    try:
+        game.pad('up')
+        time.sleep(SETTLE)
+        check(game.menu()['keyboard'], 'the keyboard did not open over chat')
+        path = game.home / 'keyboard.png'
+        game.ctl('screenshot', path, timeout=120)
+        shot(game, 'osk-labels')
+        rows, width, channels = png_rows(path)
+        for key, (row, left, units) in LABELLED_KEYS.items():
+            ink = label_pixels(rows, width, channels, row, left, units)
+            check(ink >= LABEL_PIXELS, f'the {key} key draws no label ({ink} bright pixels)')
+    finally:
+        game.quit()
+    return check.failures
 
 def walk_to_field(game, check):
     """The D-pad, towards the screen's text field."""
