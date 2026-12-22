@@ -2410,7 +2410,7 @@ mod seek_shelter_tests {
     /// in a fixed-time dimension (bright outside is then never true).
     fn seeks_shelter(others: &[Seen], end: bool) -> Option<bool> {
         let mut out = None;
-        let ran = with_built_test_world(others, village_with_shade, |w, types| {
+        with_built_test_world(others, village_with_shade, |w, types| {
             let mut world = w.clone();
             if end {
                 world.dimension_type =
@@ -2430,7 +2430,6 @@ mod seek_shelter_tests {
             };
             out = Some(goal.can_use(&mut fox, &mut cx));
         });
-        let _ = ran;
         out
     }
 
