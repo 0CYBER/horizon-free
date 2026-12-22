@@ -214,7 +214,7 @@ fn a_pack_reads_the_light_source_tier_the_engine_s_look_reads() {
     return out;
 }}
 @fragment fn test_engine(in: horizon_entity_out) -> @location(0) vec4<f32> {{
-    return vec4(f32(horizon_entity_own(in).tier) * 0.125, 0.0, 0.0, 1.0);
+    return vec4(f32(horizon_vanilla_out_tier(horizon_entity_own(in))) * 0.125, 0.0, 0.0, 1.0);
 }}
 ",
             list = list.join(", "),

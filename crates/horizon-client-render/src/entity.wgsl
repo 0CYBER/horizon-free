@@ -62,31 +62,29 @@ fn world_warp_point(p: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(7) var glint_armor_tex: texture_2d<f32>;
 struct Out {
     @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
+    // uv in .xy, glint_uv in .zw.
+    @location(0) uv_glint: vec4<f32>,
     @location(1) color: vec4<f32>,
-    // The distances fog reads: .x spherical, .y cylindrical. One vec2 rather than two floats, so that
-    // the fragment stage stays within 14 user-defined inputs plus front_facing (GL's limit of 15, #8195).
-    @location(2) fog_distance: vec2<f32>,
-    // entity.vsh's overlayColor: the OverlayTexture texel (see overlay_texel).
-    @location(5) overlay_color: vec4<f32>,
-    @location(4) @interpolate(flat) overlay: u32,
-    // Overlay 6: the sprite's v origin and height, for v repeated inside it.
-    @location(6) @interpolate(flat) wrap: vec2<f32>,
+    // back_color.rgb in .xyz (alpha matches color.a), fog_distance.x in .w.
+    @location(2) back_fog_x: vec4<f32>,
+    // light_color.rgb in .xyz, fog_distance.y in .w.
+    @location(3) light_fog_y: vec4<f32>,
     // Overlays 9 and 10: projection_from_position(gl_Position), the End portal's texProj0.
-    @location(7) proj: vec4<f32>,
-    @location(8) back_color: vec4<f32>,
-    // entity.vsh's lightMapColor, multiplied in after the overlay.
-    @location(9) light_color: vec4<f32>,
-    @location(10) @interpolate(flat) weather_rect: vec4<f32>,
-    // The `GLINT_TEXTURING` sample for overlay 7 (item foil), or the model UV
-    // `ARMOR_ENTITY_GLINT_TEXTURING` scrolls for overlay 36 (armour), or the
-    // dissolve mask's atlas UV for overlay 38.
-    @location(11) glint_uv: vec2<f32>,
-    // 1 drops the quad's back-facing pixels (Vertex::normal w = 1), like a culling render type.
-    @location(12) @interpolate(flat) cull: u32,
-    // HDR tier of a light-giving particle (mesher::hdr_tier), from the overlay's
-    // high bits (particles.rs): hdr_entity_mark's.
-    @location(13) @interpolate(flat) tier: u32,
+    @location(4) proj: vec4<f32>,
+    // .x: overlay (0..16) | (cull << 16) | (tier << 17)
+    // .y: wrap packed as two 16-bit unorms
+    // .z: weather_rect.xy packed as two 16-bit unorms
+    // .w: weather_rect.zw packed as two 16-bit unorms
+    @location(5) @interpolate(flat) flat_data: vec4<u32>,
+    // light_color.a: 1.0 in vanilla's lightmap, but a resource pack's core/lightmap may write less.
+    @location(6) light_alpha: f32,
+}
+fn out_overlay(in: Out) -> u32 { return in.flat_data.x & 0xffffu; }
+fn out_cull(in: Out) -> u32 { return (in.flat_data.x >> 16u) & 1u; }
+fn out_tier(in: Out) -> u32 { return (in.flat_data.x >> 17u) & 0xffu; }
+fn out_wrap(in: Out) -> vec2<f32> { return unpack2x16unorm(in.flat_data.y); }
+fn out_weather_rect(in: Out) -> vec4<f32> {
+    return vec4(unpack2x16unorm(in.flat_data.z), unpack2x16unorm(in.flat_data.w));
 }
 // Shipped light.glsl; normals are already transformed and RGBA8_SNORM packed.
 fn entity_light(normal: vec3<f32>, nether: bool) -> f32 {
@@ -140,20 +138,25 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     var out: Out;
     out.clip = globals.view_proj * vec4(select(position, world_warp_point(position), bent), 1.0);
     out.proj = vec4(out.clip.xy * 0.5 + out.clip.w * 0.5, out.clip.zw);
-    out.uv = uv;
-    let l = vec2(max(f32(light.y), dynamic_block_light(position)), f32(light.x));
-    let lm = textureSampleLevel(lightmap, lightmap_sampler,
-        clamp(l / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0);
+    out.uv_glint = vec4(uv, 0.0, 0.0);
     // Celestial bodies, clouds, beacon beams, End portals and breaking cracks are unlit.
     let unlit = overlay == 2u || overlay == 4u || overlay == 6u || overlay == 9u || overlay == 10u
         || overlay == 11u || overlay == 12u;
-    out.light_color = select(lm, vec4(1.0), unlit);
-    if globals.colored_count.x > 0u && !unlit {
-        out.light_color = vec4(min(out.light_color.rgb + native_colored_light(position), vec3(1.0)), out.light_color.a);
+    var light_rgb = vec3(1.0);
+    out.light_alpha = 1.0;
+    if !unlit {
+        let l = vec2(max(f32(light.y), dynamic_block_light(position)), f32(light.x));
+        let lm = textureSampleLevel(lightmap, lightmap_sampler,
+            clamp(l / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0);
+        light_rgb = lm.rgb;
+        out.light_alpha = lm.a;
+        if globals.colored_count.x > 0u {
+            light_rgb = min(light_rgb + native_colored_light(position), vec3(1.0));
+        }
     }
     // Overlay 6 (beacon beams): the light bytes carry the sprite's v range; 11 and 12
     // (cracks): the destroy stage sprite's origin.
-    out.wrap = vec2(f32(light.x | (light.y << 8u)), f32(light.z | (light.w << 8u))) / 65535.0;
+    let wrap = vec2(f32(light.x | (light.y << 8u)), f32(light.z | (light.w << 8u))) / 65535.0;
     // minecraft_mix_light: the vertex colour times the cardinal light only.
     var c = color;
     var back = c;
@@ -161,29 +164,28 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     // keeps the baked colour but culls back faces (entitySolid models such as the decorated pot).
     // -126/127 shades like -127 and also culls (entityCutoutCull models such as the bat, and the
     // entitySolid decorated pot).
-    out.cull = select(0u, 1u, (normal.w > 0.0 && normal.w < 0.5) || (normal.w < 0.0 && normal.w > -0.996));
+    let cull = select(0u, 1u, (normal.w > 0.0 && normal.w < 0.5) || (normal.w < 0.0 && normal.w > -0.996));
     if abs(normal.w) >= 0.5 {
         c = vec4(c.rgb * entity_light(normal.xyz, globals.time.y != 0.0), c.a);
         back = select(c, vec4(back.rgb * entity_light(-normal.xyz, globals.time.y != 0.0), back.a), normal.w < 0.0);
     }
     out.color = c;
-    out.back_color = back;
-    out.overlay_color = overlay_texel(overlay);
     // Sky geometry (clouds, celestial bodies) is exempt from render-distance fog.
     let eye = position - globals.view_origin.xyz;
-    out.fog_distance.x = select(length(eye), 0.0, overlay >= 2u && overlay <= 4u);
-    out.fog_distance.y = select(max(length(eye.xz), abs(eye.y)), 0.0, overlay >= 2u && overlay <= 4u);
-    out.overlay = overlay;
-    out.glint_uv = vec2(0.0);
-    if overlay == 4u { out.fog_distance.x = length(position); }
+    var fog_x = select(length(eye), 0.0, overlay >= 2u && overlay <= 4u);
+    let fog_y = select(max(length(eye.xz), abs(eye.y)), 0.0, overlay >= 2u && overlay <= 4u);
+    if overlay == 4u { fog_x = length(position); }
+    out.back_fog_x = vec4(back.rgb, fog_x);
+    out.light_fog_y = vec4(light_rgb, fog_y);
+    out.flat_data = vec4((overlay & 0xffffu) | (cull << 16u), pack2x16unorm(wrap), 0u, 0u);
     return out;
 }
 @vertex fn vs_entity(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
     @location(2) overlay: u32, @location(3) color: vec4<f32>, @location(4) light: vec4<u32>,
     @location(5) normal: vec4<f32>, @location(6) glint_uv: vec2<f32>) -> Out {
     var out = entity_vertex(position, uv, overlay & 0xffffu, color, light, normal);
-    out.glint_uv = glint_uv;
-    out.tier = (overlay >> 16u) & 0xffu;
+    out.uv_glint = vec4(uv, glint_uv);
+    out.flat_data.x |= ((overlay >> 16u) & 0xffu) << 17u;
     return out;
 }
 // The sky box and celestial bodies: `vs_entity`, unbent by the world warp.
@@ -191,8 +193,8 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     @location(2) overlay: u32, @location(3) color: vec4<f32>, @location(4) light: vec4<u32>,
     @location(5) normal: vec4<f32>, @location(6) glint_uv: vec2<f32>) -> Out {
     var out = world_vertex(false, position, uv, overlay & 0xffffu, color, light, normal);
-    out.glint_uv = glint_uv;
-    out.tier = (overlay >> 16u) & 0xffu;
+    out.uv_glint = vec4(uv, glint_uv);
+    out.flat_data.x |= ((overlay >> 16u) & 0xffu) << 17u;
     return out;
 }
 // Retained bolt-local geometry, translated using the same f64 camera
@@ -202,7 +204,7 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     @location(2) overlay: u32, @location(3) color: vec4<f32>, @location(4) light: vec4<u32>, @location(5) normal: vec4<f32>,
     @location(7) offset: vec3<f32>) -> Out {
     var out = entity_vertex(offset + position, uv, overlay & 0xffffu, color, light, normal);
-    out.tier = (overlay >> 16u) & 0xffu;
+    out.flat_data.x |= ((overlay >> 16u) & 0xffu) << 17u;
     return out;
 }
 struct CloudInfo {
@@ -303,10 +305,11 @@ fn crumbling_uv(uv: vec2<f32>, packed_origin: vec2<f32>, sprite_size: vec2<f32>,
 // Takes entity_color's result rather than calling it: FXC (DX12) fails with "argument pulled into
 // unrelated predicate" when entity_color's discards sit a function call below the entry point.
 fn entity_written_color(in: Out, color: vec4<f32>) -> vec4<f32> {
-    if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 && in.overlay != 11u && in.overlay != 12u {
+    let overlay = out_overlay(in);
+    if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 && overlay != 11u && overlay != 12u {
         return vec4(hdr_written(color.rgb, hdr_entity_mark(in), globals.hdr_settings), color.a);
     }
-    if FRAME_LINEAR && (in.overlay == 11u || in.overlay == 12u) {
+    if FRAME_LINEAR && (overlay == 11u || overlay == 12u) {
         // The cracks scale what is under them by twice their colour (CRUMBLING_BLEND). Vanilla's
         // product is in gamma, so under light it is (2c)^2.2: they give half of that.
         return vec4(pow(2.0 * max(color.rgb, vec3(0.0)), vec3(2.2)) * 0.5, color.a);
@@ -327,7 +330,7 @@ struct ClippedEntity {
 // Plain text has no source gain. Glow ink still carries its tier if one of a
 // pack's page programs was refused and we draw the shared atlas instead.
 fn world_text_color(in: Out, color: vec4<f32>) -> vec4<f32> {
-    if in.tier != 0u { return entity_written_color(in, color); }
+    if out_tier(in) != 0u { return entity_written_color(in, color); }
     return frame_stored(color);
 }
 @fragment fn fs_world_text(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -337,33 +340,36 @@ fn world_text_color(in: Out, color: vec4<f32>) -> vec4<f32> {
     return frame_stored(entity_color(in, front));
 }
 fn entity_color(in: Out, front: bool) -> vec4<f32> {
-    var uv = in.uv;
-    if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
-    if in.overlay == 11u || in.overlay == 12u {
+    let overlay = out_overlay(in);
+    let wrap = out_wrap(in);
+    var uv = in.uv_glint.xy;
+    let glint_uv = in.uv_glint.zw;
+    if overlay == 6u { uv.y = wrap.x + fract(uv.y) * wrap.y; }
+    if overlay == 11u || overlay == 12u {
         // Each crack's stage sprite: its origin in the light bytes, its size in glint_uv (breaking::sprite).
-        uv = crumbling_uv(in.uv, in.wrap, in.glint_uv, textureDimensions(atlas));
+        uv = crumbling_uv(uv, wrap, glint_uv, textureDimensions(atlas));
     }
     let texel = textureSample(atlas, atlas_sampler, uv);
-    var tint = select(in.back_color, in.color, front);
-    if in.overlay == 38u {
+    var tint = select(vec4(in.back_fog_x.xyz, in.color.a), in.color, front);
+    if overlay == 38u {
         // RenderPipelines.ENTITY_CUTOUT_DISSOLVE (entity.fsh's DISSOLVE): gone where the vertex
         // alpha is below the mask's (its atlas UV in glint_uv), the rest drawn opaque.
-        if tint.a < textureSampleLevel(atlas, atlas_sampler, in.glint_uv, 0.0).a { discard; }
+        if tint.a < textureSampleLevel(atlas, atlas_sampler, glint_uv, 0.0).a { discard; }
         tint.a = 1.0;
     }
     var color = texel * tint;
-    if in.overlay == 9u || in.overlay == 10u {
+    if overlay == 9u || overlay == 10u {
         // rendertype_end_portal: end_sky and PORTAL_LAYERS (15 for portals, 16
         // for gateways) layers of end_portal.png projected from the screen.
-        let layers = select(15, 16, in.overlay == 10u);
+        let layers = select(15, 16, overlay == 10u);
         var c = portal_sample(globals.end_portal_sprites[0], in.proj) * portal_color(0);
         for (var i = 0; i < layers; i++) {
             c += portal_sample(globals.end_portal_sprites[1], portal_layer(in.proj, f32(i + 1))) * portal_color(i);
         }
         color = vec4(c, 1.0);
-    } else if in.overlay == 4u {
+    } else if overlay == 4u {
         // clouds.fsh: alpha fades out towards the cloud fog end.
-        return vec4(color.rgb, color.a * (1.0 - linear_fog(in.fog_distance.x, 0.0, globals.fog_ends.y)));
+        return vec4(color.rgb, color.a * (1.0 - linear_fog(in.back_fog_x.w, 0.0, globals.fog_ends.y)));
     }
     // entity.fsh/item.fsh's ALPHA_CUTOUT tests the texel before the tint multiplies in,
     // so a tint with alpha 0 (a bare-RGB dye default, #22148) never discards a cutout
@@ -371,34 +377,35 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
     // above forced alpha 1) and translucent particles (15) keep the multiplied test
     // their own shaders use (text.fsh/particle.fsh test color.a after the tint).
     let cutout_alpha = select(texel.a, color.a,
-        in.overlay == 35u || in.overlay == 39u || in.overlay == 40u || in.overlay == 15u
-            || in.overlay == 11u || in.overlay == 12u || in.overlay == 9u || in.overlay == 10u);
-    if cutout_alpha < 0.1 || (in.cull != 0u && !front) { discard; }
+        overlay == 35u || overlay == 39u || overlay == 40u || overlay == 15u
+            || overlay == 11u || overlay == 12u || overlay == 9u || overlay == 10u);
+    if cutout_alpha < 0.1 || (out_cull(in) != 0u && !front) { discard; }
     // entity.fsh calculateFinalColor: the overlay (hurt red, TNT white) over the
     // lit texture, then the lightmap, then the glint and fog.
-    color = vec4(mix(in.overlay_color.rgb, color.rgb, in.overlay_color.a), color.a);
-    color *= in.light_color;
-    if in.overlay == 7u || in.overlay == 8u || in.overlay == 33u {
+    let overlay_color = overlay_texel(overlay);
+    color = vec4(mix(overlay_color.rgb, color.rgb, overlay_color.a), color.a);
+    color *= vec4(in.light_fog_y.xyz, in.light_alpha);
+    if overlay == 7u || overlay == 8u || overlay == 33u {
         // 33: a translucent item with the glint.
         // Enchantment glint: item.fsh's GLINT path, sampled from
         // enchanted_glint_item at the `GLINT_TEXTURING` UV.
-        color = glint_over(color, textureSample(glint_tex, glint_sampler, in.glint_uv));
-    } else if in.overlay == 46u {
+        color = glint_over(color, textureSample(glint_tex, glint_sampler, glint_uv));
+    } else if overlay == 46u {
         // 46: a foil item faded by its caller (`FADED_GLINT_ITEM_OVERLAY`): the glint
         // adds its shimmer, but `glint_over`'s alpha floor (`max(color.a, GlintAlpha)`)
         // would stop the fade part-way, so the caller's alpha is kept.
         let faded_alpha = color.a;
-        color = glint_over(color, textureSample(glint_tex, glint_sampler, in.glint_uv));
+        color = glint_over(color, textureSample(glint_tex, glint_sampler, glint_uv));
         color.a = faded_alpha;
-    } else if in.overlay == 36u {
+    } else if overlay == 36u {
         // Enchanted armour (mobs::render::ARMOR_GLINT): enchanted_glint_armor at the scrolling model UV.
         color = glint_over(
             color,
-            textureSample(glint_armor_tex, glint_sampler, armor_glint_uv(in.glint_uv)),
+            textureSample(glint_armor_tex, glint_sampler, armor_glint_uv(glint_uv)),
         );
     }
-    let f = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+    let f = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
     return vec4(mix(color.rgb, globals.fog_color.rgb, f * globals.fog_color.a), color.a);
 }
 
@@ -410,49 +417,55 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
     return frame_stored(shadow_color(in));
 }
 fn shadow_color(in: Out) -> vec4<f32> {
-    var color = textureSample(atlas, atlas_sampler, in.uv) * in.color;
-    color *= in.light_color;
-    let f = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+    var color = textureSample(atlas, atlas_sampler, in.uv_glint.xy) * in.color;
+    color *= vec4(in.light_fog_y.xyz, in.light_alpha);
+    let f = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
     return vec4(mix(color.rgb, globals.fog_color.rgb, f * globals.fog_color.a), color.a);
 }
 
 @fragment fn fs_outline(in: Out) -> @location(0) vec4<f32> {
-    if textureSample(atlas, atlas_sampler, in.uv).a == 0.0 { discard; }
+    if textureSample(atlas, atlas_sampler, in.uv_glint.xy).a == 0.0 { discard; }
     return vec4(in.color.rgb, 1.0);
 }
 
 // HDR's mark (hdr_look.wgsl `hdr_mark`) of a light-giving particle's or entity's pixel, the
 // way terrain.wgsl works out a light source's.
 fn hdr_entity_mark(in: Out) -> f32 {
-    var uv = in.uv;
-    if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
+    let overlay = out_overlay(in);
+    var uv = in.uv_glint.xy;
+    if overlay == 6u {
+        let wrap = out_wrap(in);
+        uv.y = wrap.x + fract(uv.y) * wrap.y;
+    }
     let texel = textureSample(atlas, atlas_sampler, uv);
+    let tier = out_tier(in);
     // What gives no light stays unmarked.
-    if texel.a < 0.1 || in.tier == 0u { return 1.0; }
+    if texel.a < 0.1 || tier == 0u { return 1.0; }
     // Fog hides a light source as it hides everything else.
-    let fogged = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-        linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w)) * globals.fog_color.a;
+    let fogged = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+        linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w)) * globals.fog_color.a;
     // A layer that fades (the warden's) shines by what's left of it.
     let y = brightness(texel.rgb * in.color.rgb) * in.color.a * (1.0 - fogged);
-    return hdr_mark(in.tier, y);
+    return hdr_mark(tier, y);
 }
 
 fn celestial_color(in: Out) -> vec4<f32> {
+    let overlay = out_overlay(in);
     // RenderPipelines.DRAGON_RAYS / rendertype_lightning.fsh: untextured
     // vertex colour, with fog fading both RGB and alpha before additive blending.
-    if in.overlay == 37u {
-        let fog = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                      linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+    if overlay == 37u {
+        let fog = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                      linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
         return in.color * (1.0 - fog);
     }
-    let color = textureSample(atlas, atlas_sampler, in.uv) * in.color * in.light_color;
-    if in.overlay == 45u {
+    let color = textureSample(atlas, atlas_sampler, in.uv_glint.xy) * in.color * vec4(in.light_fog_y.xyz, in.light_alpha);
+    if overlay == 45u {
         // An additive particle (mod `ParticleBlend::Additive` or Polytone `additive_translucent`):
         // the fog over its colour, as vanilla's particle.fsh, under the additive blend (no alpha
         // cutout: its faint texels add up).
-        let f = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                    linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+        let f = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                    linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
         return vec4(mix(color.rgb, globals.fog_color.rgb, f * globals.fog_color.a), color.a);
     }
     return color;
@@ -478,13 +491,14 @@ fn sky_celestial(in: Out) -> vec4<f32> {
     let added = color.rgb * color.a;
     // The sun at the brightest tier, the moon at its own (in.tier); geometry that sets
     // none (the End sky, the End flash) stays brightest.
-    let tier = select(in.tier, 4u, in.tier == 0u);
+    let tier = out_tier(in);
+    let resolved_tier = select(tier, 4u, tier == 0u);
     let y = brightness(added);
     // Only what's past the tier's window takes the mark: a soft edge keeps the sky's light,
     // or it would come out darker than the sky around it.
-    let full = hdr_lifts_fully(tier, y);
+    let full = hdr_lifts_fully(resolved_tier, y);
     if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 {
-        return vec4(hdr_written(added, select(1.0, hdr_mark(tier, y), full), globals.hdr_settings), color.a);
+        return vec4(hdr_written(added, select(1.0, hdr_mark(resolved_tier, y), full), globals.hdr_settings), color.a);
     }
     // Premultiplied after the decode: the light the texel adds, at its coverage.
     if HDR_WRITE_LIGHT { return vec4(frame_stored(color).rgb * color.a, color.a); }
@@ -502,7 +516,7 @@ fn sky_celestial(in: Out) -> vec4<f32> {
 // smoothly from fs_sky_celestial's add to the clipped disc.
 fn sun_weight(in: Out, added: vec3<f32>) -> f32 {
     let w = hdr_lift(4u, brightness(added));
-    return select(0.0, w, in.tier == 4u);
+    return select(0.0, w, out_tier(in) == 4u);
 }
 @fragment fn fs_sky_sun(in: Out) -> @location(0) vec4<f32> {
     let color = celestial_color(in);
@@ -524,29 +538,31 @@ fn sun_weight(in: Out, added: vec3<f32>) -> f32 {
 // it to the frame. The light bytes carry the sprite's origin and the colour bytes its size, both
 // as breaking::stage_light packs them.
 fn energy_swirl_base(in: Out) -> vec4<f32> {
-    if in.overlay == 47u {
-        if textureSample(atlas, atlas_sampler, in.uv).a < 0.1 { discard; }
+    let overlay = out_overlay(in);
+    let uv = in.uv_glint.xy;
+    if overlay == 47u {
+        if textureSample(atlas, atlas_sampler, uv).a < 0.1 { discard; }
         let alpha = globals.fog_ends.w;
         let g = alpha * tinted_glint(
-            textureSample(glint_armor_tex, glint_sampler, armor_glint_uv(in.glint_uv)),
+            textureSample(glint_armor_tex, glint_sampler, armor_glint_uv(in.uv_glint.zw)),
             globals.colored_count.z,
         );
         return vec4(g.rgb * g.rgb, 1.0);
     }
     let bytes = round(in.color * 255.0);
     let size = vec2(bytes.x + bytes.y * 256.0, bytes.z + bytes.w * 256.0) / 65535.0;
-    let color = textureSample(atlas, atlas_sampler, crumbling_uv(in.uv, in.wrap, size, textureDimensions(atlas)));
+    let color = textureSample(atlas, atlas_sampler, crumbling_uv(uv, out_wrap(in), size, textureDimensions(atlas)));
     if color.a < 0.1 { discard; }
     return vec4(color.rgb * (128.0 / 255.0), color.a);
 }
 fn energy_swirl_fog(in: Out) -> f32 {
-    let f = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+    let f = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
     return f * globals.fog_color.a;
 }
 @fragment fn fs_energy_swirl(in: Out) -> @location(0) vec4<f32> {
     let color = energy_swirl_base(in);
-    if in.overlay == 47u {
+    if out_overlay(in) == 47u {
         return frame_stored(vec4(color.rgb * (1.0 - energy_swirl_fog(in)), 0.0));
     }
     return frame_stored(vec4(mix(color.rgb, globals.fog_color.rgb, energy_swirl_fog(in)), color.a));
@@ -674,7 +690,8 @@ struct WeatherTime { values: vec4<f32> }
     @location(6) light: vec4<u32>, @location(7) snow: u32) -> Out {
     let phase = weather_phase(animation, bases, snow, weather_time.values);
     var out = entity_vertex(position, uv + phase, 0u, color, light, vec4(0.0));
-    out.weather_rect = rect;
+    out.flat_data.z = pack2x16unorm(rect.xy);
+    out.flat_data.w = pack2x16unorm(rect.zw);
     return out;
 }
 @fragment fn fs_weather(in: Out) -> @location(0) vec4<f32> {
@@ -683,11 +700,11 @@ struct WeatherTime { values: vec4<f32> }
 fn weather_color(in: Out) -> vec4<f32> {
     // Repeat within this sprite, never across the atlas. The atlas uses nearest
     // filtering and no mipmaps, so fractional UVs have no seam derivatives.
-    let texel = weather_texel(in.uv, in.weather_rect, textureDimensions(atlas));
+    let texel = weather_texel(in.uv_glint.xy, out_weather_rect(in), textureDimensions(atlas));
     var color = textureLoad(atlas, texel, 0) * in.color;
     if color.a < 0.1 { discard; }
-    color *= in.light_color;
-    let f = max(linear_fog(in.fog_distance.x, globals.fog.x, globals.fog.y),
-                linear_fog(in.fog_distance.y, globals.fog.z, globals.fog.w));
+    color *= vec4(in.light_fog_y.xyz, in.light_alpha);
+    let f = max(linear_fog(in.back_fog_x.w, globals.fog.x, globals.fog.y),
+                linear_fog(in.light_fog_y.w, globals.fog.z, globals.fog.w));
     return vec4(mix(color.rgb, globals.fog_color.rgb, f * globals.fog_color.a), color.a);
 }

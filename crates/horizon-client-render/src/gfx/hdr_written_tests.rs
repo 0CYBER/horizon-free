@@ -40,16 +40,18 @@ override TEST_OVERLAY: u32 = 0u;
     let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
     var o: Out;
     o.clip = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-    o.uv = vec2(0.5);
+    o.uv_glint = vec4(0.5, 0.5, 0.0, 0.0);
     o.color = vec4(0.8, 0.9, 0.7, 1.0);
-    o.back_color = o.color;
-    o.light_color = vec4(0.7, 0.8, 0.9, 1.0);
-    o.overlay_color = vec4(1.0);
-    o.tier = TEST_TIER;
-    o.overlay = TEST_OVERLAY;
-    o.wrap = vec2(0.0, 1.0);
+    o.back_fog_x = vec4(o.color.rgb, globals.misc.x);
+    o.light_fog_y = vec4(0.7, 0.8, 0.9, globals.misc.x);
+    o.light_alpha = 1.0;
     o.proj = vec4(0.4, 0.6, 0.0, 1.0);
-    o.fog_distance = vec2(globals.misc.x);
+    o.flat_data = vec4(
+        (TEST_OVERLAY & 0xffffu) | ((TEST_TIER & 0xffu) << 17u),
+        pack2x16unorm(vec2(0.0, 1.0)),
+        0u,
+        0u,
+    );
     return o;
 }
 "#;

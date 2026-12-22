@@ -15,7 +15,7 @@ struct StaticEntityUniform {
     let camera_relative = vec3<f32>(block_delta) + position - static_entity.camera_fraction.xyz;
     var out = entity_vertex(camera_relative,
         uv, overlay & 0xffffu, color, light, normal);
-    out.glint_uv = glint_uv;
-    out.tier = (overlay >> 16u) & 0xffu;
+    out.uv_glint = vec4(uv, glint_uv);
+    out.flat_data.x |= ((overlay >> 16u) & 0xffu) << 17u;
     return out;
 }

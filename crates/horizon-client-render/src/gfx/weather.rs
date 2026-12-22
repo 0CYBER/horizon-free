@@ -207,7 +207,7 @@ struct HorizonWeatherOut {
     let v = horizon_entity_entity_vertex(position, uv + phase, 0u, color, light, vec4(0.0));
     var out: HorizonWeatherOut;
     out.clip = v.clip;
-    out.uv = v.uv;
+    out.uv = v.uv_glint.xy;
     out.color = v.color;
     out.rect = rect;
     // entity_vertex's light: block in y, sky in x, 0..240.
