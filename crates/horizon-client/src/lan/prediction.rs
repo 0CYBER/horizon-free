@@ -24,6 +24,7 @@ use std::collections::VecDeque;
 pub mod excuse;
 pub mod launch;
 pub mod record;
+pub mod setback;
 pub mod turn;
 pub mod window;
 

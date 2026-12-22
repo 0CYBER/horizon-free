@@ -701,6 +701,7 @@ impl Game<'_> {
             if tick.neighbor_updates != 0 {
                 // The neighbour updates need the collision shape for this tick.
                 self.world.shulkers.insert(pos, shulker.clone());
+                self.note_dynamic_collision_change(pos);
             }
             // `ShulkerBoxBlockEntity.doNeighborUpdates` at the start and the
             // end of an opening or closing lid: the box's collision shape

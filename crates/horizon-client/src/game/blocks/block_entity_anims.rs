@@ -80,6 +80,7 @@ impl Game<'_> {
                     // snapshot. Publish this status change before entity hooks,
                     // rather than waiting for tick_block_entities' full sync.
                     self.world.shulkers.insert(pos, shulker.clone());
+                    self.note_dynamic_collision_change(pos);
                 }
             }
             Some(Ticker::Bell) => {

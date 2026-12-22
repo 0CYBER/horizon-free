@@ -328,6 +328,13 @@ impl Surroundings for Live<'_> {
     }
     fn any_piston(&self, mut f: impl FnMut([i32; 3]) -> bool) -> bool {
         self.world.moving_pistons.iter().any(|&(p, _)| f(p))
+            || self.world.shulkers.iter().any(|(&p, s)| {
+                matches!(
+                    s.status,
+                    crate::block_entity_anim::ShulkerStatus::Opening
+                        | crate::block_entity_anim::ShulkerStatus::Closing
+                ) && f(p)
+            })
     }
     fn any_entity(&self, mut f: impl FnMut(&Near) -> bool) -> bool {
         self.entities.iter().any(|e| f(&Near::of(e)))
@@ -588,5 +595,57 @@ mod tests {
         assert!(!surroundings(&kept), "the rules can't see what decided");
         assert!(Verdict::Rerun.surroundings(&kept));
         assert!(Verdict::Recorded.surroundings(&kept));
+    }
+
+    #[test]
+    fn actively_moving_shulker_lid_excuses_surroundings_but_static_shulker_does_not() {
+        use crate::block_entity_anim::{Shulker, ShulkerStatus};
+
+        let at = [10.5, 65.0, 10.5];
+        let mut g = guest(1, at);
+        g.sent_chunks
+            .extend((-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))));
+        let guests = vec![g];
+        let eval = |status: ShulkerStatus| {
+            let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+            world.shulkers.insert(
+                [10, 64, 10],
+                Shulker {
+                    status,
+                    progress: match status {
+                        ShulkerStatus::Closed => 0.0,
+                        ShulkerStatus::Opening | ShulkerStatus::Closing => 0.5,
+                        ShulkerStatus::Opened => 1.0,
+                    },
+                    progress_old: 0.0,
+                    open_count: i32::from(!matches!(status, ShulkerStatus::Closed)),
+                },
+            );
+            let live = Live {
+                g: &guests[0],
+                world: &world,
+                entities: &[],
+                guests: &guests,
+            };
+            let said = surroundings(&live);
+            let (_, kept) = judge(None, &live, false, true);
+            let kept = kept.unwrap();
+            assert_eq!(
+                surroundings(&kept),
+                said,
+                "window matches live for {status:?}"
+            );
+            said
+        };
+        assert!(
+            !eval(ShulkerStatus::Closed),
+            "closed shulker must not excuse"
+        );
+        assert!(
+            !eval(ShulkerStatus::Opened),
+            "opened shulker must not excuse"
+        );
+        assert!(eval(ShulkerStatus::Opening), "opening lid must excuse");
+        assert!(eval(ShulkerStatus::Closing), "closing lid must excuse");
     }
 }

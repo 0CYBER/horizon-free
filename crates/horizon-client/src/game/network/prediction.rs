@@ -289,11 +289,57 @@ impl Game<'_> {
         let g = host.hub.guest(conn).expect("found above");
         let replay = g.replay.as_deref().expect("played above");
         let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
+        let dimensions = g.dimensions();
+        let border = self.border.geometry();
+        let agreed = horizon_client::lan::prediction::setback::safe_setback_position(
+            &self.world,
+            self.collision,
+            Some(border),
+            dimensions,
+            &g.collision_exclusions,
+            agreed,
+        );
+        let mut over = over;
+        if let Some(from) = over.gross_from {
+            over.gross_from = Some(
+                horizon_client::lan::prediction::setback::safe_setback_position(
+                    &self.world,
+                    self.collision,
+                    Some(border),
+                    dimensions,
+                    &g.collision_exclusions,
+                    from,
+                ),
+            );
+        }
         let events = host
             .hub
             .anticheat_prediction(conn, &over, agreed, boundary, dim, &using);
         for event in events {
             self.lan_log_event(event);
+        }
+    }
+
+    /// Records a dynamic block-entity collision shape change (such as a shulker lid opening or
+    /// closing) for nearby guests' prediction records so the RTT gap before the client receives
+    /// the block event is excused cleanly without broadening static excuses.
+    pub(in crate::game) fn note_dynamic_collision_change(&mut self, pos: [i32; 3]) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if !host.hub.recording() {
+            return;
+        }
+        let tick = host.hub.ticks;
+        let dim = self.dim.id();
+        let positions = [(pos[0], pos[1], pos[2])];
+        let bounds = (pos, pos);
+        for i in 0..host.hub.guests.len() {
+            if host.hub.guests[i].dimension == dim {
+                host.hub.guests.update(i, |g| {
+                    horizon_client::lan::prediction::note_changes(g, tick, bounds, &positions);
+                });
+            }
         }
     }
 
