@@ -1301,16 +1301,16 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
     }
     fn vanilla_signal(&self, state: BlockStateId, pos: BlockPos, direction: Direction) -> i32 {
         let b = self.b;
+        let class = b.data(state).class;
         // BlockBehaviour.getSignal is `ownSignal` for a TestBlock, which is
         // not an `isSignalSource`.
-        if b.data(state).class == Class::TestBlock {
+        if class == Class::TestBlock {
             return self.level.block_entity_signal(pos, state, direction);
         }
         if !b.has_flag(state, state_flags::SIGNAL_SOURCE) {
             return 0;
         }
-        let data = b.data(state);
-        match data.class {
+        match class {
             Class::RedstoneWire => self.wire_signal(state, pos, direction),
             Class::Comparator => {
                 if b.facing(state) == direction && b.table.bool(state, b.props.powered) {
