@@ -119,7 +119,9 @@ impl ChunkIndex {
             cells,
         })
     }
-    #[inline]
+    /// Forced: every block read and write of a generation region asks, and
+    /// left to itself the compiler calls it.
+    #[inline(always)]
     fn get(&self, x: i32, z: i32) -> Option<usize> {
         match self {
             Self::Grid {

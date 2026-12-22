@@ -11,7 +11,11 @@ use super::{
 };
 use crate::heightmap::HeightmapType;
 use crate::registry::BlockStateId;
-use horizon_core::{geometry::Direction, random::RandomSource};
+use horizon_core::{
+    geometry::Direction,
+    jmath::{ceil_i32, floor_i32, floor_i64},
+    random::RandomSource,
+};
 
 #[derive(Clone, Debug)]
 pub struct ScatteredOreFeature {
@@ -450,13 +454,13 @@ fn sphere_box(
     x_bound: i32,
     z_bound: i32,
 ) -> Option<(i32, i32, i32, i32)> {
-    let x_lo = ((cx - r).floor() as i32).max(x_start);
-    let z_lo = ((cz - r).floor() as i32).max(z_start);
+    let x_lo = floor_i32(cx - r).max(x_start);
+    let z_lo = floor_i32(cz - r).max(z_start);
     if x_lo > x_bound || z_lo > z_bound {
         return None;
     }
     let clamp = |value: f64, min: i32, max: i32| -> i32 {
-        let value = value.floor() as i64;
+        let value = floor_i64(value);
         if value < min as i64 {
             min
         } else if value > max as i64 {
@@ -496,8 +500,10 @@ fn sphere_column_range(
         return None;
     }
     let dy = rem_xz.sqrt();
-    let y_lo = (((cy - 0.5 - dy).floor() as i32).wrapping_add(1)).max(level_min);
-    let y_hi = (((cy - 0.5 + dy).ceil() as i32).wrapping_sub(1)).min(level_max);
+    // Not `f64::floor`/`ceil`: libm calls on a baseline x86-64 build, two per
+    // column of every sphere.
+    let y_lo = floor_i32(cy - 0.5 - dy).wrapping_add(1).max(level_min);
+    let y_hi = ceil_i32(cy - 0.5 + dy).wrapping_sub(1).min(level_max);
     (y_lo <= y_hi).then_some((y_lo, y_hi))
 }
 /// Recent (state, Y ranges) -> matching targets of a pure-rule ore.
