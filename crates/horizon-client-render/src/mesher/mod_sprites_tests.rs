@@ -234,7 +234,7 @@ fn world_with(ctm: bool) -> World {
         full_faces: vec![0; 3],
         ao_info: lighting::AoInfo::build_table(&info),
         state_flags: StateFlags::build_table(&info),
-        info,
+        info: info.into(),
         visibility: FaceVisibility::empty(),
         water_still: 0,
         water_flow: 0,

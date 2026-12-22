@@ -2,7 +2,7 @@
 //! (smooth light and ambient occlusion, including the partial-face weights)
 //! and `ModelBlockRenderer`'s integer colour arithmetic (`ARGB.gray`,
 //! `scaleRGB`, `multiply`).
-use super::{Info, Padded, pi};
+use super::{Info, InfoTable, Padded, pi};
 use crate::models::catalog::QuadShape;
 use horizon_assets::model::Direction as D;
 
@@ -139,7 +139,7 @@ pub(super) fn step(p: [i32; 3], face: D) -> [i32; 3] {
 }
 /// The block state of the padded cell at index `i` (see `pi`, `step_index`).
 #[inline]
-pub(super) fn state_at<'a>(pad: &Padded, info: &'a [Info], i: usize) -> &'a Info {
+pub(super) fn state_at<'a>(pad: &Padded, info: &'a InfoTable, i: usize) -> &'a Info {
     &info[pad.blocks[i] as usize]
 }
 /// `LightCoordsUtil.getLightCoords`: light at `p` as seen through `state`
@@ -460,7 +460,7 @@ impl AoTable for &[AoInfo] {
     }
 }
 
-impl<'a> AoTable for &'a [Info] {
+impl<'a> AoTable for &'a InfoTable {
     type Entry = &'a Info;
 
     #[inline]
@@ -590,7 +590,7 @@ pub(super) fn ambient_occlusion(
 /// has a `shade` outside `{0.2, 1.0}` or `emission > 15`.
 pub(super) fn ambient_occlusion_full(
     pad: &Padded,
-    info: &[Info],
+    info: &InfoTable,
     own: &Info,
     pos: [i32; 3],
     shape: &QuadShape,
@@ -1050,7 +1050,7 @@ mod tests {
                         );
                         let (full_b, full_l) = ambient_occlusion_full(
                             &pad,
-                            &infos,
+                            &InfoTable::from(infos.clone()),
                             &infos[own_id],
                             pos,
                             &quad_shape,
@@ -1093,8 +1093,14 @@ mod tests {
             [1.0, 1.0, 0.0],
         ];
         let quad_shape = QuadShape::new(&full_top, D::Up);
-        let (brightness, _) =
-            ambient_occlusion_full(&pad, &infos, &infos[0], [4, 4, 4], &quad_shape, D::Up);
+        let (brightness, _) = ambient_occlusion_full(
+            &pad,
+            &InfoTable::from(infos.to_vec()),
+            &infos[0],
+            [4, 4, 4],
+            &quad_shape,
+            D::Up,
+        );
         // The two East vertices average (1.0 + 0.5 + 1.0 + 1.0) * 0.25 = 0.875;
         // the two West vertices stay 1.0.
         assert_eq!(brightness, [1.0, 1.0, 0.875, 0.875]);

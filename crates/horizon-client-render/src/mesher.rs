@@ -1386,7 +1386,7 @@ mod mod_tint_tests;
 mod particle_tests;
 #[cfg(test)]
 mod visibility_tests;
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Tint {
     None,
     Grass,
@@ -1456,6 +1456,78 @@ struct Info {
     /// the full width (vertical faces: 1 when the whole square is covered).
     cover: [f32; 6],
 }
+/// The distinct [`Info`] rows, one `u32` per state: most states of a block read the row their
+/// neighbours do (a million states, a few tens of thousands of distinct rows).
+type InfoTable = horizon_core::interned_table::InternedTable<Info>;
+impl horizon_core::interned_table::Interned for Info {
+    type Key = InfoKey;
+    fn key(&self) -> InfoKey {
+        // Every field is named, so a new one does not compile until it is part of the key.
+        let Info {
+            solid,
+            full,
+            permeable,
+            shade,
+            emission,
+            tier,
+            emissive,
+            fluid,
+            model,
+            block_entity,
+            tints,
+            tint_count,
+            colormap,
+            offset,
+            legacy_solid,
+            overlay,
+            leaves,
+            pane,
+            opaque_cube,
+            blocks_flow,
+            ice,
+            opaque_ice,
+            sturdy,
+            face,
+            cover,
+        } = *self;
+        InfoKey(
+            [
+                solid,
+                full,
+                permeable,
+                emissive,
+                model,
+                block_entity,
+                legacy_solid,
+                overlay,
+                leaves,
+                pane,
+                opaque_cube,
+                blocks_flow,
+                ice,
+                opaque_ice,
+            ],
+            (shade.to_bits(), emission, tier, tint_count, sturdy),
+            fluid,
+            tints,
+            colormap,
+            offset.map(|(h, v)| (h.to_bits(), v.to_bits())),
+            face,
+            cover.map(f32::to_bits),
+        )
+    }
+}
+#[derive(PartialEq, Eq, Hash)]
+struct InfoKey(
+    [bool; 14],
+    (u32, u8, u8, u8, u8),
+    FluidState,
+    [Tint; 2],
+    Option<u16>,
+    Option<(u32, u32)>,
+    [u8; 6],
+    [u32; 6],
+);
 /// Per-state flags read in hot meshing and leaf-culling loops, packed into one
 /// byte (~30 KiB total) so the table stays in L1D instead of striding across
 /// the ~3 MiB [`Info`] table.
@@ -1552,7 +1624,7 @@ pub struct MeshFacts {
     pub tint_sources: u8,
 }
 pub struct MeshTables {
-    info: Vec<Info>,
+    info: InfoTable,
     /// `Info::solid` by state, packed apart: the opacity mask of a section
     /// reads 8,000 states, and a few bytes each stay in cache where `Info`
     /// does not.
@@ -1880,7 +1952,7 @@ impl MeshTables {
                 .collect(),
             ao_info: lighting::AoInfo::build_table(&info),
             state_flags: StateFlags::build_table(&info),
-            info,
+            info: info.into_iter().collect(),
             visibility,
             water_still: layer("minecraft:block/water_still")?,
             water_flow: layer("minecraft:block/water_flow")?,
@@ -1938,12 +2010,12 @@ impl MeshTables {
             if tints == [Tint::Water] {
                 self.water_colormap = i;
             }
-            for info in &mut self.info {
+            self.rewrite_info(|_, info| {
                 let own = &info.tints[..usize::from(info.tint_count).min(2)];
                 if own.iter().any(|t| tints.contains(t)) {
                     info.colormap = i;
                 }
-            }
+            });
         }
         let water_function = self.water_colormap;
         for (fluid, targets, id) in &modifiers {
@@ -1959,16 +2031,27 @@ impl MeshTables {
             let Some(i) = index(id, &mut self.colormaps) else {
                 continue;
             };
-            for (state, info) in self.info.iter_mut().enumerate() {
+            self.rewrite_info(|state, info| {
                 let Some(block) = registry.state(BlockStateId(state as u32)) else {
-                    continue;
+                    return;
                 };
                 if info.tint_count > 0 && targets.matches(&block.name, |_| false) {
                     info.colormap = Some(i);
                 }
-            }
+            });
         }
         self
+    }
+    /// Every state's row, changed by `edit(state, row)`; equal rows are kept once again.
+    fn rewrite_info(&mut self, mut edit: impl FnMut(usize, &mut Info)) {
+        let mut builder =
+            horizon_core::interned_table::InternedBuilder::with_capacity(self.info.len());
+        for (state, row) in self.info.iter().enumerate() {
+            let mut row = *row;
+            edit(state, &mut row);
+            builder.push(row);
+        }
+        self.info = builder.finish();
     }
     /// Whether a terrain sprite layer has an animated clip.
     pub fn is_animated(&self, layer: u16) -> bool {

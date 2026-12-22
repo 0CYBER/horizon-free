@@ -171,13 +171,13 @@ impl MeshTables {
             ..Default::default()
         };
         let mut found = std::collections::BTreeSet::new();
-        for (id, info) in self.info.iter_mut().enumerate() {
+        self.rewrite_info(|id, info| {
             let Some(state) = registry.state(horizon_world::registry::BlockStateId(id as u32))
             else {
-                continue;
+                return;
             };
             let Some(layers) = by_block.get(&state.name) else {
-                continue;
+                return;
             };
             found.insert(state.name.as_str());
             let value = |name: &str| state.properties.get(name).map(String::as_str);
@@ -187,7 +187,7 @@ impl MeshTables {
                 .push(layers.iter().map(|l| ModLayer::of(l, value)).collect());
             info.tints = [Tint::Mod(slot); 2];
             info.tint_count = layers.len().min(usize::from(u8::MAX)) as u8;
-        }
+        });
         for block in by_block.keys().filter(|b| !found.contains(b.as_str())) {
             log::warn!("Horizon: a block tint source names {block}, which no block is");
         }

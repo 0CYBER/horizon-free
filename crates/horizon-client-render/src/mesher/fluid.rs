@@ -3,8 +3,8 @@
 //! beside glass and leaves, back faces, cardinal shading and max(self, above)
 //! light.
 use super::{
-    Info, MeshTables, Padded, SectionMesh, TerrainVertex, as_fluid, lighting, pack_coords,
-    pack_rgb, part_tables::PartTables, pi,
+    Info, InfoTable, MeshTables, Padded, SectionMesh, TerrainVertex, as_fluid, lighting,
+    pack_coords, pack_rgb, part_tables::PartTables, pi,
 };
 use horizon_core::{
     geometry::{Axis, Direction, VoxelShape, trig},
@@ -162,7 +162,7 @@ fn atan2(mut y: f64, mut x: f64) -> f64 {
 /// The padded section as `FlowingFluid.getFlow` sees it (section-relative positions).
 struct FlowView<'a> {
     pad: &'a Padded,
-    info: &'a [Info],
+    info: &'a InfoTable,
 }
 impl FlowView<'_> {
     fn id(&self, p: BlockPos) -> u32 {
@@ -662,7 +662,8 @@ mod tests {
                     overlay: true,
                     ..air
                 },
-            ],
+            ]
+            .into(),
             solid: vec![],
             full_faces: vec![],
             ao_info: vec![],
@@ -694,7 +695,7 @@ mod tests {
             tint: Some(0xFF0000),
         };
         for kind in [FluidKind::Mod(fluid), FluidKind::Water, FluidKind::Lava] {
-            tables.info[1].fluid = FluidState::new(kind, 8, false);
+            tables.info.make_mut(1).fluid = FluidState::new(kind, 8, false);
             tables.mod_fluids[fluid.index()] = Some(model);
             let mut mesh = SectionMesh::default();
             tesselate(
@@ -729,7 +730,7 @@ mod tests {
                 assert_eq!(vertices[0].color & 0xFFFFFF, 0x0000FF); // packed red
             }
         }
-        tables.info[1].fluid = FluidState::new(FluidKind::Mod(fluid), 8, false);
+        tables.info.make_mut(1).fluid = FluidState::new(FluidKind::Mod(fluid), 8, false);
         tables.mod_fluids.clear();
         let mut mesh = SectionMesh::default();
         tesselate(
@@ -761,7 +762,7 @@ mod tests {
         pad.blocks[pi(0, 0, 0)] = 1;
         for nether in [false, true] {
             for kind in [FluidKind::Water, FluidKind::Lava] {
-                tables.info[1].fluid = FluidState::new(kind, 8, false);
+                tables.info.make_mut(1).fluid = FluidState::new(kind, 8, false);
                 let mut mesh = SectionMesh::default();
                 let keys = (nether, false, false, false, true);
                 tesselate(
@@ -807,7 +808,7 @@ mod tests {
             (FluidKind::Water, 0, 0u32),
             (FluidKind::Lava, crate::mesher::hdr_tier("lava", 15), 15),
         ] {
-            tables.info[1].fluid = FluidState::new(kind, 8, false);
+            tables.info.make_mut(1).fluid = FluidState::new(kind, 8, false);
             let old = crate::mesher::emitting(0, tier) >> 24 | 0xF0;
             for shader_pack in [false, true] {
                 let mut mesh = SectionMesh::default();

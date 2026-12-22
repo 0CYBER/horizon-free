@@ -164,7 +164,7 @@ pub(crate) fn fixture() -> (Scratch, Assets, RenderAssets, MeshTables, Biomes) {
     let ao_info = lighting::AoInfo::build_table(&info);
     let state_flags = StateFlags::build_table(&info);
     let tables = MeshTables {
-        info,
+        info: info.into(),
         solid: vec![false; 3],
         full_faces: vec![0; 3],
         ao_info,
@@ -610,7 +610,7 @@ fn smooth_lighting_compact_ao_and_precomputed_cull_match_fallback_byte_for_byte(
             Vec::new()
         },
         state_flags: StateFlags::build_table(&info),
-        info,
+        info: info.into(),
         visibility: FaceVisibility::empty(),
         water_still: 0,
         water_flow: 0,
@@ -972,7 +972,7 @@ fn models_mut_face_cull_direction_edit_refreshes_mesher_culling() {
             .collect(),
         ao_info: lighting::AoInfo::build_table(&info),
         state_flags: StateFlags::build_table(&info),
-        info,
+        info: info.into(),
         visibility: FaceVisibility::empty(),
         water_still: 0,
         water_flow: 0,
@@ -1271,7 +1271,7 @@ fn hidden_row_bypass_preserves_geometry_block_entities_and_lights() {
             .collect(),
         ao_info: lighting::AoInfo::build_table(&info),
         state_flags: StateFlags::build_table(&info),
-        info,
+        info: info.into(),
         visibility: FaceVisibility::empty(),
         water_still: 0,
         water_flow: 0,
