@@ -106,6 +106,12 @@ pub(super) fn named_scope<'scope, T: Send + 'scope>(
     let inherited = mod_api::testing::inherit_mods(move |_: &()| f());
     #[cfg(test)]
     let f = move || inherited(&());
+    // Per-seat state (the LabPBR maps flag) is read on these threads too.
+    let seat = horizon_hooks::seat();
+    let f = move || {
+        horizon_hooks::engine::set_seat(seat);
+        f()
+    };
     horizon_guest_stack::builder()
         // Linux keeps 15 bytes of a thread name: a short prefix keeps them apart
         // ("horizon-load-core" and "horizon-load-collision" would both read
