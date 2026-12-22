@@ -819,11 +819,7 @@ fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
                     _ => wrong += 1,
                 }
             }
-            let held = if name == "severe" {
-                if what == "head" { 40 } else { 20 }
-            } else {
-                4
-            };
+            let held = if name == "severe" { 20 } else { 4 };
             let oldest = oldest.get(&kind).copied().unwrap_or(0);
             assert!(oldest < held, "{name} {what}: held {oldest} ticks");
             assert!(
@@ -1205,7 +1201,8 @@ fn held_turns_and_motion_arrive_within_their_periods_and_a_stop_at_once() {
             }
         }
     }
-    assert_eq!((motions, heads), (vec![3, 23, 43, 63, 83], vec![23, 63]));
+    let sent = vec![3, 23, 43, 63, 83];
+    assert_eq!((motions, heads), (sent.clone(), sent));
     let mut out = vec![motion(0.0)];
     mob_flow::pace(&mut tracker, &mut out, &mobs, 100, true);
     assert_eq!(out.len(), 1);
@@ -1216,6 +1213,31 @@ fn held_turns_and_motion_arrive_within_their_periods_and_a_stop_at_once() {
         rest.iter().all(|b| b[..] != motion(1.0)[..]),
         "the stop replaced it"
     );
+}
+
+#[test]
+fn a_held_turn_arrives_though_its_own_tick_was_skipped() {
+    use crate::lan::entity::Tracker;
+    use horizon_protocol::packets::play::RotateHead;
+    let mobs = [17].into_iter().collect();
+    let mut tracker = Tracker::default();
+    let mut arrived = vec![];
+    // Mob 17's own ticks are 3, 23, 43 and 63, and the region skips them all.
+    for tick in (4..70_u64).filter(|tick| tick % 20 != 3) {
+        let mut out = vec![
+            C::RotateHead(RotateHead {
+                id: 17,
+                head_yaw: tick as i8,
+            })
+            .encode()
+            .into(),
+        ];
+        mob_flow::pace(&mut tracker, &mut out, &mobs, tick, true);
+        if !out.is_empty() {
+            arrived.push(tick);
+        }
+    }
+    assert_eq!(arrived, [24, 45, 66]);
 }
 
 #[test]
