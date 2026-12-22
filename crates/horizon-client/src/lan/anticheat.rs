@@ -31,6 +31,14 @@ const MSPT_WINDOW: usize = 20;
 /// Bounded capacity for the async flag-log channel.
 const LOG_CHANNEL_CAP: usize = 4096;
 
+/// Whether a flag may issue a teleport setback to the player.
+enum Setback {
+    /// Normal flag: send the player back to `back` (or their current position when `None`).
+    Allow(Option<([f64; 3], Option<super::prediction::MoveBoundary>)>),
+    /// Never issue a teleport setback (e.g. overdue unanswered pings into a stalled downlink).
+    Skip,
+}
+
 /// Flags kept this long for `/anticheat top`.
 const RECENT_KEEP: Duration = Duration::from_secs(60 * 60);
 /// At most this many flags are kept; the oldest go first.
@@ -618,8 +626,22 @@ impl Hub {
             });
             if runs_pred && let Some(pings) = overdue {
                 let detail = format!("left the server's last {pings} pings unanswered");
+                // Never issue a teleport setback into an already-stalled downlink:
+                // Record::tick_end already bounds unseen history at UNANSWERED ticks,
+                // so logging/alerting without a setback avoids trapping lagging players
+                // in `awaiting_teleport`.
                 if !ac.config.prediction.log_only_unanswered {
-                    self.flag(i, Check::Prediction, 5.0, &detail, events);
+                    self.flag_with_obs(
+                        i,
+                        Check::Prediction,
+                        5.0,
+                        &detail,
+                        pings as f64,
+                        super::prediction::record::UNANSWERED as f64,
+                        None,
+                        events,
+                        Setback::Skip,
+                    );
                 } else if let Some(ac) = self.anticheat.as_deref_mut() {
                     let guest = &self.guests[i];
                     ac.write_log(&format!(
@@ -661,7 +683,7 @@ impl Hub {
                 eff_tol,
                 Some(horizon_anticheat::SignalKind::TimerPace),
                 events,
-                None,
+                Setback::Allow(None),
             );
         }
     }
@@ -720,7 +742,7 @@ impl Hub {
                         foul.allowed,
                         Some(horizon_anticheat::SignalKind::ReachDistance),
                         events,
-                        None,
+                        Setback::Allow(None),
                     ) {
                         return true;
                     }
@@ -789,7 +811,7 @@ impl Hub {
             exp,
             Some(sig),
             events,
-            None,
+            Setback::Allow(None),
         )
     }
 
@@ -1016,7 +1038,7 @@ impl Hub {
             exp,
             None,
             events,
-            None,
+            Setback::Allow(None),
         );
     }
 
@@ -1203,7 +1225,7 @@ impl Hub {
             0.0,
             sig,
             events,
-            None,
+            Setback::Allow(None),
         )
     }
 
@@ -1251,7 +1273,7 @@ impl Hub {
                     .map_or(0.25, |ac| ac.config.blatant.speed),
                 Some(horizon_anticheat::SignalKind::BlatantSpeed),
                 &mut events,
-                Some((over.gross_from.unwrap_or(agreed), blatant_boundary)),
+                Setback::Allow(Some((over.gross_from.unwrap_or(agreed), blatant_boundary))),
             );
             self.blatant_shadow(i, over.gross, over.gross_weight);
         }
@@ -1277,7 +1299,7 @@ impl Hub {
                 exp,
                 Some(horizon_anticheat::SignalKind::MovementReplay),
                 &mut events,
-                Some((agreed, None)),
+                Setback::Allow(Some((agreed, None))),
             );
         }
         events
@@ -1324,8 +1346,12 @@ impl Hub {
         expected: f64,
         signal: Option<horizon_anticheat::SignalKind>,
         events: &mut Vec<HostEvent>,
-        back: Option<([f64; 3], Option<super::prediction::MoveBoundary>)>,
+        setback: Setback,
     ) -> bool {
+        let (allow_setback, back) = match setback {
+            Setback::Allow(back) => (true, back),
+            Setback::Skip => (false, None),
+        };
         let ticks = self.ticks;
         let Some(ac) = self.anticheat.as_deref_mut() else {
             return false;
@@ -1384,12 +1410,15 @@ impl Hub {
             events.push(HostEvent::Warn(format!("[Anticheat] {msg}")));
         }
         let is_lagging = ac.is_lagging();
-        let lag_suppressed = v.restrict && is_lagging;
+        let lag_suppressed = v.restrict && allow_setback && is_lagging;
         let kick_lag_suppressed = v.kick && is_lagging;
         // A packet foul is log-only: it never restricts or sets the player back.
-        let restricted = v.restrict && !lag_suppressed && check != Check::Packets;
+        let restricted = v.restrict && allow_setback && !lag_suppressed && check != Check::Packets;
         let kicked = v.kick && !kick_lag_suppressed;
         let kick_reason = kicked.then(|| ac.config.punishment.kick_reason.clone());
+        let sends_setback = restricted
+            && !matches!(check, Check::Combat | Check::Ground)
+            && self.guests[i].awaiting_teleport.is_none();
         if let Some(recorder) = ac.recorder.as_deref_mut() {
             let conn = self.guests[i].conn;
             recorder.flag(
@@ -1423,7 +1452,7 @@ impl Hub {
             ", attacks restricted"
         } else if restricted && check == Check::Ground {
             ", claim dropped"
-        } else if restricted {
+        } else if sends_setback {
             ", sent back"
         } else {
             ""
@@ -1475,10 +1504,7 @@ impl Hub {
                 );
             }
         }
-        if restricted
-            && !matches!(check, Check::Combat | Check::Ground | Check::Packets)
-            && self.guests[i].awaiting_teleport.is_none()
-        {
+        if sends_setback {
             if check == Check::Blatant
                 && let Some((back, boundary)) = back
             {

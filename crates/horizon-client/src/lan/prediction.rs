@@ -29,7 +29,7 @@ pub mod turn;
 pub mod window;
 
 use horizon_core::geometry::Vec3;
-use record::{Change, ClientTick, KEPT, Record, Restart, Worn};
+use record::{Change, ClientTick, KEPT, Record, Restart, UNANSWERED, Worn};
 
 use super::guest::Guest;
 use crate::motion::PlayerMotion;
@@ -724,9 +724,19 @@ impl Replay {
                 self.launch = None;
                 (self.drift, self.jump_unsure) = (0, 0);
             }
+            // Past this far behind, the tick's `seen` is assumed rather than heard. A client that
+            // keeps its pongs back would renew the excuse below with every change near it, so it
+            // lasts no longer than the backlog credit.
+            let overdue = record
+                .pinged
+                .zip(tick.seen)
+                .is_some_and(|(pinged, seen)| pinged.saturating_sub(seen) >= UNANSWERED);
             // The server changed the player's abilities, or something near it, after what the
             // client had seen: the tick had the new ones where the client had the old.
             let unseen = |replay: &Self| {
+                if overdue && replay.lag_credit < LAG_COST {
+                    return false;
+                }
                 let at = [replay.said.x, replay.said.y, replay.said.z];
                 let v = replay.body.velocity;
                 let slack = slack([v.x, v.y, v.z]);
