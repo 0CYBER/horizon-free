@@ -1164,15 +1164,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     Some(b.default_of(body))
                 }
             }
-            Class::Kelp => {
-                let fluid = self.fluid_at(pos);
-                if b.is_water_fluid(fluid.kind()) && fluid.is_full() {
-                    sup!()
-                } else {
-                    None
-                }
-            }
-            Class::Seagrass => {
+            Class::Kelp | Class::Seagrass => {
                 let fluid = self.fluid_at(pos);
                 if b.is_water_fluid(fluid.kind()) && fluid.is_full() {
                     sup!()
