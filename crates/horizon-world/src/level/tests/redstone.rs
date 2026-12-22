@@ -43,19 +43,19 @@ fn tripwire_hooks_attach_from_two_to_forty_one_blocks_apart() {
             w.full_tick();
         }
         let (a, b) = (BlockPos::new(0, 5, 0), BlockPos::new(distance, 5, 0));
-        assert_eq!(w.prop(a, "facing"), "east", "{distance} apart");
-        assert_eq!(w.prop(b, "facing"), "west", "{distance} apart");
         let expected = if attached { "true" } else { "false" };
-        assert_eq!(
-            w.prop(a, "attached"),
-            expected,
-            "first hook, {distance} apart"
-        );
-        assert_eq!(
-            w.prop(b, "attached"),
-            expected,
-            "second hook, {distance} apart"
-        );
+        for (pos, hook, facing) in [(a, "first", "east"), (b, "second", "west")] {
+            assert_eq!(
+                w.prop(pos, "facing"),
+                facing,
+                "{hook} hook, {distance} apart"
+            );
+            assert_eq!(
+                w.prop(pos, "attached"),
+                expected,
+                "{hook} hook, {distance} apart"
+            );
+        }
     }
 }
 
