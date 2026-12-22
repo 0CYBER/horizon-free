@@ -98,7 +98,7 @@ pub enum Touch {
     Take,
 }
 /// What an arrow's tick asks the game to play or show.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ArrowEvent {
     /// `level().addParticle` (the client's copy of the arrow adds them).
     Particle {
@@ -133,6 +133,24 @@ pub enum ArrowEvent {
         owner: Option<Who>,
         /// On a server, the guest (by connection) a `Who::Player` owner means:
         /// the side that applies the reaction asks their `mayInteract`.
+        guest: Option<u32>,
+    },
+    /// `AbstractArrow.hitBlockEnchantmentEffects`: the block the arrow stuck
+    /// in, where it struck that block (clamped into it by the consumer, as
+    /// `BlockPos.clampLocationWithin` does), and the weapon it was shot
+    /// from, for the weapon's `minecraft:hit_block` enchantment effects.
+    /// Server only: a client's arrows never run them.
+    HitBlock {
+        pos: BlockPos,
+        location: Vec3,
+        /// `AbstractArrow.getWeaponStack`: the bow or crossbow the arrow was
+        /// shot from, or a trident's own stack.
+        weapon: crate::items::ItemStack,
+        /// The projectile's entity type id.
+        projectile: &'static str,
+        /// The arrow's owner (`Projectile.getOwner`).
+        owner: Option<Who>,
+        /// On a server, the guest (by connection) a `Who::Player` owner means.
         guest: Option<u32>,
     },
     /// The SPLASH and PROJECTILE_SHOOT game events.
@@ -1199,7 +1217,7 @@ impl Ticker<'_, '_, '_, '_> {
         if !impact {
             return Hit::None;
         }
-        self.on_hit_block(pos, state);
+        self.on_hit_block(pos, state, at);
         Hit::Block {
             pos: [pos.x, pos.y, pos.z],
             at,
@@ -1288,7 +1306,7 @@ impl Ticker<'_, '_, '_, '_> {
     }
     /// `AbstractArrow.onHitBlock`: back off the face by 0.05 along each axis
     /// it moved on, stop, and stick.
-    fn on_hit_block(&mut self, pos: BlockPos, state: BlockStateId) {
+    fn on_hit_block(&mut self, pos: BlockPos, state: BlockStateId, location: Vec3) {
         self.st.last_state = Some(state);
         // BlockState.onProjectileHit still sees the deltaMovement it hit at.
         self.st.hit_speed = self.p.velocity.length();
@@ -1317,6 +1335,24 @@ impl Ticker<'_, '_, '_, '_> {
                 owner: self.p.owner,
                 guest: self.p.guest,
             });
+        }
+        // `AbstractArrow.onHitBlock` runs the weapon's hit-block enchantment
+        // effects after the block reaction, before the arrow backs off.
+        if !self.client {
+            let weapon = match self.p.kind {
+                ProjectileKind::Trident { .. } => Some(self.st.pickup_item.clone()),
+                _ => self.st.fired_from_weapon.clone(),
+            };
+            if let Some(weapon) = weapon {
+                self.st.events.push(ArrowEvent::HitBlock {
+                    pos,
+                    location,
+                    weapon,
+                    projectile: self.p.kind.id(),
+                    owner: self.p.owner,
+                    guest: self.p.guest,
+                });
+            }
         }
         let v = self.p.velocity;
         let offset = f64::from(0.05f32);

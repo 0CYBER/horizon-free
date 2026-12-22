@@ -29,8 +29,9 @@ import static dev.horizonlab.parity.VanillaRegistryCollisionScanOracle.*;
  * candles). Pickup: the INTANGIBLE_PROJECTILE ammo the constructor sees, `setOwner`, and
  * `playerTouch` by a player (creative or not, with room in the inventory or not).
  * Entities: a box in the way that takes the arrow's damage or refuses it (`onHitEntity`'s
- * REVERSE deflection). No rain; sounds, particles, game events, the damage dealt and
- * dropped pickups are recorded in order. */
+ * REVERSE deflection). Firing weapon: the bow or crossbow the arrow was shot from
+ * (`getWeaponItem`), sticking in stone; the hit-block event names it. No rain; sounds,
+ * particles, game events, the damage dealt and dropped pickups are recorded in order. */
 public final class VanillaArrowOracle {
     static final class Border extends WorldBorder {
         @Override public boolean isInsideCloseToBorder(Entity e,AABB b){return false;}
@@ -95,8 +96,11 @@ public final class VanillaArrowOracle {
         }
         // Projectile.onHit's PROJECTILE_LAND: the game posts it from the hit it is handed.
         @Override public void gameEvent(Holder<GameEvent> event,BlockPos pos,GameEvent.Context context){
-            if(event==GameEvent.PRIME_FUSE)events.add("prime-event");else if(event!=GameEvent.PROJECTILE_LAND)throw new AssertionError(event);
+            if(event==GameEvent.PRIME_FUSE)events.add("prime-event");else if(event==GameEvent.PROJECTILE_LAND)land=pos;else throw new AssertionError(event);
         }
+        // The block the last projectile landed on (Projectile.onHit's PROJECTILE_LAND).
+        BlockPos land;
+        @Override public net.minecraft.core.RegistryAccess registryAccess(){return net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);}
         net.minecraft.world.level.gamerules.GameRules rules;Sources sources;
         @Override public net.minecraft.world.damagesource.DamageSources damageSources(){return sources;}
         @Override public net.minecraft.world.level.gamerules.GameRules getGameRules(){return rules;}
@@ -128,6 +132,14 @@ public final class VanillaArrowOracle {
         Toucher(){super(null,null,null,null);}
         @Override public void take(Entity entity,int count){took=true;}
     }
+    /** An arrow whose firing weapon is supplied per fixture: `getWeaponItem`
+     * (as VanillaRegisteredPlayerCombatOracle's Arrow) answers the bow or
+     * crossbow stack `hitBlockEnchantmentEffects` reads. */
+    static final class TestArrow extends Arrow {
+        ItemStack weapon=ItemStack.EMPTY;
+        TestArrow(Level level,ItemStack ammo){super(level,0,0,0,ammo,null);}
+        @Override public ItemStack getWeaponItem(){return weapon;}
+    }
     static Toucher toucher(Object unsafe,Method allocate,boolean creative,String inventory)throws Exception{
         var player=(Toucher)allocate.invoke(unsafe,Toucher.class);
         var abilities=new net.minecraft.world.entity.player.Abilities();abilities.instabuild=creative;
@@ -150,6 +162,9 @@ public final class VanillaArrowOracle {
         // The arrow's pickup stack: an arrow item without data components.
         Items.ARROW.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
         Items.STONE.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
+        // The firing weapons' stacks are built the same way (components not bound yet otherwise).
+        Items.BOW.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
+        Items.CROSSBOW.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
         var u=Class.forName("sun.misc.Unsafe");var f=u.getDeclaredField("theUnsafe");f.setAccessible(true);var unsafe=f.get(null);var allocate=u.getMethod("allocateInstance",Class.class);
         var description=JsonParser.parseString(Files.readString(dir.resolve("scene.json"))).getAsJsonObject();
         var trace=new Trace();trace.out=new PrintWriter(OutputStream.nullOutputStream());trace.fail=-1;
@@ -171,18 +186,42 @@ public final class VanillaArrowOracle {
                 // ProjectileWeaponItem.useAmmo's stack: intangible when no ammo was used.
                 var ammo=new ItemStack(Items.ARROW);
                 if(row.get("intangible").getAsBoolean())ammo.set(net.minecraft.core.component.DataComponents.INTANGIBLE_PROJECTILE,net.minecraft.util.Unit.INSTANCE);
-                var a=new Arrow(level,0,0,0,ammo,null);
+                var a=new TestArrow(level,ammo);
                 random.set(a,net.minecraft.util.RandomSource.create(seed(row.get("seed"))));
                 a.setPos(VanillaSceneCollisionOracle.vector(row.get("position")));a.setDeltaMovement(VanillaSceneCollisionOracle.vector(row.get("velocity")));
                 // The client's recreateFromPacket snaps a spawned arrow, old position included.
                 a.setOldPosAndRot();
                 a.setCritArrow(row.get("crit").getAsBoolean());a.setNoPhysics(row.get("no_physics").getAsBoolean());
+                // The firing weapon, `item[;enchantment:level...]`, when supplied.
+                if(row.has("weapon")&&!row.get("weapon").isJsonNull()){
+                    var parts=row.get("weapon").getAsString().split(";");
+                    var stack=new ItemStack(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(parts[0])));
+                    for(int i=1;i<parts.length;i++){
+                        int colon=parts[i].lastIndexOf(':');
+                        stack.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.ENCHANTMENT,net.minecraft.resources.Identifier.parse(parts[i].substring(0,colon)))),Integer.parseInt(parts[i].substring(colon+1)));
+                    }
+                    a.weapon=stack;
+                }
                 String touched="-";level.target=null;
                 for(var value:row.getAsJsonArray("ops")){
                     var op=value.getAsJsonObject();
                     switch(op.get("mode").getAsString()){
                         // ServerLevel.tickNonPassenger: old position, tick count, tick.
-                        case "tick"->{if(!a.isRemoved()){a.setOldPosAndRot();a.tickCount++;a.tick();}}
+                        case "tick"->{
+                            boolean was=(Boolean)inGround.invoke(a);level.land=null;
+                            if(!a.isRemoved()){a.setOldPosAndRot();a.tickCount++;a.tick();}
+                            // onHitBlock's hit-block enchantment effects run between the
+                            // block reaction and the hit sound when the arrow sticks: with
+                            // a firing weapon, record that event there (the land pos is
+                            // PROJECTILE_LAND's).
+                            var weapon=a.getWeaponItem();
+                            if(!was&&(Boolean)inGround.invoke(a)&&weapon!=null&&!weapon.isEmpty()&&level.land!=null){
+                                String hit="hit-block "+level.land.getX()+" "+level.land.getY()+" "+level.land.getZ()+" "+net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(weapon.getItem());
+                                int at=level.events.size();
+                                for(int i=level.events.size()-1;i>=0;i--)if(level.events.get(i).startsWith("sound hit")){at=i;break;}
+                                level.events.add(at,hit);
+                            }
+                        }
                         case "block"->{
                             var v=op.getAsJsonArray("position");var state=VanillaSceneCollisionOracle.state(op.get("name").getAsString());
                             if(op.has("properties"))for(var property:op.getAsJsonObject("properties").entrySet())state=VanillaSceneCollisionOracle.property(state,state.getBlock().getStateDefinition().getProperty(property.getKey()),property.getValue().getAsString());

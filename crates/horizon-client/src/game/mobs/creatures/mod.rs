@@ -6071,9 +6071,10 @@ impl Game<'_> {
             }
         }
     }
-    /// `EnchantmentHelper.doPostAttackEffects` after the player's shot `p`
-    /// (its `direct` entity, a hit of `damage_type`) hurt the mob `who`: the
-    /// victim's own post-attack enchantments answer the player (Thorns).
+    /// `EnchantmentHelper.doPostAttackEffectsWithItemSource` after the shot
+    /// `p` (its `direct` entity, a hit of `damage_type`) hurt `who`: the
+    /// victim's own post-attack enchantments answer the shooter (Thorns),
+    /// then the firing weapon's attacker effects land on the victim.
     pub(super) fn shot_post_attack(
         &mut self,
         p: &Projectile,
@@ -6083,6 +6084,25 @@ impl Game<'_> {
     ) {
         if let Who::Mob(id) = who {
             self.mob_post_attack(id, p.owner, Some(direct), Some(damage_type));
+        }
+        // `AbstractArrow.getWeaponStack`: the bow or crossbow an arrow was
+        // shot from, a thrown trident's own stack. A projectile with no
+        // weapon stack (a fireball, a spit) has no attacker loop. A generic
+        // trident on a mob is the exception: its caller runs the trident
+        // item's own loop (`item_post_attack`, with ownerless/gone-owner
+        // and burst handling this loop lacks), so running it here too
+        // would apply the weapon loop twice; on a player victim that
+        // caller loop returns without running, so it runs here instead.
+        let weapon = match p.kind {
+            ProjectileKind::Trident { .. } if matches!(who, Who::Mob(_)) => None,
+            ProjectileKind::Trident { .. } => p.arrow.as_ref().map(|a| a.pickup_item.clone()),
+            _ => p
+                .arrow
+                .as_ref()
+                .and_then(|a| a.fired_from_weapon.clone()),
+        };
+        if let Some(weapon) = weapon {
+            self.projectile_weapon_post_attack(p.owner, &weapon, who, direct, damage_type);
         }
     }
     /// A projectile's hurt of `amount` on the boat or minecart `id`
@@ -6381,6 +6401,25 @@ impl Game<'_> {
                     let _ = self.level_set([pos.x, pos.y, pos.z], lit);
                 }
             },
+            // `AbstractArrow.hitBlockEnchantmentEffects`: the weapon's
+            // datapack hit-block effects where the arrow stuck.
+            ArrowEvent::HitBlock {
+                pos,
+                location,
+                weapon,
+                projectile,
+                owner,
+                guest,
+            } => {
+                self.hit_block_enchantment_effects(
+                    &weapon,
+                    pos,
+                    location,
+                    projectile,
+                    owner,
+                    guest,
+                );
+            }
             ArrowEvent::SplashEvent => {
                 self.projectile_event("minecraft:splash", None, [at.x, at.y, at.z]);
             }
@@ -6975,6 +7014,14 @@ impl Game<'_> {
                     }
                     Who::Mob(id) => {
                         let hurt = self.damage_projectile_with_weapon(p, id, amount, source, aim);
+                        // AbstractArrow.onHitEntity: a hit that hurt leaves a
+                        // non-piercing arrow stuck in the body, as it does a
+                        // player's.
+                        if hurt && p.arrow.as_ref().is_some_and(|a| (a.pierce as i8) <= 0)
+                            && let Some(m) = self.mobs.iter_mut().find(|m| m.id == id)
+                        {
+                            m.extra.stuck.add_arrow();
+                        }
                         dodged = !hurt
                             && self.mobs.iter().find(|m| m.id == id).is_some_and(|m| {
                                 m.species() == Species::Enderman
@@ -12677,6 +12724,9 @@ mod rabbit_colour_tests;
 
 #[cfg(test)]
 mod chorus_projectile_drop_tests;
+
+#[cfg(test)]
+mod projectile_hit_effect_tests;
 
 #[cfg(test)]
 mod hurting_projectile_discard_tests;

@@ -58,7 +58,7 @@ fn applied(effect: &Value) -> bool {
 /// `PlaySoundEffect`'s sound for `level`: its list's entry at `level - 1`,
 /// clamped to the list (`Mth.clamp`). An entry is a sound id or a
 /// `{sound_id, range}` event.
-fn level_sound(effect: &Value, level: u32) -> Option<&str> {
+pub(super) fn level_sound(effect: &Value, level: u32) -> Option<&str> {
     fn name(v: &Value) -> Option<&str> {
         v.as_str().or_else(|| v["sound_id"].as_str())
     }
@@ -73,7 +73,7 @@ fn level_sound(effect: &Value, level: u32) -> Option<&str> {
 }
 
 /// A `FloatProvider` field of an effect (a number or a provider object).
-fn float_provider(v: &Value) -> Option<FloatProvider> {
+pub(super) fn float_provider(v: &Value) -> Option<FloatProvider> {
     FloatProvider::from_json(&v.to_string()).ok()
 }
 

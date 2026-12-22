@@ -324,6 +324,58 @@ fn primes_tnt(owner_uuid: Option<[i32; 4]>, mob_griefing: bool) -> bool {
             )
         })
 }
+/// `AbstractArrow.onHitBlock` reports the weapon and the block to the
+/// server's hit-block enchantment effects; a client's arrow never does.
+#[test]
+fn a_server_arrow_reports_its_weapon_and_block_when_it_sticks() {
+    let bow = || Some(crate::items::ItemStack::new("minecraft:bow", 1));
+    let rules = Rules {
+        mob_griefing: true,
+        owners: &(),
+        server: true,
+        border: None,
+        targets: &[],
+        skip_unread: false,
+    };
+    let steps = run_in(&[([1, 18, 0], 1)], 2, false, rules, |p| {
+        p.arrow.as_mut().unwrap().fired_from_weapon = bow();
+    });
+    let hits: Vec<(BlockPos, Vec3, String, &'static str)> = steps
+        .iter()
+        .flat_map(|p| &p.arrow.as_ref().unwrap().events)
+        .filter_map(|e| match e {
+            ArrowEvent::HitBlock {
+                pos,
+                location,
+                weapon,
+                projectile,
+                ..
+            } => Some((*pos, *location, weapon.item.to_string(), *projectile)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits.len(), 1, "one hit-block report: {hits:?}");
+    let (pos, at, weapon, projectile) = &hits[0];
+    assert_eq!(*pos, BlockPos::new(1, 18, 0));
+    assert_eq!(weapon, "minecraft:bow");
+    assert_eq!(*projectile, "minecraft:arrow");
+    // The hit location on the stone's west face, where the clip stopped it:
+    // half a step at (1, 0.2, 0) from (0.5, 18.5, 0.5).
+    assert_eq!(at.x, 1.0, "on the face: {at:?}");
+    assert_eq!(at.z, 0.5);
+    assert_eq!(at.y, 18.6, "face height: {at:?}");
+    let steps = run_with(&[([1, 18, 0], 1)], 2, false, |p| {
+        p.arrow.as_mut().unwrap().fired_from_weapon = bow();
+    });
+    assert!(
+        steps
+            .iter()
+            .flat_map(|p| &p.arrow.as_ref().unwrap().events)
+            .all(|e| !matches!(e, ArrowEvent::HitBlock { .. })),
+        "a client's arrows run no hit-block enchantment effects"
+    );
+}
+
 #[test]
 fn an_arrow_owned_by_an_armor_stand_needs_mob_griefing_to_prime_tnt() {
     assert!(!primes_tnt(Some([1, 2, 3, 4]), false));

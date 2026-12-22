@@ -2042,6 +2042,9 @@ impl Game<'_> {
                 return true;
             }
             t.age += 1;
+            if t.age == 1 {
+                self.thrown_first_tick_bubble_column(t);
+            }
             // Projectile.tick: whether it has left its thrower's vehicle tree,
             // before it moves.
             let owner = self.shooter_who(t.thrower, t.guest);
@@ -2591,6 +2594,43 @@ impl Game<'_> {
             }
         }
     }
+    /// `ThrowableProjectile.handleFirstTickBubbleColumn`: a potion that
+    /// spawns inside a bubble column is pushed by every column block in its
+    /// box (0.25 wide, 0.25 high) on its first tick, before gravity and
+    /// inertia and before the tick's left-owner check. A projectile's pushes
+    /// are not clamped (`Projectile.onInsideBubbleColumn` /
+    /// `onAboveBubbleColumn`).
+    fn thrown_first_tick_bubble_column(&mut self, t: &mut ThrownPotion) {
+        let at = t.position;
+        let mut surfaces = Vec::new();
+        for x in (at.x - 0.125).floor() as i32..=(at.x + 0.125).floor() as i32 {
+            for y in at.y.floor() as i32..=(at.y + 0.25).floor() as i32 {
+                for z in (at.z - 0.125).floor() as i32..=(at.z + 0.125).floor() as i32 {
+                    if let Some(column) = horizon_client::motion::bubble_column_at(
+                        &self.world,
+                        self.pack.assets.registry,
+                        self.res.facts(),
+                        self.collision,
+                        horizon_core::position::BlockPos::new(x, y, z),
+                    ) {
+                        if column.surface {
+                            // `Projectile.onAboveBubbleColumn` also sends
+                            // the column's splash/bubble particles.
+                            surfaces.push(horizon_core::position::BlockPos::new(x, y, z));
+                        }
+                        t.velocity.y += match (column.drag, column.surface) {
+                            (true, _) => -0.03,
+                            (false, true) => 0.1,
+                            (false, false) => 0.06,
+                        };
+                    }
+                }
+            }
+        }
+        for pos in surfaces {
+            self.bubble_column_particles(pos);
+        }
+    }
     /// `ThrowableProjectile.tick`'s `applyGravity` and `applyInertia`, which
     /// come before the move: gravity 0.05 (0.07 for an experience bottle),
     /// then drag 0.99 (0.8 in water).
@@ -2626,6 +2666,9 @@ impl Game<'_> {
         for t in &mut thrown {
             t.previous = t.position;
             t.age += 1;
+            if t.age == 1 {
+                self.thrown_first_tick_bubble_column(t);
+            }
             self.thrown_potion_motion(t);
             let next = Vec3::new(
                 t.position.x + t.velocity.x,
@@ -3384,6 +3427,51 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [(next + 1, 0), (next + 2, 0), (first, 1), (second, 1)]
             );
+        });
+    }
+
+    /// `ThrowableProjectile.handleFirstTickBubbleColumn` on the bespoke
+    /// thrown-potion tick: a potion spawned inside an up column (more column
+    /// above it, so not the surface) gains its 0.06 before the first
+    /// gravity step, and rises where an unpushed potion would fall.
+    #[test]
+    #[ignore = "daily"]
+    fn a_thrown_potion_first_tick_is_pushed_by_its_bubble_column() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let mut lift = registry
+                .state(registry.default_state("minecraft:bubble_column").unwrap())
+                .unwrap()
+                .clone();
+            lift.properties.insert("drag".into(), "false".into());
+            let lift = registry.resolve(&lift).unwrap();
+            for y in 64..=66 {
+                game.world.set(1, y, 1, lift).unwrap();
+            }
+            let at = Vec3::new(1.5, 64.5, 1.5);
+            game.potions
+                .add_remote_thrown(77, "minecraft:splash_potion", at, Vec3::ZERO);
+            game.tick_thrown_potions();
+            let thrown = game.potions.thrown_entities();
+            assert_eq!(thrown.len(), 1, "still flying: {thrown:?}");
+            let risen = thrown[0].1.y - at.y;
+            assert!(
+                (0.005..0.02).contains(&risen),
+                "the column's first-tick push lifts it {risen}, gravity alone would sink it"
+            );
+            // The push is first-tick only. Take the column away so the
+            // next tick falls under gravity alone, without pinning the
+            // after-move column sweep this path does not run.
+            let air = registry.default_state("minecraft:air").unwrap();
+            for y in 64..=66 {
+                game.world.set(1, y, 1, air).unwrap();
+            }
+            game.tick_thrown_potions();
+            let fallen = game.potions.thrown_entities()[0].1.y;
+            assert!(fallen < thrown[0].1.y, "no second push: {fallen}");
         });
     }
 
