@@ -2564,7 +2564,7 @@ mod tests {
             return;
         };
         let json = INVERT_THEN_BLIT
-            .replacen("minecraft:core/screenquad", "minecraft:core/quad", 1)
+            .replacen("minecraft:core/screentriangle", "minecraft:core/quad", 1)
             .replace("minecraft:post/invert", "minecraft:post/mod_tint")
             .replace("[1.0, 0.0, 0.5, 1.0]", "[1, 1, 1, 1]");
         let root = scratch("mod_first", &json);
