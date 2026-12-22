@@ -139,6 +139,14 @@ fn prune_chunks(shared: &Arc<Shared>, dir: &Path, config: &Config) -> Result<(),
         if let Some(e) = failure {
             return Err(e);
         }
+    } else if horizon_platform::world::world_storage::is_native(&world) {
+        note(
+            shared,
+            "INFO",
+            "Chunk prune: dry run before the game starts, nothing is deleted (server.toml [prune_chunks])",
+        );
+        let result = prune::run(&world, &settings, false, threads);
+        finish(shared, dir, result);
     } else {
         note(
             shared,

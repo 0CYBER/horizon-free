@@ -1,9 +1,52 @@
 //! A write-ahead region transaction. Originals survive every rollback attempt; never start the game
 //! with an unfinished journal. A synced commit marker chooses the new state, otherwise recover old.
 use super::{Bits, KINDS, STAGING, stage};
-use horizon_platform::world::world_storage::PRUNE_COMPLETE;
+use horizon_platform::world::world_storage::{NATIVE_STORE, PRUNE_COMPLETE, is_own_native_store};
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub(super) fn collect_recovery_dimensions(
+    dir: &Path,
+    depth: usize,
+    native: bool,
+    out: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let folder = entry.path();
+        let file_type = entry.file_type()?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_str();
+        // Inside a dimension folder (`depth >= 1`), skip transaction/backup directories and
+        // own native stores. At `depth == 0` (directly under `dimensions/<namespace>/`), names
+        // like `region`, `entities`, `poi`, or `chunks.horizon` are valid dimension names.
+        if depth >= 1 {
+            if matches!(
+                name_str,
+                Some(
+                    ".horizon-prune"
+                        | ".horizon-prune-complete"
+                        | ".chunk-convert-to-native"
+                        | ".chunk-convert-to-anvil"
+                )
+            ) {
+                continue;
+            }
+            if name_str == Some(NATIVE_STORE) && is_own_native_store(&folder, native)? {
+                continue;
+            }
+        }
+        out.push(folder.clone());
+        collect_recovery_dimensions(&folder, depth + 1, native, out)?;
+    }
+    Ok(())
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

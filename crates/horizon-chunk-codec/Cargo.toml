@@ -6,11 +6,23 @@ license.workspace = true
 rust-version.workspace = true
 description = "Native chunk records for opt-in world storage"
 
+[features]
+default = ["chunk"]
+chunk = ["dep:getrandom", "dep:horizon-client-lib", "dep:horizon-world"]
+
+[[example]]
+name = "delta_savings"
+required-features = ["chunk"]
+
+[[example]]
+name = "native_roundtrip"
+required-features = ["chunk"]
+
 [dependencies]
-getrandom = "0.3"
-horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
+getrandom = { version = "0.3", optional = true }
+horizon-client-lib = { path = "../horizon-client-lib", default-features = false, optional = true }
 horizon-core = { path = "../horizon-core" }
-horizon-world = { path = "../horizon-world" }
+horizon-world = { path = "../horizon-world", optional = true }
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 zrip = { version = "=0.8.27", default-features = false, features = ["std", "simd", "paranoid"] }

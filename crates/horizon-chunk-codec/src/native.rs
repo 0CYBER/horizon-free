@@ -1,6 +1,7 @@
 use crate::{
     Codec, NATIVE_LZ4, NATIVE_NONE, NATIVE_ZSTD, bounded, invalid, is_native_record,
-    native_payload, nbt_limits, parse_nbt, read_nbt_record,
+    native_payload, nbt_limits, read_nbt_record,
+    rest::{FLAG_DELTA, FLAG_LIT, Header, MAX_TICKS, Reader, VERSION, check_coords},
     tables::{BlockRemap, NameRemap, TableCache, TableHashes, TableResolver},
 };
 use horizon_client_lib::{
@@ -11,7 +12,7 @@ use horizon_client_lib::{
     save::{self, BackendChunk, BackendContext, BlockEntityCache},
 };
 use horizon_core::{
-    nbt::{self, NamedTag, Tag},
+    nbt::{self, Tag},
     paletted::{PalettedContainer, Strategy, ceil_log2},
     position::BlockPos,
     provenance,
@@ -27,15 +28,10 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-const VERSION: u8 = 1;
 // The high bit of a biome palette's width distinguishes 4096 block samples
 // from the original 64 quart samples, including uniform (zero-bit) sections.
 const BLOCK_BIOMES: u8 = 0x80;
-const FLAG_LIT: u8 = 1;
-const FLAG_DELTA: u8 = 2;
 const TAIL_FIELD: usize = 22;
-const MIN_TICK_BYTES: usize = 18;
-const MAX_TICKS: usize = 1 << 20;
 
 #[derive(Default)]
 struct RemapCache {
@@ -724,49 +720,7 @@ fn put_ticks(out: &mut Vec<u8>, ticks: &[SavedTick], ids: usize, fluid: bool) ->
     Ok(())
 }
 
-struct Reader<'a>(&'a [u8]);
-
 impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> io::Result<&'a [u8]> {
-        let (head, tail) = self
-            .0
-            .split_at_checked(count)
-            .ok_or_else(|| invalid("truncated native record"))?;
-        self.0 = tail;
-        Ok(head)
-    }
-
-    fn array<const N: usize>(&mut self) -> io::Result<[u8; N]> {
-        let (head, tail) = self
-            .0
-            .split_first_chunk::<N>()
-            .ok_or_else(|| invalid("truncated native record"))?;
-        self.0 = tail;
-        Ok(*head)
-    }
-
-    fn byte(&mut self) -> io::Result<u8> {
-        Ok(self.array::<1>()?[0])
-    }
-
-    fn varint(&mut self) -> io::Result<u32> {
-        let mut value = 0;
-        for shift in (0..=28).step_by(7) {
-            let byte = self.byte()?;
-            if shift == 28 && byte > 0x0f {
-                break;
-            }
-            value |= u32::from(byte & 0x7f) << shift;
-            if byte < 0x80 {
-                if shift != 0 && byte == 0 {
-                    break;
-                }
-                return Ok(value);
-            }
-        }
-        Err(invalid("invalid native varint"))
-    }
-
     fn container(&mut self, strategy: Strategy, ids: usize) -> io::Result<PalettedContainer> {
         let bits = self.byte()?;
         let (strategy, bits) = if strategy == BIOME_STRATEGY && bits & BLOCK_BIOMES != 0 {
@@ -821,14 +775,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn tick_count(&mut self) -> io::Result<usize> {
-        let count = self.varint()? as usize;
-        if count > MAX_TICKS || count > self.0.len() / MIN_TICK_BYTES {
-            return Err(invalid("invalid native tick count"));
-        }
-        Ok(count)
-    }
-
     fn ticks(&mut self, ids: usize, fluid: bool) -> io::Result<Vec<SavedTick>> {
         let count = self.tick_count()?;
         let mut ticks = Vec::with_capacity(count);
@@ -854,138 +800,4 @@ impl<'a> Reader<'a> {
         }
         Ok(ticks)
     }
-
-    fn nbt(&mut self) -> io::Result<NamedTag> {
-        let len = u32::from_le_bytes(self.array()?) as usize;
-        let bytes = self.take(len)?;
-        if !self.0.is_empty() {
-            return Err(invalid("trailing bytes after native chunk payload"));
-        }
-        parse_nbt(bytes)
-    }
-}
-
-struct Header<'a> {
-    lit: bool,
-    x: i32,
-    z: i32,
-    states: usize,
-    first: i32,
-    count: usize,
-    hashes: [u64; 3],
-    stamp: u64,
-    mask: Option<&'a [u8]>,
-}
-
-impl<'a> Header<'a> {
-    fn require_base(&self) -> io::Result<()> {
-        if self.mask.is_some() {
-            return Err(invalid("native delta requires a full base"));
-        }
-        Ok(())
-    }
-
-    fn mask_for(&self, base: &Header<'_>) -> io::Result<Option<&'a [u8]>> {
-        let mask = self
-            .mask
-            .ok_or_else(|| invalid("expected a native delta"))?;
-        if self.stamp != base.stamp {
-            return Ok(None);
-        }
-        if self.states != base.states || self.hashes != base.hashes {
-            return Err(invalid("native delta ID tables differ from its base"));
-        }
-        if (self.x, self.z, self.first, self.count, self.lit)
-            != (base.x, base.z, base.first, base.count, base.lit)
-        {
-            return Err(invalid(
-                "native delta layout, lighting or position differs from its base",
-            ));
-        }
-        Ok(Some(mask))
-    }
-
-    fn split(payload: &'a [u8]) -> io::Result<(Self, Reader<'a>, Reader<'a>)> {
-        let mut reader = Reader(payload);
-        if reader.byte()? != VERSION {
-            return Err(invalid("unsupported native chunk version"));
-        }
-        let flags = reader.byte()?;
-        if flags & !(FLAG_LIT | FLAG_DELTA) != 0 {
-            return Err(invalid("unknown native chunk flags"));
-        }
-        let x = i32::from_le_bytes(reader.array()?);
-        let z = i32::from_le_bytes(reader.array()?);
-        check_coords(x, z)?;
-        let states = u32::from_le_bytes(reader.array()?) as usize;
-        let stamp = u64::from_le_bytes(reader.array()?);
-        let tail_at = u32::from_le_bytes(reader.array()?) as usize;
-        let first = i32::from(i16::from_le_bytes(reader.array()?));
-        let count = usize::from(reader.byte()?);
-        let mut hashes = [0; 3];
-        for hash in &mut hashes {
-            *hash = u64::from_le_bytes(reader.array()?);
-        }
-        let mask = if flags & FLAG_DELTA != 0 {
-            if stamp == 0 || count == 0 {
-                return Err(invalid("native delta must name a base and a section range"));
-            }
-            let mask = reader.take(count.div_ceil(8))?;
-            let used = count % 8;
-            if used != 0 && mask[mask.len() - 1] >> used != 0 {
-                return Err(invalid(
-                    "native delta mask has bits outside the section range",
-                ));
-            }
-            Some(mask)
-        } else {
-            None
-        };
-        let (sections, tail) = tail_at
-            .checked_sub(payload.len() - reader.0.len())
-            .and_then(|offset| reader.0.split_at_checked(offset))
-            .ok_or_else(|| invalid("invalid native tick offset"))?;
-        Ok((
-            Self {
-                lit: flags & FLAG_LIT != 0,
-                x,
-                z,
-                states,
-                first,
-                count,
-                hashes,
-                stamp,
-                mask,
-            },
-            Reader(sections),
-            Reader(tail),
-        ))
-    }
-}
-
-fn check_coords(x: i32, z: i32) -> io::Result<()> {
-    if x.checked_mul(16).is_none() || z.checked_mul(16).is_none() {
-        return Err(invalid(
-            "native chunk position outside block coordinate range",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn rest(base: &[u8], delta: Option<&[u8]>) -> io::Result<NamedTag> {
-    let (header, _, mut tail) = Header::split(base)?;
-    header.require_base()?;
-    if let Some(delta) = delta {
-        let (overlay, _, delta_tail) = Header::split(delta)?;
-        if overlay.mask_for(&header)?.is_some() {
-            tail = delta_tail;
-        }
-    }
-    for _ in 0..2 {
-        for _ in 0..tail.tick_count()? {
-            tail.varint()?;
-            tail.take(MIN_TICK_BYTES - 1)?;
-        }
-    }
-    tail.nbt()
 }

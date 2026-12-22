@@ -7,6 +7,8 @@ rust-version.workspace = true
 description = "Host a Horizon server: server.toml, the CLI and the supervisor that runs the game headless (docs/server.md)"
 
 [dependencies]
+horizon-chunk-codec = { path = "../horizon-chunk-codec", default-features = false }
+horizon-chunk-store = { path = "../horizon-chunk-store" }
 horizon-platform = { path = "../horizon-platform", features = ["server-files", "world", "mod-runtime-process", "protocol"] }
 # Shared server configuration and launch command used by the native-mod launcher.
 horizon-server-launch = { path = "../horizon-server-launch" }
@@ -46,6 +48,9 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 
 [lints]
 workspace = true

@@ -89,6 +89,56 @@ fn a_prune_that_rolled_back_still_lets_the_server_start() {
 }
 
 #[test]
+fn native_dry_run_runs_synchronously_before_game_start_and_delete_prunes() {
+    let (dir, ow) = prune::native_tests::native_world("supervisor-native-prune");
+    let store_dir = ow.join(horizon_platform::world::world_storage::NATIVE_STORE);
+    let r2_before = std::fs::read(store_dir.join("r.2.0.sr")).unwrap();
+    let toml_dry = format!(
+        "{}\n[prune_chunks]\nmode = \"dry-run\"\nspawn_radius = 4\n",
+        config::TEMPLATE
+    );
+    std::fs::write(dir.join("server.toml"), toml_dry).unwrap();
+    let config = Config::load(&dir).unwrap();
+    let shared = Shared::with_install(&dir, None);
+    prepare_world(&shared, &dir, &config).unwrap();
+    // Mode was reset to off, report already exists synchronously before return, store untouched.
+    assert_eq!(
+        Config::load(&dir).unwrap().prune_chunks.mode,
+        horizon_server_launch::prune::Mode::Off
+    );
+    assert_eq!(
+        std::fs::read(store_dir.join("r.2.0.sr")).unwrap(),
+        r2_before
+    );
+    let reports: Vec<_> = std::fs::read_dir(dir.join("logs"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(reports.len(), 1, "dry-run report written synchronously");
+    assert!(
+        std::fs::read_to_string(&reports[0])
+            .unwrap()
+            .contains("Would delete (dry run) 3 of 17 chunks")
+    );
+
+    // Delete mode prunes and compacts before returning.
+    let toml_del = format!(
+        "{}\n[prune_chunks]\nmode = \"delete\"\nspawn_radius = 4\n",
+        config::TEMPLATE
+    );
+    std::fs::write(dir.join("server.toml"), toml_del).unwrap();
+    let config = Config::load(&dir).unwrap();
+    prepare_world(&shared, &dir, &config).unwrap();
+    assert_eq!(
+        Config::load(&dir).unwrap().prune_chunks.mode,
+        horizon_server_launch::prune::Mode::Off
+    );
+    assert!(std::fs::metadata(store_dir.join("r.2.0.sr")).unwrap().len() < r2_before.len() as u64);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn an_unrecoverable_prune_blocks_start_even_with_mode_off() {
     let dir =
         std::env::temp_dir().join(format!("horizon-server-prune-gate-{}", std::process::id()));

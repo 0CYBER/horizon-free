@@ -2836,4 +2836,36 @@ mod structural {
         let store = open(&vfs);
         assert_fallback_region(&store, keys);
     }
+
+    /// Deleting all records in a region strands the empty index at the old file tail until
+    /// maintenance relocates it into the freed space right after the header and truncates.
+    #[test]
+    fn maintain_all_relocates_tail_index_and_truncates_emptied_region() {
+        let vfs = Arc::new(SimVfs::new());
+        let keys = chunks(8);
+        let big = vec![0xA5u8; 32 * 1024];
+        let store = open(&vfs);
+        let writes: Vec<_> = keys.iter().map(|&k| (k, Some(big.as_slice()))).collect();
+        store.write(&writes).unwrap();
+        store.sync().unwrap();
+        let before = store.stats().unwrap().file_bytes;
+        assert!(before > 200 * 1024, "before={before}");
+
+        let deletes: Vec<_> = keys.iter().map(|&k| (k, None)).collect();
+        store.write(&deletes).unwrap();
+        store.sync().unwrap();
+        store.maintain_all().unwrap();
+        store.close().unwrap();
+
+        let (file, _) = region_file(&vfs, (0, 0));
+        let after = file.len().unwrap();
+        assert_eq!(
+            after,
+            format::HEADER_BYTES + (1u64 << SectorOptions::default().unit_shift),
+            "emptied region should shrink to header plus one index unit"
+        );
+        drop(store);
+        let reopened = open(&vfs);
+        assert!(reopened.keys(KIND_CHUNK).unwrap().is_empty());
+    }
 }

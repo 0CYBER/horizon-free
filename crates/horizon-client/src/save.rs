@@ -3289,8 +3289,7 @@ impl std::error::Error for StorageFailed {}
 
 /// Replace the region-file storage for a dimension (`region`, `entities`, and `poi`).
 /// `SaveDir` still owns its write queue, writer thread, pending records, POI merge, and
-/// NBT data fixes. `horizon-server prune` and the world upgrader still assume region
-/// files.
+/// NBT data fixes. The world upgrader still assumes region files.
 pub trait Backend: Send + Sync {
     /// A fatal store error can outlive an acknowledged commit (e.g. failed
     /// maintenance). A barrier must see it even if no record reached `write_batch`.

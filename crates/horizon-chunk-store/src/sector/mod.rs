@@ -721,7 +721,7 @@ impl SectorStore {
     }
 
     /// A clean close: flush, then mark the commit clean so the next open skips the scan.
-    fn close(&self) -> io::Result<()> {
+    pub fn close(&self) -> io::Result<()> {
         if self.options.read_only || !self.ready.load(SeqCst) {
             return Ok(());
         }
@@ -778,6 +778,25 @@ impl SectorStore {
         Ok(region
             .table(key.kind)
             .is_some_and(|table| table.load(key.slot()).0 != 0))
+    }
+
+    /// Bytes occupied on disk by `key`'s record extent (rounded up to the region's
+    /// allocation unit), read from the in-memory index without reading the payload.
+    pub fn record_disk_bytes(&self, key: Key) -> io::Result<Option<u64>> {
+        let Some(region) = self.region(key.region(), false)? else {
+            return Ok(None);
+        };
+        region.check()?;
+        let Some(table) = region.table(key.kind) else {
+            return Ok(None);
+        };
+        let w0 = table.load(key.slot()).0;
+        if w0 == 0 {
+            return Ok(None);
+        }
+        let (_, len) = format::unpack(w0);
+        let unit = 1u64 << region.shift;
+        Ok(Some(u64::from(len).div_ceil(unit).max(1) * unit))
     }
 
     fn read_with_cold_lookup(
@@ -900,6 +919,14 @@ impl RecordStore for SectorStore {
     fn maintain_all(&self) -> io::Result<u64> {
         let keys = self.region_keys()?;
         self.writer.lock().unwrap().untidy.extend(keys);
+        self.maintain_untidy()
+    }
+}
+
+impl SectorStore {
+    /// Run maintenance to completion over regions dirtied in this session, without
+    /// opening untouched (or damaged) region files.
+    pub fn maintain_untidy(&self) -> io::Result<u64> {
         let mut total = 0;
         loop {
             let (step, progressed) =
@@ -910,9 +937,35 @@ impl RecordStore for SectorStore {
             total += step;
         }
     }
-}
 
-impl SectorStore {
+    /// Run maintenance to completion over any region in `regions` that has free holes or
+    /// excess file tail, plus any region already dirtied in this session, without touching
+    /// other (potentially damaged) region files.
+    pub fn maintain_regions(&self, regions: &[(i32, i32)]) -> io::Result<u64> {
+        for &rk in regions {
+            let Some(region) = self.region(rk, false)? else {
+                continue;
+            };
+            if region.damaged.is_some() {
+                continue;
+            }
+            let needs_work = {
+                let mut w = region.w.lock().unwrap();
+                if w.suspect {
+                    false
+                } else {
+                    let end = ((w.alloc().end as u64) << region.shift).max(format::HEADER_BYTES);
+                    let len = region.file.len()?;
+                    let holes = w.alloc().holes() > 0;
+                    holes || len > end
+                }
+            };
+            if needs_work {
+                self.writer.lock().unwrap().untidy.insert(rk);
+            }
+        }
+        self.maintain_untidy()
+    }
     fn maintain_locked(
         &self,
         writer: &mut Writer,
@@ -990,8 +1043,43 @@ impl SectorStore {
                 charged += bytes.max(1);
                 moved += bytes;
             }
+            let index_relocate =
+                if !relocated && !deferred && nothing_to_move && !writer.dirty.contains_key(&rk) {
+                    w.durable_index().and_then(|(unit, units)| {
+                        w.alloc().lowest_hole_below(units, unit)?;
+                        let cost = ((units as u64) << region.shift).max(1);
+                        if cost > budget_bytes - charged && !(allow_oversized && charged == 0) {
+                            deferred = true;
+                            return None;
+                        }
+                        Some(unit)
+                    })
+                } else {
+                    None
+                };
             drop(w);
-            if relocated {
+            if let Some(limit) = index_relocate {
+                let epoch = self.begin_epoch(writer)?;
+                // Dirty before the root is staged, so a failure here wipes it too.
+                writer.dirty.insert(rk, region.clone());
+                let bytes = region.stage_index_below(epoch, limit)?;
+                if bytes != 0 {
+                    // Flush and truncate in the same pass so `maintain()` never leaves
+                    // a staged index behind while returning 0 record bytes moved.
+                    self.flush(writer)?;
+                    let mut w = region.w.lock().unwrap();
+                    let end = ((w.alloc().end as u64) << region.shift).max(format::HEADER_BYTES);
+                    let len = region.file.len()?;
+                    if len > end || writer.truncations.contains(&rk) {
+                        writer.truncations.insert(rk);
+                        region.file.set_len(end.min(len))?;
+                        region.file.sync()?;
+                        writer.truncations.remove(&rk);
+                    }
+                    drop(w);
+                    charged += bytes.max(1);
+                }
+            } else if relocated {
                 let epoch = self.begin_epoch(writer)?;
                 // Dirty before the root is staged, so a failure here wipes it too.
                 writer.dirty.insert(rk, region.clone());
