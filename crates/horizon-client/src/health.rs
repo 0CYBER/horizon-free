@@ -2505,18 +2505,26 @@ mod tests {
             }
         );
     }
-    #[test]
-    fn a_hit_in_the_hurt_cooldown_knocks_nobody_back() {
-        let mut test_level = crate::health::TestLevel::new(0);
-        let level = &mut test_level.level();
+
+    fn motion_resources() -> Option<(crate::assets::Assets, crate::motion::MotionResources)> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/horizon-client")
             .join(horizon_core::VANILLA_VERSION);
         if !root.join("movement-properties.nbt").exists() {
-            return;
+            return None;
         }
         let assets = crate::assets::Assets::load(&root).unwrap();
         let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        Some((assets, resources))
+    }
+
+    #[test]
+    fn a_hit_in_the_hurt_cooldown_knocks_nobody_back() {
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        let Some((_assets, resources)) = motion_resources() else {
+            return;
+        };
         let mut player =
             crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO)
                 .unwrap();
@@ -2557,14 +2565,9 @@ mod tests {
             assert_eq!(super::DamageContainer::from(values), *container);
             SEEN.lock().unwrap().push(container.clone());
         }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let mut player = crate::motion::PlayerMotion::new(&resources, Default::default()).unwrap();
         let hooks = super::DamageHooks {
             post: Some(post),
@@ -2611,14 +2614,9 @@ mod tests {
         let mut test_level = crate::health::TestLevel::new(0);
         let level = &mut test_level.level();
         use horizon_world::blocking_rules::{BlockingRules, DamageReduction, ItemDamageFunction};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let mut player =
             crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO)
                 .unwrap();
@@ -2663,14 +2661,9 @@ mod tests {
     #[test]
     fn a_hit_from_behind_uses_the_shield_and_a_piercing_arrow_does_not() {
         use horizon_world::blocking_rules::{BlockingRules, DamageReduction, ItemDamageFunction};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let health = &resources.health;
         let id = health.damage.id("minecraft:arrow").unwrap();
         let hit = |angle: f64, pierce: bool, threshold: f32| {
@@ -2732,14 +2725,9 @@ mod tests {
     #[test]
     fn hard_scales_a_mob_hit_by_one_and_a_half() {
         use horizon_world::food::Difficulty;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let health = &resources.health;
         let id = health.damage.id("minecraft:mob_attack").unwrap();
         let lost = |difficulty, living| {
@@ -2779,14 +2767,9 @@ mod tests {
     fn an_arrow_kills_a_player_at_one_health() {
         let mut test_level = crate::health::TestLevel::new(0);
         let level = &mut test_level.level();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let mut player =
             crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO)
                 .unwrap();
@@ -2914,14 +2897,9 @@ mod tests {
         let (hooks, seen) = set_hook();
         let mut test_level = crate::health::TestLevel::with_hooks(0, hooks);
         let level = &mut test_level.level();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let (health, rules) = (&resources.health, super::HealthRules::default());
         let id = health.damage.id("minecraft:arrow").unwrap();
         let player = |entity| {
@@ -3095,14 +3073,9 @@ mod tests {
     fn the_void_spares_a_player_whose_client_has_not_loaded() {
         let mut test_level = crate::health::TestLevel::new(0);
         let level = &mut test_level.level();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let mut player =
             crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO)
                 .unwrap();
@@ -3147,14 +3120,9 @@ mod tests {
     fn a_bypassing_hit_leaves_the_armor_instances_dirty() {
         let mut test_level = crate::health::TestLevel::new(0);
         let level = &mut test_level.level();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
-        if !root.join("movement-properties.nbt").exists() {
+        let Some((_assets, resources)) = motion_resources() else {
             return;
-        }
-        let assets = crate::assets::Assets::load(&root).unwrap();
-        let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+        };
         let (health, rules) = (&resources.health, super::HealthRules::default());
         // `setBaseValue` is what a command or a spawn uses; a base other than
         // the attribute's default is what makes the fresh instance's cache
