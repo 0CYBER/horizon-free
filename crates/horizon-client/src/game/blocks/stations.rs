@@ -1791,7 +1791,6 @@ impl Game<'_> {
         )
     }
 
-    #[allow(clippy::needless_question_mark)] // TODO(arismoko/horizon#2273)
     pub(in crate::game) fn item_resource_tooltip(
         &self,
         stack: &ItemStack,
@@ -1800,16 +1799,14 @@ impl Game<'_> {
     ) -> Option<Vec<mod_api::TooltipElement>> {
         self.items().get(&stack.item)?;
         let mod_callbacks = IN_TOOLTIP_CALLBACK.with(|depth| depth.get() == 0);
-        Some(
-            self.build_stack_tooltip_lines(stack, false, creative, advanced, mod_callbacks)
-                .into_iter()
-                .map(|(text, color)| {
-                    text.try_into_api()
-                        .map(|text| mod_api::TooltipElement::Text(text, color))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?,
-        )
+        self.build_stack_tooltip_lines(stack, false, creative, advanced, mod_callbacks)
+            .into_iter()
+            .map(|(text, color)| {
+                text.try_into_api()
+                    .map(|text| mod_api::TooltipElement::Text(text, color))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
     }
 
     fn build_stack_tooltip_lines(
