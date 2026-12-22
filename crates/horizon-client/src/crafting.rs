@@ -3252,13 +3252,7 @@ pub(crate) mod tests {
         let parse = |s: &str| {
             Ingredient::parse(&serde_json::from_str::<Value>(s).unwrap(), &items).unwrap()
         };
-        let stack = |n: &str| ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: n.into(),
-            count: 1,
-            damage: 0,
-            extra: None,
-        };
+        let stack = |n: &str| ItemStack::new(n, 1);
         let compound = parse(
             r#"{"type":"neoforge:compound","children":["minecraft:oak_planks","minecraft:birch_planks"]}"#,
         );
