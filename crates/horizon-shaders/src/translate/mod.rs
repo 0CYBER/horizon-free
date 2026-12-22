@@ -3593,22 +3593,8 @@ in VertexData {{ {member} }} vIn;
         }
     }
 
-    /// `textureGatherOffsets` (GLSL 4.60, 8.9.4), which naga lacks: offsets from a `const`
-    /// array or a constructor, a component, an unsigned texture and the depth compare form, in a
-    /// pack function that takes the sampler too; every form must reach SPIR-V.
-    #[test]
-    fn shadow_depth_reads_through_a_plain_sampler_translate() {
-        // One function given a colour buffer and a shadow depth, direct reads with a level, a
-        // texel offset and a projection, and a local named like a depth sampler elsewhere.
-        let fsh = "#version 330 compatibility\nuniform sampler2D colortex0;\n\
-                   uniform sampler2D shadowtex1;\nuniform sampler2D shadow;\n\
-                   vec4 tap(sampler2D s, vec2 p) {\n    \
-                   return texture2D(s, p) + texture2DLod(s, p, 0.0) + texture2DProj(s, vec3(p, 1.0));\n}\n\
-                   float lit(vec2 p) { float shadow = texture2D(shadowtex1, p).r; return shadow * 0.5; }\n\
-                   void main() {\n    vec2 uv = gl_FragCoord.xy / 64.0;\n    \
-                   gl_FragData[0] = tap(colortex0, uv) + tap(shadowtex1, uv) + texture(shadow, uv)\n        \
-                   + textureOffset(shadow, uv, ivec2(1, 0)) + textureProj(shadow, vec4(uv, 0.0, 1.0))\n        \
-                   + vec4(lit(uv));\n}\n";
+    #[track_caller]
+    fn check_composite_fragment(fsh: &str) {
         let p = program(
             &[("composite.vsh", VSH_120), ("composite.fsh", fsh)],
             Target::Buffers,
@@ -3626,6 +3612,25 @@ in VertexData {{ {member} }} vIn;
             .unwrap();
     }
 
+    /// `textureGatherOffsets` (GLSL 4.60, 8.9.4), which naga lacks: offsets from a `const`
+    /// array or a constructor, a component, an unsigned texture and the depth compare form, in a
+    /// pack function that takes the sampler too; every form must reach SPIR-V.
+    #[test]
+    fn shadow_depth_reads_through_a_plain_sampler_translate() {
+        // One function given a colour buffer and a shadow depth, direct reads with a level, a
+        // texel offset and a projection, and a local named like a depth sampler elsewhere.
+        let fsh = "#version 330 compatibility\nuniform sampler2D colortex0;\n\
+                   uniform sampler2D shadowtex1;\nuniform sampler2D shadow;\n\
+                   vec4 tap(sampler2D s, vec2 p) {\n    \
+                   return texture2D(s, p) + texture2DLod(s, p, 0.0) + texture2DProj(s, vec3(p, 1.0));\n}\n\
+                   float lit(vec2 p) { float shadow = texture2D(shadowtex1, p).r; return shadow * 0.5; }\n\
+                   void main() {\n    vec2 uv = gl_FragCoord.xy / 64.0;\n    \
+                   gl_FragData[0] = tap(colortex0, uv) + tap(shadowtex1, uv) + texture(shadow, uv)\n        \
+                   + textureOffset(shadow, uv, ivec2(1, 0)) + textureProj(shadow, vec4(uv, 0.0, 1.0))\n        \
+                   + vec4(lit(uv));\n}\n";
+        check_composite_fragment(fsh);
+    }
+
     #[test]
     fn texture_gather_offsets_translate() {
         let fsh = "#version 430\nuniform sampler2D colortex0;\nuniform usampler2D colortex5;\n\
@@ -3638,21 +3643,7 @@ in VertexData {{ {member} }} vIn;
                    ivec2[4](ivec2(0), ivec2(2, 0), ivec2(0, 2), ivec2(2)), 1);\n    \
                    vec4 d = textureGatherOffsets(shadowtex0, uv, 0.5, ring);\n    \
                    c = a + vec4(b) + d + edge(colortex0, uv);\n}\n";
-        let p = program(
-            &[("composite.vsh", VSH_120), ("composite.fsh", fsh)],
-            Target::Buffers,
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
-        let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-            .validate(&p.fragment)
-            .unwrap();
-        let entry = &p.fragment.entry_points[0];
-        let pipeline = naga::back::spv::PipelineOptions {
-            shader_stage: entry.stage,
-            entry_point: entry.name.clone(),
-        };
-        naga::back::spv::write_vec(&p.fragment, &info, &Default::default(), Some(&pipeline))
-            .unwrap();
+        check_composite_fragment(fsh);
         // A program that doesn't call it gets none of it.
         let plain = program(
             &[
@@ -3687,21 +3678,7 @@ in VertexData {{ {member} }} vIn;
                    vec2 b = textureQueryLod(lut, vec3(uv, 0.5));\n    \
                    vec2 d = textureQueryLod(colortex5, uv);\n    \
                    c = vec4(a + b + d, level(colortex0, uv), 1.0);\n}\n";
-        let p = program(
-            &[("composite.vsh", VSH_120), ("composite.fsh", fsh)],
-            Target::Buffers,
-        )
-        .unwrap_or_else(|e| panic!("{e:?}"));
-        let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-            .validate(&p.fragment)
-            .unwrap();
-        let entry = &p.fragment.entry_points[0];
-        let pipeline = naga::back::spv::PipelineOptions {
-            shader_stage: entry.stage,
-            entry_point: entry.name.clone(),
-        };
-        naga::back::spv::write_vec(&p.fragment, &info, &Default::default(), Some(&pipeline))
-            .unwrap();
+        check_composite_fragment(fsh);
         let plain = program(
             &[
                 ("composite.vsh", VSH_120),
