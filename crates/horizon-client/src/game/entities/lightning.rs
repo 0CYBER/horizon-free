@@ -768,6 +768,12 @@ impl Game<'_> {
         // over the 40 a vehicle takes) destroys them. Lightning is no fire
         // source, so a TNT cart does not prime. `ExperienceOrb.hurtServer`:
         // 5 damage off 5 health. Last first, since each removes its entry.
+        let source = horizon_client::health::HurtSource {
+            damage_type: "minecraft:lightning_bolt",
+            causing: bolt as i32,
+            direct: bolt as i32,
+            position: Some(at),
+        };
         let mut left = self.thunder_count(strike, ThunderHit::Vehicle)
             + self.thunder_count(strike, ThunderHit::Orb);
         for h in self.entity_handles_rev() {
@@ -787,12 +793,6 @@ impl Game<'_> {
                 EntityHandle::Boat(i) => {
                     let id = self.boats[i].id;
                     let kind = self.boats[i].entity_type();
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(id, &kind, source, vanilla) {
                         self.hurt_boat(i, 5.0, false);
@@ -800,12 +800,6 @@ impl Game<'_> {
                 }
                 EntityHandle::Cart(i) => {
                     let (id, kind) = (self.carts[i].id, self.carts[i].kind.id());
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(id, kind, source, vanilla) {
                         self.hurt_cart(i, 5.0, false, false, CartHit::default());
@@ -813,12 +807,6 @@ impl Game<'_> {
                 }
                 EntityHandle::Orb(i) => {
                     let id = self.orbs[i].id;
-                    let source = horizon_client::health::HurtSource {
-                        damage_type: "minecraft:lightning_bolt",
-                        causing: bolt as i32,
-                        direct: bolt as i32,
-                        position: Some(at),
-                    };
                     let vanilla = self.saved_refuses_damage(id, "minecraft:lightning_bolt", false);
                     if !self.native_nonliving_invulnerable(
                         id,
