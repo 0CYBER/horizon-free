@@ -660,83 +660,82 @@ fn chunk_batch_backpressure_and_congested_mob_throttling() {
     );
 }
 
+/// 209 mobs for 400 ticks at a held load, then 100 ticks stopped and the drain: what is saved, and
+/// how old what the client holds gets. The send queue's counter is set each tick, since nothing in
+/// a test takes from it.
 #[test]
 fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
     use crate::lan::entity::EntityState;
+    use std::collections::HashMap;
     use std::sync::atomic::Ordering;
+    const MOVING: u64 = 400;
+    const STILL: u64 = 100;
 
-    let (mut hub, rx) = hub_with_a_guest();
-    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
-    hub.guests.update(0, |g| {
-        g.position = [8.0, 64.0, 8.0];
-        for cx in -4..=4 {
-            for cz in -4..=4 {
-                g.sent_chunks.insert((cx, cz));
+    let run = |pending: usize| {
+        let (mut hub, rx) = hub_with_a_guest();
+        let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        hub.guests.update(0, |g| {
+            g.position = [8.0, 64.0, 8.0];
+            for cx in -4..=4 {
+                for cz in -4..=4 {
+                    g.sent_chunks.insert((cx, cz));
+                }
             }
-        }
-    });
-    hub.entity_types.insert("minecraft:sheep".into(), 100);
-    hub.entity_types.insert("minecraft:cow".into(), 26);
-
-    // Reproduce dense animal pen (130 sheep + 79 cows; 95 in chunk (0,0), 109 within 32 blocks).
-    let mut mobs = Vec::with_capacity(209);
-    for i in 0..209usize {
-        let mut e = EntityState::default();
-        let id = 1000 + i as i32;
-        let kind = if i < 130 {
-            "minecraft:sheep"
-        } else {
-            "minecraft:cow"
-        };
-        e.reset(id, id as u128, kind);
-        let (x, z) = if i < 95 {
-            (4.0 + (i % 10) as f64 * 0.7, 4.0 + (i / 10) as f64 * 0.7)
-        } else if i < 109 {
-            (20.0 + (i - 95) as f64 * 0.8, 12.0)
-        } else {
-            let k = i - 109;
-            (36.0 + (k % 10) as f64 * 2.0, -20.0 + (k / 10) as f64 * 4.0)
-        };
-        e.position = [x, 64.0, z];
-        e.stepped = true;
-        mobs.push(e);
-    }
-
-    let mut next_entity = 5000u32;
-    let border = crate::worldborder::WorldBorder::default();
-
-    let run_window = |hub: &mut Hub,
-                      world: &mut World,
-                      mobs: &mut [EntityState],
-                      next_entity: &mut u32,
-                      pending_bytes: usize,
-                      start_tick: u64,
-                      ticks: u64|
-     -> (usize, usize) {
-        let mut total_bytes = 0usize;
-        let mut total_packets = 0usize;
-        for step in 0..ticks {
-            hub.guests[0]
-                .sender
-                .pending
-                .store(pending_bytes, Ordering::Relaxed);
-            for (i, m) in mobs.iter_mut().enumerate() {
-                let phase = (step + i as u64) as f64;
-                m.position[0] += (phase * 0.37).sin() * 0.04;
-                m.position[2] += (phase * 0.53).cos() * 0.04;
-                m.velocity = [
-                    (phase * 0.21).cos() * 0.08,
-                    0.0,
-                    (phase * 0.29).sin() * 0.08,
-                ];
-                m.head_yaw = ((step * 17 + i as u64 * 13) % 360) as f32;
-                m.needs_sync = true;
+        });
+        hub.entity_types.insert("minecraft:sheep".into(), 100);
+        let mut mobs: Vec<EntityState> = (0..209usize)
+            .map(|i| {
+                let mut e = EntityState::default();
+                let id = 1000 + i as i32;
+                e.reset(id, id as u128, "minecraft:sheep");
+                e.position = [4.0 + (i % 15) as f64, 64.0, 4.0 + (i / 15) as f64];
+                e.stepped = true;
+                e
+            })
+            .collect();
+        let border = crate::worldborder::WorldBorder::default();
+        let mut next_entity = 5000u32;
+        let mut bytes = 0usize;
+        // (id, kind) -> (tick, body) of the last one delivered.
+        let mut last: HashMap<(i32, i32), (u64, Vec<u8>)> = HashMap::new();
+        let mut oldest: HashMap<i32, u64> = HashMap::new();
+        // Spawn tick, then moving, still under the same load, then the drain.
+        for tick in 0..=MOVING + STILL + 3 {
+            let drain = tick > MOVING + STILL;
+            hub.guests[0].sender.pending.store(
+                if tick == 0 || drain { 0 } else { pending },
+                Ordering::Relaxed,
+            );
+            if tick <= MOVING {
+                for (i, m) in mobs.iter_mut().enumerate() {
+                    let phase = (tick + i as u64) as f64;
+                    let stop = tick == MOVING;
+                    if !stop {
+                        m.position[0] += (phase * 0.37).sin() * 0.04;
+                        m.position[2] += (phase * 0.53).cos() * 0.04;
+                    }
+                    m.velocity = if stop {
+                        [0.0; 3]
+                    } else {
+                        [
+                            (phase * 0.21).cos() * 0.08,
+                            0.0,
+                            (phase * 0.29).sin() * 0.08,
+                        ]
+                    };
+                    m.head_yaw = ((tick * 17 + i as u64 * 13) % 360) as f32;
+                    m.needs_sync = true;
+                }
+            } else {
+                for m in &mut mobs {
+                    m.needs_sync = false;
+                }
             }
             let mut ctx = TickCtx {
                 sea_level: 63,
-                world,
-                entities: mobs,
-                next_entity,
+                world: &mut world,
+                entities: &mut mobs,
+                next_entity: &mut next_entity,
                 spawn: [8.0, 64.0, 8.0],
                 spawn_angle: [0.0; 2],
                 spawn_dimension: "minecraft:overworld",
@@ -750,7 +749,7 @@ fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
                 border: &border,
                 streaming: None,
             };
-            hub.ticks = start_tick + step;
+            hub.ticks = tick + 1000;
             hub.track_entities(&mut ctx);
             while let Ok(out) = rx.try_recv() {
                 let bodies: Vec<Vec<u8>> = match out {
@@ -759,58 +758,91 @@ fn dense_mob_farm_constrained_link_reduces_outbound_bytes_without_culling() {
                     _ => continue,
                 };
                 for body in bodies {
-                    total_packets += 1;
-                    total_bytes += body.len() + 2;
+                    if tick == 0 {
+                        continue;
+                    }
+                    bytes += body.len() + 2;
+                    let mut r = horizon_protocol::buf::Reader::new(&body);
+                    let kind = r.varint().unwrap();
+                    use horizon_protocol::ids::play::clientbound as pid;
+                    if kind == pid::SET_ENTITY_MOTION || kind == pid::ROTATE_HEAD {
+                        let id = r.varint().unwrap();
+                        last.insert((id, kind), (tick, body.clone()));
+                    }
+                    // A position sync carries the head angle too.
+                    if kind == pid::ENTITY_POSITION_SYNC
+                        && let Ok(C::EntityPositionSync(p)) = C::decode(kind, &body[r.position()..])
+                    {
+                        let head = C::RotateHead(horizon_protocol::packets::play::RotateHead {
+                            id: p.id,
+                            head_yaw: horizon_protocol::buf::pack_degrees(p.head_yaw),
+                        });
+                        last.insert((p.id, pid::ROTATE_HEAD), (tick, head.encode()));
+                    }
+                }
+            }
+            // Age of what the client holds while the mobs keep changing.
+            if (1..MOVING).contains(&tick) {
+                for i in 0..209 {
+                    use horizon_protocol::ids::play::clientbound as pid;
+                    for kind in [pid::SET_ENTITY_MOTION, pid::ROTATE_HEAD] {
+                        let age = tick - last.get(&(1000 + i, kind)).map_or(0, |l| l.0);
+                        let worst = oldest.entry(kind).or_default();
+                        *worst = (*worst).max(age);
+                    }
                 }
             }
         }
-        (total_packets, total_bytes)
+        (bytes, last, oldest)
     };
 
-    let (spawn_pkts, _) = run_window(&mut hub, &mut world, &mut mobs, &mut next_entity, 0, 1, 1);
-    assert!(
-        spawn_pkts >= 209,
-        "all 209 animals must be spawned/tracked without culling (got {spawn_pkts})"
-    );
-
-    let (pkts_free, bytes_free) =
-        run_window(&mut hub, &mut world, &mut mobs, &mut next_entity, 0, 10, 60);
-    let (pkts_mild, bytes_mild) = run_window(
-        &mut hub,
-        &mut world,
-        &mut mobs,
-        &mut next_entity,
-        128 << 10,
-        100,
-        60,
-    );
-    let (pkts_severe, bytes_severe) = run_window(
-        &mut hub,
-        &mut world,
-        &mut mobs,
-        &mut next_entity,
-        300 << 10,
-        200,
-        60,
-    );
-
-    eprintln!(
-        "209-mob 3s outbound: free={pkts_free} pkts / {bytes_free} B ({:.1} KiB/s), \
-         mild={pkts_mild} pkts / {bytes_mild} B ({:.1} KiB/s), \
-         severe={pkts_severe} pkts / {bytes_severe} B ({:.1} KiB/s)",
-        bytes_free as f64 / 3072.0,
-        bytes_mild as f64 / 3072.0,
-        bytes_severe as f64 / 3072.0,
-    );
-
-    assert!(
-        bytes_mild < bytes_free / 2,
-        "mild congestion must cut dense-mob bytes by >50% (free={bytes_free}, mild={bytes_mild})"
-    );
-    assert!(
-        bytes_severe < bytes_free * 2 / 5,
-        "severe congestion must cut dense-mob bytes by >60% (free={bytes_free}, severe={bytes_severe})"
-    );
+    let (free_bytes, free_last, _) = run(0);
+    for (name, pending) in [("free", 0), ("mild", 128 << 10), ("severe", 300 << 10)] {
+        let (bytes, last, oldest) = run(pending);
+        use horizon_protocol::ids::play::clientbound as pid;
+        for (what, kind) in [
+            ("motion", pid::SET_ENTITY_MOTION),
+            ("head", pid::ROTATE_HEAD),
+        ] {
+            // The final state: wrong at the client, or how long after the mobs stopped it arrived
+            // before the load ended.
+            let (mut wrong, mut never_under_load, mut slowest) = (0, 0, 0);
+            for (key, (_, body)) in free_last.iter().filter(|(k, _)| k.1 == kind) {
+                match last.get(key) {
+                    Some((at, got)) if got == body => {
+                        if *at > MOVING + STILL && pending != 0 {
+                            never_under_load += 1;
+                        } else {
+                            slowest = slowest.max(at.saturating_sub(MOVING));
+                        }
+                    }
+                    _ => wrong += 1,
+                }
+            }
+            let held = if name == "severe" {
+                if what == "head" { 40 } else { 20 }
+            } else {
+                4
+            };
+            let oldest = oldest.get(&kind).copied().unwrap_or(0);
+            assert!(oldest < held, "{name} {what}: held {oldest} ticks");
+            assert!(
+                slowest < held,
+                "{name} {what}: the last change took {slowest} ticks"
+            );
+            assert_eq!((never_under_load, wrong), (0, 0), "{name} {what}");
+        }
+        let saved = 100 - 100 * bytes / free_bytes;
+        let least = match name {
+            "mild" => 40,
+            "severe" => 80,
+            _ => 0,
+        };
+        assert!(
+            saved >= least,
+            "{name}: {saved}% saved of {free_bytes} bytes"
+        );
+    }
 }
 
 #[test]
@@ -1112,7 +1144,7 @@ fn a_held_head_turn_arrives_once_the_mob_holds_still() {
 }
 
 #[test]
-fn a_landing_mobs_zero_velocity_outlasts_its_position_sync() {
+fn a_landing_mobs_zero_velocity_goes_with_its_position_sync() {
     use crate::lan::entity::Tracker;
     use horizon_protocol::packets::play::{EntityPositionSync, PositionPath, SetEntityMotion};
     let mobs = [17].into_iter().collect();
@@ -1135,37 +1167,55 @@ fn a_landing_mobs_zero_velocity_outlasts_its_position_sync() {
     let mut tracker = Tracker::default();
     let mut out = vec![stopped.clone(), landed.clone()];
     mob_flow::pace(&mut tracker, &mut out, &mobs, 1, true);
-    assert_eq!(out.len(), 1);
-    assert_eq!(&out[0][..], &landed[..]);
-    out.clear();
-    mob_flow::flush(&mut tracker, &mut out);
-    assert_eq!(out.len(), 1);
+    // The stop goes at once, ahead of the landing.
+    assert_eq!(out.len(), 2);
     assert_eq!(&out[0][..], &stopped[..]);
+    assert_eq!(&out[1][..], &landed[..]);
 }
 
 #[test]
-fn a_held_head_turn_arrives_within_a_second_of_sustained_severe_congestion() {
+fn held_turns_and_motion_arrive_within_their_periods_and_a_stop_at_once() {
     use crate::lan::entity::Tracker;
-    use horizon_protocol::packets::play::RotateHead;
+    use horizon_protocol::packets::play::{RotateHead, SetEntityMotion};
     let mobs = [17].into_iter().collect();
+    let motion = |x: f64| -> crate::lan::Body {
+        C::SetEntityMotion(SetEntityMotion {
+            id: 17,
+            velocity: [x, 0.0, 0.0],
+        })
+        .encode()
+        .into()
+    };
     let mut tracker = Tracker::default();
-    let mut sent_on = vec![];
+    let (mut heads, mut motions) = (vec![], vec![]);
     for tick in 0..100_u64 {
-        // The mob keeps turning, so each held turn is replaced before it is sent.
-        let mut out = vec![
-            C::RotateHead(RotateHead {
-                id: 17,
-                head_yaw: (tick % 90) as i8,
-            })
-            .encode()
-            .into(),
-        ];
+        let head: crate::lan::Body = C::RotateHead(RotateHead {
+            id: 17,
+            head_yaw: (tick % 90) as i8,
+        })
+        .encode()
+        .into();
+        let mut out = vec![head, motion(1.0)];
         mob_flow::pace(&mut tracker, &mut out, &mobs, tick, true);
-        if !out.is_empty() {
-            sent_on.push(tick);
+        for body in out {
+            if body[..] == motion(1.0)[..] {
+                motions.push(tick);
+            } else {
+                heads.push(tick);
+            }
         }
     }
-    assert_eq!(sent_on, [20, 41, 62, 83]);
+    assert_eq!((motions, heads), (vec![3, 23, 43, 63, 83], vec![23, 63]));
+    let mut out = vec![motion(0.0)];
+    mob_flow::pace(&mut tracker, &mut out, &mobs, 100, true);
+    assert_eq!(out.len(), 1);
+    assert_eq!(&out[0][..], &motion(0.0)[..]);
+    let mut rest = vec![];
+    mob_flow::flush(&mut tracker, &mut rest);
+    assert!(
+        rest.iter().all(|b| b[..] != motion(1.0)[..]),
+        "the stop replaced it"
+    );
 }
 
 #[test]
