@@ -1,0 +1,13 @@
+ids = [
+  "call:Backend::level_datapack_read",
+  "call:Registrar::declare_datapack_registry",
+  "type:DatapackField",
+  "type:DatapackFieldKind",
+  "type:DatapackRegistryDeclaration",
+  "type:DatapackSnapshot",
+  "type:DatapackSnapshotEntry",
+  "type:DatapackSnapshotRegistry",
+  "type:DatapackValue",
+]
+why = "Data-pack registry schemas can declare a bounded RichText field decoded as a vanilla text component tree (preserving translations, arguments, styles and children) and exposed via DatapackValue::RichText(Box<Text>). Appending the RichText variant preserves existing Wire variant tags, while changing the layout hashes of the reached registry, value and snapshot types."
+migrate = "Rebuild mods against this SDK. Existing registry declarations keep decoding unchanged; mods that need translatable or styled text fields can use DatapackFieldKind::RichText { max_len } (bounded by the component's compact JSON byte length) and read DatapackValue::RichText."
