@@ -8,7 +8,10 @@ impl Items {
         let enchantments = Arc::new(crate::enchant::Enchantments::load_with(
             root, overlay, defaults,
         )?);
-        let entity_type_tags = load_tags(root, "entity_type", overlay)?;
+        let entity_type_tag_order = load_tag_lists(root, "entity_type", overlay)?;
+        let entity_type_tags = tag_sets(&entity_type_tag_order);
+        let block_entity_type_tag_order = load_tag_lists(root, "block_entity_type", overlay)?;
+        let block_entity_type_tags = tag_sets(&block_entity_type_tag_order);
         let mut items = Self {
             items: Default::default(),
             block_items: Default::default(),
@@ -28,6 +31,11 @@ impl Items {
             structure_tag_order: load_tag_lists(root, "worldgen/structure", overlay)?,
             potion_tag_order: load_tag_lists(root, "potion", overlay)?,
             entity_type_tags: Arc::new(entity_type_tags),
+            entity_type_tag_order,
+            entity_type_tags_available: true,
+            block_entity_type_tags: Arc::new(block_entity_type_tags),
+            block_entity_type_tag_order,
+            block_entity_type_tags_available: true,
             loot: Default::default(),
             predicates: Default::default(),
             songs: HashMap::new(),

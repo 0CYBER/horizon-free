@@ -1,7 +1,8 @@
 //! Engine-owned tag reads passed only while evaluating custom loot kinds.
 
 /// Authoritative tag reads without a game or registry borrow.
-/// Registry names are vanilla directory names (`item`, `block`, `fluid`).
+/// Registry names are vanilla directory names (`item`, `block`, `fluid`, `entity_type`,
+/// `block_entity_type`).
 pub trait LootTags {
     /// Members of one tag in its resolved order. Unknown tags are empty.
     fn members(&self, registry: &str, tag: &str) -> Vec<String>;
@@ -30,6 +31,14 @@ impl LootTags for super::LootData {
         self.tag(registry, tag)
     }
     fn tag_names(&self, registry: &str) -> Option<Vec<String>> {
+        // Without the registry export that binds tag members, the new type
+        // lookups cannot tell a real type from an absent one: report them as
+        // unavailable instead of exposing unfiltered members.
+        if matches!(registry, "entity_type" | "block_entity_type")
+            && !self.tag_members_known.contains_key(registry)
+        {
+            return None;
+        }
         Some(self.tag_names_of(registry))
     }
     fn damage_type_in_tag(&self, damage_type: &str, tag: &str) -> Option<bool> {

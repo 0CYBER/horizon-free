@@ -123,6 +123,37 @@ fn loot_tags_lists_bound_tag_names_including_empty_without_interning() {
 }
 
 #[test]
+fn type_tag_reads_are_unavailable_without_registry_exports() {
+    super::super::prepare_stack_boundary_tests();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("items.json"), "{}").unwrap();
+    let data = dir.path().join("data/demo");
+    std::fs::create_dir_all(data.join("tags/entity_type")).unwrap();
+    std::fs::create_dir_all(data.join("tags/block_entity_type")).unwrap();
+    std::fs::write(
+        data.join("tags/entity_type/undead.json"),
+        br#"{"values":["demo:zombie"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("tags/block_entity_type/machines.json"),
+        br#"{"values":["demo:furnace"]}"#,
+    )
+    .unwrap();
+    let defaults = horizon_world::item_defaults::read(dir.path()).unwrap();
+    let loot_data = horizon_world::loot::LootData::load(
+        dir.path(),
+        &horizon_world::loot::PackOverlay::NONE,
+        &defaults,
+    )
+    .unwrap();
+    use mod_api::Tags;
+    let view = crate::game::loot_tags::LootTags(&loot_data);
+    assert_eq!(view.entity_type_tags("demo:zombie"), None);
+    assert_eq!(view.block_entity_type_tags("demo:furnace"), None);
+}
+
+#[test]
 fn loot_callbacks_read_bound_damage_type_tags() {
     use std::sync::{Arc, Mutex};
 
@@ -159,6 +190,16 @@ fn loot_callbacks_read_bound_damage_type_tags() {
     std::fs::create_dir_all(data.join("tags/damage_type")).unwrap();
     std::fs::write(dir.path().join("items.json"), "{}").unwrap();
     std::fs::write(
+        dir.path().join("entity-types.json"),
+        br#"{"demo:zombie":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("registries.json"),
+        br#"{"minecraft:block_entity_type":{"entries":{"demo:furnace":{}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
         data.join("damage_type/shock.json"),
         br#"{"message_id":"demo.shock","scaling":"never","exhaustion":0.0}"#,
     )
@@ -178,6 +219,18 @@ fn loot_callbacks_read_bound_damage_type_tags() {
         br#"{"values":["demo:shock","demo:unknown"]}"#,
     )
     .unwrap();
+    std::fs::create_dir_all(data.join("tags/entity_type")).unwrap();
+    std::fs::create_dir_all(data.join("tags/block_entity_type")).unwrap();
+    std::fs::write(
+        data.join("tags/entity_type/undead.json"),
+        br#"{"values":["demo:zombie",{"id":"demo:absent","required":false}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("tags/block_entity_type/machines.json"),
+        br#"{"values":["demo:furnace",{"id":"demo:absent","required":false}]}"#,
+    )
+    .unwrap();
     let defaults = horizon_world::item_defaults::read(dir.path()).unwrap();
     let loot_data = horizon_world::loot::LootData::load(
         dir.path(),
@@ -186,6 +239,35 @@ fn loot_callbacks_read_bound_damage_type_tags() {
     )
     .unwrap();
 
+    use mod_api::Tags;
+    let view = crate::game::loot_tags::LootTags(&loot_data);
+    let id = |s: &str| mod_api::Identifier::parse(s).unwrap();
+    let listed = |keys: Option<Vec<mod_api::TagKey>>| {
+        keys.map(|keys| {
+            keys.into_iter()
+                .map(|tag| view.name(tag).unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        listed(view.entity_type_tags("demo:zombie")),
+        Some(vec![id("demo:undead")])
+    );
+    assert_eq!(listed(view.entity_type_tags("demo:cow")), Some(vec![]));
+    assert_eq!(
+        listed(view.block_entity_type_tags("demo:furnace")),
+        Some(vec![id("demo:machines")])
+    );
+    assert_eq!(
+        listed(view.block_entity_type_tags("demo:hopper")),
+        Some(vec![])
+    );
+    // Unknown optional members are not resolved, and an unknown requested type
+    // has no tags rather than no data.
+    assert!(!loot_data.in_tag("entity_type", "demo:undead", "demo:absent"));
+    assert!(!loot_data.in_tag("block_entity_type", "demo:machines", "demo:absent"));
+    assert_eq!(listed(view.entity_type_tags("demo:absent")), Some(vec![]));
+    assert_eq!(listed(view.block_entity_type_tags("demo:absent")), Some(vec![]));
     use horizon_world::loot::{LootTags, PackOverlay};
     assert_eq!(
         loot_data.damage_type_in_tag("demo:shock", "demo:mixed"),

@@ -21,6 +21,24 @@ fn server_hook_reaches_tags_through_its_host() {
                 mod_api::Identifier::parse("minecraft:shovels").unwrap(),
             ])
         }
+        fn entity_type_tags(&self, entity_type: &str) -> Option<Vec<mod_api::TagKey>> {
+            let tag = |name: &str| {
+                mod_api::__private::tag_key(&mod_api::Identifier::parse(name).unwrap()).unwrap()
+            };
+            match entity_type {
+                "minecraft:zombie" => Some(vec![tag("minecraft:shovels"), tag("minecraft:undead")]),
+                _ => Some(Vec::new()),
+            }
+        }
+        fn block_entity_type_tags(&self, block_entity_type: &str) -> Option<Vec<mod_api::TagKey>> {
+            let tag = |name: &str| {
+                mod_api::__private::tag_key(&mod_api::Identifier::parse(name).unwrap()).unwrap()
+            };
+            match block_entity_type {
+                "minecraft:furnace" => Some(vec![tag("test:machines")]),
+                _ => Some(Vec::new()),
+            }
+        }
     }
     struct World;
     impl mod_api::Host for World {}
@@ -50,6 +68,31 @@ fn server_hook_reaches_tags_through_its_host() {
         Some(vec![empty_bound, shovels.clone()])
     );
     let key = host.tags().key(&shovels).expect("the host's tags answer");
-    assert_eq!(host.tags().name(key), Some(shovels));
+    assert_eq!(host.tags().name(key), Some(shovels.clone()));
+    let listed = |keys: Option<Vec<mod_api::TagKey>>| {
+        keys.map(|keys| {
+            keys.into_iter()
+                .map(|key| host.tags().name(key).unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    let undead = mod_api::Identifier::parse("minecraft:undead").unwrap();
+    assert_eq!(
+        listed(host.tags().entity_type_tags("minecraft:zombie")),
+        Some(vec![shovels.clone(), undead])
+    );
+    assert_eq!(
+        listed(host.tags().entity_type_tags("minecraft:cow")),
+        Some(Vec::new())
+    );
+    let machines = mod_api::Identifier::parse("test:machines").unwrap();
+    assert_eq!(
+        listed(host.tags().block_entity_type_tags("minecraft:furnace")),
+        Some(vec![machines])
+    );
+    assert_eq!(
+        listed(host.tags().block_entity_type_tags("minecraft:hopper")),
+        Some(Vec::new())
+    );
     guest::set_transport(None);
 }

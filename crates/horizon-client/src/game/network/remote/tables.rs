@@ -4,10 +4,10 @@ use horizon_client::items::Items;
 use horizon_protocol::registry::Dynamic;
 use std::{collections::HashMap, sync::Arc};
 impl Game<'_> {
-    /// The game's items with the server's block, item and entity type tags,
-    /// by name: what a remote client's gameplay reads (`world_items!`), the
-    /// redirectable tag included. The window's own server thread plays with
-    /// the world's tables instead.
+    /// The game's items with the server's block, item, entity type and block
+    /// entity type tags, by name: what a remote client's gameplay reads
+    /// (`world_items!`), the redirectable tag included. The window's own server
+    /// thread plays with the world's tables instead.
     pub(in crate::game) fn server_items(&self, registries: &Dynamic) -> Option<Arc<Items>> {
         let r = self.remote.as_ref().filter(|_| self.integrated.is_none())?;
         let names = |registry: &str| -> Option<HashMap<String, Vec<String>>> {
@@ -29,10 +29,11 @@ impl Game<'_> {
                 });
             Some(tags.collect())
         };
-        let (blocks, items, entities) = (
+        let (blocks, items, entities, block_entities) = (
             names("minecraft:block"),
             names("minecraft:item"),
             names("minecraft:entity_type"),
+            names("minecraft:block_entity_type"),
         );
         let instruments: Vec<(&str, horizon_client::items::Instrument)> = registries
             .registries
@@ -47,10 +48,18 @@ impl Game<'_> {
                 ))
             })
             .collect();
-        if blocks.is_none() && items.is_none() && entities.is_none() && instruments.is_empty() {
+        if blocks.is_none()
+            && items.is_none()
+            && entities.is_none()
+            && block_entities.is_none()
+            && instruments.is_empty()
+        {
             return None;
         }
-        let mut table = self.res.items().with_tags(blocks, items, entities);
+        let mut table = self
+            .res
+            .items()
+            .with_tags(blocks, items, entities, block_entities);
         for (name, instrument) in instruments {
             table.instruments.insert(name.to_owned(), instrument);
         }

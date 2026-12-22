@@ -592,6 +592,19 @@ pub struct Items {
     /// Entity type tag name -> member type ids, a world's data packs' over the game's own
     /// (`TagLoader.loadTagsForExistingRegistries`): what `Entity.is(TagKey)` reads.
     pub entity_type_tags: Arc<HashMap<String, HashSet<String>>>,
+    /// Block entity type tag name -> member type ids, a world's data packs' over the game's
+    /// own: what a mod listing a block entity type's tags reads.
+    pub block_entity_type_tags: Arc<HashMap<String, HashSet<String>>>,
+    /// Entity type tags in `TagLoader` order (nested tags expanded in place, first occurrence
+    /// kept): the order `LootTags::members` reports.
+    pub entity_type_tag_order: HashMap<String, Vec<String>>,
+    /// Block entity type tags in the same order.
+    pub block_entity_type_tag_order: HashMap<String, Vec<String>>,
+    /// Whether the entity type tag table is authoritative. A remote client clears this when
+    /// its server's tags did not name the registry.
+    pub entity_type_tags_available: bool,
+    /// Whether the block entity type tag table is authoritative.
+    pub block_entity_type_tags_available: bool,
     loot: Arc<horizon_world::loot::LootTables>,
     /// `Registries.PREDICATE`: what a table's string condition names, which a
     /// pack replaces or adds to (`LootItemCondition.CODEC`).
@@ -609,15 +622,15 @@ pub struct Items {
     pub enchantments: Arc<crate::enchant::Enchantments>,
 }
 impl Items {
-    /// This table with a server's block, item and entity type tags in place
-    /// of its own (`ClientboundUpdateTagsPacket`): each tag's members in the
-    /// order sent, which is `TagLoader`'s. `None` keeps this table's tags of
-    /// that kind.
+    /// This table with a server's block, item, entity type and block entity type tags in
+    /// place of its own (`ClientboundUpdateTagsPacket`): each tag's members in the order
+    /// sent, which is `TagLoader`'s. `None` keeps this table's tags of that kind.
     pub fn with_tags(
         &self,
         block_tags: Option<HashMap<String, Vec<String>>>,
         item_tags: Option<HashMap<String, Vec<String>>>,
         entity_type_tags: Option<HashMap<String, Vec<String>>>,
+        block_entity_type_tags: Option<HashMap<String, Vec<String>>>,
     ) -> Self {
         let mut items = self.clone();
         if let Some(tags) = block_tags {
@@ -636,10 +649,21 @@ impl Items {
         }
         if let Some(tags) = entity_type_tags {
             items.entity_type_tags = Arc::new(
-                tags.into_iter()
-                    .map(|(name, members)| (name, members.into_iter().collect()))
+                tags.iter()
+                    .map(|(name, members)| (name.clone(), members.iter().cloned().collect()))
                     .collect(),
             );
+            items.entity_type_tag_order = tags;
+            items.entity_type_tags_available = true;
+        }
+        if let Some(tags) = block_entity_type_tags {
+            items.block_entity_type_tags = Arc::new(
+                tags.iter()
+                    .map(|(name, members)| (name.clone(), members.iter().cloned().collect()))
+                    .collect(),
+            );
+            items.block_entity_type_tag_order = tags;
+            items.block_entity_type_tags_available = true;
         }
         items
     }
@@ -763,10 +787,14 @@ pub fn load_tags(
     kind: &str,
     overlay: &PackOverlay,
 ) -> Result<HashMap<String, HashSet<String>>> {
-    Ok(load_tag_lists(root, kind, overlay)?
-        .into_iter()
-        .map(|(k, v)| (k, v.into_iter().collect()))
-        .collect())
+    Ok(tag_sets(&load_tag_lists(root, kind, overlay)?))
+}
+/// The same tags as sets, for membership reads over an ordered tag map.
+pub(crate) fn tag_sets(lists: &HashMap<String, Vec<String>>) -> HashMap<String, HashSet<String>> {
+    lists
+        .iter()
+        .map(|(name, members)| (name.clone(), members.iter().cloned().collect()))
+        .collect()
 }
 /// The fluid tags of `root` and `overlay` (`data/<ns>/tags/fluid`): each tag
 /// id to the fluids it names, in the sources' order. What a recipe load puts
@@ -950,9 +978,10 @@ fn declared_fluid_ids() -> Vec<String> {
 /// The ids of the built-in registry `kind`'s tags name, which a tag's
 /// elements are checked against (`ElementLookup.fromFrozenRegistry`): the
 /// blocks, items and fluids of `command-registries.json`, which content mods'
-/// join, the entity types of `entity-types.json`, which holds the mods'
-/// too, and the bootstrap potions. None for a data-driven registry, or a
-/// root without the export: then every element is taken.
+/// join, the entity types of `entity-types.json` and the block entity types of
+/// `registries.json`, which hold the mods' too, and the bootstrap potions. None
+/// for a data-driven registry, or a root without the export: then every element
+/// is taken.
 fn frozen_registry_ids(root: &Path, kind: &str) -> Option<HashSet<String>> {
     let qualify = |id: &str| {
         if id.contains(':') {
@@ -983,7 +1012,25 @@ fn frozen_registry_ids(root: &Path, kind: &str) -> Option<HashSet<String>> {
             .ok()?;
         return Some(rows.keys().map(|id| qualify(id)).collect());
     }
-    if !matches!(kind, "block" | "item" | "fluid" | "entity_type") {
+    if kind == "block_entity_type"
+        && let Ok(bytes) = fs::read(root.join("registries.json"))
+    {
+        #[derive(serde::Deserialize)]
+        struct Registry {
+            #[serde(default)]
+            entries: HashMap<String, serde::de::IgnoredAny>,
+        }
+        let rows: HashMap<String, Registry> = serde_json::from_slice(&bytes)
+            .inspect_err(|e| log::warn!("Horizon: registries.json is unreadable: {e}"))
+            .ok()?;
+        if let Some(registry) = rows.get("minecraft:block_entity_type") {
+            return Some(registry.entries.keys().map(|id| qualify(id)).collect());
+        }
+    }
+    if !matches!(
+        kind,
+        "block" | "item" | "fluid" | "entity_type" | "block_entity_type"
+    ) {
         return None;
     }
     #[derive(serde::Deserialize)]
@@ -1177,7 +1224,10 @@ impl Items {
         overlay: &PackOverlay,
         defaults: &ItemDefaults,
     ) -> Result<Self> {
-        let entity_tags = load_tags(root, "entity_type", overlay)?;
+        let entity_tag_order = load_tag_lists(root, "entity_type", overlay)?;
+        let entity_tags = tag_sets(&entity_tag_order);
+        let block_entity_tag_order = load_tag_lists(root, "block_entity_type", overlay)?;
+        let block_entity_tags = tag_sets(&block_entity_tag_order);
         let by_item = |name: &str| -> Result<HashMap<String, String>> {
             let path = root.join(name);
             match fs::read(&path) {
@@ -1447,6 +1497,11 @@ impl Items {
             structure_tag_order: load_tag_lists(root, "worldgen/structure", overlay)?,
             potion_tag_order: load_tag_lists(root, "potion", overlay)?,
             entity_type_tags: Arc::new(entity_tags),
+            entity_type_tag_order: entity_tag_order,
+            entity_type_tags_available: true,
+            block_entity_type_tags: Arc::new(block_entity_tags),
+            block_entity_type_tag_order: block_entity_tag_order,
+            block_entity_type_tags_available: true,
             loot,
             predicates: Arc::new(predicates),
             songs: load_songs(root, overlay),
@@ -1539,6 +1594,11 @@ impl Items {
             structure_tag_order: HashMap::new(),
             potion_tag_order: HashMap::new(),
             entity_type_tags: Default::default(),
+            entity_type_tag_order: HashMap::new(),
+            entity_type_tags_available: true,
+            block_entity_type_tags: Default::default(),
+            block_entity_type_tag_order: HashMap::new(),
+            block_entity_type_tags_available: true,
             loot: Default::default(),
             predicates: Default::default(),
             songs: HashMap::new(),

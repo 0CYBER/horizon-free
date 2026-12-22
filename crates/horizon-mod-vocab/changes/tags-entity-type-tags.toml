@@ -1,0 +1,5 @@
+ids = [
+    "method:Tags::entity_type_tags",
+    "method:Tags::block_entity_type_tags",
+]
+why = "Adds Tags::entity_type_tags and Tags::block_entity_type_tags (mirroring vanilla Holder.tags() for entity types and block entity types) so mods can list the tags an entity type or block entity type is in without knowing tag names."

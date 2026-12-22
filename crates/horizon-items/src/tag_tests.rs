@@ -330,6 +330,51 @@ fn pack_block_tag_missing_a_required_block_is_omitted() {
     assert_eq!(loaded["minecraft:logs"], ["minecraft:oak_log"]);
 }
 
+/// Block entity type tags resolve against `registries.json` entries,
+/// including content mods' types: an optional unknown member drops, a
+/// required unknown member omits the whole tag, and registered members stay.
+#[test]
+fn block_entity_tag_members_validate_against_registries_json() {
+    let root = std::env::temp_dir().join(format!(
+        "horizon-tag-block-entity-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("data/minecraft/tags/block_entity_type")).unwrap();
+    fs::write(
+        root.join("registries.json"),
+        json!({"minecraft:block_entity_type": {"entries": {
+            "minecraft:furnace": {},
+            "test:machine": {}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let files = [
+        tag(
+            "block_entity_type",
+            "minecraft:machines",
+            vec![json!({"replace": true, "values": [
+                "minecraft:furnace",
+                "test:machine",
+                {"id": "test:absent", "required": false}
+            ]})],
+        ),
+        tag(
+            "block_entity_type",
+            "minecraft:broken",
+            vec![json!({"values": ["minecraft:furnace", "test:absent"]})],
+        ),
+    ];
+    let loaded = load_tag_lists(&root, "block_entity_type", &PackOverlay::new(&files)).unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        loaded["minecraft:machines"],
+        ["minecraft:furnace", "test:machine"]
+    );
+    assert!(!loaded.contains_key("minecraft:broken"));
+}
+
 /// A goat-horn instrument tag naming an instrument no pack defines: an
 /// optional element adds nothing, a required one fails its tag (which
 /// `TagLoader.build` omits, publishing only built tags), and pack-defined

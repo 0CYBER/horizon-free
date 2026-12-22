@@ -325,6 +325,7 @@ fn a_remote_players_list_on_the_host_is_the_clients() {
             vec![names[1].to_owned(), names[2].to_owned()],
         )])),
         None,
+        None,
     );
     let files = [
         (

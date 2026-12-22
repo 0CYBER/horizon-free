@@ -20,7 +20,7 @@ pub use loot_tags::LootTags;
 use serde_json::Value;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::Path,
     sync::{Arc, Mutex, Weak},
@@ -438,6 +438,72 @@ impl Enchantment {
 #[path = "loot/holder_sets.rs"]
 mod holder_sets;
 
+/// Entity type and block entity type ids registered by the root, from
+/// `entity-types.json` and `registries.json` (which hold content mods'), then
+/// `command-registries.json`'s `by_registry`. A registry with no export is absent:
+/// its tag members are then kept without filtering.
+fn known_tag_members(root: &Path) -> HashMap<String, HashSet<String>> {
+    #[derive(serde::Deserialize)]
+    struct Registry {
+        #[serde(default)]
+        entries: HashMap<String, serde::de::IgnoredAny>,
+    }
+    let qualify = |id: &str| {
+        if id.contains(':') {
+            id.to_owned()
+        } else {
+            format!("minecraft:{id}")
+        }
+    };
+    let mut known = HashMap::new();
+    if let Ok(bytes) = fs::read(root.join("entity-types.json"))
+        && let Ok(rows) = serde_json::from_slice::<HashMap<String, serde::de::IgnoredAny>>(&bytes)
+    {
+        known.insert(
+            "entity_type".to_owned(),
+            rows.keys().map(|id| qualify(id)).collect(),
+        );
+    }
+    if let Ok(bytes) = fs::read(root.join("registries.json"))
+        && let Ok(rows) = serde_json::from_slice::<HashMap<String, Registry>>(&bytes)
+    {
+        if !known.contains_key("entity_type")
+            && let Some(registry) = rows.get("minecraft:entity_type")
+        {
+            known.insert(
+                "entity_type".to_owned(),
+                registry.entries.keys().map(|id| qualify(id)).collect(),
+            );
+        }
+        if let Some(registry) = rows.get("minecraft:block_entity_type") {
+            known.insert(
+                "block_entity_type".to_owned(),
+                registry.entries.keys().map(|id| qualify(id)).collect(),
+            );
+        }
+    }
+    if let Ok(bytes) = fs::read(root.join("command-registries.json"))
+        && let Ok(report) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(by_registry) = report["by_registry"].as_object()
+    {
+        for (kind, registry) in [
+            ("entity_type", "minecraft:entity_type"),
+            ("block_entity_type", "minecraft:block_entity_type"),
+        ] {
+            if known.contains_key(kind) {
+                continue;
+            }
+            if let Some(ids) = by_registry.get(registry).and_then(|r| r["ids"].as_array()) {
+                known.insert(
+                    kind.to_owned(),
+                    ids.iter().filter_map(Value::as_str).map(&qualify).collect(),
+                );
+            }
+        }
+    }
+    known
+}
+
 /// Loot tables, items, enchantments and the tags they reference.
 pub struct LootData {
     holder_sets: holder_sets::Binding,
@@ -454,6 +520,8 @@ pub struct LootData {
     primary_answers: crate::enchantment_answers::EnchantmentAnswerTable,
     /// Tag files' layers by (registry, tag id).
     tags: HashMap<(String, String), crate::tag_layers::TagLayers>,
+    /// Entity type and block entity type ids `tag` filters members against.
+    tag_members_known: HashMap<String, HashSet<String>>,
     /// Frozen registry and resolved tag membership for this load.
     damage_types: Option<crate::damage_source::Catalog>,
     /// Smelting recipes in recipe id order: (ingredient, result, result count).
@@ -1883,6 +1951,7 @@ impl LootData {
             "enchantment",
             "instrument",
             "entity_type",
+            "block_entity_type",
             "damage_type",
             // What a `villager/variant` predicate's holder set names.
             "villager_type",
@@ -1930,6 +1999,7 @@ impl LootData {
             })
             .collect();
         let binding = holder_sets::Binding::load(root, overlay, &items, &enchantments)?;
+        let tag_members_known = known_tag_members(root);
         let mut loaded = Self {
             holder_sets: Default::default(),
             tables,
@@ -1941,6 +2011,7 @@ impl LootData {
             support_answers: Default::default(),
             primary_answers: Default::default(),
             tags,
+            tag_members_known,
             damage_types,
             smelting,
         };
@@ -2079,9 +2150,14 @@ impl LootData {
         chance
     }
     /// Tag members in tag order (nested tags expanded in place, duplicates
-    /// dropped).
+    /// dropped). Entity type and block entity type members outside the loaded
+    /// registry are absent, like `ElementLookup`.
     fn tag(&self, registry: &str, name: &str) -> Vec<String> {
-        loot_tags::members(&self.tags, registry, name)
+        let mut members = loot_tags::members(&self.tags, registry, name);
+        if let Some(known) = self.tag_members_known.get(registry) {
+            members.retain(|member| known.contains(member));
+        }
+        members
     }
     /// The tag names of `registry` the tag files declare, sorted.
     fn tag_names_of(&self, registry: &str) -> Vec<String> {

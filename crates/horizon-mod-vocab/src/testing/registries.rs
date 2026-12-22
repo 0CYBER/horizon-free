@@ -203,6 +203,12 @@ impl crate::Tags for FakeRegistries {
         crate::parts::resolved_fluids().get()?;
         Some(Vec::new())
     }
+    fn entity_type_tags(&self, _: &str) -> Option<Vec<crate::TagKey>> {
+        Some(Vec::new())
+    }
+    fn block_entity_type_tags(&self, _: &str) -> Option<Vec<crate::TagKey>> {
+        Some(Vec::new())
+    }
     fn item_tag_names(&self) -> Option<Vec<crate::Identifier>> {
         crate::parts::installed()?.resolved_items.get()?;
         Some(Vec::new())
