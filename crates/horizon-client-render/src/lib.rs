@@ -49,6 +49,7 @@ pub mod environment;
 pub mod extras;
 pub(crate) mod extras_ui;
 pub mod fast_hash;
+pub(crate) mod fast_round;
 pub mod fluid_render;
 pub mod fog;
 pub mod font;

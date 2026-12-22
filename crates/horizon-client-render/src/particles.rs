@@ -493,7 +493,8 @@ pub fn destroy_positions(
 ) {
     for b in boxes {
         let widths: [f64; 3] = array::from_fn(|i| (b[i + 3] - b[i]).min(1.0));
-        let counts: [usize; 3] = widths.map(|w| ((w / 0.25).ceil() as usize).max(2));
+        let counts: [usize; 3] =
+            widths.map(|w| crate::fast_round::ceil_f64_to_i32(w / 0.25).max(2) as usize);
         for x in 0..counts[0] {
             for y in 0..counts[1] {
                 for z in 0..counts[2] {
@@ -1016,9 +1017,9 @@ impl<'a> ParticleLevel<'a> {
     #[inline(always)]
     pub(crate) fn block_at(p: [f64; 3]) -> [i32; 3] {
         [
-            p[0].floor() as i32,
-            p[1].floor() as i32,
-            p[2].floor() as i32,
+            crate::fast_round::floor_f64_to_i32(p[0]),
+            crate::fast_round::floor_f64_to_i32(p[1]),
+            crate::fast_round::floor_f64_to_i32(p[2]),
         ]
     }
     #[inline(always)]
@@ -3520,7 +3521,9 @@ impl ParticleEngine {
                 let (jr, jg, jb) = (jitter(r), jitter(r), jitter(r));
                 // `ARGB.scaleRGB` on the 8-bit channels.
                 let scaled = |c: f32, s: f32| {
-                    ((((c * 255.0).round() as i32) as f32 * s) as i32).clamp(0, 255) as f32 / 255.0
+                    ((crate::fast_round::round_f32_to_i32(c * 255.0) as f32 * s) as i32)
+                        .clamp(0, 255) as f32
+                        / 255.0
                 };
                 q.set_color(
                     scaled(o.color[0], jr),
@@ -4612,7 +4615,8 @@ impl ParticleEngine {
                         (colors[0] >> shift & 255) as i32,
                         (colors[1] >> shift & 255) as i32,
                     );
-                    (a + (normalized * (b - a) as f32).floor() as i32) as f32 / 255.0
+                    (a + crate::fast_round::floor_f32_to_i32(normalized * (b - a) as f32)) as f32
+                        / 255.0
                 };
                 p.set_color(lerp(16), lerp(8), lerp(0));
                 p.rgba[3] = lerp(24);

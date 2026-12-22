@@ -103,9 +103,7 @@ pub struct TerrainVertex {
 /// result), the fraction is exact below 2^23, and every float above is whole.
 #[inline]
 fn round_to_u16(v: f32) -> u16 {
-    let v = v.clamp(0.0, f32::from(u16::MAX));
-    let whole = v as u32;
-    (whole + u32::from(v - whole as f32 >= 0.5)) as u16
+    crate::fast_round::round_f32_to_u16(v)
 }
 /// Fixed-point steps per unit of `TerrainVertex` UVs, which span `[0, 2)`.
 pub const UV_STEPS: f32 = 32768.0;
@@ -577,7 +575,7 @@ impl QuadLook {
         let ao = |i: usize| (self.0[1] >> (8 * i) & 255) as f32;
         let corners = at.map(|(s, t)| {
             let w = bilinear_weights(s, t);
-            (0..4).map(|i| w[i] * ao(i)).sum::<f32>().round() as u32
+            crate::fast_round::round_f32_to_u32((0..4).map(|i| w[i] * ao(i)).sum::<f32>())
         });
         let ao = corners
             .iter()
@@ -3471,7 +3469,7 @@ impl Mesher<'_> {
             };
             let p = q.positions[i];
             let color = if self.separate_ao {
-                let ao_byte = (ao_factor[i] * 255.0).round().clamp(0.0, 255.0) as u32;
+                let ao_byte = u32::from(crate::fast_round::round_f32_to_u8(ao_factor[i] * 255.0));
                 ao_byte << 24 | (pack_rgb(rgb) & 0x00FF_FFFF)
             } else if self.shader_pack {
                 for_shaders_format(emitting(pack_rgb(rgb), tier), None)
@@ -3757,7 +3755,10 @@ fn bilinear(c: &[(TerrainVertex, [f32; 2]); 4], s: f32, t: f32) -> (TerrainVerte
     // Packed bytes (colour, light) blend one by one.
     let bytes = |field: fn(&TerrainVertex) -> u32, count: u32| {
         (0..count)
-            .map(|k| (mix(&|c| (field(&c.0) >> (8 * k) & 255) as f32).round() as u32) << (8 * k))
+            .map(|k| {
+                crate::fast_round::round_f32_to_u32(mix(&|c| (field(&c.0) >> (8 * k) & 255) as f32))
+                    << (8 * k)
+            })
             .sum::<u32>()
     };
     let color = bytes(|v| v.color, 4);

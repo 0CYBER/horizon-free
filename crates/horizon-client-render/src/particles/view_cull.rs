@@ -50,7 +50,7 @@ impl ParticleSectionFrustumCache {
         if !radius.is_finite() || radius < 0.0 || radius * 4.0 > f64::from(i32::MAX) {
             return SectionFrustumResult::Intersects;
         }
-        let radius_quarters = (radius * 4.0).ceil() as i32;
+        let radius_quarters = crate::fast_round::ceil_f64_to_i32(radius * 4.0);
         let hash = (section[0] as u32).wrapping_mul(73_856_093)
             ^ (section[1] as u32).wrapping_mul(19_349_663)
             ^ (section[2] as u32).wrapping_mul(83_492_791)
@@ -94,11 +94,11 @@ impl ParticleSectionFrustumCache {
 fn world_section(position: [f64; 3]) -> Option<[i32; 3]> {
     let mut block = [0; 3];
     for axis in 0..3 {
-        let value = position[axis].floor();
-        if !value.is_finite() || value < f64::from(i32::MIN) || value > f64::from(i32::MAX) {
+        let x = position[axis];
+        if !x.is_finite() || x < f64::from(i32::MIN) || x >= f64::from(i32::MAX) + 1.0 {
             return None;
         }
-        block[axis] = value as i32;
+        block[axis] = crate::fast_round::floor_f64_to_i32(x);
     }
     Some([block[0] >> 4, block[1] >> 4, block[2] >> 4])
 }

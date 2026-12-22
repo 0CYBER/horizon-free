@@ -469,11 +469,20 @@ fn flat_vertices<'a>(
     }
 }
 
-/// Sentinel `index_page` in `draw_pages` for order-independent translucent draws
-/// (OIT): vertices still come from `translucent_arena`, while indices come from
-/// the shared sequential quad index buffer `self.indices` (no CPU sort or
-/// `sorted_indices` page switches).
+/// Sentinel `index_page` in `draw_pages` for translucent draws that bind the
+/// shared sequential quad index buffer `self.indices` directly (order-independent
+/// transparency and flat `Centers::Coplanar` sections): vertices still come from
+/// `translucent_arena`, with zero per-section `sorted_indices` VRAM allocation,
+/// CPU upload, or `sorted_indices` page switches.
 const UNSORTED_TRANSLUCENT_INDEX: u32 = u32::MAX;
+
+/// Whether a section with `translucent` quads needs a dedicated slice in
+/// `sorted_indices`: coplanar horizontal sections draw in exact order directly
+/// through `UNSORTED_TRANSLUCENT_INDEX` (`self.indices`).
+#[inline]
+fn needs_sorted_indices(translucent: u32, sort: &translucency::SortState) -> bool {
+    translucent > 0 && !sort.is_coplanar()
+}
 
 /// The world's section lists and the arena pages they draw from, borrowed apart from the rest
 /// of the renderer: a shader pack's shadow passes draw the light's lists through them.
@@ -6923,7 +6932,9 @@ impl Renderer {
             }
             _ => (page, start + solid_slots),
         };
-        let sorted_indices = if translucent > 0 {
+        let sort =
+            translucency::SortState::from_quads(mesh.translucent.as_chunks::<4>().0, |v| v.pos);
+        let sorted_indices = if needs_sorted_indices(translucent, &sort) {
             let indices =
                 self.sorted_indices
                     .alloc(&self.device, encoder, u64::from(translucent) * 6);
@@ -7090,9 +7101,7 @@ impl Renderer {
             },
             translucent,
             has_opaque_translucent,
-            sort: translucency::SortState::from_quads(mesh.translucent.as_chunks::<4>().0, |v| {
-                v.pos
-            }),
+            sort,
             sorted_indices,
             flat_id,
             gpu_id: None,
@@ -11565,28 +11574,33 @@ impl Renderer {
         self.translucency_cursor %= count.max(1);
         for (i, v) in visible.iter().enumerate().rev() {
             let s = self.sections.get_mut(v.slot);
-            if let Some((index_page, index_start)) = s.sorted_indices {
-                any_opaque_translucent |= s.has_opaque_translucent;
-                let (page, first) = s.translucent_at;
-                if oit_unsorted && s.translucent <= self.index_quads {
+            if s.translucent == 0 {
+                continue;
+            }
+            any_opaque_translucent |= s.has_opaque_translucent;
+            let (page, first) = s.translucent_at;
+            if (s.sorted_indices.is_none() || oit_unsorted) && s.translucent <= self.index_quads {
+                if oit_unsorted && s.sorted_indices.is_some() {
                     // The cached order goes stale while sorting is skipped:
                     // forget it so the first classic frame after OIT resorts
                     // instead of reusing the pre-OIT order.
                     s.sort.forget();
-                    let pages = (page, Some(UNSORTED_TRANSLUCENT_INDEX));
-                    if let Some(first_pages) = oit_first_page {
-                        oit_multi_page |= pages != first_pages;
-                    } else {
-                        oit_first_page = Some(pages);
-                    }
-                    self.translucent_draws.push((
-                        v.distance,
-                        i,
-                        [s.translucent * 6, 1, 0, first as u32, i as u32],
-                        pages,
-                    ));
-                    continue;
                 }
+                let pages = (page, Some(UNSORTED_TRANSLUCENT_INDEX));
+                if let Some(first_pages) = oit_first_page {
+                    oit_multi_page |= pages != first_pages;
+                } else {
+                    oit_first_page = Some(pages);
+                }
+                self.translucent_draws.push((
+                    v.distance,
+                    i,
+                    [s.translucent * 6, 1, 0, first as u32, i as u32],
+                    pages,
+                ));
+                continue;
+            }
+            if let Some((index_page, index_start)) = s.sorted_indices {
                 let nearby = (v.key.0 - camera_section.0).abs() <= 2
                     && (v.key.1 - camera_section.1).abs() <= 2
                     && (v.key.2 - camera_section.2).abs() <= 2;
@@ -11635,27 +11649,32 @@ impl Renderer {
             let instance = visible.len() + i;
             let tile = self.lods.get_mut(&v.key).expect("visible resident tile");
             let s = tile.drawn_mut();
-            if let Some((index_page, index_start)) = s.sorted_indices {
-                any_opaque_translucent |= s.has_opaque_translucent;
-                let (page, first) = s.translucent_at;
-                if oit_unsorted && s.translucent <= self.index_quads {
+            if s.translucent == 0 {
+                continue;
+            }
+            any_opaque_translucent |= s.has_opaque_translucent;
+            let (page, first) = s.translucent_at;
+            if (s.sorted_indices.is_none() || oit_unsorted) && s.translucent <= self.index_quads {
+                if oit_unsorted && s.sorted_indices.is_some() {
                     // As for sections above: the cached order goes stale
                     // while sorting is skipped under OIT.
                     s.sort.forget();
-                    let pages = (page, Some(UNSORTED_TRANSLUCENT_INDEX));
-                    if let Some(first_pages) = oit_first_page {
-                        oit_multi_page |= pages != first_pages;
-                    } else {
-                        oit_first_page = Some(pages);
-                    }
-                    self.translucent_draws.push((
-                        v.distance,
-                        instance,
-                        [s.translucent * 6, 1, 0, first as u32, instance as u32],
-                        pages,
-                    ));
-                    continue;
                 }
+                let pages = (page, Some(UNSORTED_TRANSLUCENT_INDEX));
+                if let Some(first_pages) = oit_first_page {
+                    oit_multi_page |= pages != first_pages;
+                } else {
+                    oit_first_page = Some(pages);
+                }
+                self.translucent_draws.push((
+                    v.distance,
+                    instance,
+                    [s.translucent * 6, 1, 0, first as u32, instance as u32],
+                    pages,
+                ));
+                continue;
+            }
+            if let Some((index_page, index_start)) = s.sorted_indices {
                 let scheduled = (instance + count - self.translucency_cursor) % count < budget;
                 if (!s.sort.is_sorted() || scheduled)
                     && let Some(indices) = s.sort.update_lod(
@@ -11753,17 +11772,18 @@ impl Renderer {
                 });
                 let len = self.draws.len() - before;
                 self.shadow_runs.push(distance, s.page, before, len, [0; 3]);
-                if let Some((index_page, index_start)) = s.sorted_indices {
+                if s.translucent > 0 {
                     let (page, start) = s.translucent_at;
+                    let (index_page, index_start) = match s.sorted_indices {
+                        Some((p, off)) => (p, off as u32),
+                        None if s.translucent <= self.index_quads => {
+                            (UNSORTED_TRANSLUCENT_INDEX, 0)
+                        }
+                        None => continue,
+                    };
                     shadow_translucent.push((
                         distance,
-                        [
-                            s.translucent * 6,
-                            1,
-                            index_start as u32,
-                            start as u32,
-                            instance,
-                        ],
+                        [s.translucent * 6, 1, index_start, start as u32, instance],
                         (page, Some(index_page)),
                     ));
                 }
@@ -11803,7 +11823,13 @@ impl Renderer {
         let shadow_translucent = self.draws.len() as u32 - shadow_first - shadow_solid;
         // Each world view's draws after them (`view_sections`).
         let (lists, draws) = (&mut self.world_views.sections, &mut self.draws);
-        lists.push_draws(&self.sections, draws, &mut self.draw_pages, viewed as u32);
+        lists.push_draws(
+            &self.sections,
+            draws,
+            &mut self.draw_pages,
+            self.index_quads,
+            viewed as u32,
+        );
         laps.lap("r_nearby");
         // Metal replays a multi-draw as one draw call per entry.
         let mut section_draw_calls = if self.multi_draw && self.info.backend != wgpu::Backend::Metal

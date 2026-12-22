@@ -64,8 +64,10 @@ pub fn fluid_box(
     {
         return false;
     }
-    let tiles =
-        std::array::from_fn::<_, 3, _>(|i| (bounds[i + 3].ceil() - bounds[i].floor()) as u64);
+    let tiles = std::array::from_fn::<_, 3, _>(|i| {
+        (crate::fast_round::ceil_f32_to_i32(bounds[i + 3])
+            - crate::fast_round::floor_f32_to_i32(bounds[i])) as u64
+    });
     let quads = tiles[0] * tiles[1] * 2
         + tiles[1] * tiles[2] * 2
         + tiles[0] * tiles[2] * if options.render_bottom { 2 } else { 1 };
@@ -95,20 +97,24 @@ fn tiled_face(out: &mut impl FnMut(FluidVertex), side: Direction, face: [f32; 5]
     let lerp = |v| v + shrink * (0.5 - v);
     let mut a = a0;
     while a < a1 {
-        let end_a = (a.floor() + 1.0).min(a1);
+        let a_floor = crate::fast_round::floor_f32_to_i32(a) as f32;
+        let end_a = (a_floor + 1.0).min(a1);
         let (u0, u1) = if matches!(side, Direction::North | Direction::East) {
-            (end_a.ceil() - end_a, end_a.ceil() - a)
+            let end_a_ceil = crate::fast_round::ceil_f32_to_i32(end_a) as f32;
+            (end_a_ceil - end_a, end_a_ceil - a)
         } else {
-            (a - a.floor(), end_a - a.floor())
+            (a - a_floor, end_a - a_floor)
         };
         let (u0, u1) = (lerp(u0), lerp(u1));
         let mut b = b0;
         while b < b1 {
-            let end_b = (b.floor() + 1.0).min(b1);
+            let b_floor = crate::fast_round::floor_f32_to_i32(b) as f32;
+            let end_b = (b_floor + 1.0).min(b1);
             let (v0, v1) = if side == Direction::Up {
-                (b - b.floor(), end_b - b.floor())
+                (b - b_floor, end_b - b_floor)
             } else {
-                (end_b.ceil() - end_b, end_b.ceil() - b)
+                let end_b_ceil = crate::fast_round::ceil_f32_to_i32(end_b) as f32;
+                (end_b_ceil - end_b, end_b_ceil - b)
             };
             let (v0, v1) = (lerp(v0), lerp(v1));
             let positions = match side {

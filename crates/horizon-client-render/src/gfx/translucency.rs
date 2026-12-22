@@ -42,7 +42,7 @@ fn dist_key(d2: f32) -> u32 {
 
 #[inline(always)]
 fn encode_compact(v: f32) -> u16 {
-    ((v + COMPACT_OFFSET) * COMPACT_SCALE).round() as u16
+    crate::fast_round::round_f32_to_u16((v + COMPACT_OFFSET) * COMPACT_SCALE)
 }
 
 #[inline(always)]
@@ -85,8 +85,8 @@ fn quads_are_coplanar_horizontal<T>(quads: &[[T; 4]], pos: &impl Fn(&T) -> [f32;
         let c = quad_center(p0, p2);
         (0.0..=16.0).contains(&c[0])
             && (0.0..=16.0).contains(&c[2])
-            && c[0].fract() == 0.5
-            && c[2].fract() == 0.5
+            && c[0] - (c[0] as u32) as f32 == 0.5
+            && c[2] - (c[2] as u32) as f32 == 0.5
             && [p0, p1, p2, p3]
                 .iter()
                 .all(|p| (p[0] - c[0]).abs() <= 0.5 && (p[2] - c[2]).abs() <= 0.5)
@@ -313,6 +313,13 @@ impl SortState {
         self.sorted
     }
 
+    /// Whether every quad lies on one disjoint horizontal plane, so the shared
+    /// sequential quad index buffer draws it in exact order with no per-section
+    /// sorted-index allocation or upload.
+    pub fn is_coplanar(&self) -> bool {
+        matches!(self.centers, Centers::Coplanar(_))
+    }
+
     /// Sorted again when next drawn: a frame given up (#13624) dropped the last order's upload.
     pub fn forget(&mut self) {
         self.sorted = false;
@@ -347,7 +354,7 @@ impl SortState {
             self.sorted = true;
             return Some(sorter.identity(quads));
         }
-        let block = camera.map(|v| v.floor() as i32);
+        let block = camera.map(crate::fast_round::floor_f64_to_i32);
         if self.sorted && self.last_block == block {
             return None;
         }
@@ -373,7 +380,7 @@ impl SortState {
             self.sorted = true;
             return Some(sorter.identity(quads));
         }
-        let block = camera.map(|v| v.floor() as i32);
+        let block = camera.map(crate::fast_round::floor_f64_to_i32);
         let pov = std::array::from_fn(|i| ((block[i] >> 4) - (origin[i] >> 4)).clamp(-1, 1) as i8);
         if self.sorted && self.last_pov == pov && (self.last_block == block || !pov.contains(&0)) {
             return None;
@@ -947,5 +954,88 @@ mod tests {
                 .unwrap()[0],
             0
         );
+    }
+
+    #[test]
+    fn encode_compact_matches_std_round_bit_exact() {
+        let reference = |v: f32| ((v + COMPACT_OFFSET) * COMPACT_SCALE).round() as u16;
+        // Full compact range including every 1/4096 half-way boundary and ULP neighbors.
+        for step in -16..=65_552i32 {
+            let base = step as f32 * (COMPACT_INV_SCALE * 0.5) - COMPACT_OFFSET;
+            for v in [base, base.next_up(), base.next_down()] {
+                assert_eq!(encode_compact(v), reference(v), "encode_compact({v:e})");
+            }
+        }
+        // Extreme, subnormal, and special IEEE-754 values.
+        for v in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -0.0,
+            0.0,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            COMPACT_MIN,
+            COMPACT_MIN.next_down(),
+            COMPACT_MIN.next_up(),
+            COMPACT_MAX,
+            COMPACT_MAX.next_down(),
+            COMPACT_MAX.next_up(),
+            -1000.0,
+            1000.0,
+        ] {
+            assert_eq!(encode_compact(v), reference(v), "encode_compact({v:e})");
+        }
+    }
+
+    #[test]
+    fn coplanar_skips_sorted_index_allocation_and_upload() {
+        let ocean = [
+            [
+                [0.0, 14.887_889, 0.0],
+                [0.0, 14.887_889, 1.0],
+                [1.0, 14.887_889, 1.0],
+                [1.0, 14.887_889, 0.0],
+            ],
+            [
+                [1.0, 14.887_889, 0.0],
+                [1.0, 14.887_889, 1.0],
+                [2.0, 14.887_889, 1.0],
+                [2.0, 14.887_889, 0.0],
+            ],
+        ];
+        let coplanar = SortState::from_quads(&ocean, |&p| p);
+        assert!(coplanar.is_coplanar());
+        assert!(!super::super::needs_sorted_indices(
+            ocean.len() as u32,
+            &coplanar
+        ));
+
+        // Non-coplanar vertical glass still allocates and uploads sorted indices.
+        let vertical = [
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+            [
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+        ];
+        let compact = SortState::from_quads(&vertical, |&p| p);
+        assert!(!compact.is_coplanar());
+        assert!(super::super::needs_sorted_indices(
+            vertical.len() as u32,
+            &compact
+        ));
+
+        // Empty sections allocate nothing.
+        let empty = SortState::from_quads::<[f32; 3]>(&[], |&p| p);
+        assert!(!empty.is_coplanar());
+        assert!(!super::super::needs_sorted_indices(0, &empty));
     }
 }

@@ -637,7 +637,7 @@ pub fn build_section_meshlets(
 
 /// Quantizes a float plane threshold [0.0..16.0] to a u8 in [0..255].
 fn quantize_plane(plane: f32) -> u8 {
-    (plane.clamp(0.0, 16.0) * (255.0 / 16.0)).round() as u8
+    crate::fast_round::round_f32_to_u8(plane.clamp(0.0, 16.0) * (255.0 / 16.0))
 }
 
 /// Slot mapping identical to mesher/sides.rs.

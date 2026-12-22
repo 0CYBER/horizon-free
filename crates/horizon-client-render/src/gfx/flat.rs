@@ -424,6 +424,9 @@ fn plan(
             }),
         }
         let (source, range) = match sorted {
+            Some(super::UNSORTED_TRANSLUCENT_INDEX) => {
+                (Source::Quads, [d[0], QUADS, d[3], total as u32])
+            }
             Some(p) => (Source::Sorted(p), [d[0], d[2], d[3], total as u32]),
             None if (phase1_draws..solid_draws).contains(&i) => (
                 Source::Seen,
@@ -1715,6 +1718,63 @@ mod tests {
         assert_eq!(ranges[4], [12, 6, 768, 60]);
         assert_eq!(ranges[8], [6, 0, 40, 72]);
         assert_eq!(ranges.len(), 12);
+    }
+
+    #[test]
+    fn plan_routes_unsorted_translucent_to_quads_without_sorted_buffer() {
+        let draws = [
+            [6, 1, 0, 0, 0],   // solid on page 0
+            [12, 1, 0, 64, 1], // coplanar translucent on translucent page 0
+            [6, 1, 18, 80, 2], // sorted translucent on translucent page 0, sorted page 0
+        ];
+        let pages = [
+            (0, None),
+            (0, Some(super::super::UNSORTED_TRANSLUCENT_INDEX)),
+            (0, Some(0)),
+        ];
+        let (mut calls, mut ranges, mut segments, mut by_source) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let planned = plan(
+            &draws,
+            &pages,
+            1,
+            1,
+            [draws.len(); MARKS],
+            [draws.len(), 0, 1],
+            0..0,
+            4,
+            |page, sorted| match sorted {
+                Some(_) => page + TRANSLUCENT_KEYS,
+                None => page,
+            },
+            &mut calls,
+            &mut ranges,
+            &mut segments,
+            &mut by_source,
+        );
+        assert_eq!(planned.total, 24);
+        assert_eq!(planned.solid_calls, 1);
+        // Both translucent draws share the translucent page key and merge into one call.
+        assert_eq!(
+            calls,
+            [
+                Call {
+                    page: 0,
+                    first: 0,
+                    count: 6,
+                },
+                Call {
+                    page: TRANSLUCENT_KEYS,
+                    first: 6,
+                    count: 18,
+                },
+            ]
+        );
+        // Coplanar translucent uses Source::Quads (never Source::Sorted(UNSORTED_TRANSLUCENT_INDEX)).
+        assert_eq!(segments, [(Source::Quads, 0, 2), (Source::Sorted(0), 4, 1)]);
+        assert_eq!(ranges[0], [6, QUADS, 0, 0]);
+        assert_eq!(ranges[1], [12, QUADS, 64, 6]);
+        assert_eq!(ranges[4], [6, 18, 80, 18]);
     }
 
     /// Metal's opaque pass draws the lists before `passes[0]`, its cutout

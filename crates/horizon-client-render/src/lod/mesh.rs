@@ -1141,8 +1141,9 @@ const MAX_PIECES: f32 = 4.0;
 /// Steps along a cell of a tile cut around finer terrain, at most.
 const MAX_STEPS: i32 = 32;
 fn emit(mesh: &mut SectionMesh, key: (FaceKey, impl Look), rect: Rect) {
-    let pieces = ((rect.u1 - rect.u0) / MAX_FACE).ceil() * ((rect.v1 - rect.v0) / MAX_FACE).ceil();
-    if pieces > MAX_PIECES {
+    let u_pieces = crate::fast_round::ceil_f32_to_i32((rect.u1 - rect.u0) / MAX_FACE).max(0) as u64;
+    let v_pieces = crate::fast_round::ceil_f32_to_i32((rect.v1 - rect.v0) / MAX_FACE).max(0) as u64;
+    if u_pieces * v_pieces > MAX_PIECES as u64 {
         let extent = (rect.u1 - rect.u0).max(rect.v1 - rect.v0);
         emit_quad(mesh, key, rect, (MAX_FACE / extent).min(1.0));
         return;
@@ -1200,10 +1201,7 @@ fn emit_quad(mesh: &mut SectionMesh, grouped: (FaceKey, impl Look), rect: Rect, 
         Direction::West | Direction::East => [pos[2], -pos[1]],
     });
     let corner = [0, 1].map(|i| {
-        uvs.iter()
-            .map(|uv| uv[i])
-            .fold(f32::INFINITY, f32::min)
-            .floor()
+        crate::fast_round::floor_f32(uvs.iter().map(|uv| uv[i]).fold(f32::INFINITY, f32::min))
     });
     out.extend(points.into_iter().zip(uvs).map(|(pos, uv)| {
         TerrainVertex::tiled(

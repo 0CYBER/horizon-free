@@ -105,7 +105,7 @@ impl AoInfo {
 }
 
 /// `CardinalLighting.DEFAULT`/`NETHER` by face.
-pub(super) fn cardinal(nether: bool, face: D) -> f32 {
+pub(super) const fn cardinal(nether: bool, face: D) -> f32 {
     match face {
         D::Down if nether => 0.9,
         D::Up if nether => 0.9,
@@ -118,7 +118,7 @@ pub(super) fn cardinal(nether: bool, face: D) -> f32 {
 /// A face's brightness when a shader pack lights the faces (`Mesher::shader_pack_lighting`): no
 /// directional shading, every face at the dimension's up-face value (1.0, the Nether's 0.9).
 /// Our probe pack's Iris 1.11.7 values fit this: 0.9 on every Nether face, 1.0 in the overworld.
-pub(super) fn pack_flat(nether: bool) -> f32 {
+pub(super) const fn pack_flat(nether: bool) -> f32 {
     cardinal(nether, D::Up)
 }
 /// The normals of `D`'s variants, in the order [`ADJACENCY`] is indexed by.

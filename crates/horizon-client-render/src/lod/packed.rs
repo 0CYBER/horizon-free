@@ -121,10 +121,7 @@ impl Face {
             Axis::X => [pos[2], -pos[1]],
         });
         let corner = [0, 1].map(|i| {
-            uvs.iter()
-                .map(|uv| uv[i])
-                .fold(f32::INFINITY, f32::min)
-                .floor()
+            crate::fast_round::floor_f32(uvs.iter().map(|uv| uv[i]).fold(f32::INFINITY, f32::min))
         });
         let mut out = [TerrainVertex::tiled([0.0; 3], [0.0; 2], 0, 0, 0); 4];
         for ((to, pos), uv) in out.iter_mut().zip(points).zip(uvs) {
@@ -174,7 +171,8 @@ impl Face {
 
 /// A whole number in `i32`, or `None`.
 fn whole(v: f32) -> Option<i32> {
-    (v.fract() == 0.0 && (f32::from(i16::MIN) * 16.0..=f32::from(i16::MAX) * 16.0).contains(&v))
+    ((f32::from(i16::MIN) * 16.0..=f32::from(i16::MAX) * 16.0).contains(&v)
+        && v == (v as i32) as f32)
         .then_some(v as i32)
 }
 
