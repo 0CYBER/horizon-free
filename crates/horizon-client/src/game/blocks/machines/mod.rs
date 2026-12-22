@@ -807,13 +807,8 @@ impl StampedItemColumns {
 }
 
 fn bone_meal_stack() -> &'static ItemStack {
-    static STACK: std::sync::LazyLock<ItemStack> = std::sync::LazyLock::new(|| ItemStack {
-        stack_id: horizon_core::provenance::StackId::NONE,
-        item: "minecraft:bone_meal".into(),
-        count: 1,
-        damage: 0,
-        extra: None,
-    });
+    static STACK: std::sync::LazyLock<ItemStack> =
+        std::sync::LazyLock::new(|| ItemStack::new("minecraft:bone_meal", 1));
     &STACK
 }
 
@@ -3582,13 +3577,7 @@ mod mod_container_tests {
     /// bookshelf slot of 64 offered, a chest slot 64 and then the rest of 64.
     #[test]
     fn a_slot_takes_up_to_its_containers_limit() {
-        let books = |count| ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:book".into(),
-            count,
-            damage: 0,
-            extra: None,
-        };
+        let books = |count| ItemStack::new("minecraft:book", count);
         let limit = |kind| {
             let view = View {
                 parts: vec![((0, 0, 0), 6)],
@@ -3700,16 +3689,6 @@ mod part_front_tests {
     use mod_api::BlockUpdateFlags;
     use std::sync::Arc;
 
-    fn stack(item: &str, count: u32) -> ItemStack {
-        ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: item.into(),
-            count,
-            damage: 0,
-            extra: None,
-        }
-    }
-
     /// A crafter facing west into a pipe that hands on east, back into the crafter: the four
     /// sticks land in its grid, and using up the planks takes none of them.
     #[test]
@@ -3748,8 +3727,8 @@ mod part_front_tests {
                 Ok(true)
             );
             if let Some(BlockEntity::Crafter(c)) = game.world.block_entities.get_mut(&(2, 64, 8)) {
-                c.items[3] = Some(stack("minecraft:oak_planks", 1));
-                c.items[6] = Some(stack("minecraft:oak_planks", 1));
+                c.items[3] = Some(ItemStack::new("minecraft:oak_planks", 1));
+                c.items[6] = Some(ItemStack::new("minecraft:oak_planks", 1));
             }
             let dropped = game.dropped.len();
             game.dispense_from(BlockPos::new(2, 64, 8), crafter)
@@ -3808,7 +3787,7 @@ mod part_front_tests {
             );
             if let Some(BlockEntity::Chest(items)) = game.world.block_entities.get_mut(&(2, 64, 8))
             {
-                items[0] = Some(stack("minecraft:stick", 2));
+                items[0] = Some(ItemStack::new("minecraft:stick", 2));
             }
             let dropped = game.dropped.len();
             game.dispense_from(BlockPos::new(2, 64, 8), dropper)
@@ -3885,7 +3864,7 @@ mod part_front_tests {
                 if let Some(BlockEntity::Chest(items)) =
                     game.world.block_entities.get_mut(&(0, 64, z))
                 {
-                    items[4] = Some(stack("minecraft:stick", 2));
+                    items[4] = Some(ItemStack::new("minecraft:stick", 2));
                 }
                 game.dispense_from(BlockPos::new(0, 64, z), dropper)
                     .unwrap();
@@ -3915,8 +3894,8 @@ mod part_front_tests {
                 if let Some(BlockEntity::Crafter(c)) =
                     game.world.block_entities.get_mut(&(0, 64, z))
                 {
-                    c.items[0] = Some(stack("minecraft:oak_planks", 1));
-                    c.items[3] = Some(stack("minecraft:oak_planks", 1));
+                    c.items[0] = Some(ItemStack::new("minecraft:oak_planks", 1));
+                    c.items[3] = Some(ItemStack::new("minecraft:oak_planks", 1));
                 }
                 let items = game.dropped.len();
                 game.dispense_from(BlockPos::new(0, 64, z), crafter)
