@@ -5444,13 +5444,8 @@ pub(super) mod tests {
             game.level_block_shape(level, state, [0, 64, 0], kind)
                 .unwrap()
         };
-        game.inventory[game.selected] = Some(horizon_client::items::ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:light".into(),
-            count: 1,
-            damage: 0,
-            extra: None,
-        });
+        game.inventory[game.selected] =
+            Some(horizon_client::items::ItemStack::new("minecraft:light", 1));
         assert!(shape(&mut game, "minecraft:light", BlockShapeKind::Outline).is_empty());
         assert_eq!(
             game.outline_boxes([0, 64, 0]),
@@ -5767,13 +5762,10 @@ pub(super) mod tests {
             else {
                 panic!("chest block entity missing")
             };
-            items[0] = Some(horizon_client::items::ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:diamond".into(),
-                count: 3,
-                damage: 0,
-                extra: None,
-            });
+            items[0] = Some(horizon_client::items::ItemStack::new(
+                "minecraft:diamond",
+                3,
+            ));
         };
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], chest, flags),
