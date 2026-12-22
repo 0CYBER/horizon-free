@@ -1425,12 +1425,8 @@ pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) ->
 /// button whose label contains it. The top-most wins among equals.
 pub fn find(widgets: &[Widget], label: &str) -> Result<Widget, String> {
     let want = label.trim().to_lowercase();
-    let exact: Vec<&Widget> = widgets
-        .iter()
-        .filter(|w| w.label.to_lowercase() == want)
-        .collect();
-    if let Some(w) = exact.last() {
-        return Ok((*w).clone());
+    if let Some(w) = widgets.iter().rfind(|w| w.label.to_lowercase() == want) {
+        return Ok(w.clone());
     }
     let partial: Vec<&Widget> = widgets
         .iter()
