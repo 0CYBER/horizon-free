@@ -601,6 +601,25 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(reports), 2)
         self.assertTrue({r + "-2" for r in reports} & reports, reports)
 
+    def test_repeat_run_keeps_the_markdown_after_moving_the_json(self):
+        report = sample({"cold": 10, "noop": 1, "items": 2, "world": 3})
+        first, markdown = bt.write_report(report, self.root)
+        first.rename(self.root / "saved.json")
+        markdown.write_text("previous run")
+        second, table = bt.write_report(report, self.root)
+        self.assertEqual(markdown.read_text(), "previous run")
+        self.assertEqual(second.stem, first.stem + "-2")
+        self.assertEqual(table, second.with_suffix(".md"))
+
+    def test_run_rejects_a_markdown_output_before_building(self):
+        output = Path(self.tmp.name, "report.md")
+        output.write_text("previous run")
+        code, _, err = self.call("run", "--output", str(output), "--only", "cold", "--profiles", "dev")
+        self.assertEqual(code, 2)
+        self.assertIn("--output", err)
+        self.assertEqual(output.read_text(), "previous run")
+        self.assertFalse(self.calls.exists())
+
     def test_a_failed_cold_build_is_reported_and_stops_the_profile(self):
         with mock.patch.object(bt.Builder, "build", return_value={"ok": False, "seconds": 3.0, "log": str(self.root / "x.log"),
                                                                    "code": 101, "units": None, "timings": None}):
