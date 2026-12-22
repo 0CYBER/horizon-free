@@ -554,14 +554,11 @@ impl Game<'_> {
         let Slot::Block(p, i) = s else {
             return true;
         };
-        let air = ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:air".into(),
-            count: 0,
-            damage: 0,
-            extra: None,
+        let stack = match stack {
+            Some(stack) => stack,
+            None => &ItemStack::new("minecraft:air", 0),
         };
-        self.block_can_place(*p, *i, stack.unwrap_or(&air))
+        self.block_can_place(*p, *i, stack)
     }
     pub(super) fn block_container_size(&self, p: [i32; 3]) -> Option<usize> {
         // A decorated pot is a one-slot ContainerSingleItem kept in its
