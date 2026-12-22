@@ -62,6 +62,13 @@ fn effective_live(
     base: f64,
     bonus: f64,
 ) -> Option<f64> {
+    // With nothing to add and nothing to recompute the answer is read in place: no key, no lookup by it and no
+    // copy of the instance. Every mob is asked for its waypoint range on every tick.
+    if bonus == 0.0
+        && let Some(value) = live.clean_value_of(name)
+    {
+        return Some(value);
+    }
     let key = live.key(name)?;
     if let Some(handle) = live.lookup(Some(&key))
         && let Ok(source) = live.instance(&handle)
