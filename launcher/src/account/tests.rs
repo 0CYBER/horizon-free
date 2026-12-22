@@ -2745,9 +2745,11 @@ fn joining_a_service_id_tells_mojangs_session_server() {
         "svc-42",
     )
     .unwrap();
-    let log = m.lock().unwrap().log.clone();
-    let joins: Vec<_> = log.iter().filter(|(_, p, _)| p.contains("/join")).collect();
-    assert_eq!(joins.len(), 1);
+    let joins = {
+        let m = m.lock().unwrap();
+        m.log.iter().filter(|(_, p, _)| p.contains("/join")).count()
+    };
+    assert_eq!(joins, 1);
     // Mojang refuses: the error says to sign in again.
     m.lock().unwrap().join_refused = true;
     let refused = session::join_server_with(
