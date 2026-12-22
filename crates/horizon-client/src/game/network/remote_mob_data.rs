@@ -352,14 +352,11 @@ pub(super) fn apply(
             (Species::Enderman, 16, Value::Id(state)) => {
                 m.extra.carried = (*state > 0).then_some(BlockStateId(*state as u32));
             }
-            // Zombie.DATA_DROWNED_CONVERSION_ID (after DATA_BABY_ID and
-            // DATA_SPECIAL_TYPE_ID): the conversion's shaking.
-            (Species::Zombie | Species::Husk, 18, Value::Bool(converting)) => {
-                m.extra.counter2 = i32::from(*converting);
-            }
-            // Skeleton.DATA_STRAY_CONVERSION_ID (the first entry after Mob's):
-            // the freezing conversion's shaking.
-            (Species::Skeleton, 16, Value::Bool(converting)) => {
+            // Shaking during conversion. Zombie.DATA_DROWNED_CONVERSION_ID follows
+            // DATA_BABY_ID and DATA_SPECIAL_TYPE_ID. Skeleton.DATA_STRAY_CONVERSION_ID
+            // is the first entry after Mob's.
+            (Species::Zombie | Species::Husk, 18, Value::Bool(converting))
+            | (Species::Skeleton, 16, Value::Bool(converting)) => {
                 m.extra.counter2 = i32::from(*converting);
             }
             // ZombieVillager.DATA_CONVERTING_ID (before its villager data).
