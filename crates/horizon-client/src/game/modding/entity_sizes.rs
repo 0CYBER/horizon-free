@@ -715,15 +715,20 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "daily"]
-    fn a_listeners_size_sizes_the_mobs_box_until_vanilla_changes_it() {
+    fn grow_listener() -> (Calls, mod_api::Mods) {
         let calls = Calls::default();
         let mods = vec![mod_api::ModEntry::new(
             "grow",
             Box::new(Grow(calls.clone())),
         )]
         .into();
+        (calls, mods)
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_listeners_size_sizes_the_mobs_box_until_vanilla_changes_it() {
+        let (calls, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 let id = game
@@ -1144,12 +1149,7 @@ mod tests {
         use horizon_protocol::entity_data::{Value, serializer};
         use horizon_protocol::packets::play::{self, Clientbound as C};
 
-        let calls = Calls::default();
-        let mods = vec![mod_api::ModEntry::new(
-            "grow",
-            Box::new(Grow(calls.clone())),
-        )]
-        .into();
+        let (calls, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_logged_in_client(|game| {
                 let pkt = add_entity_packet(game, 51, "minecraft:villager", [3.0, 65.0, 3.0]);
@@ -1184,12 +1184,7 @@ mod tests {
     fn a_client_copy_takes_a_new_scale_at_its_tick() {
         use horizon_protocol::packets::play::{self, Clientbound as C};
 
-        let calls = Calls::default();
-        let mods = vec![mod_api::ModEntry::new(
-            "grow",
-            Box::new(Grow(calls.clone())),
-        )]
-        .into();
+        let (calls, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_logged_in_client(|game| {
                 let pkt = add_entity_packet(game, 52, "minecraft:cow", [4.0, 65.0, 4.0]);
@@ -1231,12 +1226,7 @@ mod tests {
         use horizon_protocol::entity_data::{Value, serializer};
         use horizon_protocol::packets::play::{self, Clientbound as C};
 
-        let calls = Calls::default();
-        let mods = vec![mod_api::ModEntry::new(
-            "grow",
-            Box::new(Grow(calls.clone())),
-        )]
-        .into();
+        let (calls, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_logged_in_client(|game| {
                 let pkt = add_entity_packet(game, 53, "minecraft:shulker", [5.0, 65.0, 5.0]);
@@ -1269,12 +1259,7 @@ mod tests {
         use horizon_protocol::entity_data::{Value, serializer};
         use horizon_protocol::packets::play::{self, Clientbound as C};
 
-        let calls = Calls::default();
-        let mods = vec![mod_api::ModEntry::new(
-            "grow",
-            Box::new(Grow(calls.clone())),
-        )]
-        .into();
+        let (_, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_logged_in_client(|game| {
                 // Boat
@@ -1374,12 +1359,7 @@ mod tests {
             trident::ThrownTrident,
         };
 
-        let calls = Calls::default();
-        let mods = vec![mod_api::ModEntry::new(
-            "grow",
-            Box::new(Grow(calls.clone())),
-        )]
-        .into();
+        let (calls, mods) = grow_listener();
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 let mut next_id = 10_000u32;
