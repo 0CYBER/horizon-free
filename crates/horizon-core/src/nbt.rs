@@ -475,6 +475,21 @@ struct Reader<'a, 's> {
     rejected: usize,
 }
 impl<'a> Reader<'a, '_> {
+    fn new(bytes: &'a [u8], limits: Limits) -> Self {
+        Self {
+            bytes,
+            offset: 0,
+            limits,
+            nodes: 0,
+            heap: None,
+            stream: None,
+            bounded: None,
+            strict: false,
+            entering: 0,
+            rejected: 0,
+        }
+    }
+
     // Vanilla 26.3 NbtAccounter.accountBytes; disabled for existing disk readers.
     fn charge(&mut self, bytes: u64) -> Result<(), Error> {
         if let Some((used, quota)) = self.heap {
@@ -923,18 +938,7 @@ fn modified_utf8(bytes: &[u8]) -> Option<JavaString> {
 
 /// Read a file root (type, modified-UTF name, payload), returning bytes consumed.
 pub fn read_named(bytes: &[u8], limits: Limits) -> Result<(NamedTag, usize), Error> {
-    let mut reader = Reader {
-        bytes,
-        offset: 0,
-        limits,
-        nodes: 0,
-        heap: None,
-        stream: None,
-        bounded: None,
-        strict: false,
-        entering: 0,
-        rejected: 0,
-    };
+    let mut reader = Reader::new(bytes, limits);
     let id = reader.byte()?;
     let name = if id == 0 {
         JavaString::default()
@@ -959,16 +963,9 @@ pub fn read_named_bounded(
     bounded: Bounded,
 ) -> Result<(NamedTag, usize, usize), Error> {
     let mut reader = Reader {
-        bytes,
-        offset: 0,
-        limits,
-        nodes: 0,
-        heap: None,
-        stream: None,
         bounded: Some(bounded),
-        strict: false,
         entering: (1u32 << bounded.parents.len().min(MAX_BOUNDED_PARENTS)) - 1,
-        rejected: 0,
+        ..Reader::new(bytes, limits)
     };
     let id = reader.byte()?;
     let name = if id == 0 {
@@ -992,16 +989,8 @@ pub fn read_named_streaming(
     visit: &mut dyn FnMut(&mut ListElements<'_, '_, '_>) -> Result<(), Error>,
 ) -> Result<(NamedTag, usize), Error> {
     let mut reader = Reader {
-        bytes,
-        offset: 0,
-        limits,
-        nodes: 0,
-        heap: None,
         stream: Some((key, visit)),
-        bounded: None,
-        strict: false,
-        entering: 0,
-        rejected: 0,
+        ..Reader::new(bytes, limits)
     };
     let id = reader.byte()?;
     let name = if id == 0 {
@@ -1036,16 +1025,8 @@ fn read_network_heap(
     heap: Option<(u64, u64)>,
 ) -> Result<(Tag, usize), Error> {
     let mut reader = Reader {
-        bytes,
-        offset: 0,
-        limits,
-        nodes: 0,
         heap,
-        stream: None,
-        bounded: None,
-        strict: false,
-        entering: 0,
-        rejected: 0,
+        ..Reader::new(bytes, limits)
     };
     read_network_with_reader(&mut reader)
 }
@@ -1577,18 +1558,7 @@ impl<'a> Cursor<'a> {
     /// The root of a file; `None` when it is not a compound (its payload is
     /// still read and checked, as [`read_named`] does).
     pub fn file(bytes: &'a [u8], limits: Limits) -> Result<Option<Self>, Error> {
-        let mut reader = Reader {
-            bytes,
-            offset: 0,
-            limits,
-            nodes: 0,
-            stream: None,
-            heap: None,
-            bounded: None,
-            strict: false,
-            entering: 0,
-            rejected: 0,
-        };
+        let mut reader = Reader::new(bytes, limits);
         let id = reader.byte()?;
         if id == 0 {
             reader.payload(id, 0)?;
