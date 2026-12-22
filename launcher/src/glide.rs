@@ -196,17 +196,17 @@ mod tests {
         use gpui::TouchPhase::{Moved, Started};
         let mut r = Rubber::default();
         let (top, max) = (0., 500.);
-        r.scroll(0., Started, true, top, max);
+        r.scrolled(0., Started, true, top, max);
         // Pulled 100 px past the top: nothing for the page to give back yet.
-        r.scroll(100., Moved, true, top, max);
+        r.scrolled(100., Moved, true, top, max);
         assert_eq!(r.take_held(), 0.);
         // 20 px back all goes to the pull.
-        r.scroll(-20., Moved, true, top, max);
+        r.scrolled(-20., Moved, true, top, max);
         assert_eq!(r.take_held(), -20.);
         // 100 px more: the 80 left of the pull, and the other 20 move the page.
-        r.scroll(-100., Moved, true, top, max);
+        r.scrolled(-100., Moved, true, top, max);
         assert_eq!(r.take_held(), -80.);
-        r.scroll(-10., Moved, true, -20., max);
+        r.scrolled(-10., Moved, true, -20., max);
         assert_eq!(
             r.take_held(),
             0.,
@@ -395,9 +395,18 @@ impl Rubber {
         offset: f32,
         max: f32,
     ) -> bool {
-        if !gliding() {
-            return false;
-        }
+        gliding() && self.scrolled(dy, phase, precise, offset, max)
+    }
+
+    /// [`Self::scroll`] with motion on, whatever the player's system asks for.
+    fn scrolled(
+        &mut self,
+        dy: f32,
+        phase: TouchPhase,
+        precise: bool,
+        offset: f32,
+        max: f32,
+    ) -> bool {
         let now = Instant::now();
         // A wheel step after a pause starts a new gesture, which may bounce again even if the
         // last one's spring settled while the wheel was still turning.
