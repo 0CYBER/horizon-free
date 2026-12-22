@@ -1851,16 +1851,20 @@ impl PackScreen {
 }
 
 #[cfg(test)]
+fn test_atlas() -> HudAtlas {
+    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+        "/nonexistent/horizon-test-assets".into(),
+    ))
+    .unwrap()
+}
+
+#[cfg(test)]
 mod icon_tests {
     use super::*;
 
     #[test]
     fn dropped_files_require_yes_and_keep_the_pending_selection() {
-        let atlas =
-            crate::hud::HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-                "/nonexistent/horizon-test-assets".into(),
-            ))
-            .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = PackScreen::new(
             &m,
@@ -1957,12 +1961,7 @@ mod icon_tests {
     /// stays selected when the player commits.
     #[test]
     fn hidden_packs_stay_selected_but_out_of_both_lists() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                "/nonexistent/horizon-test-assets".into(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut compat = pack("mod/example:compat", None);
         compat.hidden = true;
@@ -2001,12 +2000,7 @@ mod icon_tests {
     /// that pack's options and nothing else; a pack without options has none.
     #[test]
     fn a_card_with_options_opens_its_own_pack_options() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                "/nonexistent/horizon-test-assets".into(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let packs = vec![pack("file/Configurable", None), pack("file/Plain", None)];
         let mut screen = PackScreen::new(&m, tr("resourcePack.title"), 480, 320, false, packs, &[]);
@@ -2048,12 +2042,7 @@ mod icon_tests {
     /// without one keeps `unknown_pack`.
     #[test]
     fn drawn_icons_take_atlas_slots() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let dirt = load_icon(&png(1, 1, &[134, 96, 67, 255])).unwrap();
         let contrast = load_icon(&png(1, 1, &[0, 0, 0, 255])).unwrap();
@@ -2105,12 +2094,7 @@ mod click_sound_tests {
 
     #[test]
     fn a_cards_parts_do_not_overlap_each_other() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         // Both a wide window (two columns) and a narrow one (one column).
         for (w, h) in [(480, 320), (260, 320)] {
@@ -2150,12 +2134,7 @@ mod click_sound_tests {
     #[test]
     #[ignore = "daily"]
     fn the_browsers_search_button_submits_what_was_typed() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = PackScreen::new(
             &m,
@@ -2191,12 +2170,7 @@ mod click_sound_tests {
 
     #[test]
     fn only_footer_and_confirmation_buttons_request_a_click_sound() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let title = tr("resourcePack.title");
         let mut screen = PackScreen::new(&m, title, 480, 320, false, Vec::new(), &[]);
@@ -2293,12 +2267,7 @@ mod footer_label_tests {
     /// does not panic and scrolls; the short "Done" keeps its centre.
     #[test]
     fn a_footer_label_wider_than_its_button_scrolls() {
-        let atlas = crate::hud::HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(
-                (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-            ),
-        )
-        .unwrap();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let wide = Text::literal("Otvori papku s paketami resursov, i jos nesto");
         assert!(m.width(&wide) > 146);
@@ -2382,13 +2351,6 @@ mod footer_label_tests {
 mod icon_slot_tests {
     use super::*;
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
-
     /// `count` packs with an icon each, the pixels of icon `i` all `i`.
     fn packs(count: usize) -> Vec<PackInfo> {
         let side = PACK_ICON_SIZE as usize;
@@ -2443,7 +2405,7 @@ mod icon_slot_tests {
     /// pointer asks to resize vertically, at rest it points.
     #[test]
     fn the_pack_scrollbar_asks_for_its_cursor() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = screen(&m, 30, 200);
         let l = &screen.lists[0];
@@ -2479,7 +2441,7 @@ mod icon_slot_tests {
     /// list, and neither drawing nor dragging the bar panics on crossed bounds.
     #[test]
     fn a_short_pack_list_keeps_a_whole_scroller() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = screen(&m, 30, 120);
         assert_eq!(screen.lists[0].height, 38);
@@ -2500,7 +2462,7 @@ mod icon_slot_tests {
     /// atlas, which keeps what it is given: an icon is sent when it takes a slot, once.
     #[test]
     fn an_icon_is_sent_once_and_not_every_frame() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let screen = screen(&Measure(&atlas.font), 5, 400);
         let (drawn, bound, patches) = frame(&screen, &atlas);
         assert_eq!((drawn.len(), bound.len(), patches.len()), (5, 5, 5));
@@ -2515,7 +2477,7 @@ mod icon_slot_tests {
     /// `unknown_pack`, and the next frame does not move them or send anything.
     #[test]
     fn past_the_slots_in_one_frame_the_rest_keep_unknown_pack() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let screen = screen(&Measure(&atlas.font), PACK_ICON_SLOTS + 6, 4000);
         let (drawn, bound, patches) = frame(&screen, &atlas);
         assert_eq!(
@@ -2535,7 +2497,7 @@ mod icon_slot_tests {
     /// once on the way down, and a frame that draws what the last one drew sends nothing.
     #[test]
     fn scrolling_sends_only_the_icons_that_come_into_view() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = screen(&m, 70, 330);
         let mut seen = std::collections::HashSet::new();
@@ -2563,7 +2525,7 @@ mod icon_slot_tests {
             .collect();
         let mut slots = IconSlots::default();
         let key = |i: usize| format!("k{i}");
-        slots.begin(&atlas());
+        slots.begin(&test_atlas());
         for i in 0..PACK_ICON_SLOTS {
             assert_eq!(slots.slot_for(&key(i), &icons[i]), Some((i, true)));
         }
@@ -2582,7 +2544,7 @@ mod icon_slot_tests {
     /// of the icons, so all are sent again.
     #[test]
     fn changed_pixels_and_a_new_atlas_send_again() {
-        let atlas = atlas();
+        let atlas = test_atlas();
         let mut screen = screen(&Measure(&atlas.font), 3, 400);
         let (_, bound, patches) = frame(&screen, &atlas);
         assert_eq!(patches.len(), 3);
@@ -2595,7 +2557,7 @@ mod icon_slot_tests {
         assert_eq!(resent.len(), 1);
         assert_eq!((resent[0].x, resent[0].y), (patches[1].x, patches[1].y));
         assert_eq!(resent[0].rgba[0], 200);
-        let other = self::atlas();
+        let other = test_atlas();
         assert_ne!(other.revision, atlas.revision);
         assert_eq!(frame(&screen, &other).2.len(), 3);
     }
