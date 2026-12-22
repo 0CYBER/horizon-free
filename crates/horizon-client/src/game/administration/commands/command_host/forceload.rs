@@ -24,6 +24,8 @@ impl ForceloadHost for Game<'_> {
         self.streaming.clear_forced();
     }
     fn set_forced_loaded(&mut self, x: i32, z: i32, forced: bool) -> bool {
+        // Kept by the world's stored column, whether or not streaming has its alias yet.
+        let (x, z) = self.world.chunks.canonical((x, z));
         self.streaming
             .set_forced_loaded(&mut self.world, x, z, forced)
     }

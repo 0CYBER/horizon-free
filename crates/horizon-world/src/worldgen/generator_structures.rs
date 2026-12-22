@@ -9,7 +9,7 @@ use super::{
         jigsaw::PoolPiece,
         start::{
             Piece, Rings, StartContext, StructureDef, StructureKind, StructureRegistry,
-            StructureStart, beardifier, create_starts, create_starts_with_saved, may_start,
+            StructureStart, beardifier_across, create_starts, create_starts_with_saved, may_start,
             trim_starts, try_generate,
         },
         stronghold::RingSearch,
@@ -1058,6 +1058,57 @@ impl StructureState {
         radius: i32,
         skip: &dyn Fn(&str, ChunkPos) -> bool,
     ) -> Option<(String, [i32; 3])> {
+        let alias = context.alias();
+        if !alias.is_some() {
+            return self.locate_in(context, names, from, radius, skip);
+        }
+        // With a chunk alias only stored chunks own starts: the search runs from the stored
+        // position of `from` and from its aliases beside the stored chunks (for what lies across
+        // an aliased edge), and each find is told moved back to `from`'s side.
+        let (cx, cz) = (from[0] >> 4, from[2] >> 4);
+        let (sx, sz) = alias.chunk(cx, cz);
+        let mut images = vec![(sx, sz)];
+        // `radius` counts placement sectors: the chunks they span, at the widest spacing.
+        let spacing = self
+            .possible_sets
+            .iter()
+            .filter_map(|&si| self.registry.sets[si].spacing())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let reach = radius
+            .max(1)
+            .saturating_mul(spacing)
+            .saturating_add(spacing + 8);
+        alias.aliases_near(sx, sz, reach, |image| images.push(image));
+        let mut best: Option<(i64, String, [i32; 3])> = None;
+        for (ix, iz) in images {
+            let shift = [(ix - cx) * 16, (iz - cz) * 16];
+            let image = [from[0] + shift[0], from[1], from[2] + shift[1]];
+            let Some((name, mut at)) = self.locate_in(context, names, image, radius, skip) else {
+                continue;
+            };
+            at[0] -= shift[0];
+            at[2] -= shift[1];
+            let (dx, dz) = (i64::from(at[0] - from[0]), i64::from(at[2] - from[2]));
+            let d = dx * dx + dz * dz;
+            if best.as_ref().is_none_or(|(b, ..)| d < *b) {
+                best = Some((d, name, at));
+            }
+        }
+        best.map(|(_, name, at)| (name, at))
+    }
+    /// [`Self::locate`] from `from` as it is, taking starts only from stored chunks when the level
+    /// has a chunk alias.
+    fn locate_in<C: super::structure::start::StartContext>(
+        &self,
+        context: &mut C,
+        names: &[String],
+        from: [i32; 3],
+        radius: i32,
+        skip: &dyn Fn(&str, ChunkPos) -> bool,
+    ) -> Option<(String, [i32; 3])> {
+        let alias = context.alias();
         let seed = context.seed();
         // Preserve lookup order for providers and give recursive exclusion
         // checks every candidate. Other random-spread sets cannot read rings.
@@ -1078,6 +1129,10 @@ impl StructureState {
             .collect();
         let found_at =
             |this: &Self, context: &mut C, chunk: ChunkPos, eff_seed: i64| -> Option<String> {
+                // With a chunk alias only stored chunks own starts.
+                if alias.chunk(chunk.x, chunk.z) != (chunk.x, chunk.z) {
+                    return None;
+                }
                 // StructureCheck.checkStart: a chunk with no starts built or saved yet is first
                 // asked whether a wanted structure could start there (canCreateStructure, a
                 // jigsaw's start piece and its biome), and only then are all its starts built,
@@ -1258,9 +1313,15 @@ impl StructureState {
         let mut busy_count = 0usize;
         let mut deferred: [Option<Starts>; 289] = [const { None }; 289];
         let mut idx = 0usize;
+        // With a chunk alias only stored chunks own starts (`StartContext::alias`).
+        let alias = context.alias();
         for sx in chunk.x - 8..=chunk.x + 8 {
             for sz in chunk.z - 8..=chunk.z + 8 {
                 let at = ChunkPos::new(sx, sz);
+                if alias.chunk(sx, sz) != (sx, sz) {
+                    idx += 1;
+                    continue;
+                }
                 match self.build_starts(context, at, false) {
                     Some(starts) if !starts.is_empty() => {
                         if busy_count == 0 {
@@ -1324,12 +1385,14 @@ impl StructureState {
         }
         out
     }
+    /// `across`: the starts reaching aliases of this chunk, with each alias's offset in blocks.
     pub(super) fn beardifier(
         &self,
         references: &[Arc<StructureStart>],
+        across: &[(Vec<Arc<StructureStart>>, [i32; 2])],
         chunk: ChunkPos,
     ) -> Option<Beardifier> {
-        beardifier(&self.registry, references, chunk)
+        beardifier_across(&self.registry, references, across, chunk)
     }
 }
 
@@ -1757,83 +1820,84 @@ mod tests {
         }
     }
 
-    /// A provider that starts answering `NoStructures` (a mod update, a changed setting) leaves
-    /// the starts a chunk already saved alone: the neighbours still get the pieces that reach
-    /// into it. A chunk with none saved gets no start.
-    #[test]
-    fn no_structures_keeps_the_starts_a_chunk_saved() {
-        use crate::heightmap::HeightmapType;
-        use crate::registry::BlockRegistry;
-        use crate::worldgen::anchor::WorldGenerationContext;
-        use crate::worldgen::structure::{
-            StateTransforms, jigsaw::JigsawContext, mod_types::mod_structure_types,
-            start::NoiseColumnTarget,
-        };
-        use crate::worldgen::structure_terrain::{Provider, register, unregister};
-        use horizon_core::nbt::Tag;
+    use crate::heightmap::HeightmapType;
+    use crate::worldgen::anchor::WorldGenerationContext;
+    use crate::worldgen::structure::{jigsaw::JigsawContext, start::NoiseColumnTarget};
+    use crate::worldgen::structure_terrain::Provider;
 
-        const SEED: i64 = 5_117_204_463;
-        struct Silent;
-        impl Provider for Silent {
-            fn answer(&self, request: &Request<'_>) -> Answer {
-                if request.seed() == SEED {
-                    Answer::NoStructures
-                } else {
-                    Answer::Vanilla
-                }
+    /// The seed [`Silent`] answers `NoStructures` for.
+    const SEED: i64 = 5_117_204_463;
+    struct Silent;
+    impl Provider for Silent {
+        fn answer(&self, request: &Request<'_>) -> Answer {
+            if request.seed() == SEED {
+                Answer::NoStructures
+            } else {
+                Answer::Vanilla
             }
         }
-        struct Context;
-        impl JigsawContext for Context {
-            fn min_y(&self) -> i32 {
-                -64
-            }
-            fn max_y(&self) -> i32 {
-                320
-            }
-            fn base_height(&mut self, _: i32, _: i32, _: HeightmapType) -> i32 {
-                63
-            }
-            fn column_has_valid_biome(&mut self, _: i32, _: i32, _: i32, _: i32) -> bool {
-                true
-            }
+    }
+    struct Context(horizon_core::chunk_alias::LevelAlias);
+    impl JigsawContext for Context {
+        fn min_y(&self) -> i32 {
+            -64
         }
-        impl StartContext for Context {
-            fn seed(&self) -> i64 {
-                SEED
-            }
-            fn sea_level(&self) -> i32 {
-                63
-            }
-            fn base_column(&mut self, _: i32, _: i32, _: HeightmapType) -> Vec<bool> {
-                unimplemented!("no start is built")
-            }
-            fn base_columns_by(
-                &mut self,
-                _: i32,
-                _: i32,
-                _: usize,
-                _: &dyn Fn(usize) -> HeightmapType,
-            ) -> Vec<Vec<bool>> {
-                unimplemented!("no start is built")
-            }
-            fn noise_column_into(&mut self, _: i32, _: i32, _: &mut dyn NoiseColumnTarget) {
-                unimplemented!("no start is built")
-            }
-            fn cold_enough_to_snow(&mut self, _: BiomeId, _: [i32; 3]) -> bool {
-                unimplemented!("no start is built")
-            }
-            fn generation(&self) -> WorldGenerationContext {
-                WorldGenerationContext::new(-64, 384, 63)
-            }
-            fn noise_biome(&mut self, _: [i32; 3]) -> BiomeId {
-                unimplemented!("no start is built")
-            }
-            fn noise_biomes(&mut self, _: &[[i32; 3]]) -> Vec<BiomeId> {
-                unimplemented!("no start is built")
-            }
-            fn set_valid_biomes(&mut self, _: Option<&BTreeSet<BiomeId>>) {}
+        fn max_y(&self) -> i32 {
+            320
         }
+        fn base_height(&mut self, _: i32, _: i32, _: HeightmapType) -> i32 {
+            63
+        }
+        fn column_has_valid_biome(&mut self, _: i32, _: i32, _: i32, _: i32) -> bool {
+            true
+        }
+    }
+    impl StartContext for Context {
+        fn alias(&self) -> horizon_core::chunk_alias::LevelAlias {
+            self.0.clone()
+        }
+        fn seed(&self) -> i64 {
+            SEED
+        }
+        fn sea_level(&self) -> i32 {
+            63
+        }
+        fn base_column(&mut self, _: i32, _: i32, _: HeightmapType) -> Vec<bool> {
+            unimplemented!("no start is built")
+        }
+        fn base_columns_by(
+            &mut self,
+            _: i32,
+            _: i32,
+            _: usize,
+            _: &dyn Fn(usize) -> HeightmapType,
+        ) -> Vec<Vec<bool>> {
+            unimplemented!("no start is built")
+        }
+        fn noise_column_into(&mut self, _: i32, _: i32, _: &mut dyn NoiseColumnTarget) {
+            unimplemented!("no start is built")
+        }
+        fn cold_enough_to_snow(&mut self, _: BiomeId, _: [i32; 3]) -> bool {
+            unimplemented!("no start is built")
+        }
+        fn generation(&self) -> WorldGenerationContext {
+            WorldGenerationContext::new(-64, 384, 63)
+        }
+        fn noise_biome(&mut self, _: [i32; 3]) -> BiomeId {
+            unimplemented!("no start is built")
+        }
+        fn noise_biomes(&mut self, _: &[[i32; 3]]) -> Vec<BiomeId> {
+            unimplemented!("no start is built")
+        }
+        fn set_valid_biomes(&mut self, _: Option<&BTreeSet<BiomeId>>) {}
+    }
+
+    /// A monument saved at `saved_chunk`, its piece at blocks 100..=157, -300..=-243: with
+    /// [`Silent`] registered, saved starts are the only ones built.
+    fn saved_monument(saved_chunk: ChunkPos) -> StructureState {
+        use crate::registry::BlockRegistry;
+        use crate::worldgen::structure::{StateTransforms, mod_types::mod_structure_types};
+        use horizon_core::nbt::Tag;
 
         let def = r#"{"type":"minecraft:ocean_monument"}"#.to_owned();
         let registry = StructureRegistry::new(
@@ -1865,7 +1929,6 @@ mod tests {
             &BTreeMap::new(),
         );
         let bindings = FeatureBlockBindings::new(blocks, BTreeSet::new()).unwrap();
-        let (saved_chunk, empty_chunk) = (ChunkPos::new(-2, 3), ChunkPos::new(5, 5));
         let monument = Tag::compound([
             ("id", Tag::String("minecraft:monument".into())),
             ("ChunkX", Tag::Int(saved_chunk.x)),
@@ -1904,14 +1967,44 @@ mod tests {
         state.set_saved_starts(Arc::new(move |chunk| {
             (chunk == saved_chunk).then(|| on_disk.clone())
         }));
+        state
+    }
 
+    /// A provider that starts answering `NoStructures` (a mod update, a changed setting) leaves
+    /// the starts a chunk already saved alone: the neighbours still get the pieces that reach
+    /// into it. A chunk with none saved gets no start.
+    #[test]
+    fn no_structures_keeps_the_starts_a_chunk_saved() {
+        use crate::worldgen::structure_terrain::{register, unregister};
+        let (saved_chunk, empty_chunk) = (ChunkPos::new(-2, 3), ChunkPos::new(5, 5));
+        let state = saved_monument(saved_chunk);
+        let mut context = Context(Default::default());
         register("test:silent-over-saved-starts", Arc::new(Silent));
-        let kept = state.build_starts(&mut Context, saved_chunk, true).unwrap();
-        let none = state.build_starts(&mut Context, empty_chunk, true).unwrap();
+        let kept = state.build_starts(&mut context, saved_chunk, true).unwrap();
+        let none = state.build_starts(&mut context, empty_chunk, true).unwrap();
         unregister("test:silent-over-saved-starts");
         assert_eq!(kept.len(), 1, "the saved monument survives NoStructures");
         assert_eq!(kept[0].name, "minecraft:monument");
         assert!(none.is_empty(), "a chunk with nothing saved gets no start");
+    }
+
+    /// With a chunk alias only stored chunks own starts: the monument saved at chunk (6, -18)
+    /// reaches chunk (7, -17) while X repeats every 16 chunks, and is no start at all while X
+    /// repeats every 4 (chunk 6 is then an alias of chunk 2).
+    #[test]
+    fn with_a_chunk_alias_only_stored_chunks_own_starts() {
+        use crate::worldgen::structure_terrain::{register, unregister};
+        use horizon_core::chunk_alias::{LevelAlias, RepeatX};
+        let state = saved_monument(ChunkPos::new(6, -18));
+        let at = |period| {
+            let mut context = Context(LevelAlias::new(Some(Arc::new(RepeatX(period)))));
+            state.references(&mut context, ChunkPos::new(7, -17)).len()
+        };
+        register("test:silent-with-a-chunk-alias", Arc::new(Silent));
+        let (stored, aliased) = (at(16), at(4));
+        unregister("test:silent-with-a-chunk-alias");
+        assert_eq!(stored, 1);
+        assert_eq!(aliased, 0);
     }
 
     fn default_blocks(names: &[&str]) -> &'static crate::registry::BlockRegistry {

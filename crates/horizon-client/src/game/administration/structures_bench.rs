@@ -229,7 +229,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
         let mut hits: u64 = 0;
         for &pos in &probe {
             let found =
-                reaching(&chunk, pos, &wanted, &starts_at).expect("fixture starts resolve");
+                reaching(&chunk, pos, &horizon_core::chunk_alias::LevelAlias::NONE, &wanted, &starts_at).expect("fixture starts resolve");
             hits += found.len() as u64;
             for reach in &found {
                 mix(&mut hash, reach.name.len() as u64);

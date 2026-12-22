@@ -581,6 +581,13 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             .store(packed | u64::from(result), Ordering::Relaxed);
         result
     }
+    /// Move this chunk `[dx, dz]` chunks with its scheduled ticks (a chunk standing in for an
+    /// alias of itself); the blocks are stored by local position and stay.
+    pub(crate) fn shift_chunks(&mut self, [dx, dz]: [i32; 2]) {
+        self.position = ChunkPos::new(self.position.x + dx, self.position.z + dz);
+        self.block_ticks.shift([dx * 16, dz * 16]);
+        self.fluid_ticks.shift([dx * 16, dz * 16]);
+    }
     pub fn position(&self) -> ChunkPos {
         self.position
     }
@@ -1304,6 +1311,44 @@ mod tests {
             ),
         ]))
         .unwrap()
+    }
+
+    /// A chunk standing in for an alias of itself moves with its scheduled ticks, and back.
+    #[test]
+    fn a_chunk_shifted_to_an_alias_takes_its_ticks_along() {
+        use horizon_core::position::BlockPos;
+        use horizon_core::ticks::{ScheduledTick, TickPriority, TickTypeId};
+        let registry = test_registry();
+        let mut chunk =
+            TerrainChunk::new(ChunkPos::new(2, -1), -64, 384, &registry, Properties).unwrap();
+        let tick = |x, z| ScheduledTick {
+            kind: TickTypeId(1),
+            pos: BlockPos::new(x, 70, z),
+            trigger_tick: 0,
+            priority: TickPriority::Normal,
+            sub_tick_order: 0,
+        };
+        chunk.block_ticks_mut().schedule(tick(37, -9));
+        chunk.fluid_ticks_mut().schedule(tick(40, -3));
+        chunk.shift_chunks([64, -1]);
+        assert_eq!(chunk.position(), ChunkPos::new(66, -2));
+        let at = |t: &ProtoChunkTicks| t.scheduled_ticks()[0].pos;
+        assert_eq!(
+            at(chunk.block_ticks()),
+            BlockPos::new(37 + 1024, 70, -9 - 16)
+        );
+        assert_eq!(
+            at(chunk.fluid_ticks()),
+            BlockPos::new(40 + 1024, 70, -3 - 16)
+        );
+        assert!(
+            chunk
+                .block_ticks()
+                .has_scheduled(BlockPos::new(37 + 1024, 70, -25), TickTypeId(1))
+        );
+        chunk.shift_chunks([-64, 1]);
+        assert_eq!(chunk.position(), ChunkPos::new(2, -1));
+        assert_eq!(at(chunk.block_ticks()), BlockPos::new(37, 70, -9));
     }
 
     #[test]

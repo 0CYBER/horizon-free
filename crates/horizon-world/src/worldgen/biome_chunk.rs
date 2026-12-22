@@ -126,6 +126,10 @@ impl<E: std::fmt::Display> std::fmt::Display for BiomeFillError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BiomeFillError<E> {}
 impl<T: Clone> BiomeChunk<T> {
+    /// Move this chunk `[dx, dz]` chunks (a chunk standing in for an alias of itself).
+    pub(crate) fn shift_chunks(&mut self, [dx, dz]: [i32; 2]) {
+        self.position = ChunkPos::new(self.position.x + dx, self.position.z + dz);
+    }
     /// The heap bytes of its quart cells.
     pub fn heap_bytes(&self) -> usize {
         self.values.capacity() * std::mem::size_of::<[T; 64]>() + self.slots.capacity()

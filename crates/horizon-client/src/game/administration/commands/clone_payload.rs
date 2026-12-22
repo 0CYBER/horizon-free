@@ -136,6 +136,7 @@ impl Game<'_> {
         payload: CloneBlockPayload,
         moving: bool,
     ) {
+        // Kept at the stored position, as the block entity is.
         let key = self.world.block_entities.stored((pos[0], pos[1], pos[2]));
         if let Some(entity) = payload.entity {
             self.world.block_entities.insert(key, entity);

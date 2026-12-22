@@ -1373,9 +1373,8 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
         let Some(locator) = self.host.locator.as_ref() else {
             return Vec::new();
         };
-        reaching(chunk, [x, y, z], wanted, &|sx, sz| {
-            Some(locator.starts_at(sx, sz))
-        })
+        let starts = |sx, sz| Some(locator.starts_at(sx, sz));
+        reaching(chunk, [x, y, z], self.w.world.chunks.alias(), wanted, &starts)
         .unwrap_or_default()
         .into_iter()
         .map(|reach| StructureAt {

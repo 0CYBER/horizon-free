@@ -14,6 +14,10 @@ use std::sync::Arc;
 /// `horizon_core::chunk_alias::RepeatX` is the alias of a level whose X repeats.
 /// Stored chunks closer than three chunks to an alias of themselves are not supported (a chunk's
 /// neighbours would include itself). Asked once each time the server opens the level.
+///
+/// Worldgen follows it too: only stored chunks own structure starts, a region beside an aliased
+/// edge decorates with its neighbours at their aliases and takes in the starts across the edge,
+/// and far terrain is asked of the stored columns.
 #[horizon_mod_api_macros::replaceable]
 pub fn level_chunk_alias_for(
     dimension: &str,

@@ -39,6 +39,14 @@ impl ProtoChunkTicks {
     pub fn count(&self) -> usize {
         self.ticks.len()
     }
+    /// Move every tick by `[dx, dz]` blocks (a chunk standing in for an alias of itself).
+    pub fn shift(&mut self, [dx, dz]: [i32; 2]) {
+        for tick in &mut self.ticks {
+            tick.pos.x += dx;
+            tick.pos.z += dz;
+        }
+        self.positions = self.ticks.iter().map(|t| (t.kind, t.pos)).collect();
+    }
     /// Borrow the current saved list. Game time does not affect proto delays.
     pub fn pack(&self, _game_time: i64) -> &[SavedTick] {
         &self.ticks

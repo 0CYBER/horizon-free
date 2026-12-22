@@ -979,8 +979,11 @@ impl World {
         let sy = (y - min_y) >> 4;
         let local_y = y & 15;
         let record_immediate = self.player_edit_depth > 0;
+        // A neighbour across an aliased edge is marked at its stored chunk, where its mesh is.
+        let alias = self.chunks.alias().clone();
         let below = i32::from(self.mesh_reads_two_above);
         let mark = |dirty: &mut DirtySections, immediate: &mut DirtySections, bx: i32, bz: i32| {
+            let (bx, bz) = alias.block(bx, bz);
             let mut insert = |section: (i32, i32, i32)| {
                 dirty.insert(section);
                 if record_immediate {
@@ -1089,9 +1092,12 @@ impl World {
             if lit {
                 self.light_edits.push(((x, y, z), previous, state.0));
             } else {
+                // A neighbour across an aliased edge relights at its stored chunk.
+                let alias = self.chunks.alias().clone();
                 for dz in -1..=1 {
                     for dx in -1..=1 {
-                        self.dirty_light.insert(((x >> 4) + dx, (z >> 4) + dz));
+                        self.dirty_light
+                            .insert(alias.chunk((x >> 4) + dx, (z >> 4) + dz));
                     }
                 }
             }

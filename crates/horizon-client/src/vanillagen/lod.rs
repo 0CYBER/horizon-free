@@ -154,6 +154,10 @@ impl Builder {
                 };
                 let mut state = generator.worker();
                 loop {
+                    // The level's alias, taken again for each batch: it is given when the level
+                    // opens, after the builders may have started.
+                    let alias = terrain.alias();
+                    state.set_alias(alias.clone());
                     let key = {
                         let mut requests = worker.requests.lock().unwrap();
                         while requests.chunks.is_empty() && !worker.stop.load(Ordering::Relaxed) {
@@ -181,8 +185,14 @@ impl Builder {
                         origin
                     };
                     let shaper = generator.chunk_shaper().map(|s| &**s);
-                    let result =
-                        decorated_batch(&mut state, key, BATCH, shaper, &worker.stop, |chunk| {
+                    let result = decorated_batch(
+                        &mut state,
+                        &alias,
+                        key,
+                        BATCH,
+                        shaper,
+                        &worker.stop,
+                        |chunk| {
                             let pos = chunk.position();
                             let key = (pos.x, pos.z);
                             worker.requests.lock().unwrap().finished.insert(key);
@@ -190,7 +200,8 @@ impl Builder {
                             if tx.send((key, columns)).is_err() {
                                 worker.stop.store(true, Ordering::Relaxed);
                             }
-                        });
+                        },
+                    );
                     worker.requests.lock().unwrap().current.remove(&key);
                     match result {
                         Ok(_) => {}
@@ -245,6 +256,7 @@ impl Drop for Builder {
 /// again before the chunk is drawn, over what features wrote.
 fn decorated_batch(
     worker: &mut GeneratorWorker,
+    alias: &horizon_core::chunk_alias::LevelAlias,
     origin: (i32, i32),
     size: i32,
     shaper: Option<&dyn horizon_core::chunk_shape::ChunkShaper>,
@@ -261,7 +273,8 @@ fn decorated_batch(
                 return Ok(FxHashMap::default());
             }
             let key = (origin.0 + dx, origin.1 + dz);
-            let mut chunk = worker.generate_proto(ChunkPos::new(key.0, key.1))?;
+            // As the level generates it: across an aliased edge a chunk is its stored one.
+            let mut chunk = super::proto_at(worker, alias, key)?;
             if let Some(shaper) = shaper {
                 chunk.shape(shaper);
             }
@@ -286,6 +299,9 @@ fn decorated_batch(
                 .remove(&(x + i as i32 % 3 - 1, z + i as i32 / 3 - 1))
                 .expect("generated neighborhood")
         });
+        if alias.is_some() {
+            super::place_across_edges(worker, &mut region, alias);
+        }
         worker.decorate(&mut region)?;
         for chunk in region {
             let pos = chunk.position();
@@ -320,7 +336,10 @@ fn decorated_region(
     center: (i32, i32),
     stop: &AtomicBool,
 ) -> Result<Option<ProtoChunk>, GeneratorError> {
-    Ok(decorated_batch(worker, center, 1, None, stop, |_| {})?.remove(&center))
+    Ok(
+        decorated_batch(worker, &Default::default(), center, 1, None, stop, |_| {})?
+            .remove(&center),
+    )
 }
 fn columns(chunk: &ProtoChunk, biome_map: &[u16], dimension: &str) -> Arc<[Column; 256]> {
     let states = chunk.data().block_states();
@@ -1051,6 +1070,7 @@ mod tests {
         let mut emitted = FxHashMap::default();
         let region = decorated_batch(
             &mut worker,
+            &Default::default(),
             key,
             BATCH,
             None,
@@ -1096,6 +1116,7 @@ mod tests {
             let mut emitted = 0;
             let mut region = decorated_batch(
                 &mut generator.worker(),
+                &Default::default(),
                 center,
                 BATCH,
                 None,
@@ -1153,6 +1174,7 @@ mod tests {
         let mut shaped = None;
         decorated_batch(
             &mut terrain.generator.worker(),
+            &Default::default(),
             key,
             BATCH,
             Some(&Empty(key)),
