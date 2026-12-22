@@ -8,6 +8,7 @@
 //! ([`ClientSession`], roadmap `older-clients`), when its owner lets such clients join.
 pub mod client_session;
 pub mod ids;
+pub mod layout_1_20_1;
 pub mod layout_26_2;
 mod legacy;
 #[doc(hidden)]
