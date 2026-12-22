@@ -1259,16 +1259,7 @@ pub fn mob_to_nbt(
         "minecraft:ocelot" => {
             map.insert("Trusting".into(), Tag::Byte(i8::from(m.extra.trusting)));
         }
-        "minecraft:cat" => {
-            if let Some(owner) = m.extra.owner {
-                map.insert("Owner".into(), Tag::IntArray(owner.to_vec()));
-            } else {
-                map.remove(&"Owner".into());
-            }
-            map.insert("Sitting".into(), Tag::Byte(i8::from(m.extra.sitting)));
-            map.insert("CollarColor".into(), Tag::Byte(m.extra.color as i8));
-        }
-        "minecraft:wolf" => {
+        "minecraft:cat" | "minecraft:wolf" => {
             if let Some(owner) = m.extra.owner {
                 map.insert("Owner".into(), Tag::IntArray(owner.to_vec()));
             } else {
