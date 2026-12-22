@@ -791,11 +791,11 @@ impl Game<'_> {
         // here (`unplace_displaced`), before anything below can reach them, not at the server's
         // stop; `enter_guest_at` refuses their turns. A panic in the restore below leaves this
         // turn in `lan_guest_swaps`.
-        let mut interrupted = Vec::new();
+        let mut thrower = Some(swap.conn);
         if let Some(at) = self.lan_guest_swaps.iter().rposition(|&c| c == swap.conn) {
-            interrupted = self.lan_guest_swaps.split_off(at + 1);
-            if !interrupted.is_empty() {
-                let mut left_play = interrupted.clone();
+            let mut left_play = self.lan_guest_swaps.split_off(at + 1);
+            if let Some((&first, rest)) = left_play.split_first() {
+                thrower = rest.is_empty().then_some(first);
                 left_play.push(swap.conn);
                 self.unplace_displaced(&left_play);
                 self.lan_interrupted_turns.extend(left_play);
@@ -886,16 +886,9 @@ impl Game<'_> {
         play.modifiers = std::mem::replace(&mut self.applied_modifiers, modifiers);
         play.equipment_applied =
             std::mem::replace(&mut self.equipment_modifiers_applied, equipment_applied);
-        // What the guest shot is theirs (Projectile.setOwner). While displaced, what is still
-        // unclaimed was shot in the interrupted turns, whose restores never claimed it: it is the
-        // one interrupted turn's player's, or, with several, no one's rather than the host's (a
-        // player-owned projectile without a guest). Their launches are not told: those players
-        // have left play, and this one shot nothing of it.
-        let thrower = match interrupted.as_slice() {
-            [] => Some(conn),
-            [inner] => Some(*inner),
-            _ => None,
-        };
+        // Projectile.setOwner: only a single interrupted guest can claim the displaced
+        // shots. Several leave them ownerless, never the host's. Those guests have left
+        // play, so their launches are not reported.
         for i in projectiles..self.creatures.projectiles.len() {
             self.creatures.projectiles.update(i, |p| {
                 if p.owner == Some(horizon_client::mobs::Who::Player) && p.guest.is_none() {
