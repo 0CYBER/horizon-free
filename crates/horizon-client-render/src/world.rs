@@ -674,8 +674,8 @@ impl World {
         // The region's maps replace the server's copies for its chunks: a chest closed or a container name
         // dropped by the region's ticks must not stay on the server (an "open" chest forever, a name that passes
         // to the next block placed there).
-        let lent: FxHashSet<(i32, i32)> = chunks.keys().copied().collect();
-        let in_region = |p: &(i32, i32, i32)| lent.contains(&(p.0 >> 4, p.2 >> 4));
+        let lent: &FxHashMap<_, _> = &chunks; // Skip alias lookup.
+        let in_region = |p: &(i32, i32, i32)| lent.contains_key(&(p.0 >> 4, p.2 >> 4));
         self.chest_openers.retain(|p, _| !in_region(p));
         self.block_names.retain(|p, _| !in_region(p));
         self.chunks.take_back(chunks);
