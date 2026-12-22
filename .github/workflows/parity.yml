@@ -76,6 +76,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
         with:
           toolchain: stable
+          components: rustfmt
       - name: Tools from the runner
         run: bash tools/ci/runner-env.sh
       - name: Vanilla data, and resources prepared by this preparer
@@ -92,6 +93,8 @@ jobs:
           python3 tools/prepare_output.py check --cache --base "$BASE_SHA"
       - name: The version constants are the pinned jar's
         run: python3 tools/gen_version_consts.py --check
+      - name: The packet ids are the data generator's
+        run: python3 tools/generate_packet_ids.py --check
       - name: The harnesses this change can affect
         env:
           PARITY_HOSTS: ''
