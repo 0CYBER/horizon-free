@@ -56,7 +56,7 @@ pub enum Refusal {
     OlderRust { build: String, rust: String },
     /// A file of the SDK was refused: why, by name.
     Refused { build: String, why: String },
-    /// No SDK is published for this computer.
+    /// No managed compiler or published SDK supports this computer and side.
     Host,
     /// Reading or writing the launcher's copy failed.
     Cache(String),
@@ -172,11 +172,18 @@ fn megabytes(bytes: u64) -> String {
 /// (an imported build or a snapshot), never a commit. Anything but a build id (a mod's manifest
 /// may say anything) is shown as it is, cut where a character ends.
 pub fn shown(commit: &str, nightly: Option<&str>) -> String {
-    let name = |name: &str| crate::nightly::update_name(name).unwrap_or_else(|| name.to_owned());
+    build_label(commit, nightly).0
+}
+
+/// The display label and, only for an unnamed build, its full commit.
+fn build_label<'a>(commit: &'a str, nightly: Option<&str>) -> (String, Option<&'a str>) {
     match nightly.map(str::to_owned).or_else(|| nightly_of(commit)) {
-        Some(nightly) => name(&nightly),
-        None if super::is_revision(commit) => crate::i18n::tr("your Horizon version").to_string(),
-        None => commit.get(..7).unwrap_or(commit).to_owned(),
+        Some(nightly) => (
+            crate::nightly::update_name(&nightly).unwrap_or(nightly),
+            None,
+        ),
+        None if super::is_revision(commit) => (tr("your Horizon version").to_owned(), Some(commit)),
+        None => (commit.get(..7).unwrap_or(commit).to_owned(), None),
     }
 }
 
@@ -535,7 +542,11 @@ impl Sdk {
 
     /// The build as people read it.
     pub(super) fn shown(&self) -> String {
-        shown(self.commit(), self.index.build.nightly.as_deref())
+        self.build_label().0
+    }
+
+    fn build_label(&self) -> (String, Option<&str>) {
+        build_label(self.commit(), self.index.build.nightly.as_deref())
     }
 }
 
@@ -937,6 +948,16 @@ pub(super) fn unit(commit: &str, triple: &str, side: Side) -> String {
     }
 }
 
+/// The Nightly SDK matrix (tools/ci/nightly.py, SDK_LEGS). A managed Rust
+/// toolchain alone does not mean we ship slices for that host and side.
+fn publishes_slices(triple: &str, side: Side) -> bool {
+    match triple {
+        "x86_64-unknown-linux-gnu" | rust_toolchain::WINDOWS_X64_TARGET => true,
+        "aarch64-apple-darwin" | "x86_64-apple-darwin" => side == Side::Client,
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn slices_in(
     prebuilt: &Path,
@@ -948,7 +969,7 @@ fn slices_in(
     progress: &dyn Fn(Fetched),
     stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<Package, Refusal> {
-    let build = sdk.shown();
+    let (build, unnamed_commit) = sdk.build_label();
     let refused = |why: String| Refusal::Refused {
         build: build.clone(),
         why,
@@ -956,8 +977,20 @@ fn slices_in(
     let names = sdk
         .index
         .route_assets(route.inputs(), triple, side)
-        .map_err(|r| match r {
-            sdk::Refusal::Missing(_) => Refusal::Host,
+        .map_err(|reason| match reason {
+            sdk::Refusal::Missing(_) if !publishes_slices(triple, side) => Refusal::Host,
+            sdk::Refusal::Missing(archives) => {
+                let archives = archives.join(", ");
+                let why = if let Some(commit) = unnamed_commit {
+                    trf(
+                        "missing SDK assets for build {commit}: {archives}",
+                        &[("commit", commit), ("archives", &archives)],
+                    )
+                } else {
+                    trf("missing SDK assets: {archives}", &[("archives", &archives)])
+                };
+                refused(why)
+            }
             other => newer(sdk, other),
         })?;
     let dir = prebuilt.join(unit(sdk.commit(), triple, side));

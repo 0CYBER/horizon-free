@@ -1694,6 +1694,8 @@
   "magic": "magic",
   "management": "management",
   "minigame": "minigame",
+  "missing SDK assets for build {commit}: {archives}": "missing SDK assets for build {commit}: {archives}",
+  "missing SDK assets: {archives}": "missing SDK assets: {archives}",
   "mobs": "mobs",
   "mod_api::{path} is no longer exported under that path": "mod_api::{path} is no longer exported under that path",
   "modded": "modded",

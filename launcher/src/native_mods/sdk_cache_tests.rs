@@ -537,6 +537,126 @@ fn a_failed_request_while_stopping_ends_as_cancelled() {
 }
 
 #[test]
+fn missing_slices_for_unpublished_hosts_and_sides_report_an_unsupported_host() {
+    let fixture = Fixture::new();
+    let sdk = fixture.sdk(&[]).unwrap();
+    for (triple, side) in [
+        ("x86_64-apple-darwin", Side::Server),
+        ("aarch64-pc-windows-gnullvm", Side::Client),
+        ("aarch64-pc-windows-gnullvm", Side::Server),
+        ("aarch64-apple-darwin", Side::Server),
+    ] {
+        let refusal = slices_in(
+            &fixture.scratch.path().join("prebuilt"),
+            &sdk,
+            &fixture.base(),
+            Route::Api,
+            triple,
+            side,
+            &|_| {},
+            &|| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(refusal, Refusal::Host, "{triple} {side:?}");
+    }
+}
+
+#[test]
+fn missing_intel_mac_client_slices_report_an_incomplete_sdk() {
+    let fixture = Fixture::new();
+    let sdk = fixture.sdk(&[]).unwrap();
+    let refusal = slices_in(
+        &fixture.scratch.path().join("prebuilt"),
+        &sdk,
+        &fixture.base(),
+        Route::Engine,
+        "x86_64-apple-darwin",
+        Side::Client,
+        &|_| {},
+        &|| Ok(()),
+    )
+    .unwrap_err();
+    let Refusal::Refused { why, .. } = refusal else {
+        panic!("expected a refusal naming the missing slices, got {refusal:?}");
+    };
+    for kind in ["runtime", "api", "engine"] {
+        assert!(
+            why.contains(&format!("{kind}-x86_64-apple-darwin.tar.xz")),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn missing_windows_server_slices_name_the_build_and_archives() {
+    let fixture = Fixture::new();
+    let mut sdk = fixture.sdk(&[]).unwrap();
+    for (nightly, expected_build) in [
+        (Some("nightly-2026-11-13"), "the Nov 13 update"),
+        (Some("your Horizon version"), "your Horizon version"),
+        (None, "your Horizon version"),
+    ] {
+        sdk.index.build.nightly = nightly.map(str::to_owned);
+        let refusal = slices_in(
+            &fixture.scratch.path().join("prebuilt"),
+            &sdk,
+            &fixture.base(),
+            Route::Engine,
+            "x86_64-pc-windows-gnu",
+            Side::Server,
+            &|_| {},
+            &|| Ok(()),
+        )
+        .unwrap_err();
+        let Refusal::Refused { build, why } = refusal else {
+            panic!("expected a refusal naming the missing slices, got {refusal:?}");
+        };
+        assert_eq!(build, expected_build);
+        assert_eq!(why.contains(COMMIT), nightly.is_none(), "{why}");
+        for kind in ["runtime", "api", "engine"] {
+            assert!(
+                why.contains(&format!("{kind}-x86_64-pc-windows-gnu-server.tar.xz")),
+                "{why}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_complete_windows_server_sdk_supplies_all_engine_route_slices() {
+    let fixture = Fixture::new();
+    let names = [Kind::Runtime, Kind::Api, Kind::Engine]
+        .map(|kind| Asset::name(kind, "x86_64-pc-windows-gnu", Side::Server));
+    let files = names.each_ref().map(|name| (name.as_str(), SLICE));
+    let index = index_of(&files, rust_toolchain::VERSION).to_json();
+    let tag = tag(COMMIT);
+    publish(
+        &fixture.scratch.path().join("base"),
+        &tag,
+        &tag,
+        &fixture.key,
+        index.as_bytes(),
+        &files,
+    );
+    let sdk = index_in(&fixture.kept(), &fixture.base(), COMMIT).unwrap();
+    let package = slices_in(
+        &fixture.scratch.path().join("prebuilt"),
+        &sdk,
+        &fixture.base(),
+        Route::Engine,
+        "x86_64-pc-windows-gnu",
+        Side::Server,
+        &|_| {},
+        &|| Ok(()),
+    )
+    .unwrap();
+    for slice in [&package.runtime, &package.api, &package.engine] {
+        assert_eq!(fs::read(slice.join("deps/a.rmeta")).unwrap().len(), 8);
+        assert!(stamp_path(slice).is_file());
+    }
+}
+
+#[test]
 fn the_api_route_fetches_its_two_slices_only_and_reuses_them_on_their_stamps() {
     let fixture = Fixture::new();
     // The engine slice is listed but not published: the API route never asks for it.

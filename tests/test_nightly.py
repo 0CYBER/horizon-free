@@ -767,13 +767,22 @@ class ConcurrencyTests(unittest.TestCase):
 
 
 class SdkPairTests(unittest.TestCase):
+    def test_packing_matrix_matches_the_required_sdk_legs(self):
+        workflow = yaml.safe_load((WORKFLOWS / "prebuilt-game-build.yml").read_text())
+        legs = [*workflow["jobs"]["build"]["strategy"]["matrix"]["include"],
+                *workflow["jobs"]["intel"]["strategy"]["matrix"]["include"],
+                *workflow["jobs"]["windows-server"]["strategy"]["matrix"]["include"]]
+        self.assertCountEqual([(leg["target"], "-server" if leg.get("server") else "") for leg in legs],
+                              nightly.SDK_LEGS)
+        self.assertEqual(len({leg["name"] for leg in legs}), len(legs))
+
     def test_only_complete_published_exact_pair_is_eligible(self):
         # Written out, not taken from the module: the release a Nightly needs, signed index and sums included.
         assets = [{"name": name} for name in (
             "sdk.json", "SHA256SUMS", "SHA256SUMS.sig", "api-source.tar.xz", "build-data.tar.xz", "surface.json", "calls.json",
             *(f"{kind}-{leg}.tar.xz" for kind in ("runtime", "api", "engine") for leg in (
                 "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu-server", "x86_64-pc-windows-gnu",
-                "aarch64-apple-darwin", "x86_64-apple-darwin")))]
+                "x86_64-pc-windows-gnu-server", "aarch64-apple-darwin", "x86_64-apple-darwin")))]
         release = {"draft": False, "tag_name": "sdk-" + "a" * 40, "assets": assets}
         for changes, expected in [({}, True), ({"draft": True}, False),
                                   ({"tag_name": "sdk-" + "b" * 40}, False),
@@ -781,13 +790,17 @@ class SdkPairTests(unittest.TestCase):
                                   ({"tag_name": "prebuilt-" + "a" * 40}, False)]:
             with mock.patch.object(nightly.train, "gh_json", return_value=[[], [{**release, **changes}]]):
                 self.assertEqual(nightly.sdk_ready("a" * 40), expected)
-        # Published SDKs before the Intel Mac leg still provide a surface baseline, not a new Nightly.
-        for with_calls in (True, False):
-            old = [a for a in assets if "x86_64-apple-darwin" not in a["name"]
-                   and (with_calls or a["name"] != "calls.json")]
-            with mock.patch.object(nightly.train, "gh_json", return_value=[[{**release, "assets": old}]]):
-                self.assertFalse(nightly.sdk_ready("a" * 40))
-                self.assertIn("a" * 40, nightly.legacy_sdk_shas())
+        # SDKs from either transition remain comparison baselines only, with or without calls.json.
+        for legs in (nightly.PRE_WINDOWS_SERVER_LEGS, nightly.PRE_INTEL_LEGS,
+                     nightly.PRE_INTEL_AND_WINDOWS_SERVER_LEGS):
+            for with_calls in (True, False):
+                keep = set(nightly.sdk_archives(legs))
+                old = [a for a in assets if a["name"] in keep | set(nightly.SDK_BESIDE_ASSETS)
+                       and (with_calls or a["name"] != "calls.json")]
+                with self.subTest(legs=legs, with_calls=with_calls), \
+                        mock.patch.object(nightly.train, "gh_json", return_value=[[{**release, "assets": old}]]):
+                    self.assertFalse(nightly.sdk_ready("a" * 40))
+                    self.assertIn("a" * 40, nightly.legacy_sdk_shas())
         for index in range(len(assets)):
             with mock.patch.object(nightly.train, "gh_json", return_value=[[{
                     **release, "assets": assets[:index] + assets[index + 1:]}]]):
@@ -826,20 +839,30 @@ class SdkPairTests(unittest.TestCase):
 
     def test_selected_commit_drives_both_build_and_signed_index_reuse(self):
         sha = "a" * 40
+        # Independent historical contracts: both features can be absent or independently present.
         old = (("x86_64-unknown-linux-gnu", ""), ("x86_64-unknown-linux-gnu", "-server"),
                ("x86_64-pc-windows-gnu", ""), ("aarch64-apple-darwin", ""))
-        for intel, legs in ((False, old), (True, old + (("x86_64-apple-darwin", ""),))):
+        server = old[:3] + (("x86_64-pc-windows-gnu", "-server"),) + old[3:]
+        intel_mac = (("x86_64-apple-darwin", ""),)
+        for legs, intel, windows_server in (
+                (old, False, False), (old + intel_mac, True, False),
+                (server, False, True), (server + intel_mac, True, True)):
             source = f"raise AssertionError('never execute selected source')\nSDK_LEGS = {legs!r}\n"
             names = [f"{kind}-{target}{suffix}.tar.xz" for target, suffix in legs for kind in ("api", "engine", "runtime")]
             names += ["api-source.tar.xz", "build-data.tar.xz", "surface.json", "calls.json"]
             assets = [{"name": name} for name in names + ["sdk.json", "SHA256SUMS", "SHA256SUMS.sig"]]
             release = {"tag_name": "sdk-" + sha, "draft": False, "assets": assets}
             index = {"build": {"commit": sha}, "package_format": nightly.package_format(), "assets": dict.fromkeys(names)}
-            with self.subTest(intel=intel), mock.patch.object(nightly, "gh", return_value=source) as lookup, \
+            with self.subTest(intel=intel, windows_server=windows_server), mock.patch.object(nightly, "gh", return_value=source) as lookup, \
                     mock.patch.object(nightly.train, "gh_json", return_value=[[release]]), \
                     mock.patch.object(nightly, "released", return_value=json.dumps(index).encode()) as signed:
                 self.assertEqual(nightly.sdk_has_intel(sha), intel)
                 self.assertTrue(lookup.call_args.args[-1].endswith(f"/contents/tools/ci/nightly.py?ref={sha}"))
+                with mock.patch.object(sys, "argv", ["nightly.py", "sdk-optional-legs", sha]), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    nightly.main()
+                self.assertEqual(output.getvalue().splitlines(),
+                                 [f"intel={str(intel).lower()}", f"windows_server={str(windows_server).lower()}"])
                 nightly.require_sdk(sha)
                 signed.assert_called_once_with(sha, "sdk.json")
                 with tempfile.TemporaryDirectory() as tmp:
@@ -869,13 +892,13 @@ class SdkPairTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "full commit"):
                 nightly.sdk_has_intel("main")
 
-    @mock.patch.object(nightly, "sdk_has_intel", return_value=True)
-    def test_publication_checks_fresh_inventory_for_the_current_repository(self, _intel):
+    @mock.patch.object(nightly, "sdk_legs", return_value=nightly.SDK_LEGS)
+    def test_publication_checks_fresh_inventory_for_the_current_repository(self, _legs):
         with patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
                 mock.patch.object(nightly, "ready_sdk_shas", side_effect=[{"a" * 40}, set()]) as inventory, \
                 mock.patch.object(nightly, "published_index") as index:
             nightly.require_sdk("a" * 40)
-            index.assert_called_once_with("a" * 40, intel=True)
+            index.assert_called_once_with("a" * 40, legs=nightly.SDK_LEGS)
             with self.assertRaisesRegex(SystemExit, "publication refused"):
                 nightly.require_sdk("a" * 40)
             self.assertEqual(inventory.call_count, 2)
@@ -883,8 +906,8 @@ class SdkPairTests(unittest.TestCase):
                 mock.patch.object(nightly, "sdk_ready", return_value=True) as sdk, \
                 mock.patch.object(nightly, "published_index") as index:
             nightly.require_sdk("a" * 40)
-            sdk.assert_called_once_with("a" * 40, intel=True)
-            index.assert_called_once_with("a" * 40, intel=True)
+            sdk.assert_called_once_with("a" * 40, legs=nightly.SDK_LEGS)
+            index.assert_called_once_with("a" * 40, legs=nightly.SDK_LEGS)
 
     def test_the_sdk_index_must_name_this_build_format_and_assets_and_match_its_sums(self):
         import hashlib
@@ -892,9 +915,11 @@ class SdkPairTests(unittest.TestCase):
         good = {"build": {"commit": sha}, "package_format": nightly.package_format(),
                 "assets": {name: {} for name in nightly.SDK_ARCHIVES}}
         self.assertEqual(nightly.checked_index(sha, json.dumps(good).encode()), good)
-        with self.assertRaisesRegex(SystemExit, "unexpected Intel"):
-            nightly.checked_index(sha, json.dumps(good).encode(), intel=False)
-        for name in nightly.INTEL_ARCHIVES:
+        for legs in (nightly.PRE_WINDOWS_SERVER_LEGS, nightly.PRE_INTEL_LEGS,
+                     nightly.PRE_INTEL_AND_WINDOWS_SERVER_LEGS):
+            with self.subTest(legs=legs), self.assertRaisesRegex(SystemExit, "unexpected slices"):
+                nightly.checked_index(sha, json.dumps(good).encode(), legs=legs)
+        for name in nightly.INTEL_ARCHIVES + nightly.WINDOWS_SERVER_ARCHIVES:
             incomplete = {**good, "assets": {key: {} for key in good["assets"] if key != name}}
             with self.assertRaisesRegex(SystemExit, "does not list"):
                 nightly.checked_index(sha, json.dumps(incomplete).encode())
@@ -1335,6 +1360,12 @@ class PrebuiltGameCacheTests(unittest.TestCase):
         build, intel = workflow["jobs"]["build"], workflow["jobs"]["intel"]
         legs = build["strategy"]["matrix"]["include"]
         self.assertEqual(len(legs), 4)
+        server = workflow["jobs"]["windows-server"]
+        self.assertEqual(server["strategy"]["matrix"]["include"], [
+            {"name": "windows-server", "os": "windows-latest",
+             "target": "x86_64-pc-windows-gnu", "server": True}])
+        self.assertEqual(server["steps"], build["steps"])
+        self.assertEqual(server["if"], build["if"] + " && needs.fresh.outputs.windows_server == 'true'")
         self.assertEqual(intel["strategy"]["matrix"]["include"], [
             {"name": "macos-x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}])
         self.assertEqual(intel["steps"], build["steps"])
@@ -1344,7 +1375,8 @@ class PrebuiltGameCacheTests(unittest.TestCase):
         self.assertEqual(fresh["outputs"]["intel"], "${{ steps.inventory.outputs.intel }}")
         inventory = next(step for step in fresh["steps"] if step.get("id") == "inventory")
         self.assertEqual(inventory["env"]["COMMIT"], "${{ inputs.commit }}")
-        self.assertIn('nightly.py sdk-intel "$COMMIT"', inventory["run"])
+        self.assertEqual(fresh["outputs"]["windows_server"], "${{ steps.inventory.outputs.windows_server }}")
+        self.assertIn('nightly.py sdk-optional-legs "$COMMIT"', inventory["run"])
 
     def test_the_linux_sdk_legs_use_the_blacksmith_ubuntu_2204_image(self):
         workflow = yaml.safe_load((WORKFLOWS / "prebuilt-game-build.yml").read_text())

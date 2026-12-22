@@ -21,6 +21,7 @@ jobs:
     outputs:
       needed: ${{ steps.release.outputs.needed }}
       intel: ${{ steps.inventory.outputs.intel }}
+      windows_server: ${{ steps.inventory.outputs.windows_server }}
     steps:
       - id: release
         shell: bash
@@ -51,12 +52,12 @@ jobs:
           persist-credentials: false
       - id: inventory
         if: steps.release.outputs.needed == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ inputs.commit }}
         run: |
-          intel=$(python3 tools/ci/nightly.py sdk-intel "$COMMIT")
-          echo "intel=$intel" >> "$GITHUB_OUTPUT"
+          python3 tools/ci/nightly.py sdk-optional-legs "$COMMIT" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.needed == 'true'
@@ -166,6 +167,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A cold hosted Intel build and pack took 155 minutes.
     timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps: *sdk-steps
+  # Only selected commits declaring the dedicated-server slices can produce and publish them.
+  windows-server:
+    needs: fresh
+    if: needs.fresh.outputs.needed == 'true' && needs.fresh.outputs.windows_server == 'true'
+    name: build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: windows-server
+            os: windows-latest
+            target: x86_64-pc-windows-gnu
+            server: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
