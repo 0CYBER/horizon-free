@@ -2084,6 +2084,13 @@ mod tests {
     use horizon_world::native_load_context::DataLoadOrigin;
     use std::fs;
 
+    const GUI_CONTEXT: Context<'static> = Context {
+        display: DisplayContext::Gui,
+        owner: None,
+        level: None,
+        seed: 0,
+    };
+
     /// Item definitions are read again on every load: a node of a registered type keeps its
     /// `models` as the packs now give them, and a definition with a type no mod registered isn't
     /// loaded, so its item draws the missing model.
@@ -2355,16 +2362,8 @@ mod tests {
                         "on_true": {"type": "minecraft:model", "model": "horizon:item/yes"},
                         "on_false": {"type": "minecraft:model", "model": "horizon:item/no"}}
                 })).unwrap());
-                let resolved = models.resolve(
-                    &view,
-                    &Context {
-                        display: DisplayContext::Gui,
-                        owner: None,
-                        level: None,
-                        seed: 0,
-                    },
-                    &horizon_assets::item_model::NoEnv,
-                );
+                let resolved =
+                    models.resolve(&view, &GUI_CONTEXT, &horizon_assets::item_model::NoEnv);
                 assert_eq!(resolved.layers.len(), 1);
                 actual.push(
                     resolved.layers[0].content
@@ -2459,15 +2458,12 @@ mod tests {
             Arc::make_mut(&mut models.prototypes)
                 .insert(id.into(), serde_json::json!({"minecraft:item_model": id}));
         }
-        let ctx = Context {
-            display: DisplayContext::Gui,
-            owner: None,
-            level: None,
-            seed: 0,
-        };
         let resolve = |stack: &crate::items::ItemStack| {
-            let resolved =
-                models.resolve(&stack_view(stack), &ctx, &horizon_assets::item_model::NoEnv);
+            let resolved = models.resolve(
+                &stack_view(stack),
+                &GUI_CONTEXT,
+                &horizon_assets::item_model::NoEnv,
+            );
             let LayerContent::Model { model } = &resolved.layers[0].content else {
                 panic!("expected model");
             };
@@ -2795,16 +2791,7 @@ mod tests {
                     view.patch["minecraft:enchantment_glint_override"],
                     Some(Value::Bool(flag))
                 );
-                let resolved = models.resolve(
-                    &view,
-                    &Context {
-                        display: DisplayContext::Gui,
-                        owner: None,
-                        level: None,
-                        seed: 0,
-                    },
-                    &NoEnv,
-                );
+                let resolved = models.resolve(&view, &GUI_CONTEXT, &NoEnv);
                 assert_eq!(resolved.layers.len(), 1);
                 assert_eq!(
                     resolved.layers[0].foil,
