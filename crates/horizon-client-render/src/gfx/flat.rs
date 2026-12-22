@@ -63,9 +63,9 @@ struct Plan {
 }
 const QUADS: u32 = u32::MAX;
 /// The draws `prepare` gives calls of their own from, past the camera's (`usize::MAX`: none):
-/// the shadow camera's solid and translucent ones, then each world view's
+/// the shadow camera's solid (opaque), cutout, and translucent ones, then each world view's
 /// (`view_sections::Sections::marks`).
-pub const MARKS: usize = 2 + 2 * crate::render_views::MAX_DRAWN_WORLD_VIEWS;
+pub const MARKS: usize = 3 + 2 * crate::render_views::MAX_DRAWN_WORLD_VIEWS;
 const GROUP_LIMIT: u32 = 65535;
 /// The page keys of the translucent arena (`Renderer::translucent_arena`, Translucent
 /// Batching): its page plus this. The section arena's pages are their own keys, all far
@@ -171,10 +171,10 @@ pub struct Flat {
     /// `calls[..pass_calls[0]]`, the cutout one `calls[pass_calls[1]..phase1_calls]`;
     /// over phase 2, `calls[phase1_calls..pass_calls[2]]` and the rest.
     pub pass_calls: [usize; 3],
-    /// Where a shader pack's shadow camera's solid and translucent calls
-    /// begin (`calls.len()` without them): the camera's translucent calls
-    /// end at the first.
-    pub shadow_calls: [usize; 2],
+    /// Where a shader pack's shadow camera's solid (opaque), cutout, and translucent calls
+    /// begin (`calls.len()` without them): the camera's translucent calls end at the first,
+    /// and unsplit shadow solid calls span `[0]..[2]` with `[1] == [2]`.
+    pub shadow_calls: [usize; 3],
     /// Where each mark's calls begin (`calls.len()` without them).
     marks: [usize; MARKS],
     /// Frames with fewer sections in view keep the per-section draws.
@@ -355,8 +355,9 @@ fn buffer(
 /// ones, phase 2's (draws `phase1_draws..solid_draws`) and translucent ones
 /// apart. A phase 2 range names its draw in phase 2 and its call in phase 2
 /// instead of a destination: the call's room holds all of its draws. Draws
-/// from `shadow[0]` (solid) and `shadow[1]` (translucent) on are a shader
-/// pack's shadow camera's, with calls of their own. Phase 1's draws before
+/// from `marks[0]` (shadow solid/opaque), `marks[1]` (shadow cutout), and
+/// `marks[2]` (shadow translucent) on are a shader pack's shadow camera's,
+/// with calls of their own. Phase 1's draws before
 /// `passes[0]` and from `passes[1]` on, the two solid passes' on Metal, too,
 /// and phase 2's from `passes[2]` on (its cutout pass's). Draws `skip` are
 /// drawn indirectly instead (a shader pack's shadow camera's solid ones,
@@ -721,7 +722,7 @@ impl Flat {
             phase1_calls: 0,
             solid_calls: 0,
             pass_calls: [0; 3],
-            shadow_calls: [0; 2],
+            shadow_calls: [0; 3],
             marks: [0; MARKS],
             min_sections,
             range_align: (u64::from(device.limits().min_storage_buffer_offset_alignment) / 16)
@@ -942,7 +943,7 @@ impl Flat {
         self.mirror_calls.clear();
         self.phase1_calls = 0;
         self.solid_calls = 0;
-        self.shadow_calls = [0; 2];
+        self.shadow_calls = [0; 3];
         self.marks = [0; MARKS];
         self.pass_calls = [0; 3];
     }
@@ -1032,7 +1033,7 @@ impl Flat {
                 &mut self.segments,
             );
         }
-        self.shadow_calls = [mark_calls[0], mark_calls[1]];
+        self.shadow_calls = [mark_calls[0], mark_calls[1], mark_calls[2]];
         self.marks = mark_calls;
         self.pass_calls = pass_calls;
         if total == 0 || total * 4 > device.limits().max_storage_buffer_binding_size {
@@ -1322,12 +1323,12 @@ impl Flat {
     }
     /// The shadow camera's translucent calls.
     pub fn shadow_translucent_calls(&self) -> &[Call] {
-        &self.calls[self.shadow_calls[1]..self.marks[2]]
+        &self.calls[self.shadow_calls[2]..self.marks[3]]
     }
     /// World view `k`'s solid and translucent calls.
     pub fn view_calls(&self, k: usize) -> [&[Call]; 2] {
-        let end = self.marks.get(4 + 2 * k).map_or(self.calls.len(), |&m| m);
-        let [solid, translucent] = [self.marks[2 + 2 * k], self.marks[3 + 2 * k]];
+        let end = self.marks.get(5 + 2 * k).map_or(self.calls.len(), |&m| m);
+        let [solid, translucent] = [self.marks[3 + 2 * k], self.marks[4 + 2 * k]];
         [
             &self.calls[solid..translucent],
             &self.calls[translucent..end],
@@ -1826,7 +1827,7 @@ mod tests {
         let (mut calls, mut ranges, mut segments, mut by_source) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut marks = [usize::MAX; MARKS];
-        marks[..4].copy_from_slice(&[camera, camera + 2, camera + 3, camera + 4]);
+        marks[..5].copy_from_slice(&[camera, camera + 1, camera + 2, camera + 3, camera + 4]);
         let plan = plan(
             &draws,
             &pages,
@@ -1846,14 +1847,17 @@ mod tests {
         // the views not asked for start at the end
         assert_eq!(
             plan.marks,
-            [4, 5, 6, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8]
+            [
+                4, 5, 6, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9
+            ]
         );
         let call = |page, first, count| Call { page, first, count };
         assert_eq!(
             &calls[3..],
             [
                 call(0, 60, 18),
-                call(0, 78, 18),
+                call(0, 78, 6),
+                call(0, 84, 12),
                 call(0, 96, 6),
                 call(0, 102, 6),
                 call(0, 108, 6)
@@ -1875,7 +1879,7 @@ mod tests {
         let (mut calls, mut ranges, mut segments, mut by_source) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut marks = [usize::MAX; MARKS];
-        marks[..4].copy_from_slice(&[camera, camera + 2, camera + 3, camera + 4]);
+        marks[..5].copy_from_slice(&[camera, camera + 1, camera + 2, camera + 3, camera + 4]);
         let plan = plan(
             &draws,
             &pages,
@@ -1893,7 +1897,7 @@ mod tests {
         );
         // The two left out held 18 indices.
         assert_eq!(plan.total, 6 * 16);
-        assert_eq!(&plan.marks[..4], [4, 4, 5, 6]);
+        assert_eq!(&plan.marks[..5], [4, 4, 4, 5, 6]);
         let call = |page, first, count| Call { page, first, count };
         assert_eq!(
             &calls[3..],

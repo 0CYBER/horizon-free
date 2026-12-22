@@ -32,6 +32,7 @@ mod array_constructors;
 mod atomic_vectors;
 mod buffer_bools;
 mod buffer_offsets;
+mod const_prune;
 mod defaults;
 mod geometry;
 mod image_parameters;
@@ -196,6 +197,16 @@ pub struct GbuffersInputs {
     /// (`horizonWaterPatch*`, camera-relative boxes) is discarded, so no water casts its light
     /// into a hull. Not with a geometry stage.
     pub water_patches: bool,
+    /// When set, the vertex stage keeps only quads whose `(solid) == want_solid` and clips
+    /// quads of the other part outside the clip volume (for both plain vertex shaders and
+    /// geometry-stage shadow shaders).
+    pub part_clip: Option<(String, bool)>,
+    /// When set, the program draws only terrain of this render stage
+    /// (`MC_RENDER_STAGE_TERRAIN_SOLID` or `MC_RENDER_STAGE_TERRAIN_TRANSLUCENT`): `HzDraw`
+    /// uniforms (`renderStage`, `entityId = 0`, `blockEntityId = -1`,
+    /// `currentRenderedItemId = -1`, `entityColor = vec4(0.0)`) are emitted as compile-time
+    /// constants instead of a set-2 uniform block, and constant-condition branches are pruned.
+    pub const_draw_stage: Option<i32>,
 }
 
 #[derive(Default)]
@@ -369,6 +380,29 @@ fn translate(
     gbuffers: Option<&GbuffersInputs>,
     shadow: bool,
 ) -> Result<Program, Vec<Error>> {
+    let result = translate_once(vertex, fragment, target, gbuffers, shadow);
+    // Constant-folded `HzDraw` values (e.g. `entityId = 0`) can make dead-branch expressions
+    // such as `if (entityId != 0) x = 32 / entityId;` fail GLSL constant evaluation before
+    // pruning runs. Fall back to the dynamic `HzDraw` uniform block in that case.
+    if result.is_err()
+        && let Some(g) = gbuffers
+        && !g.item_id_declared
+        && g.const_draw_stage.is_some()
+    {
+        let mut fallback = g.clone();
+        fallback.const_draw_stage = None;
+        return translate_once(vertex, fragment, target, Some(&fallback), shadow);
+    }
+    result
+}
+
+fn translate_once(
+    vertex: &Preprocessed,
+    fragment: &Preprocessed,
+    target: Target,
+    gbuffers: Option<&GbuffersInputs>,
+    shadow: bool,
+) -> Result<Program, Vec<Error>> {
     let matrices = if shadow {
         GBUFFERS_MATRICES.replace("gbuffer", "shadow")
     } else {
@@ -524,13 +558,29 @@ fn translate(
         uniforms.remove("alphaTestRef");
     }
     // Per-draw values move to their own block; another type than the documented one keeps
-    // the frame's block (and reads zero).
+    // the frame's block (and reads zero). Terrain-only programs have constant `HzDraw` values,
+    // so emit them as GLSL `const` declarations and prune constant-condition branches.
     let mut draw = false;
+    let mut const_draw: Vec<(&'static str, &'static str, String)> = Vec::new();
+    let const_stage = gbuffers
+        .filter(|g| !g.item_id_declared)
+        .and_then(|g| g.const_draw_stage);
     if gbuffers.is_some() {
         for (name, ty) in DRAW_UNIFORMS {
             if uniforms.get(name).is_some_and(|t| t == ty) {
                 uniforms.remove(name);
-                draw = true;
+                if let Some(stage) = const_stage {
+                    let value = match name {
+                        "renderStage" => stage.to_string(),
+                        "entityId" => "0".to_owned(),
+                        "blockEntityId" | "currentRenderedItemId" => "-1".to_owned(),
+                        "entityColor" => "vec4(0.0)".to_owned(),
+                        _ => unreachable!(),
+                    };
+                    const_draw.push((name, ty, value));
+                } else {
+                    draw = true;
+                }
             }
         }
         // Where Iris declares `currentRenderedItemId` itself, a program may read it undeclared;
@@ -559,6 +609,11 @@ fn translate(
         private,
     } = varyings::assign(&v, &f, &mut errors);
 
+    let geo_part_init = parts.is_some_and(|(solid, _)| solid.is_empty())
+        || gbuffers
+            .and_then(|g| g.part_clip.as_ref())
+            .is_some_and(|(solid, _)| solid.is_empty());
+
     let header = |stage: &Stage| {
         let mut h = resources(&uniforms, &samplers, &images);
         match (alpha_test_ref, &part_ref) {
@@ -568,7 +623,7 @@ fn translate(
             }
             (None, _) => {}
         }
-        if parts.is_some() {
+        if let Some((_, _)) = parts {
             let direction = match stage.kind {
                 ShaderStage::Vertex => "out",
                 _ => "in",
@@ -580,11 +635,17 @@ fn translate(
             )
             .unwrap();
         }
+        if stage.kind == ShaderStage::Vertex && geo_part_init {
+            h.push_str("void hz_init_part_ref();\n");
+        }
         if draw {
             h.push_str(
                 "layout(set = 2, binding = 0) uniform HzDraw { int renderStage; int entityId; \
                  int blockEntityId; int currentRenderedItemId; vec4 entityColor; };\n",
             );
+        }
+        for (name, ty, value) in &const_draw {
+            writeln!(h, "const {ty} {name} = {value};").unwrap();
         }
         let direction = if stage.kind == ShaderStage::Vertex {
             "out"
@@ -620,7 +681,16 @@ fn translate(
     let flip = if target == Target::Buffers { "-" } else { "" };
     let fog =
         "    hz_Fog = hz_FogParameters(hz_fog_color, hz_fog.x, hz_fog.y, hz_fog.z, hz_fog.w);\n";
-    let mut vertex_main = String::from("\nvoid main() {\n");
+    let mut vertex_main = String::new();
+    if geo_part_init {
+        vertex_main.push_str("\nvoid hz_init_part_ref() {\n");
+        vertex_main.push_str(part_ref.as_deref().unwrap_or_default());
+        for name in &v.inits {
+            writeln!(vertex_main, "    {name} = hz_init_{name}();").unwrap();
+        }
+        vertex_main.push_str("}\n");
+    }
+    vertex_main.push_str("\nvoid main() {\n");
     match gbuffers {
         None => vertex_main.push_str(
             "    vec2 hz_p = hz_quad[gl_VertexIndex];\n    hz_Vertex = vec4(hz_p, 0.0, 1.0);\n    \
@@ -631,10 +701,23 @@ fn translate(
             vertex_main.push_str(&inputs.body);
         }
     }
+    // Reject wrong-part vertices before running pack code or global initializers so distant tiles
+    // submitted to split solid/cutout programs cannot execute vertex storage writes on the wrong part.
+    if let Some((solid, want_solid)) = gbuffers.and_then(|g| g.part_clip.as_ref())
+        && !solid.is_empty()
+    {
+        writeln!(
+            vertex_main,
+            "    if (({solid}) != {want_solid}) {{ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }}"
+        )
+        .unwrap();
+    }
     for (name, ty, value) in &attributes.implicit {
         writeln!(vertex_main, "    {name} = {ty}({value});").unwrap();
     }
-    if let Some((solid, _)) = parts {
+    if let Some((solid, _)) = parts
+        && !solid.is_empty()
+    {
         writeln!(vertex_main, "    hz_cutout = ({solid}) ? 0u : 1u;").unwrap();
         vertex_main.push_str(part_ref.as_deref().unwrap_or_default());
     }
@@ -647,8 +730,10 @@ fn translate(
         }
     }
     vertex_main.push_str(fog);
-    for name in &v.inits {
-        writeln!(vertex_main, "    {name} = hz_init_{name}();").unwrap();
+    if !geo_part_init {
+        for name in &v.inits {
+            writeln!(vertex_main, "    {name} = hz_init_{name}();").unwrap();
+        }
     }
     vertex_main.push_str("    hz_main();\n");
     if patches {
@@ -669,7 +754,7 @@ fn translate(
     write!(
         vertex_main,
         "    gl_Position = vec4(gl_Position.x, {flip}gl_Position.y, (gl_Position.z + gl_Position.w) * 0.5, gl_Position.w);\n{}}}\n",
-        gbuffers.map_or("", |g| &g.after)
+        gbuffers.map_or("", |g| &g.after),
     )
     .unwrap();
     let mut fragment_main = String::from("\nvoid main() {\n");
@@ -771,12 +856,16 @@ fn translate(
     }
     let vertex_module = compile(&v, &v_text, header(&v).lines().count());
     let fragment_module = compile(&f, &f_text, header(&f).lines().count());
-    let (vertex, fragment) = match (vertex_module, fragment_module) {
+    let (mut vertex, mut fragment) = match (vertex_module, fragment_module) {
         (Ok(v), Ok(f)) => (v, f),
         (a, b) => return Err(a.err().into_iter().chain(b.err()).flatten().collect()),
     };
     let (initial_values, notes) = defaults::merge([(&v, &vertex), (&f, &fragment)])?;
     let (uniform_size, offsets) = block_layout(&fragment);
+    if !const_draw.is_empty() {
+        const_prune::prune(&mut vertex);
+        const_prune::prune(&mut fragment);
+    }
     let uniforms = offsets
         .into_iter()
         .filter_map(|(member, offset)| {

@@ -23,6 +23,7 @@ mod post_coverage;
 mod real_packs;
 mod required_blending;
 mod reversed_culling_feature;
+mod shadow_split;
 mod signed_builtin_indices;
 mod sky_visibility;
 mod stage_local_reachability;

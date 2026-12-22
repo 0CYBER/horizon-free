@@ -10771,6 +10771,17 @@ impl Renderer {
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
                 .is_some_and(|p| p.split_terrain());
+        // Build split shadow draw groups whenever the pack splits shadow terrain, independent of
+        // the preliminary flat-layout match: if `Flat::prepare` later falls back (`flat_frame ==
+        // false`) while `pack_terrain_flat == false`, `matching_layout` still matches and the
+        // shadow pass expects opaque and cutout groups to stay split.
+        let pack_shadow_split = !frame.title
+            && shadow_view.is_some()
+            && self
+                .pack_post
+                .as_ref()
+                .and_then(|p| p.1.as_ref())
+                .is_some_and(|p| p.split_shadow_terrain());
         // `LevelRenderer.extractSectionDrawGroups`' fade-in time, for the instances.
         let fade_ms = self.chunk_fade_millis(frame.chunk_fade);
         // GPU culling's fading sections, decided at `fades.now`: before the gate, the record
@@ -11721,6 +11732,7 @@ impl Renderer {
         // them for `every_face`), then translucent ones (in their last sorted order; depth
         // decides there).
         let shadow_first = self.draws.len() as u32;
+        let mut shadow_opaque_draws = 0usize;
         let mut shadow_translucent = std::mem::take(&mut self.shadow_translucent_scratch);
         shadow_translucent.clear();
         self.shadow_runs.clear();
@@ -11730,19 +11742,35 @@ impl Renderer {
             // takes distances): each band's draws go by page, a call per page and band.
             let height = |v: &resident::Visible| glam::Vec3::from(v.origin).dot(view.light);
             let top = shadow_visible.first().map_or(0.0, height);
+            let near_parts: &[(u8, Quads)] = if pack_shadow_split {
+                &[(0, Quads::Opaque), (1, Quads::Cutout)]
+            } else {
+                &[(0, Quads::All)]
+            };
+            let lod_parts: &[(u8, Quads)] = if pack_shadow_split {
+                &[(0, Quads::All), (1, Quads::All)]
+            } else {
+                &[(0, Quads::All)]
+            };
             for (k, v) in shadow_visible.iter().enumerate() {
                 let s = self.sections.get(v.slot);
                 let instance = (base + k) as u32;
                 let depth = f64::from(top - height(v)).max(0.0);
                 let distance = (depth * depth).to_bits();
-                let before = self.draws.len();
-                shadow_runs(&s.sides, view, v.origin, |first, quads| {
-                    let start = s.solid_base() + first * 4;
-                    self.draws.push([quads * 6, 1, 0, start, instance]);
-                    self.draw_pages.push((s.page, None));
-                });
-                let len = self.draws.len() - before;
-                self.shadow_runs.push(distance, s.page, before, len, [0; 3]);
+                for &(group, part) in near_parts {
+                    let before = self.draws.len();
+                    shadow_runs(&s.sides, view, v.origin, part, |first, quads| {
+                        let start = s.solid_base() + first * 4;
+                        self.draws.push([quads * 6, 1, 0, start, instance]);
+                        self.draw_pages.push((s.page, None));
+                    });
+                    let len = self.draws.len() - before;
+                    if group == 0 {
+                        shadow_opaque_draws += len;
+                    }
+                    self.shadow_runs
+                        .push_in(group, distance, s.page, before, len, [0; 3]);
+                }
                 if s.translucent > 0 {
                     let (page, start) = s.translucent_at;
                     let (index_page, index_start) = match s.sorted_indices {
@@ -11765,17 +11793,24 @@ impl Renderer {
                 let height = glam::Vec3::from(v.origin).dot(view.light);
                 let depth = f64::from(top - height).max(0.0);
                 let distance = (depth * depth).to_bits();
-                let before = self.draws.len();
-                shadow_runs(&s.sides, view, v.origin, |first, quads| {
-                    let start = s.solid_base() + first * 4;
-                    self.draws.push([quads * 6, 1, 0, start, instance]);
-                    self.draw_pages.push((s.page, None));
-                });
-                let len = self.draws.len() - before;
-                self.shadow_runs.push(distance, s.page, before, len, [0; 3]);
+                for &(group, part) in lod_parts {
+                    let before = self.draws.len();
+                    shadow_runs(&s.sides, view, v.origin, part, |first, quads| {
+                        let start = s.solid_base() + first * 4;
+                        self.draws.push([quads * 6, 1, 0, start, instance]);
+                        self.draw_pages.push((s.page, None));
+                    });
+                    let len = self.draws.len() - before;
+                    if group == 0 {
+                        shadow_opaque_draws += len;
+                    }
+                    self.shadow_runs
+                        .push_in(group, distance, s.page, before, len, [0; 3]);
+                }
             }
         }
         let shadow_solid = self.draws.len() as u32 - shadow_first;
+        let shadow_opaque_end = shadow_first + shadow_opaque_draws as u32;
         self.shadow_runs
             .regroup(&mut self.draws, &mut self.draw_pages, shadow_first as usize);
         self.shadow_runs.clear();
@@ -13101,7 +13136,7 @@ impl Renderer {
                         &self.draw_pages,
                         phase1_draws as usize,
                         solid_draws as usize,
-                        lists.marks([shadow_first, shadow_first + shadow_solid]),
+                        lists.marks([shadow_first, shadow_opaque_end, shadow_first + shadow_solid]),
                         [opaque_end, cutout_start, phase2_cutout as usize],
                         if shadow_indirect {
                             shadow_solid_draws.clone()
@@ -15670,7 +15705,13 @@ impl Renderer {
                  geometry: Option<(u32, &wgpu::BindGroupLayout)>,
                  geometry_indices: &mut pack_post::GeometryIndicesCache| {
                     use pack_post::TerrainList as L;
-                    let shadow = matches!(list, L::ShadowSolid | L::ShadowTranslucent);
+                    let shadow = matches!(
+                        list,
+                        L::ShadowSolid
+                            | L::ShadowSolidOpaque
+                            | L::ShadowSolidCutout
+                            | L::ShadowTranslucent
+                    );
                     if !(if shadow {
                         pack_draws_shadow
                     } else {
@@ -15694,21 +15735,29 @@ impl Renderer {
                         // with indirect multi-draws, each page's run binding the page as the
                         // flat calls do (`pack_shadow_indirect`).
                         Some(_)
-                            if shadow_indirect && list == L::ShadowSolid && geometry.is_none() =>
+                            if shadow_indirect
+                                && matches!(
+                                    list,
+                                    L::ShadowSolid | L::ShadowSolidOpaque | L::ShadowSolidCutout
+                                )
+                                && geometry.is_none() =>
                         {
                             let indirect = &self.indirect;
-                            lists.draw_paged(
-                                rp,
-                                indirect,
-                                0,
-                                shadow_first,
-                                shadow_solid,
-                                true,
-                                page,
-                            );
+                            let (first, count) = match list {
+                                L::ShadowSolid => (shadow_first, shadow_solid),
+                                L::ShadowSolidOpaque => {
+                                    (shadow_first, shadow_opaque_end - shadow_first)
+                                }
+                                L::ShadowSolidCutout => (
+                                    shadow_opaque_end,
+                                    shadow_first + shadow_solid - shadow_opaque_end,
+                                ),
+                                _ => unreachable!(),
+                            };
+                            lists.draw_paged(rp, indirect, 0, first, count, true, page);
                         }
                         Some(flat) => {
-                            let [shadow, shadow_translucent] = flat.shadow_calls;
+                            let [shadow, shadow_cutout, shadow_translucent] = flat.shadow_calls;
                             let calls = match list {
                                 L::Solid => &flat.calls[..flat.solid_calls],
                                 L::SolidOpaque => &flat.calls[..flat.pass_calls[0]],
@@ -15717,6 +15766,10 @@ impl Renderer {
                                 }
                                 L::Translucent => flat.translucent_calls(),
                                 L::ShadowSolid => &flat.calls[shadow..shadow_translucent],
+                                L::ShadowSolidOpaque => &flat.calls[shadow..shadow_cutout],
+                                L::ShadowSolidCutout => {
+                                    &flat.calls[shadow_cutout..shadow_translucent]
+                                }
                                 L::ShadowTranslucent => flat.shadow_translucent_calls(),
                             };
                             match geometry {
@@ -15752,14 +15805,24 @@ impl Renderer {
                                 }
                                 L::Translucent => (solid_draws, translucent_draws),
                                 L::ShadowSolid => (shadow_first, shadow_solid),
+                                L::ShadowSolidOpaque => {
+                                    (shadow_first, shadow_opaque_end - shadow_first)
+                                }
+                                L::ShadowSolidCutout => (
+                                    shadow_opaque_end,
+                                    shadow_first + shadow_solid - shadow_opaque_end,
+                                ),
                                 L::ShadowTranslucent => {
                                     (shadow_first + shadow_solid, shadow_translucent)
                                 }
                             };
                             let arena = match list {
-                                L::Solid | L::SolidOpaque | L::SolidCutout | L::ShadowSolid => {
-                                    &self.arena
-                                }
+                                L::Solid
+                                | L::SolidOpaque
+                                | L::SolidCutout
+                                | L::ShadowSolid
+                                | L::ShadowSolidOpaque
+                                | L::ShadowSolidCutout => &self.arena,
                                 L::Translucent | L::ShadowTranslucent => {
                                     self.translucent_arena.as_ref().unwrap_or(&self.arena)
                                 }

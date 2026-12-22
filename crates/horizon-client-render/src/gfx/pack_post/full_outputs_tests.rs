@@ -5,7 +5,7 @@ use super::destination_tests::Fixture;
 use super::*;
 use std::io::{Cursor, Write};
 
-fn pack(outputs: u32) -> Post {
+fn pack_with_one_pass(outputs: u32, one_pass: bool) -> Post {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut add = |name: &str, source: &str| {
         zip.start_file(
@@ -46,26 +46,43 @@ fn pack(outputs: u32) -> Post {
     .unwrap();
     let mut macros = horizon_shaders::Macros::standard();
     let (properties, _) = horizon_shaders::read_properties(&pack, &mut macros);
-    let inputs = horizon_shaders::GameInputs {
-        terrain: Some(horizon_shaders::GbuffersInputs {
-            parts: None,
-            item_id_declared: false,
-            far_depth: false,
-            paged_maps: false,
-            water_mask: false,
-            water_patches: false,
-            declarations: "layout(location=0)in vec3 fixture_position;\n".into(),
-            body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);\
-                   hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);\
-                   hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n"
-                .into(),
-            attributes: vec![],
-            after: String::new(),
-            alpha_test: None,
-        }),
-        ..Default::default()
+    let terrain = horizon_shaders::GbuffersInputs {
+        parts: None,
+        item_id_declared: false,
+        far_depth: false,
+        paged_maps: false,
+        water_mask: false,
+        water_patches: false,
+        declarations: if one_pass {
+            "layout(location=0)in vec3 fixture_position;\n\
+             layout(location=2)in uint hz_v_layer;\n"
+                .into()
+        } else {
+            "layout(location=0)in vec3 fixture_position;\n".into()
+        },
+        body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);\
+               hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);\
+               hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n"
+            .into(),
+        attributes: vec![],
+        after: String::new(),
+        alpha_test: None,
+        part_clip: None,
+        const_draw_stage: None,
+    };
+    let inputs = if one_pass {
+        super::super::pack_atlas::game_terrain(Some(terrain), &[], false)
+    } else {
+        horizon_shaders::GameInputs {
+            terrain: Some(terrain),
+            ..Default::default()
+        }
     };
     horizon_shaders::load_post(&pack, "", &properties, &macros, &inputs)
+}
+
+fn pack(outputs: u32) -> Post {
+    pack_with_one_pass(outputs, false)
 }
 
 #[test]
@@ -105,6 +122,58 @@ fn a_shadow_program_with_every_output_drops_the_boats_patches_not_its_water() {
     assert!(post.shadow_water.is_some(), "{:?}", post.notes);
     assert!(
         !post.notes.iter().any(|n| n.contains("water patches")),
+        "{:?}",
+        post.notes
+    );
+}
+
+#[test]
+fn a_full_outputs_shadow_program_with_one_pass_terrain_falls_back_to_shadow_plain() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Fixture::new() else { return };
+    const ATTRS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0=>Float32x3,2=>Uint32];
+    let layouts = [Some(wgpu::VertexBufferLayout {
+        array_stride: 16,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRS,
+    })];
+    let geometry = || {
+        Some(Geometry {
+            material_maps: false,
+            buffers: &layouts,
+            table: None,
+            depth_write: true,
+            atlas: None,
+            ids: None,
+            cull: true,
+        })
+    };
+    let outputs = gpu.device.limits().max_inter_stage_shader_variables;
+    let post = gpu.build_with_terrain(pack_with_one_pass(outputs, true), geometry());
+    assert!(post.has_shadow(), "{:?}", post.notes);
+    assert!(
+        post.shadow_terrain.is_some(),
+        "combined shadow must fall back to shadow_plain when hz_cutout exceeds output limit: {:?}",
+        post.notes
+    );
+    assert!(post.shadow_water.is_some(), "{:?}", post.notes);
+    assert!(
+        post.notes.iter().any(|n| n.contains("per-part varying")),
+        "{:?}",
+        post.notes
+    );
+    assert!(
+        post.notes
+            .iter()
+            .any(|n| n.contains("without the boats' water patches")),
+        "{:?}",
+        post.notes
+    );
+    // With room for one extra varying, combined shadow keeps `hz_cutout` and says nothing.
+    let post = gpu.build_with_terrain(pack_with_one_pass(outputs - 1, true), geometry());
+    assert!(post.shadow_terrain.is_some(), "{:?}", post.notes);
+    assert!(
+        !post.notes.iter().any(|n| n.contains("per-part varying")),
         "{:?}",
         post.notes
     );

@@ -58,6 +58,8 @@ fn pack() -> Post {
             attributes: vec![],
             after: String::new(),
             alpha_test: None,
+            part_clip: None,
+            const_draw_stage: None,
         }),
         ..Default::default()
     };

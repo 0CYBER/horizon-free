@@ -108,6 +108,8 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
         paged_maps: false,
         water_mask: false,
         water_patches: false,
+        part_clip: None,
+        const_draw_stage: None,
     }
 }
 
@@ -139,6 +141,8 @@ pub fn celestial_inputs() -> horizon_shaders::GbuffersInputs {
         paged_maps: false,
         water_mask: false,
         water_patches: false,
+        part_clip: None,
+        const_draw_stage: None,
     }
 }
 

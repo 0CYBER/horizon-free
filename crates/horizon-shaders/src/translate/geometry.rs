@@ -53,6 +53,16 @@ pub fn translate_geometry(
     // The vertex's place isn't the fragment's through a geometry stage.
     gbuffers.water_patches = false;
     gbuffers.attributes = Vec::new();
+    // `combine()` already clipped wrong-part quads before running the pack's vertex/geometry
+    // stages, and populated `hz_cutout` / `hz_init_part_ref()` inside its vertex pull loop.
+    // Empty `solid` tells `translate()` to defer vertex global initializers into
+    // `hz_init_part_ref()` so they run after the part check and `hz_cutout` setup.
+    if let Some((solid, _)) = &mut gbuffers.part_clip {
+        solid.clear();
+    }
+    if let Some(parts) = &mut gbuffers.parts {
+        parts.solid.clear();
+    }
     let program = super::translate(&combined, fragment, Target::Buffers, Some(&gbuffers), true)?;
     Ok((program, triangles))
 }
@@ -449,6 +459,29 @@ fn combine(
     main.push_str("        hz_vs_vertex = int(hz_vertex_index);\n");
     main.push_str(&inputs.pull);
     main.push_str(&body);
+    let mut geo_init = false;
+    if let Some((solid, want_solid)) = &inputs.inputs.part_clip {
+        writeln!(
+            main,
+            "        if (hz_i == 0) {{ if (({solid}) != {want_solid}) {{ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }} }}"
+        )
+        .unwrap();
+        geo_init = true;
+    }
+    if let Some(parts) = &inputs.inputs.parts
+        && inputs.inputs.alpha_test != parts.cutout_alpha_test
+    {
+        writeln!(
+            main,
+            "        if (hz_i == 0) {{ hz_cutout = ({}) ? 0u : 1u; }}",
+            parts.solid
+        )
+        .unwrap();
+        geo_init = true;
+    }
+    if geo_init {
+        main.push_str("        if (hz_i == 0) { hz_init_part_ref(); }\n");
+    }
     for (name, ty, value) in &attributes.implicit {
         writeln!(main, "        hz_vs_{name} = {ty}({value});").unwrap();
     }

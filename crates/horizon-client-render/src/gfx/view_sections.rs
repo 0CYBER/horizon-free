@@ -73,16 +73,18 @@ impl Sections {
     pub fn sections_mut(&mut self) -> impl Iterator<Item = &mut resident::Visible> {
         self.visible.iter_mut().flatten()
     }
-    /// `Flat::prepare`'s marks: where the shadow camera's solid and translucent draws begin,
-    /// then each view's solid and translucent ones (`usize::MAX` for a view not asked for).
-    pub fn marks(&self, shadow: [u32; 2]) -> [usize; super::flat::MARKS] {
+    /// `Flat::prepare`'s marks: where the shadow camera's solid (opaque), cutout, and translucent
+    /// draws begin, then each view's solid and translucent ones (`usize::MAX` for a view not asked
+    /// for).
+    pub fn marks(&self, shadow: [u32; 3]) -> [usize; super::flat::MARKS] {
         let mut marks = [usize::MAX; super::flat::MARKS];
         marks[0] = shadow[0] as usize;
         marks[1] = shadow[1] as usize;
+        marks[2] = shadow[2] as usize;
         let views = self.views.views().len();
         for (k, [solid, translucent, _]) in self.draws[..views].iter().enumerate() {
-            marks[2 + 2 * k] = *solid as usize;
-            marks[3 + 2 * k] = *translucent as usize;
+            marks[3 + 2 * k] = *solid as usize;
+            marks[4 + 2 * k] = *translucent as usize;
         }
         marks
     }

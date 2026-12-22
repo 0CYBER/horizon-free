@@ -42,8 +42,12 @@ pub(super) struct ShadowTargets {
     pub sink: Option<wgpu::TextureView>,
     /// Pre-pass copies used by samplers and lowered image loads sharing a storage image.
     pub scratch: [Option<wgpu::TextureView>; SHADOW_COLORS],
-    /// Buffers accessed through storage; initialize them before any program can use them.
+    /// Buffers accessed through storage (need `STORAGE_BINDING` usage).
     storage: u16,
+    /// Buffers cleared in `begin_frame` before early programs run: storage-backed colours plus
+    /// any shadowcolor sampled by a pre-`clear_rest` shadow geometry pass before an earlier pass
+    /// writes (and clears) it.
+    pre_clear: u16,
     /// The clear colour of each buffer cleared every frame.
     pub clears: [Option<[f32; 4]>; SHADOW_COLORS],
     /// Bit n set: B is shadowcolor n's "main".
@@ -126,6 +130,7 @@ impl ShadowTargets {
             doubled,
             self.depth1.is_some(),
             self.storage,
+            self.pre_clear,
             self.scratch.iter().enumerate().fold(0, |mask, (n, view)| {
                 mask | if view.is_some() { 1 << n } else { 0 }
             }),
@@ -144,6 +149,7 @@ impl ShadowTargets {
         doubled: u16,
         depth1: bool,
         storage: u16,
+        pre_clear: u16,
         copied: u16,
         image_sink: bool,
     ) -> Self {
@@ -184,6 +190,7 @@ impl ShadowTargets {
             depth1: depth1.then(|| target(device, "Shader pack shadowtex1", size, depth, copy)),
             color,
             storage,
+            pre_clear: storage | pre_clear,
             sink: image_sink.then(|| {
                 target(
                     device,
@@ -242,13 +249,14 @@ impl ShadowTargets {
         }
     }
 
-    /// Starts frame state before setup/begin. Storage-backed colours follow their authored
-    /// clears here; other colours/depth stay deferred to the shadow draw or `clear_rest`.
+    /// Starts frame state before setup/begin. Storage-backed colours and shadowcolor buffers
+    /// sampled before any earlier shadow pass writes them follow their authored clears here;
+    /// other colours/depth stay deferred to the shadow draw or `clear_rest`.
     pub fn begin_frame(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.fresh = true;
         self.cleared = 0;
-        let storage = self.storage;
-        for n in (0..SHADOW_COLORS).filter(|n| storage & 1 << n != 0) {
+        let pre_clear = self.pre_clear;
+        for n in (0..SHADOW_COLORS).filter(|n| pre_clear & 1 << n != 0) {
             let Some(color) = self.clears[n] else {
                 continue;
             };
@@ -272,14 +280,21 @@ impl ShadowTargets {
     }
 
     /// The load operations of a pass into the shadow map and shadowcolor buffers `writes`:
-    /// clears in the frame's first one, loads after.
+    /// depth clears in the frame's first pass and loads after; each cleared shadowcolor buffer
+    /// clears on its first write before `clear_rest` so a split cutout or entity pass writing a
+    /// buffer an earlier pass skipped is neither fed stale data nor wiped afterwards.
     pub fn clear_ops(
         &mut self,
         writes: impl Iterator<Item = usize>,
     ) -> (Ops<f32>, [Ops<Color>; SHADOW_COLORS]) {
-        if !std::mem::take(&mut self.fresh) {
-            return (load(), [load(); SHADOW_COLORS]);
-        }
+        let depth = if std::mem::take(&mut self.fresh) {
+            wgpu::Operations {
+                load: wgpu::LoadOp::Clear(1.0),
+                store: wgpu::StoreOp::Store,
+            }
+        } else {
+            load()
+        };
         let mut colors = [load(); SHADOW_COLORS];
         for n in writes.filter(|&n| n < SHADOW_COLORS) {
             if let Some(c) = self.clears[n]
@@ -289,10 +304,6 @@ impl ShadowTargets {
                 self.cleared |= 1 << n;
             }
         }
-        let depth = wgpu::Operations {
-            load: wgpu::LoadOp::Clear(1.0),
-            store: wgpu::StoreOp::Store,
-        };
         (depth, colors)
     }
 

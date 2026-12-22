@@ -765,9 +765,7 @@ pub fn game_terrain(
     let solid = solid(lava, state_layers);
     let part = |terrain: &horizon_shaders::GbuffersInputs, part: bool| {
         let mut inputs = terrain.clone();
-        inputs.after.push_str(&format!(
-            "    if (({solid}) != {part}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n"
-        ));
+        inputs.part_clip = Some((solid.clone(), part));
         inputs
     };
     horizon_shaders::GameInputs {
@@ -953,6 +951,8 @@ impl PackAtlas {
             paged_maps: false,
             water_mask: false,
             water_patches: false,
+            part_clip: None,
+            const_draw_stage: None,
         }
     }
 }

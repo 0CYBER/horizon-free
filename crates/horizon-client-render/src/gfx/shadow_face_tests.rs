@@ -24,7 +24,7 @@ fn drawn(view: &external::ShadowView, origin: [f32; 3]) -> Vec<u16> {
     let mut solid = block([7.0, 7.0, 7.0]);
     let sides = crate::mesher::sort_tinted(&mut solid, &mut Vec::new());
     let mut layers = Vec::new();
-    shadow_runs(&sides, view, origin, |first, quads| {
+    shadow_runs(&sides, view, origin, Quads::All, |first, quads| {
         for q in first..first + quads {
             layers.push(solid[q as usize * 4].layer);
         }

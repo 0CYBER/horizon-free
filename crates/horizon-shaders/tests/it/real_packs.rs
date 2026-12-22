@@ -334,6 +334,8 @@ fn backends(post: &horizon_shaders::Post) {
         &post.weather,
         &post.hand,
         &post.shadow,
+        &post.shadow_plain,
+        &post.shadow_cutout,
         &post.shadow_water,
         &post.shadow_entities,
         &post.shadow_block,
