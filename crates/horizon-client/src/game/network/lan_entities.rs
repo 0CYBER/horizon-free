@@ -397,8 +397,19 @@ impl Game<'_> {
             if a.fire_ticks > 0 {
                 flags |= 1;
             }
+            // `ArmorStand.updateInvisibilityStatus` is overridden to
+            // `setInvisible(this.invisible)`: the stand's own flag, never
+            // the invisibility effect's — and because that override bypasses
+            // the only caller of `updateSynchronizedMobEffectParticles`, a
+            // stand's synched data never carries DATA_EFFECT_PARTICLES or
+            // DATA_EFFECT_AMBIENCE_ID either. The glowing flag is the
+            // exception that does follow an effect, through
+            // `updateDirtyEffects` -> `updateGlowingStatus`, as a mob's does.
             if a.invisible {
                 flags |= 0x20;
+            }
+            if a.has_effect("minecraft:glowing") {
+                flags |= 0x40;
             }
             if flags != 0 {
                 e.meta.push((0, serializer::BYTE, Value::Byte(flags)));

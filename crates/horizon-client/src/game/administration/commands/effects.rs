@@ -246,6 +246,16 @@ impl Game<'_> {
                                     [stand.position.x, stand.position.y, stand.position.z],
                                 )
                             };
+                            // `LivingEntity.onEffectAdded` / `onEffectUpdated`: the stand's effect
+                            // attribute modifiers follow the add (a hidden-only update changes none).
+                            // An accepted absorption give also reconciles when the active instance is
+                            // unchanged: vanilla's addEffect fires onEffectStarted on every accepted
+                            // give, topping the amount up to the incoming grant.
+                            let absorption_grant =
+                                (name == "minecraft:absorption").then_some(amplifier);
+                            if changed || absorption_grant.is_some() {
+                                self.sync_stand_effect_modifiers(stand_id, absorption_grant);
+                            }
                             if new
                                 && changed
                                 && let Some(sound) = super::super::potions::sound_on_added(name)
@@ -370,10 +380,16 @@ impl Game<'_> {
                     removed
                 }
                 (None, Target::Stand(id)) => {
-                    match self.armor_stands.iter_mut().find(|a| a.id == id) {
+                    let removed = match self.armor_stands.iter_mut().find(|a| a.id == id) {
                         Some(a) => i32::from(a.retain_effects(|_| false)),
                         None => 0,
+                    };
+                    // `LivingEntity.onEffectsRemoved`: the removed effects' attribute modifiers
+                    // leave the stand's map with them.
+                    if removed != 0 {
+                        self.sync_stand_effect_modifiers(id, None);
                     }
+                    removed
                 }
                 (Some(effects), Target::Stand(id)) => {
                     let mut removed = 0;
@@ -384,6 +400,9 @@ impl Game<'_> {
                         {
                             removed += 1;
                         }
+                    }
+                    if removed != 0 {
+                        self.sync_stand_effect_modifiers(id, None);
                     }
                     removed
                 }

@@ -55,6 +55,13 @@ fn reload_preserves_runtime_identity(kind: &str) {
                 mob.invulnerable = 9;
                 mob.last_hurt = 2.0;
             }
+            Target::Stand(id) => {
+                game.armor_stands
+                    .iter_mut()
+                    .find(|stand| stand.id == id)
+                    .unwrap()
+                    .age = 49;
+            }
             Target::Item(id) => {
                 game.dropped
                     .iter_mut()
@@ -98,6 +105,14 @@ fn reload_preserves_runtime_identity(kind: &str) {
                 let mob = game.mobs.iter().find(|mob| mob.id == id).unwrap();
                 assert_eq!((mob.age, mob.invulnerable, mob.last_hurt), (17, 9, 2.0));
             }
+            Target::Stand(id) => assert_eq!(
+                game.armor_stands
+                    .iter()
+                    .find(|stand| stand.id == id)
+                    .unwrap()
+                    .age,
+                49
+            ),
             Target::Item(id) => assert_eq!(
                 game.dropped
                     .iter()

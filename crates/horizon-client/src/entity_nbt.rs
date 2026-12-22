@@ -4586,6 +4586,16 @@ pub fn armor_stand_from_nbt(tag: &Tag, id: u32) -> Option<ArmorStand> {
             }
         }
     }
+    // The permanent modifiers the loaded effects own: a clear or an expiry before the first
+    // reconcile must still find (and remove) the ids a mod effect declared.
+    a.effect_modifiers = a
+        .effects
+        .iter()
+        .flat_map(|e| {
+            crate::effects::effect_modifiers(e.id)
+                .map(|(attribute, id, _, _)| (attribute, id.to_owned()))
+        })
+        .collect();
     Some(a)
 }
 /// `AbstractBoat.addAdditionalSaveData` / `ContainerEntity.addChestVehicleSaveData`:

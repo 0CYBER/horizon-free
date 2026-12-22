@@ -1798,7 +1798,7 @@ impl Game<'_> {
     /// `MobEffectInstance.tickServer` for a content mod's effect: its
     /// `shouldApplyEffectTickThisTick`, then its `applyEffectTick`, which
     /// may end it. Whether it stays.
-    fn mod_effect_tick(
+    pub(in crate::game) fn mod_effect_tick(
         &self,
         effect: mod_api::EffectKey,
         entity: Option<i32>,

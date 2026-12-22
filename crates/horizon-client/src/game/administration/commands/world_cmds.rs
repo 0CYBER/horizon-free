@@ -2005,6 +2005,32 @@ impl Game<'_> {
             a.live
                 .ensure_instance(&catalog, "minecraft:armor_stand", attribute, Vec::new);
         }
+        // A stand's effects put their modifiers on its live map only, so reads
+        // and modifier admission take that one.
+        let stand = match target {
+            Target::Stand(stand_id) => self.armor_stands.iter().find(|a| a.id == stand_id),
+            _ => None,
+        };
+        let live_read = |kind| {
+            stand.and_then(|a| {
+                a.live
+                    .read(&catalog, "minecraft:armor_stand", attribute, kind, Vec::new)
+            })
+        };
+        let live_value = live_read(ValueKind::Computed);
+        let live_base = live_read(ValueKind::Base);
+        let full_id = if modifier_id.contains(':') {
+            modifier_id.to_owned()
+        } else {
+            format!("minecraft:{modifier_id}")
+        };
+        let live_modifier = stand
+            .and_then(|a| {
+                a.live
+                    .modifiers(&catalog, "minecraft:armor_stand", attribute, Vec::new)
+            })
+            .and_then(|list| list.into_iter().find(|m| m.id() == full_id))
+            .map(|m| m.amount());
         let map = self
             .generic_attributes(target, attribute)
             .ok_or_else(no_attribute)?;
@@ -2021,6 +2047,12 @@ impl Game<'_> {
                 {
                     horizon_client::mobs::armor::max_absorption_of(&*seen, 0.0, bonus)
                         .ok_or_else(no_attribute)?
+                } else if let Some(v) = if id == "attribute.get" {
+                    live_value
+                } else {
+                    live_base
+                } {
+                    v
                 } else if id == "attribute.get" {
                     seen.value(key).map_err(|_| no_attribute())?
                 } else {
@@ -2072,6 +2104,7 @@ impl Game<'_> {
                     AttributeWrite::add(modifier_id, value_arg, operation_named(op), true, false)
                         .ok_or_else(no_attribute)?;
                 if taken_by_gear
+                    || live_modifier.is_some()
                     || !self
                         .write_attribute(target, attribute, write)
                         .ok_or_else(no_attribute)?
@@ -2104,7 +2137,12 @@ impl Game<'_> {
                     .live_attribute_base(target, attribute)
                     .unwrap_or(cmd_base);
                 let write = AttributeWrite::Remove(modifier_id.to_owned());
-                let removed = self.write_attribute(target, attribute, write);
+                let mut removed = self.write_attribute(target, attribute, write.clone());
+                // An effect's modifier, on the stand's live map alone.
+                if removed == Some(false) && live_modifier.is_some() {
+                    self.write_live_attributes(target, attribute, write, 0.0);
+                    removed = Some(true);
+                }
                 if removed != Some(true) {
                     if removed == Some(false) {
                         let _ =
@@ -2123,11 +2161,14 @@ impl Game<'_> {
                 )
             }
             _ => {
-                let v = worn
-                    .as_ref()
-                    .unwrap_or(map)
-                    .modifier_value(key, modifier_id)
-                    .map_err(|_| no_modifier())?;
+                let v = match live_modifier {
+                    Some(v) => v,
+                    None => worn
+                        .as_ref()
+                        .unwrap_or(map)
+                        .modifier_value(key, modifier_id)
+                        .map_err(|_| no_modifier())?,
+                };
                 (
                     "commands.attribute.modifier.value.get.success",
                     vec![

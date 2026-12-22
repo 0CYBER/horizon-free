@@ -194,3 +194,26 @@ fn a_failed_modifier_remove_leaves_the_attribute_saved() {
         "{said:?}"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_stands_effect_modifier_shows_in_attribute() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        "summon minecraft:armor_stand 0.5 100 0.5 {NoAI:1b,Tags:[\"attrstand\"]}"
+    ));
+    assert!(game.run_command("effect give @e[tag=attrstand] minecraft:speed infinite"));
+    // Speed I: `minecraft:effect.speed`, 0.2.
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrstand,limit=1] minecraft:movement_speed modifier value get minecraft:effect.speed",
+    );
+    assert!(ok, "{said:?}");
+    assert!(only(&said).contains("0.2"), "{said:?}");
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrstand,limit=1] minecraft:movement_speed modifier remove minecraft:effect.speed",
+    );
+    assert!(ok, "{said:?}");
+}

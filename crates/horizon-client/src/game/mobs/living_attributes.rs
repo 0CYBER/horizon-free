@@ -639,7 +639,7 @@ impl Game<'_> {
     /// The same write on a mob's or a stand's live map: its base and
     /// permanent modifiers go to the map's saved entries, a transient modifier
     /// to its own list, so a rebuilt map has them again.
-    fn write_live_attributes(
+    pub(in crate::game) fn write_live_attributes(
         &mut self,
         t: Target,
         name: &str,

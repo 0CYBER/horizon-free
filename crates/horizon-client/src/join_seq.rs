@@ -973,6 +973,17 @@ impl<T: Joined> JoinList<T> {
         }
         result
     }
+    /// Edit bookkeeping that does not change an entity's network state,
+    /// without calling `Joined::touch`.
+    pub fn update_quiet<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
+        let join = self.0[index].join_seq();
+        self.written_at(join, index);
+        let result = edit(&mut self.0[index]);
+        if self.0[index].join_seq() != join {
+            self.6 = false;
+        }
+        result
+    }
     /// Edit each entity in list order without lending out mutable iteration.
     pub fn for_each_mut(&mut self, mut edit: impl FnMut(&mut T)) {
         self.written();

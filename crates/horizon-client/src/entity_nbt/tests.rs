@@ -3110,7 +3110,7 @@ fn a_stand_with_a_min_duration_effect_loads_and_drops_it_without_ticking() {
     let input = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:armor_stand",Pos:[2.5d,200d,4.5d],active_effects:[{id:"minecraft:speed",duration:-2147483648,hidden_effect:{duration:-2147483648}}]}"#).unwrap().0;
     let mut stand = armor_stand_from_nbt(&input, 7).unwrap();
     assert_eq!(stand.effects[0].duration, i32::MIN);
-    stand.tick_effects();
+    stand.tick_effects(20.0);
     assert!(stand.effects.is_empty(), "the spent effect dropped");
     assert!(
         stand.effect_chains.is_empty(),

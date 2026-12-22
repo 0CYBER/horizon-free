@@ -159,7 +159,7 @@ fn add(
 
 fn ticks(stand: &mut ArmorStand, n: i32) {
     for _ in 0..n {
-        stand.tick_effects();
+        stand.tick_effects(20.0);
     }
 }
 

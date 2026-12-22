@@ -1,3 +1,11 @@
 horizon-client game::commands::world_cmds::stand_effect_tests::effect_give_applies_to_a_stand_and_counts_it_beside_a_mob lib daily resources
 horizon-client game::commands::world_cmds::stand_effect_tests::a_failed_burning_time_modifier_remove_registers_it_on_a_stand lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::regeneration_and_instant_health_heal_a_stand_but_poison_does_not_hurt_it lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::an_effects_attribute_modifier_is_permanent_on_a_stand_until_it_goes lib daily resources
+horizon-client game::lan::owner_attachment_save_tests::a_stands_sync_no_effect_particles_but_their_attribute_modifiers lib daily resources
 horizon-client game::commands::world_cmds::stand_effect_tests::burning_time_base_reset_registers_nothing_fresh_but_clears_an_override lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::an_infinite_regeneration_heals_on_the_stands_tick_count lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::an_absorption_is_topped_up_only_when_given lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::a_mod_effects_modifier_leaves_a_stand_with_the_effect lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::an_effects_modifier_swaps_on_promotion_and_health_boost_clamps_on_clear lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::a_mod_hurts_a_stand_only_through_hurtserver_admission lib daily resources

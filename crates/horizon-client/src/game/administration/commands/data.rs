@@ -777,6 +777,8 @@ impl Game<'_> {
                     new.join = slot.join;
                     new.vehicle = slot.vehicle;
                     new.fall_fly_ticks = slot.fall_fly_ticks;
+                    // Keep the live tick count (not saved), including the effect phase.
+                    new.age = slot.age;
                     // Entity.load on a live stand does not overwrite its current body yaw.
                     new.body_yaw = slot.body_yaw;
                     new.previous_body_yaw = slot.previous_body_yaw;
