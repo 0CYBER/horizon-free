@@ -781,7 +781,15 @@ impl Hub {
             outgoing.target =
                 Some(self.player_display_name(self.guests[t].uuid, &self.guests[t].name));
             self.send_command_chat(i, message.as_ref(), &outgoing, || msg.clone());
-            self.send_command_chat(t, message.as_ref(), &incoming, || msg.clone());
+            // A player who asked not to be sent private messages (`player_hide_messages`) is not
+            // sent it; the sender's own line stays.
+            if !self
+                .lan
+                .shared
+                .hides_line(self.guests[t].uuid, crate::lan::SystemLine::Whisper)
+            {
+                self.send_command_chat(t, message.as_ref(), &incoming, || msg.clone());
+            }
         }
     }
 
@@ -814,6 +822,13 @@ impl Hub {
                 target: None,
             };
             self.send_disguised(i, msg.clone(), out);
+            if self
+                .lan
+                .shared
+                .hides_line(e.uuid, crate::lan::SystemLine::Whisper)
+            {
+                continue;
+            }
             e.sender.send(
                 C::DisguisedChat(play::DisguisedChat {
                     message: msg.clone(),

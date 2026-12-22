@@ -141,6 +141,13 @@ impl Game<'_> {
             if let Some(host) = &self.lan {
                 use horizon_client::lan::data::component_nbt;
                 if let Some(k) = host.hub.guests.iter().position(|g| g.conn == conn) {
+                    // A guest who hid whispers (`player_hide_messages`) is not sent the host player's either.
+                    if host.hub.lan.shared.hides_line(
+                        host.hub.guests[k].uuid,
+                        horizon_client::lan::SystemLine::Whisper,
+                    ) {
+                        continue;
+                    }
                     host.hub.send_source_chat(
                         k,
                         "msg_command_incoming",

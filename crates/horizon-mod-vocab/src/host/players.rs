@@ -1030,6 +1030,11 @@ pub trait PlayersBackend {
     /// have none. The outer None is a stale or offline player, or no server list.
     #[access(WorldOnly)]
     fn player_nickname(&self, player: PlayerRef) -> Option<Option<String>>;
+    /// Side: server.
+    /// The server lines `player_hide_messages` keeps from the player, by name (empty when none).
+    /// The outer None is a stale or offline player, or no server list.
+    #[access(WorldOnly)]
+    fn player_hidden_messages(&self, player: PlayerRef) -> Option<Vec<String>>;
     /// Side: both.
     /// `Player.hasCorrectToolForDrops(state)`: true when `state` needs no tool, else whether
     /// the stack in the player's selected hotbar slot is a correct tool for it
@@ -1319,6 +1324,18 @@ pub trait PlayersBackendMut {
     /// the handle is stale or the player isn't online.
     #[access(WorldOnly)]
     fn player_set_nickname(&mut self, player: PlayerRef, nickname: Option<&str>) -> bool;
+    /// Side: server.
+    /// Stops the server sending `player` the lines of the kinds in `kinds`, which replace what was set
+    /// before (empty: all are sent again): `"join"` and `"leave"` (another player's join and leave line),
+    /// `"death"` (another player's death message), `"advancement"` (another player's advancement message)
+    /// and `"whisper"` (a private message from another player, `/msg` and its aliases; the sender's own
+    /// line stays, and one from the console or a command block is still sent). Public chat is
+    /// `chat_recipient`'s. The player's own death and advancement lines are sent as before. Kept by UUID in
+    /// every region until a mod sets it again or the server stops, so a rejoining player is still covered.
+    /// False, changing nothing, when a name in `kinds` is not one of these, the server list is
+    /// unavailable, the handle is stale or the player isn't online.
+    #[access(WorldOnly)]
+    fn player_hide_messages(&mut self, player: PlayerRef, kinds: &[&str]) -> bool;
     /// Side: server.
     /// Shows `sidebar` on that player's screen in place of the one shown before, or takes it
     /// away (None): an objective only their client holds, displayed in the sidebar slot, its

@@ -1859,7 +1859,12 @@ impl Game<'_> {
                                 .player_uuid
                                 .map(horizon_client::lan::playerdata::ints_uuid)
                             {
-                                host.hub.system_message_about(uuid, content, |_| true);
+                                host.hub.system_line_about(
+                                    uuid,
+                                    Some(horizon_client::lan::SystemLine::Advancement),
+                                    content,
+                                    |_| true,
+                                );
                             } else {
                                 host.hub.system_message(content);
                             }

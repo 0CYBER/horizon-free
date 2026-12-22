@@ -383,7 +383,12 @@ impl Game<'_> {
             let content = horizon_client::lan::data::component_nbt(&text.component());
             if let Some(host) = self.lan.as_mut() {
                 if let Some(uuid) = player {
-                    host.hub.system_message_about(uuid, content, |_| true);
+                    host.hub.system_line_about(
+                        uuid,
+                        Some(horizon_client::lan::SystemLine::Advancement),
+                        content,
+                        |_| true,
+                    );
                 } else {
                     host.hub.system_message(content);
                 }

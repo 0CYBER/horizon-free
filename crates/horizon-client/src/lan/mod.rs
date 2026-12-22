@@ -531,6 +531,9 @@ pub struct Shared {
     /// The names and hides native mods set, for every hub ([`SharedNames`]), and its revision.
     names: Mutex<SharedNames>,
     names_revision: AtomicU64,
+    /// The server lines each player asked not to be sent ([`SystemLine`] bits), by UUID: set by a mod
+    /// (`player_hide_messages`), read by every hub, so a player's choice holds in every region.
+    hidden_lines: Mutex<std::collections::HashMap<u128, u8>>,
     /// Numbers each hub of the server, for the names' journal.
     next_hub: AtomicU64,
     /// Profiles in `online` whose login reached play (`conn::play` queued their `Joined`):
@@ -1085,6 +1088,50 @@ pub struct SharedNames {
     journal: std::collections::VecDeque<(u64, u64, u128)>,
 }
 
+/// A server line a player can ask not to be sent: what happened to someone else, or a private message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemLine {
+    Join,
+    Leave,
+    Death,
+    Advancement,
+    /// A `/msg`, `/tell` or `/w` from another player.
+    Whisper,
+}
+
+impl SystemLine {
+    pub const ALL: [SystemLine; 5] = [
+        Self::Join,
+        Self::Leave,
+        Self::Death,
+        Self::Advancement,
+        Self::Whisper,
+    ];
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+    /// The name a mod uses: `join`, `leave`, `death`, `advancement` or `whisper`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "join" => Self::Join,
+            "leave" => Self::Leave,
+            "death" => Self::Death,
+            "advancement" => Self::Advancement,
+            "whisper" => Self::Whisper,
+            _ => return None,
+        })
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Join => "join",
+            Self::Leave => "leave",
+            Self::Death => "death",
+            Self::Advancement => "advancement",
+            Self::Whisper => "whisper",
+        }
+    }
+}
+
 /// The most changes [`SharedNames`] keeps; a hub further behind copies the whole set.
 const NAMES_JOURNAL: usize = 512;
 
@@ -1253,6 +1300,32 @@ impl Shared {
     pub fn hub_number(&self) -> u64 {
         self.next_hub.fetch_add(1, Ordering::Relaxed)
     }
+    /// Whether `uuid` asked not to be sent the server line `line`.
+    pub fn hides_line(&self, uuid: u128, line: SystemLine) -> bool {
+        self.hidden_lines
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .is_some_and(|mask| mask & line.bit() != 0)
+    }
+    /// The lines `uuid` asked not to be sent, as [`SystemLine::bit`]s.
+    pub fn hidden_lines_of(&self, uuid: u128) -> u8 {
+        self.hidden_lines
+            .lock()
+            .unwrap()
+            .get(&uuid)
+            .copied()
+            .unwrap_or(0)
+    }
+    /// Sets the lines `uuid` is not sent (0: all of them).
+    pub fn set_hidden_lines(&self, uuid: u128, mask: u8) {
+        let mut lines = self.hidden_lines.lock().unwrap();
+        if mask == 0 {
+            lines.remove(&uuid);
+        } else {
+            lines.insert(uuid, mask);
+        }
+    }
     /// The revision of the shared names: a hub that has seen it has nothing to take.
     pub fn names_revision(&self) -> u64 {
         self.names_revision.load(Ordering::Acquire)
@@ -1377,6 +1450,7 @@ impl Lan {
             restart: Mutex::default(),
             names: Mutex::new(SharedNames::default()),
             names_revision: AtomicU64::new(0),
+            hidden_lines: Mutex::new(std::collections::HashMap::new()),
             next_hub: AtomicU64::new(1),
             playing: Mutex::new(HashSet::new()),
             next: AtomicU32::new(1),
