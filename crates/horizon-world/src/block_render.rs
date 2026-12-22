@@ -8,6 +8,7 @@ use crate::{
     registry::BlockStateId,
 };
 use horizon_core::geometry::{Direction, ShapeOp, VoxelShape};
+use horizon_core::interned_table::{Interned, InternedTable};
 use std::{
     collections::{BTreeMap, HashMap},
     io,
@@ -40,13 +41,49 @@ struct State {
     connection_properties: u8,
     fluid: FluidKind,
 }
+impl Interned for State {
+    type Key = (u32, [u32; 6], [u8; 6], FluidKind);
+    fn key(&self) -> Self::Key {
+        // Every field is named, so a field added to the state is a compile
+        // error here until it is part of the key.
+        let Self {
+            block,
+            faces,
+            definition:
+                RenderDefinition {
+                    skip,
+                    can_occlude,
+                    bars_tag,
+                    face_occluding_ice_tag,
+                },
+            connections,
+            connection_properties,
+            fluid,
+        } = self;
+        (
+            block.0,
+            *faces,
+            [
+                *skip as u8,
+                u8::from(*can_occlude),
+                u8::from(*bars_tag),
+                u8::from(*face_occluding_ice_tag),
+                *connections,
+                *connection_properties,
+            ],
+            *fluid,
+        )
+    }
+}
 /// Prepared face geometry and a bounded cache shared across state pairs. Geometry
 /// is deduplicated by the imported immutable shape, not copied for every state.
 /// A clone (each meshing worker keeps one, with its own cache) shares the states
 /// and faces, which never change once made.
 #[derive(Clone)]
 pub struct FaceVisibility {
-    states: Arc<[State]>,
+    /// Per state, equal rows kept once: a block's states mostly differ in
+    /// nothing the culling reads.
+    states: Arc<InternedTable<State>>,
     faces: Arc<[VoxelShape]>,
     cache: HashMap<(u32, u32), bool>,
 }
@@ -55,7 +92,7 @@ impl FaceVisibility {
     /// answers "unknown render state".
     pub fn empty() -> Self {
         Self {
-            states: Arc::new([]),
+            states: Arc::new(InternedTable::default()),
             faces: Arc::new([VoxelShape::empty(), VoxelShape::block()]),
             cache: HashMap::new(),
         }
@@ -145,7 +182,7 @@ impl FaceVisibility {
             });
         }
         Ok(Self {
-            states: states.into(),
+            states: Arc::new(states.into_iter().collect()),
             faces: faces.into(),
             cache: HashMap::new(),
         })
