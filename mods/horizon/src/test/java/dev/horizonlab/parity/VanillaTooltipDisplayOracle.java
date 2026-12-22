@@ -20,6 +20,28 @@ public final class VanillaTooltipDisplayOracle {
         var context = Item.TooltipContext.of(ParityData.lookup);
         var output = new ArrayList<String>();
         for (String line : Files.readAllLines(Path.of(args[0]))) {
+            if (line.startsWith("#")) continue;
+            if (line.startsWith("potion\t")) {
+                var stack = ParityData.stack(line.substring("potion\t".length()));
+                var contents = stack.get(DataComponents.POTION_CONTENTS);
+                var block = new ArrayList<String>();
+                if (contents != null) {
+                    var comps = new ArrayList<net.minecraft.network.chat.Component>();
+                    contents.addToTooltip(context, comps::add, TooltipFlag.Default.NORMAL, stack);
+                    int whenApplied = -1;
+                    for (int i = 0; i < comps.size(); i++) {
+                        if (comps.get(i).getContents() instanceof TranslatableContents t
+                                && t.getKey().equals("potion.whenDrank")) { whenApplied = i; break; }
+                    }
+                    if (whenApplied >= 0) {
+                        int start = whenApplied > 0 && comps.get(whenApplied - 1).getString().isEmpty()
+                                ? whenApplied - 1 : whenApplied;
+                        for (int i = start; i < comps.size(); i++) block.add(comps.get(i).getString());
+                    }
+                }
+                output.add("potion\t" + (block.isEmpty() ? "-" : String.join(" | ", block)));
+                continue;
+            }
             if (line.startsWith("jukebox\t")) {
                 var stack = ParityData.stack(line.substring("jukebox\t".length()));
                 var tooltip = stack.getTooltipLines(context, null, TooltipFlag.Default.NORMAL);

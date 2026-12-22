@@ -335,18 +335,21 @@ pub fn attribute_lines_filtered(
 }
 
 /// The attribute modifiers a mob effect adds per amplifier level
-/// (`MobEffects`): attribute, amount, operation id.
+/// (`MobEffects`): attribute, amount, operation id. The gameplay table
+/// (`effects::effect_modifier`) is the one source for them.
 fn effect_modifier(effect: &str) -> Option<(&'static str, f64, usize)> {
-    Some(match effect {
-        "speed" => ("movement_speed", 0.2, 2),
-        "slowness" => ("movement_speed", -0.15, 2),
-        "strength" => ("attack_damage", 3.0, 0),
-        "weakness" => ("attack_damage", -4.0, 0),
-        "jump_boost" => ("safe_fall_distance", 1.0, 0),
-        "luck" => ("luck", 1.0, 0),
-        "invisibility" => ("waypoint_transmit_range", -1.0, 2),
+    let (attribute, _, amount, operation) = crate::effects::effect_modifier(effect)?;
+    let operation = match operation {
+        "add_value" => 0,
+        "add_multiplied_base" => 1,
+        "add_multiplied_total" => 2,
         _ => return None,
-    })
+    };
+    Some((
+        attribute.trim_start_matches("minecraft:"),
+        amount,
+        operation,
+    ))
 }
 
 fn is_potion_item(item: &str) -> bool {
@@ -2030,6 +2033,55 @@ mod tests {
             .map(|l| l.0)
             .collect();
         assert_eq!(lines, ["", "When Applied:", "+3 Attack Damage"]);
+    }
+
+    /// `MobEffect.createModifiers` covers haste, mining fatigue, health boost,
+    /// absorption and unluck too, each scaled by its amplifier.
+    #[test]
+    fn every_modifier_bearing_effect_is_listed_on_a_potion() {
+        let translate = |key: &str| match key {
+            "potion.whenDrank" => Some("When Applied:".to_owned()),
+            "attribute.modifier.plus.0" => Some("+%s %s".to_owned()),
+            "attribute.modifier.take.0" => Some("-%s %s".to_owned()),
+            "attribute.modifier.plus.2" => Some("+%s%% %s".to_owned()),
+            "attribute.modifier.take.2" => Some("-%s%% %s".to_owned()),
+            "attribute.name.attack_speed" => Some("Attack Speed".to_owned()),
+            "attribute.name.max_health" => Some("Max Health".to_owned()),
+            "attribute.name.max_absorption" => Some("Max Absorption".to_owned()),
+            "attribute.name.luck" => Some("Luck".to_owned()),
+            _ => None,
+        };
+        let custom = |id: &str, amplifier: i32| {
+            Tag::compound([
+                ("id", Tag::String(id.into())),
+                ("duration", Tag::Int(600)),
+                ("amplifier", Tag::Int(amplifier)),
+            ])
+        };
+        let mut potion = ItemStack::new("minecraft:potion", 1);
+        potion.data_mut().potion_extra = vec![(
+            "custom_effects".into(),
+            Tag::List(vec![
+                custom("minecraft:haste", 1),
+                custom("minecraft:mining_fatigue", 0),
+                custom("minecraft:health_boost", 0),
+                custom("minecraft:absorption", 2),
+                custom("minecraft:unluck", 0),
+            ]),
+        )];
+        let (blue, red) = (rgba(85, 85, 255, 255), rgba(255, 85, 85, 255));
+        assert_eq!(
+            potion_modifier_lines(&potion, &translate),
+            [
+                (String::new(), u32::MAX),
+                ("When Applied:".to_owned(), rgba(170, 0, 170, 255)),
+                ("+20% Attack Speed".to_owned(), blue),
+                ("-10% Attack Speed".to_owned(), red),
+                ("+4 Max Health".to_owned(), blue),
+                ("+12 Max Absorption".to_owned(), blue),
+                ("-1 Luck".to_owned(), red),
+            ]
+        );
     }
 
     #[test]

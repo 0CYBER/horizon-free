@@ -109,9 +109,9 @@ const SPEAR_SOURCE: HurtSource<'static> = HurtSource {
 
 impl Game<'_> {
     /// The players the guest `actor` could stab now: in their level, placed,
-    /// alive and no spectators (`canBeHitByProjectile`), allowed by
-    /// `canHarmPlayer` (the `pvp` game rule and the victim's team), and not
-    /// sharing the attacker's root vehicle
+    /// alive and no spectators (`canBeHitByProjectile`), not invulnerable to
+    /// a piercing weapon, allowed by `canHarmPlayer` (the `pvp` game rule and
+    /// the victim's team), and not sharing the attacker's root vehicle
     /// (`PiercingWeapon.canHitEntity`'s `isPassengerOfSameVehicle`).
     pub(super) fn stab_players_for(&self, actor: u32) -> Vec<StabPlayer> {
         let Some(host) = self.lan.as_ref() else {
@@ -137,6 +137,9 @@ impl Game<'_> {
                     && g.loaded
                     && !g.dead
                     && !g.spectator()
+                    && g.motion.as_ref().is_none_or(|m| {
+                        !m.health.permanently_invulnerable && m.health.invulnerable_time <= 0
+                    })
                     && !super::spear::shares_root_vehicle(
                         &self.mobs,
                         own,

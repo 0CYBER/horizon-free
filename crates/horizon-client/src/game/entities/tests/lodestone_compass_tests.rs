@@ -172,3 +172,40 @@ fn only_a_compass_ticks_its_lodestone_tracker() {
     // `CompassItem.inventoryTick` -> `LodestoneTracker.tick` clears it.
     assert_eq!(target(1), None);
 }
+
+/// `LodestoneTracker.tick` clears a target out of the world
+/// (`Level.isInWorldBounds`: x at 30,000,000 is outside) even though its
+/// chunk was never loaded; an in-bounds target in an unloaded chunk waits.
+#[test]
+#[ignore = "daily"]
+fn an_out_of_bounds_lodestone_target_is_cleared_without_a_loaded_chunk() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    for (slot, item, pos) in [
+        (0, "minecraft:stick", [30_000_000, 70, 5]),
+        (1, "minecraft:compass", [30_000_000, 70, 5]),
+        (2, "minecraft:compass", [100, 70, 100]),
+    ] {
+        let mut stack = ItemStack::new(item, 1);
+        stack
+            .data_mut()
+            .set_other("minecraft:lodestone_tracker", Some(tracker(pos)));
+        *game.stack_in_mut(slot) = Some(stack);
+    }
+    game.tick_lodestone_compasses();
+    let target = |slot: usize| {
+        game.stack_in(slot)
+            .and_then(|stack| stack.data())
+            .and_then(|data| data.other("minecraft:lodestone_tracker"))
+            .and_then(|tracker| tracker.get("target"))
+            .and_then(|target| target.get("pos").cloned())
+    };
+    // Only a compass ticks its tracker, and only out of the world goes at once.
+    assert_eq!(target(0), Some(Tag::IntArray(vec![30_000_000, 70, 5])));
+    assert_eq!(target(1), None);
+    assert_eq!(
+        target(2),
+        Some(Tag::IntArray(vec![100, 70, 100])),
+        "an in-bounds target in an unloaded chunk waits"
+    );
+}

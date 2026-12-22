@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Five tipped-arrow contents/600-grounded-tick expiry cases versus vanilla 26.3.
+"""Seven tipped-arrow contents/600-grounded-tick expiry cases versus vanilla 26.3.
 
 This is a CI parity harness, discovered by tools/parity.py. It covers empty,
-colour-only, glowing-only, swiftness and name-only contents, not splash or
-lingering potions. The oracle accepts only glowing and swiftness for these rows.
+colour-only, glowing-only, swiftness and name-only contents, a base-plus-custom
+mix weighted by its amplifiers, and a hidden custom effect contributing
+nothing, not splash or lingering potions. The oracle accepts only glowing
+custom effects and swiftness/strong_poison base potions for these rows.
 No server construction, world bootstrap, game executable, networking or display.
 The default runs the oracle then the fixed fixture; --phase fixed reuses a
 matching oracle run. Baseline reproduction is separate from this comparison.
@@ -37,7 +39,9 @@ def effect(name='glowing', duration=800, amp=0, ambient=False, visible=True):
 
 def corpus():
     rows = []
-    for name, extra in [('empty', {}), ('color', {'color':123456}), ('custom', {'custom':[effect()]}), ('base', {'potion':'swiftness'}), ('name', {'name':'fixture'})]:
+    for name, extra in [('empty', {}), ('color', {'color':123456}), ('custom', {'custom':[effect()]}), ('base', {'potion':'swiftness'}), ('name', {'name':'fixture'}),
+                        ('mixed', {'potion':'strong_poison', 'custom':[effect(amp=1)]}),
+                        ('hidden', {'potion':'swiftness', 'custom':[effect(visible=False)]})]:
         rows.append(dict(id='arrow-'+name, custom=[]))
         rows[-1].update(extra)
     return rows
@@ -76,7 +80,7 @@ def main():
                     helper_source_sha256={'ParityData.java':sha((source.parent/'ParityData.java').read_bytes())},
                     server_sha256=lab.digest(jars['server'],'sha256'),
                     methods=['PotionContents.getColor/equals','Arrow.tick/AbstractArrow.tick'],
-                    limits=['Only glowing custom effects and swiftness base potion are accepted',
+                    limits=['Only glowing custom effects and swiftness/strong_poison base potions are accepted',
                             'Arrow environmental block effects are intercepted; actual ground counter and potion expiry remain native'])
     def run(command,label,env=None,cwd=None,timeout=1800):
         with (build/(label+'.log')).open('w',encoding='utf-8') as log:

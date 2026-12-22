@@ -79,6 +79,29 @@ def scenarios():
     add('vindicator_spear_close', 120, ['player 1.0 -60 0.5',
                                         'mob minecraft:vindicator 0.5 -60 0.5 270 364 persistent hand=stone_spear*1'],
         'time=18000')
+    # PiercingWeapon.canHitEntity: a mob's spear stab excludes a target invulnerable to a
+    # piercing weapon (Entity.isInvulnerableToPiercingWeapon: the permanent flag or the
+    # invulnerability window) entirely. An invulnerable player is not even targeted
+    # (TargetingConditions.forCombat); the invulnerable pig stands in the charge's path.
+    add('zombie_spear_invulnerable_player', 120, ['player 1.2 -60 0.5 invulnerable',
+                                                  'mob minecraft:zombie 0.5 -60 0.5 270 365 persistent hand=wooden_spear*1'],
+        'time=18000')
+    add('zombie_spear_invulnerabletime_player', 120, ['player 1.2 -60 0.5 invulnerabletime',
+                                                      'mob minecraft:zombie 0.5 -60 0.5 270 366 persistent hand=wooden_spear*1'],
+        'time=18000')
+    # The ability-only control: a creative player's invulnerability is the ability, not
+    # the flag or window, and it is refused as a target outright.
+    add('zombie_spear_creative_player', 120, ['player 1.2 -60 0.5 creative',
+                                              'mob minecraft:zombie 0.5 -60 0.5 270 371 persistent hand=wooden_spear*1'],
+        'time=18000')
+    add('zombie_spear_invulnerable_pig', 200, ['player 6.5 -60 0.5',
+                                              'mob minecraft:zombie 0.5 -60 0.5 0 367 persistent hand=iron_spear*1',
+                                              'mob minecraft:pig 3.5 -60 0.5 0 368 persistent noai invulnerable'],
+        'time=18000')
+    add('zombie_spear_invulnerabletime_pig', 200, ['player 6.5 -60 0.5',
+                                                  'mob minecraft:zombie 0.5 -60 0.5 0 369 persistent hand=iron_spear*1',
+                                                  'mob minecraft:pig 3.5 -60 0.5 0 370 persistent noai invulnerabletime'],
+        'time=18000')
     # A pillager's crossbow may sit in either hand (`ProjectileUtil.getWeaponHoldingHand`):
     # the off hand is the weapon hand when the main hand holds something else, and the
     # main hand wins when both hold crossbows.

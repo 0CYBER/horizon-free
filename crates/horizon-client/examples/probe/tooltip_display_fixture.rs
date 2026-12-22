@@ -9,11 +9,51 @@ use std::{error::Error, fmt::Write};
 pub fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = crate::args().collect();
     let mut output = String::new();
+    let text = std::fs::read_to_string(&args[1])?;
+    let lines: Vec<&str> = text.lines().collect();
+    // The `#resources` line names the prepared resources for en_us (the potion
+    // rows' translations); loaded only when a potion row appears.
+    let mut translate: Option<horizon_client::enchant::Enchantments> = None;
     let disc = ItemInfo {
         jukebox_song: Some("minecraft:13".into()),
         ..ItemInfo::default()
     };
-    for line in std::fs::read_to_string(&args[1])?.lines() {
+    for line in &lines {
+        if line.starts_with("#resources ") {
+            continue;
+        }
+        if let Some(snbt) = line.strip_prefix("potion\t") {
+            if translate.is_none() {
+                let root = lines
+                    .iter()
+                    .find_map(|l| l.strip_prefix("#resources "))
+                    .ok_or("no #resources line")?;
+                let root = std::path::PathBuf::from(root);
+                let defaults = horizon_world::item_defaults::read(&root)?;
+                translate = Some(horizon_client::enchant::Enchantments::load(
+                    &root, &defaults,
+                )?);
+            }
+            let enchantments = translate.as_ref().unwrap();
+            let translate = |key: &str| enchantments.translate(key).map(str::to_owned);
+            let stack =
+                horizon_client::item_data::parse_stack(snbt)?.ok_or("empty potion stack")?;
+            let block = horizon_client::item_tooltip::potion_modifier_lines(&stack, &translate);
+            if block.is_empty() {
+                writeln!(output, "potion\t-")?;
+            } else {
+                writeln!(
+                    output,
+                    "potion\t{}",
+                    block
+                        .iter()
+                        .map(|(text, _)| text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                )?;
+            }
+            continue;
+        }
         if let Some(snbt) = line.strip_prefix("jukebox\t") {
             let stack =
                 horizon_client::item_data::parse_stack(snbt)?.ok_or("empty jukebox test stack")?;

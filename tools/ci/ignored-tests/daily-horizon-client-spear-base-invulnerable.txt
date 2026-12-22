@@ -1,0 +1,6 @@
+# Prepared-resource tests for a charging spear's attack-damage base and piercing invulnerability.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::spear::tests::a_charging_spear_uses_the_attack_damage_base lib daily resources
+horizon-client game::spear::tests::an_invulnerable_mob_is_no_spear_target lib daily resources
+horizon-client-lib mobs::goals::peaceful_targets_tests::an_invulnerable_player_is_no_for_combat_target lib daily resources
+horizon-client-lib mobs::spear_use::tests::stab_candidates_skip_invulnerable_targets lib daily resources

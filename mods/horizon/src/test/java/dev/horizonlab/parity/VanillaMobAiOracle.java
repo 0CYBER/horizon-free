@@ -170,6 +170,10 @@ public final class VanillaMobAiOracle {
         List<String[]> blocks = new ArrayList<>();
         double[] player;
         boolean creative;
+        /** The player's `Entity.isInvulnerableToPiercingWeapon` (permanent flag). */
+        boolean piercingInvulnerable;
+        /** The same from the invulnerability window instead of the flag. */
+        boolean piercingInvulnerableWindow;
         /** The tick from which the player faces turnYaw (head and body), else 0. */
         int turnTick = Integer.MAX_VALUE;
         float turnYaw;
@@ -236,6 +240,8 @@ public final class VanillaMobAiOracle {
                     s.player = new double[] {Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])};
                     for (int i = 4; i < f.length; i++) {
                         if (f[i].equals("creative")) s.creative = true;
+                        else if (f[i].equals("invulnerable")) s.piercingInvulnerable = true;
+                        else if (f[i].equals("invulnerabletime")) s.piercingInvulnerableWindow = true;
                         else if (f[i].startsWith("turn=")) {
                             String[] tv = f[i].substring(5).split(",");
                             s.turnTick = Integer.parseInt(tv[0]);
@@ -546,6 +552,7 @@ public final class VanillaMobAiOracle {
                     method(player.connection.getClass(), "markClientLoaded").invoke(player.connection);
                 }
                 player.setGameMode(s.creative ? GameType.CREATIVE : GameType.SURVIVAL);
+                player.setPermanentlyInvulnerable(s.piercingInvulnerable);
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, s.hand == null ? net.minecraft.world.item.ItemStack.EMPTY
                     : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(s.hand))));
                 player.snapTo(s.player[0], s.player[1], s.player[2], 0.0F, 0.0F);
@@ -605,6 +612,8 @@ public final class VanillaMobAiOracle {
                             new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.getValue(
                                 net.minecraft.resources.Identifier.parse("minecraft:red_harness"))));
                         case "noai" -> mob.setNoAi(true);
+                        case "invulnerable" -> mob.setPermanentlyInvulnerable(true);
+                        case "invulnerabletime" -> mob.setInvulnerableTime(100000);
                         case "agelocked" -> method(AgeableMob.class, "setAgeLocked", boolean.class).invoke(mob, true);
                         case "profession" -> {
                             Villager villager = (Villager) mob;
@@ -790,7 +799,7 @@ public final class VanillaMobAiOracle {
                 tickTime.invoke(level);
                 if (player != null && s.player != null) {
                     player.setHealth(player.getMaxHealth());
-                    player.setInvulnerableTime(0);
+                    player.setInvulnerableTime(s.piercingInvulnerableWindow ? 100000 : 0);
                     // The hurt cooldown (only ServerPlayer.tick counts it down).
                     field(LivingEntity.class, "damageCooldownTime").setInt(player, 0);
                     player.hurtTime = 0;

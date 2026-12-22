@@ -216,11 +216,44 @@ impl ItemEnv for Env<'_, '_> {
     }
     fn potion_effect_color(&self, contents: &Value) -> Option<i32> {
         // `PotionContents.getColorOr`: the effect mix when any effect is visible.
+        // `getAllEffects`: the potion's effects, then the visible custom ones.
         let id = contents["potion"].as_str();
-        let effects = id
+        let base = id
             .and_then(horizon_client::brewing::potion)
-            .is_some_and(|p| !p.effects.is_empty());
-        effects.then(|| (0xFF00_0000 | horizon_client::brewing::potion_color(id)) as i32)
+            .map_or(&[][..], |p| p.effects);
+        let custom: Vec<(&str, i32)> = contents["custom_effects"]
+            .as_array()
+            .map_or(&[][..], |list| list)
+            .iter()
+            .filter(|entry| {
+                // `MobEffectInstance.isVisible`: `show_particles`, absent is true.
+                match entry.get("show_particles") {
+                    Some(Value::Bool(false)) => false,
+                    Some(Value::Number(n)) => n.as_i64() != Some(0),
+                    _ => true,
+                }
+            })
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?;
+                // The amplifier byte `MobEffectInstance` reads, 0 when absent.
+                let amplifier = entry
+                    .get("amplifier")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .clamp(0, 255) as i32;
+                Some((id, amplifier))
+            })
+            .collect();
+        let base = base
+            .iter()
+            .map(|(effect, _, amplifier)| (*effect, *amplifier));
+        let mut visible = base
+            .chain(custom.iter().copied())
+            .filter(|(effect, _)| horizon_client::brewing::effect(effect).is_some());
+        let first = visible.next()?;
+        let color =
+            horizon_client_core::potions::effects_color(std::iter::once(first).chain(visible));
+        Some((0xFF00_0000 | color) as i32)
     }
     fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
         self.game
@@ -1732,6 +1765,51 @@ mod tests {
                 let env = Env { game };
                 assert_eq!(env.item_tint_source("example:charge", &config, &one), -1);
             });
+        });
+    }
+
+    /// `PotionContents.getColorOptional` over `getAllEffects`: a held potion's
+    /// tint mixes its potion's effects and its visible custom effects alike.
+    #[test]
+    #[ignore = "daily"]
+    fn the_held_potion_tint_mixes_custom_effects() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let env = Env { game };
+            let glowing = |extra: serde_json::Value| {
+                let mut effect = json!({"id": "minecraft:glowing", "amplifier": 1});
+                effect.as_object_mut().unwrap().extend(
+                    extra
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone())),
+                );
+                effect
+            };
+            // Water has no effects of its own: the custom glowing alone tints (0x94A061).
+            let contents =
+                json!({"potion": "minecraft:water", "custom_effects": [glowing(json!({}))]});
+            assert_eq!(
+                env.potion_effect_color(&contents),
+                Some(0xFF94_A061_u32 as i32)
+            );
+            // Strong poison (poison II, 0x87A363) mixed with glowing II by amplifier+1 weights.
+            let contents = json!({"potion": "minecraft:strong_poison", "custom_effects": [glowing(json!({}))]});
+            assert_eq!(
+                env.potion_effect_color(&contents),
+                Some(0xFF8D_A162_u32 as i32)
+            );
+            // A hidden custom effect contributes nothing.
+            let hidden = glowing(json!({"show_particles": false}));
+            let contents =
+                json!({"potion": "minecraft:strong_poison", "custom_effects": [hidden.clone()]});
+            assert_eq!(
+                env.potion_effect_color(&contents),
+                Some(0xFF87_A363_u32 as i32)
+            );
+            let contents = json!({"potion": "minecraft:water", "custom_effects": [hidden]});
+            assert_eq!(env.potion_effect_color(&contents), None);
+            assert_eq!(env.potion_effect_color(&json!({})), None);
         });
     }
 

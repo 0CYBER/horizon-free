@@ -1048,7 +1048,9 @@ impl Mob {
         }
     }
     /// TargetingConditions.forCombat().test for the player: alive, not
-    /// creative, within range scaled by visibility, optionally visible.
+    /// creative or invulnerable (the ability, the `Invulnerable` flag or its
+    /// window, as `PlayerView.invulnerable` folds them), within range scaled
+    /// by visibility, optionally visible.
     pub fn can_target_player(&mut self, w: &MobWorld, range: f64, check_sight: bool) -> bool {
         let Some(p) = w.selected_player() else {
             return false;
@@ -1057,7 +1059,7 @@ impl Mob {
             return false;
         }
         // TargetingConditions.isCombat: never an ally or a hidden player.
-        if p.creative || p.hidden || p.allies.contains(&self.id) {
+        if p.creative || p.invulnerable || p.hidden || p.allies.contains(&self.id) {
             return false;
         }
         self.player_in_range(w, range, check_sight, true)
@@ -4192,6 +4194,31 @@ mod peaceful_targets_tests {
                 );
                 assert!(!wolf.can_target_player(&peaceful, 16.0, false), "peaceful");
                 assert!(!wolf.can_keep_target_player(&peaceful, 16.0), "peaceful");
+            }),
+            "vanilla data is missing"
+        );
+    }
+
+    /// `TargetingConditions.forCombat().test` for the player: an invulnerable
+    /// player (the `Invulnerable` flag or its window) is no combat target,
+    /// as a creative one is not.
+    #[test]
+    #[ignore = "daily"]
+    fn an_invulnerable_player_is_no_for_combat_target() {
+        assert!(
+            with_test_world(&[], |w, types| {
+                let mut w = w.clone();
+                w.player = Some(test_player(Vec3::new(2.5, 64.0, 0.5)));
+                let kind = Arc::new(types.types["minecraft:wolf"].clone());
+                let mut wolf = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                assert!(wolf.can_target_player(&w, 16.0, false), "normal");
+
+                let mut covered = w.clone();
+                covered.player.as_mut().unwrap().invulnerable = true;
+                assert!(
+                    !wolf.can_target_player(&covered, 16.0, false),
+                    "invulnerable"
+                );
             }),
             "vanilla data is missing"
         );

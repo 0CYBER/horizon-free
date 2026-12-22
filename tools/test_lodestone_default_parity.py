@@ -6,7 +6,8 @@ The saved-default corpus has no world steps. The armour family adds one player
 tick: a compass in the head armour slot whose lodestone is removed must lose
 its target, as `ItemStack.inventoryTick` / `LodestoneTracker.tick` do from
 `LivingEntity.tick`'s `EntityEquipment` pass. More ticks cover a loaded
-target, an untracked tracker and a target in another dimension. `--no-armor`
+target, an untracked tracker, a target in another dimension and an
+out-of-bounds target in a chunk that was never loaded. `--no-armor`
 leaves that family out and reproduces the corpus before it.
 
 --full-diagnostic records whole entity bodies and absolute clocks too. Those
@@ -147,6 +148,15 @@ def program(full=False, armor=True):
         equip('armor-dimension', 14, dim='minecraft:the_nether')
         tick('armor-dimension-tick')
         tracker('armor-dimension-after')
+        # Out of the world (`Level.isInWorldBounds`: x at 30,000,000 is outside):
+        # the target goes even though its chunk was never loaded. An in-bounds
+        # target in an unloaded chunk is not pinned here: in this fresh world
+        # that chunk has no saved POI section for vanilla to answer with, while
+        # the port waits for the chunk to load.
+        equip('armor-oob', 30000000)
+        tracker('armor-oob-before')
+        tick('armor-oob-tick')
+        tracker('armor-oob-after')
     return ops
 
 
