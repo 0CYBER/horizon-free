@@ -2350,10 +2350,6 @@ fn guard_worlds(
         // worlds: suppression is per world (keyed by path so two folders
         // sharing a LevelName don't collide) and only for plain mods
         // (Newer/DidNotBuild mods aren't in the grouped paragraph).
-        let grouped_worlds: Vec<&Path> = grouped
-            .iter()
-            .map(|(world, _)| world.path.as_path())
-            .collect();
         let mut paragraphs: Vec<String> = grouped
             .iter()
             .map(|(world, mods)| fit::worlds_at_stake_grouped(mods, build, &world.name))
@@ -2363,7 +2359,7 @@ fn guard_worlds(
                 .iter()
                 .filter(|(world, mods)| {
                     mods.contains(&l.id)
-                        && !(plain(l) && grouped_worlds.contains(&world.path.as_path()))
+                        && (!plain(l) || !grouped.iter().any(|(other, _)| other.path == world.path))
                 })
                 .map(|(world, _)| world.name.clone())
                 .collect();
