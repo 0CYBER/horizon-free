@@ -1135,6 +1135,7 @@ impl Game<'_> {
             }
             self.using = None;
             self.end_mod_use();
+            self.close_udp_sockets();
             if let Err(error) = self.finish_close_world() {
                 log::error!("Failed to close standalone Studio replay cleanly: {error}");
             }

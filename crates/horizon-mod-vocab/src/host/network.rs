@@ -120,4 +120,16 @@ pub trait NetworkClientHost {
     #[access(WorldOnly)]
     /// Refuses text deeper than 512 component nodes before applying any changes.
     fn disconnect(&mut self, reason: Option<Text>) -> Result<(), DisconnectError>;
+    /// Side: client.
+    /// Opens a UDP datagram socket bound to an ephemeral local port, for a voice-chat style
+    /// transport beside the game connection. Needs the calling mod's own `[native] udp_socket`
+    /// declaration; another mod's declaration does not count. The returned handle sends
+    /// datagrams of at most `MAX_UDP_DATAGRAM` bytes to a `host:port` destination and polls
+    /// waiting datagrams with their source addresses without blocking, at most
+    /// `MAX_UDP_POLL` per call. At most `MAX_UDP_SOCKETS_PER_MOD` sockets per mod. Sockets
+    /// close when the mod unloads, when the client disconnects, and when the last handle is
+    /// dropped. Refused with `UdpRefusal` without the declaration, at the socket limit, when
+    /// the bind fails, or outside a calling mod.
+    #[access(ClientSetup)]
+    fn open_udp_socket(&self) -> Result<std::sync::Arc<dyn UdpDatagramSocket>, UdpRefusal>;
 }

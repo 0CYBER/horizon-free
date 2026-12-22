@@ -171,6 +171,7 @@ pub(super) fn judge_with_game_loader(
             http: _,
             websocket: _,
             microphone: _,
+            udp_socket: _,
         } = project.bundle.native();
         [
             (!module.is_empty(), "[[native.module]]"),

@@ -1,7 +1,12 @@
 //! Private custom-book connection state and client network services.
 use super::Game;
-use mod_api::{SendPacketError, ServerboundPlayPacket};
+use super::native_udp_socket::StdUdpSocket;
+use mod_api::{
+    MAX_UDP_SOCKETS_PER_MOD, SendPacketError, ServerboundPlayPacket, UdpDatagramSocket,
+    UdpRefusal, UdpSocketRef,
+};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 #[derive(Default)]
 pub(super) struct NativeNet {
     pub(super) placement: super::native_book_placement::State,
@@ -17,6 +22,9 @@ pub(super) struct NativeNet {
     /// by `Game::flush_shared_payloads`.
     pub(super) shared_payloads:
         super::payload_transport::SharedQueue<super::payload_transport::Deferred>,
+    /// Open mod UDP sockets (`open_udp_socket`), by owning mod; weak so a dropped handle
+    /// closes its socket, and the game can close the rest on disconnect.
+    pub(super) udp_sockets: Mutex<Vec<(String, Weak<dyn UdpDatagramSocket>)>>,
 }
 
 impl Game<'_> {
@@ -77,6 +85,55 @@ impl Game<'_> {
         let prepared = remote.session.prepare_mod_packet(packet)?;
         self.after_commit(super::transactions::After::Packet(prepared));
         Ok(())
+    }
+
+    /// For a client mod: opens a UDP datagram socket on an ephemeral port. Needs the
+    /// calling mod's own `[native] udp_socket` declaration.
+    pub(super) fn open_udp_socket(&self) -> Result<UdpSocketRef, UdpRefusal> {
+        let Some(owner) = mod_api::content::crash::current_native_mod() else {
+            return Err(UdpRefusal::Unavailable);
+        };
+        if self.native_grant(|native| native.udp_socket).is_none() {
+            return Err(UdpRefusal::NotPermitted);
+        }
+        let mut sockets = self.native_net.udp_sockets.lock().unwrap();
+        sockets.retain(|(_, weak)| weak.upgrade().is_some_and(|socket| !socket.is_closed()));
+        if sockets.iter().filter(|(id, _)| *id == owner).count() >= MAX_UDP_SOCKETS_PER_MOD {
+            return Err(UdpRefusal::TooManySockets);
+        }
+        let socket: UdpSocketRef = StdUdpSocket::bind()?;
+        sockets.push((owner.to_owned(), Arc::downgrade(&socket)));
+        Ok(socket)
+    }
+
+    /// Close every mod UDP socket; called when the client disconnects or a world closes,
+    /// so no socket survives either.
+    pub(super) fn close_udp_sockets(&self) {
+        if let Ok(mut sockets) = self.native_net.udp_sockets.lock() {
+            for (_, weak) in sockets.drain(..) {
+                if let Some(socket) = weak.upgrade() {
+                    socket.close();
+                }
+            }
+        }
+    }
+
+    /// Close and forget UDP sockets held by disabled mods, keeping other owners' sockets.
+    pub(super) fn close_udp_sockets_of_disabled(
+        &self,
+        disabled: &std::collections::BTreeSet<String>,
+    ) {
+        if let Ok(mut sockets) = self.native_net.udp_sockets.lock() {
+            sockets.retain(|(owner, weak)| {
+                if !disabled.contains(owner) {
+                    return true;
+                }
+                if let Some(socket) = weak.upgrade() {
+                    socket.close();
+                }
+                false
+            });
+        }
     }
 }
 

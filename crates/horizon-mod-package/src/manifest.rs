@@ -274,6 +274,10 @@ pub struct Native {
     /// decides, and capture refuses until a platform backend lands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub microphone: bool,
+    /// Whether the mod may open UDP datagram sockets with `open_udp_socket`; default off. Only this mod's own
+    /// declaration grants it, so users and reviewers can see which mods talk beyond the game server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub udp_socket: bool,
 }
 
 /// One declared game internal, as listed in the pinned game's `internals.json`.

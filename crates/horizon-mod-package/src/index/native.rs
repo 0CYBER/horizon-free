@@ -183,6 +183,7 @@ pub fn changes_game(
             http: _,
             websocket: _,
             microphone: _,
+            udp_socket: _,
         } = native;
         for (empty, table) in [
             (mixin.is_empty(), "[[native.mixin]]"),

@@ -6771,6 +6771,7 @@ impl Game<'_> {
             self.world_icon = None;
             return self.leave_server(None);
         }
+        self.close_udp_sockets();
         // The save screen has finished every write before releasing storage.
         self.ui.dispatcher = Default::default();
         self.server_loot.set(None);

@@ -1,0 +1,2 @@
+ids = ["type:UdpDatagram", "type:UdpRefusal", "type:UdpSendError", "method:prelude::NetworkClientHost::open_udp_socket"]
+why = "Adds a UDP datagram socket for client mods: ephemeral bind, send to a host:port destination, non-blocking poll with source addresses, bounded datagram and poll sizes, at most four sockets per mod, gated on the calling mod's own [native] udp_socket declaration and closed on disconnect, unload, or handle drop. A voice-chat client needs its own datagram transport beside the game connection, whose custom payload route covers the handshake only."
