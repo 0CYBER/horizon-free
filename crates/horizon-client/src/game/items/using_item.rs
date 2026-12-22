@@ -618,6 +618,7 @@ mod tests {
                     use_duration: 1.0,
                     range: 64.0,
                     durability_damage: 0,
+                    description: None,
                 },
             );
             game.server_items = Some(std::sync::Arc::new(items));
@@ -716,6 +717,7 @@ mod tests {
                     use_duration: 3.0,
                     range: 32.0,
                     durability_damage: 0,
+                    description: None,
                 },
             );
             items.instruments.insert(
@@ -725,6 +727,7 @@ mod tests {
                     use_duration: 5.0,
                     range: 48.0,
                     durability_damage: 0,
+                    description: None,
                 },
             );
             game.server_items = Some(std::sync::Arc::new(items));
@@ -789,6 +792,7 @@ mod tests {
                     use_duration: 3.0,
                     range: 32.0,
                     durability_damage: 0,
+                    description: None,
                 },
             );
             items.instruments.insert(
@@ -798,6 +802,7 @@ mod tests {
                     use_duration: 5.0,
                     range: 48.0,
                     durability_damage: 0,
+                    description: None,
                 },
             );
             game.server_items = Some(std::sync::Arc::new(items));

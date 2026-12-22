@@ -692,6 +692,8 @@ pub struct Instrument {
     pub range: f32,
     /// Durability the horn loses each time it plays (`Instrument.durabilityDamage`).
     pub durability_damage: i32,
+    /// `Instrument.description`: text component shown in the horn's tooltip.
+    pub description: Option<Value>,
 }
 impl Instrument {
     /// `InstrumentItem.getUseDuration`: `Mth.floor(useDuration * 20)`.
@@ -750,6 +752,7 @@ pub fn parse_instrument(v: &Value) -> Instrument {
             .as_i64()
             .unwrap_or(0)
             .clamp(0, i32::MAX as i64) as i32,
+        description: v.get("description").cloned(),
     }
 }
 #[path = "condition_files.rs"]

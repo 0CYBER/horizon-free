@@ -48,11 +48,29 @@ impl Game<'_> {
                 ))
             })
             .collect();
+        let instrument_tags: Option<HashMap<String, Vec<String>>> = registries
+            .registries
+            .get("minecraft:instrument")
+            .and_then(|entries| {
+                let tags = registries.tags.get("minecraft:instrument")?;
+                Some(
+                    tags.iter()
+                        .map(|(name, members)| {
+                            let members = members
+                                .iter()
+                                .filter_map(|&id| entries.get(id as usize).map(|(n, _)| n.clone()))
+                                .collect();
+                            (name.clone(), members)
+                        })
+                        .collect(),
+                )
+            });
         if blocks.is_none()
             && items.is_none()
             && entities.is_none()
             && block_entities.is_none()
             && instruments.is_empty()
+            && instrument_tags.is_none()
         {
             return None;
         }
@@ -62,6 +80,9 @@ impl Game<'_> {
             .with_tags(blocks, items, entities, block_entities);
         for (name, instrument) in instruments {
             table.instruments.insert(name.to_owned(), instrument);
+        }
+        if let Some(tags) = instrument_tags {
+            table.instrument_tag_order = tags;
         }
         Some(Arc::new(table))
     }

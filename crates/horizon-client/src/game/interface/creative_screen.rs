@@ -35,8 +35,6 @@ impl Game<'_> {
     /// (`BuildCreativeModeTabContentsEvent`) before the build takes them.
     pub(in crate::game) fn refresh_creative_tabs(&mut self) {
         let permissions = self.creative_catalog_permissions();
-        let enchantments = Arc::clone(self.item_enchantments());
-        self.creative_screen.set_enchantments(enchantments);
         self.update_creative_catalog(permissions, true);
     }
 
@@ -52,10 +50,75 @@ impl Game<'_> {
         self.update_creative_catalog(self.creative_catalog_permissions(), false);
     }
 
+    fn sync_creative_live_holders(&mut self) {
+        let enchantments = Arc::clone(self.item_enchantments());
+        self.creative_screen.set_enchantments(enchantments);
+
+        let paintings = self.painting_variants();
+        let is_placeable = |id: &str| paintings.placeable.iter().any(|p| p.as_ref() == id);
+        if !self.creative_screen.matches_painting_holders(
+            paintings.all.iter().map(|v| {
+                (
+                    v.id.as_ref(),
+                    v.width,
+                    v.height,
+                    is_placeable(v.id.as_ref()),
+                    v.title.as_ref(),
+                    v.author.as_ref(),
+                )
+            }),
+        ) {
+            let holders = paintings
+                .all
+                .iter()
+                .map(|v| horizon_client::creative::PaintingHolder {
+                    id: Arc::clone(&v.id),
+                    width: v.width,
+                    height: v.height,
+                    placeable: is_placeable(v.id.as_ref()),
+                    title: v.title.clone(),
+                    author: v.author.clone(),
+                })
+                .collect();
+            self.creative_screen.set_painting_holders(Some(holders));
+        }
+
+        // A missing `#goat_horns` tag holds no horns.
+        let items = self.items();
+        let horns = items
+            .instrument_tag_order
+            .get("minecraft:goat_horns")
+            .map_or(&[][..], Vec::as_slice);
+        if !self.creative_screen.matches_instrument_holders(
+            horns.iter().map(|id| {
+                (
+                    id.as_str(),
+                    items
+                        .instruments
+                        .get(id)
+                        .and_then(|i| i.description.as_ref()),
+                )
+            }),
+        ) {
+            let holders = horns
+                .iter()
+                .map(|id| horizon_client::creative::InstrumentHolder {
+                    id: id.clone(),
+                    description: items
+                        .instruments
+                        .get(id)
+                        .and_then(|i| i.description.clone()),
+                })
+                .collect();
+            self.creative_screen.set_instrument_holders(Some(holders));
+        }
+    }
+
     fn update_creative_catalog(&mut self, permissions: bool, legacy: bool) {
         if self.res.rest.get().is_none() || !self.creative_screen.available() {
             return;
         }
+        self.sync_creative_live_holders();
         let features = self
             .remote
             .as_ref()
