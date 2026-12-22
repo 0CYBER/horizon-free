@@ -3364,10 +3364,12 @@ impl Mob {
             secondary_variant: m.extra.variant2,
             xp: villager::xp(m),
             villager: villager.then(|| Arc::new(villager::seen(m, items))),
+            // The health stays the attribute's value: `canParent` compares the
+            // partner's health with `getMaxHealth`.
             stats: [
                 f64::from(m.attrs.max_health),
-                m.extra.vector[0],
-                m.attrs.speed,
+                finalize::base_value(m, finalize::Attr::JumpStrength),
+                finalize::base_value(m, finalize::Attr::MovementSpeed),
             ],
             sitting: m.extra.sitting,
             sitting_pose: m.extra.sitting_pose,

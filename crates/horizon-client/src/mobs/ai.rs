@@ -1401,7 +1401,7 @@ fn ai_and_finish_tick(
         drop_tiny_motion(m);
         let ridden = m.alive() && !m.ai.ai_paused && super::equine::controlled(m);
         if ridden {
-            super::equine::ridden_step(m, w.loop_context);
+            super::equine::ridden_step(m, w.loop_context, Some(w));
         }
         // A mod asked this mob's navigation and move control to run on (`BehaviourFlags::
         // navigation_ticks`): what `serverAiStep` does after the decisions, then the jump and
@@ -3695,7 +3695,7 @@ pub(super) fn server_ai_step(
     }
     // A saddled mount follows its rider instead of its goals.
     if super::equine::controlled(m) {
-        super::equine::ridden_step(m, w.loop_context);
+        super::equine::ridden_step(m, w.loop_context, Some(w));
         return;
     }
     // React to hits and dead targets before the selectors can replace them,

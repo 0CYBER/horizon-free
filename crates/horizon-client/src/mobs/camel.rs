@@ -681,20 +681,34 @@ fn animation_states(m: &mut Mob, pose_time: i64, sitting: bool, client: bool) {
 /// jump is used up: it is, by a dash or when the camel cannot dash at all (cooling down,
 /// refusing to move: `onPlayerJump` would not have taken it); it waits while the camel is off
 /// the ground (`AbstractHorse.tickRidden` runs a pending jump when it lands).
-pub fn dash(m: &mut Mob, context: &LoopContext, amount: f32, events: &mut Vec<MobEvent>) -> bool {
+pub fn dash(
+    m: &mut Mob,
+    context: &LoopContext,
+    amount: f32,
+    events: &mut Vec<MobEvent>,
+    w: Option<&MobWorld>,
+) -> bool {
     if m.extra.anim_ticks > 0 || refuse_to_move(m) {
         return true;
     }
     if !m.on_ground {
         return false;
     }
+    let jump_factor = super::equine::block_jump_factor(m, w);
+    let speed_factor = super::equine::block_speed_factor(m, w);
     let yaw = m.yaw.to_radians();
     let (dx, dz) = (f64::from(-yaw.msin()), f64::from(yaw.mcos()));
     let speed = m.movement_speed();
-    let a = f64::from(amount);
-    m.velocity.x += dx * 22.2222 * a * speed;
-    m.velocity.z += dz * 22.2222 * a * speed;
-    m.velocity.y += 1.4285 * a * 0.42;
+    // 22.2222F * amount is a float in vanilla, then times the double speed
+    // and the block's speed factor (honey and soul sand: 0.4).
+    let k = f64::from(22.2222_f32 * amount) * speed * f64::from(speed_factor);
+    m.velocity.x += dx * k;
+    m.velocity.z += dz * k;
+    // 1.4285F * amount * getJumpPower(): the camel's own jump strength, the
+    // block's jump factor and Jump Boost, not a hard-coded 0.42.
+    let jump_power = m.jump_power_with_factor(1.0, jump_factor);
+    // Vanilla widens jumpMomentum to double before the final multiplication.
+    m.velocity.y += f64::from(1.4285_f32 * amount) * f64::from(jump_power);
     m.extra.anim_ticks = DASH_COOLDOWN;
     m.extra.flag2 = true;
     crate::motion::fire_living_jump(context, m.id, &m.kind.id, m.velocity);
@@ -1110,13 +1124,21 @@ mod tests {
         sit_down(&mut m, &mut events);
         assert!(sitting(&m) && in_transition(&m));
         m.outbox.clear();
-        crate::mobs::equine::ridden_step(&mut m, crate::test_resources::server_loop_context());
+        crate::mobs::equine::ridden_step(
+            &mut m,
+            crate::test_resources::server_loop_context(),
+            None,
+        );
         assert!(sitting(&m), "the input does not stand it up mid-animation");
         assert!(m.outbox.is_empty(), "and plays no stand sound");
         // On its belly: the same input stands it up.
         m.age += SIT_DOWN as u32;
         assert!(!in_transition(&m));
-        crate::mobs::equine::ridden_step(&mut m, crate::test_resources::server_loop_context());
+        crate::mobs::equine::ridden_step(
+            &mut m,
+            crate::test_resources::server_loop_context(),
+            None,
+        );
         assert!(!sitting(&m), "forward stands it up");
         assert!(in_transition(&m), "over the 52 ticks it takes to get up");
         assert!(!m.outbox.is_empty(), "the server plays the sound");
@@ -1126,7 +1148,11 @@ mod tests {
         m.extra.egg_time = 0;
         m.extra.client_side = true;
         m.outbox.clear();
-        crate::mobs::equine::ridden_step(&mut m, crate::test_resources::server_loop_context());
+        crate::mobs::equine::ridden_step(
+            &mut m,
+            crate::test_resources::server_loop_context(),
+            None,
+        );
         assert!(!sitting(&m), "the client copy stands up too");
         assert!(m.outbox.is_empty(), "no sound: {:?}", m.outbox);
     }
