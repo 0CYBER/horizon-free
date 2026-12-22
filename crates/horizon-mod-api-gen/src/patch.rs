@@ -129,6 +129,7 @@ pub(crate) struct Module {
 }
 
 /// The game crate's modules by path, parsed lazily from the pinned source.
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Source {
     root: PathBuf,
     /// The crates whose modules are in `files`.
@@ -2336,15 +2337,7 @@ mod tests {
         std::fs::write(package.join("src/lib.rs"), "pub mod render {}\n").unwrap();
         let mut source = Source {
             root: root.path().to_owned(),
-            loaded: BTreeSet::new(),
-            files: BTreeMap::new(),
-            parsed: BTreeMap::new(),
-            local_macros: BTreeSet::new(),
-            libraries: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            cache: Cache::default(),
-            hashes: BTreeMap::new(),
-            stale: None,
+            ..Default::default()
         };
         assert!(source.load("horizon_mod_render"));
         assert_eq!(
@@ -2458,9 +2451,6 @@ mod tests {
     #[test]
     fn lower_ancestors_do_not_export_unwidened_private_items() {
         let mut source = Source {
-            root: PathBuf::new(),
-            loaded: BTreeSet::new(),
-            files: BTreeMap::new(),
             parsed: BTreeMap::from([(
                 "lower::ancestor".to_owned(),
                 Module {
@@ -2469,12 +2459,7 @@ mod tests {
                         .items,
                 },
             )]),
-            local_macros: BTreeSet::new(),
-            libraries: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            cache: Cache::default(),
-            hashes: BTreeMap::new(),
-            stale: None,
+            ..Default::default()
         };
         let ancestor = mirror(
             &mut source,
@@ -2521,9 +2506,6 @@ mod tests {
     fn a_module_and_a_function_of_one_name_are_re_exported_once() {
         // `mobs.rs` has `pub mod render;` and `pub fn render`: one `use` imports both.
         let mut source = Source {
-            root: PathBuf::new(),
-            loaded: BTreeSet::new(),
-            files: BTreeMap::new(),
             parsed: BTreeMap::from([(
                 "lower::mobs".to_owned(),
                 Module {
@@ -2532,12 +2514,7 @@ mod tests {
                         .items,
                 },
             )]),
-            local_macros: BTreeSet::new(),
-            libraries: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            cache: Cache::default(),
-            hashes: BTreeMap::new(),
-            stale: None,
+            ..Default::default()
         };
         let out = mirror(
             &mut source,
@@ -2568,15 +2545,8 @@ mod tests {
         .unwrap();
         let mut source = Source {
             root: dir.clone(),
-            loaded: BTreeSet::new(),
             files: BTreeMap::from([("fixture".to_owned(), vec![file])]),
-            parsed: BTreeMap::new(),
-            local_macros: BTreeSet::new(),
-            libraries: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            cache: Cache::default(),
-            hashes: BTreeMap::new(),
-            stale: None,
+            ..Default::default()
         };
         let used = BTreeSet::from(["Arc".to_owned()]);
         let out = mirror(
@@ -2607,15 +2577,8 @@ mod tests {
         std::fs::write(&included, "use std::rc::Rc;").unwrap();
         let mut source = Source {
             root: dir.clone(),
-            loaded: BTreeSet::new(),
             files: BTreeMap::from([("fixture".to_owned(), vec![outer, included])]),
-            parsed: BTreeMap::new(),
-            local_macros: BTreeSet::new(),
-            libraries: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            cache: Cache::default(),
-            hashes: BTreeMap::new(),
-            stale: None,
+            ..Default::default()
         };
         let out = mirror(&mut source, "fixture", &Tree::default(), false, None, None).unwrap();
         let parsed: syn::File = syn::parse2(out).unwrap();
