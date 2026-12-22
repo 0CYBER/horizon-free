@@ -132,9 +132,9 @@ pub(crate) fn installed() -> Option<&'static Installed> {
     MODS.get()
 }
 
-/// Per-hook "some installed mod subscribes" bits for the production `listened` fast path:
-/// filled once by `install`, which the OnceLock admits exactly once per process, before any
-/// tick runs. One relaxed load answers `listened` with no OnceLock read and no pointer chase
+/// Per-hook "some installed mod subscribes, or a mixin patched it" bits for the production
+/// `listened` fast path: set by `note_patched` at startup and by `install`, which the OnceLock
+/// admits exactly once per process, both before any tick runs. One relaxed load answers `listened` with no OnceLock read and no pointer chase
 /// through `Installed` into the subscriber starts. Tests keep the table lookup below: their
 /// thread-local installs can replace the list, which shared bits could not follow.
 #[cfg(not(any(test, feature = "testing")))]
@@ -156,10 +156,10 @@ pub(crate) fn install(mods: Mods) -> &'static Installed {
         assert!(MODS.set(installed).is_ok(), "trait mods are installed once");
         let installed = MODS.get().unwrap();
         for hook in 0..generated::HOOK_COUNT {
-            LISTENED_BITS[hook].store(
-                installed.subscribers.contains_any(hook),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            // Only ever set: `note_patched` may have opened a patched hook's bit already.
+            if installed.subscribers.contains_any(hook) {
+                LISTENED_BITS[hook].store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         installed
     }
@@ -204,12 +204,78 @@ pub(crate) fn mods() -> &'static [ModEntry] {
     installed().map_or(&[], |installed| &installed.mods)
 }
 
+/// The hooks whose native function a native mixin patched, by `HookId`: only ever set, never
+/// cleared, so a later or partial report adds to the table instead of replacing it.
+static PATCHED: OnceLock<Box<[std::sync::atomic::AtomicBool]>> = OnceLock::new();
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static TEST_PATCHED: std::cell::Cell<Option<&'static [std::sync::atomic::AtomicBool]>> = const { std::cell::Cell::new(None) };
+}
+
+/// Which of `hooks` (native function paths, in `HookId` order) a patched copy of `targets` names,
+/// matched on the impl type and function: a mixin row may leave out the hook's area module.
+fn patched_hooks<'a>(hooks: &[&str], targets: impl Iterator<Item = &'a str>) -> Box<[bool]> {
+    fn tail(path: &str) -> String {
+        let path = path.replace(' ', "");
+        let mut parts = path.rsplitn(3, "::");
+        let name = parts.next().unwrap_or_default();
+        let ty = parts.next().unwrap_or_default();
+        // `Game<'_>` and `Game` are one type; a `<Type as Trait>` segment keeps its trait apart.
+        let ty = if ty.starts_with('<') { ty } else { ty.split('<').next().unwrap_or_default() };
+        format!("{ty}::{name}")
+    }
+    let targets: std::collections::HashSet<String> = targets.map(tail).collect();
+    hooks
+        .iter()
+        .map(|hook| targets.contains(&tail(hook)))
+        .collect()
+}
+
+/// Record the native functions mixins patched, so a hook a mixin injects into counts as listened.
+/// Each call adds to what earlier calls recorded.
+pub(crate) fn note_patched<'a>(targets: impl Iterator<Item = &'a str>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let fresh = || (0..generated::HOOK_COUNT).map(|_| AtomicBool::new(false)).collect();
+    #[cfg(any(test, feature = "testing"))]
+    let flags = TEST_PATCHED.get().unwrap_or_else(|| {
+        let flags: &'static [AtomicBool] = Box::leak(fresh());
+        TEST_PATCHED.set(Some(flags));
+        flags
+    });
+    #[cfg(not(any(test, feature = "testing")))]
+    let flags = PATCHED.get_or_init(fresh);
+    for (hook, hit) in patched_hooks(&generated::HOOK_TARGETS, targets).iter().enumerate() {
+        if *hit {
+            flags[hook].store(true, Ordering::Relaxed);
+            #[cfg(not(any(test, feature = "testing")))]
+            LISTENED_BITS[hook].store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Whether a mixin patched `hook`'s native function. It keeps the hook's gates open even when
+/// the mod that brought the mixin is switched off: the patched copy is installed either way.
+pub(crate) fn patched(hook: generated::HookId) -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(flags) = TEST_PATCHED.get() {
+        return flags[hook as usize].load(std::sync::atomic::Ordering::Relaxed);
+    }
+    PATCHED
+        .get()
+        .is_some_and(|flags| flags[hook as usize].load(std::sync::atomic::Ordering::Relaxed))
+}
+
 #[inline]
 pub(crate) fn listened(hook: generated::HookId) -> bool {
     #[cfg(not(any(test, feature = "testing")))]
     return LISTENED_BITS[hook as usize].load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(any(test, feature = "testing"))]
-    installed().is_some_and(|installed| installed.subscribers.contains_any(hook as usize))
+    {
+        patched(hook)
+            || installed()
+                .is_some_and(|installed| installed.subscribers.contains_any(hook as usize))
+    }
 }
 
 pub(crate) fn listening_mods(hook: generated::HookId) -> Vec<&'static str> {
@@ -223,12 +289,13 @@ pub(crate) fn listening_mods(hook: generated::HookId) -> Vec<&'static str> {
 }
 
 pub(crate) fn enabled_listened(hook: generated::HookId) -> bool {
-    installed().is_some_and(|installed| {
-        installed
-            .subscribers
-            .indices(hook as usize)
-            .any(|index| !installed.disabled[index].load(std::sync::atomic::Ordering::Relaxed))
-    })
+    patched(hook)
+        || installed().is_some_and(|installed| {
+            installed
+                .subscribers
+                .indices(hook as usize)
+                .any(|index| !installed.disabled[index].load(std::sync::atomic::Ordering::Relaxed))
+        })
 }
 
 /// Switch an installed trait mod's subsequent dispatches on or off.
@@ -520,5 +587,113 @@ impl ListenerScope {
             },
         );
         &*entry.hooks
+    }
+}
+
+#[cfg(test)]
+mod patched_tests {
+    #[test]
+    fn a_mixin_on_a_hook_function_marks_only_that_hook() {
+        let hooks = [
+            "horizon_client::game::native_hooks::base::Game<'_>::native_player_chat",
+            "horizon_client::game::native_hooks::shared::Game<'_>::native_living_incoming_damage",
+            "horizon_client::game::native_hooks::level::GameLevel<'_>::native_player_chat",
+        ];
+        let rows = ["horizon_client::game::native_hooks::Game < '_ >::native_player_chat"];
+        assert_eq!(
+            *super::patched_hooks(&hooks, rows.into_iter()),
+            [true, false, false]
+        );
+        let rows = ["game::Game::native_player_chat"];
+        assert_eq!(
+            *super::patched_hooks(&hooks, rows.into_iter()),
+            [true, false, false]
+        );
+    }
+
+    #[test]
+    fn a_patched_hook_is_listened_with_no_subscriber_and_others_are_not() {
+        use crate::generated::{HOOK_TARGETS, HookId};
+        let target = |hook: HookId| HOOK_TARGETS[hook as usize];
+        // No trait mod is installed on this test thread.
+        assert!(!super::listened(HookId::ClientChat));
+        assert!(!crate::__private::has_part_hook(HookId::CraftingRemainder));
+        super::note_patched([target(HookId::ClientChat)].into_iter());
+        // A later report adds to the first instead of replacing it.
+        super::note_patched([target(HookId::CraftingRemainder)].into_iter());
+        assert!(super::listened(HookId::ClientChat));
+        assert!(super::enabled_listened(HookId::ClientChat));
+        assert!(crate::__private::has_part_hook(HookId::CraftingRemainder));
+        assert!(crate::__private::has_scoped_hook(HookId::CraftingRemainder));
+        // The per-key gates answer true too, so a caller that re-checks the
+        // key (item, menu, block entity, block) still calls the patched
+        // native function with no part attached.
+        assert!(crate::__private::item_listens(
+            HookId::CraftingRemainder,
+            "minecraft:stone"
+        ));
+        assert!(!crate::__private::item_listens(
+            HookId::ClientChatReceived,
+            "minecraft:stone"
+        ));
+        assert!(!super::listened(HookId::ClientChatReceived));
+        assert!(!crate::__private::has_part_hook(HookId::ClientChatReceived));
+    }
+
+    #[test]
+    fn every_per_key_gate_opens_for_a_patched_hook_only() {
+        use crate::__private as gate;
+        use crate::generated::{HOOK_TARGETS, HookId};
+        let key = crate::BlockKey(0);
+        let gates = |hook: HookId| {
+            [
+                ("item", gate::item_listens(hook, "minecraft:stone")),
+                ("menu", gate::menu_listens(hook, "minecraft:furnace")),
+                (
+                    "block entity",
+                    gate::block_entity_listens(hook, "minecraft:furnace"),
+                ),
+                ("block key", gate::block_key_listens(hook, key)),
+                (
+                    "worldgen block key",
+                    gate::worldgen_block_key_listens(hook, key),
+                ),
+                (
+                    "entity part",
+                    gate::entity_part_hooked(hook, "test", "minecraft:pig"),
+                ),
+                (
+                    "block entity part",
+                    gate::block_entity_part_hooked(hook, "test", "minecraft:furnace"),
+                ),
+            ]
+        };
+        let patched = HookId::CraftingRemainder;
+        for (name, open) in gates(patched) {
+            assert!(!open, "{name} gate before the patch");
+        }
+        super::note_patched([HOOK_TARGETS[patched as usize]].into_iter());
+        for (name, open) in gates(patched) {
+            assert!(open, "{name} gate of the patched hook");
+        }
+        for (name, open) in gates(HookId::ClientChatReceived) {
+            assert!(!open, "{name} gate of an unpatched hook");
+        }
+    }
+
+    #[test]
+    fn a_patched_scene_tick_makes_a_block_entity_type_tick_with_no_part() {
+        use crate::generated::{HOOK_TARGETS, HookId};
+        crate::parts::install_input(Default::default());
+        crate::content::registry_keys::resolve_block_entity_types(["minecraft:furnace"], |_| {
+            Some(())
+        })
+        .unwrap();
+        let ticker = || crate::__private::scene_block_entity_ticker("minecraft:furnace");
+        let known = crate::content::registry_keys::block_entity_type_key("minecraft:furnace");
+        assert!(known.is_some());
+        assert!(ticker().is_none());
+        super::note_patched([HOOK_TARGETS[HookId::BlockEntitySceneTick as usize]].into_iter());
+        assert_eq!(ticker(), known);
     }
 }

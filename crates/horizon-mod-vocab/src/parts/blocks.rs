@@ -2,7 +2,8 @@ use super::*;
 /// Whether this hook has a prepared subscriber for an API block key.
 /// The caller owns validation of the routing key.
 pub fn block_key_listens(hook: HookId, key: crate::BlockKey) -> bool {
-    parts(hook, "block routing")
+    crate::runtime::patched(hook)
+        || parts(hook, "block routing")
         .for_hook(hook)
         .is_some_and(|table| !table.block_key(Some(key)).is_empty())
 }
@@ -22,7 +23,8 @@ pub fn explosion_resistance_key_pure(key: crate::BlockKey) -> bool {
 
 /// Whether the feature-pinned published table subscribes to this worldgen block key.
 pub fn worldgen_block_key_listens(hook: HookId, key: crate::BlockKey) -> bool {
-    worldgen_parts()
+    crate::runtime::patched(hook)
+        || worldgen_parts()
         .for_hook(hook)
         .is_some_and(|table| !table.block_key(Some(key)).is_empty())
 }

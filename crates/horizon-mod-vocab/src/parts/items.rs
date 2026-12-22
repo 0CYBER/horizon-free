@@ -135,6 +135,11 @@ impl dyn Registrar + '_ {
 
 /// Whether this item's resolved Parts subscribe to `hook`, before stack conversion.
 pub fn item_listens(hook: HookId, id: &str) -> bool {
+    // A mixin on the hook's native function runs with no part attached to
+    // this item (or at all): the per-key check below must not skip it.
+    if crate::runtime::patched(hook) {
+        return true;
+    }
     if !has_part_hook(hook) {
         return false;
     }

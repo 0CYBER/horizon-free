@@ -117,6 +117,9 @@ impl HookParts {
 /// Whether the Parts attached to the menu type `menu` subscribe to `hook`; the game
 /// asks once when a menu opens, so a menu with none skips the hook while it is open.
 pub fn menu_listens(hook: HookId, menu: &str) -> bool {
+    if crate::runtime::patched(hook) {
+        return true;
+    }
     if !has_part_hook(hook) {
         return false;
     }

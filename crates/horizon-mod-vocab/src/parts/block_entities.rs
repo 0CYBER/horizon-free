@@ -233,6 +233,9 @@ pub(crate) fn resolved_block_entity_types()
 /// no cached set to refresh. The game asks per block entity per frame, so a block with no part
 /// for the hook skips the work that leads to it.
 pub fn block_entity_listens(hook: HookId, block: &str) -> bool {
+    if crate::runtime::patched(hook) {
+        return true;
+    }
     if !has_part_hook(hook) {
         return false;
     }
