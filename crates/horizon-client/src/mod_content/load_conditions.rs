@@ -539,6 +539,17 @@ pub fn build_with_conditions(
             &serde_json::to_vec(&arm_poses)?,
         )?;
     }
+    let timed_items: BTreeMap<&str, _> = plan
+        .items
+        .iter()
+        .filter_map(|i| Some((i.rename.to.as_str(), i.shrink_after_ticks?)))
+        .collect();
+    if !timed_items.is_empty() {
+        overlay.write(
+            horizon_items::items::MOD_ITEM_TIMED_SHRINK,
+            &serde_json::to_vec(&timed_items)?,
+        )?;
+    }
     if !plan.stew_effects.is_empty() {
         overlay.write(
             horizon_items::flowers::MOD_BLOCK_STEW_EFFECTS,

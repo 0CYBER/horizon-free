@@ -10,6 +10,7 @@
 //! jars before 26.1 name them in intermediary (`net/minecraft/class_2248`)
 //! and Forge's methods are SRG (`m_60503_`): a class extending such a game
 //! class is counted as code of its own, whatever it overrides.
+pub(crate) mod finish;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

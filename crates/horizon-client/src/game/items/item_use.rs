@@ -57,6 +57,36 @@ pub(super) fn interact_vibrations(stack: &ItemStack, default: Option<bool>) -> b
     )
 }
 
+// The translated ItemStack.shrink(1) is unconditional on the logical server,
+// including for instabuild. A hook may have replaced the stack in the meantime.
+fn finish_shrink(held: &mut Option<ItemStack>, used: &ItemStack, local: bool) -> Option<ItemStack> {
+    if !local || held.as_ref() != Some(used) {
+        return None;
+    }
+    let stack = held.as_mut()?;
+    if stack.count > 1 {
+        stack.count -= 1;
+        None
+    } else {
+        // Preserve the actual stack's provenance for the destruction ledger.
+        held.take()
+    }
+}
+
+#[test]
+fn timed_shrink_only_changes_the_original_server_stack() {
+    let used = ItemStack::new("test:token", 2);
+    let mut held = Some(used.clone());
+    assert!(finish_shrink(&mut held, &used, false).is_none());
+    assert_eq!(held.as_ref().unwrap().count, 2);
+    assert!(finish_shrink(&mut held, &used, true).is_none());
+    assert!(finish_shrink(&mut held, &used, true).is_none());
+    let last = held.clone().unwrap();
+    assert_eq!(last.count, 1);
+    assert!(finish_shrink(&mut held, &last, true) == Some(last));
+    assert!(held.is_none());
+}
+
 impl Game<'_> {
     /// Resolve an item's animation once for the caller's rendering decision.
     pub(super) fn item_use_animation(&self, stack: &ItemStack) -> UseAnimation {
@@ -178,7 +208,8 @@ impl Game<'_> {
                 {
                     72_000
                 } else {
-                    0
+                    info.and_then(|i| i.shrink_after_ticks)
+                        .map_or(0, |n| i32::from(n.get()))
                 }
             }
         };
@@ -244,6 +275,17 @@ impl Game<'_> {
             self.finish_consuming(info, &consumable, stack);
         } else if &*stack.item == "minecraft:spyglass" {
             self.stop_spyglass();
+        } else if info.shrink_after_ticks.is_some() && slot == self.held_slot() {
+            let local = self.remote.is_none();
+            if let Some(gone) = finish_shrink(self.held_mut(), stack, local)
+                && self.provenance_player_destruction_on()
+            {
+                self.provenance_record_gone(
+                    self.provenance_hand_slot(),
+                    gone,
+                    horizon_core::provenance::Destroy::Used,
+                );
+            }
         }
         self.use_item_finished(stack);
         // `LivingEntity.completeUsingItem` ends with `stopUsingItem`.
@@ -1965,8 +2007,8 @@ pub(super) mod interact_vibration_tests {
     #[ignore = "daily"]
     fn a_content_mods_bow_draws_and_shoots() {
         let Some(_) = with_game("minecraft:bow", |game| {
-            let dir = std::env::temp_dir()
-                .join(format!("horizon-content-bow-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("horizon-content-bow-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("datapacks/bows/data/ruby/tags/item")).unwrap();
             std::fs::write(
@@ -2005,9 +2047,7 @@ pub(super) mod interact_vibration_tests {
             assert_eq!(game.item_use_animation(&bow), UseAnimation::Bow);
             assert_eq!(game.use_duration(&bow), 72_000);
             assert!(
-                super::super::remote::item_has_use(
-                    game.items().get("ruby:electric_bow").unwrap()
-                ),
+                super::super::remote::item_has_use(game.items().get("ruby:electric_bow").unwrap()),
                 "remote use accepts content bows"
             );
             *game.held_mut() = Some(bow.clone());
@@ -2023,10 +2063,7 @@ pub(super) mod interact_vibration_tests {
                 "the mod's bow shoots"
             );
             assert_eq!(game.stats.get("used", "ruby:electric_bow"), used_before + 1);
-            assert_eq!(
-                game.stats.get("used", "minecraft:bow"),
-                vanilla_before
-            );
+            assert_eq!(game.stats.get("used", "minecraft:bow"), vanilla_before);
             std::fs::remove_dir_all(&dir).unwrap();
         }) else {
             panic!("prepared resources failed to load")

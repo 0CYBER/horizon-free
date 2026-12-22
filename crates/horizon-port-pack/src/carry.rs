@@ -139,6 +139,9 @@ pub struct Report {
     /// Blocks left out, and why.
     pub blocks_unknown: BTreeMap<String, String>,
     pub items: usize,
+    /// Items carried without their timed action, with the rejected operation.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub unsupported_item_use: BTreeMap<String, String>,
     /// Equipment assets written from 1.21.1 armour materials.
     pub equipment: usize,
     /// Items left out, and why (oracle only).
@@ -1905,12 +1908,20 @@ pub fn carry(
         }
         // Without the oracle's classes an armour piece is known by its vanilla armour tag:
         // worn in its slot, one to a stack.
+        let timed = crate::classes::finish::collect(&mut zip, id);
         let armor = tagged_armor(&inside);
         for m in item_models.iter().filter(|m| !blockstates.contains_key(*m)) {
             let mut v = json!({"template": "minecraft:stick"});
             if let Some(slot) = armor.get(&format!("{id}:{m}")) {
                 v["max_stack_size"] = json!(1);
                 v["components"] = json!({"minecraft:equippable": {"slot": slot}});
+            } else if let Some(action) = timed.get(m) {
+                match action {
+                    Ok(ticks) => v["shrink_after_ticks"] = json!(ticks),
+                    Err(why) => {
+                        report.unsupported_item_use.insert(m.clone(), why.clone());
+                    }
+                }
             }
             write_decl("item", m, &v)?;
             report.items += 1;
