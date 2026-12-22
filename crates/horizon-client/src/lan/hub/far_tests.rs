@@ -384,3 +384,28 @@ fn a_region_hub_sends_its_players_as_far_as_the_servers_max_view_distance() {
     let guest = &region.guests[0];
     assert_eq!(region.reach(guest), 24);
 }
+
+/// More than vanilla's 64 a tick is for a server with time to spare: without it a client whose rate has
+/// grown past 64 is sent 64 again.
+#[test]
+fn a_busy_server_sends_no_one_more_than_64_columns_a_tick() {
+    let (mut hub, _rx) = far_hub(|_, _| None);
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let columns: Vec<_> = (0..150).map(|i| (12 + i % 10, i / 10 - 7)).collect();
+    for &at in &columns {
+        lit(&mut world, at);
+    }
+    hub.guests.update(0, |g| g.brand = "horizon".into());
+    for (spare, sent) in [(true, 100), (false, 64)] {
+        hub.far.as_mut().unwrap().set_spare(spare);
+        hub.guests.update(0, |g| {
+            g.chunks_per_tick = 100.0;
+            g.batch_quota = 0.0;
+            g.unacknowledged = 0;
+            (g.far_cursor, g.far_retry) = (0, None);
+            g.far_queue = columns.clone();
+        });
+        let batch = hub.next_batch(0, &world, None).expect("columns to send");
+        assert_eq!(batch.far.len(), sent, "time to spare: {spare}");
+    }
+}

@@ -103,6 +103,12 @@ const CHUNK_INITIAL_PER_TICK: f32 = 9.0;
 /// Maximum multiplicative step per `ChunkBatchReceived` ACK on network links so a single small
 /// batch cannot jump immediately from 9 to 64 chunks in one tick.
 const CHUNK_MAX_RATE_GROWTH: f32 = 2.0;
+/// `PlayerChunkSender.MAX_CHUNKS_PER_TICK`: the most a vanilla client is sent in a tick, whatever it asks for.
+const MAX_CHUNKS_PER_TICK: f32 = 64.0;
+/// The most a Horizon client is sent in a tick, while the far ring says the server has time to spare
+/// (`Far::spare`). The rate it asks for and its link set the pace; the rate is the client's word, so this
+/// keeps one that asks for anything well inside the bytes a connection may have waiting.
+const HORIZON_MAX_CHUNKS_PER_TICK: f32 = 512.0;
 
 fn chunk_excess_pings(g: &Guest) -> u64 {
     let unanswered = g.record.as_deref().map_or(0, |r| r.unanswered());
@@ -4872,12 +4878,18 @@ impl Hub {
         world: &'w World,
         streaming: Option<&crate::streaming::Streaming>,
     ) -> Option<Batch<'w>> {
+        let most = if self.far.as_ref().is_some_and(|far| far.spare()) {
+            HORIZON_MAX_CHUNKS_PER_TICK
+        } else {
+            MAX_CHUNKS_PER_TICK
+        };
         let budget = self.guests.update(i, |g| {
             if self.ticks <= g.placed_at + 1 || g.unacknowledged >= g.max_unacknowledged {
                 return None;
             }
             let pace_cap = chunk_pacing_cap(g)?;
-            g.batch_quota = (g.batch_quota + g.chunks_per_tick).min(g.chunks_per_tick.max(1.0));
+            let rate = g.chunks_per_tick.min(most);
+            g.batch_quota = (g.batch_quota + rate).min(rate.max(1.0));
             if g.batch_quota < 1.0 || (g.chunk_queue.is_empty() && g.far_queue.is_empty()) {
                 return None;
             }
@@ -6599,7 +6611,6 @@ impl Hub {
                 }
                 // PlayerChunkSender.onChunkBatchReceivedByClient.
                 S::ChunkBatchReceived(p) => {
-                    const MAX_CHUNKS_PER_TICK: f32 = 64.0;
                     self.guests.update(i, |g| {
                         g.unacknowledged = g.unacknowledged.saturating_sub(1);
                         // Worker decoding can put a batch's start and finish on different
@@ -6620,10 +6631,15 @@ impl Hub {
                             }
                             return;
                         }
+                        let most = if g.is_horizon() {
+                            HORIZON_MAX_CHUNKS_PER_TICK
+                        } else {
+                            MAX_CHUNKS_PER_TICK
+                        };
                         let requested = if p.chunks_per_tick.is_nan() {
                             0.01
                         } else {
-                            p.chunks_per_tick.clamp(0.01, MAX_CHUNKS_PER_TICK)
+                            p.chunks_per_tick.clamp(0.01, most)
                         };
                         let congested = chunk_is_throttled(g);
                         if congested {

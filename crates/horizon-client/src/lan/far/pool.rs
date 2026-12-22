@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -280,6 +280,8 @@ pub struct Pool {
     parked: Condvar,
     pub threads: usize,
     allowed: AtomicUsize,
+    /// Whether the last second left time to spare ([`Pool::spare`]).
+    spare: AtomicBool,
     /// What the rings keep themselves (protected bodies), counted against [`BYTES`].
     pub protected: AtomicUsize,
     /// A body's usual size, for the players' share of the bytes.
@@ -311,6 +313,7 @@ impl Pool {
             parked: Condvar::new(),
             threads,
             allowed: AtomicUsize::new(threads),
+            spare: AtomicBool::new(false),
             protected: AtomicUsize::new(0),
             body: AtomicUsize::new(64 << 10),
             players: AtomicUsize::new(0),
@@ -588,8 +591,20 @@ impl Pool {
         );
         // Under the lock: no reader is between its look at `allowed` and its wait.
         self.allowed.store(next, Ordering::Relaxed);
+        self.spare
+            .store(has_spare(allowed, next), Ordering::Relaxed);
         self.wake.notify_all();
         self.parked.notify_all();
+    }
+
+    /// Whether the last second left the server time to spare. Not before the first is over.
+    pub fn spare(&self) -> bool {
+        self.spare.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn set_spare(&self, spare: bool) {
+        self.spare.store(spare, Ordering::Relaxed);
     }
 
     #[cfg(test)]
@@ -637,6 +652,12 @@ fn readers(
     .min(threads)
 }
 
+/// Whether a second that took the readers from `allowed` to `next` left time to spare: it took none
+/// away, and they are not at the fewest.
+fn has_spare(allowed: usize, next: usize) -> bool {
+    next >= allowed && next > MIN_READERS
+}
+
 /// The machine's idle and total CPU time so far, and its CPUs.
 fn cpu_times() -> Option<(u64, u64, usize)> {
     if !cfg!(any(target_os = "linux", target_os = "android")) {
@@ -664,6 +685,15 @@ fn parse_cpu_times(stat: &str) -> Option<(u64, u64, usize)> {
 mod tests {
     use super::*;
     use crate::lan::brake::CALM_SECONDS;
+
+    #[test]
+    fn a_second_that_takes_readers_away_leaves_nothing_to_spare() {
+        assert!(has_spare(8, 8));
+        assert!(!has_spare(8, 4));
+        assert!(has_spare(4, 4));
+        assert!(!has_spare(2, 2));
+        assert!(has_spare(2, 3));
+    }
 
     #[test]
     fn readers_give_way_to_long_ticks_and_a_busy_cpu_and_come_back_slowly() {

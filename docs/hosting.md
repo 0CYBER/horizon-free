@@ -332,7 +332,9 @@ average tick goes over 50 ms, the ring pulls in by two chunks a second, never in
 No fixed number of chunks a second limits it. The server reads ahead what each player's next batches
 need, the players taking turns, on up to one thread for every two CPU cores (16 at most), shared by every
 region. While ticks run long or no CPU is idle, those threads are halved each second, down to two, and they
-come back one at a time after 30 calm seconds. What was read is kept in memory for up to 5 minutes, so a
+come back one at a time after 30 calm seconds. A vanilla client is sent at most 64 chunks a tick, as in
+vanilla; with `max_view_distance` on, a Horizon client is sent as many as it asks for, up to 512, while the
+server has that time to spare. What was read is kept in memory for up to 5 minutes, so a
 player walking back isn't sent the save again: 256 MB at most for the whole server.
 
 ### Other levels a mod shows a player: `max_viewed_*`

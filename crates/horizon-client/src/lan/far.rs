@@ -168,6 +168,16 @@ impl Far {
         self.window
     }
 
+    /// Whether the server has time to spare for more than vanilla's pace.
+    pub fn spare(&self) -> bool {
+        self.pool.spare()
+    }
+
+    #[cfg(test)]
+    pub fn set_spare(&self, spare: bool) {
+        self.pool.set_spare(spare);
+    }
+
     /// How far the ring reaches now, the brake's: from the view distance up to `max`.
     pub fn limit(&self) -> i32 {
         self.brake.limit

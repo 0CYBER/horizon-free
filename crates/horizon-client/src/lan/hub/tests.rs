@@ -3905,6 +3905,36 @@ fn slow_batch_feedback_only_paces_socket_guests() {
     }
 }
 
+/// A vanilla client gets vanilla's 64 a tick at most; Horizon's gets what it asks for once the rate has
+/// grown there, and asking for anything at all stays bounded.
+#[test]
+fn only_a_horizon_client_is_sent_more_than_64_chunks_a_tick() {
+    let mut world = floor_at(0);
+    for (brand, asked, expected) in [
+        ("vanilla", 300.0, 64.0),
+        ("horizon", 300.0, 300.0),
+        ("horizon", f32::INFINITY, 512.0),
+        ("horizon", f32::NAN, 0.01),
+    ] {
+        let (mut hub, _rx) = hub_with_a_guest();
+        hub.guests.update(0, |g| {
+            g.address = "127.0.0.1:25565".parse().unwrap();
+            g.brand = brand.into();
+        });
+        for _ in 0..12 {
+            hub.guests.update(0, |g| g.unacknowledged = 1);
+            tick_packet(
+                &mut hub,
+                &mut world,
+                S::ChunkBatchReceived(play::ChunkBatchReceived {
+                    chunks_per_tick: asked,
+                }),
+            );
+        }
+        assert_eq!(hub.guests[0].chunks_per_tick, expected, "{brand} {asked}");
+    }
+}
+
 /// A single-player memory connection sends every ready view column before
 /// `PlayerLoaded`. After that, on a respawn, and for a socket guest, the
 /// batch is `chunks_per_tick` again (64). An unlit column stays out, and
