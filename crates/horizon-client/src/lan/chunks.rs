@@ -2424,9 +2424,9 @@ fn java_hash_order<T>(items: &mut Vec<T>, pos: impl Fn(&T) -> (i32, i32, i32)) {
             }
         }
     }
-    let iteration: Vec<usize> = table.iter().rev().flatten().copied().collect();
+    let indices = table.into_iter().rev().flatten();
     let mut slots: Vec<Option<T>> = items.drain(..).map(Some).collect();
-    items.extend(iteration.into_iter().filter_map(|i| slots[i].take()));
+    items.extend(indices.filter_map(|i| slots[i].take()));
 }
 
 /// The update tag of a block entity (getUpdateTag) for what the client shows.
