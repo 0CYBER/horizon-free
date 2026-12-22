@@ -6861,18 +6861,15 @@ impl Hub {
                     // Sprinting persists after the sprint key is released (or
                     // starts with a double tap); PlayerCommand changes it.
                 }
-                // OPEN_INVENTORY (the ridden mount's inventory) and
-                // START_FALL_FLYING (checked against the guest's chest slot
-                // and effects) are the game's.
-                // START_RIDING_JUMP and STOP_RIDING_JUMP: the vehicle's
-                // PlayerRideableJumping (handleStartJump / handleStopJump).
-                S::PlayerCommand(p) if matches!(p.action, 3 | 4) => {
-                    events.push(HostEvent::Packet(conn, Box::new(S::PlayerCommand(p))));
-                }
-                S::PlayerCommand(p) if matches!(p.action, 5 | 6) => {
-                    events.push(HostEvent::Packet(conn, Box::new(S::PlayerCommand(p))));
-                }
                 S::PlayerCommand(p) => match p.action {
+                    // OPEN_INVENTORY (the ridden mount's inventory) and
+                    // START_FALL_FLYING (checked against the guest's chest slot
+                    // and effects) are the game's.
+                    // START_RIDING_JUMP and STOP_RIDING_JUMP: the vehicle's
+                    // PlayerRideableJumping (handleStartJump / handleStopJump).
+                    3..=6 => {
+                        events.push(HostEvent::Packet(conn, Box::new(S::PlayerCommand(p))));
+                    }
                     1 | 2 => {
                         let sprinting = p.action == 1;
                         let changed = self.guests[i].sprinting != sprinting;
