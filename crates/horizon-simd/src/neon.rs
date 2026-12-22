@@ -50,6 +50,7 @@ impl Simd for NeonToken {
     const HAS_FAST_LUT16: bool = true;
 
     type F32 = float32x4_t;
+    type U32 = uint32x4_t;
     type Mask32 = uint32x4_t;
     /// All 16 `f32` entries (64 bytes) stored in a 4-register NEON table for `vqtbl4q_u8`.
     type Lut16F32 = uint8x16x4_t;
@@ -58,6 +59,22 @@ impl Simd for NeonToken {
     fn splat_f32(self, value: f32) -> float32x4_t {
         // SAFETY: `NeonToken` proves NEON support.
         unsafe { vdupq_n_f32(value) }
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vdupq_n_u32(value) }
+    }
+    #[inline(always)]
+    fn add_u32(self, a: uint32x4_t, b: uint32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vaddq_u32(a, b) }
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: uint32x4_t, mask: uint32x4_t) -> uint32x4_t {
+        // NEON comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vsubq_u32(acc, mask) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> float32x4_t {
@@ -202,6 +219,22 @@ impl Simd for NeonToken {
         // SAFETY: `lanes` is 4 `u32` elements and `NeonToken` proves NEON support.
         unsafe {
             let base = vld1q_u32(lanes.as_ptr());
+            let byte_base = vmulq_u32(base, vdupq_n_u32(0x0101_0101));
+            let byte_idx = vaddq_u8(
+                vreinterpretq_u8_u32(byte_base),
+                vreinterpretq_u8_u32(vdupq_n_u32(0x0302_0100)),
+            );
+            vreinterpretq_f32_u8(vqtbl4q_u8(*lut, byte_idx))
+        }
+    }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &uint8x16x4_t, idx: uint32x4_t) -> float32x4_t {
+        // Pure in-register little-endian NEON `vqtbl4q_u8` lookup: `(idx & 15) * 4` replicated
+        // across all 4 bytes of each lane + `[0, 1, 2, 3]` byte offsets.
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe {
+            let masked = vandq_u32(idx, vdupq_n_u32(15));
+            let base = vshlq_n_u32::<2>(masked);
             let byte_base = vmulq_u32(base, vdupq_n_u32(0x0101_0101));
             let byte_idx = vaddq_u8(
                 vreinterpretq_u8_u32(byte_base),

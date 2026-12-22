@@ -61,6 +61,7 @@ impl Simd for Sse2Token {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = __m128;
+    type U32 = __m128i;
     type Mask32 = __m128;
     type Lut16F32 = [f32; 16];
 
@@ -68,6 +69,22 @@ impl Simd for Sse2Token {
     fn splat_f32(self, value: f32) -> __m128 {
         // SAFETY: `Sse2Token` proves SSE2 support.
         unsafe { _mm_set1_ps(value) }
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> __m128i {
+        // SAFETY: `Sse2Token` proves SSE2 support.
+        unsafe { _mm_set1_epi32(value as i32) }
+    }
+    #[inline(always)]
+    fn add_u32(self, a: __m128i, b: __m128i) -> __m128i {
+        // SAFETY: `Sse2Token` proves SSE2 support.
+        unsafe { _mm_add_epi32(a, b) }
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: __m128i, mask: __m128) -> __m128i {
+        // SSE comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
+        // SAFETY: `Sse2Token` proves SSE2 support.
+        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(mask)) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m128 {
@@ -195,6 +212,19 @@ impl Simd for Sse2Token {
         // SAFETY: `Sse2Token` proves SSE2 support.
         unsafe { _mm_set_ps(v3, v2, v1, v0) }
     }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &[f32; 16], idx: __m128i) -> __m128 {
+        let mut lanes = [0_u32; 4];
+        // SAFETY: `lanes` has 4 `u32` elements (16 bytes), `_mm_storeu_si128` is unaligned, and
+        // `Sse2Token` proves SSE2 support.
+        unsafe { _mm_storeu_si128(lanes.as_mut_ptr().cast(), idx) };
+        let v0 = lut[(lanes[0] & 15) as usize];
+        let v1 = lut[(lanes[1] & 15) as usize];
+        let v2 = lut[(lanes[2] & 15) as usize];
+        let v3 = lut[(lanes[3] & 15) as usize];
+        // SAFETY: `Sse2Token` proves SSE2 support.
+        unsafe { _mm_set_ps(v3, v2, v1, v0) }
+    }
 }
 
 // ============================================================================
@@ -232,6 +262,7 @@ impl Simd for Sse41Token {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = __m128;
+    type U32 = __m128i;
     type Mask32 = __m128;
     type Lut16F32 = [f32; 16];
 
@@ -239,6 +270,22 @@ impl Simd for Sse41Token {
     fn splat_f32(self, value: f32) -> __m128 {
         // SAFETY: `Sse41Token` proves SSE4.1 (and SSE2) support.
         unsafe { _mm_set1_ps(value) }
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> __m128i {
+        // SAFETY: `Sse41Token` proves SSE4.1 support.
+        unsafe { _mm_set1_epi32(value as i32) }
+    }
+    #[inline(always)]
+    fn add_u32(self, a: __m128i, b: __m128i) -> __m128i {
+        // SAFETY: `Sse41Token` proves SSE4.1 support.
+        unsafe { _mm_add_epi32(a, b) }
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: __m128i, mask: __m128) -> __m128i {
+        // SSE comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
+        // SAFETY: `Sse41Token` proves SSE4.1 support.
+        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(mask)) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m128 {
@@ -364,6 +411,17 @@ impl Simd for Sse41Token {
         // SAFETY: `Sse41Token` proves SSE4.1 support.
         unsafe { _mm_set_ps(v3, v2, v1, v0) }
     }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &[f32; 16], idx: __m128i) -> __m128 {
+        // SAFETY: `Sse41Token` proves SSE4.1 support (`_mm_extract_epi32` avoids store-forwarding).
+        unsafe {
+            let i0 = (_mm_extract_epi32::<0>(idx) as u32 & 15) as usize;
+            let i1 = (_mm_extract_epi32::<1>(idx) as u32 & 15) as usize;
+            let i2 = (_mm_extract_epi32::<2>(idx) as u32 & 15) as usize;
+            let i3 = (_mm_extract_epi32::<3>(idx) as u32 & 15) as usize;
+            _mm_set_ps(lut[i3], lut[i2], lut[i1], lut[i0])
+        }
+    }
 }
 
 // ============================================================================
@@ -410,6 +468,7 @@ impl Simd for Avx2Token {
     const HAS_FAST_LUT16: bool = true;
 
     type F32 = __m256;
+    type U32 = __m256i;
     type Mask32 = __m256;
     /// Two 256-bit YMM registers holding entries `0..8` and `8..16` (Google Highway's
     /// `TwoTablesLookupLanes` idiom in `hwy/ops/x86_256-inl.h`).
@@ -419,6 +478,22 @@ impl Simd for Avx2Token {
     fn splat_f32(self, value: f32) -> __m256 {
         // SAFETY: `Avx2Token` proves AVX + AVX2 support.
         unsafe { _mm256_set1_ps(value) }
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> __m256i {
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe { _mm256_set1_epi32(value as i32) }
+    }
+    #[inline(always)]
+    fn add_u32(self, a: __m256i, b: __m256i) -> __m256i {
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe { _mm256_add_epi32(a, b) }
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: __m256i, mask: __m256) -> __m256i {
+        // AVX2 comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe { _mm256_sub_epi32(acc, _mm256_castps_si256(mask)) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m256 {
@@ -568,6 +643,18 @@ impl Simd for Avx2Token {
             _mm256_blendv_ps(a, b, hi_mask)
         }
     }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &(__m256, __m256), idx: __m256i) -> __m256 {
+        // In-register Highway `TwoTablesLookupLanes`: `vpermps` uses bits 0..2 and `slli 28`
+        // places bit 3 in the sign bit for `vblendvps`, ignoring bits 4..31 in hardware.
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe {
+            let a = _mm256_permutevar8x32_ps(lut.0, idx);
+            let b = _mm256_permutevar8x32_ps(lut.1, idx);
+            let hi_mask = _mm256_castsi256_ps(_mm256_slli_epi32::<28>(idx));
+            _mm256_blendv_ps(a, b, hi_mask)
+        }
+    }
 }
 
 // ============================================================================
@@ -612,6 +699,7 @@ impl Simd for Avx512FToken {
     const HAS_FAST_LUT16: bool = true;
 
     type F32 = __m512;
+    type U32 = __m512i;
     type Mask32 = __mmask16;
     /// Entire 16-entry `f32` table fits inside one ZMM register (`vpermps`).
     type Lut16F32 = __m512;
@@ -620,6 +708,21 @@ impl Simd for Avx512FToken {
     fn splat_f32(self, value: f32) -> __m512 {
         // SAFETY: `Avx512FToken` proves AVX-512F support.
         unsafe { _mm512_set1_ps(value) }
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> __m512i {
+        // SAFETY: `Avx512FToken` proves AVX-512F support.
+        unsafe { _mm512_set1_epi32(value as i32) }
+    }
+    #[inline(always)]
+    fn add_u32(self, a: __m512i, b: __m512i) -> __m512i {
+        // SAFETY: `Avx512FToken` proves AVX-512F support.
+        unsafe { _mm512_add_epi32(a, b) }
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: __m512i, mask: __mmask16) -> __m512i {
+        // SAFETY: `Avx512FToken` proves AVX-512F support.
+        unsafe { _mm512_mask_add_epi32(acc, mask, acc, _mm512_set1_epi32(1)) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m512 {
@@ -767,6 +870,12 @@ impl Simd for Avx512FToken {
             let vi = _mm512_cvtepu8_epi32(packed);
             _mm512_permutexvar_ps(vi, *lut)
         }
+    }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &__m512, idx: __m512i) -> __m512 {
+        // SAFETY: `Avx512FToken` proves AVX-512F support; `_mm512_permutexvar_ps` uses only the
+        // low 4 bits of each 32-bit index lane in hardware.
+        unsafe { _mm512_permutexvar_ps(idx, *lut) }
     }
 }
 

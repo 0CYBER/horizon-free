@@ -12,12 +12,25 @@ impl Simd for ScalarToken {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = f32;
+    type U32 = u32;
     type Mask32 = bool;
     type Lut16F32 = [f32; 16];
 
     #[inline(always)]
     fn splat_f32(self, value: f32) -> f32 {
         value
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> u32 {
+        value
+    }
+    #[inline(always)]
+    fn add_u32(self, a: u32, b: u32) -> u32 {
+        a.wrapping_add(b)
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: u32, mask: bool) -> u32 {
+        acc.wrapping_add(u32::from(mask))
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> f32 {
@@ -114,5 +127,9 @@ impl Simd for ScalarToken {
     #[inline(always)]
     fn lookup_lut16_u8(self, lut: &[f32; 16], idx: &[u8]) -> f32 {
         lut[(idx[0] & 15) as usize]
+    }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &[f32; 16], idx: u32) -> f32 {
+        lut[(idx & 15) as usize]
     }
 }

@@ -36,12 +36,25 @@ impl Simd for Wasm128Token {
     const HAS_FAST_LUT16: bool = false;
 
     type F32 = v128;
+    type U32 = v128;
     type Mask32 = v128;
     type Lut16F32 = [f32; 16];
 
     #[inline(always)]
     fn splat_f32(self, value: f32) -> v128 {
         f32x4_splat(value)
+    }
+    #[inline(always)]
+    fn splat_u32(self, value: u32) -> v128 {
+        u32x4_splat(value)
+    }
+    #[inline(always)]
+    fn add_u32(self, a: v128, b: v128) -> v128 {
+        i32x4_add(a, b)
+    }
+    #[inline(always)]
+    fn add_mask_u32(self, acc: v128, mask: v128) -> v128 {
+        i32x4_sub(acc, mask)
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> v128 {
@@ -148,6 +161,14 @@ impl Simd for Wasm128Token {
             lut[(idx[2] & 15) as usize],
             lut[(idx[3] & 15) as usize],
         )
+    }
+    #[inline(always)]
+    fn lookup_lut16_u32(self, lut: &[f32; 16], idx: v128) -> v128 {
+        let i0 = (u32x4_extract_lane::<0>(idx) & 15) as usize;
+        let i1 = (u32x4_extract_lane::<1>(idx) & 15) as usize;
+        let i2 = (u32x4_extract_lane::<2>(idx) & 15) as usize;
+        let i3 = (u32x4_extract_lane::<3>(idx) & 15) as usize;
+        f32x4(lut[i0], lut[i1], lut[i2], lut[i3])
     }
 }
 

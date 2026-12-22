@@ -856,3 +856,544 @@ fn spline_sampler_preserves_range_and_public_api_contracts() {
         assert!(Arc::ptr_eq(actual, expected));
     }
 }
+
+#[test]
+fn simd_depth_4_splines_match_reference_bit_for_bit_across_all_isas_and_volumes() {
+    let root = build_depth_4_overworld_style_spline();
+    let inputs = vec![
+        noise_input(11, 0.09, 0.05),
+        noise_input(23, 0.13, 0.07),
+        noise_input(37, 0.17, 0.09),
+        noise_input(53, 0.21, 0.11),
+    ];
+    let sampler = SplineSampler::new(&root, &inputs).unwrap();
+    let CompiledChild::Node(compiled_root) = sampler.compiled.root else {
+        panic!("expected multipoint root");
+    };
+    let mut context = SamplerContext::default();
+
+    // Exercise `[5,1,5]` (25), `[16,1,16]` (256), `[1,1,1]` (1), `[17,1,1]` (17), and 3D `[5,49,5]`.
+    for (label, sizes, steps) in [
+        ("5x1x5", [5, 1, 5], [4, 1, 4]),
+        ("16x1x16", [16, 1, 16], [1, 1, 1]),
+        ("1x1x1", [1, 1, 1], [1, 1, 1]),
+        ("17x1x1", [17, 1, 1], [2, 1, 1]),
+        ("5x49x5", [5, 49, 5], [4, 8, 4]),
+    ] {
+        let volume = DensityVolume::new(sizes, [-12, -32, 7], steps).unwrap();
+        let mut coord_volumes = vec![vec![0.0_f32; volume.size()]; inputs.len()];
+        for (input, buf) in inputs.iter().zip(&mut coord_volumes) {
+            input.sample_volume(&mut context, buf, volume).unwrap();
+        }
+        let expected: Vec<f32> = (0..volume.size())
+            .map(|i| root.sample(&mut |id| Ok(coord_volumes[id][i])).unwrap())
+            .collect();
+        let slices: Vec<&[f32]> = coord_volumes.iter().map(Vec::as_slice).collect();
+
+        // Full volume starting at 0, plus non-zero `start_index` mimicking post-lazy tail.
+        for start_index in [0_usize, 1.min(volume.size())] {
+            let expected_tail = &expected[start_index..];
+            horizon_simd::testing::assert_all_isas_bit_exact(
+                &format!("depth4_{label}_start{start_index}"),
+                Some(expected_tail),
+                |isa| {
+                    let mut out = vec![0.0_f32; expected_tail.len()];
+                    eval_volume_infallible_isa(
+                        isa,
+                        &sampler.compiled,
+                        compiled_root,
+                        &slices,
+                        &mut out,
+                        start_index,
+                    );
+                    out
+                },
+            );
+        }
+
+        // Also verify `eval_needed_infallible_isa` on 3D volumes (band + sparse + alternating).
+        if sizes[1] > 1 && sizes[1] <= 64 {
+            let sy = sizes[1] as usize;
+            let cols = (sizes[0] * sizes[2]) as usize;
+            let valid_y_mask = u64::MAX >> (64 - sy);
+            let mask: Vec<u64> = (0..cols)
+                .map(|col| match col % 4 {
+                    0 => 0,
+                    1 => 0x0000_000F_FFFF_FC00_u64, // 30-cell contiguous band
+                    2 => 0x5555_5555_5555_5555_u64, // alternating sparse
+                    _ => u64::MAX,                  // full column
+                })
+                .collect();
+            let mut expected_masked = vec![19.0_f32; volume.size()];
+            for (col, &col_mask) in mask.iter().enumerate() {
+                let wanted = col_mask & valid_y_mask;
+                for y in 0..sy {
+                    if (wanted >> y) & 1 == 1 {
+                        let idx = col * sy + y;
+                        expected_masked[idx] = expected[idx];
+                    }
+                }
+            }
+            let mut spoiled_coords = coord_volumes.clone();
+            for buf in &mut spoiled_coords {
+                for (col, &col_mask) in mask.iter().enumerate() {
+                    let wanted = col_mask & valid_y_mask;
+                    for y in 0..sy {
+                        if (wanted >> y) & 1 == 0 {
+                            buf[col * sy + y] = f32::NAN;
+                        }
+                    }
+                }
+            }
+            let spoiled_slices: Vec<&[f32]> = spoiled_coords.iter().map(Vec::as_slice).collect();
+            let tail = NeededTail {
+                mask: &mask,
+                size_y: sy,
+                valid_y_mask,
+                start_col: 0,
+                first_col_bits: mask[0] & valid_y_mask,
+            };
+            horizon_simd::testing::assert_all_isas_bit_exact(
+                &format!("depth4_needed_{label}"),
+                Some(&expected_masked),
+                |isa| {
+                    let mut out = vec![19.0_f32; volume.size()];
+                    eval_needed_infallible_isa(
+                        isa,
+                        &sampler.compiled,
+                        compiled_root,
+                        &spoiled_slices,
+                        &mut out,
+                        tail,
+                    );
+                    out
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn simd_edge_cases_match_reference_bit_for_bit_across_all_isas() {
+    let dummy: Vec<Arc<dyn DensitySampler>> = vec![Arc::new(ConstantSampler(0.0))];
+
+    // Mix of coherent runs, divergent runs, boundary knots, ±0.0, ±∞, NaN, and odd length (37).
+    let probe: Vec<f32> = vec![
+        // Chunk with lane 0 interior and lane 1 at exact loc[0] (duplicate/first==1 trap).
+        0.5,
+        0.0,
+        -0.0,
+        0.25,
+        1.0,
+        -1.0,
+        2.0,
+        3.0,
+        // Infinites & zero derivatives.
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::INFINITY,
+        // NaNs mixed with valid lanes (lane 0 NaN and non-lane-0 NaN).
+        f32::NAN,
+        0.125,
+        -0.5,
+        0.75,
+        -f32::NAN,
+        1.5,
+        -2.0,
+        5.0,
+        // Coherent interior run of 8 lanes.
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        // Odd tail of 5 lanes (total 37 = 2*16 + 5 = 4*8 + 5 = 9*4 + 1).
+        6.0,
+        3.0,
+        0.0,
+        -0.0,
+        f32::NAN,
+    ];
+
+    let duplicate_zeros = CubicSpline::multipoint(
+        0,
+        vec![
+            cpt(-0.0, 0.0, 1.0),
+            cpt(0.0, 2.0, 2.0),
+            cpt(0.0, -0.0, 3.0),
+            cpt(1.0, 1.0, 4.0),
+        ],
+    )
+    .unwrap();
+
+    let equal_endpoints =
+        CubicSpline::multipoint(0, vec![cpt(-0.0, 0.0, -0.0), cpt(0.0, -0.0, 5.0)]).unwrap();
+
+    let first_interval_nan_right =
+        CubicSpline::multipoint(0, vec![cpt(0.0, 0.0, 42.0), cpt(2.0, -0.0, f32::NAN)]).unwrap();
+
+    let zero_deriv_inf = CubicSpline::multipoint(
+        0,
+        vec![
+            cpt(-1.0, 0.0, -100.0),
+            cpt(0.0, 1.5, 0.0),
+            cpt(1.0, -0.0, 200.0),
+        ],
+    )
+    .unwrap();
+
+    let nonzero_deriv_inf = CubicSpline::multipoint(
+        0,
+        vec![
+            cpt(-1.0, 0.5, -10.0),
+            cpt(0.0, 0.0, 0.0),
+            cpt(1.0, -0.5, 10.0),
+        ],
+    )
+    .unwrap();
+
+    let singleton_zero = CubicSpline::multipoint(0, vec![cpt(0.0, 0.0, 7.25)]).unwrap();
+    let singleton_slope = CubicSpline::multipoint(0, vec![cpt(0.25, -1.5, 3.5)]).unwrap();
+
+    let unsorted = CubicSpline::multipoint(
+        0,
+        vec![
+            cpt(5.0, 0.5, 10.0),
+            cpt(2.0, -0.25, 20.0),
+            cpt(10.0, 1.0, 30.0),
+        ],
+    )
+    .unwrap();
+
+    let nan_knot = CubicSpline::multipoint(
+        0,
+        vec![
+            cpt(5.0, 0.5, 1.0),
+            cpt(f32::NAN, 0.0, 2.0),
+            cpt(10.0, -0.5, 3.0),
+        ],
+    )
+    .unwrap();
+
+    // Exact 16-knot constant leaf (max `Lut16F32` width).
+    let leaf_16 = CubicSpline::multipoint(
+        0,
+        (0..16_usize)
+            .map(|i| {
+                cpt(
+                    -2.0 + 0.35 * i as f32,
+                    if i == 0 || i == 15 {
+                        0.0
+                    } else if i.is_multiple_of(2) {
+                        0.3 * i as f32
+                    } else {
+                        -0.25 * i as f32
+                    },
+                    (i as f32 - 7.5) * 0.875,
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+
+    // Wide sorted > 16 knots (`sorted == true`, `linear_scan == false`).
+    let wide_25 = CubicSpline::multipoint(
+        0,
+        (0..25_usize)
+            .map(|i| {
+                cpt(
+                    -2.0 + 0.5 * i as f32,
+                    if i.is_multiple_of(2) {
+                        0.2 * i as f32
+                    } else {
+                        -0.15 * i as f32
+                    },
+                    i as f32 * 1.25,
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+
+    let cases = [
+        ("duplicate_zeros", duplicate_zeros),
+        ("equal_endpoints", equal_endpoints),
+        ("first_interval_nan_right", first_interval_nan_right),
+        ("zero_deriv_inf", zero_deriv_inf),
+        ("nonzero_deriv_inf", nonzero_deriv_inf),
+        ("singleton_zero", singleton_zero),
+        ("singleton_slope", singleton_slope),
+        ("unsorted", unsorted),
+        ("nan_knot", nan_knot),
+        ("leaf_16", leaf_16),
+        ("wide_25", wide_25),
+    ];
+
+    for (name, spline) in cases {
+        let sampler = SplineSampler::new(&spline, &dummy).unwrap();
+        let CompiledChild::Node(compiled_root) = sampler.compiled.root else {
+            panic!("expected multipoint root");
+        };
+        let expected: Vec<f32> = probe
+            .iter()
+            .map(|&x| spline.sample(&mut |_| Ok(x)).unwrap())
+            .collect();
+        let slices: [&[f32]; 1] = [&probe];
+        horizon_simd::testing::assert_all_isas_bit_exact(
+            &format!("edge_{name}"),
+            Some(&expected),
+            |isa| {
+                let mut out = vec![0.0_f32; probe.len()];
+                eval_volume_infallible_isa(
+                    isa,
+                    &sampler.compiled,
+                    compiled_root,
+                    &slices,
+                    &mut out,
+                    0,
+                );
+                out
+            },
+        );
+    }
+
+    // Deeply nested spline (`depth == 7 > SIMD_STACK_DEPTH`) exercising cold deep-stack path.
+    let deep_inputs: Vec<Arc<dyn DensitySampler>> = (0..7)
+        .map(|i| noise_input(300 + i as i64, 0.05, 0.05))
+        .collect();
+    let mut deep =
+        CubicSpline::multipoint(6, vec![cpt(-0.5, 0.25, -1.0), cpt(0.5, -0.25, 1.5)]).unwrap();
+    for c in (0..6).rev() {
+        deep = CubicSpline::multipoint(
+            c,
+            vec![
+                cpt(-1.0, 0.1, c as f32),
+                pt(-0.25, 0.3, deep.clone()),
+                pt(0.75, -0.2, deep),
+            ],
+        )
+        .unwrap();
+    }
+    let deep_sampler = SplineSampler::new(&deep, &deep_inputs).unwrap();
+    let CompiledChild::Node(deep_root) = deep_sampler.compiled.root else {
+        panic!("expected multipoint root");
+    };
+    let deep_vol = DensityVolume::new([17, 1, 1], [0; 3], [1; 3]).unwrap();
+    let mut ctx = SamplerContext::default();
+    let mut deep_bufs = vec![vec![0.0_f32; deep_vol.size()]; 7];
+    for (inp, buf) in deep_inputs.iter().zip(&mut deep_bufs) {
+        inp.sample_volume(&mut ctx, buf, deep_vol).unwrap();
+    }
+    let deep_expected: Vec<f32> = (0..deep_vol.size())
+        .map(|i| deep.sample(&mut |id| Ok(deep_bufs[id][i])).unwrap())
+        .collect();
+    let deep_slices: Vec<&[f32]> = deep_bufs.iter().map(Vec::as_slice).collect();
+    horizon_simd::testing::assert_all_isas_bit_exact(
+        "deep_7_levels",
+        Some(&deep_expected),
+        |isa| {
+            let mut out = vec![0.0_f32; deep_vol.size()];
+            eval_volume_infallible_isa(
+                isa,
+                &deep_sampler.compiled,
+                deep_root,
+                &deep_slices,
+                &mut out,
+                0,
+            );
+            out
+        },
+    );
+
+    // Verify both Wisdom caches initialize cleanly to supported ISAs.
+    assert!(SPLINE_WISDOM_SMALL.isa().is_supported());
+    assert!(SPLINE_WISDOM_LARGE.isa().is_supported());
+}
+
+#[test]
+fn simd_nested_edge_cases_exercise_frames_and_nested_lut16_across_all_isas() {
+    let dummy: Vec<Arc<dyn DensitySampler>> = vec![
+        Arc::new(ConstantSampler(0.0)),
+        Arc::new(ConstantSampler(0.0)),
+    ];
+
+    // Child probe exercising NaN, -NaN, ±0.0, ±∞, exact knot hits, and coherent + divergent chunks.
+    let child_probe: Vec<f32> = vec![
+        0.5,
+        0.0,
+        -0.0,
+        0.25,
+        1.0,
+        -1.0,
+        2.0,
+        3.0,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        -f32::NAN,
+        0.125,
+        -0.5,
+        0.75,
+        1.5,
+        0.1,
+        0.2,
+        0.3,
+        0.4,
+        0.5,
+        0.6,
+        0.7,
+        0.8,
+        6.0,
+        3.0,
+        0.0,
+        -0.0,
+        f32::NAN,
+        -2.0,
+        4.5,
+        0.05,
+        -0.05,
+        1.25,
+        2.5,
+        -1.5,
+        0.99,
+    ];
+    let n = child_probe.len();
+
+    let nested_leaf_2 =
+        CubicSpline::multipoint(1, vec![cpt(0.0, 0.0, 42.0), cpt(2.0, -0.0, f32::NAN)]).unwrap();
+    let nested_dup_zeros = CubicSpline::multipoint(
+        1,
+        vec![
+            cpt(-0.0, 0.0, 1.0),
+            cpt(0.0, 2.0, 2.0),
+            cpt(0.0, -0.0, 3.0),
+            cpt(1.0, 1.0, 4.0),
+        ],
+    )
+    .unwrap();
+    let nested_lut16 = CubicSpline::multipoint(
+        1,
+        (0..11_usize)
+            .map(|i| {
+                cpt(
+                    -1.5 + 0.3 * i as f32,
+                    if i == 0 || i == 10 {
+                        0.0
+                    } else {
+                        0.2 * (i as f32 - 5.0)
+                    },
+                    (i as f32 - 4.0) * 0.625,
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let nested_unsorted = CubicSpline::multipoint(
+        1,
+        vec![
+            cpt(5.0, 0.5, 10.0),
+            cpt(2.0, -0.25, 20.0),
+            cpt(10.0, 1.0, 30.0),
+        ],
+    )
+    .unwrap();
+    let nested_nan_knot = CubicSpline::multipoint(
+        1,
+        vec![
+            cpt(5.0, 0.5, 1.0),
+            cpt(f32::NAN, 0.0, 2.0),
+            cpt(10.0, -0.5, 3.0),
+        ],
+    )
+    .unwrap();
+
+    // Root on coord 0 with:
+    // - nonzero-deriv left endpoint -> nested_dup_zeros (Endpoint frame)
+    // - interval [0, 1] -> (nested_dup_zeros, nested_leaf_2) (WaitLeft -> WaitRight)
+    // - interval [1, 2] -> (nested_leaf_2, Constant) (WaitLeft -> Constant)
+    // - interval [2, 3] -> (Constant, nested_lut16) (WaitRight)
+    // - interval [3, 4] -> (nested_lut16, nested_unsorted) (WaitLeft -> WaitRight)
+    // - interval [4, 5] -> (nested_unsorted, nested_nan_knot) (WaitLeft -> WaitRight)
+    // - nonzero-deriv right endpoint -> nested_lut16 (Endpoint frame)
+    let wrapper = CubicSpline::multipoint(
+        0,
+        vec![
+            pt(-1.0, 0.5, nested_dup_zeros),
+            pt(0.0, -0.25, nested_leaf_2),
+            cpt(1.0, 0.0, 3.25),
+            pt(2.0, 0.75, nested_lut16.clone()),
+            pt(3.0, -0.4, nested_unsorted),
+            pt(4.0, 0.35, nested_nan_knot),
+            pt(5.0, -0.6, nested_lut16),
+        ],
+    )
+    .unwrap();
+
+    let sampler = SplineSampler::new(&wrapper, &dummy).unwrap();
+    let CompiledChild::Node(compiled_root) = sampler.compiled.root else {
+        panic!("expected multipoint root");
+    };
+
+    // Test every root regime as coherent vectors (forcing nested SIMD frames + nested Lut16)
+    // plus a mixed root regime hitting multiple branches in the same SIMD chunk.
+    let root_regimes: [(&str, Vec<f32>); 8] = [
+        ("left_endpoint_nonzero_deriv", vec![-2.5; n]),
+        ("interval_first_eq_1_wait_lr", vec![-0.5; n]),
+        ("interval_wait_left_const", vec![0.5; n]),
+        ("interval_const_wait_right_lut16", vec![1.5; n]),
+        ("interval_lut16_unsorted", vec![2.5; n]),
+        ("interval_unsorted_nan_knot", vec![3.5; n]),
+        ("right_endpoint_nonzero_deriv", vec![7.0; n]),
+        (
+            "mixed_root_with_boundaries_and_nan",
+            (0..n)
+                .map(|i| match i % 9 {
+                    0 => -1.5,
+                    1 => -1.0,
+                    2 => -0.25,
+                    3 => 0.0,
+                    4 => 1.5,
+                    5 => 2.5,
+                    6 => 5.0,
+                    7 => f32::INFINITY,
+                    _ => f32::NAN,
+                })
+                .collect(),
+        ),
+    ];
+
+    for (label, c0) in root_regimes {
+        let expected: Vec<f32> = (0..n)
+            .map(|i| {
+                wrapper
+                    .sample(&mut |id| Ok(if id == 0 { c0[i] } else { child_probe[i] }))
+                    .unwrap()
+            })
+            .collect();
+        let slices: [&[f32]; 2] = [&c0, &child_probe];
+        horizon_simd::testing::assert_all_isas_bit_exact(
+            &format!("nested_{label}"),
+            Some(&expected),
+            |isa| {
+                let mut out = vec![0.0_f32; n];
+                eval_volume_infallible_isa(
+                    isa,
+                    &sampler.compiled,
+                    compiled_root,
+                    &slices,
+                    &mut out,
+                    0,
+                );
+                out
+            },
+        );
+    }
+}
