@@ -1015,13 +1015,6 @@ impl Mailbox {
             Err(TryLockError::Poisoned(e)) => panic!("{e}"),
         }
     }
-    /// Every finished job, or none while a worker is sending.
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn take(&self) -> VecDeque<Done> {
-        self.try_lock()
-            .map(|mut done| std::mem::take(&mut *done))
-            .unwrap_or_default()
-    }
     /// Swap every finished job into `dst`, reusing both queues' heap buffers across frames.
     fn take_into(&self, dst: &mut VecDeque<Done>) {
         dst.clear();
@@ -6914,20 +6907,19 @@ mod tests {
         let lit = |seq| Done::Lit(0, 0, Vec::new(), seq);
         mailbox.send(lit(1));
         mailbox.send(lit(2));
+        let mut finished = VecDeque::new();
         let sending = mailbox.done.lock().unwrap();
-        assert!(mailbox.take().is_empty());
+        mailbox.take_into(&mut finished);
+        assert!(finished.is_empty());
         assert!(mailbox.try_recv().is_none());
         drop(sending);
-        let seqs: Vec<u64> = mailbox
-            .take()
-            .into_iter()
-            .map(|done| match done {
-                Done::Lit(_, _, _, seq) => seq,
-                _ => unreachable!(),
-            })
-            .collect();
-        assert_eq!(seqs, [1, 2]);
-        assert!(mailbox.take().is_empty());
+        mailbox.take_into(&mut finished);
+        assert!(matches!(
+            finished.make_contiguous(),
+            [Done::Lit(_, _, _, 1), Done::Lit(_, _, _, 2)]
+        ));
+        mailbox.take_into(&mut finished);
+        assert!(finished.is_empty());
         let waiting = std::time::Instant::now();
         assert!(
             mailbox
