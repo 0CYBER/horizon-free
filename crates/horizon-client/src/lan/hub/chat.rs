@@ -10,6 +10,21 @@ use horizon_protocol::{
     secure_chat::{self, Body, Chain, ChatSession, DecodeError, ProfileKey, Signature, Unpacked},
     text::{literal, translatable},
 };
+/// A message command's chat (`SayCommand`, `EmoteCommands`, `MsgCommand`),
+/// waiting for the hub to be back in the game's `self.lan`: its selectors
+/// resolve as the sender, who reaches every player only then
+/// (`MessageArgument.resolveComponent`).
+#[derive(Clone)]
+pub struct PendingChat {
+    /// `say_command` or `emote_command`; None for a whisper.
+    pub chat_type: Option<&'static str>,
+    pub text: String,
+    /// A whisper's targets, as the guests' indices in join order.
+    pub targets: Vec<usize>,
+    /// A whisper's targets that another hub holds (a region).
+    pub remote: Vec<super::super::RosterEntry>,
+    pub message: Option<ChatMessage>,
+}
 
 /// A chat line a region's players said, for the players in other regions and on the server's thread: what
 /// `send_chat` needs, kept to be sent later ([`Hub::deliver_chat`]).
@@ -19,6 +34,17 @@ pub struct RegionChat {
     pub bound: play::ChatTypeBound,
     /// The receivers a mod kept it from (`chat_recipient`), wherever they are.
     pub hidden: Vec<u128>,
+}
+
+/// A message command's text as a chat component: the resolved parts
+/// (`MessageArgument.resolveComponent`), or the plain literal when the
+/// message had no selector to resolve.
+fn shown(text: &Text, parts: bool) -> Tag {
+    if parts {
+        crate::lan::data::component_nbt(&text.component())
+    } else {
+        literal(&text.plain())
+    }
 }
 
 /// Now, in epoch milliseconds (Instant.now()).
@@ -106,6 +132,12 @@ impl ChatMessage {
 }
 
 impl Hub {
+    /// A guest's message command is waiting for the hub to be back in the
+    /// game's `self.lan` (`PendingChat`).
+    pub fn has_pending_chats(&self) -> bool {
+        self.guests.iter().any(|g| g.chat.is_some())
+    }
+
     /// MinecraftServer.enforceSecureProfile.
     pub fn enforces_secure_chat(&self) -> bool {
         self.lan.shared.config.enforces_secure_chat()
@@ -669,26 +701,38 @@ impl Hub {
 
     /// A message command's chat (SayCommand, EmoteCommands): to everyone but
     /// the players in `hidden`, bound to `chat_type` and the sender's name.
+    /// `text` is what `MessageArgument.resolveComponent` made of the message,
+    /// which is a plain literal (and leaves nothing unsigned) when `parts` is
+    /// false.
     pub fn broadcast_command_chat(
         &mut self,
         i: usize,
         chat_type: &str,
         message: Option<ChatMessage>,
-        text: &str,
+        text: &Text,
+        parts: bool,
         hidden: &[u128],
         events: &mut Vec<HostEvent>,
     ) {
         let (uuid, name) = (self.guests[i].uuid, self.guests[i].name.clone());
         let bound = self.bind_chat_type(chat_type, self.player_display_name(uuid, &name), None);
+        let plain = text.plain();
         let line = self.sync.pack_chat(&bound, || text.into()).map_or_else(
             || match chat_type {
-                "say_command" => format!("[{name}] {text}"),
-                _ => format!("* {name} {text}"),
+                "say_command" => format!("[{name}] {plain}"),
+                _ => format!("* {name} {plain}"),
             },
             |line| line.plain(),
         );
         match message {
-            Some(message) => self.broadcast_chat(&message, &bound, line, hidden, events),
+            // PlayerChatMessage.withUnsignedContent: the resolved text is what
+            // clients show, beside the body the sender signed.
+            Some(mut message) => {
+                if parts {
+                    message.decorate(Some(text.clone()));
+                }
+                self.broadcast_chat(&message, &bound, line, hidden, events)
+            }
             // An unsigned command packet (no signing context):
             // PlayerChatMessage.system, a disguised chat.
             None => {
@@ -696,7 +740,7 @@ impl Hub {
                     line,
                     secure: false,
                 });
-                let msg = literal(text);
+                let msg = shown(text, parts);
                 for k in 0..self.guests.len() {
                     if self.guests[k].placed
                         && self.guests[k].participates_online()
@@ -717,27 +761,42 @@ impl Hub {
         i: usize,
         targets: &[usize],
         message: Option<ChatMessage>,
-        text: &str,
+        text: &Text,
+        parts: bool,
     ) {
         if targets.is_empty() {
             return;
         }
+        let msg = shown(text, parts);
+        let message = message.map(|mut m| {
+            if parts {
+                m.decorate(Some(text.clone()));
+            }
+            m
+        });
         let sender = self.player_display_name(self.guests[i].uuid, &self.guests[i].name);
         let mut outgoing = self.bind_chat_type("msg_command_outgoing", sender.clone(), None);
         let incoming = self.bind_chat_type("msg_command_incoming", sender, None);
         for &t in targets {
             outgoing.target =
                 Some(self.player_display_name(self.guests[t].uuid, &self.guests[t].name));
-            self.send_command_chat(i, message.as_ref(), &outgoing, || literal(text));
-            self.send_command_chat(t, message.as_ref(), &incoming, || literal(text));
+            self.send_command_chat(i, message.as_ref(), &outgoing, || msg.clone());
+            self.send_command_chat(t, message.as_ref(), &incoming, || msg.clone());
         }
     }
 
     /// MsgCommand.sendMessage to players another hub holds (a region): the outgoing line for the sender and the
     /// incoming one for each, as unsigned disguised chat: the signed chain of a message is kept by the hub of its
     /// recipient.
-    pub fn whisper_roster(&self, i: usize, targets: &[super::super::RosterEntry], text: &str) {
+    pub fn whisper_roster(
+        &self,
+        i: usize,
+        targets: &[super::super::RosterEntry],
+        text: &Text,
+        parts: bool,
+    ) {
         let (uuid, name) = (self.guests[i].uuid, self.guests[i].name.clone());
+        let msg = shown(text, parts);
         let (outgoing, incoming) = (
             self.chat_type_id("msg_command_outgoing"),
             self.chat_type_id("msg_command_incoming"),
@@ -754,10 +813,10 @@ impl Hub {
                 name: self.player_display_name(uuid, &name),
                 target: None,
             };
-            self.send_disguised(i, literal(text), out);
+            self.send_disguised(i, msg.clone(), out);
             e.sender.send(
                 C::DisguisedChat(play::DisguisedChat {
-                    message: literal(text),
+                    message: msg.clone(),
                     chat_type: inc,
                 })
                 .encode(),

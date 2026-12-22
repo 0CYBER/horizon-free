@@ -955,7 +955,15 @@ fn unsigned_command_and_source_chat_reach_remote_regions_and_honor_hidden() {
     };
 
     // Unsigned `/say` from region reaches remote player on server hub.
-    region.broadcast_command_chat(0, "say_command", None, "hello all", &[], &mut Vec::new());
+    region.broadcast_command_chat(
+        0,
+        "say_command",
+        None,
+        &crate::text::Text::literal("hello all"),
+        false,
+        &[],
+        &mut Vec::new(),
+    );
     assert_eq!(disguised_texts(&server_out), vec!["hello all"]);
 
     // Unsigned `/me` hidden by `chat_recipient` does NOT reach the hidden remote player.
@@ -963,7 +971,8 @@ fn unsigned_command_and_source_chat_reach_remote_regions_and_honor_hidden() {
         0,
         "emote_command",
         None,
-        "secret emote",
+        &crate::text::Text::literal("secret emote"),
+        false,
         &[remote_uuid],
         &mut Vec::new(),
     );
@@ -986,7 +995,15 @@ fn unsigned_command_and_source_chat_reach_remote_regions_and_honor_hidden() {
     // Remote player with chat hidden (`chat_visibility != 0`) is skipped.
     server.guests.update(0, |g| g.info.chat_visibility = 2);
     server.publish_roster();
-    region.broadcast_command_chat(0, "say_command", None, "filtered", &[], &mut Vec::new());
+    region.broadcast_command_chat(
+        0,
+        "say_command",
+        None,
+        &crate::text::Text::literal("filtered"),
+        false,
+        &[],
+        &mut Vec::new(),
+    );
     assert!(disguised_texts(&server_out).is_empty());
 }
 

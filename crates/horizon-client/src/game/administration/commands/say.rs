@@ -102,7 +102,8 @@ impl Game<'_> {
                 .filter_map(|&t| self.target_guest(t))
                 .collect();
             if let Some(host) = self.lan.as_mut() {
-                host.hub.whisper(sender, &guests, None, &message.plain());
+                host.hub
+                    .whisper(sender, &guests, None, &Text::literal(message.plain()), false);
             }
             return Ok(targets.len() as i32);
         }

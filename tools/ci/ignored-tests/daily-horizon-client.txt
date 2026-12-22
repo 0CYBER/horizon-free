@@ -113,6 +113,7 @@ horizon-client game::lan_actions::admin_feedback::tests::only_the_owner_hears_an
 horizon-client game::lan_actions::interaction_target_box_tests::a_guests_click_reaches_the_levels_own_interaction lib daily game-boot
 horizon-client game::lan_actions::interaction_target_box_tests::a_guests_left_click_does_not_reach_the_mob_behind_the_interaction lib daily game-boot
 horizon-client game::lan_actions::pickup_xp_tests::a_guest_picks_an_orb_with_their_own_random lib daily resources
+horizon-client game::lan_chat::chat_command_tests::a_message_command_resolves_selectors_only_for_a_source_that_may_use_them lib daily resources
 horizon-client game::lan_entities::tests::glowing_display_metadata_reaches_the_model_silhouettes lib daily resources
 horizon-client game::last_hurt_by_player_tests::a_death_without_a_causing_entity_is_no_murder lib daily resources
 horizon-client game::launch_api::tests::developer_offline_never_consumes_inherited_sessions lib daily child-process

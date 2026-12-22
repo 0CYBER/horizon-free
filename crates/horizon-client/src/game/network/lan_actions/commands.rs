@@ -164,11 +164,11 @@ impl Game<'_> {
         true
     }
 
-    /// The guests' queued commands, run with the hub in `self.lan` so that
-    /// they reach the other players too (`/give Bob`, `/tp Bob`, `/kick`).
+    /// The guests' queued commands and message commands, run with the hub in `self.lan`.
     pub(in crate::game) fn run_guest_commands(&mut self) {
         self.retry_deferred_commands();
         loop {
+            self.send_guest_chats();
             let Some(host) = self.lan.as_mut() else {
                 return;
             };

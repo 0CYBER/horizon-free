@@ -5690,7 +5690,15 @@ fn virtual_operator_ignored_by_public_chat_and_last_seen() {
     assert!(hub.chat_as(real_uuid, Tag::String("chat_as line".into())));
     let bound = hub.bind_chat_type("say_command", Tag::String("Server".into()), None);
     hub.broadcast_source_chat(&bound, Tag::String("server say".into()), None, &[]);
-    hub.broadcast_command_chat(0, "say_command", None, "player say", &[], &mut events);
+    hub.broadcast_command_chat(
+        0,
+        "say_command",
+        None,
+        &Text::literal("player say"),
+        false,
+        &[],
+        &mut events,
+    );
 
     let vop = hub.virtual_operator().expect("vop stays alive");
     assert_eq!(
