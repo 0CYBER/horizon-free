@@ -1598,6 +1598,9 @@ pub struct LightChanges {
     /// the same level: `beside_unlit` needs them, as the light an unlit neighbour sends in can
     /// differ from what the edit restored.
     touched: FxHashSet<(i32, i32)>,
+    /// Cells a relight was asked for on a column's side face, also where no light changed:
+    /// the edit may have opened the face to light from the column beyond (`beside_unlit`).
+    edges: Vec<Pos>,
 }
 /// The changed cells only: `touched` is a relight's working set, not a change.
 impl PartialEq for LightChanges {
@@ -1822,6 +1825,11 @@ pub fn relight(
     if positions.is_empty() {
         return;
     }
+    changed.edges.extend(
+        positions
+            .iter()
+            .filter(|&&(x, _, z)| matches!(x & 15, 0 | 15) || matches!(z & 15, 0 | 15)),
+    );
     let mut run = |scratch: &mut RelightScratch| {
         scratch.clear();
         {
@@ -1862,7 +1870,11 @@ pub fn relight(
 /// keeps one light storage for every chunk, so its edits and its chunk
 /// lighting see each other. These columns need a full light job, which
 /// lights them from the blocks of their whole 3x3, that neighbour's included.
+/// Only an edit that reaches such a neighbour asks for them.
 pub fn beside_unlit(changed: &LightChanges, unlit: impl Fn(i32, i32) -> bool) -> Vec<(i32, i32)> {
+    if !reaches_unlit(changed, &unlit) {
+        return Vec::new();
+    }
     let mut columns: Vec<(i32, i32)> = changed
         .sections()
         .map(|(x, _, z)| (x, z))
@@ -1874,6 +1886,37 @@ pub fn beside_unlit(changed: &LightChanges, unlit: impl Fn(i32, i32) -> bool) ->
         (-1..=1).any(|dz| (-1..=1).any(|dx| (dx, dz) != (0, 0) && unlit(x + dx, z + dz)))
     });
     columns
+}
+/// Whether the edited cells, or the light they changed, reach a face shared with an
+/// `unlit` column. Light passes between two columns only through that face, so a relight that
+/// left every cell on it as it was, away from the edits, already holds what a full job would.
+fn reaches_unlit(changed: &LightChanges, unlit: impl Fn(i32, i32) -> bool) -> bool {
+    changed.edges.iter().any(|&(x, _, z)| {
+        let (cx, cz) = (x >> 4, z >> 4);
+        (x & 15 == 0 && unlit(cx - 1, cz))
+            || (x & 15 == 15 && unlit(cx + 1, cz))
+            || (z & 15 == 0 && unlit(cx, cz - 1))
+            || (z & 15 == 15 && unlit(cx, cz + 1))
+    }) || changed.sections.iter().any(|(&(x, _, z), &classes)| {
+        // Classes (`LightChanges::class`) on the low and high face of x, and of z.
+        const X_LOW: u32 = {
+            let (mut mask, mut class) = (0, 0);
+            while class < 27 {
+                mask |= 1 << class;
+                class += 3;
+            }
+            mask
+        };
+        const FACES: [(u32, i32, i32); 4] = [
+            (X_LOW, -1, 0),
+            (X_LOW << 2, 1, 0),
+            (0x1FF, 0, -1),
+            (0x1FF << 18, 0, 1),
+        ];
+        FACES
+            .iter()
+            .any(|&(mask, dx, dz)| classes & mask != 0 && unlit(x + dx, z + dz))
+    })
 }
 fn relight_region(
     world: &mut Region<'_, '_>,
@@ -2758,6 +2801,106 @@ pub(crate) mod tests {
         for (a, b) in held.sections.iter().zip(&fresh[&(0, 0)].sections) {
             assert!((0..4096).all(|i| a.light(i) == b.light(i)));
         }
+    }
+    /// An edit whose light stays clear of the unlit column asks for no full light job, and
+    /// wherever `beside_unlit` asks for none the incremental relight already equals lighting
+    /// every column whole.
+    #[test]
+    fn an_edit_that_stops_short_of_an_unlit_column_needs_no_full_light() {
+        let tables = tables();
+        let mut rng = 0x2545_f491_u32;
+        let mut next = move |n: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng as usize % n
+        };
+        let full = |w: &HashMap<(i32, i32), Arc<Chunk>>, (x, z): (i32, i32)| {
+            let region: [[Option<&Chunk>; 3]; 3] = std::array::from_fn(|dz| {
+                std::array::from_fn(|dx| {
+                    w.get(&(x + dx as i32 - 1, z + dz as i32 - 1)).map(|c| &**c)
+                })
+            });
+            light_chunk(&region, &tables, true)
+        };
+        // Caves with torches under a stone roof with holes, so light crosses every border.
+        let layout = crate::chunk::ColumnLayout::VANILLA;
+        let mut base = HashMap::new();
+        for z in -1..=1 {
+            for x in -1..=1 {
+                let mut c = Chunk::with_layout(x, z, layout);
+                for y in -16..4 {
+                    for i in 0..256 {
+                        let state = match next(100) {
+                            0 => TORCH,
+                            1..=4 => SLAB,
+                            5..=54 => AIR,
+                            _ => STONE,
+                        };
+                        c.set(
+                            i & 15,
+                            y,
+                            i >> 4,
+                            if y == 3 && next(8) > 0 { STONE } else { state },
+                        );
+                    }
+                }
+                base.insert((x, z), Arc::new(c));
+            }
+        }
+        let keys: Vec<(i32, i32)> = base.keys().copied().collect();
+        let lights: Vec<_> = keys.iter().map(|&key| full(&base, key)).collect();
+        for (key, lights) in keys.iter().zip(lights) {
+            let c = Arc::make_mut(base.get_mut(key).unwrap());
+            apply_lighting(c, lights);
+            c.lit = *key != (1, 0);
+        }
+        // A block in the open, far from the border.
+        let mut open = world(|_| {});
+        Arc::make_mut(open.get_mut(&(1, 0)).unwrap()).lit = false;
+        Arc::make_mut(open.get_mut(&(0, 0)).unwrap()).set(8, 5, 8, STONE);
+        let mut changed = LightChanges::default();
+        relight(&mut open, &tables, true, &[(8, 5, 8)], false, &mut changed);
+        assert!(!changed.is_empty());
+        assert!(beside_unlit(&changed, |x, z| (x, z) == (1, 0)).is_empty());
+        let mut skipped = 0;
+        for trial in 0..300 {
+            let mut w = base.clone();
+            let positions: Vec<Pos> = (0..1 + next(3))
+                .map(|_| {
+                    (
+                        next(16) as i32 - 2,
+                        next(20) as i32 - 16,
+                        next(20) as i32 - 2,
+                    )
+                })
+                .filter(|&(x, _, z)| (x >> 4, z >> 4) != (1, 0))
+                .collect();
+            for &(x, y, z) in &positions {
+                let state = [TORCH, SLAB, AIR, STONE][next(4)];
+                Arc::make_mut(w.get_mut(&(x >> 4, z >> 4)).unwrap()).set(x & 15, y, z & 15, state);
+            }
+            let mut changed = LightChanges::default();
+            relight(&mut w, &tables, true, &positions, false, &mut changed);
+            let unlit = |x, z| (x, z) == (1, 0);
+            if !beside_unlit(&changed, unlit).is_empty() {
+                continue;
+            }
+            skipped += 1;
+            for &key in keys.iter().filter(|&&key| key != (1, 0)) {
+                let lit = full(&w, key);
+                for (si, (s, chunk)) in lit.iter().zip(&w[&key].sections).enumerate() {
+                    for i in 0..4096 {
+                        assert_eq!(
+                            chunk.light(i),
+                            s.get(i),
+                            "trial {trial} {positions:?} chunk {key:?} section {si} index {i}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(skipped > 30, "only {skipped} edits stayed clear");
     }
     #[test]
     fn a_tall_column_is_lit_to_its_top() {
@@ -4703,9 +4846,9 @@ pub(crate) mod tests {
         });
         // Relighting a lit air cell with no block change: it goes dark and comes back to
         // the same level, so no stored light changes.
-        assert!(block(&w, 9, 0, 8) > 0);
+        assert!(block(&w, 15, 0, 8) > 0);
         let mut changed = LightChanges::default();
-        relight(&mut w, &tables(), false, &[(9, 0, 8)], false, &mut changed);
+        relight(&mut w, &tables(), false, &[(15, 0, 8)], false, &mut changed);
         assert!(changed.is_empty());
         assert!(beside_unlit(&changed, |x, z| (x, z) == (1, 0)).contains(&(0, 0)));
     }
