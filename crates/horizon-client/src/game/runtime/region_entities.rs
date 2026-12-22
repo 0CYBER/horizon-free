@@ -526,17 +526,15 @@ fn take_from<T: Joined, const DIRECT: bool>(
     at: impl Fn(&T) -> Option<(f64, f64)>,
 ) -> Vec<(usize, T)> {
     let mut places = Vec::new();
-    let taken: Vec<T> = list
-        .extract_if(
-            |item| match at(item).and_then(|(x, z)| route.of_block(x, z)) {
-                Some(r) => {
-                    places.push(r);
-                    true
-                }
-                None => false,
-            },
-        )
-        .collect();
+    let taken = list.extract_if(
+        |item| match at(item).and_then(|(x, z)| route.of_block(x, z)) {
+            Some(r) => {
+                places.push(r);
+                true
+            }
+            None => false,
+        },
+    );
     places.into_iter().zip(taken).collect()
 }
 
@@ -546,15 +544,13 @@ fn take_by_id<T: Joined, const DIRECT: bool>(
     id_of: impl Fn(&T) -> u32,
 ) -> Vec<(usize, T)> {
     let mut places = Vec::new();
-    let taken: Vec<T> = list
-        .extract_if(|item| match dest_of.get(&id_of(item)).copied() {
-            Some(r) => {
-                places.push(r);
-                true
-            }
-            None => false,
-        })
-        .collect();
+    let taken = list.extract_if(|item| match dest_of.get(&id_of(item)).copied() {
+        Some(r) => {
+            places.push(r);
+            true
+        }
+        None => false,
+    });
     places.into_iter().zip(taken).collect()
 }
 
@@ -564,17 +560,15 @@ fn take_resident<T: Joined>(
     at: impl Fn(&T) -> Option<(f64, f64)>,
 ) -> Vec<(usize, T)> {
     let mut places = Vec::new();
-    let taken: Vec<T> = list
-        .extract_if(
-            |item| match at(item).and_then(|(x, z)| route.of_block(x, z)) {
-                Some(r) => {
-                    places.push(r);
-                    true
-                }
-                None => false,
-            },
-        )
-        .collect();
+    let taken = list.extract_if(
+        |item| match at(item).and_then(|(x, z)| route.of_block(x, z)) {
+            Some(r) => {
+                places.push(r);
+                true
+            }
+            None => false,
+        },
+    );
     places.into_iter().zip(taken).collect()
 }
 
