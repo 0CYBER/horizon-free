@@ -9036,13 +9036,13 @@ pub fn {f}("
         // Once there they stay as they are, even when the scratch output is gone.
         fs::remove_dir_all(versions.join("v2026.10.13/.local/datagen")).unwrap();
         assert!(complete_reports(&versions, "v2026.10.13"));
-        let left: Vec<_> = fs::read_dir(resources("v2026.10.14"))
+        let left = fs::read_dir(resources("v2026.10.14"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().into_string().unwrap())
             .filter(|n| n.contains("partial"))
-            .collect();
-        assert!(left.is_empty());
+            .count();
+        assert_eq!(left, 0);
         let _ = fs::remove_dir_all(&versions);
     }
 
