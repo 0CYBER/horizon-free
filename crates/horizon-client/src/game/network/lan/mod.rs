@@ -1082,9 +1082,9 @@ pub(super) fn mob_meta_sync(
             }
             defaults.push((18, serializer::BYTE, Value::Byte(16)));
         }
-        // Vex.DATA_FLAGS_ID: charging in bit 0 (the arms and the glowing
-        // texture).
-        "minecraft:vex" => {
+        // DATA_FLAGS_ID bit 0: a vex is charging (arms and glowing texture)
+        // or a blaze is charged (burning).
+        "minecraft:vex" | "minecraft:blaze" => {
             if e.flag {
                 meta.push((16, serializer::BYTE, Value::Byte(1)));
             }
@@ -1237,13 +1237,6 @@ pub(super) fn mob_meta_sync(
                 meta.push((index, serializer::BOOLEAN, Value::Bool(true)));
             }
             defaults.push((index, serializer::BOOLEAN, Value::Bool(false)));
-        }
-        // Blaze.DATA_FLAGS_ID: charged 1, which makes it burn.
-        "minecraft:blaze" => {
-            if e.flag {
-                meta.push((16, serializer::BYTE, Value::Byte(1)));
-            }
-            defaults.push((16, serializer::BYTE, Value::Byte(0)));
         }
         // Turtle.HAS_EGG and LAYING_EGG (after AgeableMob's two).
         "minecraft:turtle" => {
