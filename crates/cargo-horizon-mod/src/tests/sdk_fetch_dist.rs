@@ -33,6 +33,49 @@ fn listing(base: &Path, tags: &[&str]) -> Releases {
     }
 }
 
+/// When `or_refreshed`'s refresh finds no list naming the pin (or fails), the stored trust
+/// stays, so the by-name signature path still fetches; a listed pin never refreshes (#25144).
+#[test]
+fn a_pin_the_stored_list_lacks_refreshes_the_list_first() {
+    let base = tempfile::tempdir().unwrap();
+    let stale = |tags: &[&str]| Trust {
+        keys: Vec::new(),
+        kept_keys: Vec::new(),
+        list: Some(listing(base.path(), tags)),
+        ..Trust::empty()
+    };
+    let newer = format!("sdk-{BUILD}");
+    let listed = stale(&[newer.as_str()]).or_refreshed(BUILD, || panic!("a listed pin refreshed"));
+    assert!(listed.list.unwrap().tag(&newer).is_some());
+    let refreshed = stale(&[]).or_refreshed(BUILD, || Ok(stale(&[newer.as_str()])));
+    assert!(refreshed.list.unwrap().tag(&newer).is_some());
+    let offline = stale(&[]).or_refreshed(BUILD, || Err("offline".into()));
+    assert!(offline.list.unwrap().tag(&newer).is_none());
+}
+
+/// A Dist base whose hosts serve no signed list naming the SDK: `fetch` under a trust that
+/// trusts the signer still fetches by name, as it did before the refresh existed (#25144).
+#[test]
+fn a_dist_fetch_without_a_list_still_fetches_by_name() {
+    let (base, key) = release(None);
+    let port = serve(vec![base.path().to_owned()]);
+    let records = tempfile::tempdir().unwrap();
+    let source = Base::Dist {
+        bases: vec![format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}")],
+        records: records.path().join("dist"),
+    };
+    let project = tempfile::tempdir().unwrap();
+    let pinned = fetch(
+        &source,
+        &trusting(key),
+        BUILD,
+        &project.path().join(DIR),
+        false,
+    )
+    .unwrap();
+    assert_eq!(pinned.build, BUILD);
+}
+
 /// CI publishes an SDK before its Nightly exists, so its `sdk.json` names no Nightly: the Nightly's
 /// tag still finds it by the commit it starts with.
 #[test]
