@@ -2567,6 +2567,7 @@ fn plan_install_resolves_transitively_skips_installed_handles_cycles_and_enforce
             skipped: Vec::new(),
             namespaces: Vec::new(),
             required_deps: Vec::new(),
+            pinned_deps: Default::default(),
         }],
     };
     let planned: Vec<(String, bool)> = {
@@ -2722,6 +2723,7 @@ fn plan_install_honours_a_mods_version_requirement() {
         skipped: Vec::new(),
         namespaces: Vec::new(),
         required_deps: Vec::new(),
+        pinned_deps: Default::default(),
     };
     let with_core_file = |home: &Path| {
         let f = home.join("horizon-mods/core.hmod");

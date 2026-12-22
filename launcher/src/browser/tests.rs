@@ -25,6 +25,7 @@ fn version(id: &str, games: &[&str], loaders: &[&str]) -> Version {
         required: Vec::new(),
         optional: Vec::new(),
         dependencies: Vec::new(),
+        pinned: Vec::new(),
         blocked: None,
     }
 }

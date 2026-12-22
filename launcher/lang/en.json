@@ -1489,6 +1489,7 @@
   "This theme's night draws solid panels, without glass or blur.": "This theme's night draws solid panels, without glass or blur.",
   "This version has a required dependency pinned to a specific version. The installer cannot honor that pin.": "This version has a required dependency pinned to a specific version. The installer cannot honor that pin.",
   "This version has a required dependency without a project ID. It cannot be installed.": "This version has a required dependency without a project ID. It cannot be installed.",
+  "This version has a required dependency Modrinth describes badly. It cannot be installed.": "This version has a required dependency Modrinth describes badly. It cannot be installed.",
   "This version has a {installed} game build, but Settings selects {selected}. Install the selected build from Versions before launching.": "This version has a {installed} game build, but Settings selects {selected}. Install the selected build from Versions before launching.",
   "This version has no Intel Mac build. A version you already have keeps working.": "This version has no Intel Mac build. A version you already have keeps working.",
   "This version needs to be prepared before it can play.": "This version needs to be prepared before it can play.",

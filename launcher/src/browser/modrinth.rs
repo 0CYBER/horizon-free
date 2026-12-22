@@ -292,14 +292,20 @@ pub(super) fn parse_version(v: &Value) -> Option<Version> {
         .filter(|d| d["dependency_type"] == "required");
     let blocked = required.clone().find_map(|d| {
         use crate::i18n::tr;
-        if d["project_id"].as_str().is_none() {
-            Some(tr("This version has a required dependency without a project ID. It cannot be installed.").into())
-        } else if !d["version_id"].is_null() {
-            Some(tr("This version has a required dependency pinned to a specific version. The installer cannot honor that pin.").into())
-        } else {
-            None
+        if !d["version_id"].is_null() && d["version_id"].as_str().is_none() {
+            return Some(tr("This version has a required dependency Modrinth describes badly. It cannot be installed.").into());
         }
+        d["project_id"].as_str().is_none().then(|| {
+            tr("This version has a required dependency without a project ID. It cannot be installed.").into()
+        })
     });
+    let pinned = required
+        .clone()
+        .filter_map(|d| {
+            let version = d["version_id"].as_str()?;
+            Some((d["project_id"].as_str()?.to_owned(), version.to_owned()))
+        })
+        .collect();
     let required = required
         .filter(|d| d["version_id"].is_null())
         .filter_map(|d| d["project_id"].as_str().map(str::to_owned))
@@ -331,6 +337,7 @@ pub(super) fn parse_version(v: &Value) -> Option<Version> {
         required,
         optional,
         dependencies: structured_deps,
+        pinned,
         blocked,
     })
 }

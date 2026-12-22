@@ -725,6 +725,7 @@ fn version_of(index: &Index, p: &index::Project, v: &index::Version) -> Version 
         required: v.requirements().iter().map(|r| r.id.clone()).collect(),
         optional: Vec::new(),
         dependencies: dependencies_of(index, v),
+        pinned: Vec::new(),
         blocked: index
             .revoked(&p.id, &v.file.sha256)
             .map(|r| format!("taken down: {}", r.reason))
@@ -2416,6 +2417,7 @@ fn install_version_with_jars_and_dep(
         skipped: Vec::new(),
         namespaces: Vec::new(),
         required_deps: v.requirements().iter().map(|r| r.id.clone()).collect(),
+        pinned_deps: Default::default(),
     };
     list.entries.retain(|e| !ours(e));
     list.entries.push(entry.clone());

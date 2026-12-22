@@ -3,6 +3,7 @@
 //! (nothing is ported). The instance's `mod-browser.json` lists them, as for Horizon's folder.
 use super::installed::{self, Entry, Installed, Step};
 use super::{details, Kind, Project, Query, Source, Version};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// How deep required dependencies are followed.
@@ -104,59 +105,209 @@ impl Target {
 }
 
 /// What installing `project` into the instance takes, its required dependencies first, each
-/// checked against the instance before any byte is downloaded.
+/// checked against the instance before any byte is downloaded. A dependency pinned to one
+/// version ([`Version::pinned`]) gets that version, which replaces another one installed. A pin
+/// anywhere in the tree counts for all of it: a dependency another mod needs at any version
+/// takes the pinned one.
 pub fn plan(source: &dyn Source, target: &Target, project: &Project) -> Result<Vec<Step>, String> {
-    let mut steps = Vec::new();
-    add(source, target, project.clone(), false, 0, &mut steps)?;
-    Ok(steps)
+    plan_with(source, target, project, Pins::new())
 }
 
-fn add(
+/// Pins by project id: the version id, and the title of the mod that pins it.
+type Pins = HashMap<String, (String, String)>;
+
+/// [`plan`] with `pins` already known, such as those of the mods installed ([`held`]).
+fn plan_with(
     source: &dyn Source,
     target: &Target,
-    project: Project,
-    dependency: bool,
-    depth: usize,
-    steps: &mut Vec<Step>,
-) -> Result<(), String> {
-    if steps.iter().any(|s| s.project.id == project.id) {
-        return Ok(());
-    }
-    if depth > MAX_DEPTH {
-        return Err(format!("{}'s dependencies go too deep.", project.title));
-    }
-    target.folder(project.kind)?;
-    let versions = source.versions(&project)?;
-    let Some(version) = target.pick(project.kind, &versions).cloned() else {
-        return Err(match versions.iter().find_map(|v| v.blocked.clone()) {
-            Some(why) => format!("{} can't be installed from here: {why}", project.title),
-            None => format!(
-                "{} has no version for Minecraft {}{}.",
-                project.title,
-                target.minecraft,
-                match (project.kind, &target.loader) {
-                    (Kind::Mod, Some(l)) => format!(" with {l}"),
-                    _ => String::new(),
+    project: &Project,
+    mut pins: Pins,
+) -> Result<Vec<Step>, String> {
+    // A round that meets a pin of a project an earlier branch chose freely starts again with
+    // that pin known. A project is pinned once at most, so the rounds end.
+    loop {
+        let mut planner = Planner {
+            source,
+            target,
+            pins: &pins,
+            steps: Vec::new(),
+            pinned: HashMap::new(),
+            resolving: Vec::new(),
+        };
+        match planner.add(project.clone(), None, 0) {
+            Ok(()) => return Ok(planner.steps),
+            Err(Planning::Fail(why)) => return Err(why),
+            Err(Planning::Pin(id, pin)) => {
+                if pins.insert(id, pin).is_some() {
+                    return Err("The installer couldn't settle the pinned versions.".into());
                 }
-            ),
-        });
-    };
-    for id in &version.required {
-        let needed = source
-            .project(id)
-            .map_err(|e| format!("{} needs {id}: {e}", project.title))?;
-        add(source, target, needed, true, depth + 1, steps)?;
+            }
+        }
     }
-    steps.push(Step {
-        project,
-        version,
-        dependency,
-    });
-    Ok(())
+}
+
+/// The pins of the mods installed in `home`, but `except`'s (being installed again, its new
+/// version brings its own).
+fn held(home: &Path, except: &str) -> Result<Pins, String> {
+    let installed = Installed::load(home)?;
+    let mut pins = Pins::new();
+    for e in installed.entries.iter().filter(|e| e.project != except) {
+        for (id, version) in &e.pinned_deps {
+            pins.entry(id.clone())
+                .or_insert_with(|| (version.clone(), e.title.clone()));
+        }
+    }
+    Ok(pins)
+}
+
+enum Planning {
+    /// Project `.0` must be planned at the pinned version `.1`, which an earlier branch
+    /// didn't know.
+    Pin(String, (String, String)),
+    Fail(String),
+}
+
+impl From<String> for Planning {
+    fn from(why: String) -> Self {
+        Self::Fail(why)
+    }
+}
+
+struct Planner<'a> {
+    source: &'a dyn Source,
+    target: &'a Target,
+    pins: &'a Pins,
+    steps: Vec<Step>,
+    /// The projects of `steps` a pin chose the version of, and who pins each.
+    pinned: HashMap<String, String>,
+    /// The projects whose dependencies are being planned: the version chosen for each, and who
+    /// pins it, if a pin chose it.
+    resolving: Vec<(String, String, Option<String>)>,
+}
+
+impl Planner<'_> {
+    /// `project`, chosen already at `chosen` (pinned by `first`, or freely), is asked for again
+    /// at `pin`.
+    fn meet(
+        project: &Project,
+        chosen: &str,
+        first: Option<&str>,
+        pin: Option<(String, String)>,
+    ) -> Result<(), Planning> {
+        let Some((wanted, by)) = pin.filter(|(v, _)| v != chosen) else {
+            return Ok(());
+        };
+        let Some(first) = first else {
+            return Err(Planning::Pin(project.id.clone(), (wanted, by)));
+        };
+        Err(Planning::Fail(format!(
+            "{} is needed at two different versions: {chosen} by {first} and {wanted} by {by}.",
+            project.title
+        )))
+    }
+
+    /// Adds `project`'s step and its dependencies' to `steps`. `need` is `None` for the project
+    /// the player picked, else the dependency's pin (version id and who pins it), if any.
+    fn add(
+        &mut self,
+        project: Project,
+        need: Option<Option<(String, String)>>,
+        depth: usize,
+    ) -> Result<(), Planning> {
+        let dependency = need.is_some();
+        let pin = need
+            .flatten()
+            .or_else(|| self.pins.get(&project.id).cloned());
+        if let Some(s) = self.steps.iter().find(|s| s.project.id == project.id) {
+            let first = self.pinned.get(&project.id).map(String::as_str);
+            return Self::meet(&project, &s.version.id, first, pin);
+        }
+        if let Some((_, chosen, first)) = self.resolving.iter().find(|r| r.0 == project.id) {
+            // The mod the player picked isn't swapped for another version of it by what it
+            // needs: that version would no longer need the dependency that pinned it.
+            let root = self.resolving[0].0 == project.id;
+            if let Some((wanted, by)) = pin.as_ref().filter(|(v, _)| root && v != chosen) {
+                return Err(Planning::Fail(format!(
+                    "{} {chosen} needs {by}, which needs version {wanted} of {} instead.",
+                    project.title, project.title
+                )));
+            }
+            return Self::meet(&project, chosen, first.as_deref(), pin);
+        }
+        let (source, target) = (self.source, self.target);
+        if depth > MAX_DEPTH {
+            return Err(format!("{}'s dependencies go too deep.", project.title).into());
+        }
+        target.folder(project.kind)?;
+        let versions = source.versions(&project)?;
+        let version = match &pin {
+            Some((id, by)) => {
+                let pinned = versions.iter().find(|v| &v.id == id).ok_or_else(|| {
+                    format!(
+                        "{by} needs version {id} of {}, which {} doesn't list.",
+                        project.title,
+                        source.id().label()
+                    )
+                })?;
+                // The pinned version, if it runs here: `pick` with only it to choose from.
+                target
+                    .pick(project.kind, std::slice::from_ref(pinned))
+                    .cloned()
+            }
+            None => target.pick(project.kind, &versions).cloned(),
+        };
+        let Some(version) = version else {
+            if let Some((id, by)) = &pin {
+                return Err(format!(
+                    "{by} needs version {id} of {}, which doesn't run on {}.",
+                    project.title,
+                    target.describe(project.kind)
+                )
+                .into());
+            }
+            return Err(match versions.iter().find_map(|v| v.blocked.clone()) {
+                Some(why) => format!("{} can't be installed from here: {why}", project.title),
+                None => format!(
+                    "{} has no version for Minecraft {}{}.",
+                    project.title,
+                    target.minecraft,
+                    match (project.kind, &target.loader) {
+                        (Kind::Mod, Some(l)) => format!(" with {l}"),
+                        _ => String::new(),
+                    }
+                ),
+            }
+            .into());
+        };
+        let by = pin.map(|(_, by)| by);
+        self.resolving
+            .push((project.id.clone(), version.id.clone(), by.clone()));
+        // Pinned first: a dependency any version of which will do then takes the pinned one.
+        let title = &project.title;
+        let pinned = (version.pinned.iter()).map(|(id, v)| (id, Some((v.clone(), title.clone()))));
+        let any = version.required.iter().map(|id| (id, None));
+        for (id, pin) in pinned.chain(any) {
+            let needed = source
+                .project(id)
+                .map_err(|e| format!("{title} needs {id}: {e}"))?;
+            self.add(needed, Some(pin), depth + 1)?;
+        }
+        self.resolving.pop();
+        if let Some(by) = by {
+            self.pinned.insert(project.id.clone(), by);
+        }
+        self.steps.push(Step {
+            project,
+            version,
+            dependency,
+        });
+        Ok(())
+    }
 }
 
 /// Installs `project` (and what it needs) into the instance folder `home`; one already there is
-/// updated to the version chosen.
+/// updated to the version chosen, except one another installed mod pins, which stays at (or goes
+/// back to) its pinned version.
 pub fn install(
     source: &dyn Source,
     target: &Target,
@@ -165,7 +316,7 @@ pub fn install(
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Entry>, String> {
     let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
-    let steps = plan(source, target, project)?;
+    let steps = plan_with(source, target, project, held(home, &project.id)?)?;
     let folder = |kind| target.folder(kind).expect("plan checks every kind");
     installed::put(source, steps, home, &folder, progress)
 }
@@ -247,14 +398,23 @@ pub fn switch_jar(home: &Path, file: &str, on: bool) -> Result<(), String> {
     installed::move_new(&from, &to).map_err(|e| format!("{}: {e}", from.display()))
 }
 
-/// The newer version `entry` can be updated to, if any.
+/// The newer version `entry`, installed in `home`, can be updated to, if any: for a mod another
+/// installed mod pins, only that pinned version.
 pub fn update_for(
     source: &dyn Source,
     target: &Target,
+    home: &Path,
     entry: &Entry,
 ) -> Result<Option<Version>, String> {
     let project = source.project(&entry.project)?;
     let versions = source.versions(&project)?;
+    if let Some((pinned, _)) = held(home, &entry.project)?.get(&entry.project) {
+        return Ok(versions
+            .iter()
+            .find(|v| &v.id == pinned && v.id != entry.version)
+            .and_then(|v| target.pick(project.kind, std::slice::from_ref(v)))
+            .cloned());
+    }
     Ok(target
         .pick(project.kind, &versions)
         .filter(|v| v.id != entry.version)

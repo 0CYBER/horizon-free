@@ -285,6 +285,7 @@ pub(super) fn parse_file(f: &Value) -> Option<Version> {
         optional: Vec::new(),
         required,
         dependencies,
+        pinned: Vec::new(),
         blocked: url
             .is_none()
             .then(|| "Its author allows downloads from CurseForge's own site only.".to_owned()),

@@ -1840,6 +1840,7 @@
   "This takes the permission back and switches off {mods} native mods. Turn them back on from the instance's Installed mods.": "此操作会收回权限，并关闭 {mods} 个原生模组。您可以从实例的“已安装模组”中重新开启它们。",
   "This version has a required dependency pinned to a specific version. The installer cannot honor that pin.": "此版本有一个固定到特定版本的必需依赖项。安装程序无法遵守该固定。",
   "This version has a required dependency without a project ID. It cannot be installed.": "此版本有一个没有项目 ID 的必需依赖项。无法安装。",
+  "This version has a required dependency Modrinth describes badly. It cannot be installed.": "Modrinth 对此版本某个必需依赖项的描述有误。无法安装。",
   "This version has no Intel Mac build. A version you already have keeps working.": "此版本没有 Intel Mac 构建。您已有的版本仍可继续使用。",
   "This version needs to be prepared before it can play.": "此版本在游玩前需要先准备。",
   "This version requires Java mods that the resource-pack installer cannot install.": "此版本需要资源包安装程序无法安装的 Java 模组。",

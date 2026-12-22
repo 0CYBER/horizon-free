@@ -53,6 +53,10 @@ pub struct Entry {
     /// Required dependency project/mod IDs recorded at install time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_deps: Vec<String>,
+    /// Required dependencies pinned to one version, project id to version id, recorded at
+    /// install time (a Java instance's Modrinth mods): the installer keeps them at that version.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pinned_deps: std::collections::BTreeMap<String, String>,
 }
 
 /// Whether `file` names something inside one of the folders the browser installs into, made of
@@ -285,7 +289,7 @@ fn select_version<'a>(
 ) -> Result<&'a Version, String> {
     use crate::i18n::trf;
     pick(project.kind, versions, everything).ok_or_else(|| {
-        match versions.iter().find_map(|v| v.blocked.as_deref()) {
+        match versions.iter().find_map(Version::why_blocked).as_deref() {
             Some(why) => trf(
                 "{pack} can't be installed from here: {why}",
                 &[("pack", &project.title), ("why", why)],
@@ -539,7 +543,11 @@ pub(super) fn put(
             verdict: None,
             skipped: Vec::new(),
             namespaces: Vec::new(),
-            required_deps: step.version.required.clone(),
+            required_deps: (step.version.required.iter())
+                .chain(step.version.pinned.iter().map(|(id, _)| id))
+                .cloned()
+                .collect(),
+            pinned_deps: step.version.pinned.iter().cloned().collect(),
         };
         debug_assert!(path.ends_with(name));
         installed

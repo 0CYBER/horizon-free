@@ -2805,7 +2805,7 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     continue;
                 };
                 let newer = match &java {
-                    Some(target) => java_instance::update_for(&*source, target, e)?,
+                    Some(target) => java_instance::update_for(&*source, target, &home, e)?,
                     None => installed::update_for(&*source, e)?,
                 };
                 match newer {

@@ -128,7 +128,7 @@ pub fn check_project(
     let versions = source.versions(project)?;
     let version = pick(Kind::Mod, &versions, everything)
         .cloned()
-        .ok_or_else(|| match versions.iter().find_map(|v| v.blocked.clone()) {
+        .ok_or_else(|| match versions.iter().find_map(Version::why_blocked) {
             Some(why) => format!("{} can't be downloaded from here: {why}", project.title),
             None => format!(
                 "{} has no Fabric, NeoForge or Forge version Horizon can port.",
@@ -360,6 +360,7 @@ impl Job<'_> {
             skipped,
             namespaces: check.namespaces.clone(),
             required_deps: version.required.clone(),
+            pinned_deps: Default::default(),
         };
         let mut installed = super::installed::Installed::load(home)?;
         installed

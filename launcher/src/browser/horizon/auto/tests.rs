@@ -94,6 +94,7 @@ fn entry(version: &str) -> installed::Entry {
         skipped: Vec::new(),
         namespaces: Vec::new(),
         required_deps: Vec::new(),
+        pinned_deps: Default::default(),
     }
 }
 
