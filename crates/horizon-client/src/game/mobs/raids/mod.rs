@@ -552,7 +552,22 @@ impl Game<'_> {
         if e.captain.is_some() && !e.has_raid {
             e.has_raid = self.raid_at_mob(m);
         }
+        e.custom_data = Some(self.mob_custom_data(m));
         e
+    }
+    /// `Entity.get(CUSTOM_DATA)`: the `data` compound of the saved entity
+    /// (empty when it has none), as `custom_data_of` answers.
+    pub(super) fn mob_custom_data(&self, m: &Mob) -> horizon_core::nbt::Tag {
+        horizon_core::nbt::Tag::Compound(
+            self.persist
+                .raw
+                .get(&m.id)
+                .and_then(|raw| match raw.get("data") {
+                    Some(horizon_core::nbt::Tag::Compound(data)) => Some(data.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default(),
+        )
     }
     /// `/raid start`: a raid in the local village at the given omen level.
     /// `RaidCommand.start` reaches it through `Raids.createOrExtendRaid`, so

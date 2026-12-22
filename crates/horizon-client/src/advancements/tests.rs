@@ -903,7 +903,8 @@ fn entity_tags_predicate_splits_any_all_none() {
     );
 }
 /// `EntityPartialComponentsPredicate.matches`: only component predicates an
-/// entity can carry are read; a missing custom-data projection fails and an
+/// entity can carry are read — `custom_data`, `custom_name` and
+/// `villager/variant`; a missing custom-data projection fails and an
 /// item-component predicate never matches an entity.
 #[test]
 fn entity_predicates_read_custom_data_and_villager_variant() {
@@ -928,6 +929,31 @@ fn entity_predicates_read_custom_data_and_villager_variant() {
         }})),
         "an entity carries no item damage component"
     );
+    // `custom_name` (`AnyValue` on `CUSTOM_NAME`): the unit codec takes
+    // any map (contents dropped) and rejects a non-map, and matching is
+    // presence only, so a named entity takes every map value and no
+    // scalar, whatever text the map or the name says.
+    assert!(
+        !ask(serde_json::json!({"minecraft:predicates": {
+            "minecraft:custom_name": {}
+        }})),
+        "an unnamed entity carries no custom name"
+    );
+    let _ = ask;
+    e.custom_name = Some(serde_json::json!("Bob"));
+    let ask = |v: Value| entity(&v, &e, &Flat, o);
+    assert!(ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_name": {}
+    }})));
+    assert!(ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_name": {"text": "Alice"}
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_name": "Bob"
+    }})));
+    assert!(!ask(serde_json::json!({"minecraft:predicates": {
+        "minecraft:custom_name": ["Bob"]
+    }})));
     let mut bare = mob("minecraft:villager");
     bare.variant = Some("minecraft:taiga".into());
     assert!(

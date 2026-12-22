@@ -381,6 +381,7 @@ pub fn main() -> horizon_client::Result<()> {
                 mob_drops: true,
                 world_seed,
                 raid_at: false,
+                custom_data: None,
             };
             // Vanilla's entity tables all name a random sequence: no level random.
             let mut level = horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0));

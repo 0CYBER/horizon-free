@@ -1623,14 +1623,24 @@ fn entity_tags(p: &Value, e: &EntityView) -> bool {
         && all_of.is_none_or(|list| list.iter().all(|tag| tags.contains(tag)))
 }
 /// `EntityPartialComponentsPredicate.matches`: the component predicates an
-/// entity can carry. Of the registered predicate types, only `custom_data` and
-/// `villager/variant` name components an entity has; the others name item
-/// components, which `Entity.get` answers null for, so they fail. A component
-/// type key (`DataComponentPredicate.AnyValue`) is not projected and fails
-/// rather than passing unconstrained.
+/// entity can carry. `Entity.get` supplies `CUSTOM_NAME` and `CUSTOM_DATA`
+/// (plus `VILLAGER_VARIANT` on villagers), so those are read; the remaining
+/// registered predicate types name item components, which `Entity.get`
+/// answers null for, so they fail, as does any other key.
 fn entity_components(v: &Value, e: &EntityView, w: &dyn World) -> bool {
     v.as_object().is_some_and(|map| {
         map.iter().all(|(key, want)| match &*full(key) {
+            // `custom_name` has no registered predicate type, so
+            // `DataComponentPredicate.Type.CODEC` resolves it through the
+            // data-component-type arm to an `AnyValueType` on `CUSTOM_NAME`.
+            // That type's codec is `MapCodec.unitCodec`: decoding calls
+            // `getMap` on the written value, so any map parses (its contents
+            // are dropped) and a non-map is a parse error. `AnyValue.matches`
+            // is then presence only (`get(CUSTOM_NAME) != null`), so a map
+            // value of any contents matches a named entity and a non-map
+            // never does. (The exact predicate in `components` above is a
+            // different codec and keeps value equality.)
+            "minecraft:custom_name" => want.as_object().is_some() && e.custom_name.is_some(),
             "minecraft:custom_data" => want.as_str().is_some_and(|s| {
                 e.custom_data.as_ref().is_some_and(|actual| {
                     horizon_core::nbt::parse_snbt(s).is_ok_and(|(pattern, _)| {

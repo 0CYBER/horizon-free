@@ -1383,7 +1383,15 @@ impl Game<'_> {
                     .collect(),
             ),
             custom_data: self.custom_data_of(super::commands::Target::Mob(m.id)),
-            custom_name: m.custom_name_text.as_ref().map(Text::component),
+            custom_name: m
+                .custom_name_text
+                .as_ref()
+                .map(Text::component)
+                .or_else(|| {
+                    m.custom_name
+                        .as_ref()
+                        .map(|name| Text::literal(name.as_str()).component())
+                }),
             passengers,
             targeted_entity: m.ai.target,
             nbt,
@@ -3846,6 +3854,13 @@ mod tests {
                 assert!(matches(&game, key, name.clone()), "{key}: {name}");
                 assert!(!matches(&game, key, unequal.clone()), "{key}: {unequal}");
             }
+        }
+        // A mod can set the plain name without storing a styled component.
+        game.mobs[0].custom_name = Some("Bob".to_owned());
+        game.mobs[0].custom_name_text = None;
+        for key in ["components", "minecraft:components"] {
+            assert!(matches(&game, key, serde_json::json!("Bob")));
+            assert!(!matches(&game, key, serde_json::json!("minecraft:Bob")));
         }
         game.mobs[0].custom_name = None;
         game.mobs[0].custom_name_text = None;

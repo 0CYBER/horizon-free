@@ -440,7 +440,7 @@ impl Game<'_> {
     /// `Entity.get(CUSTOM_DATA)`: the `data` compound of the saved entity.
     /// An entity with no saved compound, or no `data` key, still has the empty
     /// component (`CustomData.EMPTY`), so that is what it answers.
-    pub(super) fn custom_data_of(&self, t: Target) -> Option<Tag> {
+    pub(in crate::game) fn custom_data_of(&self, t: Target) -> Option<Tag> {
         let data = self.saved_entity(t).and_then(|raw| match raw.get("data") {
             Some(Tag::Compound(data)) => Some(data.clone()),
             _ => None,

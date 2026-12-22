@@ -855,7 +855,7 @@ struct WorldTables {
     reload_sources: Option<Arc<horizon_client::crafting::ResolvedSources>>,
     /// The values of the data map types native mods registered (`native_data_map_types`).
     data_maps: native_data_maps::DataMaps,
-    /// The entity type, biome, structure and damage type tags (`TagLoader.loadTagsForExistingRegistries`).
+    /// The entity type, biome, structure, damage type and villager type tags (`TagLoader.loadTagsForExistingRegistries`).
     pack_tags: HashMap<&'static str, HashMap<String, HashSet<String>>>,
     painting_variants: paintings::PaintingVariants,
     /// The mob variant registries with the packs' entries over the game's own
@@ -874,11 +874,13 @@ use condition_reload_state::PreparedWorldReload;
 
 impl WorldTables {
     /// The registries [`WorldTables::pack_tags`] holds.
-    const PACK_TAG_REGISTRIES: [&'static str; 4] = [
+    const PACK_TAG_REGISTRIES: [&'static str; 5] = [
         "entity_type",
         "worldgen/biome",
         "worldgen/structure",
         "damage_type",
+        // What a `minecraft:villager/variant` predicate's holder set names.
+        "villager_type",
     ];
 }
 
