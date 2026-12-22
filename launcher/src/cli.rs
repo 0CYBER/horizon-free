@@ -4092,26 +4092,29 @@ mod tests {
         assert_eq!(settings.install_new_versions, Some(true));
     }
 
+    fn run_play_case(test: &str, marker: &str) {
+        let root = tempfile::tempdir().unwrap();
+        assert!(Command::new(std::env::current_exe().unwrap())
+            .args(["--include-ignored", "--exact", test])
+            .env(marker, "1")
+            .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
+            .env("HORIZON_HOME", root.path().join("game"))
+            .env(
+                "HORIZON_LAUNCHER_LOCATION_FILE",
+                root.path().join("location.json")
+            )
+            .status()
+            .unwrap()
+            .success());
+    }
+
     #[test]
     fn play_refuses_unreadable_instance_metadata_after_migration() {
         if std::env::var_os("HORIZON_TEST_PLAY_STORE").is_none() {
-            let root = tempfile::tempdir().unwrap();
-            assert!(Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--include-ignored",
-                    "--exact",
-                    "cli::tests::play_refuses_unreadable_instance_metadata_after_migration"
-                ])
-                .env("HORIZON_TEST_PLAY_STORE", "1")
-                .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
-                .env("HORIZON_HOME", root.path().join("game"))
-                .env(
-                    "HORIZON_LAUNCHER_LOCATION_FILE",
-                    root.path().join("location.json")
-                )
-                .status()
-                .unwrap()
-                .success());
+            run_play_case(
+                "cli::tests::play_refuses_unreadable_instance_metadata_after_migration",
+                "HORIZON_TEST_PLAY_STORE",
+            );
             return;
         }
         backend::Settings {
@@ -4165,23 +4168,10 @@ mod tests {
     #[test]
     fn plain_play_refuses_a_saved_pack_that_is_no_longer_discoverable() {
         if std::env::var_os("HORIZON_TEST_PLAY_SELECTED_PACK").is_none() {
-            let root = tempfile::tempdir().unwrap();
-            assert!(Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--include-ignored",
-                    "--exact",
-                    "cli::tests::plain_play_refuses_a_saved_pack_that_is_no_longer_discoverable"
-                ])
-                .env("HORIZON_TEST_PLAY_SELECTED_PACK", "1")
-                .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
-                .env("HORIZON_HOME", root.path().join("game"))
-                .env(
-                    "HORIZON_LAUNCHER_LOCATION_FILE",
-                    root.path().join("location.json")
-                )
-                .status()
-                .unwrap()
-                .success());
+            run_play_case(
+                "cli::tests::plain_play_refuses_a_saved_pack_that_is_no_longer_discoverable",
+                "HORIZON_TEST_PLAY_SELECTED_PACK",
+            );
             return;
         }
         let game = backend::game_home();
