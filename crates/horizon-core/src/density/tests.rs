@@ -1174,6 +1174,14 @@ fn kept_planes_match_fresh_slices_across_vertical_lattices() {
     assert_eq!(input.1.load(Ordering::Relaxed), 3);
 }
 
+#[track_caller]
+fn assert_same_bits(actual: &[f32], expected: &[f32], case: std::fmt::Arguments<'_>) {
+    assert_eq!(actual.len(), expected.len(), "{case}");
+    for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(a.to_bits(), b.to_bits(), "{case} at {i}");
+    }
+}
+
 #[test]
 fn lerp_samples_its_branches_only_where_alpha_reads_them() {
     // Hides `sample_needed`, so the branch is sampled everywhere.
@@ -1227,11 +1235,7 @@ fn lerp_samples_its_branches_only_where_alpha_reads_them() {
         reference
             .sample_volume(&mut context, &mut expected, volume)
             .unwrap();
-        assert_eq!(
-            actual.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            "{sizes:?} {minimum:?}"
-        );
+        assert_same_bits(&actual, &expected, format_args!("{sizes:?} {minimum:?}"));
         lerp.alpha
             .sample_volume(&mut context, &mut actual, volume)
             .unwrap();
@@ -1364,11 +1368,7 @@ fn choices_read_their_branches_only_where_they_ask_for_them() {
         choice
             .sample_volume(&mut context, &mut actual, volume)
             .unwrap();
-        assert_eq!(
-            actual.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            "{sizes:?} {minimum:?}"
-        );
+        assert_same_bits(&actual, &expected, format_args!("{sizes:?} {minimum:?}"));
         // The first cell's branch is sampled first. Only the other branch can
         // skip the cells selected by the first one.
         let spoiled = leaves.each_ref().map(|leaf| leaf.1.load(Ordering::Relaxed));
@@ -1452,11 +1452,7 @@ fn interpolation_reuses_captured_lattice_samples_bit_for_bit() {
         sampler
             .sample_volume(&mut context, &mut output, blocks)
             .unwrap();
-        assert_eq!(
-            output.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            "{pieces:?}"
-        );
+        assert_same_bits(&output, &expected, format_args!("{pieces:?}"));
     }
     // Another function's samples are never used.
     let mut capture = SamplerContext::cached();
