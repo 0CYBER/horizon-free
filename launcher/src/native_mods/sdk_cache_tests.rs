@@ -106,6 +106,58 @@ fn publish(
     fs::write(folder.join(SIGNATURE_V2), &signature).unwrap();
 }
 
+impl LocalFit {
+    /// A signed SDK kept on disk, with no release server available while browsing.
+    pub(crate) fn for_registry_test(dir: &Path, commit: &str, hash: &str) -> Self {
+        Self::registry_sdk(dir, commit, hash, None)
+    }
+
+    pub(crate) fn registry_sdk(
+        dir: &Path,
+        commit: &str,
+        hash: &str,
+        archive: Option<&[u8]>,
+    ) -> Self {
+        use horizon_platform::mod_package::build_data::ARCHIVE;
+        let surface = serde_json::json!({
+            "schema": mod_surface::SCHEMA, "hash": "test",
+            "functions": [{"id":"fn:give", "hash":hash, "signature":"fn give()", "wasm":true}]
+        })
+        .to_string();
+        let mut assets = vec![("surface.json", surface.as_bytes())];
+        if let Some(bytes) = archive {
+            assets.push((ARCHIVE, bytes));
+        }
+        let mut metadata = index_of(&assets, rust_toolchain::VERSION);
+        metadata.build.commit = commit.into();
+        let key = SigningKey::generate().unwrap().0;
+        let mut base = Base::test_base(dir.join("server"));
+        base.keys.push(key.public());
+        base.kept_keys.push(key.public());
+        let release = tag(commit);
+        publish(
+            &dir.join("server"),
+            &release,
+            &release,
+            &key,
+            metadata.to_json().as_bytes(),
+            &assets,
+        );
+        // Every publication above has a new signing key, even for an unchanged index.
+        let sdk = fetched(&base, commit, dir.join("kept").join(commit)).unwrap();
+        fs::write(sdk.dir.join("surface.json"), surface).unwrap();
+        if archive.is_some() {
+            game_fingerprints(&sdk, &base).unwrap();
+        }
+        Self::new(
+            commit.to_owned(),
+            Some(metadata.content_api),
+            Some(sdk),
+            base,
+        )
+    }
+}
+
 struct Fixture {
     scratch: tempfile::TempDir,
     key: SigningKey,
@@ -1511,4 +1563,49 @@ fn a_cache_miss_needs_a_current_list() {
     fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
     slices(&superseded).unwrap();
     assert_eq!(surfaced(&superseded).unwrap(), "a");
+}
+
+#[test]
+fn stamped_build_data_from_earlier_launcher_backfills_kept_archive() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use horizon_platform::mod_package::build_data;
+
+    let fixture = Fixture::new();
+    // USTAR + xz: the four build-data files with game::tick = "right".
+    let archive = STANDARD.decode("/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Cf/ANpdADMdSf+pYfsTCEx6/NS1x9gg3trWrAmozP+Z0oZ4SABlLQqtlZzW2IaerAbqzAVQJkrrBU6OULx9ySUtpCImUs6qvHZyvbh19TagvZwQHquc8VG9RzqTCVa5cpwuxZ2HZKYUOPXSTZR0JOETgilikKP8UMXqDN632vgBcqQx7XXDYFKdkJe8wAZ26IJ7qjwHIXZ674E65emTi/TBhVDr2Dqi0X9CWmZrC8+x13BcILeSW04KyFDTClmWlX4NmrgNvBm/3BK4FEOy+8uWuDtNqdi/bPALff9kwosAAAAAl+FtlJh38rYAAfYBgFAAAOKfG7yxxGf7AgAAAAAEWVo=").unwrap();
+
+    let sdk = fixture.sdk(&[(build_data::ARCHIVE, &archive)]).unwrap();
+    let folder = fixture.scratch.path().join("base").join(tag(COMMIT));
+    fs::write(folder.join(build_data::ARCHIVE), &archive).unwrap();
+
+    // First fetch unpacks, stamps, and keeps the verified archive.
+    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    assert_eq!(
+        fps.get("game:fn:game::tick").map(String::as_str),
+        Some("right")
+    );
+    let kept = sdk.dir.join(build_data::ARCHIVE);
+    assert!(kept.is_file());
+
+    // Simulate a build-data slice stamped by an older launcher that did not retain the archive.
+    fs::remove_file(&kept).unwrap();
+    assert!(!kept.exists());
+
+    // A subsequent call backfills the kept archive even though the stamp already holds.
+    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    assert_eq!(
+        fps.get("game:fn:game::tick").map(String::as_str),
+        Some("right")
+    );
+    assert_eq!(fs::read(&kept).unwrap(), archive);
+
+    // Offline without the archive, the already-stamped slice still succeeds.
+    fs::remove_file(&kept).unwrap();
+    fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
+    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    assert_eq!(
+        fps.get("game:fn:game::tick").map(String::as_str),
+        Some("right")
+    );
+    assert!(!kept.exists());
 }

@@ -9,6 +9,13 @@ Native code runs with the player's rights, outside any sandbox. The first instal
 launcher builds native mods only on an install that allows native code (`--trust-native-code`, revocable in
 **Settings > Storage**). A mod that must run in a sandbox is a [WebAssembly mod](wasm-mods.md).
 
+In the launcher's Mods browser, open a project and select a release under **Versions** to see
+which builds it fits. When the newest eligible release targets another build, the launcher can
+download that release in the background to check it against the selected build's locally saved
+SDK. It doesn't install or run the mod, change the instance's version, or try older downloads.
+An unchecked release isn't offered for installation. A positive check still needs a successful
+build. Content mods are checked by their declared API line, without a package download.
+
 The pages in this section follow a mod from its source to a player's game and a server:
 
 <!-- section-pages -->

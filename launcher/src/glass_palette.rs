@@ -13,6 +13,7 @@ use horizon_launcher::browser::Project;
 use horizon_launcher::instances::Kind as InstanceKind;
 use horizon_theme::glass::ink;
 use std::path::PathBuf;
+use std::sync::{Arc, Weak};
 
 /// Commands listed at most (`slice(0, 8)`).
 const SHOWN: usize = 8;
@@ -22,11 +23,43 @@ pub(super) struct Palette {
     focus: FocusHandle,
     /// The highlighted command.
     index: usize,
-    /// The registry's mods for the query [`asked`](Self::asked) last.
     pub(super) mods: Vec<Project>,
     asked: String,
-    /// The registry search's number: an answer to an older one is dropped.
-    pub(super) search: u64,
+    /// Only this open palette, on this target and query, owns the token.
+    search: Arc<()>,
+}
+
+impl Palette {
+    pub(super) fn new(focus: FocusHandle) -> Self {
+        Self {
+            query: LineEdit::new(String::new(), 80, 40),
+            focus,
+            index: 0,
+            mods: Vec::new(),
+            asked: String::new(),
+            search: Arc::default(),
+        }
+    }
+
+    pub(super) fn reset_mods(&mut self) {
+        self.mods.clear();
+        self.asked.clear();
+        self.search = Arc::default();
+    }
+
+    pub(super) fn begin_mods(&mut self, query: &str) -> Weak<()> {
+        self.reset_mods();
+        self.asked.push_str(query);
+        Arc::downgrade(&self.search)
+    }
+
+    pub(super) fn accept_mods(&mut self, search: &Weak<()>, mods: Vec<Project>) -> bool {
+        if !search.ptr_eq(&Arc::downgrade(&self.search)) {
+            return false;
+        }
+        self.mods = mods;
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -54,14 +87,7 @@ impl Launcher {
         }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.palette = Some(Palette {
-            query: LineEdit::new(String::new(), 80, 40),
-            focus,
-            index: 0,
-            mods: Vec::new(),
-            asked: String::new(),
-            search: 0,
-        });
+        self.palette = Some(Palette::new(focus));
     }
 
     fn palette_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,17 +192,19 @@ impl Launcher {
 
     /// From two letters on, the registry is asked once for each new query.
     fn palette_ask(&mut self) {
+        self.mods_load();
         let Some(p) = self.palette.as_mut() else {
             return;
         };
         let q = p.query.text().trim().to_lowercase();
-        if q.chars().count() < 2 || q == p.asked {
+        if q == p.asked {
             return;
         }
-        p.asked = q.clone();
-        p.search += 1;
-        let search = p.search;
-        self.palette_mods(&q, search);
+        let search = p.begin_mods(&q);
+        self.mods.palette_offers.clear();
+        if q.chars().count() >= 2 {
+            self.palette_mods(q, search);
+        }
     }
 
     pub(super) fn palette_overlay(

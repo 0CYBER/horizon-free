@@ -420,6 +420,25 @@ pub fn trust_and_capabilities(
     let Some(p) = index.project(id) else {
         return Vec::new();
     };
+    let mut lines = trust(&index, p);
+    if p.kind == index::Kind::NativeMod {
+        if let Some(pin) = installable(&index, p).and_then(native_pin) {
+            lines.push(
+                instance
+                    .and_then(|i| crate::native_fit::line(i, pin))
+                    .unwrap_or_else(|| {
+                        trf(
+                            "Built for {build}",
+                            &[("build", &crate::native_mods::sdk_cache::known_name(pin))],
+                        )
+                    }),
+            );
+        }
+    }
+    lines
+}
+
+fn trust(index: &Index, p: &index::Project) -> Vec<String> {
     // Shown to players: in their words, through `tr`; the policy is a link beside them
     // ([`POLICY`]), not a bare address in the text.
     let mut lines = vec![if official(p) {
@@ -441,20 +460,8 @@ pub fn trust_and_capabilities(
         lines.push(
             tr("Native code: it is built into the game and runs with full access to your computer. Its source was reviewed before it was listed").to_string(),
         );
-        if let Some(pin) = installable(&index, p).and_then(native_pin) {
-            lines.push(
-                instance
-                    .and_then(|i| crate::native_fit::line(i, pin))
-                    .unwrap_or_else(|| {
-                        trf(
-                            "Built for {build}",
-                            &[("build", &crate::native_mods::sdk_cache::known_name(pin))],
-                        )
-                    }),
-            );
-        }
     }
-    if let Some(v) = p.versions.first().filter(|_| p.kind == index::Kind::Mod) {
+    if let Some(v) = installable(index, p).filter(|_| p.kind == index::Kind::Mod) {
         lines.extend(
             v.capabilities
                 .known()
@@ -1944,8 +1951,29 @@ fn install_version_guarded_with_dep(
         as_dependency,
         home,
         guard,
+        || Ok(()),
         progress,
         |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+    )
+}
+
+/// [`install_version_guarded`], with `before_publish` run after any original-jar download and
+/// immediately before the enabled state or package publication commits.
+fn install_version_before_publish(
+    install: Install<'_>,
+    home: &Path,
+    guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
+    before_publish: impl FnOnce() -> Result<(), String>,
+    progress: &dyn Fn(&str, f32),
+) -> Result<installed::Entry, String> {
+    install_version_with_jars_and_commit(
+        install,
+        home,
+        guard,
+        before_publish,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+        false,
     )
 }
 
@@ -2002,11 +2030,35 @@ fn install_version_with_jars(
     ) -> Result<(), crate::jars::PrepareError>,
     dependency: bool,
 ) -> Result<installed::Entry, String> {
+    install_version_with_jars_and_commit(
+        install,
+        home,
+        guard,
+        || Ok(()),
+        progress,
+        prepare_jars,
+        dependency,
+    )
+}
+
+fn install_version_with_jars_and_commit(
+    install: Install<'_>,
+    home: &Path,
+    guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
+    before_publish: impl FnOnce() -> Result<(), String>,
+    progress: &dyn Fn(&str, f32),
+    prepare_jars: impl FnMut(
+        &Path,
+        &[horizon_platform::mod_package::manifest::JarRequirement],
+    ) -> Result<(), crate::jars::PrepareError>,
+    dependency: bool,
+) -> Result<installed::Entry, String> {
     install_version_with_jars_and_dep(
         install,
         Some(dependency),
         home,
         guard,
+        before_publish,
         progress,
         prepare_jars,
     )
@@ -2017,6 +2069,7 @@ fn install_version_with_jars_and_dep(
     as_dependency: Option<bool>,
     home: &Path,
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
+    before_publish: impl FnOnce() -> Result<(), String>,
     progress: &dyn Fn(&str, f32),
     mut prepare_jars: impl FnMut(
         &Path,
@@ -2099,6 +2152,7 @@ fn install_version_with_jars_and_dep(
         if project.kind == Kind::Mod {
             ensure_mod_jars(home, &p.name, &installed_path, &mut prepare_jars, progress)?;
         }
+        before_publish()?;
         if let (Kind::Mod, Some(on)) = (project.kind, enabled) {
             java::set_enabled(home, &p.id, on)?;
         }
@@ -2165,6 +2219,7 @@ fn install_version_with_jars_and_dep(
     if project.kind == Kind::Mod {
         ensure_mod_jars(home, &p.name, &path, &mut prepare_jars, progress)?;
     }
+    before_publish()?;
     let old_jars = old
         .as_ref()
         .filter(|o| o.kind == Kind::Mod && stale.is_none())
@@ -2312,6 +2367,7 @@ fn before_play_with(home: &Path, sync: impl FnOnce(&Path) -> Option<String>) {
 }
 
 pub mod auto;
+pub mod fit;
 #[cfg(test)]
 mod jar_tests;
 pub(super) mod list;
