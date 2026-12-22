@@ -963,11 +963,9 @@ impl Game<'_> {
             }
             S::SetBeacon(p) => self.lan_station_beacon(conn, p.primary, p.secondary),
             S::SelectTrade(p) => self.lan_select_trade(conn, p.item),
-            S::ContainerClose(p) if self.lan_merchant_closed(conn, Some(p.container)) => {
-                self.guest_carried_back(gi);
-            }
             S::ContainerClose(p)
-                if self.lan_crafting_closed(conn, Some(p.container))
+                if self.lan_merchant_closed(conn, Some(p.container))
+                    || self.lan_crafting_closed(conn, Some(p.container))
                     || self.lan_station_closed(conn, Some(p.container))
                     || self.lan_mount_closed(conn, Some(p.container)) =>
             {
