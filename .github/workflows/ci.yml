@@ -730,8 +730,46 @@ jobs:
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: "2"
         run: cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support
+  # Linux ARM64 (aarch64-unknown-linux-gnu) is a cross-check: GitHub has no ARM64 Linux runner, and `cargo check`
+  # needs no linker, only the target's std and a C cross compiler for the crates whose build scripts compile C
+  # (mimalloc, through horizon-threads). It runs on GitHub's own ubuntu-24.04 runner, like the Windows part, and
+  # checks the engine crates that hold the SIMD dispatcher, the simulation foundations, the threads and world code.
+  # The merge queue skips it, as it skips verify-lint: every queued pull request was checked on its head. A release
+  # for Linux ARM64 still needs the default-features client, audio/controllers, and the ARM64 archives (#1709).
+  verify-linux-arm64:
+    name: verify (Linux ARM64 check)
+    needs: verify-scope
+    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          targets: aarch64-unknown-linux-gnu
+      # The C build scripts (mimalloc's) need a compiler for the target and its libc headers: gcc-aarch64-linux-gnu
+      # alone leaves libc6-dev-arm64-cross out, and then the host's /usr/include headers are used and fail.
+      - name: Install the C cross compiler and the target's libc headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Check the engine for Linux ARM64
+        run: >-
+          cargo check --locked --target aarch64-unknown-linux-gnu
+          -p horizon-simd -p horizon-core -p horizon-threads -p horizon-world -p horizon-chunk-store
+      - name: Load probe
+        if: always()
+        continue-on-error: true
+        run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
   verify:
-    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-windows-wasm-cache, native-clippy]
+    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-windows-wasm-cache, verify-linux-arm64, native-clippy]
     if: always()
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
@@ -752,6 +790,7 @@ jobs:
           TEST: ${{ needs.verify-test.result }}
           MODAPI: ${{ needs.verify-mod-api.result }}
           WINDOWS_WASM_CACHE: ${{ needs.verify-windows-wasm-cache.result }}
+          ARM64: ${{ needs.verify-linux-arm64.result }}
           EVENT: ${{ github.event_name }}
           RUST_ANSWER: ${{ needs.verify-scope.outputs.rust }}
           LAUNCHER_ANSWER: ${{ needs.verify-scope.outputs.launcher }}
@@ -759,10 +798,10 @@ jobs:
           WINDOWS_WASM_CACHE_ANSWER: ${{ needs.verify-scope.outputs.windows_wasm_cache }}
         # A skipped part passes only where its own `if` left it out: verify-scope's answer for it exactly `false`
         # (compared with case, as `if` doesn't), or, for the parts the merge queue leaves out (lint, server build,
-        # launcher), the merge queue. The Windows cache part is only for pull requests. Anywhere else the part was
-        # never decided for (verify-scope failed, or the run was cancelled first), which fails.
+        # launcher, Linux ARM64), the merge queue. The Windows cache part is only for pull requests. Anywhere else
+        # the part was never decided for (verify-scope failed, or the run was cancelled first), which fails.
         run: |
-          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE"
+          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64"
           [ "$SCOPE" = success ] || exit 1
           [ "$TREE" = success ] || [ "$TREE" = skipped ] || exit 1
           left_out() { [ "$EVENT" = merge_group ] || [ "$1" = false ]; }
@@ -775,6 +814,7 @@ jobs:
           [ "$WINDOWS_WASM_CACHE" = success ] ||
             { [ "$WINDOWS_WASM_CACHE" = skipped ] &&
               { [ "$EVENT" != pull_request ] || [ "$WINDOWS_WASM_CACHE_ANSWER" = false ]; }; } || exit 1
+          [ "$ARM64" = success ] || { [ "$ARM64" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'merge_group' && vars.MERGE_APP_BOT_ID != ''
         with:

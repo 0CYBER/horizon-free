@@ -32,8 +32,10 @@ FORK_GUARD = "github.event.pull_request.head.repo.full_name == github.repository
 VERIFY_PARTS = ("verify-scope", "verify-tree", "verify-lint", "verify-server", "verify-launcher", "verify-test",
                 "verify-mod-api")
 WINDOWS_WASM_JOB = "verify-windows-wasm-cache"
+# The Linux ARM64 cross-check runs on GitHub's hosted Ubuntu, as the Windows part does.
+LINUX_ARM64_JOB = "verify-linux-arm64"
 # native-clippy runs on hosted Windows/macOS, so verify judges it alongside the pooled parts above.
-VERIFY_NEEDS = (*VERIFY_PARTS, WINDOWS_WASM_JOB, "native-clippy")
+VERIFY_NEEDS = (*VERIFY_PARTS, WINDOWS_WASM_JOB, LINUX_ARM64_JOB, "native-clippy")
 BASH = workflow_bash()
 
 
@@ -938,14 +940,15 @@ class VerifyGateTests(unittest.TestCase):
     PASSED = {"SCOPE": "success", "TREE": "success", "LINT": "success", "NATIVE": "success", "SERVER": "success",
               "LAUNCHER": "success", "TEST": "success", "MODAPI": "success", "EVENT": "pull_request",
               "RUST_ANSWER": "true", "LAUNCHER_ANSWER": "true", "MODAPI_ANSWER": "true",
-              "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true"}
+              "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true", "ARM64": "success"}
     # Each part verify-scope can leave out: its result's variable, its job, the answer that decides it, that answer's
     # output, and whether the merge queue leaves the part out too.
     GATED = [("LINT", "verify-lint", "RUST_ANSWER", "rust", True),
              ("SERVER", "verify-server", "RUST_ANSWER", "rust", True),
              ("LAUNCHER", "verify-launcher", "LAUNCHER_ANSWER", "launcher", True),
              ("TEST", "verify-test", "RUST_ANSWER", "rust", False),
-             ("MODAPI", "verify-mod-api", "MODAPI_ANSWER", "mod_api", False)]
+             ("MODAPI", "verify-mod-api", "MODAPI_ANSWER", "mod_api", False),
+             ("ARM64", LINUX_ARM64_JOB, "RUST_ANSWER", "rust", True)]
 
     @classmethod
     def setUpClass(cls):
@@ -972,7 +975,8 @@ class VerifyGateTests(unittest.TestCase):
         for name, part in [("SCOPE", "verify-scope"), ("TREE", "verify-tree"), ("LINT", "verify-lint"),
                            ("NATIVE", "native-clippy"), ("SERVER", "verify-server"),
                            ("LAUNCHER", "verify-launcher"), ("TEST", "verify-test"),
-                           ("MODAPI", "verify-mod-api"), ("WINDOWS_WASM_CACHE", WINDOWS_WASM_JOB)]:
+                           ("MODAPI", "verify-mod-api"), ("WINDOWS_WASM_CACHE", WINDOWS_WASM_JOB),
+                           ("ARM64", LINUX_ARM64_JOB)]:
             self.assertEqual(self.gate["env"][name], "${{ needs.%s.result }}" % part)
         self.assertEqual(self.gate["env"]["EVENT"], "${{ github.event_name }}")
         self.assertEqual(self.gate["env"]["RUST_ANSWER"], "${{ needs.verify-scope.outputs.rust }}")
@@ -1143,7 +1147,7 @@ class VerifyGateTests(unittest.TestCase):
 
     def test_every_part_ends_with_a_bounded_load_probe_that_cannot_fail_it(self):
         for part in ("verify-tree", "verify-lint", "verify-server", "verify-launcher", "verify-test",
-                     "verify-mod-api"):
+                     "verify-mod-api", LINUX_ARM64_JOB):
             with self.subTest(part=part):
                 probe = self.jobs[part]["steps"][-1]
                 self.assertEqual(probe["name"], "Load probe")
@@ -1297,6 +1301,40 @@ class TryRunTests(unittest.TestCase):
         self.assertIn("    permissions:\n      contents: read\n", block)
 
 
+class LinuxArm64Tests(unittest.TestCase):
+    """verify-linux-arm64 cross-checks the engine for aarch64-unknown-linux-gnu on GitHub's hosted Ubuntu. The
+    workflow is a machine-consumed contract: the target, the C cross compiler and what is checked must stay."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"))
+        import yaml
+        cls.jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
+
+    def test_the_cross_check_runs_on_hosted_ubuntu(self):
+        job = self.jobs[LINUX_ARM64_JOB]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["needs"], "verify-scope")
+        self.assertEqual(job["if"],
+                         "github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'")
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        steps = {step.get("name"): step for step in job["steps"] if step.get("name")}
+        checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+        toolchain = next(step for step in job["steps"] if step.get("uses", "").startswith("dtolnay/rust-toolchain@"))
+        self.assertIn("aarch64-unknown-linux-gnu", toolchain["with"]["targets"])
+        install = steps["Install the C cross compiler and the target's libc headers"]["run"]
+        # gcc-aarch64-linux-gnu alone leaves the target's headers out and the host's are used instead.
+        for package in ("gcc-aarch64-linux-gnu", "libc6-dev-arm64-cross"):
+            self.assertIn(package, install)
+        command = shlex.split(steps["Check the engine for Linux ARM64"]["run"])
+        self.assertEqual(command[:3], ["cargo", "check", "--locked"])
+        self.assertEqual(command[command.index("--target") + 1], "aarch64-unknown-linux-gnu")
+        packages = {command[i + 1] for i, arg in enumerate(command) if arg == "-p"}
+        self.assertEqual(packages, {"horizon-simd", "horizon-core", "horizon-threads", "horizon-world",
+                                    "horizon-chunk-store"})
+
+
 class NativeClippyTests(unittest.TestCase):
     """native-clippy lints the platform-specific crates on hosted Windows and Blacksmith macOS. It follows verify-scope's Rust
     answer directly, beside verify-lint rather than after it, and the required verify aggregate judges it like the other parts
@@ -1346,7 +1384,8 @@ class NativeClippyTests(unittest.TestCase):
         base = {"SCOPE": "success", "TREE": "success", "LINT": "success", "NATIVE": "success",
                 "SERVER": "success", "LAUNCHER": "success", "TEST": "success", "MODAPI": "success",
                 "EVENT": "pull_request", "RUST_ANSWER": "true", "LAUNCHER_ANSWER": "true",
-                "MODAPI_ANSWER": "true", "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true"}
+                "MODAPI_ANSWER": "true", "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true",
+                "ARM64": "success"}
         if not BASH:
             self.skipTest("no bash")
 
