@@ -1163,12 +1163,21 @@ fn engine_coverage_cuts_before_the_translucent_material_runs() {
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    // (coverage = "pack", the texel's alpha, the times `material` runs)
-    for (pack, texel, runs) in [(false, 0, 0), (true, 0, 1), (false, 255, 1)] {
+    // (solid pack, translucent pack, the texel's alpha, the times `material` runs)
+    for (pack, t_pack, texel, runs) in [
+        (false, false, 0, 0),
+        (true, true, 0, 1),
+        (false, true, 0, 1),
+        (false, false, 255, 1),
+    ] {
         let mut draw = Draw::new(&device, &queue, true, &globals, texel);
         draw.counting_material(&counter);
         draw.constants = vec![
             ("horizon_material_coverage_pack", f64::from(u8::from(pack))),
+            (
+                "horizon_material_translucent_coverage_pack",
+                f64::from(u8::from(t_pack)),
+            ),
             ("test_alpha", 1.0),
         ];
         queue.write_buffer(&counter, 0, &[0; 4]);
@@ -1201,24 +1210,34 @@ fn material_coverage_is_the_texture_s_unless_the_pack_declares_its_own() {
         ..bytemuck::Zeroable::zeroed()
     };
     let background = [0.0, 0.0, 0.25, 0.5];
-    // (coverage = "pack", the texel's alpha, the alpha `material` returns, solid drawn,
-    // translucent drawn): under "engine" the texture decides and the returned alpha is the
-    // translucent pass's opacity only; under "pack" the returned alpha decides.
-    for (pack, texel, returned, solid, translucent) in [
-        (false, 255, 0.0, true, true),
-        (false, 0, 1.0, false, false),
-        (false, 255, 0.7, true, true),
-        (true, 255, 0.0, false, false),
-        (true, 0, 1.0, true, true),
-        (true, 255, 0.7, true, true),
+    // (solid pack, translucent pack, the texel's alpha, the alpha `material` returns, solid
+    // drawn, translucent drawn): under "engine" the texture decides and the returned alpha is the
+    // translucent pass's opacity only; under "pack" the returned alpha decides. Splitting them lets
+    // translucent terrain shade alpha-0 glass while solid keeps engine coverage and its pre-pass.
+    for (pack, t_pack, texel, returned, solid, translucent) in [
+        (false, false, 255, 0.0, true, true),
+        (false, false, 0, 1.0, false, false),
+        (false, false, 255, 0.7, true, true),
+        (true, true, 255, 0.0, false, false),
+        (true, true, 0, 1.0, true, true),
+        (true, true, 255, 0.7, true, true),
+        (false, true, 0, 1.0, false, true),
+        (false, true, 255, 0.0, true, false),
+        (true, false, 0, 1.0, true, false),
+        (true, false, 255, 0.0, false, true),
     ] {
         let mut draw = Draw::new(&device, &queue, true, &globals, texel);
         draw.material();
         draw.constants = vec![
             ("horizon_material_coverage_pack", f64::from(u8::from(pack))),
+            (
+                "horizon_material_translucent_coverage_pack",
+                f64::from(u8::from(t_pack)),
+            ),
             ("test_alpha", returned),
         ];
-        let case = format!("pack {pack}, texel alpha {texel}, returned {returned}");
+        let case =
+            format!("pack {pack}, t_pack {t_pack}, texel alpha {texel}, returned {returned}");
         for (entry, drawn) in [
             ("horizon_material_fs_solid", solid),
             ("horizon_material_fs_translucent", translucent),

@@ -449,6 +449,10 @@ they are. `material`, and every function it calls, may not `discard`: the check 
 holes sets `coverage = \"pack\"`: the returned alpha then drives the alpha test (below 0.5 on solid and cutout
 terrain, below 0.01 on translucent) and the stage may `discard`. Normal and parallax shading that keeps the
 silhouette needs no `\"pack\"`, and neither do `[vertex]` and `[displacement]`, which move geometry, not coverage.
+A pack that only needs translucent terrain (such as alpha-0 glass) to reach `material` and decide its own opacity
+sets `translucent_coverage = \"pack\"` beside `coverage = \"engine\"`: translucent terrain skips the engine's
+alpha pre-cut and cuts on the returned alpha (below 0.01), while solid terrain keeps the engine's coverage and its
+depth pre-pass (so `discard` stays disallowed while `coverage = \"engine\"`).
 The stage writes no depth of its own either way.
 
 ## `[entity] coverage`

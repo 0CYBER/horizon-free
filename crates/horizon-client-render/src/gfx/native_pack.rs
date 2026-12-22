@@ -651,6 +651,7 @@ impl NativePack {
         frame.reads_opaque = opaque;
         let fog = report.material_fog;
         let coverage = report.manifest.material_coverage;
+        let translucent_coverage = report.manifest.material_translucent_coverage;
         let keeps = |key: fn(&horizon_shader_api::Stage) -> Option<bool>| {
             report.sky.as_ref().and_then(key).unwrap_or(true)
         };
@@ -740,6 +741,7 @@ impl NativePack {
                     constants,
                     fog,
                     coverage,
+                    translucent_coverage,
                     has_vertex,
                     displaced.as_ref(),
                     kept,

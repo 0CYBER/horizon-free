@@ -241,6 +241,9 @@ keeps drawing. What a pack works with:
   returned alpha, translucent terrain is cut on the texture's alpha too and takes the returned alpha as its opacity,
   and the check refuses a `discard` reachable from `material`. Under `"pack"` the returned alpha drives the alpha
   test and the stage may `discard`.
+- **`[material] translucent_coverage`**: `"engine"` or `"pack"`, `coverage` for translucent terrain only; when absent
+  it is `coverage`. `coverage = "engine"` with `translucent_coverage = "pack"` keeps solid terrain on the engine's
+  alpha test and depth pre-pass while the stage cuts holes in translucent terrain.
 - **`[entity] coverage`**: the same for the entity stage. Under `"engine"` (the default) an entity keeps Horizon's
   coverage: the texture's alpha times the layer's opacity is cut below 0.1 and blends, the returned alpha is ignored,
   and the check refuses a `discard` reachable from `entity`. Under `"pack"` the returned alpha is cut and blends, and
@@ -269,6 +272,7 @@ file = "tonemap.wgsl"
 [material]
 file = "material.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the material cuts its own holes
+translucent_coverage = "engine"  # optional: engine or pack, for translucent terrain only; the default is coverage's value
 surface_material = true    # optional, default false: `set_surface` packs smoothness, reflectance, porosity, emission, data and the id into the surface target, and the stage gets `set_surface_material`
 surface_albedo = true      # optional, default false: terrain (and, under `[entity] surface`, entities) writes the albedo/light/ao target the post's `albedo_at` reads; terrain draws single-sampled
 translucent_surface = true # optional, default false: the frontmost translucent terrain (water, glass, ice) also writes a surface layer, which post and compute passes read through `translucent_surface_at`
@@ -340,6 +344,7 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-21: API 0.2 (addition, experimental): `[material] translucent_coverage`.
 - 2026-12-21: API 0.2 (addition, experimental): `[material] translucent_surface = true` (off by default) adds a
   surface layer for the frontmost translucent terrain (water, stained glass, ice): the material's translucent
   fragments also store their `set_surface` values and depth, laid out as the solid terrain's are. Post and compute

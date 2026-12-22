@@ -1057,6 +1057,34 @@ fn the_frame_tonemap_and_entity_keys_are_read() {
         coverage(&section("e", "engine")),
         (Coverage::Engine, Coverage::Engine)
     );
+    // `[material] translucent_coverage` defaults to `coverage`, overrides only translucent terrain,
+    // and is rejected outside `[material]` or with invalid values.
+    let tc = |text: &str| {
+        let m = Manifest::parse(text).unwrap();
+        (m.material_coverage, m.material_translucent_coverage)
+    };
+    assert_eq!(tc(&both), (Coverage::Engine, Coverage::Engine));
+    assert_eq!(tc(&section("m", "pack")), (Coverage::Pack, Coverage::Pack));
+    let split = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ncoverage = \"engine\"\ntranslucent_coverage = \"pack\"\n",
+    );
+    assert_eq!(tc(&split), (Coverage::Engine, Coverage::Pack));
+    let reverse = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ncoverage = \"pack\"\ntranslucent_coverage = \"engine\"\n",
+    );
+    assert_eq!(tc(&reverse), (Coverage::Pack, Coverage::Engine));
+    let bad = both.replace(
+        "file = \"m.wgsl\"\n",
+        "file = \"m.wgsl\"\ntranslucent_coverage = \"custom\"\n",
+    );
+    assert!(refused(&bad).contains("material.translucent_coverage"));
+    let on_entity = both.replace(
+        "file = \"e.wgsl\"\n",
+        "file = \"e.wgsl\"\ntranslucent_coverage = \"pack\"\n",
+    );
+    assert!(refused(&on_entity).contains("`translucent_coverage` is a key of [material] only"));
     // Horizon fogs what the stages draw unless the pack says it does.
     assert_eq!(Manifest::parse(&both).unwrap().fog, Fog::Engine);
     let own = format!("{both}[frame]\nfog = \"pack\"\n");
