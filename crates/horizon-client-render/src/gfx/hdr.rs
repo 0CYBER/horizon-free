@@ -1384,6 +1384,24 @@ var<private> params: ReferenceParams;
         });
     }
 
+    fn readback_target(device: &wgpu::Device, format: F) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
     /// The first texel of `texture` once `encoder` ran: four half floats, 10-bit PQ codes
     /// for HDR10, or 8-bit values over 255 for the HUD's target.
     pub(super) fn texel(
@@ -1967,21 +1985,7 @@ var<private> params: ReferenceParams;
         for output in [Output::Pq, Output::ScRgb] {
             let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba16Float, output, true, None);
             (hdr.paper_white, hdr.peak) = (paper as f32, peak as f32);
-            let target = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: output.format(),
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
+            let target = readback_target(&device, output.format());
             for black in [0.0, 0.005, 0.05, 0.5] {
                 hdr.black = black as f32;
                 // Black, the shadows, paper white and the peak, in units of paper white, grey
@@ -2289,21 +2293,7 @@ var<private> params: ReferenceParams;
             return;
         };
         let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba16Float, Output::Pq, true, None);
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: F::Rgba16Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let target = readback_target(&device, F::Rgba16Float);
         // The world's light, the HUD's target over it (on the world clipped to white), its
         // coverage, UI Brightness, and the composite, all in gamma as the frame stores them.
         for (world, hud, coverage, ui, want) in [
@@ -2348,21 +2338,7 @@ var<private> params: ReferenceParams;
         };
         let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba8Unorm, Output::ScRgb, false, None);
         (hdr.paper_white, hdr.peak, hdr.ui) = (200.0, 300.0, 2.0);
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: Output::ScRgb.format(),
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let target = readback_target(&device, Output::ScRgb.format());
         // White and a mid grey (128 of 255), in nits.
         let grey = 128.0 / 255.0;
         for (colour, want) in [(1.0, 200.0), (grey, 200.0 * f64::powf(grey, 2.2))] {
