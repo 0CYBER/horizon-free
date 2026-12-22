@@ -3350,13 +3350,10 @@ pub(crate) mod tests {
                 category: "misc".into(),
                 group: String::new(),
                 kind: kinds[i % 4].into(),
-                ingredient: ingredient(
-                    &(0..1 + i % 12)
+                ingredient: Ingredient::of(
+                    (0..1 + i % 12)
                         .map(|k| format!("minecraft:item_{}", (i * 7 + k * 13) % 400))
-                        .collect::<Vec<_>>()
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
+                        .collect(),
                 ),
                 result: ItemStack::new("minecraft:stone", 1),
                 experience: 0.1,
