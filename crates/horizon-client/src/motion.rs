@@ -391,7 +391,8 @@ pub enum MotionEvent {
     /// wither rose; the server adds its Wither unless peaceful.
     InsideWitherRose,
     /// An `entity_inside` part's `EntityWrite::AddEffect`: the server adds the
-    /// effect, unless peaceful.
+    /// effect (`LivingEntity.addEffect`) on every difficulty, creative players
+    /// included (a spectator never sweeps blocks: `isAffectedByBlocks`).
     InsideEffect {
         id: &'static str,
         duration: i32,

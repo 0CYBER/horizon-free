@@ -1,0 +1,4 @@
+# A guest's inside-block effect and the wither rose's own Peaceful/creative rules: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::tick::inside_effect_tests::a_parts_effect_lands_on_peaceful_and_for_creative_guests lib daily resources
+horizon-client game::lan_actions::tick::inside_effect_tests::the_wither_rose_keeps_its_own_peaceful_and_creative_rules lib daily resources

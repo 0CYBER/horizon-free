@@ -448,7 +448,10 @@ impl Game<'_> {
             // Entity.baseTick: rain puts out a burning player.
             game.rain_extinguish_player();
             // WitherRoseBlock.entityInside along those moves, and an
-            // `entity_inside` part's typed effect writes.
+            // `entity_inside` part's typed effect writes. The rose keeps its
+            // own rule; a part's `AddEffect` is plain `LivingEntity.addEffect`
+            // (`add_player_effect_by`) on every difficulty, creative players
+            // included; a spectator never gets here (`isAffectedByBlocks`).
             for event in &events {
                 match event {
                     MotionEvent::InsideWitherRose => game.wither_rose_contact(),
@@ -456,8 +459,8 @@ impl Game<'_> {
                         id,
                         duration,
                         amplifier,
-                    } if game.remote.is_none() && game.ui.difficulty != 0 => {
-                        game.give_player_effect(id, *duration, i32::from(*amplifier));
+                    } if game.remote.is_none() => {
+                        game.give_inside_effect(id, *duration, i32::from(*amplifier));
                     }
                     _ => {}
                 }

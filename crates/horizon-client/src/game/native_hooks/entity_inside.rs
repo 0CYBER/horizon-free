@@ -355,8 +355,8 @@ mod sweep_tests {
     }
 
     /// A listening part is told mid-walk, in walk order, and its typed writes reach
-    /// the player in this tick: both pushes add, and the wither effect event lands
-    /// for the server's `give_player_effect`, which runs before this tick's effect
+    /// the player in this tick: both pushes add, and the effect event lands for
+    /// the server's `give_inside_effect`, which runs before this tick's effect
     /// tick.
     #[test]
     #[ignore = "daily"]

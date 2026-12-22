@@ -5206,6 +5206,26 @@ impl Game<'_> {
     ) {
         self.give_mob_effect(effect, ticks, amplifier, false);
     }
+    /// An `entity_inside` part's `EntityWrite::AddEffect` for the player:
+    /// `LivingEntity.addEffect` (a mod block's `entityInside` calls
+    /// `entity.addEffect` itself), through `add_player_effect_by`, so the
+    /// `mob_effect_applicable` hook, the effect's status, sound and absorption
+    /// and the added-effect hooks run as for any other add. Unlike
+    /// [`Self::give_player_effect`], creative players get it too (a spectator
+    /// never reaches here: `isAffectedByBlocks`); only the wither rose's own
+    /// contact skips them.
+    pub(in crate::game) fn give_inside_effect(
+        &mut self,
+        effect: &'static str,
+        ticks: i32,
+        amplifier: i32,
+    ) {
+        if let Some(instance) = mob_effect_instance(effect, ticks, amplifier, false, false) {
+            // Paper's `EntityPotionEffectEvent.Cause.UNKNOWN`: a mod block has no
+            // cause of its own.
+            self.add_player_effect_by(instance, "unknown");
+        }
+    }
     /// A mob's effect on the player. Creative and spectator players shrug off
     /// the damaging effects here, but the nautilus's ambient Breath is plain
     /// `addEffect` and lands in every game mode.

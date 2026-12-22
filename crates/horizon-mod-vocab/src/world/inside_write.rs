@@ -78,9 +78,13 @@ pub enum EntityWrite {
     /// `setRemainingFireTicks`: fire's and lava's ignition, or water's extinguish (a
     /// negative or zero value).
     SetFireTicks(i32),
-    /// `LivingEntity.addEffect(MobEffectInstance(effect, duration, amplifier))`, as a
-    /// wither rose's wither (40 ticks) or an eyeblossom's bee poison (25) does. Applies
-    /// when the swept entity is living; a kind that takes no effects skips it.
+    /// `LivingEntity.addEffect(MobEffectInstance(effect, duration, amplifier))`, a
+    /// plain `addEffect` as a mod block's own `entityInside` would call it: it lands on
+    /// every difficulty, and creative players get it too (a spectator is never swept:
+    /// `isAffectedByBlocks`). A part cannot yet reproduce `WitherRoseBlock`'s own
+    /// Peaceful and invulnerable-to-wither checks: its `entity_inside` callback reads
+    /// neither the level's difficulty nor the entity's invulnerability. Applies when the
+    /// swept entity is living; a kind that takes no effects skips it.
     AddEffect {
         /// The effect to add, a key requested once at registration.
         effect: EffectKey,
