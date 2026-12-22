@@ -8,6 +8,10 @@ use std::sync::Arc;
 /// (`horizon_core::chunk_alias`): none, in vanilla. A mod whose level closes on itself or links
 /// two regions replaces this with a `[[native.mixin]]`; the level's chunks, blocks, block
 /// entities, scheduled ticks and block events are then stored once and found from any alias.
+/// Chunk tickets propagate where they were placed and hold the stored chunks they reach;
+/// streaming, saves and `/forceload` key by the stored chunk, and a stored chunk is kept while an
+/// alias of it beside the stored ones (`ChunkAlias::aliases_near`) is near a player.
+/// `horizon_core::chunk_alias::RepeatX` is the alias of a level whose X repeats.
 /// Stored chunks closer than three chunks to an alias of themselves are not supported (a chunk's
 /// neighbours would include itself). Asked once each time the server opens the level.
 #[horizon_mod_api_macros::replaceable]

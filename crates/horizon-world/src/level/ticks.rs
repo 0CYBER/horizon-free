@@ -618,14 +618,7 @@ mod tests {
         }
     }
 
-    /// A stand-in alias: X repeats every `.0` chunks.
-    #[derive(Debug)]
-    struct RepeatX(i32);
-    impl horizon_core::chunk_alias::ChunkAlias for RepeatX {
-        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-            [cx.rem_euclid(self.0), cz]
-        }
-    }
+    use horizon_core::chunk_alias::RepeatX;
 
     /// On an aliased level a moving piston added at one alias of a position is found and removed
     /// at another: added at x 3 on a 64-block repeat, taken at x 67.

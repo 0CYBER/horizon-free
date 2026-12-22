@@ -145,7 +145,10 @@ impl Game<'_> {
                 .chunks
                 .get(&(k.0 >> 4, k.2 >> 4))
                 .and_then(|c| c.saved.as_ref())
-                .is_some_and(|s| s.pending_loot.contains_key(&k))
+                .is_some_and(|s| {
+                    s.pending_loot
+                        .contains_key(&self.world.block_entities.stored(k))
+                })
         };
         let partner = self.chest_partner(key).map(|(other, _)| other);
         if has_pending_loot(key) || partner.is_some_and(has_pending_loot) {

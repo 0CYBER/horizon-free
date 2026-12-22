@@ -410,16 +410,9 @@ pub(super) fn mod_container_guest_open_respects_spectator_lock_and_rolls_in_gues
             .conn;
 
         // Spectator is refused while the table waits, including via a chunk alias.
-        #[derive(Debug)]
-        struct RepeatX4;
-        impl horizon_core::chunk_alias::ChunkAlias for RepeatX4 {
-            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-                [cx.rem_euclid(4), cz]
-            }
-        }
         game.world
             .set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(Arc::new(
-                RepeatX4,
+                horizon_core::chunk_alias::RepeatX(4),
             ))));
         let alias_pos = (pos.0 + 64, pos.1, pos.2);
         let _ = game.as_guest(conn, |g| {

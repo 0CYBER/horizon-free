@@ -1811,8 +1811,10 @@ fn can_sit_on(w: &MobWorld, p: [i32; 3]) -> bool {
         // and the copper golems' own count.
         "minecraft:chest" => {
             let key = (p[0], p[1], p[2]);
+            // The golems' openers are kept at the chest's stored position.
+            let stored = w.world.block_entities.stored(key);
             !w.lid_openers.contains_key(&key)
-                && w.world.chest_openers.get(&key).is_none_or(|o| o.0 < 1)
+                && w.world.chest_openers.get(&stored).is_none_or(|o| o.0 < 1)
         }
         // A bed's foot only (`BedBlock.PART != HEAD`).
         _ => w.prop(p[0], p[1], p[2], "part") != Some("head"),

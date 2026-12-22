@@ -3875,6 +3875,8 @@ impl Game<'_> {
             self.is_logical_server()
                 && mod_api::__private::listened(mod_api::HookId::ChunkTicketLevelUpdated),
         );
+        // An aliased level's levels are by stored chunk.
+        self.tickets.set_alias(self.world.chunks.alias());
         self.tickets.update(sources);
         self.run_chunk_ticket_level_updates();
     }

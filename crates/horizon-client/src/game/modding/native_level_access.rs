@@ -99,11 +99,13 @@ impl Game<'_> {
         let erasable: Vec<(i32, i32)> = chunks
             .iter()
             .copied()
+            // On an aliased level a chunk's records are its stored chunk's.
+            .map(|(x, z)| self.world.chunks.canonical((x, z)))
             .filter(|&(x, z)| {
                 chunk_in_world([x, z])
                     && !self.world.chunks.contains_key(&(x, z))
-                    && !self.streaming.commanded().contains(&(x, z))
-                    && !self.streaming.mod_tickets().holds((x, z))
+                    && !self.streaming.is_commanded(x, z)
+                    && !self.streaming.mod_holds(x, z)
                     && !self.chunk_owned_elsewhere((x, z))
             })
             .collect();

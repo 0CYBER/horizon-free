@@ -1027,9 +1027,7 @@ impl Game<'_> {
         let mut world = Game::world_for_mods(self.res.facts().air, seed);
         world.attachments = save.load_attachments();
         world.shape = self.level_shapes.get(dim.id());
-        world.set_alias(horizon_core::chunk_alias::LevelAlias::new(
-            super::chunk_alias::level_chunk_alias_for(dim.id(), seed),
-        ));
+        world.set_alias(streaming.alias().clone());
         world.generator_type = Some(generator_type);
         world.fast_lava = self.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.dimension_type_of(dim)));

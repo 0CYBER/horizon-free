@@ -1499,28 +1499,19 @@ pub(crate) mod tests {
 
     #[test]
     fn surrounded_counts_each_neighbour_once_under_an_alias() {
-        /// Only chunk 100 0 is an alias, of 0 0.
-        #[derive(Debug)]
-        struct One;
-        impl horizon_core::chunk_alias::ChunkAlias for One {
-            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-                if (cx, cz) == (100, 0) {
-                    [0, 0]
-                } else {
-                    [cx, cz]
-                }
-            }
-        }
+        // X repeats every 100 chunks: 0 0's west neighbour is stored at 99 0.
         let mut map = ChunkMap::default();
-        map.set_alias(LevelAlias::new(Some(Arc::new(One))));
+        map.set_alias(LevelAlias::new(Some(Arc::new(
+            horizon_core::chunk_alias::RepeatX(100),
+        ))));
         for z in -1..=1 {
-            for x in -1..=1 {
+            for x in [99, 0, 1] {
                 map.insert((x, z), Arc::new(Chunk::empty(x, z)));
             }
         }
         assert!(map.surrounded((0, 0)));
-        // 99 0 neighbours 100 0, which names 0 0: still the same nine columns around 0 0.
-        map.insert((99, 0), Arc::new(Chunk::empty(99, 0)));
+        // 98 0 neighbours 99 0 too: still the same nine columns around 0 0.
+        map.insert((98, 0), Arc::new(Chunk::empty(98, 0)));
         assert!(map.surrounded((0, 0)));
         // One real neighbour gone: no longer surrounded, whatever else names 0 0.
         map.remove(&(1, 0));
@@ -1956,14 +1947,7 @@ pub(crate) mod tests {
         assert_grid_invariants(&map);
     }
 
-    /// A stand-in alias: X repeats every `.0` chunks.
-    #[derive(Debug)]
-    pub(crate) struct RepeatX(pub(crate) i32);
-    impl horizon_core::chunk_alias::ChunkAlias for RepeatX {
-        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-            [cx.rem_euclid(self.0), cz]
-        }
-    }
+    use horizon_core::chunk_alias::RepeatX;
     pub(crate) fn repeat_x(chunks: i32) -> LevelAlias {
         LevelAlias::new(Some(Arc::new(RepeatX(chunks))))
     }

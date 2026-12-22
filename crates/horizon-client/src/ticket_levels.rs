@@ -34,7 +34,13 @@
 //!
 //! Whoever the players are (the local player, LAN guests, a dedicated
 //! server's players), they count the same.
+//!
+//! On a level with a chunk alias (`horizon_core::chunk_alias`) the tickets propagate where they
+//! were placed, as on any level, and each stored chunk then takes the lowest level of the
+//! positions that name it: a player beside an aliased edge ticks the chunks across it, and a
+//! chunk is asked for, and its changes reported, by its stored position.
 use crate::fast_hash::{FxHashMap, FxHashSet};
+use horizon_core::chunk_alias::LevelAlias;
 use std::sync::Arc;
 
 mod field;
@@ -147,11 +153,13 @@ impl ViewedTicket {
 /// block ticking or lower; `None` ticks everywhere (a game with no server and
 /// no player: the headless fixtures). With them sits the box
 /// `(min_x, min_z, max_x, max_z)` that holds every chunk that can random tick,
-/// so a scan of the residents need not ask each one of them.
+/// so a scan of the residents need not ask each one of them. On an aliased level the map and the
+/// box are by stored chunk, and the alias beside them takes each lookup there.
 #[derive(Clone, Default)]
 pub struct Levels(
     Option<Arc<Map>>,
     Option<(i32, i32, i32, i32)>,
+    LevelAlias,
     Option<Arc<Paused>>,
 );
 
@@ -334,6 +342,95 @@ impl Map {
             }
         }
     }
+    /// Each chunk with either level below `UNLOADED`, with its levels.
+    fn for_each_set(&self, mut visit: impl FnMut(i32, i32, (u8, u8))) {
+        match self {
+            Self::Grid {
+                x0,
+                z0,
+                width,
+                cells,
+                ..
+            } => {
+                for (i, &levels) in cells.iter().enumerate() {
+                    if levels != NONE {
+                        let (dx, dz) = (i as u32 % width, i as u32 / width);
+                        visit(
+                            x0.wrapping_add(dx as i32),
+                            z0.wrapping_add(dz as i32),
+                            levels,
+                        );
+                    }
+                }
+            }
+            #[cfg(test)]
+            Self::Sparse(map) => {
+                for (&(x, z), &levels) in map {
+                    if levels != NONE {
+                        visit(x, z, levels);
+                    }
+                }
+            }
+            Self::Tiled(Tiled(tiles)) => {
+                for (&(tx, tz), tile) in tiles {
+                    for (i, &levels) in tile.iter().enumerate() {
+                        if levels != NONE {
+                            visit(tx * 16 + (i as i32 & 15), tz * 16 + (i as i32 >> 4), levels);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// The levels of `placed` at the stored chunks their positions name (`LevelAlias::chunk`):
+    /// each stored chunk takes the lowest loading and the lowest simulation level of the
+    /// positions naming it. With them, the box of the stored chunks that random tick.
+    fn fold(placed: &Map, alias: &LevelAlias) -> (Map, (i32, i32, i32, i32)) {
+        let mut cells = Vec::new();
+        let (mut lo_x, mut lo_z, mut hi_x, mut hi_z) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        placed.for_each_set(|x, z, levels| {
+            let (x, z) = alias.chunk(x, z);
+            (lo_x, lo_z, hi_x, hi_z) = (lo_x.min(x), lo_z.min(z), hi_x.max(x), hi_z.max(z));
+            cells.push(((x, z), levels));
+        });
+        let area = if cells.is_empty() {
+            0
+        } else {
+            (i64::from(hi_x) - i64::from(lo_x) + 1) as u64
+                * (i64::from(hi_z) - i64::from(lo_z) + 1) as u64
+        };
+        let mut map = if cells.is_empty() || area > GRID_CELLS {
+            Self::Tiled(Tiled(FxHashMap::default()))
+        } else {
+            let (width, depth) = ((hi_x - lo_x + 1) as u32, (hi_z - lo_z + 1) as u32);
+            Self::Grid {
+                x0: lo_x,
+                z0: lo_z,
+                width,
+                depth,
+                cells: vec![NONE; area as usize].into_boxed_slice(),
+            }
+        };
+        let mut ticks = (1, 1, 0, 0);
+        for (at, (loading, sim)) in cells {
+            let (was_loading, was_sim) = map.get(at.0, at.1);
+            let levels = (loading.min(was_loading), sim.min(was_sim));
+            map.set(at, levels);
+            if levels.0 <= BLOCK_TICKING && levels.1 <= ENTITY_TICKING {
+                ticks = if ticks.0 > ticks.2 {
+                    (at.0, at.1, at.0, at.1)
+                } else {
+                    (
+                        ticks.0.min(at.0),
+                        ticks.1.min(at.1),
+                        ticks.2.max(at.0),
+                        ticks.3.max(at.1),
+                    )
+                };
+            }
+        }
+        (map, ticks)
+    }
     /// Each chunk whose loading level is `FULL` or better, with that level.
     fn for_each_loaded(&self, mut visit: impl FnMut(i32, i32, u8)) {
         match self {
@@ -508,15 +605,17 @@ impl Tiled {
 impl Levels {
     /// Chunk coordinates.
     fn get(&self, x: i32, z: i32) -> Option<(u8, u8)> {
-        let (loading, simulation) = self.0.as_ref()?.get(x, z);
+        let map = self.0.as_ref()?;
+        let (x, z) = self.2.chunk(x, z);
+        let (loading, simulation) = map.get(x, z);
         if self.paused(x, z) {
             return Some((loading, UNLOADED));
         }
         Some((loading, simulation))
     }
-    /// Whether chunk `(x, z)` is kept still ([`Paused`]).
+    /// Whether stored chunk `(x, z)` is kept still ([`Paused`]).
     fn paused(&self, x: i32, z: i32) -> bool {
-        self.2
+        self.3
             .as_ref()
             .is_some_and(|p| p.sections.contains(&(x >> p.shift, z >> p.shift)))
     }
@@ -552,7 +651,7 @@ impl Levels {
             .0
             .as_ref()
             .is_some_and(|map| map.push_random_ticking(out, self.1));
-        if listed && self.2.is_some() {
+        if listed && self.3.is_some() {
             let mut k = start;
             for i in start..out.len() {
                 let (x, z) = out[i];
@@ -629,11 +728,26 @@ pub struct ChunkTickets {
     /// The level changes since the game last took them, in the order the
     /// updates made them.
     changes: Vec<LevelChange>,
+    /// The level's chunk alias: with one, `levels` holds the levels where the tickets were placed
+    /// and `stored` the levels by stored chunk, which everything outside asks.
+    alias: LevelAlias,
+    stored: Levels,
     /// Sections kept still ([`Paused`]).
     paused: Option<Arc<Paused>>,
 }
 
 impl ChunkTickets {
+    /// Give these tickets their level's chunk alias (`horizon_core::chunk_alias`). A different
+    /// alias computes the levels again now, from the sources held (if any).
+    pub fn set_alias(&mut self, alias: &LevelAlias) {
+        if !self.alias.same(alias) {
+            self.alias = alias.clone();
+            if self.sources.is_some() {
+                let sources = self.sources.take();
+                self.rebuild(sources, self.recording);
+            }
+        }
+    }
     /// Set when opening a level, before any tickets propagate.
     pub fn with_travel_only_tickets(mut self, travel_only: bool) -> Self {
         self.travel_only = travel_only;
@@ -711,10 +825,34 @@ impl ChunkTickets {
         }
         // No copy of the levels outlives the tick that took it, so this writes in place.
         let map = Arc::make_mut(self.levels.0.as_mut().expect("levels for held tickets"));
-        self.fields
-            .finish(Some(map), self.recording.then_some(&mut self.changes));
+        // An aliased level's changes are the stored chunks', taken from the folded levels.
+        let aliased = self.alias.is_some();
+        self.fields.finish(
+            Some(map),
+            (self.recording && !aliased).then_some(&mut self.changes),
+        );
         self.levels.1 = Some(new_bounds(&new));
         self.sources = Some(new);
+        if aliased {
+            self.fold(self.recording);
+        }
+    }
+
+    /// The levels by stored chunk from the levels where the tickets were placed, and with `emit`
+    /// the stored chunks' changes from the folded levels before.
+    fn fold(&mut self, emit: bool) {
+        let stored = match self.levels.0.as_deref() {
+            Some(placed) => {
+                let (map, ticks) = Map::fold(placed, &self.alias);
+                Levels(Some(Arc::new(map)), Some(ticks), self.alias.clone(), None)
+            }
+            None => Levels(None, None, self.alias.clone(), None),
+        };
+        if emit {
+            self.changes
+                .extend(level_changes(self.stored.0.as_deref(), stored.0.as_deref()));
+        }
+        self.stored = stored;
     }
 
     /// The levels of `sources` from nothing, and with `emit` the changes from the levels before.
@@ -729,19 +867,37 @@ impl ChunkTickets {
                     .fields
                     .fit(None, source_box(s, self.recording))
                     .expect("a map for new tickets");
-                Levels(Some(Arc::new(map)), Some(new_bounds(s)), None)
+                Levels(
+                    Some(Arc::new(map)),
+                    Some(new_bounds(s)),
+                    LevelAlias::default(),
+                    None,
+                )
             }
             None => {
                 self.fields = field::Propagated::default();
-                Levels(None, None, None)
+                Levels::default()
             }
         };
-        if emit {
-            self.changes
-                .extend(level_changes(self.levels.0.as_deref(), levels.0.as_deref()));
-        }
+        // What was asked before: the stored levels when they were kept (an alias then), the
+        // placed ones otherwise; an alias set or dropped compares across the two.
+        let before = if self.stored.2.is_some() {
+            self.stored.0.clone()
+        } else {
+            self.levels.0.clone()
+        };
         self.levels = levels;
         self.sources = sources;
+        if self.alias.is_some() {
+            self.fold(false);
+        } else {
+            self.stored = Levels::default();
+        }
+        if emit {
+            let after = self.levels();
+            self.changes
+                .extend(level_changes(before.as_deref(), after.0.as_deref()));
+        }
     }
 
     fn portal_matches(&self, sources: &Sources) -> bool {
@@ -789,14 +945,22 @@ impl ChunkTickets {
         std::mem::take(&mut self.changes)
     }
     pub fn levels(&self) -> Levels {
-        let mut levels = self.levels.clone();
-        levels.2.clone_from(&self.paused);
+        let mut levels = if self.alias.is_some() {
+            self.stored.clone()
+        } else {
+            self.levels.clone()
+        };
+        levels.3.clone_from(&self.paused);
         levels
     }
     /// The levels as the tickets alone give them, with no section kept still ([`Paused`]): where chunks would
     /// tick, for the code that decides which sections a region needs.
     pub fn levels_unpaused(&self) -> Levels {
-        self.levels.clone()
+        if self.alias.is_some() {
+            self.stored.clone()
+        } else {
+            self.levels.clone()
+        }
     }
     /// Whether the last propagation put `(x, z)` at an entity-ticking loading level. Unlike
     /// [`Levels::loaded_entity_ticking`], a level that has propagated nothing yet holds nothing:
@@ -810,17 +974,22 @@ impl ChunkTickets {
     /// recording level changes. The unrecorded map keeps every block-ticking chunk and
     /// every direct FULL source. Any omitted level 33 is one step from a level 32.
     pub fn loading_level(&self, x: i32, z: i32) -> u8 {
-        let Some(map) = self.levels.0.as_deref() else {
+        let levels = self.levels();
+        let Some(map) = levels.0.as_deref() else {
             return UNLOADED;
         };
-        let level = map.get(x, z).0;
+        let at = |x: i32, z: i32| {
+            let (x, z) = levels.2.chunk(x, z);
+            map.get(x, z).0
+        };
+        let level = at(x, z);
         if level <= FULL || self.recording {
             return level;
         }
         for dz in -1..=1 {
             for dx in -1..=1 {
                 if (dx != 0 || dz != 0)
-                    && map.get(x.saturating_add(dx), z.saturating_add(dz)).0 == BLOCK_TICKING
+                    && at(x.saturating_add(dx), z.saturating_add(dz)) == BLOCK_TICKING
                 {
                     return FULL;
                 }
@@ -837,31 +1006,46 @@ impl ChunkTickets {
         chunk: (i32, i32),
         mut visit: impl FnMut(&'static str, i32),
     ) {
-        for ticket in self.portal.iter().filter(|ticket| ticket.chunk == chunk) {
+        // On an aliased level a ticket at any position naming this chunk is on it.
+        let alias = &self.alias;
+        let chunk = alias.chunk(chunk.0, chunk.1);
+        let on = |at: (i32, i32)| alias.chunk(at.0, at.1) == chunk;
+        for ticket in self.portal.iter().filter(|ticket| on(ticket.chunk)) {
             visit("portal", self.timed_level(ticket));
         }
-        for ticket in self
-            .ender_pearl
-            .iter()
-            .filter(|ticket| ticket.chunk == chunk)
-        {
+        for ticket in self.ender_pearl.iter().filter(|ticket| on(ticket.chunk)) {
             visit("ender_pearl", self.timed_level(ticket));
         }
         let Some(s) = &self.sources else {
             return;
         };
         let (view, simulation, _) = reach(s, false);
-        let distance = |(x, z): (i32, i32)| x.abs_diff(chunk.0).max(z.abs_diff(chunk.1));
+        // The nearest position naming this chunk, seen from where the ticket's position is
+        // stored: the alias moves the neighbourhood with it (`ChunkAlias::stored`).
+        let far = s.viewed.iter().map(|area| area.radius).fold(view, i32::max);
+        let distance = |at: (i32, i32)| {
+            let from = alias.chunk(at.0, at.1);
+            let d = |c: (i32, i32)| c.0.abs_diff(from.0).max(c.1.abs_diff(from.1));
+            let mut nearest = d(chunk);
+            alias.aliases_near(chunk.0, chunk.1, far, |c| nearest = nearest.min(d(c)));
+            nearest
+        };
         if s.players
             .iter()
             .any(|&player| distance(player) <= view as u32)
         {
             visit("player_loading", i32::from(ENTITY_TICKING));
         }
-        if s.players.binary_search(&chunk).is_ok() {
+        // Without an alias only the chunk itself names it: the sorted players are searched.
+        let has_player = if alias.is_some() {
+            s.players.iter().any(|&player| on(player))
+        } else {
+            s.players.binary_search(&chunk).is_ok()
+        };
+        if has_player {
             visit("player_simulation", simulation);
         }
-        if s.dragon == Some(chunk) {
+        if s.dragon.is_some_and(on) {
             visit("dragon", ARENA_LEVEL);
         }
         for area in s
@@ -1214,6 +1398,89 @@ fn compute_sparse(s: &Sources) -> FxHashMap<(i32, i32), (u8, u8)> {
 
 #[cfg(test)]
 mod tests {
+    use horizon_core::chunk_alias::RepeatX;
+    fn repeat_x(chunks: i32) -> LevelAlias {
+        LevelAlias::new(Some(Arc::new(RepeatX(chunks))))
+    }
+
+    /// On an aliased level a player beside the aliased edge ticks the chunks across it, at their
+    /// stored positions, as an endless level would, and a player at any alias counts as at the
+    /// position it names: the levels by stored chunk are the same.
+    #[test]
+    fn tickets_reach_across_an_aliased_edge() {
+        let alias = repeat_x(1024);
+        let at = |x: i32| {
+            let mut tickets = ChunkTickets::default();
+            tickets.set_alias(&alias);
+            tickets.update(Some(Sources {
+                players: vec![(x, 0)],
+                view_distance: 8,
+                simulation_distance: 4,
+                ..Sources::default()
+            }));
+            tickets
+        };
+        let (here, there) = (at(1), at(1024 + 1));
+        for tickets in [&here, &there] {
+            let levels = tickets.levels();
+            assert!(levels.entity_ticking(1, 0) && levels.entity_ticking(1023, 0));
+            assert!(levels.entity_ticking(-1, 0) && levels.entity_ticking(2047, 0));
+            assert!(!levels.entity_ticking(512, 0));
+            let mut ticking = Vec::new();
+            assert!(levels.random_ticking_sorted(&mut ticking));
+            assert!(
+                ticking.contains(&(1023, 0))
+                    && ticking.iter().all(|&(x, _)| (0..1024).contains(&x))
+            );
+            let (x0, _, x1, _) = levels.random_tick_bounds().unwrap();
+            assert!(x0 >= 0 && x1 < 1024);
+            assert_eq!(tickets.loading_level(-3, 0), tickets.loading_level(1021, 0));
+        }
+        for x in -20..20 {
+            for z in -12..12 {
+                assert_eq!(
+                    here.loading_level(x, z),
+                    there.loading_level(x, z),
+                    "({x}, {z})"
+                );
+            }
+        }
+    }
+
+    /// An aliased level reports its level changes by stored chunk: a player stepping over the
+    /// aliased edge changes the levels as one step on an endless level does, and no more.
+    #[test]
+    fn an_aliased_levels_changes_are_by_stored_chunk() {
+        let sources = |x: i32| {
+            Some(Sources {
+                players: vec![(x, 0)],
+                view_distance: 6,
+                simulation_distance: 4,
+                ..Sources::default()
+            })
+        };
+        let mut endless = ChunkTickets::default();
+        let mut ring = ChunkTickets::default();
+        ring.set_alias(&repeat_x(64));
+        for tickets in [&mut endless, &mut ring] {
+            tickets.record_changes(true);
+            tickets.update(sources(63));
+            tickets.take_changes();
+            tickets.update(sources(64));
+        }
+        let mut stored: Vec<_> = endless
+            .take_changes()
+            .into_iter()
+            .map(|c| LevelChange {
+                chunk: (c.chunk.0.rem_euclid(64), c.chunk.1),
+                ..c
+            })
+            .collect();
+        stored.sort_unstable_by_key(|c| c.chunk);
+        assert!(!stored.is_empty());
+        assert_eq!(ring.take_changes(), stored);
+    }
+
     #[test]
     fn recording_controls_reach_and_baseline() {
         for (sources, off_cells, on_cells, edge) in [
@@ -1318,8 +1585,18 @@ mod tests {
                         view_distance: view,
                         simulation_distance: sim,
                     };
-                    let a = Levels(Some(Arc::new(compute(&s, false))), random_bounds(&s), None);
-                    let b = Levels(Some(Arc::new(compute(&s, true))), random_bounds(&s), None);
+                    let a = Levels(
+                        Some(Arc::new(compute(&s, false))),
+                        random_bounds(&s),
+                        LevelAlias::default(),
+                        None,
+                    );
+                    let b = Levels(
+                        Some(Arc::new(compute(&s, true))),
+                        random_bounds(&s),
+                        LevelAlias::default(),
+                        None,
+                    );
                     assert_eq!(a.random_tick_bounds(), b.random_tick_bounds());
                     for z in -36..=60 {
                         for x in -36..=60 {

@@ -4,16 +4,25 @@
 //! number of chunks: a block at any alias of a position is the block stored at the stored one.
 //! The level keeps each stored chunk once, and everything keyed by a position (chunks, blocks,
 //! block entities, scheduled ticks, block events) reads and writes it from any alias. A level
-//! whose X repeats is one alias; a torus or two linked regions are others. Vanilla levels have
-//! none, and every lookup then takes the path it always did.
+//! whose X repeats is one alias; a torus is another. An alias moves every chunk near a position
+//! with it, so code may map a place's centre and keep its neighbourhood: chunks that name the same
+//! stored chunk have neighbours that do too. Vanilla levels have none, and every lookup then takes
+//! the path it always did.
 
 use std::sync::Arc;
 
 /// Which stored chunk each chunk position of a level names.
 pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
-    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, and
-    /// stored chunks name themselves (`stored(stored(c)) == stored(c)`).
+    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, stored
+    /// chunks name themselves (`stored(stored(c)) == stored(c)`), and the neighbourhood moves
+    /// along: `stored(c + d) == stored(stored(c) + d)` for every offset `d`. One chunk mapped
+    /// elsewhere on its own, or two regions linked at a seam, is not an alias.
     fn stored(&self, cx: i32, cz: i32) -> [i32; 2];
+    /// Each other position naming stored chunk (`cx`, `cz`) within `reach` chunks (Chebyshev)
+    /// of a stored chunk: where the stored chunks meet their aliases. Code that keeps what is near
+    /// a place at stored positions asks a stored chunk's nearness at these as well (streaming
+    /// keeps a chunk across an aliased edge from the player).
+    fn aliases_near(&self, cx: i32, cz: i32, reach: i32, out: &mut dyn FnMut([i32; 2]));
 }
 
 /// A level's chunk alias, or none: what storage keys by. Cheap to clone.
@@ -21,6 +30,8 @@ pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
 pub struct LevelAlias(Option<Arc<dyn ChunkAlias>>);
 
 impl LevelAlias {
+    /// No alias.
+    pub const NONE: Self = Self(None);
     pub fn new(alias: Option<Arc<dyn ChunkAlias>>) -> Self {
         #[cfg(debug_assertions)]
         if let Some(alias) = &alias {
@@ -52,6 +63,13 @@ impl LevelAlias {
             }
         }
     }
+    /// [`ChunkAlias::aliases_near`]: none, without an alias.
+    #[inline]
+    pub fn aliases_near(&self, cx: i32, cz: i32, reach: i32, mut out: impl FnMut((i32, i32))) {
+        if let Some(alias) = &self.0 {
+            alias.aliases_near(cx, cz, reach, &mut |[x, z]| out((x, z)));
+        }
+    }
     /// The stored block column block column (`x`, `z`) names: moved by its chunk's offset.
     #[inline(always)]
     pub fn block(&self, x: i32, z: i32) -> (i32, i32) {
@@ -63,6 +81,31 @@ impl LevelAlias {
                 let [sx, sz] = alias.stored(x >> 4, z >> 4);
                 (sx.wrapping_shl(4) | (x & 15), sz.wrapping_shl(4) | (z & 15))
             }
+        }
+    }
+}
+
+/// The simplest alias: X repeats every `.0` chunks, stored at `0..period`. A ring's inside, say.
+/// The period must be positive.
+#[derive(Debug)]
+pub struct RepeatX(pub i32);
+
+impl ChunkAlias for RepeatX {
+    fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
+        [cx.rem_euclid(self.0), cz]
+    }
+    fn aliases_near(&self, cx: i32, cz: i32, reach: i32, out: &mut dyn FnMut([i32; 2])) {
+        // Every x = cx + k·period in [-reach, period + reach), however many periods that spans.
+        let (period, low, high) = (self.0, -reach, self.0 + reach);
+        let mut x = cx + (low - cx).div_euclid(period) * period;
+        if x < low {
+            x += period;
+        }
+        while x < high {
+            if x != cx {
+                out([x, cz]);
+            }
+            x += period;
         }
     }
 }
@@ -90,15 +133,6 @@ fn probe_idempotent(alias: &dyn ChunkAlias) {
 mod tests {
     use super::*;
 
-    /// A stand-in: X repeats every `.0` chunks.
-    #[derive(Debug)]
-    struct RepeatX(i32);
-    impl ChunkAlias for RepeatX {
-        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-            [cx.rem_euclid(self.0), cz]
-        }
-    }
-
     /// An alias that maps a stored chunk on again breaks the contract, and a debug build refuses
     /// it at level open.
     #[cfg(debug_assertions)]
@@ -111,6 +145,7 @@ mod tests {
             fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
                 [cx.wrapping_add(1), cz]
             }
+            fn aliases_near(&self, _: i32, _: i32, _: i32, _: &mut dyn FnMut([i32; 2])) {}
         }
         LevelAlias::new(Some(std::sync::Arc::new(Shift)));
     }
@@ -136,5 +171,13 @@ mod tests {
         assert_eq!(ring.block(-1, -20), (63, -20));
         assert_eq!(ring.block(64 + 17, 3), (17, 3));
         assert_eq!(ring.block(17, 3), (17, 3));
+        let mut near = Vec::new();
+        ring.aliases_near(0, 5, 2, |at| near.push(at));
+        ring.aliases_near(2, 5, 2, |at| near.push(at));
+        assert_eq!(near, [(4, 5), (-2, 5)]);
+        // A reach past a whole period reaches more than one alias each way.
+        near.clear();
+        ring.aliases_near(0, 5, 5, |at| near.push(at));
+        assert_eq!(near, [(-4, 5), (4, 5), (8, 5)]);
     }
 }

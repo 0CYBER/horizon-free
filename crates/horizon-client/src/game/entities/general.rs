@@ -1478,7 +1478,8 @@ impl Entity for GeneralRow {
         if row.mount.is_some_and(|v| game.passenger_object_present(v)) {
             return None;
         }
-        let key = chunk_of(row.position);
+        // Saved with its stored chunk, as the unload sweep removes it by that chunk.
+        let key = game.world.chunks.canonical(chunk_of(row.position));
         if !keys.contains(&key) {
             return None;
         }

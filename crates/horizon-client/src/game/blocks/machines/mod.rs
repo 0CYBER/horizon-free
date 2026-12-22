@@ -2778,17 +2778,10 @@ mod brewing_fuel_transfer_tests {
     #[test]
     #[ignore = "daily"]
     fn a_hopper_keeps_one_cooldown_at_every_alias() {
-        #[derive(Debug)]
-        struct RepeatX4;
-        impl horizon_core::chunk_alias::ChunkAlias for RepeatX4 {
-            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-                [cx.rem_euclid(4), cz]
-            }
-        }
         with_game(|game| {
             game.world
                 .set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
-                    std::sync::Arc::new(RepeatX4),
+                    std::sync::Arc::new(horizon_core::chunk_alias::RepeatX(4)),
                 )));
             let pos = hopper_under_a_resting_item(game, 1);
             game.hoppers_catch_items(&FxHashMap::from_iter([(2, None)]));
