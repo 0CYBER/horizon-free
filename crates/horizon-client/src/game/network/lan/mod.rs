@@ -802,18 +802,9 @@ pub(super) fn mob_meta_sync(
             }
             defaults.push((19, serializer::BYTE, Value::Byte(0)));
         }
-        "minecraft:parrot" => {
-            tame_owner_meta(e.owner, meta, defaults);
-            // TamableAnimal.DATA_FLAGS_ID: in the sitting pose 1, tame 4.
-            let flags = i8::from(e.sitting_pose) | if e.tame { 4 } else { 0 };
-            if flags != 0 {
-                meta.push((18, serializer::BYTE, Value::Byte(flags)));
-            }
-            defaults.push((18, serializer::BYTE, Value::Byte(0)));
-        }
         // AbstractNautilus extends TamableAnimal, so its flags and owner take
         // the same entries (its DASH follows at 20, the zombie's variant at 21).
-        "minecraft:nautilus" | "minecraft:zombie_nautilus" => {
+        "minecraft:parrot" | "minecraft:nautilus" | "minecraft:zombie_nautilus" => {
             tame_owner_meta(e.owner, meta, defaults);
             // TamableAnimal.DATA_FLAGS_ID: in the sitting pose 1, tame 4.
             let flags = i8::from(e.sitting_pose) | if e.tame { 4 } else { 0 };
