@@ -1833,8 +1833,9 @@ fn canonical_effect_amplifier(effect: &mut Tag) {
     }
 }
 
-/// `MapDecorations.Entry.CODEC`: a bare type ID uses the default resource namespace.
-/// Keep preserved entry keys and numeric tags intact; this is not registry validation.
+/// `MapDecorations.Entry.CODEC`: the type is an `Identifier`, so a bare or leading-colon ID
+/// uses the default resource namespace. Keep preserved entry keys and numeric tags intact;
+/// this is not registry validation.
 fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     let mut value = tag.clone();
     canonical_nested_number_tags(id, &mut value);
@@ -1845,7 +1846,6 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
             if let Some(Tag::String(kind)) = entry.get_mut("type") {
                 let text = kind.to_string_lossy();
                 if !text.is_empty()
-                    && !text.contains(':')
                     && let Ok(id) = horizon_core::identifier::Identifier::parse(&text)
                 {
                     *kind = id.to_string().as_str().into();
@@ -4769,8 +4769,11 @@ mod tests {
         let expected = parse(
             r#"{"minecraft:map_decorations":{a:{type:"minecraft:mansion",x:10.5d,z:-20.0d,rotation:90.0f},"a+b":{type:"minecraft:red_x",x:-1.25d,z:2.75d,rotation:-45.5f}},"minecraft:custom_data":{keep:7}}"#,
         );
+        let leading = parse(
+            r#"{"minecraft:map_decorations":{a:{type:":mansion",x:10.5d,z:-20.0d,rotation:90.0f},"a+b":{type:":red_x",x:-1.25d,z:2.75d,rotation:-45.5f}},"minecraft:custom_data":{keep:7}}"#,
+        );
         assert!(decode_components(None).1.is_none());
-        for input in [&source, &expected] {
+        for input in [&source, &expected, &leading] {
             let (damage, extra) = decode_components(Some(input));
             assert_eq!(
                 extra.as_ref().unwrap().other("minecraft:map_decorations"),

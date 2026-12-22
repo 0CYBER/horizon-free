@@ -35,6 +35,8 @@ def map_decoration_namespaces(empty_diagnostic=False):
          'map_decorations={bare:{type:"mansion",x:-1.25d,z:2.75d,rotation:-45.5f}}'),
         ('qualified', 'filled_map',
          'map_decorations={qualified:{type:"minecraft:red_x",x:-0.5d,z:-2.25d,rotation:17.25f}}'),
+        ('leading_colon', 'filled_map',
+         'map_decorations={leading:{type:":red_x",x:-3.0d,z:4.5d,rotation:12.25f}}'),
         ('plus_key', 'filled_map',
          'map_decorations={"a+b":{type:"red_x",x:-10.5d,z:20.25d,rotation:180.5f}},custom_data={audit:"keep",counter:7}'),
         ('empty', 'filled_map', 'map_decorations={}'),
