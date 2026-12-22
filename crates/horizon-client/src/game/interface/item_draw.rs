@@ -519,6 +519,7 @@ impl Game<'_> {
                 pos: [s.x.floor() as i32, s.y.floor() as i32, s.z.floor() as i32],
             }),
             runs_normally: true,
+            alias: self.world.chunks.alias().clone(),
         }
     }
     /// The local player as `ItemOwner`; `stack` is the stack drawn, to tell

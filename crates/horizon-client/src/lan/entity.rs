@@ -1303,6 +1303,10 @@ pub struct Entities {
     /// `entity-broadcast-range-percentage` (None: 100), which scales every
     /// type's tracking range (MinecraftServer.getScaledTrackingDistance).
     pub range_percent: Option<i32>,
+    /// The level's chunk alias (`Hub::level_alias`): a client tracks an entity in range at the
+    /// entity's alias nearest it, so two players at two aliases of one place see each other and
+    /// the mobs around them.
+    pub alias: horizon_core::chunk_alias::LevelAlias,
     /// ServerLevel.tick runs the block ticks, the raids and
     /// ServerChunkCache.tick, then the entities, then
     /// ChunkMap.sendEntityChanges: an entity that joined the level before
@@ -1639,7 +1643,7 @@ impl Entities {
             for v in &mut *viewers {
                 if v.entity_id == e.id
                     || v.tracker.is_tracking(e.id)
-                    || !sees(v, &probe, &chunks, &mut [0], None)
+                    || !sees(v, &probe, &chunks, &mut [0], &self.alias, None)
                 {
                     continue;
                 }
@@ -1956,7 +1960,9 @@ impl Entities {
                 &self.is_moved,
                 &self.moved,
             );
-            let (cells_on, stats) = (self.cells.on(), self.cells.stats());
+            // A cell met whole judges distance by its corner at one alias: off with an alias.
+            let (cells_on, stats) = (self.cells.on() && !self.alias.is_some(), self.cells.stats());
+            let alias = &self.alias;
             crate::parallel::par_chunks_mut(&mut players, 16, |players| {
                 let mut held: Vec<u8> = Vec::new();
                 let mut touched: Vec<usize> = Vec::new();
@@ -1990,6 +1996,13 @@ impl Entities {
                             (v.position[2].floor() as i32) >> 4,
                         );
                         for ((&(cx, cz), members), stat) in chunks.iter().zip(members).zip(stats) {
+                            // The chunk's alias nearest the client.
+                            let (ax, az) = alias.nearest_block(
+                                cx * 16 + 8,
+                                cz * 16 + 8,
+                                &[[v.position[0], v.position[2]]],
+                            );
+                            let (cx, cz) = (ax >> 4, az >> 4);
                             if v.sources.is_none()
                                 && ((cx - vx).abs() > reach || (cz - vz).abs() > reach)
                             {
@@ -2008,7 +2021,7 @@ impl Entities {
                                 let index = index as usize;
                                 let p = &probes[index];
                                 if p.id == v.entity_id
-                                    || !sees(v, p, chunks, held, Some(&mut touched))
+                                    || !sees(v, p, chunks, held, alias, Some(&mut touched))
                                 {
                                     continue;
                                 }
@@ -2035,7 +2048,8 @@ impl Entities {
                         for (index, (p, &entity_moved)) in probes.iter().zip(is_moved).enumerate() {
                             let tracks = v.tracker.seen.contains_key(&p.id);
                             let flag = if p.id == v.entity_id
-                                || (entity_moved && !sees(v, p, chunks, held, Some(&mut touched)))
+                                || (entity_moved
+                                    && !sees(v, p, chunks, held, alias, Some(&mut touched)))
                             {
                                 0
                             } else if tracks {
@@ -2061,7 +2075,9 @@ impl Entities {
                         for &index in moved {
                             let p = &probes[index];
                             let tracks = flags[index] & TRACKS != 0;
-                            if p.id != v.entity_id && sees(v, p, chunks, held, Some(&mut touched)) {
+                            if p.id != v.entity_id
+                                && sees(v, p, chunks, held, alias, Some(&mut touched))
+                            {
                                 if !tracks {
                                     flags[index] = SEES;
                                     starts.push(index);
@@ -3735,6 +3751,32 @@ mod tests {
         assert!(!c.trackers[0].is_tracking(7) && !c.trackers[1].is_tracking(7));
         assert_eq!(c.out[0].first(), Some(&removed));
         assert_eq!(level.len(), 1);
+    }
+
+    /// With a chunk alias a zombie 1024 blocks on (the same place at the next alias, X repeating
+    /// every 64 chunks) is in range: clients at two aliases of a place see the same mobs.
+    #[test]
+    fn with_a_chunk_alias_an_entity_is_tracked_at_its_nearest_alias() {
+        let mut level = Entities::default();
+        let mut c = Clients::new();
+        let mut e = state(1024.0 + 3.0);
+        c.tick(&mut level, &[&e]);
+        assert!(
+            !c.trackers[0].is_tracking(7),
+            "no alias: 1024 blocks away is out of range"
+        );
+        level.alias = horizon_core::chunk_alias::LevelAlias::new(Some(std::sync::Arc::new(
+            horizon_core::chunk_alias::RepeatX(64),
+        )));
+        e.position[0] -= 1.0;
+        c.tick(&mut level, &[&e]);
+        assert!(c.trackers[0].is_tracking(7) && c.trackers[1].is_tracking(7));
+        e.position[0] = 512.0;
+        c.tick(&mut level, &[&e]);
+        assert!(
+            !c.trackers[0].is_tracking(7),
+            "512 blocks is far at every alias"
+        );
     }
 
     /// A tracking range a mod gave an entity (`EntityState::tracking_range`, in blocks) replaces

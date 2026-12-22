@@ -135,11 +135,22 @@ impl Game<'_> {
             return;
         }
         let steps = self.push_step_heights();
+        // With a chunk alias a moving piston is kept at its stored position: it pushes at the
+        // alias its players are at, or one beside a player at an alias pushed nothing.
+        let stored: Vec<BlockPos> = pushes.iter().map(|push| push.0).collect();
+        let mut pushes = pushes;
+        let viewers = self.alias_viewers();
+        if !viewers.is_empty() {
+            for push in &mut pushes {
+                let (x, y, z) = self.in_view(&viewers, (push.0.x, push.0.y, push.0.z));
+                push.0 = BlockPos::new(x, y, z);
+            }
+        }
         let targets = self.piston_push_targets(&pushes, &steps);
         let index = self.piston_index();
-        for push in pushes {
+        for (push, pos) in pushes.into_iter().zip(stored) {
             self.push_for_piston(push, &targets, &steps, pricked);
-            self.advance_piston_collision(push.0, &index);
+            self.advance_piston_collision(pos, &index);
         }
     }
 

@@ -100,8 +100,10 @@ impl HopperState {
 
 impl Game<'_> {
     pub(super) fn hopper_cooldown(&self, pos: Pos) -> i32 {
+        // Kept, and saved, at the stored position: `pos` may name any alias.
+        let pos = self.world.block_entities.stored(pos);
         self.hoppers
-            .get(&self.world.block_entities.stored(pos))
+            .get(&pos)
             .map_or_else(
                 || {
                     self.world

@@ -132,9 +132,12 @@ impl<'a> IdlePass<'a> {
     /// described bare: it was in the tracker's last pass at the same place,
     /// carries no passengers (whose ranges widen its own), and every client
     /// within its tracking range already tracks it. Notes it either way.
+    /// Never on a level with a chunk alias: a client tracks an entity there by its nearest alias,
+    /// which the plain distances here do not see (it is still noted).
     pub fn bare(&mut self, hub: &Hub, id: i32, kind: &str, at: &Place) -> bool {
         self.unchanged(id, kind, at, |i| hub.guests[i].tracker.is_tracking(id))
             && hub.riding.passengers(id).is_empty()
+            && !hub.level_alias.is_some()
     }
 
     /// The place the last pass noted for `id`, if it is found where the

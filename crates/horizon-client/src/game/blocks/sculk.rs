@@ -668,6 +668,8 @@ impl Game<'_> {
             }
         };
         for (key, old, new) in writes {
+            // The index holds stored positions (`sculk_listeners_near`).
+            let key = self.world.block_entities.stored(key);
             let (old_kind, new_kind) = (self.kind_of_state(old), self.kind_of_state(new));
             if old_kind == new_kind {
                 continue;
@@ -694,6 +696,34 @@ impl Game<'_> {
                 self.sculk.index.insert(key);
             }
         }
+    }
+    /// The listeners within `radius` of `at`, each at its alias nearest `at`. The index holds
+    /// stored positions; with a chunk alias an event at an alias, or near an aliased edge, is
+    /// looked up around its stored position and its aliases beside the stored chunks.
+    fn sculk_listeners_near(&self, at: [i32; 3], radius: i32) -> Vec<(i32, i32, i32)> {
+        let alias = self.world.chunks.alias();
+        if !alias.is_some() {
+            return self.sculk.index.within(at, radius);
+        }
+        let (sx, sz) = alias.block(at[0], at[2]);
+        let mut images = vec![[sx, at[1], sz]];
+        alias.aliases_near(sx >> 4, sz >> 4, 1, |(cx, cz)| {
+            images.push([
+                sx + ((cx - (sx >> 4)) << 4),
+                at[1],
+                sz + ((cz - (sz >> 4)) << 4),
+            ]);
+        });
+        let mut near = Vec::new();
+        for image in images {
+            for key in self.sculk.index.within(image, radius) {
+                let key = (key.0 + at[0] - image[0], key.1, key.2 + at[2] - image[2]);
+                if !near.contains(&key) {
+                    near.push(key);
+                }
+            }
+        }
+        near
     }
     fn sculk_scan_chunk(&mut self, key: (i32, i32)) {
         let Some(chunk) = self.world.chunks.get(&key).cloned() else {
@@ -1006,7 +1036,7 @@ impl Game<'_> {
         }
         let at = block_of(pos);
         let radius = sculk::notification_radius(event).min(16);
-        let near = self.sculk.index.within(at, radius);
+        let near = self.sculk_listeners_near(at, radius);
         // The wardens and allays that may hear it, in the mobs' order, while
         // the slots taken for the mobs' events hold; else every mob is asked.
         let mobs = self.sculk.mob_slots.as_ref().and_then(|s| {
@@ -1216,7 +1246,8 @@ impl Game<'_> {
         ctx: &Context,
     ) {
         let Some(entity) = self.sculk_entity(key) else {
-            self.sculk.index.remove(&key);
+            let stored = self.world.block_entities.stored(key);
+            self.sculk.index.remove(&stored);
             return;
         };
         let (kind, radius, busy) = (
@@ -1280,6 +1311,14 @@ impl Game<'_> {
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32
         };
         let time = self.world.game_time;
+        // Kept in the listener's stored frame, where it is received: heard through an alias, the
+        // source moves by the same whole chunks the listener does.
+        let stored = self.world.block_entities.stored(key);
+        let pos = [
+            pos[0] + f64::from(stored.0 - key.0),
+            pos[1],
+            pos[2] + f64::from(stored.2 - key.2),
+        ];
         if let Some(entity) = self.sculk_entity(key) {
             entity.vibration.schedule(
                 Info {
@@ -1683,7 +1722,8 @@ impl Game<'_> {
         }
         let time = self.world.game_time;
         let Some(entity) = self.sculk_entity(key) else {
-            self.sculk.index.remove(&key);
+            let stored = self.world.block_entities.stored(key);
+            self.sculk.index.remove(&stored);
             return Ok(());
         };
         match entity.kind {
@@ -2002,7 +2042,8 @@ impl Game<'_> {
         } in standing
         {
             let key = (step.x, step.y, step.z);
-            if !self.sculk.index.contains(&key) {
+            // The listener index is kept by stored position; `key` is where the entity stands.
+            if !self.sculk.index.contains(&self.world.block_entities.stored(key)) {
                 continue;
             }
             let state = self.world.block(key.0, key.1, key.2);
@@ -2465,9 +2506,13 @@ impl Game<'_> {
         // order they were visited in: chunk x, chunk z, section y, then the
         // order they registered in. The first one takes the experience.
         let source = block_of(at);
+        let alias = self.world.chunks.alias().clone();
         let mut candidates: Vec<(f64, (i32, i32, i32), usize, (i32, i32, i32))> = Vec::new();
         for (order, key) in self.sculk.index.iter().copied().enumerate() {
-            if dist_sqr(source, key) > 64 {
+            // The catalyst at its alias nearest the death: the index keeps stored positions.
+            let (nx, nz) = alias.nearest_block(key.0, key.2, &[[at[0], at[2]]]);
+            let near = (nx, key.1, nz);
+            if dist_sqr(source, near) > 64 {
                 continue;
             }
             let is_catalyst = matches!(
@@ -2475,9 +2520,9 @@ impl Game<'_> {
                 Some(BlockEntity::Sculk(e)) if e.kind == SculkKind::Catalyst
             );
             if is_catalyst {
-                let c = center(key);
+                let c = center(near);
                 let d = (at[0] - c[0]).powi(2) + (at[1] - c[1]).powi(2) + (at[2] - c[2]).powi(2);
-                candidates.push((d, (key.0 >> 4, key.2 >> 4, key.1 >> 4), order, key));
+                candidates.push((d, (near.0 >> 4, near.2 >> 4, near.1 >> 4), order, key));
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));

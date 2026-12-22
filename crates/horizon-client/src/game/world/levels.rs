@@ -1449,6 +1449,8 @@ impl Game<'_> {
             }
         } else if let Some(h) = self.lan.as_mut() {
             h.hub.set_dimension(target.id());
+            // The level entered brings its own chunk alias to entity tracking.
+            h.hub.level_alias = self.world.chunks.alias().clone();
         }
         let level = self.level(target.id());
         if let Some(h) = self.lan.as_mut()

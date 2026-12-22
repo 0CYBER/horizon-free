@@ -54,6 +54,10 @@ pub struct Ticks {
     /// The level's chunk alias: a tick or block event at any alias of a position is kept at the
     /// stored position, with that chunk's ticks.
     alias: horizon_core::chunk_alias::LevelAlias,
+    /// Where the level's players stand (x, z), with an alias: a due tick runs at the alias of its
+    /// position nearest them, so what it looks for around itself (an entity on a pressure plate)
+    /// is where they are, not at the stored position (`in_view`).
+    viewers: Vec<[f64; 2]>,
     /// How deep the level is in code vanilla runs with no entity (`onPlace`,
     /// `affectNeighborsAfterRemoval`, `Level.destroyBlock(pos, drop)`,
     /// `TntBlock.prime(level, pos)`): a game event posted there has no source
@@ -97,6 +101,7 @@ impl Ticks {
             handling_tick: 0,
             capture: None,
             alias: Default::default(),
+            viewers: Vec::new(),
             sourceless: 0,
             last_mods_switched: 0,
         }
@@ -269,6 +274,16 @@ impl Ticks {
         for event in queued {
             self.queue_block_event(event);
         }
+    }
+    /// Where the level's players stand (`viewers`).
+    pub fn set_viewers(&mut self, at: impl IntoIterator<Item = [f64; 2]>) {
+        self.viewers.clear();
+        self.viewers.extend(at);
+    }
+    /// `pos` at its alias nearest the nearest player: itself, without an alias.
+    pub fn in_view(&self, mut pos: BlockPos) -> BlockPos {
+        (pos.x, pos.z) = self.alias.nearest_block(pos.x, pos.z, &self.viewers);
+        pos
     }
     /// The stored position `pos` names: itself, without an alias. Every alias of a position
     /// shares its ticks, block events, moving pistons and comparator output.
@@ -685,6 +700,22 @@ mod tests {
         assert!(ticks.has_block_tick(BlockPos::new(3, 5, 1), block));
         assert!(ticks.has_block_tick(BlockPos::new(-61, 5, 1), block));
         assert!(!ticks.has_block_tick(BlockPos::new(4, 5, 1), block));
+    }
+
+    /// A due tick runs at the alias of its position nearest the nearest player: a pressure plate
+    /// stored at x 70 checks for entities at x 1094 while its player stands at x 1100.
+    #[test]
+    fn a_due_tick_runs_at_the_alias_nearest_the_players() {
+        let mut ticks = Ticks::new(0);
+        let plate = BlockPos::new(70, 5, 1);
+        ticks.set_viewers([[1100.0, 0.0]]);
+        assert_eq!(ticks.in_view(plate), plate, "no alias: where it is");
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(64)),
+        )));
+        assert_eq!(ticks.in_view(plate), BlockPos::new(1094, 5, 1));
+        ticks.set_viewers([[-900.0, 0.0], [90.0, 0.0]]);
+        assert_eq!(ticks.in_view(plate), plate);
     }
 
     #[test]

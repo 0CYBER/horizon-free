@@ -44,12 +44,16 @@ fn broadcast_to_player(v: &Viewer, p: &Probe) -> bool {
 /// every player) and in a chunk the client has. `held` remembers for
 /// each of the tick's chunks whether the client has it (0: not looked up
 /// yet, 1: no, 2: yes), so each chunk is looked up once per client.
+///
+/// With a chunk alias the entity is measured at its alias nearest the client, and the client
+/// holds its chunk by the stored chunk.
 #[inline]
 pub(super) fn sees(
     v: &Viewer,
     p: &Probe,
     chunks: &[(i32, i32)],
     held: &mut [u8],
+    alias: &horizon_core::chunk_alias::LevelAlias,
     touched: Option<&mut Vec<usize>>,
 ) -> bool {
     // `ChunkMap.addEntity` never registers a range-0 type, so no client
@@ -61,7 +65,10 @@ pub(super) fn sees(
     let near = match v.sources {
         None => {
             let range = f64::from(p.range.min(v.view_distance * 16));
-            let (dx, dz) = (v.position[0] - p.x, v.position[2] - p.z);
+            let (bx, bz) = (p.x.floor() as i32, p.z.floor() as i32);
+            let (ax, az) = alias.nearest_block(bx, bz, &[[v.position[0], v.position[2]]]);
+            let (px, pz) = (p.x + f64::from(ax - bx), p.z + f64::from(az - bz));
+            let (dx, dz) = (v.position[0] - px, v.position[2] - pz);
             dx * dx + dz * dz <= range * range
         }
         Some(areas) => super::super::viewed_levels::entities::in_reach(
@@ -74,7 +81,14 @@ pub(super) fn sees(
         let idx = p.chunk as usize;
         let slot = &mut held[idx];
         if *slot == 0 {
-            *slot = 1 + u8::from(v.chunks.contains(&chunks[idx]));
+            // By the chunk's key, its stored chunk or its alias nearest the client: which one
+            // the client was sent depends on who moves positions (a mod's packet hook).
+            let (cx, cz) = chunks[idx];
+            let (ax, az) = alias.nearest_block(cx * 16, cz * 16, &[[v.position[0], v.position[2]]]);
+            let has = [(cx, cz), alias.chunk(cx, cz), (ax >> 4, az >> 4)]
+                .iter()
+                .any(|key| v.chunks.contains(key));
+            *slot = 1 + u8::from(has);
             if let Some(touched) = touched {
                 touched.push(idx);
             }

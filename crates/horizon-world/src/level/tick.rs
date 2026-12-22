@@ -2064,9 +2064,10 @@ impl Behaviours {
                 b.sim(level, ticks).fluid_tick(pos)
             });
         } else {
-            let Ok(Some(tick)) = ticks.blocks.next_tick() else {
+            let Ok(Some(mut tick)) = ticks.blocks.next_tick() else {
                 return false;
             };
+            tick.pos = ticks.in_view(tick.pos);
             self.sim(level, ticks).run_due_block_tick(tick);
         }
         true
@@ -2291,14 +2292,16 @@ impl Behaviours {
         tick: ScheduledTick,
         run: impl FnOnce(&Behaviours, &mut L, &mut Ticks, BlockPos, crate::fluid::FluidState) -> bool,
     ) {
-        let state = level.block_state(tick.pos);
-        horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
+        // Queued by stored position: the tick runs at the alias in view.
+        let pos = ticks.in_view(tick.pos);
+        let state = level.block_state(pos);
+        horizon_threads::work::set_chunk(pos.x >> 4, pos.z >> 4);
         horizon_threads::work::set_block(self.block(state).0);
         let fluid = self.fluid(state);
         if TickTypeId(fluid.kind().tick_type_id()) == tick.kind {
             let deferred = super::change_cause::scope(
                 || super::change_cause::ChangeCause::Fluid,
-                || run(self, level, ticks, tick.pos, fluid),
+                || run(self, level, ticks, pos, fluid),
             );
             if deferred {
                 ticks.fluids.defer(tick);

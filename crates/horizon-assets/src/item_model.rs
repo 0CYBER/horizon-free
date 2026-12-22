@@ -1157,6 +1157,19 @@ pub struct LevelState {
     pub respawn: Option<GlobalPos>,
     /// `tickRateManager().runsNormally()`.
     pub runs_normally: bool,
+    /// The level's chunk alias (`horizon_core::chunk_alias`). Positions stored in items, such as
+    /// a lodestone compass's target, name the stored block; a needle points at its alias nearest
+    /// the owner.
+    pub alias: horizon_core::chunk_alias::LevelAlias,
+}
+/// The centre of block column (`x`, `z`) at its alias nearest `owner` (x, z).
+fn nearest_centre(
+    alias: &horizon_core::chunk_alias::LevelAlias,
+    [x, z]: [i32; 2],
+    owner: [f64; 2],
+) -> [f64; 2] {
+    let (x, z) = alias.nearest_block(x, z, &[owner]);
+    [f64::from(x) + 0.5, f64::from(z) + 0.5]
 }
 /// Everything about the surroundings that is not in the stack.
 #[derive(Clone, Debug)]
@@ -2098,11 +2111,12 @@ impl Resolve<'_> {
         };
         let valid = target_pos.as_ref().filter(|t| {
             t.dimension == level.dimension && {
-                let c = [
-                    f64::from(t.pos[0]) + 0.5,
-                    f64::from(t.pos[1]) + 0.5,
-                    f64::from(t.pos[2]) + 0.5,
-                ];
+                let [cx, cz] = nearest_centre(
+                    &level.alias,
+                    [t.pos[0], t.pos[2]],
+                    [owner.position[0], owner.position[2]],
+                );
+                let c = [cx, f64::from(t.pos[1]) + 0.5, cz];
                 let d = [
                     c[0] - owner.position[0],
                     c[1] - owner.position[1],
@@ -2126,10 +2140,11 @@ impl Resolve<'_> {
             let rotation = no_target.value(wobble) + hash as f32 / 2.147_483_6E9;
             return positive_modulo(rotation, 1.0);
         };
-        let center = [
-            f64::from(target.pos[0]) + 0.5,
-            f64::from(target.pos[2]) + 0.5,
-        ];
+        let center = nearest_centre(
+            &level.alias,
+            [target.pos[0], target.pos[2]],
+            [owner.position[0], owner.position[2]],
+        );
         let angle_to_target = ((center[1] - owner.position[2]).atan2(center[0] - owner.position[0])
             / f64::from(std::f32::consts::PI * 2.0)) as f32;
         let owner_y = positive_modulo(owner.visual_rotation_y_degrees / 360.0, 1.0);
@@ -2308,3 +2323,32 @@ mod fluid_container_tests;
 mod foreign_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod alias_compass_tests {
+    use super::nearest_centre;
+    use horizon_core::chunk_alias::{LevelAlias, RepeatX};
+
+    /// A needle points at the alias of its target nearest its owner (X repeating every 1024
+    /// chunks), and at the target itself without an alias.
+    #[test]
+    fn a_needle_points_at_the_alias_nearest_its_owner() {
+        let ring = LevelAlias::new(Some(std::sync::Arc::new(RepeatX(1024))));
+        assert_eq!(
+            nearest_centre(&ring, [100, 5], [16494.5, 0.0]),
+            [16484.5, 5.5]
+        );
+        assert_eq!(
+            nearest_centre(&ring, [100, 5], [-16273.5, 0.0]),
+            [-16283.5, 5.5]
+        );
+        assert_eq!(
+            nearest_centre(&ring, [16000, 5], [10.0, 0.0]),
+            [-383.5, 5.5]
+        );
+        assert_eq!(
+            nearest_centre(&LevelAlias::NONE, [100, 5], [16494.5, 0.0]),
+            [100.5, 5.5]
+        );
+    }
+}

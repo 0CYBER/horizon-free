@@ -366,7 +366,7 @@ impl Game<'_> {
         if self.world.block_entities.is_asleep(&pos)
             || !self.world.block_entities.is_live(slot)
             || !self.block_ticking_at(pos.0, pos.2)
-            || !self.border.contains(f64::from(pos.0), f64::from(pos.2))
+            || !self.border_holds(&self.alias_viewers(), pos.0, pos.2)
             || !self.launches(pos)
             || (self.native_authoritative()
                 && crate::game::code_block_owners::suppressed(
@@ -435,6 +435,10 @@ impl Game<'_> {
         // mid-pass, so it keeps the start-of-pass copy.
         let levels = this.tickets.levels();
         let snapshot = S::RECHECK.then(|| this.block_ticking_area());
+        // With a chunk alias each block entity ticks at the alias its players are at: kept at its
+        // stored position, a spawner or beacon beside a player at an alias looked for players at
+        // the stored one and found none. Everything keyed by a block takes any alias.
+        let viewers = this.alias_viewers();
         this.spawner_tick_positions.clear();
         this.trial_spawner_tick_positions.clear();
         this.item_columns = Some(Default::default());
@@ -492,7 +496,7 @@ impl Game<'_> {
             // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`).
             if this.world.block_entities.is_asleep(&pos)
                 || !this.world.block_entities.is_live(ticker)
-                || !this.border.contains(f64::from(pos.0), f64::from(pos.2))
+                || !this.border_holds(&viewers, pos.0, pos.2)
             {
                 continue;
             }
@@ -551,6 +555,7 @@ impl Game<'_> {
             {
                 continue;
             }
+            let pos = this.in_view(&viewers, pos);
             horizon_threads::work::set_chunk(chunk.0, chunk.1);
             horizon_threads::work::set_entity(horizon_threads::work::entity_id(
                 this.world.block_entities.get(&pos).map_or("", ticker_name),
@@ -686,6 +691,7 @@ impl Game<'_> {
         let mut pushes = Vec::new();
         let mut gone = Vec::new();
         let positions: Vec<[i32; 3]> = self.be_anims.shulkers.keys().copied().collect();
+        let viewers = self.alias_viewers();
         for pos in positions {
             let state = self.world.block(pos[0], pos[1], pos[2]);
             let Some(Ticker::Shulker { facing }) = self.be_anims.ticker(state.0) else {
@@ -693,7 +699,7 @@ impl Game<'_> {
                 continue;
             };
             if !block_ticking_at(&levels, &self.world.entities_pending, pos[0], pos[2])
-                || !self.border.contains(f64::from(pos[0]), f64::from(pos[2]))
+                || !self.border_holds(&viewers, pos[0], pos[2])
             {
                 continue;
             }

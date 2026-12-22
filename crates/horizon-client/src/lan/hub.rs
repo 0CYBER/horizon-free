@@ -593,6 +593,9 @@ pub struct Hub {
     pub ops: std::collections::HashMap<u128, u8>,
     /// `entity-broadcast-range-percentage` (dedicated servers).
     pub entity_range_percent: i32,
+    /// The chunk alias of the level in place, which the game sets each tick: entity tracking
+    /// measures range to the alias of an entity nearest each player (`Entities::alias`).
+    pub level_alias: horizon_core::chunk_alias::LevelAlias,
     /// `spawn-protection` (dedicated servers): the radius around the world
     /// spawn that only operators may change.
     pub spawn_protection: i32,
@@ -1358,6 +1361,7 @@ impl Hub {
             stepping: 0,
             ops: Default::default(),
             entity_range_percent: 100,
+            level_alias: Default::default(),
             spawn_protection: 0,
             chat_spam_threshold: 0,
             command_spam_threshold: 0,
@@ -5724,6 +5728,7 @@ impl Hub {
             (dimension, &mut views),
         );
         level.range_percent = Some(self.entity_range_percent);
+        level.alias = self.level_alias.clone();
         let mut lost_cameras = Vec::new();
         if !disguise_dirty.is_empty() {
             let uuids: Vec<u128> = disguise_dirty.iter().map(|d| d.0).collect();

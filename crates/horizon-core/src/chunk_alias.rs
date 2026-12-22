@@ -23,6 +23,13 @@ pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
     /// a place at stored positions asks a stored chunk's nearness at these as well (streaming
     /// keeps a chunk across an aliased edge from the player).
     fn aliases_near(&self, cx: i32, cz: i32, reach: i32, out: &mut dyn FnMut([i32; 2]));
+    /// The alias of stored chunk (`cx`, `cz`) nearest block point `near` (x, z): the copy meant
+    /// when a thing kept at a stored position (a block tick, a piston, a lodestone) acts on
+    /// entities, which stay wherever they walked. Itself, by default.
+    fn nearest(&self, cx: i32, cz: i32, near: [f64; 2]) -> [i32; 2] {
+        let _ = near;
+        [cx, cz]
+    }
 }
 
 /// A level's chunk alias, or none: what storage keys by. Cheap to clone.
@@ -70,6 +77,34 @@ impl LevelAlias {
             alias.aliases_near(cx, cz, reach, &mut |[x, z]| out((x, z)));
         }
     }
+    /// Block column (`x`, `z`) at its alias nearest the nearest of `near` (block points, such as
+    /// the players): where something kept at a stored position acts on entities. Itself without
+    /// an alias or points.
+    pub fn nearest_block(&self, x: i32, z: i32, near: &[[f64; 2]]) -> (i32, i32) {
+        let Some(alias) = &self.0 else {
+            return (x, z);
+        };
+        let (cx, cz) = (x >> 4, z >> 4);
+        let [sx, sz] = alias.stored(cx, cz);
+        let mut best: Option<(f64, i32, i32)> = None;
+        // The chunk whose centre is nearest the point moved by the block's place in its chunk is
+        // the one whose copy of the block is nearest the point.
+        let local = |b: i32| f64::from(b & 15) + 0.5 - 8.0;
+        let (ox, oz) = (local(x), local(z));
+        for &point in near {
+            let [ix, iz] = alias.nearest(sx, sz, [point[0] - ox, point[1] - oz]);
+            let (bx, bz) = (x + ((ix - cx) << 4), z + ((iz - cz) << 4));
+            let (dx, dz) = (
+                f64::from(bx) + 0.5 - point[0],
+                f64::from(bz) + 0.5 - point[1],
+            );
+            let d = dx * dx + dz * dz;
+            if best.is_none_or(|(b, ..)| d < b) {
+                best = Some((d, bx, bz));
+            }
+        }
+        best.map_or((x, z), |(_, bx, bz)| (bx, bz))
+    }
     /// The stored block column block column (`x`, `z`) names: moved by its chunk's offset.
     #[inline(always)]
     pub fn block(&self, x: i32, z: i32) -> (i32, i32) {
@@ -107,6 +142,13 @@ impl ChunkAlias for RepeatX {
             }
             x += period;
         }
+    }
+    fn nearest(&self, cx: i32, cz: i32, near: [f64; 2]) -> [i32; 2] {
+        let (period, middle) = (f64::from(self.0 * 16), f64::from(cx * 16) + 8.0);
+        [
+            cx + ((near[0] - middle) / period).round() as i32 * self.0,
+            cz,
+        ]
     }
 }
 
@@ -179,5 +221,29 @@ mod tests {
         near.clear();
         ring.aliases_near(0, 5, 5, |at| near.push(at));
         assert_eq!(near, [(-4, 5), (4, 5), (8, 5)]);
+    }
+
+    /// A stored block is meant at its alias nearest the nearest player; without an alias, or with
+    /// no player, where it is.
+    #[test]
+    fn a_stored_block_is_meant_at_its_alias_nearest_the_nearest_player() {
+        // X repeats every 64 chunks (1024 blocks).
+        let ring = LevelAlias::new(Some(Arc::new(RepeatX(64))));
+        assert_eq!(ring.nearest_block(100, 7, &[[1124.5, 0.0]]), (1124, 7));
+        assert_eq!(ring.nearest_block(100, 7, &[[-1000.0, 0.0]]), (-924, 7));
+        assert_eq!(ring.nearest_block(1000, 7, &[[10.0, 0.0]]), (-24, 7));
+        // The nearest of two players: the one 300 blocks off, not the one 600 off.
+        assert_eq!(
+            ring.nearest_block(100, 7, &[[-500.0, 0.0], [400.0, 0.0]]),
+            (100, 7)
+        );
+        assert_eq!(ring.nearest_block(100, 7, &[]), (100, 7));
+        // By the block, not its chunk's centre: block 64 is nearer 35 than block 0 is.
+        let small = LevelAlias::new(Some(Arc::new(RepeatX(4))));
+        assert_eq!(small.nearest_block(0, 0, &[[35.0, 0.5]]), (64, 0));
+        assert_eq!(
+            LevelAlias::NONE.nearest_block(100, 7, &[[1124.5, 0.0]]),
+            (100, 7)
+        );
     }
 }

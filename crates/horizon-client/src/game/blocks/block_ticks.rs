@@ -36,6 +36,9 @@ impl Game<'_> {
             self.block_ticks
                 .set_alias(self.world.chunks.alias().clone());
         }
+        // Due ticks run at the alias the players are at (`Ticks::in_view`).
+        let viewers = self.alias_viewers();
+        self.block_ticks.set_viewers(viewers);
         // ServerChunkCache.tick: the tickets that time out.
         let spawn_before = self.tickets.player_spawn_tickets().len();
         let world = &self.world;
