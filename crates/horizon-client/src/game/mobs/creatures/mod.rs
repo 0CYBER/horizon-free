@@ -1651,7 +1651,7 @@ impl Game<'_> {
         // its tick (see `lent` below).
         let mut spare = guests.first().map(|g| g.1.clone());
         let mut bindings = match self.lan.as_mut() {
-            Some(host) if !guests.is_empty() => std::mem::take(&mut host.mob_players),
+            Some(host) => std::mem::take(&mut host.mob_players),
             _ => Default::default(),
         };
         // The guests' entity ids by connection, for the shulker bullets fired
@@ -1714,7 +1714,7 @@ impl Game<'_> {
         lent.give_back(&mut self.world);
         self.last_hurt_by_player = player_credit;
         if let Some(host) = self.lan.as_mut()
-            && !guests.is_empty()
+            && (!guests.is_empty() || !bindings.is_empty())
         {
             // A set: a scan of every mob for each binding is quadratic, and a
             // server's loaded mobs run into the thousands.
@@ -3649,6 +3649,9 @@ impl Game<'_> {
                     // player target is the one the alerting mob saw when it sent this, not
                     // the receiver's nearest, nor whom an earlier alert in the batch rebound
                     // the alerting mob to.
+                    if !self.accepts_mob_alert(mob, target, player) {
+                        continue;
+                    }
                     let previous_angry = self.mobs.iter().find(|m| m.id == mob).and_then(|m| {
                         (m.extra.anger > 0)
                             .then_some(m.extra.piglin.angry_at)

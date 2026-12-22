@@ -486,6 +486,9 @@ pub struct Ai {
     pub zza: f32,
     pub speed: f32,
     pub target: Option<Who>,
+    /// Last guest lent to this mob. Only used to reconnect the same combat
+    /// binding when a player returns on a new connection.
+    pub guest_identity: Option<(u32, [i32; 4])>,
     pub last_hurt_by: Option<Who>,
     pub last_hurt_by_time: i32,
     /// The bare UUID of an unresolved `lastHurtByMob` (see `hurt_by`).
@@ -1115,6 +1118,12 @@ pub fn hostile_species(s: Species) -> bool {
 /// invulnerable ability is off stays its target (the sweep goal keeps its own
 /// creative check in `canContinueToUse`).
 pub(super) fn drop_invalid_player_target(m: &mut Mob, w: &MobWorld) {
+    // A group alert can assign a target with no target goal running to
+    // release it. Leave persistent anger and kill credit to their own timers.
+    if m.ai.target == Some(Who::Player) && w.selected_player().is_none_or(|p| !p.alive) {
+        m.set_ai_target(w, None);
+        return;
+    }
     let phantom = m.species() == Species::Phantom;
     if m.ai.target == Some(Who::Player)
         && w.selected_player().is_some_and(|p| {
@@ -1222,6 +1231,9 @@ pub fn tick_until_consumption(
         m.ai.last_hurt_by_player_ref = None;
     }
     drop_invalid_player_target(m, w);
+    if m.species() == Species::ZombifiedPiglin {
+        super::undead::validate_piglin_anger(m, w);
+    }
     // Mob.tick pre-update hooks (Creeper.tick swells before super.tick).
     pre_tick(m, w, events);
     if m.removed {

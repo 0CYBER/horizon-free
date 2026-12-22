@@ -19,7 +19,6 @@ impl Game<'_> {
         &mut self,
         alert: horizon_client::mobs::undead::PiglinAlert,
     ) {
-        use horizon_client::mobs::Who;
         let horizon_client::mobs::undead::PiglinAlert {
             mob,
             source,
@@ -30,6 +29,20 @@ impl Game<'_> {
             .as_ref()
             .and_then(|host| host.mob_players.get(&source).copied())
             .or(self.lan_acting);
+        if self.accepts_mob_alert(mob, target, player) {
+            self.set_event_ai_target(mob, Some(target), player);
+        }
+    }
+
+    /// The snapshot used to queue a group alert can precede the recipient's
+    /// own turn, a direct retaliation, or another group's alert.
+    pub(super) fn accepts_mob_alert(
+        &self,
+        mob: u32,
+        target: horizon_client::mobs::Who,
+        player: Option<u32>,
+    ) -> bool {
+        use horizon_client::mobs::Who;
         let target_team = match target {
             Who::Mob(id) => self.mob_team(id),
             Who::Player => match player {
@@ -39,17 +52,21 @@ impl Game<'_> {
                 None => self.player_team(),
             },
         };
-        if target == Who::Mob(mob)
-            || horizon_client::scoreboard::teams_allied(self.mob_team(mob), target_team)
-            || self
+        target != Who::Mob(mob)
+            && !horizon_client::scoreboard::teams_allied(self.mob_team(mob), target_team)
+            && self
                 .mobs
                 .iter()
                 .find(|other| other.id == mob)
-                .is_none_or(|other| other.ai.target.is_some())
-        {
-            return;
-        }
-        self.set_event_ai_target(mob, Some(target), player);
+                .is_some_and(|other| {
+                    // A piglin can already be chasing the offered mob while
+                    // its ANGRY_AT memory still points to a different mob.
+                    let refresh = matches!(target, Who::Mob(_))
+                        && matches!(other.species(), Species::Piglin | Species::PiglinBrute)
+                        && other.ai.target == Some(target)
+                        && (other.extra.anger == 0 || other.extra.piglin.angry_at != Some(target));
+                    other.alive() && (other.ai.target.is_none() || refresh)
+                })
     }
     /// The `ANGRY_AT` a piglin or brute held when an offer arrived, while
     /// its anger counter stands (the snapshot's rule as well).
@@ -737,6 +754,13 @@ mod tests {
             // player 13, its nearest.
             let host = game.lan.as_mut().unwrap();
             host.mob_players.insert(9002, 13);
+            let previous = game.guest_identity(13).unwrap().0;
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9002)
+                .unwrap()
+                .ai
+                .guest_identity = Some((13, previous));
             game.handle_mob_events(vec![MobEvent::SetTarget {
                 mob: 9002,
                 target: Who::Player,
@@ -749,6 +773,31 @@ mod tests {
                 game.lan.as_ref().unwrap().mob_players.get(&9002),
                 Some(&12),
                 "the alerted piglin goes for player 12, who hit the first one"
+            );
+            // Another source queued an alert from the same idle snapshot.
+            game.handle_mob_events(vec![MobEvent::SetTarget {
+                mob: 9002,
+                target: Who::Player,
+                player: Some(13),
+            }])
+            .unwrap();
+            assert_eq!(game.lan.as_ref().unwrap().mob_players.get(&9002), Some(&12));
+
+            // Reconnect before the recipient borrows the attacker's view.
+            game.guest_disconnected(12);
+            let host = game.lan.as_mut().unwrap();
+            let index = host.hub.guests.iter().position(|g| g.conn == 12).unwrap();
+            let old = host.hub.guests.remove(index);
+            let mut returning = guest(14);
+            returning.uuid = old.uuid;
+            returning.loaded = true;
+            returning.position = old.position;
+            host.hub.guests.push(returning);
+            let views = game.lan_guest_views();
+            let alerted = game.mobs.iter().find(|m| m.id == 9002).unwrap();
+            assert_eq!(
+                crate::game::lan_mobs::player_for(alerted, None, &views, Some(12)).0,
+                Some(14)
             );
         });
     }

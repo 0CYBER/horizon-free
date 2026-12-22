@@ -703,6 +703,23 @@ fn drowned_close_to_next_pos(m: &Mob) -> bool {
     })
 }
 /// Zombie drowning conversion (Zombie.DrowningTracker) and husk -> zombie.
+/// An alert can set a target before a target goal owns it. A disconnected
+/// player or a removed mob must not refresh anger forever. Run before target
+/// selection so an expired memory cannot restart pursuit after a chunk pause.
+pub(super) fn validate_piglin_anger(m: &mut Mob, w: &super::MobWorld) {
+    if let Some(Who::Mob(id)) = m.ai.target
+        && w.target_info(Who::Mob(id)).is_none_or(|t| !t.alive)
+    {
+        m.set_ai_target(w, None);
+    }
+    if m.ai.target.is_none()
+        && m.extra.anger == 0
+        && (m.extra.angry_at.is_some() || m.extra.angry_at_ref.is_some())
+    {
+        super::neutral_anger::stop(m);
+    }
+}
+
 /// `ZombifiedPiglin.customServerAiStep`: faster and loud while angry,
 /// forgetting the player when the anger runs out, rallying the others.
 fn zombified_piglin_step(m: &mut Mob, cx: &mut Cx) {
@@ -728,10 +745,7 @@ fn zombified_piglin_step(m: &mut Mob, cx: &mut Cx) {
         }
         if m.extra.anger == 0 && m.ai.target.is_none() {
             m.set_ai_target(cx.w, None);
-            m.extra.angry_at = None;
-            m.extra.angry_at_ref = None;
-            m.extra.anger_end = -1;
-            m.extra.anger_time = None;
+            super::neutral_anger::stop(m);
             m.extra.flag2 = false;
         }
     } else if has_speed {
@@ -1942,6 +1956,51 @@ mod turtle_egg_tests {
     use super::*;
     use crate::mobs::world::with_built_test_world;
     use std::sync::Arc;
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_alerted_target_expires_without_a_player() {
+        let floor = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in 0..16 {
+                for z in 0..16 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+        };
+        let ran = with_built_test_world(&[], floor, |w, types| {
+            let mut w = w.clone();
+            w.daylight = false;
+            let kind = Arc::new(types.types["minecraft:zombified_piglin"].clone());
+            let mut mob = Mob::new(2, kind, Vec3::new(8.5, 64.0, 5.5), 0.0);
+            mob.on_ground = true;
+            let mut test_level = crate::health::TestLevel::new(0);
+            let level = &mut test_level.level();
+            let mut events = Vec::new();
+            // A group alert, with no target goal owning the target yet.
+            w.player = Some(crate::mobs::world::test_player(Vec3::new(13.5, 64.0, 2.5)));
+            mob.set_target(Some(Who::Player));
+            w.game_time += 1;
+            mob.tick(&w, level, &mut events);
+            assert!(mob.extra.anger > 0);
+            // Disconnect before the nearest-player goal ever acquires the attacker.
+            w.player = None;
+            w.game_time += 1;
+            mob.tick(&w, level, &mut events);
+            assert_eq!(mob.ai.target, None);
+            assert!(mob.extra.anger > 0);
+            // The area stops ticking until after the anger deadline.
+            w.game_time += 800;
+            mob.tick(&w, level, &mut events);
+            assert_eq!(mob.extra.angry_at, None);
+            assert_eq!(mob.extra.anger, 0);
+        });
+        assert!(ran, "vanilla data is missing");
+    }
 
     /// The pitch of the `entity.turtle.egg_break` sound the goal plays on the
     /// tick it breaks the egg, and the level random's next draw afterwards,

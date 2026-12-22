@@ -548,6 +548,18 @@ impl Game<'_> {
 
     pub(in crate::game) fn guest_disconnected(&mut self, conn: u32) {
         self.guest_remove_menus(conn, MenuRemoval::Disconnected);
+        // A hit, alert or target switch can rebind a mob between its last
+        // player view and logout. Remember the final binding before the
+        // connection disappears, whichever tick path produced it.
+        if let Some((uuid, _)) = self.guest_identity(conn)
+            && let Some(host) = &self.lan
+        {
+            for mob in &mut self.mobs {
+                if host.mob_players.get(&mob.id) == Some(&conn) {
+                    mob.ai.guest_identity = Some((conn, uuid));
+                }
+            }
+        }
     }
 
     pub(super) fn guest_remove_menus(&mut self, conn: u32, removal: MenuRemoval) {
