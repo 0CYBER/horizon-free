@@ -326,6 +326,10 @@ worldgen/feature block-property checks; unset inherits the template. The held-ow
 inherits the template's rule. Setting the field replaces the template's rule outright (even a leaves or bars
 rule), so leaf and ice graphics modes then follow the declared rule instead of the template class.
 
+`redstone_conductor` sets `BlockBehaviour.Properties.isRedstoneConductor` (`true` or `false`) in both the block
+behaviour flags (redstone simulation, block-state queries, chests, minecarts) and mob data flags; unset inherits the
+template.
+
 `dynamic_light: true` makes a block's light depend on where it is, not only on its state
 (`IBlockExtension.hasDynamicLightEmission`): a lamp that glows only on a powered rail, a crystal brighter deeper
 down. Its parts answer `BlockPart::light_emission` with the light a cell emits, and `light` (or `state_light`) is

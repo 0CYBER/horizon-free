@@ -1,0 +1,3 @@
+ids = ["method:Hooks::blocks", "type:Block", "type:BlockProperties"]
+why = "Adds optional redstone_conductor field to BlockProperties (embedded in Block) so declared blocks can explicitly enable or disable redstone conduction instead of inheriting their template."
+migrate = "Rebuild native and wasm mods against the new SDK; BlockProperties::default() leaves redstone_conductor as None, preserving template inheritance."

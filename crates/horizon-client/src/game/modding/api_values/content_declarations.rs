@@ -359,6 +359,7 @@ mod tests {
                 ignited_by_lava: Some(true),
                 replaceable: Some(true),
                 skip_same_block_faces: Some(true),
+                redstone_conductor: Some(false),
                 ..Default::default()
             };
             draft.state_properties =
@@ -393,6 +394,7 @@ mod tests {
                 ignited_by_lava: Some(true),
                 replaceable: Some(true),
                 skip_same_block_faces: Some(true),
+                redstone_conductor: Some(false),
                 ..Default::default()
             }
         );

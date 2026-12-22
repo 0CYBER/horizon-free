@@ -212,6 +212,9 @@ pub struct BlockProperties {
     /// `true`: hide faces against another state of the same block (`same_block`); `false`:
     /// disable same-block face skipping (`never`); unset inherits the template's render rule.
     pub skip_same_block_faces: Option<bool>,
+    /// Whether this block conducts redstone power (`BlockBehaviour.Properties.isRedstoneConductor`);
+    /// unset inherits the template.
+    pub redstone_conductor: Option<bool>,
 }
 
 /// Vanilla's `NoteBlockInstrument`, by its constant's name.
@@ -4052,7 +4055,7 @@ capabilities = ["registries"]
         for expected in NoteInstrument::ALL {
             let name = expected.name();
             let text = format!(
-                r#"{{"template":"minecraft:stone","properties":{{"instrument":"{name}","ignited_by_lava":true,"replaceable":true,"skip_same_block_faces":true}}}}"#
+                r#"{{"template":"minecraft:stone","properties":{{"instrument":"{name}","ignited_by_lava":true,"replaceable":true,"skip_same_block_faces":true,"redstone_conductor":false}}}}"#
             );
             let files: &[(&str, &[u8])] = &[("data/ruby/horizon/block/tone.json", text.as_bytes())];
             let content = hmod("instrument", MANIFEST_TEXT, files).unwrap();
@@ -4062,6 +4065,7 @@ capabilities = ["registries"]
             assert_eq!(props.ignited_by_lava, Some(true));
             assert_eq!(props.replaceable, Some(true));
             assert_eq!(props.skip_same_block_faces, Some(true));
+            assert_eq!(props.redstone_conductor, Some(false));
         }
     }
 

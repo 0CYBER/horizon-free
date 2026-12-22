@@ -89,6 +89,7 @@ impl TryIntoEngine<()> for mod_api::BlockProperties {
             ignited_by_lava: self.ignited_by_lava,
             replaceable: self.replaceable,
             skip_same_block_faces: self.skip_same_block_faces,
+            redstone_conductor: self.redstone_conductor,
         })
     }
 }

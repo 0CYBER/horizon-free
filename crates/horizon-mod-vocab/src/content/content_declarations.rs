@@ -51,6 +51,9 @@ pub struct BlockProperties {
     /// `true`: hide faces against another state of the same block (`same_block`); `false`:
     /// disable same-block face skipping (`never`); unset inherits the template's render rule.
     pub skip_same_block_faces: Option<bool>,
+    /// Whether this block conducts redstone power (`BlockBehaviour.Properties.isRedstoneConductor`);
+    /// unset inherits the template.
+    pub redstone_conductor: Option<bool>,
 }
 
 /// PushReaction in a load-time content declaration.

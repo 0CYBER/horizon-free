@@ -209,6 +209,21 @@ pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) {
                 }
             }
         }
+        if let Some(conductor) = b.decl.properties.redstone_conductor {
+            let bit = u64::from(horizon_world::level::data::state_flags::CONDUCTOR);
+            let first = b.rename.first as usize;
+            if let Some(slice) = state_rows.get_mut(first..first + b.order.len()) {
+                for row in slice {
+                    if let J::Arr(cols) = row
+                        && let Some(J::Num(flags)) = cols.get_mut(1)
+                        && let Some(bits) = flags.as_u64()
+                    {
+                        let updated = if conductor { bits | bit } else { bits & !bit };
+                        *flags = updated.into();
+                    }
+                }
+            }
+        }
         if b.declared_waterlogged {
             for (index, (_, combo)) in b.state_combinations().enumerate() {
                 if is_wet_combo(combo)
@@ -257,6 +272,21 @@ pub(super) fn patch_mob_data(blocks: &[NewBlock<'_>], doc: &mut J) {
         return;
     };
     for b in blocks {
+        if let Some(conductor) = b.decl.properties.redstone_conductor {
+            let bit = u64::from(crate::mobs::data::REDSTONE_CONDUCTOR);
+            let first = b.rename.first as usize;
+            if let Some(slice) = list.get_mut(first..first + b.order.len()) {
+                for row in slice {
+                    if let J::Arr(cols) = row
+                        && let Some(J::Num(flags)) = cols.get_mut(1)
+                        && let Some(bits) = flags.as_u64()
+                    {
+                        let updated = if conductor { bits | bit } else { bits & !bit };
+                        *flags = updated.into();
+                    }
+                }
+            }
+        }
         if !b.declared_waterlogged {
             continue;
         }
