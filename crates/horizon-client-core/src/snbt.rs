@@ -290,7 +290,7 @@ pub fn java_hash_order(
         "id",
         "count",
         "components",
-        // Entity.saveWithoutId.
+        // Entity.saveWithoutId (before addAdditionalSaveData).
         "Pos",
         "Motion",
         "Rotation",
@@ -300,6 +300,7 @@ pub fn java_hash_order(
         "OnGround",
         "Invulnerable",
         "PortalCooldown",
+        "invulnerable_time",
         "UUID",
         "CustomName",
         "CustomNameVisible",
@@ -310,7 +311,6 @@ pub fn java_hash_order(
         "HasVisualFire",
         "Tags",
         "data",
-        "Passengers",
         // LivingEntity.addAdditionalSaveData.
         "Health",
         "HurtTime",
@@ -329,8 +329,51 @@ pub fn java_hash_order(
         "ticks_since_last_hurt_by_mob",
         "equipment",
         "locator_bar_icon",
-        // ArmorStand.
+        // Mob.addAdditionalSaveData.
+        "CanPickUpLoot",
+        "PersistenceRequired",
+        "drop_chances",
+        "leash",
+        "home_radius",
+        "home_pos",
+        "LeftHanded",
+        "DeathLootTable",
+        "DeathLootTableSeed",
+        "NoAI",
+        // AgeableMob / Animal / TamableAnimal / NeutralMob.
+        "Age",
+        "ForcedAge",
+        "AgeLocked",
+        "InLove",
+        "LoveCause",
+        // ItemEntity (Health and Age above) and EvokerFangs (before Owner).
+        "PickupDelay",
+        "Thrower",
+        "Warmup",
+        // Shared by TamableAnimal, ItemEntity, Projectile and EvokerFangs.
+        "Owner",
+        "Sitting",
+        "anger_end_time",
+        "angry_at",
+        // Projectile / AbstractHurtingProjectile.
+        "LeftOwner",
+        "HasBeenShot",
+        "can_break",
+        "acceleration_power",
+        // Painting / BlockAttachedEntity / ItemFrame (before ArmorStand Invisible).
+        "facing",
+        "block_pos",
+        "variant",
+        "Item",
+        "ItemRotation",
+        "ItemDropChance",
+        "Facing",
+        // LargeFireball / WitherSkull.
+        "ExplosionPower",
+        "dangerous",
+        // ArmorStand (Invisible also in ItemFrame).
         "Invisible",
+        "Fixed",
         "Small",
         "ShowArms",
         "DisabledSlots",
@@ -345,12 +388,81 @@ pub fn java_hash_order(
         "immovable",
         "description",
         "hide_description",
-        // Interaction.addAdditionalSaveData.
+        // Display / Interaction.
+        "transformation",
+        "billboard",
+        "interpolation_duration",
+        "teleport_duration",
+        "view_range",
+        "shadow_radius",
+        "shadow_strength",
         "width",
         "height",
+        "glow_color_override",
+        "brightness",
         "attack",
         "interaction",
         "response",
+        // Zombie / Creeper.
+        "IsBaby",
+        "CanBreakDoors",
+        "InWaterTime",
+        "DrownedConversionTime",
+        "powered",
+        "Fuse",
+        "ExplosionRadius",
+        "ignited",
+        // ExperienceOrb (Health and Age above).
+        "Value",
+        "Count",
+        // PrimedTnt / MinecartTNT.
+        "fuse",
+        "block_state",
+        "explosion_power",
+        "explosion_speed_factor",
+        "owner",
+        // FallingBlockEntity.
+        "BlockState",
+        "Time",
+        "DropItem",
+        "HurtEntities",
+        "FallHurtAmount",
+        "FallHurtMax",
+        "TileEntityData",
+        "CancelDrop",
+        // AbstractArrow / ThrownTrident / OminousItemSpawner.
+        "life",
+        "inBlockState",
+        "shake",
+        "inGround",
+        "pickup",
+        "damage",
+        "crit",
+        "PierceLevel",
+        "SoundEvent",
+        "item",
+        "weapon",
+        "DealtDamage",
+        "spawn_item_after_ticks",
+        // FireworkRocketEntity.
+        "Life",
+        "LifeTime",
+        "FireworksItem",
+        "ShotAtAngle",
+        // ShulkerBullet.
+        "Target",
+        "Dir",
+        "Steps",
+        "TXD",
+        "TYD",
+        "TZD",
+        // AbstractMinecart.
+        "DisplayState",
+        "DisplayOffset",
+        "FlippedRotation",
+        "HasTicked",
+        // Entity.saveWithoutId (written after addAdditionalSaveData).
+        "Passengers",
     ];
     // BlockEntity.saveMetadata writes the position after the entity's data.
     const AFTER: &[&str] = &["x", "y", "z"];
@@ -622,6 +734,43 @@ mod tests {
         let long = parse_snbt("{l:[{a:1},{b:2}]}").unwrap().0;
         assert_eq!(pretty(&long).plain(), "{l: [{a: 1}, {b: 2}]}");
     }
+    #[test]
+    fn mob_compound_orders_entity_living_mob_subclass_and_extra_fields() {
+        // At table capacity 32 (13..=24 entries):
+        // - bucket 15: `invulnerable_time` (Entity) before `TicksFrozen` (Entity)
+        // - bucket 26: `attributes` (LivingEntity) before `PersistenceRequired` (Mob)
+        //   before `DeathLootTable` (Mob)
+        // - bucket 12: `PortalCooldown` (Entity) before `AbsorptionAmount` (LivingEntity)
+        //   before `NoAI` (Mob) before `InWaterTime` (Zombie) before retained extra `Extra_v`
+        let tag = parse_snbt(
+            r#"{AbsorptionAmount:0.0f,Air:300s,Brain:{memories:{}},DeathLootTable:"minecraft:entities/zombie",DeathTime:0s,Extra_v:1b,FallFlying:0b,Fire:0s,Health:20.0f,HurtTime:0s,InWaterTime:5,Invulnerable:0b,Motion:[0.0d,0.0d,0.0d],NoAI:1b,OnGround:1b,PersistenceRequired:1b,PortalCooldown:0,Pos:[0.5d,64.0d,0.5d],Rotation:[0.0f,0.0f],TicksFrozen:10,UUID:[I;1,2,3,4],attributes:[],invulnerable_time:4}"#,
+        )
+        .unwrap()
+        .0;
+        let rendered = pretty(&tag).plain();
+        let pos = |needle: &str| {
+            rendered
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing `{needle}` in: {rendered}"))
+        };
+        assert!(
+            pos("invulnerable_time:") < pos("TicksFrozen:"),
+            "expected `invulnerable_time` before `TicksFrozen` in bucket 15, got: {rendered}"
+        );
+        assert!(
+            pos("attributes:") < pos("PersistenceRequired:")
+                && pos("PersistenceRequired:") < pos("DeathLootTable:"),
+            "expected `attributes` -> `PersistenceRequired` -> `DeathLootTable` in bucket 26, got: {rendered}"
+        );
+        assert!(
+            pos("PortalCooldown:") < pos("AbsorptionAmount:")
+                && pos("AbsorptionAmount:") < pos("NoAI:")
+                && pos("NoAI:") < pos("InWaterTime:")
+                && pos("InWaterTime:") < pos("Extra_v:"),
+            "expected Entity -> LivingEntity -> Mob -> Zombie -> extra order in bucket 12, got: {rendered}"
+        );
+    }
+
     #[test]
     fn block_entity_metadata_follows_its_fields() {
         // A conduit's `/data get block`, as vanilla 26.3 printed it: `Target`
