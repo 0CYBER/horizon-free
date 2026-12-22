@@ -95,10 +95,9 @@ impl Pending {
                 "minecraft:note_block_sound",
                 "minecraft:custom_name",
             ],
-            BlockEntity::Skull(_) => &["minecraft:custom_name"],
             BlockEntity::Beehive(_) => &["minecraft:bees"],
             // The statue loot tables copy the custom name of the golem it was.
-            BlockEntity::CopperGolemStatue(_) => &["minecraft:custom_name"],
+            BlockEntity::Skull(_) | BlockEntity::CopperGolemStatue(_) => &["minecraft:custom_name"],
             _ => &[],
         };
         if !include.is_empty() {
