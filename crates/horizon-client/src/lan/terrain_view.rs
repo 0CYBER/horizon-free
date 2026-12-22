@@ -15,6 +15,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    time::{Duration, Instant},
 };
 
 pub(super) type Column = (i32, i32);
@@ -30,7 +31,11 @@ pub(super) const FACES: [Pos; 6] = [
     (0, 0, 1),
 ];
 const HORIZONTAL: [Column; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+/// The columns one hub has with the encoders at a time.
 const IN_FLIGHT: usize = 32;
+const MAX_ENCODERS: usize = 4;
+/// How long a column whose encoding panicked waits before it is tried again.
+const RETRY_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 const CACHE_BYTES: usize = 32 << 20;
 const CACHE_COLUMNS: usize = 512;
 
@@ -691,10 +696,14 @@ struct Job {
     encoder: TerrainEncoder,
     rules: Arc<Rules>,
     include_far: bool,
+    #[cfg(test)]
+    panics: bool,
 }
 
 impl Job {
     fn run(self, sections: &mut TerrainSections) -> (Key, Cached) {
+        #[cfg(test)]
+        assert!(!self.panics, "a column that panics");
         let neighbours = [3, 5, 1, 7].map(|i| self.columns[i].clone());
         let mut faces = Faces::new(&neighbours);
         let wires = self
@@ -745,39 +754,91 @@ impl Job {
     }
 }
 
-type Done = (Key, Cached);
+/// A column encoded, or None if that panicked.
+type Done = (Key, Option<Cached>);
+
+/// A job, where its result goes and the hub that waits for it.
+struct Task {
+    job: Job,
+    reply: mpsc::Sender<Done>,
+    hub: Weak<()>,
+}
+
+/// The encoder threads every hub shares: each region has a hub, and threads of a hub's own grew with
+/// the regions, nearly all of them asleep. None if no thread could start; the next column asks again.
+fn encoders() -> Option<mpsc::Sender<Task>> {
+    static POOL: Mutex<Option<mpsc::Sender<Task>>> = Mutex::new(None);
+    let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
+    if pool.is_none() {
+        let (jobs, work) = mpsc::channel::<Task>();
+        let work = Arc::new(Mutex::new(work));
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_ENCODERS));
+        let started = (0..threads)
+            .filter(|index| {
+                let work = work.clone();
+                std::thread::Builder::new()
+                    .name(format!("Terrain view encoder #{index}"))
+                    .spawn(move || encode_loop(&work))
+                    .is_ok()
+            })
+            .count();
+        if started > 0 {
+            *pool = Some(jobs);
+        }
+    }
+    pool.clone()
+}
+
+fn encode_loop(work: &Mutex<mpsc::Receiver<Task>>) {
+    let mut sections = TerrainSections::default();
+    horizon_threads::release_if_asked();
+    loop {
+        let task = work
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(horizon_threads::RELEASE_POLL);
+        match task {
+            // Its region is gone: leave the thread to the others.
+            Ok(task) if task.hub.strong_count() == 0 => {}
+            Ok(Task { job, reply, .. }) => {
+                let key = job.key.clone();
+                // A panic is one column's: the other hubs still need this thread.
+                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    job.run(&mut sections)
+                }));
+                let done = done.map_or_else(
+                    |_| {
+                        sections = TerrainSections::default();
+                        (key, None)
+                    },
+                    |(key, cached)| (key, Some(cached)),
+                );
+                let _ = reply.send(done);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        horizon_threads::release_if_asked();
+    }
+}
 
 struct Worker {
-    jobs: mpsc::SyncSender<Job>,
+    jobs: mpsc::Sender<Task>,
+    reply: mpsc::Sender<Done>,
     done: mpsc::Receiver<Done>,
+    /// Gone with the hub: its queued jobs are skipped.
+    hub: Arc<()>,
 }
 
 impl Worker {
     fn start() -> Option<Self> {
-        let (jobs, work) = mpsc::sync_channel::<Job>(IN_FLIGHT);
         let (reply, done) = mpsc::channel();
-        let work = Arc::new(Mutex::new(work));
-        let workers =
-            std::thread::available_parallelism().map_or(1, |n| if n.get() >= 4 { 2 } else { 1 });
-        let mut started = false;
-        for index in 0..workers {
-            let (work, reply) = (work.clone(), reply.clone());
-            started |= std::thread::Builder::new()
-                .name(format!("Terrain view encoder #{index}"))
-                .spawn(move || {
-                    let mut sections = TerrainSections::default();
-                    loop {
-                        let Ok(job) = work.lock().unwrap().recv() else {
-                            return;
-                        };
-                        if reply.send(job.run(&mut sections)).is_err() {
-                            return;
-                        }
-                    }
-                })
-                .is_ok();
-        }
-        started.then_some(Self { jobs, done })
+        Some(Self {
+            jobs: encoders()?,
+            reply,
+            done,
+            hub: Arc::new(()),
+        })
     }
 }
 
@@ -785,12 +846,17 @@ impl Worker {
 pub(in crate::lan) struct Resident {
     #[cfg(test)]
     pub(in crate::lan) submitted: usize,
+    /// Makes the next jobs panic.
+    #[cfg(test)]
+    pub(in crate::lan) panics: usize,
     worker: Option<Worker>,
     dimension: Option<Arc<str>>,
     // Every candidate is checked or queued once per level pass, even while many guests share
     // the same queue at spawn. None means the work is still pending or the queue had no room.
     pass: FxHashMap<Key, Option<Ready>>,
     pending: FxHashSet<Key>,
+    /// The columns whose encoding panicked, with when: not sent until it works.
+    failed: FxHashMap<Key, Instant>,
     cache: FxHashMap<Key, Cached>,
     ordering: VecDeque<Key>,
     bytes: usize,
@@ -804,6 +870,11 @@ impl Resident {
         };
         while let Ok((key, result)) = worker.done.try_recv() {
             self.pending.remove(&key);
+            let Some(result) = result else {
+                self.failed.retain(|_, at| at.elapsed() < RETRY_AFTER);
+                self.failed.insert(key, Instant::now());
+                continue;
+            };
             self.bytes += result.bytes();
             self.cache.insert(key.clone(), result);
             self.ordering.push_back(key);
@@ -865,6 +936,12 @@ impl Resident {
         if self.pending.contains(key) {
             return None;
         }
+        if let Some(at) = self.failed.get(key) {
+            if at.elapsed() < RETRY_AFTER {
+                return None;
+            }
+            self.failed.remove(key);
+        }
         if !ctx.encoder.terrain_eligible(chunk, rules) {
             return Some(Ready::Ordinary);
         }
@@ -883,21 +960,28 @@ impl Resident {
                 protos[i] = (ctx.protos)(at.0, at.1);
             }
         }
-        if self
-            .worker
-            .as_ref()?
-            .jobs
-            .try_send(Job {
-                key: key.clone(),
-                chunk: chunk.clone(),
-                columns,
-                protos,
-                encoder: ctx.encoder.terrain_encoder(),
-                rules: rules.clone(),
-                include_far: ctx.include_far,
-            })
-            .is_ok()
-        {
+        let worker = self.worker.as_ref()?;
+        let job = Job {
+            key: key.clone(),
+            chunk: chunk.clone(),
+            columns,
+            protos,
+            encoder: ctx.encoder.terrain_encoder(),
+            rules: rules.clone(),
+            include_far: ctx.include_far,
+            #[cfg(test)]
+            panics: {
+                let panics = self.panics > 0;
+                self.panics = self.panics.saturating_sub(1);
+                panics
+            },
+        };
+        let task = Task {
+            job,
+            reply: worker.reply.clone(),
+            hub: Arc::downgrade(&worker.hub),
+        };
+        if worker.jobs.send(task).is_ok() {
             self.pending.insert(key.clone());
             #[cfg(test)]
             {
