@@ -1118,12 +1118,11 @@ impl Game<'_> {
         // Only consulted per leaving id below: with nothing tracked due,
         // walking every mob for sulfur cubes that blast first would cost
         // the pass this gate exists to avoid.
-        let removed_before_portal: std::collections::HashSet<u32> = if ids.is_empty() {
+        let removed_before_portal: std::collections::HashSet<u32> = if ids.is_empty() || vehicles {
             Default::default()
         } else {
             self.mobs
                 .iter()
-                .filter(|_| !vehicles)
                 .filter(|m| horizon_client::mobs::sulfur_cube::removes_before_portal_tick(m))
                 .map(|m| m.id)
                 .collect()
