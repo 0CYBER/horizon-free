@@ -3251,11 +3251,7 @@ impl OptionsUi {
             Page::ModBrowser => self.mod_browser_rows(),
             Page::ModProject => self.mod_project_rows(),
             Page::NativeMod(i) => self.native_rows(s, i),
-            Page::Added(_) => Vec::new(),
-            _ => {
-                let _ = s;
-                Vec::new()
-            }
+            _ => Vec::new(),
         }
     }
     /// `OptionsList.addHeader` (and `KeyBindsList.CategoryEntry`): a section
