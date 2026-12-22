@@ -146,7 +146,7 @@ pub(super) enum Event {
         batch_id: u64,
         result: Result<Applied, Problem>,
     },
-    Pvp(Option<bool>),
+    Pvp(PathBuf, u64, Option<bool>),
     UpdateCheck(Result<Value, Problem>),
     Failed(String),
 }
@@ -497,7 +497,7 @@ impl Launcher {
         s.backups.clear();
         s.service = None;
         s.update = None;
-        s.pvp = None;
+        s.set_pvp(None);
         s.problem = None;
         s.note = None;
         s.confirm_restore = None;
@@ -585,7 +585,7 @@ impl Launcher {
             } => {
                 let (mut changed, read_pvp) = s.on_polled(dir, seq, *status, logs);
                 if read_pvp {
-                    self.read_pvp();
+                    self.read_pvp(seq);
                     changed = true;
                 }
                 changed
@@ -679,10 +679,7 @@ impl Launcher {
                     true
                 }
             },
-            Event::Pvp(on) => {
-                s.pvp = on;
-                true
-            }
+            Event::Pvp(dir, seq, on) => s.on_pvp(&dir, seq, on),
             Event::UpdateCheck(result) => {
                 s.checking = false;
                 match result {
@@ -699,7 +696,7 @@ impl Launcher {
     }
 
     /// The `pvp` game rule, asked of the running game (it's a rule of the world, not a setting).
-    fn read_pvp(&self) {
+    fn read_pvp(&self, seq: u64) {
         let Some(dir) = self.servers.open.clone() else {
             return;
         };
@@ -716,7 +713,7 @@ impl Launcher {
                         text.ends_with("false").then_some(false)
                     }
                 });
-            let _ = tx.send(Event::Pvp(on));
+            let _ = tx.send(Event::Pvp(dir, seq, on));
         });
     }
 
@@ -2445,7 +2442,7 @@ impl Launcher {
         let pvp = match (running, self.servers.pvp) {
             (true, Some(on)) => switch("pvp", on, &t)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.servers.pvp = Some(!on);
+                    this.servers.set_pvp(Some(!on));
                     this.api_command(format!("gamerule pvp {}", !on));
                     cx.notify();
                 }))
