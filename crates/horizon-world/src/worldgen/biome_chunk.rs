@@ -19,7 +19,11 @@ pub struct BiomeChunk<T> {
     quart_bottom: i32,
     /// Highest quart Y, cached for `noise_biome`.
     quart_top: i32,
-    sections: Vec<[T; 64]>,
+    /// The different sections, each stored once: most of a chunk's sections
+    /// hold one biome, often the same one.
+    values: Vec<[T; 64]>,
+    /// Per section, bottom up: its index in `values`.
+    slots: Vec<u8>,
 }
 
 /// A chunk's baked 16×16×16 biome sections, compact until the client-side
@@ -124,7 +128,7 @@ impl<E: std::error::Error + 'static> std::error::Error for BiomeFillError<E> {}
 impl<T: Clone> BiomeChunk<T> {
     /// The heap bytes of its quart cells.
     pub fn heap_bytes(&self) -> usize {
-        self.sections.capacity() * std::mem::size_of::<[T; 64]>()
+        self.values.capacity() * std::mem::size_of::<[T; 64]>() + self.slots.capacity()
     }
     /// A chunk's biome values use the same supported vertical bounds as terrain.
     /// Each section stores a dense 4×4×4 array; palette/network codecs are separate.
@@ -136,8 +140,6 @@ impl<T: Clone> BiomeChunk<T> {
     ) -> Result<Self, HeightmapError> {
         Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, height)?;
         let quart_bottom = min_y >> 2;
-        // One fresh section, cloned per remaining section: a bulk copy per
-        // section instead of a `clone` call per cell.
         let section: [T; 64] = std::array::from_fn(|_| default.clone());
         Ok(Self {
             position,
@@ -145,7 +147,8 @@ impl<T: Clone> BiomeChunk<T> {
             height,
             quart_bottom,
             quart_top: quart_bottom + (height >> 2) - 1,
-            sections: std::iter::repeat_n(section, (height / 16) as usize).collect(),
+            values: vec![section],
+            slots: vec![0; (height / 16) as usize],
         })
     }
     /// The chunk coordinates of this biome chunk.
@@ -164,14 +167,45 @@ impl<T: Clone> BiomeChunk<T> {
         self.height
     }
     pub fn section(&self, index: usize) -> Option<&[T; 64]> {
-        self.sections.get(index)
+        Some(&self.values[usize::from(*self.slots.get(index)?)])
     }
-    pub fn set_section(&mut self, index: usize, values: [T; 64]) -> bool {
-        let Some(section) = self.sections.get_mut(index) else {
+    pub fn set_section(&mut self, index: usize, values: [T; 64]) -> bool
+    where
+        T: PartialEq,
+    {
+        if index >= self.slots.len() {
             return false;
-        };
-        *section = values;
+        }
+        self.store(index, values);
         true
+    }
+    /// Points section `index` at `values`, shared with any equal section.
+    /// `values` keeps only what some section points at.
+    fn store(&mut self, index: usize, values: [T; 64])
+    where
+        T: PartialEq,
+    {
+        let old = self.slots[index];
+        let shared = self.slots.iter().filter(|&&slot| slot == old).count() > 1;
+        if let Some(slot) = self.values.iter().position(|held| *held == values) {
+            self.slots[index] = slot as u8;
+            if !shared && slot != usize::from(old) {
+                // Nothing points at `old` now: the last entry takes its place.
+                self.values.swap_remove(usize::from(old));
+                let moved = self.values.len() as u8;
+                for slot in &mut self.slots {
+                    if *slot == moved {
+                        *slot = old;
+                    }
+                }
+            }
+        } else if shared {
+            self.slots[index] = self.values.len() as u8;
+            self.values.reserve_exact(1);
+            self.values.push(values);
+        } else {
+            self.values[usize::from(old)] = values;
+        }
     }
     /// Vanilla clamps quart Y to the chunk and wraps X/Z to the local 4×4 grid.
     /// The caller is responsible for selecting the chunk containing X/Z.
@@ -180,8 +214,8 @@ impl<T: Clone> BiomeChunk<T> {
         let y = quart[1]
             .wrapping_sub(self.quart_bottom)
             .clamp(0, self.quart_top - self.quart_bottom);
-        let section = (y >> 2) as usize;
-        &self.sections[section][index(quart[0], y, quart[2])]
+        let slot = usize::from(self.slots[(y >> 2) as usize]);
+        &self.values[slot][index(quart[0], y, quart[2])]
     }
     /// The quart Ys `noise_biome` clamps to: the lowest and the highest.
     pub fn quart_range(&self) -> (i32, i32) {
@@ -196,7 +230,10 @@ impl<T: Clone> BiomeChunk<T> {
         min_y: i32,
         max_y: i32,
         mut resolve: impl FnMut([i32; 3]) -> Result<T, E>,
-    ) -> Result<(), BiomeFillError<E>> {
+    ) -> Result<(), BiomeFillError<E>>
+    where
+        T: PartialEq,
+    {
         self.fill_using_chunk(min_y, max_y, |quart, _| resolve(quart))
     }
     /// Decorate candidate sampling with the pinned below-zero biome policy.
@@ -209,7 +246,10 @@ impl<T: Clone> BiomeChunk<T> {
         upgrading: bool,
         resolve: impl FnMut([i32; 3]) -> Result<T, E>,
         biome_key: impl Fn(&T) -> Option<&str>,
-    ) -> Result<(), BiomeFillError<E>> {
+    ) -> Result<(), BiomeFillError<E>>
+    where
+        T: PartialEq,
+    {
         let mut resolver = crate::retrogen::RetrogenBiomeResolver::new(upgrading, resolve);
         self.fill_using_chunk(min_y, max_y, |quart, chunk| {
             resolver.sample(quart, &biome_key, |old| Ok(chunk.noise_biome(old).clone()))
@@ -220,7 +260,10 @@ impl<T: Clone> BiomeChunk<T> {
         min_y: i32,
         max_y: i32,
         mut resolve: impl FnMut([i32; 3], &Self) -> Result<T, E>,
-    ) -> Result<(), BiomeFillError<E>> {
+    ) -> Result<(), BiomeFillError<E>>
+    where
+        T: PartialEq,
+    {
         if min_y < self.min_y || max_y >= self.min_y + self.height || min_y > max_y {
             return Err(BiomeFillError::InvalidBounds);
         }
@@ -230,7 +273,7 @@ impl<T: Clone> BiomeChunk<T> {
         let count = ((max_y >> 4) - (min_y >> 4) + 1) as usize;
         for section in start..count {
             let section_y = (self.min_y >> 4) + section as i32;
-            let mut values = self.sections[section].clone();
+            let mut values = self.values[usize::from(self.slots[section])].clone();
             fill_section_at(
                 self.position.x.wrapping_shl(2),
                 self.position.z.wrapping_shl(2),
@@ -239,8 +282,10 @@ impl<T: Clone> BiomeChunk<T> {
                 |quart| resolve(quart, self),
             )
             .map_err(BiomeFillError::Resolve)?;
-            self.sections[section] = values;
+            self.store(section, values);
         }
+        // A section added and merged away again leaves room behind.
+        self.values.shrink_to_fit();
         Ok(())
     }
 }
@@ -622,7 +667,7 @@ impl<T: Clone> BiomeRegion<T> {
     {
         Ok(self
             .chunk(p)?
-            .sections
+            .values
             .iter()
             .flatten()
             .cloned()
@@ -635,6 +680,37 @@ impl<T: Clone> BiomeRegion<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Equal sections are stored once: each section still reads back what was
+    /// last set, and a value no section holds is gone.
+    #[test]
+    fn shared_sections_read_back_what_was_set() {
+        let mut chunk = BiomeChunk::new(ChunkPos::new(0, 0), 0, 64, 0u32).unwrap();
+        let mut expected = [0u32; 4];
+        for (section, value) in [
+            (0, 1),
+            (1, 1),
+            (2, 2),
+            (3, 2),
+            (0, 3),
+            (2, 3),
+            (3, 1),
+            (1, 3),
+            (3, 3),
+        ] {
+            assert!(chunk.set_section(section, [value; 64]));
+            expected[section] = value;
+            for (section, &value) in expected.iter().enumerate() {
+                assert_eq!(chunk.section(section), Some(&[value; 64]));
+                assert_eq!(chunk.noise_biome([0, section as i32 * 4, 0]), &value);
+            }
+            let mut present = expected.to_vec();
+            present.sort_unstable();
+            present.dedup();
+            assert_eq!(chunk.values.len(), present.len());
+        }
+        assert!(!chunk.set_section(4, [9; 64]));
+    }
 
     #[test]
     fn a_baked_section_reads_back_at_the_index_width_its_palette_needs() {

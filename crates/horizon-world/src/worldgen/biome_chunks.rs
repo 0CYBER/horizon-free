@@ -5,12 +5,12 @@ use horizon_core::fast_hash::FxHashMap;
 use std::sync::Arc;
 
 /// Chunks the biome cache keeps ([`BiomeChunks`]).
-pub(crate) const CACHE_LIMIT: usize = 4096;
+pub(crate) const CACHE_LIMIT: usize = 16384;
 
 /// The biomes of recently generated chunks, which their neighbours' noise, surface and structures read
 /// again: two generations, the one filling and the one before. A chunk read from the old one moves to the
-/// new; when the new one holds half of its limit, the old one goes. One map of 16,384 chunks cleared
-/// all at once held about four times as much. A miss only builds the same biomes again.
+/// new; when the new one holds half of its limit, the old one goes. A miss only builds the same biomes
+/// again, but with many players spread out a limit of 4096 built each chunk's about four times.
 pub(crate) struct BiomeChunks {
     now: FxHashMap<(i32, i32), Arc<BiomeChunk<BiomeId>>>,
     old: FxHashMap<(i32, i32), Arc<BiomeChunk<BiomeId>>>,
