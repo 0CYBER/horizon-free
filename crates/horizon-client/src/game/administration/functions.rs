@@ -1471,10 +1471,8 @@ impl Game<'_> {
         }
         self.exec.callback = Some(if failed && sum == 0 {
             Some((false, 0))
-        } else if any {
-            Some((true, sum))
         } else {
-            None
+            any.then_some((true, sum))
         });
         Ok(sum)
     }
