@@ -866,7 +866,7 @@ impl ChunkMap {
             // Every returned column, not only the ones touched while lent: `lend` logged none, so a consumer
             // that fell back to a full re-read during the lend rebuilt without them and would never read an
             // untouched one again.
-            for key in lent.columns.keys().copied().collect::<Vec<_>>() {
+            for &key in lent.columns.keys() {
                 self.touch(key);
             }
         }
