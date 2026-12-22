@@ -1734,6 +1734,29 @@ fn level_light(level: &str, shape: horizon_client::chunk::LevelShape) -> (bool, 
 }
 
 #[cfg(test)]
+fn integrated_world_resources() -> (Loaded, Options, Settings) {
+    let resources = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(resources.clone()),
+        Vec::new(),
+        None,
+        &resources,
+        &settings,
+        Instant::now(),
+        false,
+        execution_role::ExecutionRole::IntegratedServer,
+        &Progress::new(),
+        &mut |_, _| unreachable!(),
+    )
+    .unwrap();
+    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+    options.resources = resources;
+    options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+    (loaded, options, settings)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2453,24 +2476,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn create_world_unselected_packs_stay_disabled_in_level_dat() {
-        let resources = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(resources.clone()),
-            Vec::new(),
-            None,
-            &resources,
-            &settings,
-            Instant::now(),
-            false,
-            execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = resources.clone();
-        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+        let (loaded, options, settings) = integrated_world_resources();
         let scratch = tempfile::tempdir().unwrap();
         let save_root = scratch.path().join("world");
         // The Create World folder with a selected and an unselected pack, as
@@ -2542,24 +2548,7 @@ mod unused_feature_startup_tests {
     #[test]
     #[ignore = "daily"]
     fn actual_world_prepare_rejects_unused_invalid_feature() {
-        let resources = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(resources.clone()),
-            Vec::new(),
-            None,
-            &resources,
-            &settings,
-            Instant::now(),
-            false,
-            execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = resources;
-        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+        let (loaded, options, settings) = integrated_world_resources();
         for (case, height) in [("valid", 0), ("invalid", -1)] {
             let root = std::env::current_dir().unwrap().join(case);
             let pack = root.join("datapacks/h259");
@@ -2652,24 +2641,7 @@ mod unused_feature_preservation_tests {
     #[test]
     #[ignore = "daily"]
     fn startup_leaf_preservation_other_id_and_unrelated_feature() {
-        let resources = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(resources.clone()),
-            Vec::new(),
-            None,
-            &resources,
-            &settings,
-            Instant::now(),
-            false,
-            execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = resources;
-        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+        let (loaded, options, settings) = integrated_world_resources();
         let root = std::env::current_dir().unwrap().join("preservation");
         let pack = root.join("datapacks/h259");
         let entries = pack.join("data/controls/worldgen/feature");
