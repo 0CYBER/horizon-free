@@ -6430,7 +6430,6 @@ mod dropped_item_light_tests {
         assert_eq!(falling.light_probe(1.0)[1].floor(), 65.0);
         // Across x and z too, not just down.
         let sliding = ItemEntity {
-            random: EntityRandom::own(horizon_core::random::LegacyRandom::new(0)),
             position: Vec3::new(1.5, 64.0, 0.5),
             previous: Vec3::new(0.5, 64.0, 0.5),
             ..item(64.0, 64.0)
@@ -6448,7 +6447,6 @@ mod dropped_item_light_tests {
         assert_eq!(cold.render_light(light(15, 0)), (15 * 16) as u32);
         assert_eq!(cold.render_light(light(0, 9)), ((9 * 16) << 8) as u32);
         let burning = ItemEntity {
-            random: EntityRandom::own(horizon_core::random::LegacyRandom::new(0)),
             fire_ticks: 160,
             ..item(64.0, 64.0)
         };
