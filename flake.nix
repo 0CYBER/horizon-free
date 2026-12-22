@@ -26,7 +26,6 @@
     in {
       packages = forAllSystems (pkgs: gamePackages pkgs // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
         let
-          version = "0.2.0";
           pname = "horizon-launcher";
 
           unwrapped = pkgs.rustPlatform.buildRustPackage {
