@@ -3269,13 +3269,10 @@ pub(crate) mod tests {
     use horizon_world::loot::PackOverlay;
 
     pub(crate) fn stack(item: &str, count: u32) -> Option<ItemStack> {
-        Some(ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: format!("minecraft:{item}").into(),
+        Some(ItemStack::new_arc(
+            format!("minecraft:{item}").into(),
             count,
-            damage: 0,
-            extra: None,
-        })
+        ))
     }
 
     /// An item tab's ItemPickerMenu: the 45 display slots show `shown`.
