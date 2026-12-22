@@ -516,6 +516,8 @@ horizon_client::game::recipe_book::Game<'_>::recipe_craftable  #15395
 horizon_client::game::recipe_book::Game<'_>::recipe_entry_index  #15395
 horizon_client::game::recipe_book::Game<'_>::recipe_results  #15395
 horizon_client::game::recipe_book::Game<'_>::recipe_stable_key  #15395
+horizon_client::game::Game<'_>::tell_sleeper  kind=method  #11857
+horizon_client::game::Game<'_>::tick_sleep  kind=method  #11857
 horizon_client::game::Game<'_>::candle_offsets  kind=method  #11857
 horizon_client::game::Game<'_>::candle_smoke  kind=method  #11857
 horizon_client::game::Game<'_>::lever_puff  kind=method  #11857

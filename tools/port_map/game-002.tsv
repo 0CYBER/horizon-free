@@ -44,7 +44,7 @@ ServerLevel.announceSleepStatus	port	crates/horizon-client/src/game/network/lan_
 ServerLevel.getMoonBrightness	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::local_difficulty	MOON_BRIGHTNESS table indexed by day / 24000 mod 8
 ServerLevel.prepareWeather	port	crates/horizon-client/src/save.rs::Level::read	rain and thunder levels start at 1 when the saved flags are on
 ServerLevel.advanceWeatherCycle	port	crates/horizon-client-render/src/world.rs::Weather::tick_timers	level fade in tick_levels, game events broadcast in Hub::sync_world
-ServerLevel.resetWeatherCycle	inline	crates/horizon-client/src/game.rs::Game::tick_sleep	the sleep-through-night reset; /weather sets the timers itself
+ServerLevel.resetWeatherCycle	inline	crates/horizon-client/src/game/runtime/sleep.rs::Game::tick_sleep	the sleep-through-night reset; /weather sets the timers itself
 ServerLevel.tickFluid	port	crates/horizon-world/src/level/tick.rs::Behaviours::scheduled_step
 ServerLevel.tickBlock	port	crates/horizon-world/src/level/tick.rs::Behaviours::scheduled_step
 ServerLevel.tickPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	a rider whose vehicle is gone or dead lets go; a passenger ticks and is re-seated only with its vehicle's chain in entity-ticking chunks
