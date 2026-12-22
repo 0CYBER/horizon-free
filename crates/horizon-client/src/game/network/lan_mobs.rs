@@ -1100,7 +1100,7 @@ mod tests {
                 None
             );
             // A targeted guest in the same state: kept too.
-            let mut guest = host.clone();
+            let mut guest = host;
             guest.position = Vec3::new(18.0, 64.0, 0.0);
             let near = view(2.0, false);
             assert_eq!(
