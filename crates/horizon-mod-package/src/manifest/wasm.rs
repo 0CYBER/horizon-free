@@ -14,6 +14,8 @@ pub const DENIED_CALLS: &[&str] = &[
 /// What a `mod.wasm`'s `horizon` function imports say about compatibility with this Horizon.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WasmImports {
+    /// Named Horizon host calls the binary links, including SDK glue absent from uses.json.
+    pub calls: std::collections::BTreeSet<String>,
     /// Sorted, deduplicated `Owner::method` keys from [`DENIED_CALLS`] imported by `mod.wasm`.
     pub denied_calls: Vec<String>,
     /// True when `mod.wasm` imports `horizon::host` / `horizon::host_reply` without any named
@@ -23,11 +25,47 @@ pub struct WasmImports {
     pub legacy_transport: bool,
 }
 
+impl WasmImports {
+    /// Check the SDK transport, the host imports retained by this binary, and the callbacks
+    /// that its SDK advertises. Adding a host call or callback does not break an older guest.
+    /// This compares the two source descriptions, never a compiled hash to a source signature.
+    pub fn mismatch(
+        &self,
+        built: &mod_surface::boundary::Boundary,
+        target: &mod_surface::boundary::Boundary,
+    ) -> Option<String> {
+        if built.core != target.core || built.core_owned != target.core_owned {
+            return Some("the Wasm transport layout changed".into());
+        }
+        let target: std::collections::BTreeMap<_, _> = target
+            .calls
+            .iter()
+            .map(|call| (call.key.as_str(), call))
+            .collect();
+        for key in &self.calls {
+            if target.get(key.as_str()).is_none_or(|call| call.export) {
+                return Some(format!("this game lacks the Wasm import {key}"));
+            }
+        }
+        for call in &built.calls {
+            if !call.export && !self.calls.contains(&call.key) {
+                continue;
+            }
+            match target.get(call.key.as_str()) {
+                Some(other) if *other == call => {}
+                Some(_) => return Some(format!("the Wasm layout of {} changed", call.key)),
+                None => return Some(format!("this game lacks the Wasm callback {}", call.key)),
+            }
+        }
+        None
+    }
+}
+
 /// Scans a `mod.wasm`'s `horizon` function imports for compatibility metadata.
 pub fn inspect_imports(bytes: &[u8]) -> Result<WasmImports, WasmError> {
     let mut denied = std::collections::BTreeSet::new();
     let mut imports_host = false;
-    let mut has_named_calls = false;
+    let mut calls = std::collections::BTreeSet::new();
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
         let payload = payload.map_err(|_| WasmError::InvalidMember)?;
         if let wasmparser::Payload::ImportSection(section) = payload {
@@ -40,8 +78,8 @@ pub fn inspect_imports(bytes: &[u8]) -> Result<WasmImports, WasmError> {
                 match import.name {
                     "host" | "host_reply" => imports_host = true,
                     name if name.contains("::") && name.contains('#') => {
-                        has_named_calls = true;
                         let key = name.split_once('#').map_or(name, |(k, _)| k);
+                        calls.insert(key.to_owned());
                         if DENIED_CALLS.contains(&key) {
                             denied.insert(key.to_owned());
                         }
@@ -53,7 +91,8 @@ pub fn inspect_imports(bytes: &[u8]) -> Result<WasmImports, WasmError> {
     }
     Ok(WasmImports {
         denied_calls: denied.into_iter().collect(),
-        legacy_transport: imports_host && !has_named_calls,
+        legacy_transport: imports_host && calls.is_empty(),
+        calls,
     })
 }
 
@@ -366,5 +405,104 @@ mod tests {
         assert!(toml::from_str::<Wasm>(&text(&"a".repeat(128))).is_ok());
         assert!(toml::from_str::<Wasm>(&text(&"A".repeat(128))).is_err());
         assert!(toml::from_str::<Wasm>(&text("abc")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+    use mod_surface::boundary::{Boundary, Call, Owned};
+
+    fn fixture() -> (WasmImports, Boundary) {
+        let bytes = wat::parse_str(
+            r#"(module
+            (import "horizon" "Host::called#abcd" (func))
+            (import "horizon" "host_reply" (func))
+            (import "env" "Host::unrelated#abcd" (func)))"#,
+        )
+        .unwrap();
+        let calls = [
+            ("Host::called", false),
+            ("Host::unused", false),
+            ("Hooks::tick", true),
+        ]
+        .map(|(key, export)| Call {
+            key: key.into(),
+            signature: "1234".into(),
+            export,
+            owned: vec![],
+        });
+        (
+            inspect_imports(&bytes).unwrap(),
+            Boundary {
+                schema: 1,
+                core: "initial".into(),
+                core_owned: vec![],
+                calls: calls.into(),
+            },
+        )
+    }
+
+    #[test]
+    fn new_calls_and_unused_host_changes_are_compatible() {
+        let (imports, built) = fixture();
+        let mut game = built.clone();
+        game.calls[1].key = "Host::new".into();
+        assert_eq!(imports.mismatch(&built, &game), None);
+    }
+
+    #[test]
+    fn an_import_from_sdk_glue_must_exist_on_an_older_game() {
+        let (imports, built) = fixture();
+        let mut game = built.clone();
+        game.calls.remove(0);
+        assert!(
+            imports
+                .mismatch(&built, &game)
+                .unwrap()
+                .contains("Host::called")
+        );
+    }
+
+    #[test]
+    fn a_changed_owned_layout_rejects_an_unchanged_method_signature() {
+        let (imports, built) = fixture();
+        let mut game = built.clone();
+        game.calls[0].owned.push(Owned {
+            path: "Ticket".into(),
+            shape: Some("abc".into()),
+        });
+        assert!(
+            imports
+                .mismatch(&built, &game)
+                .unwrap()
+                .contains("Host::called")
+        );
+    }
+
+    #[test]
+    fn guest_callbacks_count_even_though_they_are_not_imports() {
+        let (imports, built) = fixture();
+        let mut game = built.clone();
+        game.calls[2].signature = "changed".into();
+        assert!(
+            imports
+                .mismatch(&built, &game)
+                .unwrap()
+                .contains("Hooks::tick")
+        );
+    }
+
+    #[test]
+    fn transport_changes_break_an_otherwise_identical_sdk() {
+        let (imports, built) = fixture();
+        let mut game = built.clone();
+        game.core = "changed".into();
+        assert!(
+            imports
+                .mismatch(&built, &game)
+                .unwrap()
+                .contains("transport")
+        );
     }
 }

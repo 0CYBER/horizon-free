@@ -6,7 +6,7 @@ use crate::sdk_fetch::{PinnedSdk, ensure_sdk, fetch_build, prepared_sdk};
 use crate::uses_table::{self, Scanned, surface_of};
 use horizon_mod_package::{
     Manifest, Package,
-    manifest::{MANIFEST, MAX_USES},
+    manifest::{self, MANIFEST, MAX_USES, WasmImports},
     sdk::{self, ChangeNote, Index},
 };
 use mod_surface::child::ChildEntry;
@@ -257,6 +257,7 @@ enum Subject {
     Table {
         name: String,
         table: UsesTable,
+        wasm: Option<WasmImports>,
     },
     /// The answer to print, with exit status 2.
     NotApplicable(String),
@@ -278,7 +279,15 @@ fn package_subject(path: &Path) -> Result<Subject, String> {
         )));
     };
     let table = UsesTable::read(&bytes).map_err(|e| format!("{USES_FILE}: {e}"))?;
-    Ok(Subject::Table { name, table })
+    let wasm = if package.manifest.wasm.is_some() {
+        if !manifest::revision(&table.made_for) {
+            return Err(format!("{USES_FILE}: invalid Wasm SDK build"));
+        }
+        Some(manifest::inspect_wasm_imports(&package.wasm(path)?).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    Ok(Subject::Table { name, table, wasm })
 }
 
 /// The table of the mod folder at `root`, scanned against its pinned build.
@@ -296,6 +305,7 @@ fn folder_subject(entry: ChildEntry, root: &Path) -> Result<Subject, String> {
         Scanned::Uses(uses) => Ok(Subject::Table {
             name,
             table: uses.table(sdk.build),
+            wasm: None,
         }),
         Scanned::Exact(why) => Ok(Subject::NotApplicable(exact_text(&name, &why))),
         Scanned::Unread(why) => Err(why),
@@ -349,14 +359,34 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
         Some(path) => package_subject(path)?,
         None => folder_subject(entry, project)?,
     };
-    let (name, table) = match subject {
-        Subject::Table { name, table } => (name, table),
+    let (name, table, wasm) = match subject {
+        Subject::Table { name, table, wasm } => (name, table, wasm),
         Subject::NotApplicable(text) => return Ok(Answer::NotApplicable(text)),
     };
     println!("{name}:");
+    let mut built = None;
     let mut all = true;
+    let mut unknown = false;
     for build in builds {
         let target = fetch_build(project, build)?;
+        if let Some(imports) = &wasm {
+            match wasm_mismatch(project, imports, &table.made_for, &target, &mut built) {
+                Ok(Some(reason)) => {
+                    println!(
+                        "{}  does not fit: {reason}. Rebuild for this game.",
+                        target.name
+                    );
+                    all = false;
+                    continue;
+                }
+                Err(reason) => {
+                    println!("{}  unknown: {reason}", target.name);
+                    unknown = true;
+                    continue;
+                }
+                Ok(None) => {}
+            }
+        }
         if target.build == table.made_for {
             println!("{}  made for", target.name);
             continue;
@@ -383,11 +413,40 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
             }
         }
     }
-    Ok(if all {
-        Answer::Fits
-    } else {
+    Ok(if !all {
         Answer::DoesNotFit
+    } else if unknown {
+        Answer::NotApplicable("Could not verify every Wasm build.".into())
+    } else {
+        Answer::Fits
     })
+}
+
+fn wasm_mismatch(
+    project: &Path,
+    imports: &WasmImports,
+    made_for: &str,
+    target: &PinnedSdk,
+    built: &mut Option<mod_surface::boundary::Boundary>,
+) -> Result<Option<String>, String> {
+    if let Some(key) = imports.denied_calls.first() {
+        return Ok(Some(format!("the current Wasm sandbox blocks {key}")));
+    }
+    let source = match built {
+        Some(source) => source,
+        None => {
+            let source = if made_for == target.build {
+                crate::sdk_fetch::boundary(target)?
+            } else {
+                crate::sdk_fetch::boundary(&fetch_build(project, made_for)?)?
+            };
+            built.insert(source)
+        }
+    };
+    if made_for == target.build {
+        return Ok(imports.mismatch(source, source));
+    }
+    Ok(imports.mismatch(source, &crate::sdk_fetch::boundary(target)?))
 }
 
 /// What the mod nearest to a removed item may use now, in `new`: the hook with one of the same

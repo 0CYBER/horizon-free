@@ -1398,6 +1398,52 @@ pub(crate) fn fetch_build(project: &Path, text: &str) -> Result<PinnedSdk, Strin
     fetch(&base, &trust, &build, &dir, false)
 }
 
+/// Load a Wasm boundary on demand. Older SDKs may have no calls.json. Never substitute
+/// the source surface for a missing boundary or trust a cached file without its signed pin.
+pub(crate) fn boundary(sdk: &PinnedSdk) -> Result<mod_surface::boundary::Boundary, String> {
+    let base = Base::from_env();
+    let trust = Trust::read(&base, false)?;
+    boundary_from(&base, &trust, sdk)
+}
+
+fn boundary_from(
+    base: &Base,
+    trust: &Trust,
+    sdk: &PinnedSdk,
+) -> Result<mod_surface::boundary::Boundary, String> {
+    const CALLS: &str = "calls.json";
+    let tag = format!("sdk-{}", sdk.build);
+    let (index, _) = verify_kept(trust, &sdk.build, &sdk.dir, false)?;
+    agrees(
+        trust.list.as_ref().and_then(|list| list.tag(&tag)),
+        &index,
+        CALLS,
+    )?;
+    let size = index.asset(CALLS).map_err(|e| format!("{tag}: {e}"))?.size;
+    let path = sdk.dir.join(CALLS);
+    let verify = |bytes: &[u8]| {
+        index
+            .verify(CALLS, bytes)
+            .map_err(|e| format!("{tag}: {e}"))?;
+        mod_surface::boundary::Boundary::read(bytes).map_err(|e| format!("{tag}/{CALLS}: {e}"))
+    };
+    if let Ok(file) = fs::File::open(&path)
+        && let Ok(bytes) = capped(file, CALLS, size)
+        && let Ok(checked) = verify(&bytes)
+    {
+        return Ok(checked);
+    }
+    first(&base.hosts(trust), |host| {
+        let bytes = host.read(&tag, CALLS, size)?;
+        let checked = verify(&bytes)?;
+        crate::internals::atomic_write(
+            &path,
+            String::from_utf8(bytes).map_err(|e| e.to_string())?,
+        )?;
+        Ok(checked)
+    })
+}
+
 /// The folder holding `build`'s build data, from its signed SDK's `build-data.tar.xz`, unpacked
 /// once into `.horizon/cache/<build>/build-data-<sha>/`. A build with no SDK release is refused by name;
 /// nothing else is read. Each build's folder stays after a repin, so an update can still show the
