@@ -1,0 +1,1 @@
+cargo-horizon-mod wasm::toolchain_tests::cargo_compiles_with_the_pinned_rustc_not_the_one_on_path bin:cargo-horizon-mod daily child-process

@@ -1,7 +1,9 @@
 name: wasm std hosts
 # The game ships one horizon-wasm-std.wasm, built on Linux (game-build.yml), and every wasm mod links against it by
 # symbol name, wherever its author built the mod (#18261). This builds the std member with the pull request's tool on
-# the Linux runner game-build.yml ships from and on Windows, and fails when their imported or exported names differ.
+# the Linux runner game-build.yml ships from, Windows and macOS, and fails when their imported or exported names
+# differ. The macOS leg puts Homebrew's Rust first on PATH, as many Macs have it: std must still come from the pinned
+# toolchain.
 on:
   pull_request:
     paths:
@@ -22,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-16vcpu-ubuntu-2204, windows-latest]
+        os: [blacksmith-16vcpu-ubuntu-2204, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -41,8 +43,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p wasm-std
-          cargo run --locked -p cargo-horizon-mod -- wasm-std wasm-std/horizon-wasm-std.wasm
-          sha256sum wasm-std/horizon-wasm-std.wasm
+          cargo build --locked -p cargo-horizon-mod
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install rust
+            export PATH="$(brew --prefix)/bin:$PATH"
+            rustc -V
+          fi
+          target/debug/cargo-horizon-mod wasm-std wasm-std/horizon-wasm-std.wasm
+          sha256sum wasm-std/horizon-wasm-std.wasm 2>/dev/null || shasum -a 256 wasm-std/horizon-wasm-std.wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-std-${{ matrix.os }}
@@ -61,5 +69,8 @@ jobs:
         with:
           pattern: wasm-std-*
           path: wasm-std
-      - name: Both hosts name the std member's symbols the same
+      - name: Linux and Windows name the std member's symbols the same
         run: python3 -I tools/ci/wasm_names.py wasm-std/wasm-std-blacksmith-16vcpu-ubuntu-2204/horizon-wasm-std.wasm wasm-std/wasm-std-windows-latest/horizon-wasm-std.wasm
+      - name: Linux and macOS name the std member's symbols the same
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/ci/wasm_names.py wasm-std/wasm-std-blacksmith-16vcpu-ubuntu-2204/horizon-wasm-std.wasm wasm-std/wasm-std-macos-15/horizon-wasm-std.wasm
