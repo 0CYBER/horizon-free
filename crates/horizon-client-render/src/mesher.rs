@@ -3001,9 +3001,9 @@ impl<'a> Tints<'a> {
                     None => Some(u32::from(self.plains)),
                     Some(c) => c.section_at(base_y).ok().and_then(|s| s.biomes.uniform()),
                 };
-                biome.is_some() && *seen.get_or_insert(biome) == biome
+                biome.is_some_and(|id| *seen.get_or_insert(id) == id)
             });
-            let uniform = uniform.then(|| seen.flatten().map(|b| b as u16)).flatten();
+            let uniform = seen.filter(|_| uniform).map(|b| b as u16);
             self.uniform = Some(uniform);
             return uniform;
         }
