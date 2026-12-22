@@ -132,6 +132,26 @@ def cases(facts, count, seed):
                                                                     'reset_forward': kind not in ('minecraft:item', 'minecraft:arrow')}, 'border': border}
 
 
+def logical_height_cases(facts):
+    """An exit sought at y 70 in an empty Nether: with the destination's
+    `logical_height` reduced to 72 (as a data pack can), `createPortal` has
+    no placeable height and builds nothing; with the built-in 128 the same
+    exit is built. Each case carries its `logical_height` for both fixtures."""
+    states = d.States(facts)
+    source = {}
+    portal(states, source, None, (8, 70, 8), True, 2, 3)
+    position = [8.5, 70.5, 8.5]
+    base = {'seed': 42, 'from': 'overworld',
+            'source': [[*p, s] for p, s in source.items()], 'target': [], 'pois': [],
+            'entry': [8, 70, 8],
+            'entity': {'type': 'minecraft:item', 'pos': position,
+                       'bits': [struct.pack('>d', v).hex() for v in position],
+                       'dims': list(ENTITIES['minecraft:item']), 'reset_forward': False},
+            'border': {'x': 0.0, 'z': 0.0, 'size': 59999968.0}}
+    yield {**base, 'logical_height': 72}
+    yield {**base, 'logical_height': 128}
+
+
 def shape_cases(facts, seed):
     """PortalShape frames: valid, clipped, broken and occupied frames searched
     from inside, on and outside the rectangle, on both axes. Each case is one
@@ -270,6 +290,7 @@ def main():
     work = lab.LOCAL / 'nether-portal-parity'
     work.mkdir(parents=True, exist_ok=True)
     all_cases = list(cases(facts, args.count, args.seed))
+    all_cases += list(logical_height_cases(facts))
     if not args.no_shape:
         all_cases += list(shape_cases(facts, args.seed))
     shapes = sum(case.get('kind') == 'shape' for case in all_cases)

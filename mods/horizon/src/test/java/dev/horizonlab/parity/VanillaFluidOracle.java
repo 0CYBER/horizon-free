@@ -42,7 +42,10 @@ public final class VanillaFluidOracle {
                     if(!fluid&&!method.getName().equals("getBlockState"))throw new AssertionError(method);
                     out.println((fluid?"fluid ":"block ")+p.getX()+" "+p.getY()+" "+p.getZ());
                     if(calls[0]++==fail)throw new Stop();
-                    return fluid?above:(f.get("sturdy").getAsBoolean()?Blocks.STONE:Blocks.AIR).defaultBlockState();
+                    // An `above_block` case supplies the real block above (e.g. a
+                    // bottom slab, whose sturdy DOWN face `getHeightForCamera`
+                    // reads) instead of the stone/air stand-in for `sturdy`.
+                    return fluid?above:(f.has("above_block")?Block.stateById(f.get("above_block").getAsInt()):f.get("sturdy").getAsBoolean()?Blocks.STONE.defaultBlockState():Blocks.AIR.defaultBlockState());
                 });
                 var xyz=f.getAsJsonArray("position");var p=new BlockPos(xyz.get(0).getAsInt(),xyz.get(1).getAsInt(),xyz.get(2).getAsInt());
                 for(boolean camera:new boolean[]{false,true}) {

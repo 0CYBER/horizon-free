@@ -3112,7 +3112,7 @@ impl Game<'_> {
         self.tick_cushions();
         // The arrivals in its own ground land before its entities tick, and each vehicle handles its portal as
         // its own tick opens, as the server's tick does (`tick_world`).
-        self.land_portal_arrivals();
+        self.tick_portal_arrivals();
         self.handle_vehicle_portals();
         self.ordered_before(super::ordered_tick::Batch::Boats)?;
         self.tick_boats();

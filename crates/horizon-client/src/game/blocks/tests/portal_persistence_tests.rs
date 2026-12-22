@@ -36,6 +36,7 @@ fn portal_arrival_still_pending_after_destination_commit() {
         ]),
         transferred: None,
         tnt_used_portal: false,
+        retry_ticks: 0,
     };
     let write_arrivals = |arrivals: &[Arrival]| {
         let root = Tag::compound([("arrivals", Tag::List(arrival_tags(arrivals)))]);

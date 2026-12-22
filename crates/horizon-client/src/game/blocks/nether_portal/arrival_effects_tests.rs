@@ -46,6 +46,99 @@ fn depart(game: &mut Game<'_>, id: u32, restart_waiting: bool) -> Vec3 {
     game.arrival(&plan, exit).0
 }
 
+/// `PortalForcer.createPortal` caps the search at the destination level's
+/// `getLogicalHeight`: with a data pack's nether type carrying
+/// `logical_height` 72 instead of vanilla's 128, an exit sought at y 70 has
+/// no placeable height (`max_placeable` 71 leaves the fallback's clamped
+/// start 70 above its latest start 62) and none is built; with the vanilla
+/// shape the same exit is built, as `depart` shows.
+#[test]
+#[ignore = "daily"]
+fn a_created_exit_portal_respects_the_destination_logical_height() {
+    with_game(|game| {
+        prepare(game);
+        let entry = BlockPos::new(8, 70, 8);
+        let portal = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:nether_portal")
+            .unwrap();
+        game.world.set(entry.x, entry.y, entry.z, portal).unwrap();
+        game.spawn_item_own(ItemStack::new("minecraft:stick", 1), [8.5, 70.0, 8.5], 0);
+        let id = game.dropped[0].id;
+        game.send_through_portal(id, entry);
+        assert_eq!(game.portals.arrivals.len(), 1);
+        *game.level_shapes.get_mut("minecraft:the_nether") =
+            horizon_client::chunk::LevelShape::new(0, 256, 72, false, true).unwrap();
+        game.enter_level(Dim::Nether).unwrap();
+        let plan = game.portals.arrivals[0].plan;
+        assert_eq!(plan.dim, Dim::Nether);
+        let (cx, cz) = (plan.approximate.x >> 4, plan.approximate.z >> 4);
+        for z in cz - 1..=cz + 1 {
+            for x in cx - 1..=cx + 1 {
+                game.streaming
+                    .insert_remote(&mut game.world, Chunk::empty(x, z));
+            }
+        }
+        assert_eq!(
+            game.resolve_exit_portal(&plan),
+            Exit::Missing,
+            "no exit portal fits under logical height 72 at y 70"
+        );
+        assert_eq!(
+            game.search_exit_portal(&plan),
+            ExitSearch::NoPortal,
+            "no portal was built in the destination search area"
+        );
+        // Through `resolve_arrivals` the traveller is not discarded when no
+        // exit can be built: its arrival stays queued.
+        let Tag::Compound(tag) = &mut game.portals.arrivals[0].tag else {
+            panic!("the arrival must carry entity data");
+        };
+        tag.insert("PortalCooldown".into(), Tag::Int(3));
+        game.resolve_arrivals();
+        assert_eq!(
+            game.portals.arrivals.len(),
+            1,
+            "the traveller waits for a buildable exit instead of being lost"
+        );
+        let wait = game.portals.arrivals[0].retry_ticks;
+        assert_eq!(wait, 3, "the failed attempt uses the captured cooldown");
+        *game.level_shapes.get_mut("minecraft:the_nether") =
+            horizon_client::chunk::LevelShape::NETHER;
+        // A second resolver call in the same tick cannot advance the delay.
+        game.resolve_arrivals();
+        assert_eq!(game.portals.arrivals.len(), 1);
+        for _ in 1..wait {
+            game.tick_portal_arrivals();
+            game.land_portal_arrivals(); // Late arrivals must not age this retry again.
+            game.resolve_arrivals();
+            assert_eq!(game.portals.arrivals.len(), 1);
+            assert!(game.dropped.is_empty());
+        }
+        assert_eq!(game.search_exit_portal(&plan), ExitSearch::NoPortal);
+        assert_eq!(
+            game.portals.arrivals[0].tag.get("PortalCooldown"),
+            Some(&Tag::Int(3))
+        );
+        // Do not call the direct probe before this pass: it would build the exit itself.
+        game.tick_portal_arrivals();
+        let Exit::Found(_) = game.resolve_exit_portal(&plan) else {
+            panic!("the vanilla logical height builds the exit portal");
+        };
+        assert!(
+            game.portals.arrivals.is_empty(),
+            "the queued traveller lands once an exit can be built"
+        );
+        assert_eq!(
+            game.dropped.len(),
+            1,
+            "the item traveller survives the wait"
+        );
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn portal_arrival_effects_merge_items_before_their_first_tick() {

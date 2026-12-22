@@ -21,6 +21,22 @@ def corpus(facts):
                 for sturdy in [False,True]:
                     for fail in [-1,0,1,2]:
                         yield {'state':state,'above':above,'position':position,'sturdy':sturdy,'fail':fail}
+    # The real block above the fluid, not a stone/air stand-in: a source under
+    # a bottom slab (sturdy DOWN face, but not a full-collision block) reads
+    # full height for the camera in vanilla, under a top slab it does not, and
+    # flowing water keeps its own height either way. The `sturdy` flag is the
+    # Rust fixture's answer for the appended `above_block` state.
+    def find(block, **props):
+        return next((i for i,s in enumerate(facts['states']) if s['id']==block and all(s.get('properties',{}).get(k)==v for k,v in props.items())),None)
+    water_source=find('minecraft:water',level='0')
+    water_flowing=find('minecraft:water',level='4')
+    air=find('minecraft:air')
+    slab_bottom=find('minecraft:stone_slab',type='bottom')
+    slab_top=find('minecraft:stone_slab',type='top')
+    if None not in (water_source,water_flowing,air,slab_bottom,slab_top):
+        for above_block,sturdy in [(slab_bottom,True),(slab_top,False),(air,False)]:
+            for state in [water_source,water_flowing]:
+                yield {'state':state,'above':air,'position':[17,64,-33],'sturdy':sturdy,'fail':-1,'above_block':above_block}
 
 
 
@@ -73,7 +89,7 @@ def main():
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} fluid output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'block_states':len(facts['states']),'fluid_kinds':3,'codec_fixtures':len(codec_fixtures),'fixtures':len(fixtures),'requested_height_queries':len(fixtures)*2,'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'FluidState.CODEC decoding and encoding include all 33 states, object-only identifiers, lenient missing/invalid properties, Unicode integer levels and native defaults. Legacy conversion is checked for codec-derived fluid states as well. Native fluid identity, amount, falling/source/full flags, own-height bits and legacy block conversion for every pinned block state; all fluid-family identity pairs. Surface and camera height query order, above-fluid family checks, source-only downward-face support checks, coordinate wrapping and injected query failures are compared. The fixture supplies stone/air support states; general block support shapes, fluid spreading/ticks, entities and rendering remain outside this comparison.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'block_states':len(facts['states']),'fluid_kinds':3,'codec_fixtures':len(codec_fixtures),'fixtures':len(fixtures),'requested_height_queries':len(fixtures)*2,'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'FluidState.CODEC decoding and encoding include all 33 states, object-only identifiers, lenient missing/invalid properties, Unicode integer levels and native defaults. Legacy conversion is checked for codec-derived fluid states as well. Native fluid identity, amount, falling/source/full flags, own-height bits and legacy block conversion for every pinned block state; all fluid-family identity pairs. Surface and camera height query order, above-fluid family checks, source-only downward-face support checks, coordinate wrapping and injected query failures are compared. The fixture supplies stone/air support states, plus appended cases whose block above is a real bottom or top stone slab (or air) so vanilla itself derives the sturdy DOWN face for a source and flowing water; general block support shapes, fluid spreading/ticks, entities and rendering remain outside this comparison.'}
     lab.write_json(report_path,report);print(f'Scoped fluid parity passed: {report_path}')
 
 

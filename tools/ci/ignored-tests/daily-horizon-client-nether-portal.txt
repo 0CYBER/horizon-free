@@ -1,0 +1,3 @@
+# A created exit portal capped at a destination logical_height of 72 (a data pack nether
+# type): the arrival boots a real game on the prepared 26.3 resources.
+horizon-client game::nether_portal::arrival_effects_tests::a_created_exit_portal_respects_the_destination_logical_height lib daily resources
