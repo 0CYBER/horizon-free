@@ -571,7 +571,7 @@ void main() {
     gpu.hud.set_text_shaders(&gpu.device, &atlas.text_shaders);
     assert!(gpu.hud.pack_text.is_some() && gpu.hud.pack_text_grayscale.is_none());
     let mut batch = HudBatch::scratch([4, 2]);
-    for (world, expected) in [(true, [128, 64, 191, 255]), (false, [0, 0, 0, 255])] {
+    for world in [true, false] {
         batch.reset(
             [4, 2],
             GuiScale {
@@ -617,7 +617,16 @@ void main() {
             &color[..4],
             mask[0]
         );
-        assert_eq!(&color[..4], &expected);
+        if world {
+            // UNORM can choose either neighbor of 255 times (0.5, 0.25, 0.75).
+            assert!(
+                matches!(&color[..4], [127..=128, 63..=64, 191..=192, 255]),
+                "text color {:?}",
+                &color[..4]
+            );
+        } else {
+            assert_eq!(&color[..4], &[0, 0, 0, 255]);
+        }
         assert_eq!(mask[0], 255);
     }
 }
@@ -936,9 +945,16 @@ void main() {
     let points = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
     let mut stock = HudBatch::scratch([4, 2]);
     stock.quad(points, [[0.875, 0.5]; 4], tint);
-    let (control, _) = gpu.draw(&stock, 0.0, 0.0, true);
-    assert_eq!(&control[0..4], &[8, 94, 20, 255]);
+    let (control, stock_mask) = gpu.draw(&stock, 0.0, 0.0, true);
+    // The stock shader multiplies (60, 120, 250) by (32, 200, 20) / 255.
+    // Only these fractional products can round either way on UNORM output.
+    assert!(
+        matches!(&control[..4], [7..=8, 94..=95, 19..=20, 255]),
+        "stock tint {:?}",
+        &control[..4]
+    );
     assert_eq!(&control[8..12], &[0; 4]);
+    assert_eq!(stock_mask, [255, 255, 0, 0].repeat(2));
 
     let (gui, installed) = Gui::new(
         &gpu.device,
