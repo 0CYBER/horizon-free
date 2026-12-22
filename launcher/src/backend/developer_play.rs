@@ -2,7 +2,7 @@
 use super::*;
 
 /// [`client`], playing as `who` for this launch only (`play --account`).
-pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
+pub fn client_as(tag: &str, who: Option<&account::Player>) -> Result<Command, String> {
     Ok(client_as_with_recheck(tag, who)?.0)
 }
 
@@ -11,7 +11,7 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
 /// spawned, so a start that never happens asks nothing.
 pub fn client_as_with_recheck(
     tag: &str,
-    who: Option<&str>,
+    who: Option<&account::Player>,
 ) -> Result<(Command, Option<String>), String> {
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
@@ -31,7 +31,8 @@ pub fn client_as_with_recheck(
         }
     } else {
         let session = match who {
-            None => account::session_for_game(&game_home()).map_err(|refused| {
+            // Horizon-free: no owner is needed to start the game.
+            None => account::session_for_game(&game_home(), OFFLINE_PLAY).map_err(|refused| {
                 let category = if refused.keyring.is_some() {
                     PlayStepFailure::Keyring
                 } else {

@@ -6,6 +6,7 @@ use super::*;
 use crate::glass_ui::{self as ui, white, Tone};
 use crate::instances_page::java_line;
 use gpui::{anchored, canvas, deferred, point};
+use horizon_launcher::account::Player;
 use horizon_launcher::instances::{Icon, Instance, Kind as InstanceKind};
 use horizon_theme::glass::{fill, ink, radius};
 use std::cell::RefCell;
@@ -684,6 +685,18 @@ impl Launcher {
             foot = foot.children(self.rail_update_card(soft, cx));
         }
 
+        // Horizon-free: the fork's repository, above the Discord button.
+        if backend::OFFLINE_PLAY {
+            foot = foot.child(
+                button(
+                    "horizon-free".into(),
+                    "globe-02",
+                    "Horizon-Free".into(),
+                    false,
+                )
+                .on_click(move |_, _, cx| cx.open_url("https://github.com/0CYBER/horizon-free")),
+            );
+        }
         // Discord keeps its own blurple in every theme, as the icon at rest and the fill under the
         // pointer, so it never reads as the selected page. No pulse.
         if !self.links.discord.is_empty() {
@@ -790,19 +803,24 @@ impl Launcher {
                 cx.notify();
             })),
         );
-        // The launcher's version under it: "Launcher 0.2.0" open, the number alone while narrow.
+        // The launcher's version under it: "Launcher 0.2.35 (Horizon 0.2.98)" open. Narrow, the
+        // rail is 80px and that line does not fit, so the numbers stack: 0.2.35 over (0.2.98),
+        // the Horizon launcher it is built from. The whole label is the tooltip.
+        let label = backend::launcher_version_label();
         let version: SharedString = if open {
-            trf("Launcher {version}", &[("version", backend::VERSION)]).into()
+            trf("Launcher {version}", &[("version", &label)]).into()
         } else {
             backend::VERSION.into()
         };
+        let horizon: SharedString = format!("({})", backend::UPSTREAM_VERSION.trim()).into();
         foot = foot.child(rule()).child(
             div()
                 .flex()
+                .flex_col()
+                .justify_center()
                 .items_center()
-                .h(px(20.))
+                .h(px(if open { 20. } else { 27. }))
                 .px(px(if open { 12. } else { 0. }))
-                .when(!open, |d| d.justify_center())
                 .child(
                     ui::text(11.5, FontWeight::NORMAL, ink::DIM)
                         .id("launcher-version")
@@ -810,12 +828,22 @@ impl Launcher {
                         .truncate()
                         .child(version)
                         .when(!open, |d| {
-                            d.tooltip(ui::tip(trf(
-                                "Launcher {version}",
-                                &[("version", backend::VERSION)],
-                            )))
-                        }),
-                ),
+                            d.tooltip(ui::tip(trf("Launcher {version}", &[("version", &label)])))
+                        })
+                        // Horizon-free: seven clicks reveal the developer options (`dev_options`).
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.version_clicked();
+                            cx.notify();
+                        })),
+                )
+                .when(!open, |d| {
+                    d.child(
+                        ui::text(9.5, FontWeight::NORMAL, ink::DIM)
+                            .whitespace_nowrap()
+                            .truncate()
+                            .child(horizon),
+                    )
+                }),
         );
 
         let width = RAIL + (RAIL_OPEN - RAIL) * p;
@@ -994,7 +1022,10 @@ impl Launcher {
         let strip = self.nav_strip.render(tabs, &t, performance, window);
 
         let (name, how) = self.who_plays();
-        let face = self.accounts.selected().map(|a| a.uuid.clone());
+        let face = match self.accounts.player() {
+            Player::Microsoft(_) => self.accounts.selected().map(|a| a.uuid.clone()),
+            _ => Some(profile_heads::offline_key(&name)),
+        };
         let open = self.account_menu;
         // Signed out, the chip is only the face: the Sign in with Microsoft button beside it
         // says it once, and the page tabs keep their room.
@@ -1060,8 +1091,11 @@ impl Launcher {
             .child(keyboard(chip, &t))
             .children(self.glass_account_menu(cx));
 
-        // Signing in with Microsoft, while nobody is: the mockup's button.
-        let sign_in = self.accounts.selected().is_none().then(|| {
+        // Signing in with Microsoft, while nobody is: the mockup's button. Horizon-free has no
+        // Microsoft sign-in (offline play is the whole point), so the button stays out.
+        let sign_in = (!backend::OFFLINE_PLAY
+            && !matches!(self.accounts.player(), Player::Microsoft(_)))
+        .then(|| {
             keyboard(
                 div()
                     .id("topbar-sign-in")
@@ -1219,7 +1253,7 @@ impl Launcher {
         }
         let t = self.theme;
         let soft = self.look.accent_soft;
-        let now = self.accounts.selected().map(|a| a.uuid.clone());
+        let now = self.accounts.player();
         let mut menu = ui::drop_in("account-menu", ui::popover(250.))
             .id("account-menu")
             .occlude()
@@ -1229,8 +1263,15 @@ impl Launcher {
                 cx.notify();
             }));
         for (i, row) in self.players().into_iter().enumerate() {
-            let chosen = Some(&row.uuid) == now.as_ref();
-            let who = row.uuid;
+            let chosen = row.player == now;
+            let who = row.player.clone();
+            let name = row.name.clone();
+            // The mockup's rows say only "Offline"; the old menu's longer line stays there.
+            let how = if row.player == Player::GameName {
+                tr("Offline")
+            } else {
+                row.subtitle
+            };
             let id = SharedString::from(format!("account-pick-{i}"));
             menu = menu.child(keyboard(
                 track_hover(
@@ -1251,12 +1292,18 @@ impl Launcher {
                                 .size(px(30.))
                                 .rounded(px(8.))
                                 .overflow_hidden()
-                                .child(self.profile_heads.draw(
-                                    Some(who.as_str()),
-                                    30.,
-                                    self.scale,
-                                    &t,
-                                )),
+                                .child(
+                                    self.profile_heads.draw(
+                                        match &who {
+                                            Player::Microsoft(uuid) => Some(uuid.clone()),
+                                            _ => Some(profile_heads::offline_key(&name)),
+                                        }
+                                        .as_deref(),
+                                        30.,
+                                        self.scale,
+                                        &t,
+                                    ),
+                                ),
                         )
                         .child(
                             div()
@@ -1274,14 +1321,14 @@ impl Launcher {
                                     ui::text(12., FontWeight::NORMAL, ink::FAINT)
                                         .when(row.needs_sign_in, |d| d.text_color(ui::warn()))
                                         .truncate()
-                                        .child(row.subtitle),
+                                        .child(how),
                                 ),
                         )
                         .when(chosen, |d| {
                             d.child(ui::icon("tick-02", 16., ui::color(soft)).relative())
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.play_as(&who);
+                            this.play_as(who.clone());
                             cx.notify();
                         })),
                     id,

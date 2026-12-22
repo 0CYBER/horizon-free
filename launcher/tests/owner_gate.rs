@@ -1,13 +1,15 @@
-//! The owner gate from the outside: with no account that owns Minecraft: Java Edition in the
-//! launcher, neither `horizon-launcher play` nor the MCP server's play starts the game.
+//! Horizon-free: no account that owns Minecraft: Java Edition is needed. `horizon-launcher
+//! play` and the MCP server's play ask for an unprepared version to be prepared instead of
+//! refusing, and `prepare --download` fetches from Mojang without the owner gate.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+/// The gate upstream has and the fork removed: these tests fail if it comes back.
 const REFUSED: &str = "Sign in with a Microsoft account that owns Minecraft: Java Edition to play.";
 
-/// Fresh homes with one installed (not prepared) version and an offline name from an older
-/// launcher, as a player who played offline before the gate has.
+/// Fresh homes with one installed (not prepared) version and an offline name, as a player who
+/// played offline before the gate has.
 fn home(name: &str) -> PathBuf {
     let root =
         std::env::temp_dir().join(format!("horizon-owner-gate-{name}-{}", std::process::id()));
@@ -44,22 +46,29 @@ fn text(out: &Output) -> String {
 }
 
 #[test]
-fn the_cli_refuses_to_play_without_an_owner() {
+fn the_cli_asks_to_prepare_instead_of_refusing() {
     let root = home("cli");
     let out = launcher(&root, &["play"]).output().unwrap();
     let said = text(&out);
     assert!(!out.status.success(), "{said}");
-    assert!(said.contains(REFUSED), "{said}");
-    assert!(said.contains("horizon-launcher account sign-in"), "{said}");
-    // Nothing of the game ran, and a refusal doesn't rewrite the accounts.
+    assert!(!said.contains(REFUSED), "{said}");
+    assert!(said.contains("is not prepared yet"), "{said}");
+    assert!(
+        said.contains("horizon-launcher prepare --version v2026.10.27.01"),
+        "{said}"
+    );
+    // Nothing of the game ran, and the offline name is still there.
     assert!(!root.join("game/sessions").exists());
     let accounts = std::fs::read_to_string(root.join("launcher/accounts.json")).unwrap();
     assert!(accounts.contains("Builder_1"), "{accounts}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The fork downloads 26.3 from Mojang without an owner, so this one now really downloads the
+/// game (hundreds of megabytes): it only runs by hand, on a machine where that is wanted.
 #[test]
-fn prepare_download_explains_the_sign_in_requirement() {
+#[ignore = "Horizon-free downloads 26.3 from Mojang without an owner: this needs the network"]
+fn prepare_download_does_not_ask_for_a_sign_in() {
     let root = home("prepare-download");
     std::fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../research-lock.json"),
@@ -77,18 +86,15 @@ fn prepare_download_explains_the_sign_in_requirement() {
     .env("HORIZON_LAUNCHER_DESKTOP", root.join("desktop"))
     .output()
     .unwrap();
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(out.stdout.is_empty(), "{}", text(&out));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr).trim(),
-        "error: Sign in with a Microsoft account that owns Minecraft: Java Edition to download 26.4.1 from Mojang."
-    );
-    assert!(!root.join("launcher/minecraft").exists());
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(!said.contains(REFUSED), "{said}");
+    assert!(root.join("launcher/minecraft").exists(), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn the_mcp_server_refuses_to_play_without_an_owner() {
+fn the_mcp_server_asks_to_prepare_instead_of_refusing() {
     let root = home("mcp");
     let mut child = launcher(&root, &["mcp"])
         .stdin(Stdio::piped())
@@ -113,6 +119,7 @@ fn the_mcp_server_refuses_to_play_without_an_owner() {
         .expect("a reply to play");
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let said = reply["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(said.contains(REFUSED), "{said}");
+    assert!(!said.contains(REFUSED), "{said}");
+    assert!(said.contains("is not prepared yet"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
