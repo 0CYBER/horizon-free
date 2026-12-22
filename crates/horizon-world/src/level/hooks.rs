@@ -629,6 +629,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     /// `entityInside` for entity-sensing blocks.
     pub(crate) fn entity_inside(&mut self, pos: BlockPos) {
+        if self.level.is_client_side() {
+            return;
+        }
         let b = self.b;
         let state = self.state(pos);
         if self.level.template_suppressed(state) {

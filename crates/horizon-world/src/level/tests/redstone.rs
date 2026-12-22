@@ -1805,3 +1805,42 @@ fn a_client_neither_bends_nor_drops_a_rail_on_its_own() {
         "the server drops an unsupported rail"
     );
 }
+
+/// `BasePressurePlateBlock`, `DetectorRailBlock`, `ButtonBlock` and `TripWireBlock`
+/// all begin `entityInside` with `if (level.isClientSide) return;`: a client keeps
+/// the sensor state the server sent and schedules no tick for a mob or arrow the
+/// server has not processed.
+#[test]
+#[ignore = "daily"]
+fn a_client_does_not_run_the_entity_sensing_blocks_entity_inside() {
+    let cases: [(&str, &[(&str, &str)]); 4] = [
+        ("stone_pressure_plate", &[]),
+        ("detector_rail", &[]),
+        ("oak_button", &[("face", "floor"), ("facing", "north")]),
+        ("tripwire", &[]),
+    ];
+    for (name, props) in cases {
+        let mut w = world!();
+        w.floor(0, 4, "stone");
+        w.level.client_side = true;
+        let pos = BlockPos::new(0, 1, 0);
+        let state = w.id(name, props);
+        w.put(pos, state);
+        w.level.entity_boxes.push(horizon_core::geometry::Aabb::new(
+            horizon_core::geometry::Vec3::new(0.0, 1.0, 0.0),
+            horizon_core::geometry::Vec3::new(1.0, 2.0, 1.0),
+        ));
+        w.f.behaviours
+            .entity_inside(&mut w.level, &mut w.ticks, pos);
+        assert_eq!(
+            w.get(pos),
+            state,
+            "{name} stays as the server sent it on a client"
+        );
+        assert!(
+            w.level.events.is_empty(),
+            "{name} posts no client sound or game event"
+        );
+        assert_eq!(w.ticks.blocks.count(), 0, "{name} schedules no client tick");
+    }
+}
