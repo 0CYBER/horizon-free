@@ -1,16 +1,25 @@
 //! A `.hshader`'s limits hold while it is read, before anything is kept: the registry reads every
 //! submitted package, so a small zip must not make it hold more than the pack's 8 MiB.
-use horizon_shader_api::{MANIFEST, Pack, package::MAX_TOTAL};
+use horizon_shader_api::{
+    MANIFEST, Pack,
+    package::{MAX_DATA, MAX_TOTAL},
+};
 use std::{collections::BTreeMap, io::Write};
 
-/// A zip of `count` files of `size` zeros each (deflate makes it tiny).
+/// A zip of `count` files of `size` zeros each (deflate makes it tiny), named `f<i>.png`.
 fn zeros(path: &std::path::Path, count: usize, size: usize) {
+    zeros_as(path, count, size, "png");
+}
+
+/// [`zeros`], the files named `f<i>.<extension>`.
+fn zeros_as(path: &std::path::Path, count: usize, size: usize, extension: &str) {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     let block = vec![0u8; size];
     for i in 0..count {
-        zip.start_file(format!("f{i}.png"), options).unwrap();
+        zip.start_file(format!("f{i}.{extension}"), options)
+            .unwrap();
         zip.write_all(&block).unwrap();
     }
     zip.finish().unwrap();
@@ -43,6 +52,28 @@ fn one_file_over_its_cap_is_named() {
     zeros(&path, 1, (1 << 20) + 1);
     assert_eq!(Pack::read(&path).unwrap_err(), "f0.png is over 1024 KiB");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `[[resource]]` files (`.bin`) count against their own cap, not the 8 MiB of the rest: 9 MiB
+/// of them are read (and refused only for the missing manifest), 65 MiB are not.
+#[test]
+#[ignore = "daily"]
+fn data_files_have_a_cap_of_their_own() {
+    let dir = scratch("data");
+    let path = dir.join("data.hshader");
+    zeros_as(&path, 9, 1 << 20, "bin");
+    let missing = Pack::read(&path).unwrap_err();
+    assert_eq!(missing, format!("{MANIFEST}: missing at the pack's root"));
+    zeros_as(&path, 1, (MAX_DATA + 1) as usize, "bin");
+    let over = format!("its .bin files are over {} MiB", MAX_DATA >> 20);
+    assert_eq!(Pack::read(&path).unwrap_err(), over);
+    assert_eq!(Pack::declared(&path).unwrap_err(), over);
+    let folder = scratch("data-folder");
+    std::fs::write(folder.join("big.bin"), vec![0u8; 9 << 20]).unwrap();
+    let missing = Pack::read(&folder).unwrap_err();
+    assert_eq!(missing, format!("{MANIFEST}: missing at the pack's root"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// A pack made for a line this build doesn't serve is read without its manifest being taken

@@ -14,6 +14,9 @@ pub const EXTENSION: &str = "hshader";
 pub const MAX_WGSL: u64 = 256 << 10;
 const MAX_OTHER: u64 = 1 << 20;
 pub const MAX_TOTAL: u64 = 8 << 20;
+/// Bytes of the `[[resource]]` files (`.bin`) of a pack together, beside `MAX_TOTAL` for the
+/// rest: room for the noise volumes, star catalogues and lookup tables a pack ships whole.
+pub const MAX_DATA: u64 = 64 << 20;
 /// Files in a `.hshader`.
 const MAX_ENTRIES: usize = 512;
 /// Files a pack may hold beside its manifest and WGSL.
@@ -61,6 +64,43 @@ pub fn is_pack(path: &Path) -> bool {
         || (path.is_file() && path.extension().is_some_and(|e| e == EXTENSION))
 }
 
+/// Whether `name` is a `[[resource]]` file, counted against [`MAX_DATA`], not [`MAX_TOTAL`].
+fn is_data(name: &str) -> bool {
+    name.ends_with(".bin")
+}
+
+/// What a pack's files add up to so far: its data files and the rest, each against its cap.
+#[derive(Default)]
+struct Totals {
+    data: u64,
+    rest: u64,
+}
+
+impl Totals {
+    /// The bytes `name` may still take: its own cap, or what is left of its total's.
+    fn room(&self, name: &str) -> u64 {
+        if is_data(name) {
+            MAX_DATA - self.data
+        } else {
+            MAX_OTHER.max(MAX_WGSL).min(MAX_TOTAL - self.rest)
+        }
+    }
+
+    /// Counts `size` bytes of `name`; why the pack is over a cap, if it is.
+    fn add(&mut self, name: &str, size: u64) -> Result<(), String> {
+        let (total, max, what) = if is_data(name) {
+            (&mut self.data, MAX_DATA, "its .bin files are")
+        } else {
+            (&mut self.rest, MAX_TOTAL, "the pack is")
+        };
+        *total += size;
+        if *total > max {
+            return Err(format!("{what} over {} MiB", max >> 20));
+        }
+        Ok(())
+    }
+}
+
 /// Every file of the `.hshader` at `path`, by its path in the package.
 fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -72,8 +112,7 @@ fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     // The pack's total is counted while reading, not after (from_files): a zip's sizes are its
     // own claim, and 511 files of 1 MiB of zeros take 561 KiB zipped, so checking afterwards
     // let one upload hold 1 GiB of the registry's memory.
-    let per_file = MAX_OTHER.max(MAX_WGSL);
-    let mut total = 0u64;
+    let mut totals = Totals::default();
     let mut files = BTreeMap::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -81,20 +120,18 @@ fn read_zip(path: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
             continue;
         }
         let name = entry.name().map_err(|e| e.to_string())?.into_owned();
-        let room = per_file.min(MAX_TOTAL - total);
+        let room = totals.room(&name);
         let mut bytes = Vec::new();
         (&mut entry)
             .take(room + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("{name}: {e}"))?;
-        if bytes.len() as u64 > room {
-            return Err(if room < per_file {
-                format!("the pack is over {} MiB", MAX_TOTAL >> 20)
-            } else {
-                format!("{name} is over {} KiB", per_file >> 10)
-            });
+        let size = bytes.len() as u64;
+        let per_file = MAX_OTHER.max(MAX_WGSL);
+        if !is_data(&name) && size > per_file {
+            return Err(format!("{name} is over {} KiB", per_file >> 10));
         }
-        total += bytes.len() as u64;
+        totals.add(&name, size)?;
         if files.insert(name.clone(), bytes).is_some() {
             return Err(format!("{name} is in the package twice"));
         }
@@ -162,6 +199,8 @@ impl Pack {
             }
             let max = if name.ends_with(".wgsl") {
                 MAX_WGSL
+            } else if is_data(name) {
+                MAX_DATA
             } else {
                 MAX_OTHER
             };
@@ -188,7 +227,7 @@ impl Pack {
     pub fn read(path: &Path) -> Result<Pack, String> {
         let files = if path.is_dir() {
             let mut files = BTreeMap::new();
-            read_dir(path, "", &mut files, &mut 0)?;
+            read_dir(path, "", &mut files, &mut Totals::default())?;
             files
         } else {
             read_zip(path)?
@@ -209,13 +248,12 @@ impl Pack {
             std::str::from_utf8(text).map_err(|_| format!("{MANIFEST}: not UTF-8"))?,
         )?;
         let used = manifest.files();
-        let mut total = 0;
+        let mut totals = Totals::default();
         for (name, bytes) in &files {
             if !plain_path(name) {
                 return Err(format!("{name:?} is not a plain path"));
             }
             let size = bytes.len() as u64;
-            total += size;
             let max = if name.ends_with(".wgsl") {
                 if !used.contains(&name.as_str()) {
                     return Err(format!("{name} is not used by any stage or in shared"));
@@ -229,18 +267,28 @@ impl Pack {
                 || manifest.textures.iter().any(|t| &t.file == name)
             {
                 MAX_OTHER
+            } else if manifest
+                .kept
+                .resources
+                .iter()
+                .any(|r| r.file.as_ref() == Some(name))
+            {
+                MAX_DATA
             } else {
                 return Err(format!(
-                    "{name}: a pack holds only {MANIFEST}, .wgsl files, its [[textures]] and {}",
+                    "{name}: a pack holds only {MANIFEST}, .wgsl files, its [[textures]], its \
+                     [[resource]] files and {}",
                     EXTRAS.join(", ")
                 ));
             };
             if size > max {
-                return Err(format!("{name} is over {} KiB", max >> 10));
+                return Err(if max == MAX_DATA {
+                    format!("{name} is over {} MiB", max >> 20)
+                } else {
+                    format!("{name} is over {} KiB", max >> 10)
+                });
             }
-        }
-        if total > MAX_TOTAL {
-            return Err(format!("the pack is over {} MiB", MAX_TOTAL >> 20));
+            totals.add(name, size)?;
         }
         if let Some(t) = manifest
             .textures
@@ -248,6 +296,14 @@ impl Pack {
             .find(|t| !files.contains_key(&t.file))
         {
             return Err(format!("{}: named in {MANIFEST} but missing", t.file));
+        }
+        let mut data = manifest
+            .kept
+            .resources
+            .iter()
+            .filter_map(|r| r.file.as_ref());
+        if let Some(file) = data.find(|f| !files.contains_key(*f)) {
+            return Err(format!("{file}: named in {MANIFEST} but missing"));
         }
         if let Some(missing) = used.iter().find(|f| !files.contains_key(**f)) {
             return Err(format!("{missing}: named in {MANIFEST} but missing"));
@@ -300,12 +356,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// A folder's files, refused once they add up to more than [`MAX_TOTAL`] (`total` so far).
+/// A folder's files, refused once they add up to more than [`MAX_TOTAL`], or their `.bin` files
+/// to more than [`MAX_DATA`] (`totals` so far).
 fn read_dir(
     dir: &Path,
     prefix: &str,
     files: &mut BTreeMap<String, Vec<u8>>,
-    total: &mut u64,
+    totals: &mut Totals,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
@@ -317,16 +374,14 @@ fn read_dir(
         let path = entry.path();
         let rel = format!("{prefix}{name}");
         if path.is_dir() {
-            read_dir(&path, &format!("{rel}/"), files, total)?;
+            read_dir(&path, &format!("{rel}/"), files, totals)?;
         } else {
             let size = entry.metadata().map_err(|e| format!("{rel}: {e}"))?.len();
-            if size > MAX_TOTAL {
-                return Err(format!("{rel} is over {} MiB", MAX_TOTAL >> 20));
+            let max = if is_data(&rel) { MAX_DATA } else { MAX_TOTAL };
+            if size > max {
+                return Err(format!("{rel} is over {} MiB", max >> 20));
             }
-            *total += size;
-            if *total > MAX_TOTAL {
-                return Err(format!("the pack is over {} MiB", MAX_TOTAL >> 20));
-            }
+            totals.add(&rel, size)?;
             if files.len() >= MAX_ENTRIES {
                 return Err(format!("over {MAX_ENTRIES} files in the package"));
             }

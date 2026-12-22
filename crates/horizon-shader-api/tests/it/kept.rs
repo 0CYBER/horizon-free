@@ -121,6 +121,61 @@ fn a_pack_with_kept_resources_passes_the_check() {
     check(&pack).unwrap();
 }
 
+/// A buffer's `file`: a plain `.bin` path, a buffer's only, read by the check into the report
+/// when it holds exactly `buffer` bytes; a pack holds it only when a resource names it.
+#[test]
+fn a_buffer_starts_from_its_file() {
+    let table = resource(
+        "table",
+        "buffer = 32\nelement = \"vec4<u32>\"\nfile = \"data/table.bin\"",
+    );
+    let m = parse(&table).unwrap();
+    let r = &m.kept.resources[0];
+    assert_eq!(r.file.as_deref(), Some("data/table.bin"));
+    assert!(r.data.is_none(), "the manifest alone reads no file");
+    refused(
+        &resource(
+            "t",
+            "format = \"r32float\"\nsize = [1, 1]\nfile = \"t.bin\"",
+        ),
+        "`file` is a buffer's",
+    );
+    for file in ["t.dat", "../t.bin", "/t.bin", ".t.bin", "a//t.bin"] {
+        let shape = format!("buffer = 4\nelement = \"u32\"\nfile = \"{file}\"");
+        refused(&resource("t", &shape), "not a plain path to a .bin file");
+    }
+    let post = "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n";
+    let pack = |manifest: &str, bin: Option<Vec<u8>>| {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert(
+            MANIFEST.to_owned(),
+            format!("{HEAD}{manifest}{LAST}").into_bytes(),
+        );
+        files.insert("last.wgsl".to_owned(), post.as_bytes().to_vec());
+        if let Some(bin) = bin {
+            files.insert("data/table.bin".to_owned(), bin);
+        }
+        Pack::from_files(files)
+    };
+    let bytes: Vec<u8> = (0..32).collect();
+    let report = check(&pack(&table, Some(bytes.clone())).unwrap()).unwrap();
+    let data = report.manifest.kept.resources[0].data.as_ref().unwrap();
+    assert_eq!(data.bytes(), &bytes[..]);
+    let short = check(&pack(&table, Some(vec![0; 16])).unwrap()).unwrap_err();
+    assert_eq!(short[0].file, "data/table.bin");
+    assert_eq!(
+        short[0].message,
+        "16 bytes, but resource \"table\" has buffer = 32"
+    );
+    let missing = pack(&table, None).unwrap_err();
+    assert_eq!(
+        missing,
+        "data/table.bin: named in horizon-shaders.toml but missing"
+    );
+    let unnamed = pack(RES, Some(bytes)).unwrap_err();
+    assert!(unnamed.contains("its [[resource]] files"), "{unnamed}");
+}
+
 #[test]
 fn reserved_and_taken_names_are_refused() {
     // `distance` and `active` are WGSL's: the API says `ray_length` and `in_bounds`.

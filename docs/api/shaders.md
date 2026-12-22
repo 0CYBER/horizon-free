@@ -176,8 +176,9 @@ so a parallax effect fades out where the geometry took over.
 
 An option's `override` has the type of its kind: `bool`, `f32`, `i32`, or `u32` for a choice (the index of the
 value). The pack holds only the manifest, the `.wgsl` files it names (each used, UTF-8, 256 KiB at most),
-`README.md`, `LICENSE` (`.md`, `.txt`) and `icon.png`, under plain paths, 8 MiB in all. A `.hshader` is built
-the same way every time (files in path order, fixed dates), so a pack's SHA-256 depends only on its files.
+`README.md`, `LICENSE` (`.md`, `.txt`) and `icon.png`, under plain paths, 8 MiB in all, and the `.bin` files its
+`[[resource]]` entries name, 64 MiB more. A `.hshader` is built the same way every time (files in path order,
+fixed dates), so a pack's SHA-256 depends only on its files.
 
 Native selections are saved as `horizon:<id>`; option values live in
 `shaderpacks/.horizon-options/<id>.txt`. Updates and file renames keep both. Existing filename
@@ -337,6 +338,11 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-20: API 0.2 (addition, experimental; an older 0.2 build refuses the key): a `[[resource]]` buffer may name
+  a `file`, a `.bin` path in the pack of exactly `buffer` bytes, raw and little-endian as WGSL reads them. The buffer
+  holds it when it is made and again whenever its `keep` clears it, in place of zeros, so a pack ships a noise volume,
+  a star catalogue or a lookup table instead of generating it. A pack's `.bin` files may take 64 MiB together,
+  besides the 8 MiB of the rest (#25550).
 - 2026-12-20: API 0.2 (addition, experimental; an older 0.2 build refuses a pack that uses it): a kept buffer's
   `element` may be `"atomic<f32>"`, for light splatted by many invocations at once (#25315). A compute pass that writes
   such a buffer `x` gets `x_add(i, value)`, `x_load(i)` and `x_store(i, value)` in place of the array, and a stage that

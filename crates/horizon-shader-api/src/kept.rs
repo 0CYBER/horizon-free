@@ -185,6 +185,48 @@ pub struct Resource {
     /// 0.2: the option that must not be 0 for the resource to be allocated; while it is 0
     /// the resource keeps its binding slot with no backing GPU allocation (`switched`).
     pub option: Option<String>,
+    /// A buffer's `file`: a pack file of raw bytes, exactly `buffer` of them, that the buffer
+    /// holds when it is made and again each time it is cleared, in place of zeros.
+    pub file: Option<String>,
+    /// That file's bytes, which the check reads ([`crate::check`]): none in a manifest alone.
+    pub data: Option<Data>,
+}
+
+/// A buffer's file, as the check read it.
+#[derive(Clone)]
+pub struct Data {
+    bytes: std::sync::Arc<[u8]>,
+    hash: u64,
+}
+
+impl Data {
+    pub fn new(bytes: &[u8]) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Self {
+            bytes: bytes.into(),
+            hash: hasher.finish(),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// Its length and hash, not its bytes: a store's signature hashes the declaration's text, so
+/// a changed file gives a new store and a 64 MiB file doesn't print as numbers.
+impl std::fmt::Debug for Data {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Data({} bytes, {:016x})", self.bytes.len(), self.hash)
+    }
+}
+
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
 }
 
 /// What a pass that writes the `atomic<f32>` buffer `name` calls to add to a value, read it and
@@ -278,6 +320,7 @@ pub(crate) struct RawResource {
     scale: Option<f32>,
     keep: String,
     option: Option<String>,
+    file: Option<String>,
 }
 
 fn keep(value: &str) -> Result<Keep, String> {
@@ -383,11 +426,23 @@ fn resource(
         }
         _ => return Err(fail("needs either `buffer` (bytes) or `format`".into())),
     };
+    if let Some(file) = &r.file {
+        if !matches!(shape, Shape::Buffer { .. }) {
+            return Err(fail("`file` is a buffer's".into()));
+        }
+        if !crate::package::plain_path(file) || !file.ends_with(".bin") {
+            return Err(fail(format!(
+                "file {file:?} is not a plain path to a .bin file"
+            )));
+        }
+    }
     Ok(Resource {
         name: r.name,
         shape,
         keep,
         option: r.option,
+        file: r.file,
+        data: None,
     })
 }
 

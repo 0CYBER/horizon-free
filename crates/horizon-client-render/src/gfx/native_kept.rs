@@ -13,10 +13,11 @@ use horizon_shader_api::{Manifest, Stage, StageKind};
 use super::super::native_pack::option_on;
 use super::{NativePost, Writes};
 
-/// One resource: a buffer, or a texture's two versions, which swap each frame.
+/// One resource: a buffer, with a copy of its `file` that a clear copies back, or a texture's
+/// two versions, which swap each frame.
 pub(super) enum Held {
     Inactive,
-    Buffer(wgpu::Buffer),
+    Buffer(wgpu::Buffer, Option<wgpu::Buffer>),
     Pair([wgpu::TextureView; 2]),
 }
 
@@ -108,8 +109,8 @@ impl KeptStore {
         }
     }
 
-    /// Makes every resource, zeros, the R-relative ones at R `size`, unless they are made; or
-    /// none, and why, without the video memory for them.
+    /// Makes every resource, zeros or a buffer's `file`, the R-relative ones at R `size`,
+    /// unless they are made; or none, and why, without the video memory for them.
     fn allocate(&mut self, device: &wgpu::Device, size: [u32; 2]) -> Result<(), String> {
         if self.held.is_empty() {
             (self.size, self.refused) = (size, None);
@@ -117,7 +118,7 @@ impl KeptStore {
             self.made = self.made.wrapping_add(1);
             let (resources, size) = (&self.kept.resources, self.size);
             self.held = made(device, resources, size).map_err(|e| {
-                let bytes: u64 = resources.iter().map(|r| bytes(r.shape, size)).sum();
+                let bytes: u64 = resources.iter().map(|r| held_bytes(r, size)).sum();
                 let mib = bytes.div_ceil(1 << 20);
                 format!("its kept resources ({mib} MiB) don't fit in video memory ({e})")
             })?;
@@ -131,7 +132,10 @@ impl KeptStore {
         for held in self.held.drain(..) {
             match held {
                 Held::Inactive => (),
-                Held::Buffer(buffer) => buffer.destroy(),
+                Held::Buffer(buffer, file) => {
+                    buffer.destroy();
+                    file.iter().for_each(wgpu::Buffer::destroy);
+                }
                 Held::Pair(views) => views.iter().for_each(|v| v.texture().destroy()),
             }
         }
@@ -179,8 +183,9 @@ impl KeptStore {
 
     /// Starts a frame of the chain at R `size`: fits R, and once a real frame (however often
     /// it is called) swaps the textures' versions and clears, in `encoder`, the `keep = "view"`
-    /// resources when the view epoch moved and the `keep = "world"` ones when the world's did.
-    /// Whether textures were remade, so bind groups holding them go.
+    /// resources when the view epoch moved and the `keep = "world"` ones when the world's did:
+    /// to zeros, or a buffer with a `file` to the copy of it made with the buffer, so a clear
+    /// makes nothing. Whether textures were remade, so bind groups holding them go.
     pub(super) fn begin(
         &mut self,
         device: &wgpu::Device,
@@ -201,7 +206,10 @@ impl KeptStore {
             }
             match held {
                 Held::Inactive => (),
-                Held::Buffer(buffer) => encoder.clear_buffer(buffer, 0, None),
+                Held::Buffer(buffer, None) => encoder.clear_buffer(buffer, 0, None),
+                Held::Buffer(buffer, Some(file)) => {
+                    encoder.copy_buffer_to_buffer(file, 0, buffer, 0, file.size());
+                }
                 // `CLEAR_TEXTURE` is optional: a render pass clears.
                 Held::Pair(views) => {
                     for view in views {
@@ -562,7 +570,7 @@ fn bound<'a>(
             binding: b.binding,
             resource: match (&k.held[b.resource], b.access) {
                 (Held::Inactive, _) => unreachable!("active pass cannot bind a disabled resource"),
-                (Held::Buffer(buffer), _) => buffer.as_entire_binding(),
+                (Held::Buffer(buffer, _), _) => buffer.as_entire_binding(),
                 (Held::Pair(v), KeptAccess::Previous) => {
                     wgpu::BindingResource::TextureView(&v[1 - parity])
                 }
@@ -1100,8 +1108,8 @@ fn made<'a>(
 ) -> Result<Vec<Held>, String> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let held: Vec<_> = (resources.into_iter())
-        .map(|r| make(device, &r.name, r.shape, size))
+    let held: Option<Vec<_>> = (resources.into_iter())
+        .map(|r| make(device, r, size))
         .collect();
     // Native error scopes resolve at once.
     let error = pollster::block_on(memory.pop()).or(pollster::block_on(validation.pop()));
@@ -1113,9 +1121,16 @@ fn made<'a>(
         Some("no room (test)".to_owned())
     });
     match error {
-        None => Ok(held),
         Some(e) => Err(e),
+        None => held.ok_or_else(|| "the device refused a buffer to fill from its file".into()),
     }
+}
+
+/// The video memory resource `r` takes at R `size`: its shape's, and a buffer's copy of its
+/// `file`.
+fn held_bytes(r: &kept::Resource, size: [u32; 2]) -> u64 {
+    let file = r.data.as_ref().map_or(0, |d| d.bytes().len() as u64);
+    bytes(r.shape, size) + file
 }
 
 /// The video memory resource `shape` takes at R `size`: both versions of a texture.
@@ -1129,7 +1144,11 @@ fn bytes(shape: Shape, size: [u32; 2]) -> u64 {
     }
 }
 
-fn make(device: &wgpu::Device, name: &str, shape: Shape, size: [u32; 2]) -> Held {
+/// Resource `r` at R `size`: zeros, or a buffer holding its `file` and a copy of it for clears
+/// (`begin`). None where the device refused a buffer to fill: `rt::query::filled` reports it,
+/// where wgpu's `create_buffer_init` panics on the render thread (#15464).
+fn make(device: &wgpu::Device, r: &kept::Resource, size: [u32; 2]) -> Option<Held> {
+    let name = r.name.as_str();
     let pair = |f, [width, height]: [u32; 2]| {
         [0, 1].map(|_| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1150,19 +1169,29 @@ fn make(device: &wgpu::Device, name: &str, shape: Shape, size: [u32; 2]) -> Held
             texture.create_view(&Default::default())
         })
     };
-    match shape {
+    let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+    let filled =
+        |data: &kept::Data, usage| crate::gfx::rt::query::filled(device, name, data.bytes(), usage);
+    Some(match r.shape {
         Shape::Buffer { bytes: 0, .. } => Held::Inactive,
-        Shape::Buffer { bytes, .. } => {
-            Held::Buffer(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(name),
-                size: bytes,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }))
-        }
+        Shape::Buffer { bytes, .. } => match &r.data {
+            Some(data) => Held::Buffer(
+                filled(data, usage)?,
+                Some(filled(data, wgpu::BufferUsages::COPY_SRC)?),
+            ),
+            None => Held::Buffer(
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(name),
+                    size: bytes,
+                    usage,
+                    mapped_at_creation: false,
+                }),
+                None,
+            ),
+        },
         Shape::Fixed { format, size } => Held::Pair(pair(format, size)),
         Shape::Scaled { format, scale } => Held::Pair(pair(format, super::scaled(size, scale))),
-    }
+    })
 }
 
 /// The kept resources a stage that draws the world reads (`reads` of `[material]`, `[entity]`,
