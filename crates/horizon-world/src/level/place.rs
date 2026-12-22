@@ -754,22 +754,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             }
             Class::Bell => {
                 let face = ctx.face;
-                if axis_of(face) == Axis::Y {
+                let state = if axis_of(face) == Axis::Y {
                     let attachment = if face == Direction::Down {
                         "ceiling"
                     } else {
                         "floor"
                     };
-                    let state = table.set_dir(
+                    table.set_dir(
                         table.set_text(default, p.attachment, attachment),
                         p.facing,
                         horizontal,
-                    );
-                    if self.can_survive(state, pos) {
-                        Some(state)
-                    } else {
-                        None
-                    }
+                    )
                 } else {
                     let double = match axis_of(face) {
                         Axis::X => {
@@ -781,7 +776,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                                 && self.sturdy(rel(pos, Direction::South), Direction::North)
                         }
                     };
-                    let mut state = table.set_text(
+                    let state = table.set_text(
                         table.set_dir(default, p.facing, face.opposite()),
                         p.attachment,
                         if double { "double_wall" } else { "single_wall" },
@@ -790,17 +785,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                         return Some(Some(state));
                     }
                     let floor = self.sturdy(below(pos), Direction::Up);
-                    state = table.set_text(
-                        state,
-                        p.attachment,
-                        if floor { "floor" } else { "ceiling" },
-                    );
-                    if self.can_survive(state, pos) {
-                        Some(state)
-                    } else {
-                        None
-                    }
-                }
+                    table.set_text(state, p.attachment, if floor { "floor" } else { "ceiling" })
+                };
+                self.can_survive(state, pos).then_some(state)
             }
             Class::BigDripleaf => {
                 let below_state = self.below_state(pos);
