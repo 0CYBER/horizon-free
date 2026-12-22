@@ -998,7 +998,9 @@ pub fn range_i(v: &Value, x: i64) -> bool {
 }
 /// `Identifier.parse`: an id written without a namespace is a `minecraft:` one.
 pub fn full(id: &str) -> std::borrow::Cow<'_, str> {
-    if id.contains(':') {
+    if id.starts_with(':') {
+        format!("minecraft{id}").into()
+    } else if id.contains(':') {
         id.into()
     } else {
         format!("minecraft:{id}").into()

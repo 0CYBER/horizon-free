@@ -39,6 +39,34 @@ impl CriterionContext for NativeCriterion<'_> {
             self.world,
         )
     }
+
+    /// Whether `entity_type` passes the entity-type predicate under `key` in
+    /// the conditions, as vanilla's `EntityTypePredicate` reads one: a single
+    /// entity identifier, a list of identifiers or `#tag`s, or a `#tag`. A
+    /// missing key passes, as an absent `Optional<EntityTypePredicate>` does.
+    /// Tag lookups use the target player's world.
+    fn entity_type(&self, key: &str, entity_type: &str) -> bool {
+        let Ok(id) = Identifier::parse(entity_type) else {
+            return false;
+        };
+        if id.path().is_empty() {
+            return false;
+        }
+        let predicate = &self.conditions[key];
+        // A list holds ids and tags only; `id_matches` would pass a null in it.
+        if predicate
+            .as_array()
+            .is_some_and(|list| list.iter().any(|x| !x.is_string()))
+        {
+            return false;
+        }
+        adv::id_matches(
+            predicate,
+            "entity_type",
+            &id.to_string(),
+            self.world,
+        )
+    }
 }
 
 impl Game<'_> {
@@ -244,7 +272,10 @@ mod tests {
             false
         }
         fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {
-            registry == "item" && tag == "c:ingots/copper" && id == "minecraft:copper_ingot"
+            (registry == "item" && tag == "c:ingots/copper" && id == "minecraft:copper_ingot")
+                || (registry == "entity_type"
+                    && ((tag == "minecraft:undead" && id == "minecraft:zombie")
+                        || (tag == "c:bosses" && id == "mymod:iron_titan")))
         }
     }
 
@@ -370,6 +401,99 @@ mod tests {
                 &Unavailable,
             ),
             Err(CriterionTestError::Unavailable)
+        );
+    }
+
+    struct EntityTypeTest {
+        key: &'static str,
+        entity_type: &'static str,
+    }
+
+    impl CriterionTest for EntityTypeTest {
+        fn test(&self, criterion: &dyn CriterionContext) -> Result<bool, CriterionTestError> {
+            Ok(criterion.entity_type(self.key, self.entity_type))
+        }
+    }
+
+    #[test]
+    fn a_mods_criterion_matches_entity_type_ids_lists_and_tags() {
+        let conditions = json!({
+            "exact": "minecraft:zombie",
+            "short": "cow",
+            "tag": "#undead",
+            "custom_tag": "#c:bosses",
+            "list": ["minecraft:cow", "#c:bosses"],
+            "empty_list": [],
+            "null_list": [null],
+            "empty_namespace": ":zombie",
+            "bad_shape": {"type": "minecraft:zombie"},
+            "player": [{
+                "condition": "minecraft:entity_properties",
+                "entity": "this",
+                "predicate": {"flags": {"is_on_fire": true}}
+            }]
+        });
+        let context = NativeCriterion {
+            conditions: &conditions,
+            world: &Plains,
+            defaults: Default::default(),
+        };
+
+        // Exact identifier (qualified and unqualified input/condition).
+        assert!(context.entity_type("exact", "minecraft:zombie"));
+        assert!(context.entity_type("exact", "zombie"));
+        assert!(!context.entity_type("exact", "minecraft:skeleton"));
+        assert!(context.entity_type("short", "minecraft:cow"));
+        assert!(context.entity_type("short", "cow"));
+
+        // Entity-type tag lookup through the target player's world.
+        assert!(context.entity_type("tag", "minecraft:zombie"));
+        assert!(context.entity_type("tag", "zombie"));
+        assert!(!context.entity_type("tag", "minecraft:cow"));
+        assert!(context.entity_type("custom_tag", "mymod:iron_titan"));
+        assert!(!context.entity_type("custom_tag", "minecraft:zombie"));
+
+        // Collection of identifiers and tags; empty list matches nothing.
+        assert!(context.entity_type("list", "minecraft:cow"));
+        assert!(context.entity_type("list", "mymod:iron_titan"));
+        assert!(!context.entity_type("list", "minecraft:pig"));
+        assert!(!context.entity_type("empty_list", "minecraft:cow"));
+        assert!(!context.entity_type("null_list", "minecraft:cow"));
+        assert!(context.entity_type("empty_namespace", "minecraft:zombie"));
+
+        // Missing key and absent conditions pass; invalid ids and non-predicate shapes fail.
+        assert!(context.entity_type("missing", "minecraft:pig"));
+        assert!(!context.entity_type("missing", ""));
+        assert!(!context.entity_type("missing", "minecraft:"));
+        assert!(!context.entity_type("missing", "bad id!"));
+        assert!(!context.entity_type("bad_shape", "minecraft:zombie"));
+
+        let burning = EntityView {
+            kind: "minecraft:player".into(),
+            on_fire: true,
+            ..EntityView::default()
+        };
+        let calm = EntityView {
+            on_fire: false,
+            ..burning.clone()
+        };
+        let test = EntityTypeTest {
+            key: "list",
+            entity_type: "mymod:iron_titan",
+        };
+        assert_eq!(
+            passes(&conditions, &burning, &Plains, &Default::default(), &test),
+            Ok(true)
+        );
+        assert_eq!(
+            passes(&conditions, &calm, &Plains, &Default::default(), &test),
+            Ok(false),
+            "the player predicate still gates the criterion"
+        );
+        assert_eq!(
+            passes(&Value::Null, &calm, &Plains, &Default::default(), &test),
+            Ok(true),
+            "absent conditions pass"
         );
     }
 }

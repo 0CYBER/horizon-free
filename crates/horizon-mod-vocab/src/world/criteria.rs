@@ -19,6 +19,15 @@ pub trait CriterionContext {
     /// predicates; other components and predicates aren't checked. A missing key passes, as
     /// an absent `Optional<ItemPredicate>` does. Tag lookups use the target player's world.
     fn item(&self, key: &str, stack: &ItemStack) -> bool;
+
+    /// Whether `entity_type` passes the entity-type predicate under `key` in the conditions,
+    /// as vanilla's `EntityTypePredicate` (`HolderSet<EntityType<?>>`) reads one: a single
+    /// entity identifier (`"minecraft:zombie"` or `"zombie"`), a list of entity identifiers or
+    /// `#tag`s, or a `#tag` (`"#minecraft:undead"`). A missing key passes, as an absent
+    /// `Optional<EntityTypePredicate>` does. Tag lookups use the target player's world.
+    fn entity_type(&self, _key: &str, _entity_type: &str) -> bool {
+        false
+    }
 }
 
 /// A mod's predicate for its advancement trigger, supplied as an `Arc<dyn CriterionTest>` to

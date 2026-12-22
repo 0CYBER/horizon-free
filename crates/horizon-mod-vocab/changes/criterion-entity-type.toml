@@ -1,0 +1,3 @@
+ids = ["method:CriterionContext::entity_type"]
+why = "Custom advancement triggers could match item predicates through CriterionContext::item, but had no corresponding entity-type predicate with world tag lookup."
+migrate = "Additive: a default body answers false, so existing CriterionContext implementors are unaffected. Call criterion.entity_type(key, entity_type) to test an entity identifier against a single id, list, or #tag condition."
