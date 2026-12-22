@@ -33,13 +33,13 @@ impl Behaviours {
         &self,
         mut answer: impl FnMut(BlockStateId) -> Option<PushReaction>,
     ) {
-        for (index, facts) in self.facts.iter().enumerate() {
+        for (index, (facts, resolved)) in self.facts.iter().zip(&self.resolved_push).enumerate() {
             let value = answer(BlockStateId(index as u32)).unwrap_or(facts.push);
-            facts.resolved_push.0.store(value as u8, Ordering::Relaxed);
+            resolved.0.store(value as u8, Ordering::Relaxed);
         }
     }
     /// One cached read for server simulation and client replay.
     pub fn piston_reaction(&self, state: BlockStateId) -> PushReaction {
-        self.facts(state).resolved_push.get()
+        self.resolved_push[state.0 as usize].get()
     }
 }

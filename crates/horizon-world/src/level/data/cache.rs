@@ -710,14 +710,15 @@ impl Snapshot {
                     dampening: wire.dampening,
                     hardness: wire.hardness,
                     push: push(wire.push)?,
-                    resolved_push: super::super::piston_reactions::CachedReaction::new(push(
-                        wire.push,
-                    )?),
                     instrument: wire.instrument,
                     shape: wire.shape,
                 })
             })
-            .collect::<io::Result<Vec<_>>>()?;
+            .collect::<io::Result<InternedTable<StateFacts>>>()?;
+        let resolved_push = facts
+            .iter()
+            .map(|fact| super::super::piston_reactions::CachedReaction::new(fact.push))
+            .collect();
         let f = self.fluid_tags;
         let fluid_tags = FluidTags {
             water: f[0],
@@ -824,6 +825,7 @@ impl Snapshot {
             all_tags,
             hot_tags,
             facts,
+            resolved_push,
             shapes,
             shape_info,
             fluid_tags,

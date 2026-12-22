@@ -14,6 +14,7 @@ use crate::{
 pub(crate) use cache::keyed as keyed_snapshots;
 use horizon_core::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Direction, ShapeOp, Vec3, VoxelShape};
+use horizon_core::interned_table::{Interned, InternedBuilder, InternedTable};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -86,10 +87,40 @@ pub struct StateFacts {
     pub hardness: f32,
     /// Original properties reaction, retained when a reload removes an override.
     pub push: PushReaction,
-    pub(crate) resolved_push: super::piston_reactions::CachedReaction,
     pub instrument: u8,
     /// Index into `Behaviours::shapes`, or -1 for an uncached (dynamic) shape.
     pub shape: i32,
+}
+
+impl Interned for StateFacts {
+    type Key = (u32, u32, u32, u32, FluidState, [u8; 4], u32, i32);
+    fn key(&self) -> Self::Key {
+        // Every field is named, so a field added to the row is a compile error
+        // here until it is part of the key.
+        let Self {
+            flags,
+            sturdy,
+            weak,
+            strong,
+            fluid,
+            emission,
+            dampening,
+            hardness,
+            push,
+            instrument,
+            shape,
+        } = self;
+        (
+            *flags,
+            *sturdy,
+            *weak,
+            *strong,
+            *fluid,
+            [*emission, *dampening, *push as u8, *instrument],
+            hardness.to_bits(),
+            *shape,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1023,7 +1054,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
         .collect();
 
     // Per-state facts.
-    let mut facts = Vec::with_capacity(table.state_count());
+    let mut facts = InternedBuilder::with_capacity(table.state_count());
     for (id, (exported, game)) in states_json.iter().zip(gameplay_states).enumerate() {
         let row = exported
             .as_array()
@@ -1050,7 +1081,6 @@ fn build_with_gameplay<G: GameplayStateSource>(
             _ => PushReaction::PushPull,
         };
         facts.push(StateFacts {
-            resolved_push: super::piston_reactions::CachedReaction::new(push),
             flags,
             sturdy: int(0) as u32,
             weak: int(5) as u32,
@@ -1295,6 +1325,11 @@ fn build_with_gameplay<G: GameplayStateSource>(
 
     let potted_by_content = potted_by_content(&blocks, &table);
     let liquid_blocks = FluidBlockBindings::new(registry)?;
+    let facts = facts.finish();
+    let resolved_push = facts
+        .iter()
+        .map(|fact| super::piston_reactions::CachedReaction::new(fact.push))
+        .collect();
     let mut dynamic = HashMap::new();
     for (id, fact) in facts.iter().enumerate() {
         if fact.shape < 0 {
@@ -1314,6 +1349,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
         all_tags,
         hot_tags,
         facts,
+        resolved_push,
         shapes,
         shape_info,
         fluid_tags,

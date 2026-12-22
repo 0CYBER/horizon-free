@@ -1567,7 +1567,10 @@ pub struct Behaviours {
     pub tags: Tags,
     all_tags: HashMap<String, Arc<data::BlockSet>>,
     hot_tags: HotTags,
-    facts: Vec<StateFacts>,
+    /// Per state, equal rows kept once (see [`horizon_core::interned_table`]).
+    facts: horizon_core::interned_table::InternedTable<StateFacts>,
+    /// Per state, the reaction a piston reads: the facts' `push`, or a part's answer.
+    resolved_push: Vec<piston_reactions::CachedReaction>,
     shapes: Vec<VoxelShape>,
     shape_info: Vec<data::ShapeInfo>,
     pub fluid_tags: data::FluidTags,
