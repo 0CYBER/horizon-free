@@ -1671,19 +1671,18 @@ pub fn lore_texts(stack: &ItemStack) -> Vec<crate::text::Text> {
         italic: Some(true),
         ..Default::default()
     };
-    let lines: Vec<crate::text::Text> = match raw {
-        Tag::List(entries) => entries
-            .iter()
-            .map(|entry| crate::entity_nbt::name_text(entry).resolve_legacy())
-            .collect(),
-        Tag::Compound(_) | Tag::String(_) => {
-            vec![crate::entity_nbt::name_text(raw).resolve_legacy()]
-        }
-        _ => Vec::new(),
+    let lines: &[Tag] = match raw {
+        Tag::List(entries) => entries,
+        Tag::Compound(_) | Tag::String(_) => std::slice::from_ref(raw),
+        _ => return Vec::new(),
     };
     lines
-        .into_iter()
-        .map(|text| text.with_style(&base))
+        .iter()
+        .map(|entry| {
+            crate::entity_nbt::name_text(entry)
+                .resolve_legacy()
+                .with_style(&base)
+        })
         .collect()
 }
 
