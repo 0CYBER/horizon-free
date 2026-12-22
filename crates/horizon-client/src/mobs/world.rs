@@ -315,12 +315,9 @@ impl<'b> RaycastBlockCache<'b> {
                     self.section_uniform_air = sec.is_uniform(world.air.0);
                     // A global palette has no short list to scan; stay
                     // conservative there (the cells still read normally).
-                    self.section_clear = match miss {
-                        Some(miss) if !sec.blocks.is_global() => {
-                            !sec.blocks.maybe_has(|v| !miss(BlockStateId(v)))
-                        }
-                        _ => false,
-                    };
+                    self.section_clear = miss.is_some_and(|miss| {
+                        !sec.blocks.is_global() && !sec.blocks.maybe_has(|v| !miss(BlockStateId(v)))
+                    });
                     if self.section_skips() {
                         world.air
                     } else {
