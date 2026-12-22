@@ -689,6 +689,16 @@ impl Run<'_> {
 }
 
 #[cfg(test)]
+fn fail_once(op: Op) -> FaultPlan {
+    FaultPlan {
+        ops: op.bit(),
+        nth: 1,
+        repeat: 1,
+        ..FaultPlan::NONE
+    }
+}
+
+#[cfg(test)]
 #[test]
 fn fault_oracle_rejects_live_rollback_after_clean_sync() {
     use crate::tests::{Defect, reference_factory};
@@ -795,12 +805,7 @@ fn round_one_fault_oracle_rejects_sync_resurrecting_an_attempted_value() {
         run.sync(&*store, &mut history, &mut inst),
         Outcome::Ok(())
     ));
-    vfs.set_faults(FaultPlan {
-        ops: Op::SyncDir.bit(),
-        nth: 1,
-        repeat: 1,
-        ..FaultPlan::NONE
-    });
+    vfs.set_faults(fail_once(Op::SyncDir));
     assert!(matches!(
         run.write(&*store, &mut history, &mut inst, value(b"attempted")),
         Outcome::Failed(_, true)
@@ -857,12 +862,7 @@ fn successful_sync_after_failed_write_covers_the_observed_version() {
             run.write(&*store, &mut history, &mut inst, new),
             Outcome::Ok(())
         ));
-        vfs.set_faults(FaultPlan {
-            ops: Op::SyncDir.bit(),
-            nth: 1,
-            repeat: 1,
-            ..FaultPlan::NONE
-        });
+        vfs.set_faults(fail_once(Op::SyncDir));
         let other = vec![(other_key, Some(b"other".to_vec()))];
         assert!(matches!(
             run.write(&*store, &mut history, &mut inst, other),
@@ -944,12 +944,7 @@ fn successful_sync_after_repair_covers_acknowledged_write() {
             Outcome::Ok(())
         ));
         if defect != Defect::ReadError {
-            vfs.set_faults(FaultPlan {
-                ops: Op::SyncDir.bit(),
-                nth: 1,
-                repeat: 1,
-                ..FaultPlan::NONE
-            });
+            vfs.set_faults(fail_once(Op::SyncDir));
             assert!(matches!(
                 run.sync(&*store, &mut history, &mut inst),
                 Outcome::Failed(_, true)
@@ -964,12 +959,7 @@ fn successful_sync_after_repair_covers_acknowledged_write() {
         write(&mut run, &mut inst, &mut history, b"new");
         assert_eq!(store.read(key).unwrap().as_deref(), Some(b"new".as_slice()));
         if defect == Defect::ReadError {
-            vfs.set_faults(FaultPlan {
-                ops: Op::Read.bit(),
-                nth: 1,
-                repeat: 1,
-                ..FaultPlan::NONE
-            });
+            vfs.set_faults(fail_once(Op::Read));
             assert!(matches!(
                 run.op("read", &mut inst, || store.read(key)),
                 Outcome::Failed(_, true)
@@ -1095,12 +1085,7 @@ fn live_read_rejects_a_version_older_than_the_last_sync() {
     }
     store.sync().unwrap();
     history.synced_all();
-    vfs.set_faults(FaultPlan {
-        ops: Op::Read.bit(),
-        nth: 1,
-        repeat: 1,
-        ..FaultPlan::NONE
-    });
+    vfs.set_faults(fail_once(Op::Read));
     let mut report = FaultReport::default();
     let mut run = Run {
         seed: 0,
@@ -1156,12 +1141,7 @@ fn review_live_read_rejects_the_synced_value_after_a_read_fault() {
             ));
         }
     }
-    run.vfs.set_faults(FaultPlan {
-        ops: Op::Read.bit(),
-        nth: 1,
-        repeat: 1,
-        ..FaultPlan::NONE
-    });
+    run.vfs.set_faults(fail_once(Op::Read));
     let Outcome::Ok(got) = run.op("read", &mut inst, || store.read(key)) else {
         panic!("the broken store did not return stale bytes");
     };
@@ -1194,12 +1174,7 @@ fn failed_batch_cannot_leave_an_intermediate_value() {
     history.wrote(key, Some(b"old".to_vec()));
     store.sync().unwrap();
     history.synced_all();
-    run.vfs.set_faults(FaultPlan {
-        ops: Op::SyncDir.bit(),
-        nth: 1,
-        repeat: 1,
-        ..FaultPlan::NONE
-    });
+    run.vfs.set_faults(fail_once(Op::SyncDir));
     assert!(matches!(
         run.write(
             &*store,
@@ -1258,12 +1233,7 @@ fn read_fault_does_not_excuse_maintenance_rollback_or_recovery_after_refusal() {
             ));
         }
     }
-    run.vfs.set_faults(FaultPlan {
-        ops: Op::Read.bit(),
-        nth: 1,
-        repeat: 1,
-        ..FaultPlan::NONE
-    });
+    run.vfs.set_faults(fail_once(Op::Read));
     assert!(matches!(
         run.op("read", &mut inst, || store.read(key)),
         Outcome::Failed(_, true)
