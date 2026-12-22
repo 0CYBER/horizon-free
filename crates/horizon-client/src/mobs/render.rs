@@ -4198,6 +4198,27 @@ pub fn held_item_stack(extra: &super::Extra, off_hand: bool) -> Option<crate::it
 }
 
 #[cfg(test)]
+fn empty_mob_data() -> MobData {
+    MobData {
+        states: Vec::new(),
+        placements: Default::default(),
+        heightmaps: Default::default(),
+        animations: Default::default(),
+        biome_tags: Default::default(),
+        entity_tags: Default::default(),
+        villager_hats: Default::default(),
+        cem: Default::default(),
+        random_textures: Default::default(),
+        emissive: Default::default(),
+        blinks: Default::default(),
+        pois: Default::default(),
+        species_placements: Default::default(),
+        resolved: Default::default(),
+        mod_spawns: Default::default(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -4260,23 +4281,7 @@ mod tests {
             0.0,
         );
         mob.age = 37;
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            resolved: Default::default(),
-            mod_spawns: Default::default(),
-        };
+        let data = empty_mob_data();
         (mob, data)
     }
 
@@ -4981,23 +4986,7 @@ mod tests {
         }
         let mut types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types.remove("minecraft:sulfur_cube").unwrap());
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
-        };
+        let data = empty_mob_data();
         let atlas = |name: &str| {
             Some(if name.contains("_inner") {
                 [0.0, 0.0, 0.25, 0.25]
@@ -5077,23 +5066,7 @@ mod tests {
         }
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:copper_golem"].clone());
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
-        };
+        let data = empty_mob_data();
         let atlas = |name: &str| {
             Some(if name.contains("copper_golem_eyes") {
                 [0.5, 0.5, 0.75, 0.75]
@@ -5136,23 +5109,7 @@ mod tests {
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:vex"].clone());
         let mob = Mob::new(1, kind, horizon_core::geometry::Vec3::ZERO, 0.0);
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
-        };
+        let data = empty_mob_data();
         for left in [false, true] {
             let t = held_item_transform(&mob, 0.5, glam::DVec3::ZERO, &data, left).unwrap();
             // The model's own part scale is 1, so the item's scale is the
@@ -5348,23 +5305,7 @@ mod tests {
         let kind = std::sync::Arc::new(types.types["minecraft:zombie"].clone());
         let mut mob = Mob::new(1, kind.clone(), horizon_core::geometry::Vec3::ZERO, 0.0);
         mob.hurt_time = 5;
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
-        };
+        let data = empty_mob_data();
         let atlas = |_: &str| Some([0.0, 0.0, 0.25, 0.25]);
         let part = &kind.model;
         for overlay in [ARMOR_GLINT, 0] {
@@ -5661,23 +5602,7 @@ mod scroll_tests {
                 m
             })
             .collect();
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
-        };
+        let data = empty_mob_data();
         let atlas = |name: &str| {
             let h = name.len() as f32 / 64.0;
             Some([h, h, h + 0.25, h + 0.25])
@@ -5843,21 +5768,10 @@ mod emissive_tests {
         );
         let _ = std::fs::remove_dir_all(&root);
         MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
             random_textures: RwLock::new(random),
             emissive: RwLock::new(Arc::new(emissive)),
             blinks: RwLock::new(blinks),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
+            ..empty_mob_data()
         }
     }
 
@@ -6319,21 +6233,8 @@ mod random_texture_tests {
         );
         let _ = std::fs::remove_dir_all(&root);
         MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
             random_textures: RwLock::new(random),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            biome_tags: Default::default(),
-            entity_tags: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            resolved: Default::default(),
+            ..empty_mob_data()
         }
     }
 
