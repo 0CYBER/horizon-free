@@ -776,6 +776,18 @@ fn estimated_mesh_memory_gb(distance: i32) -> u32 {
     (columns * 300.0 * 1024.0 / 1e9).round() as u32
 }
 
+fn displayed_pipeline(mode: TerrainPipelineMode) -> TerrainPipelineMode {
+    match mode {
+        TerrainPipelineMode::Flat if !crate::graphics::flat_pipeline_offered() => {
+            TerrainPipelineMode::Mdi
+        }
+        TerrainPipelineMode::Mesh if crate::graphics::mesh_pipeline_offer().reason().is_some() => {
+            TerrainPipelineMode::Mdi
+        }
+        other => other,
+    }
+}
+
 /// The description beside `item` where it depends on [`setup`]; `text` otherwise.
 fn description(
     item: Item,
@@ -807,18 +819,7 @@ fn description(
             "Auto: tries it where your CPU limits the frame, keeps it if frames get faster."
         }
         (Item::Horizon(H::TerrainPipeline), _) => {
-            let effective = match s.horizon.terrain_pipeline {
-                TerrainPipelineMode::Flat if !crate::graphics::flat_pipeline_offered() => {
-                    TerrainPipelineMode::Mdi
-                }
-                TerrainPipelineMode::Mesh
-                    if crate::graphics::mesh_pipeline_offer().reason().is_some() =>
-                {
-                    TerrainPipelineMode::Mdi
-                }
-                other => other,
-            };
-            match effective {
+            match displayed_pipeline(s.horizon.terrain_pipeline) {
                 TerrainPipelineMode::Auto => {
                     "Auto: benchmarks MDI, Flat, and Mesh Shaders (when supported) on your GPU. Next start."
                 }
@@ -1088,17 +1089,9 @@ impl H {
             H::GraphicsApi => labelled("Graphics API", g.api.label()),
             H::TerrainPipeline => labelled(
                 "Terrain Pipeline",
-                match g.terrain_pipeline {
+                match displayed_pipeline(g.terrain_pipeline) {
                     TerrainPipelineMode::Auto => {
                         crate::graphics::mesh_pipeline_auto_pick().auto_label()
-                    }
-                    TerrainPipelineMode::Flat if !crate::graphics::flat_pipeline_offered() => {
-                        TerrainPipelineMode::Mdi.label()
-                    }
-                    TerrainPipelineMode::Mesh
-                        if crate::graphics::mesh_pipeline_offer().reason().is_some() =>
-                    {
-                        TerrainPipelineMode::Mdi.label()
                     }
                     other => other.label(),
                 },
