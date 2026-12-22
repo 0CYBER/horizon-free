@@ -58,6 +58,15 @@ fn save_tables(registry: &'static BlockRegistry) -> SaveTables {
     })
 }
 
+fn open_native_store(dir: &Path) -> std::io::Result<NativeBackend> {
+    NativeBackend::open(
+        Arc::new(RealVfs::new(SyncMode::Fsync)),
+        dir,
+        SHAPE,
+        Arc::default(),
+    )
+}
+
 pub(super) fn write(root: &Path, name: &str, pos: (i32, i32), tag: &NamedTag) {
     let mut writer = RegionWriter::create(root.join(name)).unwrap();
     writer
@@ -657,13 +666,7 @@ fn refuses_unresolved_block_entity(id: &str, entity: Tag, context: &BackendConte
     let anvil = directory.path().join("anvil");
     entity_chunk(&anvil, &[id], vec![entity.clone()], false);
     let native = directory.path().join("native");
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &native.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&native.join(STORE_DIR)).unwrap();
     let mut full = chunk(TARGET, 1);
     let state = context.registry.default_state(id).unwrap();
     full.set(0, SHAPE.min_y, 0, state.0);
@@ -933,13 +936,7 @@ fn export_never_repairs_an_unclean_native_source() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let store = root.join(STORE_DIR);
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &store,
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&store).unwrap();
     super::write_chunk(&backend, &chunk(TARGET, 7)).unwrap();
     let commit = store.join("commit.sec");
     let dirty = fs::read(&commit).unwrap();
@@ -963,13 +960,7 @@ fn export_never_repairs_an_unclean_native_source() {
 fn native_nbt_full_chunk_gets_the_strict_export_checks() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &root.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
     let context = tables();
     let mut full = save::encode_with(
         &chunk(TARGET, 1),
@@ -1006,13 +997,7 @@ fn native_legacy_overworld_chunk_needs_generator_settings_for_anvil() {
     fs::File::create(world.join("session.lock")).unwrap();
     let dimension = world.join("dimensions/minecraft/overworld");
     let root = dimension.as_path();
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &root.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
     let legacy = legacy_chunk(TARGET, "full", Some(vec![0; 256]));
     backend
         .write("region", &[(TARGET, BackendRecord::Tag(&legacy))])
@@ -1392,13 +1377,7 @@ fn refuses_a_native_store_written_with_a_different_registry() {
 fn exports_the_current_native_chunk_with_its_delta() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &root.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
     let mut full = chunk(TARGET, 1);
     backend
         .write(
@@ -1433,13 +1412,7 @@ fn exports_the_current_native_chunk_with_its_delta() {
 fn native_tick_outside_its_chunk_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &root.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
     let mut full = chunk(TARGET, 1);
     Arc::make_mut(full.saved.as_mut().unwrap())
         .block_ticks
@@ -1484,12 +1457,7 @@ fn verification_refuses_changed_nbt_in_either_direction() {
                 ]);
                 match into {
                     Format::Native => {
-                        let backend = NativeBackend::open(
-                            Arc::new(RealVfs::new(SyncMode::Fsync)),
-                            &stage.join(STORE_DIR),
-                            SHAPE,
-                            Arc::default(),
-                        )?;
+                        let backend = open_native_store(&stage.join(STORE_DIR))?;
                         backend.write("entities", &[(ENTITY, BackendRecord::Tag(&changed))])?;
                     }
                     Format::Anvil => {
@@ -2085,13 +2053,7 @@ fn anvil_factory_refuses_recovery_for_open_latched_or_newly_converting_world() {
 fn refuses_native_short_pre_flattening_blocks_array() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    let backend = NativeBackend::open(
-        Arc::new(RealVfs::new(SyncMode::Fsync)),
-        &root.join(STORE_DIR),
-        SHAPE,
-        Arc::default(),
-    )
-    .unwrap();
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
     let section = Tag::compound([
         ("Y", Tag::Byte(0)),
         ("Blocks", Tag::ByteArray(vec![1; 16])),
