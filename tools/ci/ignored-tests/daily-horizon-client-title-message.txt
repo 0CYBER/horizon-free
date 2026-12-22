@@ -1,0 +1,3 @@
+# The title-set tests boot a client Game with prepared resources.
+horizon-client game::native_hooks::title_set::tests::mod_title_set_shows_and_clears_like_a_server_title lib daily resources
+horizon-client game::native_hooks::title_set::tests::mod_title_set_respects_client_and_guest_guards lib daily resources

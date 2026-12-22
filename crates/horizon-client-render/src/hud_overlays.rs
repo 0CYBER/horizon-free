@@ -280,7 +280,15 @@ impl Titles {
     /// `setTitle`.
     pub fn set_title(&mut self, title: Text) {
         self.title = Some(title);
-        self.time = self.fade_in + self.stay + self.fade_out;
+        self.time = self.total_time();
+    }
+    /// The full title duration. Wrapping, as vanilla's Java `int` sum is: a
+    /// mod or server may set times near `i32::MAX`, and the sum must not
+    /// panic in checked builds.
+    fn total_time(&self) -> i32 {
+        self.fade_in
+            .wrapping_add(self.stay)
+            .wrapping_add(self.fade_out)
     }
     /// `setSubtitle`.
     pub fn set_subtitle(&mut self, subtitle: Text) {
@@ -298,7 +306,7 @@ impl Titles {
             self.fade_out = fade_out;
         }
         if self.time > 0 {
-            self.time = self.fade_in + self.stay + self.fade_out;
+            self.time = self.total_time();
         }
     }
     /// `clearTitles`.
@@ -386,8 +394,8 @@ impl Titles {
         }
         let t = self.time as f32 - partial;
         let mut alpha = 255;
-        if self.time > self.fade_out + self.stay {
-            let time = (self.fade_in + self.stay + self.fade_out) as f32 - t;
+        if self.time > self.fade_out.wrapping_add(self.stay) {
+            let time = self.total_time() as f32 - t;
             alpha = (time * 255.0 / self.fade_in as f32) as i32;
         }
         if self.time <= self.fade_out {
@@ -1596,6 +1604,37 @@ mod text_position_tests {
             _ => None,
         });
         assert_eq!(relative, Some(-4));
+    }
+
+    /// Vanilla's title times are Java `int`s, so a sum past `i32::MAX`
+    /// wraps instead of panicking: `i32::MAX + 1 + 0` is `i32::MIN`.
+    /// Negative parts still keep the current time.
+    #[test]
+    fn title_times_wrap_like_vanillas_ints() {
+        let mut titles = Titles::default();
+        titles.set_title(Text::literal("Title"));
+        assert_eq!(titles.time, 100);
+        titles.set_times(i32::MAX, 1, 0);
+        assert_eq!(
+            (titles.fade_in, titles.stay, titles.fade_out),
+            (i32::MAX, 1, 0)
+        );
+        assert_eq!(titles.time, i32::MIN);
+        titles.set_times(-1, -1, -1);
+        assert_eq!(
+            (titles.fade_in, titles.stay, titles.fade_out),
+            (i32::MAX, 1, 0)
+        );
+        // Setting the title again recomputes the same wrapped total.
+        titles.set_title(Text::literal("Again"));
+        assert_eq!(titles.time, i32::MIN);
+        // A total that wraps back to positive still draws without panicking:
+        // i32::MAX + i32::MAX + 3 wraps to 1.
+        titles.set_times(i32::MAX, i32::MAX, 3);
+        titles.set_title(Text::literal("Wrapped"));
+        assert_eq!(titles.time, 1);
+        let f = font();
+        let _ = titles.title(320, 240, 0.0, &f, 0);
     }
 }
 

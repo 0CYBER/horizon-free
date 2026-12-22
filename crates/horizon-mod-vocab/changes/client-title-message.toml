@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::set_title", "method:prelude::ClientViewClientHost::set_subtitle", "method:prelude::ClientViewClientHost::set_title_times", "method:prelude::ClientViewClientHost::clear_titles"]
+why = "Adds the write half of the title reads: set_title, set_subtitle, set_title_times and clear_titles on the client host, mirroring Hud.setTitle, setSubtitle, setTimes and clearTitles next to show_action_bar, so a client mod can fall back to a title when a server overrides its action bar. One shared slot with the server, as with the action bar."
+migrate = "Additive. Client-only writes; an invalid component returns TextFormError without changing the title, and nothing is sent to the server."

@@ -317,3 +317,15 @@ fn gui_layer_draw(&self, host: &dyn ClientHost, event: &mut GuiLayerDrawEvent<'_
   frame late.
 - **Cost.** The HUD keeps one box per layer, measured as it draws; the call is a lookup. Native
   and wasm mods make the same call.
+
+## Showing a title
+
+`set_title`, `set_subtitle`, `set_title_times` and `clear_titles` on the client
+host mirror `Hud.setTitle`, `setSubtitle`, `setTimes` and `clearTitles`, next to
+`show_action_bar`. A mod title shares the one slot with the server: a server
+title packet replaces a mod's title and vice versa, and nothing is sent to the
+server. The subtitle shows only under a title, and setting it does not restart
+the timer. Fade times default to 10, 70 and 20 ticks; a negative value in
+`set_title_times` keeps the current time for that part, and
+`set_title_times(10, 70, 20)` restores the defaults. Read what is showing with
+`client_titles()`.

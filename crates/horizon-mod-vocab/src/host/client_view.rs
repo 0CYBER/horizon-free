@@ -80,6 +80,32 @@ pub trait ClientViewClientHost {
     #[access(WorldOnly)]
     fn show_action_bar(&mut self, line: Text) -> Result<(), TextFormError>;
     /// Side: client.
+    /// Show styled `title` as this client's title (`Hud.setTitle`), restarting its
+    /// fade-in, stay and fade-out timer. One shared slot with the server, as with
+    /// [`Self::show_action_bar`]: a server title packet replaces a mod's title and
+    /// vice versa. Sends nothing to the server. An invalid component returns
+    /// [`TextFormError`] without changing the title.
+    #[access(WorldOnly)]
+    fn set_title(&mut self, title: Text) -> Result<(), TextFormError>;
+    /// Side: client.
+    /// Set this client's subtitle (`Hud.setSubtitle`). It shows only under a title
+    /// and setting it does not restart the title timer. An invalid component returns
+    /// [`TextFormError`] without changing the subtitle.
+    #[access(WorldOnly)]
+    fn set_subtitle(&mut self, subtitle: Text) -> Result<(), TextFormError>;
+    /// Side: client.
+    /// Set the title fade times in ticks (`Hud.setTimes`): defaults 10, 70, 20.
+    /// A negative value keeps the current time for that part. A title already
+    /// showing restarts its timer with the new times. Restoring the defaults is
+    /// `set_title_times(10, 70, 20)`.
+    #[access(WorldOnly)]
+    fn set_title_times(&mut self, fade_in: i32, stay: i32, fade_out: i32);
+    /// Side: client.
+    /// Clear this client's title and subtitle (`Hud.clearTitles`), whichever of
+    /// the server or a mod set them. The fade times stay as set.
+    #[access(WorldOnly)]
+    fn clear_titles(&mut self);
+    /// Side: client.
     /// The window's camera type (`Options.getCameraType`), including its latest pending request.
     #[access(ClientSetup)]
     fn camera_type(&self) -> CameraType;
