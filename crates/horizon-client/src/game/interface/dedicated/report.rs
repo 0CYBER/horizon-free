@@ -240,6 +240,7 @@ impl Game<'_> {
         let t = state.perf_epoch.elapsed().as_secs_f64();
         match state.perf.start_capture(t, Path::new("reports"), options) {
             Ok(path) => {
+                state.perf.record_regions(&self.regions.tasks.profile);
                 log::info!("Horizon: capturing to {}", path.display());
                 Some(path)
             }

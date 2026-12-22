@@ -189,6 +189,58 @@ def check_horizon(bins, resources, scratch, out):
             shutil.rmtree(work, ignore_errors=True)
 
 
+def check_regions(bins, resources, scratch, out):
+    """Two separated Horizon guests. Only the operator can record and stop the resident workers."""
+    from server_packet_rules_e2e import serverbound_ids, varint
+    from server_perf_e2e import capture_file, rows
+    from world_players import offline_uuid
+
+    port = lab.free_port()
+    folder = scratch / 'regions'
+    folder.mkdir()
+    props = dict(PROPERTIES, **{'server-port': str(port), 'gamemode': 'creative', 'allow-flight': 'true'})
+    (folder / 'server.properties').write_text(''.join(f'{k}={v}\n' for k, v in props.items()))
+    (folder / 'eula.txt').write_text('eula=true\n')
+    (folder / 'ops.json').write_text(json.dumps([{
+        'name': 'Bot0', 'uuid': str(offline_uuid('Bot0')), 'level': 4, 'bypassesPlayerLimit': False}]))
+    command = [bins / f'horizon-client{EXE}', '--resources', resources, '--dedicated', '--nogui']
+    server = Server(command, folder, out / 'regions.log',
+                    env=lab.game_env(HORIZON_REGIONS=1, HORIZON_PARALLEL_TICK=1))
+    bots = None
+    try:
+        server.wait_for(DONE, 300)
+        channel = b'horizon:perf'
+        prefix = (varint(len(channel)) + channel).hex()
+        packet = serverbound_ids()['CUSTOM_PAYLOAD']
+        # perf_net::Request: start until stopped, default rate and threshold, no samples, then stop.
+        raw = f'300:{packet}:{prefix}{bytes(9).hex()},400:{packet}:{prefix}01'
+        bots = subprocess.Popen([bins / f'horizon-bots{EXE}', '--server', f'127.0.0.1:{port}', '--bots', '2',
+                                 '--brand', 'horizon', '--behaviour', 'idle', '--seconds', '60', '--raw', raw,
+                                 '--report', out / 'region-bots.json'], stdout=subprocess.DEVNULL)
+        server.wait_for('Bot1 joined the game', 90)
+        server.console('tp Bot0 1024 64 0')
+        server.wait_for(r'ticking [2-9]\d* regions for 2 players', 60)
+        server.wait_for('Bot0 started a server profile', 60)
+        server.wait_for('Bot1 asked for a server profile and was refused', 30)
+        server.wait_for("Bot0's server profile saved to", 60)
+        capture = capture_file(folder)
+        if not capture:
+            raise Failed('no saved capture from the resident operator')
+        flags = ['--thread', 'Region workers']
+        names = {r['name'] for r in rows(bins, 'spans', capture, *flags, '--limit', 500)}
+        missing = {'region_tick', 'region_topology', 'region_packets', 'region_mobs', 'region_report'} - names
+        if missing or not rows(bins, 'ticks', capture, *flags):
+            raise Failed(f'incomplete worker ticks, missing {sorted(missing)}')
+        if any(r['name'] == 'region_tick' for r in rows(bins, 'spans', capture)):
+            raise Failed('worker time leaked into the server thread')
+        print('ok: resident operator captured worker ticks separately from server ticks')
+    finally:
+        if bots is not None:
+            bots.terminate()
+            bots.wait(timeout=20)
+        server.stop()
+
+
 def check_vanilla(bins, resources, scratch, out):
     """A server that is not Horizon: the request is refused before it is sent, and a bare capture holds the client side."""
     jar = lab.GAME / 'jars/server.jar'
@@ -222,6 +274,8 @@ def check_vanilla(bins, resources, scratch, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--regions-only', action='store_true',
+                        help='headless Horizon server and two bots, including a resident operator')
     parser.add_argument('--bin-dir', default=str(lab.ROOT / 'target/fast'))
     parser.add_argument('--out', default=str(lab.LOCAL / 'server-profile-e2e'))
     args = parser.parse_args()
@@ -232,6 +286,9 @@ def main():
     resources = lab.RESOURCES
     with lab.temp_folder('server-profile-e2e-') as scratch:
         try:
+            if args.regions_only:
+                check_regions(bins, resources, Path(scratch), out)
+                return
             check_horizon(bins, resources, Path(scratch), out)
             check_vanilla(bins, resources, Path(scratch), out)
         except (Failed, RuntimeError) as e:

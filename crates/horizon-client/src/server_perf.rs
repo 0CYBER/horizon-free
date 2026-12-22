@@ -23,6 +23,8 @@ mod tests;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) static SAMPLED_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+mod regions;
+pub use regions::RegionFeed;
 mod samples;
 pub mod spans;
 mod system;
@@ -176,6 +178,7 @@ struct Session {
     sampling: Option<Sampling>,
     block_names: Vec<String>,
     spans: SpanRecorder,
+    regions: Option<regions::Recording>,
     traffic: TrafficRecorder,
     gpu: GpuMode,
     /// The GPU timers' frames and the window's CPU frame times, and when their last block was written.
@@ -254,6 +257,15 @@ impl ServerPerf {
     /// The slow ring's ticks or frames, oldest first.
     pub fn slow_records(&self) -> impl Iterator<Item = &SlowRecord> {
         self.slow.records()
+    }
+
+    /// Connect a server capture to this world's resident workers.
+    pub fn record_regions(&mut self, feed: &std::sync::Arc<RegionFeed>) {
+        if let Some(session) = &mut self.session {
+            session
+                .regions
+                .get_or_insert_with(|| regions::Recording::start(feed));
+        }
     }
 
     pub fn capturing(&self) -> bool {
@@ -340,6 +352,7 @@ impl ServerPerf {
         }
         if let Some(session) = &mut self.session {
             session.span_tick(t, self.ticks, wall_ms, detail.as_ref());
+            session.drain_regions(t - session.origin, false);
             session.pump(&self.health, t);
             session.timeline_tick(t);
         }
@@ -454,6 +467,7 @@ impl ServerPerf {
             sampling,
             block_names: options.block_names,
             spans: SpanRecorder::new(self.role.span_thread, self.role.side, self.role.unit),
+            regions: None,
             traffic: TrafficRecorder::new(options.wire),
             gpu: options.gpu,
             gpu_log: perf_gpu::FrameLog::default(),
@@ -753,6 +767,7 @@ impl Session {
             self.tx.send(Field::SpanBlock(block));
         }
         self.tx.send(Field::Spans(summary));
+        self.drain_regions(rel, true);
         self.tx.send(Field::Workers(workers));
         self.tx.send(Field::Net(traffic));
         self.gpu(rel, end.gpu.as_ref());

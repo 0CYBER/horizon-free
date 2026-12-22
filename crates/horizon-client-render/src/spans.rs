@@ -13,6 +13,8 @@ thread_local! {
     static SPANS: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
     /// Spans recorded on this thread alone, wall time only ([`record_here`]).
     static HERE: Cell<bool> = const { Cell::new(false) };
+    /// A resident tick in a server-only capture, including beside an integrated client.
+    static WORKER_CPU: Cell<bool> = const { Cell::new(false) };
     /// How many timed spans the thread is inside: the next span's [`Span::depth`].
     static DEPTH: Cell<u8> = const { Cell::new(0) };
     /// What this thread's slowest steps were busy with since it last took them ([`note`]).
@@ -57,10 +59,14 @@ pub fn enabled() -> bool {
 pub fn record_here(on: bool) {
     HERE.with(|h| h.set(on));
 }
-/// Whether this thread records spans: all of them on, or [`record_here`].
+/// Request both clocks on this worker alone without turning on the render thread.
+pub fn record_worker(on: bool) {
+    WORKER_CPU.set(on);
+}
+/// Whether this thread records spans: all of them on, or a local recording.
 #[inline]
 pub fn recording_here() -> bool {
-    ENABLED.load(Ordering::Relaxed) || HERE.with(Cell::get) || timeline::on()
+    ENABLED.load(Ordering::Relaxed) || HERE.with(Cell::get) || WORKER_CPU.get() || timeline::on()
 }
 /// Whether a [`guard`] here would be seen by anything: this thread records spans, the
 /// sampler runs, or a heap-census build tags allocations. A caller that boxes its guard
@@ -73,7 +79,7 @@ pub fn observed() -> bool {
 /// by `record_here` alone keep wall time only.
 #[inline]
 fn cpu_if_enabled() -> Option<Duration> {
-    if ENABLED.load(Ordering::Relaxed) && CPU.load(Ordering::Relaxed) {
+    if (ENABLED.load(Ordering::Relaxed) && CPU.load(Ordering::Relaxed)) || WORKER_CPU.get() {
         thread_cpu()
     } else {
         None

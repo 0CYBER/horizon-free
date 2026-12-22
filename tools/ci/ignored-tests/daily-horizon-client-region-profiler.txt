@@ -1,0 +1,1 @@
+horizon-client game::perf_remote::tests::a_resident_operator_starts_and_stops_only_their_own_server_capture lib daily resources

@@ -205,6 +205,7 @@ impl Game<'_> {
                 return Err(e.to_string());
             }
         };
+        side.perf.record_regions(&self.regions.tasks.profile);
         side.owner = owner;
         side.spans_were_on = was_on;
         side.recording = Some(Recording::here(options.seconds.unwrap_or(0)));

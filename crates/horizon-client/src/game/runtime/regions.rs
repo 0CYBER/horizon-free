@@ -3033,6 +3033,7 @@ impl Game<'_> {
     /// One region game's phases of the tick: the level's entities and blocks in its chunks, around its players.
     pub(super) fn tick_region_phases(&mut self) -> Result<()> {
         use super::region_profile::{Phase, detail_lap, lap};
+        let mut steps = horizon_client::spans::laps();
         // Keep `change_cause::active()` synced on the worker thread before any tasks, hooks,
         // player packets, or block ticks run (including tick 1).
         Self::sync_block_change_causes();
@@ -3042,8 +3043,10 @@ impl Game<'_> {
         self.read_shared_scores();
         // The ops, bans and whitelist, as changed anywhere since its last tick.
         self.reconcile_server_lists();
+        steps.lap("region_global");
         // What other regions asked of this one, before the tick's own work.
         self.run_region_tasks();
+        steps.lap("region_tasks");
         // Its mobs' targets and leads in other regions, as far as their regions answered.
         self.resolve_far_refs();
         self.level_pass = super::levels::Pass {
@@ -3053,6 +3056,7 @@ impl Game<'_> {
             packets_drained: false,
         };
         lap(Phase::Setup);
+        steps.lap("region_references");
         // The native mods' tasks for its entities and chunks, then its part of the level's tick hooks: a level's
         // `level_tick_pre` and `level_tick_post` run for the server's part and for each region's, each reading the
         // chunks and entities it holds.
@@ -3062,6 +3066,7 @@ impl Game<'_> {
             self.native_level_tick_pre(level);
         }
         lap(Phase::Hooks);
+        steps.lap("region_hooks");
         // A sleeper handed off by a task above (or before this tick) must free
         // their bed before `update_world` can unload and save its chunk.
         self.free_left_beds();
@@ -3077,13 +3082,16 @@ impl Game<'_> {
         // thread and the shared workers, as the server's tick does for the chunks no region owns.
         self.update_dedicated_streaming();
         self.update_world();
+        steps.lap("region_stream");
         self.update_chunk_tickets();
+        steps.lap("region_tickets");
         self.score_destroyed_entities();
         // Prime sculk trackers before any entity moves this tick, so a listener that arrived between ticks
         // baselines start-of-tick state rather than folding this tick's movement into the baseline.
         self.sculk_prime_if_listening();
         self.postprocess_chunks()?;
         lap(Phase::Stream);
+        steps.lap("region_postprocess");
         // The anticheat's timer is given its players' time since their last tick here: a region's hub does not
         // poll the network, where the server's hub does it. Advance `hub.ticks` monotonically on every region
         // tick so ACW steps, velocity/push change stamps, and anticheat pings never repeat a frozen tick ID
@@ -3094,9 +3102,11 @@ impl Game<'_> {
         }
         // Its players' packets first, before its block ticks, as vanilla.
         self.tick_lan_packets();
+        steps.lap("region_packets");
         lap(Phase::Network);
         let sent = self.tick_blocks()?;
         lap(Phase::Blocks);
+        steps.lap("region_blocks");
         // What the blocks spawned (a dispensed minecart, a lit TNT, a placed boat) joins before entities tick.
         self.native_joins_flush(false, 0);
         self.lan_mark_synced();
@@ -3143,8 +3153,10 @@ impl Game<'_> {
         self.land_waiting_ender_pearls();
         self.ordered_before(super::ordered_tick::Batch::Mobs)?;
         lap(Phase::Entities);
+        steps.lap("region_entities");
         self.tick_mobs()?;
         lap(Phase::Mobs);
+        steps.lap("region_mobs");
         if !late_stands.is_empty() {
             let born = self.ordered.born;
             let moved =
@@ -3170,6 +3182,7 @@ impl Game<'_> {
             self.world.block_log_held = log.split_off(sent.min(log.len()));
         }
         lap(Phase::Entities);
+        steps.lap("region_entities");
         // Its players' turn: their own ticks, entities, chunks and block changes, from its own world.
         self.tick_lan(false);
         let held = std::mem::take(&mut self.world.block_log_held);
@@ -3178,6 +3191,7 @@ impl Game<'_> {
         }
         // A player who went through a portal into another level goes to the server thread for the trip.
         self.send_portal_trips();
+        steps.lap("region_network");
         lap(Phase::Network);
         // The End's fight when this region holds the island (game/runtime/region_level_data.rs), its crystals,
         // breath and thrown eyes, and End gateway travel/arrivals, after its players as on the server's tick.
@@ -3193,6 +3207,7 @@ impl Game<'_> {
         self.apply_late_wind_pushes();
         self.ordered.announced = horizon_client::join_seq::JoinSeq::upcoming();
         lap(Phase::Entities);
+        steps.lap("region_entities");
         self.tick_moving_pistons()?;
         self.tick_block_entities()?;
         // Sculk in its own chunks: the vibrations its players and mobs make, and the sensors, shriekers and
@@ -3203,6 +3218,7 @@ impl Game<'_> {
         self.tick_block_entity_servers();
         self.settle_hurt_teleports()?;
         lap(Phase::BlockEntities);
+        steps.lap("region_block_entities");
         self.tick_particles();
         // `entityManager.tick()` after every block entity ticker, as the server's tick ends its level pass
         // (`tick_world`): the chunks its own streamer loaded before this pass have their entities loaded from the
@@ -3227,10 +3243,12 @@ impl Game<'_> {
             h.hub.set_away_sleep(dim_id, counts);
         }
         lap(Phase::Finish);
+        steps.lap("region_sleep");
         if let Some(level) = level {
             self.native_level_tick_post(level);
         }
         lap(Phase::Hooks);
+        steps.lap("region_hooks");
         // Where its players stand now, for the other games: a command's target, a native mod's far players (the
         // server's hub does this at its own tick's end, which a region's pass never is).
         if let Some(h) = self.lan.as_ref() {
@@ -3246,18 +3264,22 @@ impl Game<'_> {
         self.lan_note_joined();
         // What the global tick needs of this region: its living players and its mob counts.
         self.send_census();
+        steps.lap("region_publish");
         // What left its ground for another region's this tick goes to that region (region_entities.rs), and
         // what went through a portal to where it lands.
         detail_lap(Phase::Finish);
         self.hand_off_strays(None);
         detail_lap(Phase::Handoff);
+        steps.lap("region_handoff");
         self.route_portal_arrivals(None);
         // What its commands and players changed of the scoreboard, the boss bars and the storage.
         self.send_score_changes();
+        steps.lap("region_portals_scores");
         // A save the server asked for: the region writes its own chunks, entities and players (region_saves.rs).
         detail_lap(Phase::Finish);
         self.save_region_if_due();
         detail_lap(Phase::Save);
+        steps.lap("region_save");
         Ok(())
     }
 }

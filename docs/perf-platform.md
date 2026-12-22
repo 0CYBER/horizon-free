@@ -629,6 +629,36 @@ horizon-ctl profile mark NAME
 9. **Failure.** If the client disconnects mid-transfer, its own side is closed with warning `SERVER_PART_INCOMPLETE`.
    The server's copy remains on the server.
 
+#### Resident regions
+
+A player in a resident region can use `/profiler start server` and `/profiler stop server` as usual. The
+region forwards the request to the server thread, which owns the recording and checks who can stop it.
+The same worker measurements are available in console and integrated-server captures.
+
+When workers complete ticks, `horizon-perf summary` includes a **Region workers** phase table.
+The ordinary server table measures the main thread. A unit in the worker table is one completed region
+tick across all resident workers. Parallel wall times overlap, so adding them to server MSPT would
+overstate tick latency. Each worker tick has its own `region_tick` tree. It includes inbox work, global
+state, tasks and references, hooks, streaming, tickets, postprocessing, inbound packets, simulation,
+outbound traffic, handoffs, saves, topology and reporting. Nested spans retain the detail of mob spawning
+and AI. CPU is measured on the executing thread where supported.
+
+```sh
+horizon-perf query spans FILE --side server --thread "Region workers"
+horizon-perf query ticks FILE --side server --thread "Region workers" --worst 5
+horizon-perf query tick k:42 FILE --side server --thread "Region workers"
+```
+
+Worker tick IDs count completions in the capture. They are independent of server tick IDs. Times refer
+to the server tick that collected each batch. Use `--timeline` for individual thread timing. The main
+thread owns the slow ring. The worker queue is capped at 262,144 spans between drains. If it fills, the
+`region_profile.dropped_ticks` counter records skipped ticks. An in-flight tick that crosses a capture
+boundary does not enter the next recording.
+
+To exercise the request and read the saved file without a display, run
+`python3 tools/server_profile_e2e.py --regions-only --bin-dir target/fast` with the prepared resources
+and the Horizon client, bots and perf binaries.
+
 ### 4.3 Privacy: what never goes into a capture
 
 This is the same promise as `perf-*.json` (`report.rs:8-9`) and the telemetry rules (`docs/telemetry.md:57`, `:63`),

@@ -517,14 +517,17 @@ impl RegionCell {
             };
             let began = Instant::now();
             use super::region_profile::{Phase, detail_lap};
+            let capture = w.regions.tasks.profile.begin();
             super::region_profile::begin_worker();
             let mut report = Report::default();
             // The passes its tick takes are its own: its save waits for them, not for another region's.
             let scope = w.regions.pass_owner.scope();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut steps = horizon_client::spans::laps();
                 for job in work {
                     job(&mut w);
                 }
+                steps.lap("region_inbox");
                 #[cfg(test)]
                 match fault {
                     Some(Fault::Slow(d)) => std::thread::sleep(d),
@@ -544,6 +547,7 @@ impl RegionCell {
                 detail_lap(Phase::Inbox);
                 w.with_residency_tick(|w| w.tick_region_phases())
                     .map_err(|e| e.to_string())?;
+                steps.skip();
                 // Let go during its tick (a hang that ended): it claims nothing more.
                 if w.region_abandoned() {
                     return Ok(());
@@ -552,13 +556,18 @@ impl RegionCell {
                 detail_lap(Phase::Finish);
                 report = w.region_topology();
                 detail_lap(Phase::Topology);
+                steps.lap("region_topology");
                 w.fill_region_report(&mut report);
                 w.post_level_owned_copies();
                 detail_lap(Phase::Report);
+                steps.lap("region_report");
                 Ok(())
             }))
             .unwrap_or_else(|_| Err("a region thread panicked".to_owned()));
             drop(scope);
+            if let Some(capture) = capture {
+                capture.finish(result.is_ok() && report.seen.is_some());
+            }
             let took = began.elapsed();
             let interval = w.region_tick_interval();
             super::region_profile::record_region_tick(

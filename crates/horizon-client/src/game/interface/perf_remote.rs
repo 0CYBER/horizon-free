@@ -80,6 +80,36 @@ impl Game<'_> {
             log::debug!("Horizon: a bad server profile request from {name}");
             return;
         };
+        // Only the server loop owns the recording and drains Served. A resident
+        // game knows the sender's credentials, but not who owns the capture.
+        let permission = guest.permission;
+        let brand = guest.brand.clone();
+        // Ignore foreign clients and refuse non-operators locally via the
+        // usual judge, without putting their traffic on the server queue.
+        if self.region_id().is_some()
+            && horizon_client::perf_net::is_horizon(&brand)
+            && permission >= OPERATOR_LEVEL
+        {
+            self.regions
+                .tasks
+                .region(super::region_tasks::SERVER, move |server| {
+                    if server.perf_player_online(conn) {
+                        server.queue_perf_request(conn, name, &brand, permission, request);
+                    }
+                });
+        } else {
+            self.queue_perf_request(conn, name, &brand, permission, request);
+        }
+    }
+
+    fn queue_perf_request(
+        &mut self,
+        conn: u32,
+        name: String,
+        brand: &str,
+        permission: u8,
+        request: Request,
+    ) {
         let served = &mut self.profile.served;
         let held = match &served.requester {
             Some(r) if r.conn == conn => Held::Asker,
@@ -93,7 +123,7 @@ impl Game<'_> {
             }
             None => Held::Nothing,
         };
-        match judge(&guest.brand, guest.permission, &request, held) {
+        match judge(brand, permission, &request, held) {
             Verdict::Ignore => {}
             Verdict::Refuse(why) => {
                 if why == Refusal::Denied {
@@ -101,7 +131,7 @@ impl Game<'_> {
                         "Horizon: {name} asked for a server profile and was refused: operator level {OPERATOR_LEVEL} is required"
                     );
                 }
-                guest.send(&payload(&Reply::Refused(why)));
+                self.perf_refused(conn, why);
             }
             Verdict::Accept => served.asked.push(match request {
                 Request::Start(wanted) => Asked::Start { conn, name, wanted },
@@ -316,6 +346,47 @@ mod tests {
             conn,
             name: "guest12".into(),
             left: false,
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_resident_operator_starts_and_stops_only_their_own_server_capture() {
+        use horizon_client::client_perf::request::StartOptions;
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            crate::game::regions::tests::region_of_two_far_players(|worker, mut server, _, _| {
+                server.regions.tasks = worker.regions.tasks.clone();
+                let host = worker.lan.as_mut().unwrap();
+                let mut home = host.region_shell();
+                home.hub.region_shell = false;
+                home.hub.away.extend([12, 13]);
+                server.lan = Some(home);
+                for conn in [12, 13] {
+                    host.hub
+                        .update_guest(conn, |guest| {
+                            guest.brand = "horizon".into();
+                            guest.permission = OPERATOR_LEVEL;
+                        })
+                        .unwrap();
+                }
+                let start = Request::Start(Wanted::from(&StartOptions::default())).encode();
+                worker.guest_perf(12, &start);
+                server.run_server_tasks();
+                assert!(matches!(
+                    server.take_perf_asked().as_slice(),
+                    [Asked::Start { conn: 12, .. }]
+                ));
+                asker_of(&mut server, 12);
+                worker.guest_perf(13, &Request::Stop.encode());
+                server.run_server_tasks();
+                assert!(server.take_perf_asked().is_empty());
+                worker.guest_perf(12, &Request::Stop.encode());
+                server.run_server_tasks();
+                assert!(matches!(
+                    server.take_perf_asked().as_slice(),
+                    [Asked::Stop(StopReason::Normal)]
+                ));
+            });
         });
     }
 

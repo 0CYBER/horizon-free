@@ -238,14 +238,15 @@ python3 tools/server_bench.py --servers horizon --regions alternate --repeat 2 \
 
 Change one condition at a time.
 
-- Omit `--grid` for players together at spawn. One group may never form resident regions.
+- Pass `--grid 0` for players together at spawn (omitting `--grid` uses `HORIZON_BENCH_GRID` when it is set).
+  One group may never form resident regions.
 - Add `--grid-group 5` to put five players at each location. The grid uses the original 13 columns at Y 169,
   with 45 seconds to settle after teleporting. `HORIZON_BENCH_GRID` still supplies the default spacing.
   The readiness gate runs **before** teleportation. Inspect `ready_min` and chunk throughput afterwards.
   A location is not guaranteed to become a separate region.
 - Use `--behaviour walk` for movement or `explore` for terrain generation. Check new and total chunks per
   second, waits and pullbacks. Use `--churn` or `--hop` separately to exercise joins or dimension transfers.
-- Repeat without `--region-profile` to check measurement overhead. Use the existing `--profile` capture for
+- Repeat without `--region-profile` (and with `HORIZON_REGION_PROFILE` unset) to check measurement overhead. Use the existing `--profile` capture for
   function-level attribution. Do not mix instrumented and uninstrumented runs in a speedup claim.
 
 ### Reading the report

@@ -177,6 +177,7 @@ pub(super) struct Arrival {
 /// Every queue of a server, shared by all its games.
 #[derive(Default)]
 pub(super) struct Tasks {
+    pub(super) profile: std::sync::Arc<horizon_client::server_perf::RegionFeed>,
     regions: Mutex<FxHashMap<RegionId, VecDeque<Task>>>,
     /// Crossing entity parcels queued for each region (oldest first), kept separate from opaque
     /// task closures so terminal stops, spent checks, and watchdog recovery can drain them safely.
