@@ -1327,6 +1327,21 @@ mod tests {
             }
         }
 
+        fn start_interaction(&mut self, golem: &mut Mob, left: [i32; 3]) -> Transport {
+            let mut transport = Transport::default();
+
+            // Tick 1: find_target selects `left` (closer than `right`).
+            self.step(&mut transport, golem, 1);
+            assert_eq!(transport.target.as_ref().map(|t| t.pos), Some(left));
+
+            // Ticks 2..=31: reach `left` and run 30 interaction ticks.
+            for t in 2..=31 {
+                self.step(&mut transport, golem, t);
+            }
+            assert_eq!(transport.state, State::Interacting);
+            transport
+        }
+
         fn step(&mut self, transport: &mut Transport, golem: &mut Mob, now: i64) -> Vec<MobEvent> {
             let mut events = Vec::new();
             let mut test_level = crate::health::TestLevel::new(now);
@@ -1411,17 +1426,7 @@ mod tests {
         );
 
         let mut golem = copper_golem_at(Vec3::new(0.5, 64.0, 1.3));
-        let mut transport = Transport::default();
-
-        // Tick 1: find_target selects `left` (closer than `right`).
-        h.step(&mut transport, &mut golem, 1);
-        assert_eq!(transport.target.as_ref().map(|t| t.pos), Some(left));
-
-        // Ticks 2..=31: reach `left` and run 30 interaction ticks.
-        for t in 2..=31 {
-            h.step(&mut transport, &mut golem, t);
-        }
-        assert_eq!(transport.state, State::Interacting);
+        let mut transport = h.start_interaction(&mut golem, left);
         assert_eq!(transport.ticks, 30);
 
         // Break the right half mid-interaction.
@@ -1474,15 +1479,7 @@ mod tests {
 
         let mut golem = copper_golem_at(Vec3::new(0.5, 64.0, 1.3));
         set_held(&mut golem, Some(ItemStack::new("minecraft:diamond", 5)));
-        let mut transport = Transport::default();
-
-        h.step(&mut transport, &mut golem, 1);
-        assert_eq!(transport.target.as_ref().map(|t| t.pos), Some(left));
-
-        for t in 2..=31 {
-            h.step(&mut transport, &mut golem, t);
-        }
-        assert_eq!(transport.state, State::Interacting);
+        let mut transport = h.start_interaction(&mut golem, left);
         assert_eq!(transport.ticks, 30);
 
         // Break the right half mid-interaction.
@@ -1535,14 +1532,7 @@ mod tests {
             );
 
             let mut golem = copper_golem_at(Vec3::new(0.5, 64.0, 1.3));
-            let mut transport = Transport::default();
-
-            h.step(&mut transport, &mut golem, 1);
-            assert_eq!(transport.target.as_ref().map(|t| t.pos), Some(left));
-            for t in 2..=31 {
-                h.step(&mut transport, &mut golem, t);
-            }
-            assert_eq!(transport.state, State::Interacting);
+            let mut transport = h.start_interaction(&mut golem, left);
 
             // Replace right half with a barrel holding 10 emeralds.
             h.world.set(right[0], right[1], right[2], h.barrel).unwrap();
@@ -1595,14 +1585,7 @@ mod tests {
 
             let mut golem = copper_golem_at(Vec3::new(0.5, 64.0, 1.3));
             set_held(&mut golem, Some(ItemStack::new("minecraft:gold_ingot", 4)));
-            let mut transport = Transport::default();
-
-            h.step(&mut transport, &mut golem, 1);
-            assert_eq!(transport.target.as_ref().map(|t| t.pos), Some(left));
-            for t in 2..=31 {
-                h.step(&mut transport, &mut golem, t);
-            }
-            assert_eq!(transport.state, State::Interacting);
+            let mut transport = h.start_interaction(&mut golem, left);
 
             // Replace right half with an empty hopper.
             h.world.set(right[0], right[1], right[2], h.hopper).unwrap();
