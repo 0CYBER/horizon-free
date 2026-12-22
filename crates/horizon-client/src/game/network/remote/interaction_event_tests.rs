@@ -93,6 +93,13 @@ struct Controls {
 #[derive(Clone, Default)]
 struct Observer(Arc<Mutex<Controls>>);
 
+fn observer_mod(id: &'static str) -> (Observer, mod_api::Mods) {
+    let observer = Observer::default();
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(id, Box::new(observer.clone()))].into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    (observer, mods)
+}
+
 fn side(host: &HostSide<'_>) -> LogicalSide {
     match host {
         HostSide::Server(_) => LogicalSide::Server,
@@ -373,13 +380,7 @@ fn use_block(game: &mut Game<'_>, client: bool) -> bool {
 #[test]
 #[ignore = "daily"]
 fn right_click_block_forced_item_use_reaches_empty_hand_on_both_sides() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "empty_hand_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("empty_hand_observer");
     mod_platform::testing::with_mods(mods, || {
         for client in [false, true] {
             with_interaction_game(client, |game| {
@@ -445,13 +446,7 @@ fn right_click_block_forced_item_use_reaches_empty_hand_on_both_sides() {
 #[test]
 #[ignore = "daily"]
 fn right_click_block_explicit_allow_overrides_sneak_skip_on_both_sides() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "sneak_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("sneak_observer");
     mod_platform::testing::with_mods(mods, || {
         for client in [false, true] {
             with_interaction_game(client, |game| {
@@ -512,13 +507,7 @@ fn right_click_block_explicit_allow_overrides_sneak_skip_on_both_sides() {
 #[test]
 #[ignore = "daily"]
 fn phase_events_replace_the_behaviour_before_its_part_on_both_sides() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "phase_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("phase_observer");
     mod_platform::testing::with_mods(mods, || {
         for client in [false, true] {
             with_interaction_game(client, |game| {
@@ -735,13 +724,7 @@ fn phase_events_replace_the_behaviour_before_its_part_on_both_sides() {
 #[test]
 #[ignore = "daily"]
 fn canceled_item_results_keep_the_stack_wrappers_side_effects() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "wrapper_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("wrapper_observer");
     mod_platform::testing::with_mods(mods, || {
         let cooling_stack = |item: &str| {
             let mut stack = ItemStack::new(item, 1);
@@ -893,13 +876,7 @@ fn remote_bucket_use_starts_a_patched_use_cooldown() {
 #[test]
 #[ignore = "daily"]
 fn item_part_use_on_awards_the_used_statistic_once() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "use_on_stat_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("use_on_stat_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             let stone = game
@@ -931,13 +908,7 @@ fn item_part_use_on_awards_the_used_statistic_once() {
 #[test]
 #[ignore = "daily"]
 fn a_spectator_fires_right_click_block_on_the_client_and_its_cancel_answers() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "spectator_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("spectator_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(true, |game| {
             game.set_mode_id(3);
@@ -979,13 +950,7 @@ fn a_spectator_fires_right_click_block_on_the_client_and_its_cancel_answers() {
 #[test]
 #[ignore = "daily"]
 fn a_spectators_passing_block_click_skips_item_use_for_both_hands() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "spectator_pass_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("spectator_pass_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(true, |game| {
             game.set_mode_id(3);
@@ -1046,13 +1011,7 @@ fn a_spectators_passing_block_click_skips_item_use_for_both_hands() {
 #[test]
 #[ignore = "daily"]
 fn air_event_skips_the_item_and_consuming_results_end_the_click() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "air_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("air_observer");
     mod_platform::testing::with_mods(mods, || {
         for client in [false, true] {
             with_interaction_game(client, |game| {
@@ -1177,13 +1136,7 @@ fn air_event_skips_the_item_and_consuming_results_end_the_click() {
 #[test]
 #[ignore = "daily"]
 fn before_block_cancellation_pass_continues_but_fail_and_consuming_results_stop() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "before_block_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("before_block_observer");
     mod_platform::testing::with_mods(mods, || {
         for client in [false, true] {
             with_interaction_game(client, |game| {
@@ -1266,13 +1219,7 @@ fn before_block_cancellation_pass_continues_but_fail_and_consuming_results_stop(
 #[test]
 #[ignore = "daily"]
 fn on_item_use_first_runs_before_the_block_and_ends_the_click() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "first_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("first_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             let registry = game.pack.assets.registry;
@@ -1346,13 +1293,7 @@ fn on_item_use_first_runs_before_the_block_and_ends_the_click() {
 #[test]
 #[ignore = "daily"]
 fn an_item_used_from_the_off_hand_reaches_the_use_hooks_on_the_server() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "off_hand_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("off_hand_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             let side = LogicalSide::Server;
@@ -1480,13 +1421,7 @@ fn setup_interaction_guest(
 #[test]
 #[ignore = "daily"]
 fn a_server_client_fires_use_item_finish_when_the_server_completes_the_use() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "finish_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("finish_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(true, |game| {
             let offhand = super::super::shield::OFFHAND_SLOT;
@@ -1658,13 +1593,7 @@ fn a_server_client_fires_use_item_finish_when_the_server_completes_the_use() {
 #[test]
 #[ignore = "daily"]
 fn a_creative_hand_replaced_by_a_finish_listener_is_not_sent_as_a_creative_slot() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "finish_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("finish_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(true, |game| {
             let offhand = super::super::shield::OFFHAND_SLOT;
@@ -1728,13 +1657,7 @@ mod mapping_press_tests;
 #[test]
 #[ignore = "daily"]
 fn item_use_overlap_matrix_on_the_server() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "overlap",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("overlap");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             let stone = game
@@ -1842,13 +1765,7 @@ fn item_use_overlap_matrix_on_the_server() {
 #[test]
 #[ignore = "daily"]
 fn resource_gated_unknown_held_item_forced_use_predicts_pass_without_a_swing() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "unknown_forced_use",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("unknown_forced_use");
     mod_platform::testing::with_mods(mods, || {
         for client in [true, false] {
             with_interaction_game(client, |game| {
@@ -2021,13 +1938,7 @@ fn a_creative_glass_bottle_on_a_full_hive_shrinks_and_gains_a_honey_bottle() {
 #[test]
 #[ignore = "daily"]
 fn a_server_client_keeps_a_bundle_use_until_the_server_completes_it() {
-    let observer = Observer::default();
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "finish_observer",
-        Box::new(observer.clone()),
-    )]
-    .into();
-    crate::game::api_values::install_parts(&mods).unwrap();
+    let (observer, mods) = observer_mod("finish_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(true, |game| {
             game.inventory[game.selected] = Some(ItemStack::new("minecraft:bundle", 1));
