@@ -40,6 +40,9 @@ struct PendingAttacker {
     item: Option<Text>,
     living: bool,
     credit: bool,
+    /// The hit's direct entity (the arrow or crystal), for the combat recording: read
+    /// while its attack is in place, which it no longer is when the hit is drained.
+    direct: Option<u32>,
 }
 
 /// `LivingEntity.lastHurtByPlayer`: a reference that survives a disconnect.
@@ -586,13 +589,23 @@ impl Game<'_> {
         item: Option<Text>,
     ) {
         self.combat.mark();
+        let direct = self.hit_direct_entity();
         self.combat.pending.push(PendingAttacker {
             damage_type: damage_type.to_owned(),
             attacker: (id, name),
             item,
             living: true,
             credit: true,
+            direct,
         });
+    }
+    fn hit_direct_entity(&self) -> Option<u32> {
+        self.combat
+            .attack
+            .direct
+            .and_then(|d| u32::try_from(d).ok())
+            .filter(|&d| d != 0)
+            .or(self.combat.explosion_direct)
     }
     /// A non-living or already removed cause remains in the damage source,
     /// but cannot resolve as an EntityReference for kill credit.
@@ -605,12 +618,14 @@ impl Game<'_> {
         living: bool,
     ) {
         self.combat.mark();
+        let direct = self.hit_direct_entity();
         self.combat.pending.push(PendingAttacker {
             damage_type: damage_type.to_owned(),
             attacker: (id, name),
             item,
             living,
             credit: false,
+            direct,
         });
     }
     /// The `DamageSource.directEntity` of the next `damage_type` damage when
@@ -820,7 +835,7 @@ impl Game<'_> {
                 }
                 _ => continue,
             };
-            let (attacker, item, living, credit) = self
+            let (attacker, item, living, credit, direct_id) = self
                 .combat
                 .pending
                 .iter()
@@ -831,9 +846,10 @@ impl Game<'_> {
                         item,
                         living,
                         credit,
+                        direct,
                         ..
                     } = self.combat.pending.remove(i);
-                    (Some(attacker), item, living, credit)
+                    (Some(attacker), item, living, credit, direct)
                 })
                 .unwrap_or_default();
             let direct = match attacker {
@@ -872,6 +888,86 @@ impl Game<'_> {
             }
             if let Some(tenths) = damage_taken_award(amount) {
                 self.award_custom_stat("damage_taken", tenths);
+            }
+            if let Some(victim_conn) = self.lan_acting
+                && self.lan.as_ref().is_some_and(|h| h.hub.recorder_active())
+            {
+                let victim_pos = self
+                    .player
+                    .as_ref()
+                    .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
+                let attacker_id = attacker.as_ref().map(|(id, _)| *id as i32);
+                let mut attacker_uuid = attacker.as_ref().and_then(|(id, _)| {
+                    self.persist.uuid_of(*id).map(|u| {
+                        (u128::from(u[0] as u32) << 96)
+                            | (u128::from(u[1] as u32) << 64)
+                            | (u128::from(u[2] as u32) << 32)
+                            | u128::from(u[3] as u32)
+                    })
+                });
+                let victim_part = self.lan_acting_uuid.map(|uuid| {
+                    horizon_client::lan::prediction::window::Participant {
+                        uuid,
+                        name: self.lan_acting_name.clone().unwrap_or_default(),
+                        entity_id: self
+                            .lan
+                            .as_ref()
+                            .and_then(|h| h.hub.guest(victim_conn))
+                            .map_or(0, |g| g.entity_id),
+                    }
+                });
+                if let Some(host) = self.lan.as_mut() {
+                    let attacker_guest = attacker_id.and_then(|aid| {
+                        host.hub
+                            .guests
+                            .iter()
+                            .find(|g| g.entity_id == aid)
+                            .map(|g| {
+                                (
+                                    g.conn,
+                                    g.uuid,
+                                    horizon_client::lan::prediction::window::Participant {
+                                        uuid: g.uuid,
+                                        name: g.name.clone(),
+                                        entity_id: g.entity_id,
+                                    },
+                                )
+                            })
+                    });
+                    if attacker_uuid.is_none()
+                        && let Some((_, u, _)) = &attacker_guest
+                    {
+                        attacker_uuid = Some(*u);
+                    }
+                    let other = attacker_guest.as_ref().map(|(_, _, p)| p.clone());
+                    let focus = if attacker_guest.is_some() || direct_id.is_some() {
+                        Some([
+                            victim_pos[0].floor() as i32,
+                            victim_pos[1].floor() as i32,
+                            victim_pos[2].floor() as i32,
+                        ])
+                    } else {
+                        None
+                    };
+                    host.hub.record_combat_event(
+                        victim_conn,
+                        horizon_client::lan::prediction::window::CombatEventKind::Damage {
+                            source: name.clone(),
+                            amount,
+                            attacker_id,
+                            attacker_uuid,
+                            direct_id,
+                            victim_pos,
+                        },
+                        focus,
+                        other,
+                    );
+                    if let (Some((attacker_conn, _, _)), Some(vp)) = (attacker_guest, victim_part)
+                        && attacker_conn != victim_conn
+                    {
+                        host.hub.record_hit(attacker_conn, vp);
+                    }
+                }
             }
             self.combat.entries.push(Entry {
                 damage_type: name,
@@ -1140,13 +1236,13 @@ impl Game<'_> {
                 "chat.square_brackets",
                 &[Text::translate(&format!("{key}.link"), &[])],
             )
-                .with_style(&Style {
-                    click: Some(ClickEvent::OpenUrl(
-                        "https://bugs.mojang.com/browse/MCPE-28723".into(),
-                    )),
-                    hover: Some(std::sync::Arc::new(Text::literal("MCPE-28723"))),
-                    ..Style::default()
-                });
+            .with_style(&Style {
+                click: Some(ClickEvent::OpenUrl(
+                    "https://bugs.mojang.com/browse/MCPE-28723".into(),
+                )),
+                hover: Some(std::sync::Arc::new(Text::literal("MCPE-28723"))),
+                ..Style::default()
+            });
             return Text::translate(&format!("{key}.message"), &[me, link]);
         }
         // `getLocalizedDeathMessage`: the causing entity's name, or the
@@ -1672,6 +1768,7 @@ mod noted_tests {
                 item: None,
                 living: true,
                 credit: true,
+                direct: None,
             });
         };
         arrow(&mut c, 1);

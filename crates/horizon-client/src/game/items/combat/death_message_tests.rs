@@ -104,12 +104,7 @@ fn a_fireball_without_an_owner_hits_the_player_as_unattributed() {
         let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
         game.record_combat(&events);
         let text = game.combat_death_message_for(Text::literal("Victim"));
-        assert_eq!(
-            text.translation_key(),
-            Some(expected),
-            "{}",
-            text.plain()
-        );
+        assert_eq!(text.translation_key(), Some(expected), "{}", text.plain());
     }
 }
 

@@ -508,6 +508,38 @@ impl Game<'_> {
             // combat record: ServerPlayer.die's triggers read it from a record
             // that CombatTracker.recheckStatus clears only at the end of die.
             let killing = self.guest_combat.get(&conn).and_then(|c| c.killing_blow());
+            // PvP / crystal combat evidence: persist victim + involved players' windows
+            // when a player caused the death or recent PvP/crystal combat occurred.
+            if self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
+                let (damage_type, killer_id) = match &killing {
+                    // `/kill` leaves the last hit in the combat record.
+                    _ if cause.as_deref() == Some("death.attack.genericKill") => {
+                        ("minecraft:generic_kill".to_owned(), None)
+                    }
+                    Some((dt, kid)) => (dt.clone(), kid.map(|k| k as i32)),
+                    None => (cause.clone().unwrap_or_default(), None),
+                };
+                let is_pvp = killer.as_deref() == Some("minecraft:player")
+                    || self
+                        .lan
+                        .as_ref()
+                        .is_some_and(|h| h.hub.has_recent_pvp(conn));
+                if is_pvp {
+                    let killer_uuid = killer_id.and_then(|kid| {
+                        self.lan
+                            .as_ref()?
+                            .hub
+                            .guests
+                            .iter()
+                            .find(|g| g.entity_id == kid)
+                            .map(|g| g.uuid)
+                    });
+                    if let Some(host) = self.lan.as_mut() {
+                        host.hub
+                            .record_pvp_death(conn, at, killer_uuid, killer_id, &damage_type);
+                    }
+                }
+            }
             // ServerPlayer.die: with showDeathMessages, the message goes to
             // the dying player's death screen and to everyone the team lets
             // see it; without it, the death screen gets an empty one.
@@ -542,9 +574,10 @@ impl Game<'_> {
                     return;
                 };
                 let hidden = host.hub.hidden.contains_key(&uuid);
-                host.hub.system_message_about(uuid, message.clone(), |other| {
-                    horizon_client::scoreboard::death_message_reaches(board, &name, other)
-                });
+                host.hub
+                    .system_message_about(uuid, message.clone(), |other| {
+                        horizon_client::scoreboard::death_message_reaches(board, &name, other)
+                    });
                 if self.is_dedicated_server() {
                     crate::game::dedicated::events::record(
                         "death",

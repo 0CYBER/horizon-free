@@ -26,6 +26,34 @@ impl Game<'_> {
     fn lan_recorder_windows(&mut self, stopping: bool) {
         // The stop's time runs from here: hearing the levels' blocks is part of it.
         let began = std::time::Instant::now();
+        if !stopping && self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
+            let crystals: Vec<horizon_client::lan::prediction::window::CrystalState> = self
+                .crystals
+                .iter()
+                .filter(|c| c.id != 0)
+                .map(|c| horizon_client::lan::prediction::window::CrystalState {
+                    entity_id: c.id,
+                    pos: [c.position.x, c.position.y, c.position.z],
+                })
+                .collect();
+            if let Some(host) = self.lan.as_mut() {
+                let conns: Vec<u32> = host
+                    .hub
+                    .guests
+                    .iter()
+                    .filter(|g| g.placed && g.dimension == host.hub.config.dimension)
+                    .map(|g| g.conn)
+                    .collect();
+                for conn in conns {
+                    host.hub.record_guest_equip(
+                        conn,
+                        horizon_client::lan::prediction::window::EquipSwapCause::Other,
+                    );
+                    host.hub.record_guest_vitals(conn);
+                }
+                host.hub.record_nearby_combatants(&crystals);
+            }
+        }
         let Some(host) = self.lan.as_mut() else {
             return;
         };

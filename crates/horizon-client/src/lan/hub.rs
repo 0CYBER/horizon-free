@@ -5955,6 +5955,8 @@ impl Hub {
                 g.sent_health = Some(health);
             }
         });
+        let conn = self.guests[i].conn;
+        self.record_guest_vitals(conn);
         let xp = {
             let g = &self.guests[i];
             (g.xp_progress, g.xp_level, g.xp_total)
@@ -6596,6 +6598,8 @@ impl Hub {
                     if !self.anticheat_attack(i, p.id, events) {
                         events.push(HostEvent::Packet(conn, Box::new(S::Attack(p))));
                         *held = self.move_queued(i);
+                    } else {
+                        self.record_rejected_attack(i, p.id);
                     }
                 }
                 S::Punch(p) => {

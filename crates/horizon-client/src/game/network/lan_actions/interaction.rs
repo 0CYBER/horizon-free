@@ -935,6 +935,27 @@ impl Game<'_> {
             return;
         };
         let at = g.position;
+        if host.hub.recorder_active() {
+            let yaw = g.yaw;
+            let pitch = g.pitch;
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.record_combat_event(
+                    conn,
+                    horizon_client::lan::prediction::window::CombatEventKind::Attack {
+                        target_id: 0,
+                        target_uuid: None,
+                        target_kind: "jab".to_owned(),
+                        target_pos: None,
+                        attacker_pos: at,
+                        yaw,
+                        pitch,
+                        jab: true,
+                    },
+                    None,
+                    None,
+                );
+            }
+        }
         let players = self.stab_players_for(conn);
         let sound = self
             .guest_hit_by(conn, |g| {
@@ -953,6 +974,91 @@ impl Game<'_> {
         // own client plays it.
         if let Some(name) = sound {
             self.send_level_sound(LevelSound::new(name, at, 1.0, 1.0), Some(conn));
+        }
+    }
+
+    /// Records a guest attack (`S::Attack`) for PvP/crystal ACW evidence when the recorder is on.
+    pub(super) fn record_guest_attack(&mut self, conn: u32, gi: usize, target_id: i32, jab: bool) {
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        if !host.hub.recorder_active() {
+            return;
+        }
+        let Some(attacker) = host.hub.guests.get(gi) else {
+            return;
+        };
+        let attacker_pos = attacker.position;
+        let yaw = attacker.yaw;
+        let pitch = attacker.pitch;
+        let attacker_part = horizon_client::lan::prediction::window::Participant {
+            uuid: attacker.uuid,
+            name: attacker.name.clone(),
+            entity_id: attacker.entity_id,
+        };
+        let mut target_uuid = None;
+        let mut target_kind = String::new();
+        let mut target_pos = None;
+        let mut target_guest = None;
+        if let Some(other) = host
+            .hub
+            .guests
+            .iter()
+            .find(|g| g.entity_id == target_id && g.conn != conn && host.hub.here(g))
+        {
+            target_uuid = Some(other.uuid);
+            target_kind = "minecraft:player".to_owned();
+            target_pos = Some(other.position);
+            target_guest = Some((
+                other.conn,
+                horizon_client::lan::prediction::window::Participant {
+                    uuid: other.uuid,
+                    name: other.name.clone(),
+                    entity_id: other.entity_id,
+                },
+            ));
+        } else if let Some(c) = self.crystals.iter().find(|c| c.id as i32 == target_id) {
+            target_kind = "minecraft:end_crystal".to_owned();
+            target_pos = Some([c.position.x, c.position.y, c.position.z]);
+        } else if let Some(m) = self
+            .mobs
+            .iter()
+            .find(|m| m.id as i32 == target_id && !m.removed)
+        {
+            target_kind = m.kind.id.clone();
+            target_pos = Some([m.position.x, m.position.y, m.position.z]);
+        }
+        let focus = if target_guest.is_some() || target_kind == "minecraft:end_crystal" {
+            target_pos.map(|p| {
+                [
+                    p[0].floor() as i32,
+                    p[1].floor() as i32,
+                    p[2].floor() as i32,
+                ]
+            })
+        } else {
+            None
+        };
+        let other_part = target_guest.as_ref().map(|(_, p)| p.clone());
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.record_combat_event(
+                conn,
+                horizon_client::lan::prediction::window::CombatEventKind::Attack {
+                    target_id,
+                    target_uuid,
+                    target_kind,
+                    target_pos,
+                    attacker_pos,
+                    yaw,
+                    pitch,
+                    jab,
+                },
+                focus,
+                other_part,
+            );
+            if let Some((victim_conn, _)) = target_guest {
+                host.hub.record_note_combatant(victim_conn, attacker_part);
+            }
         }
     }
 

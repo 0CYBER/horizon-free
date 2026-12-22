@@ -11,7 +11,9 @@ use super::guest::Guest;
 use super::prediction::record::Record;
 use super::prediction::turn::{Turn, Turned, turn};
 use super::prediction::window::{
-    self, BlockName, Blocks, EXTENSION, Excuse, Flag, Keyframe, Step, Sync, Window,
+    self, BlockName, Blocks, CombatEvent, CombatEventKind, CombatantState, CombatantsSnapshot,
+    CrystalState, EXTENSION, EquipSwapCause, Excuse, Flag, Keyframe, Participant, Step, Sync,
+    Window,
 };
 use super::prediction::{Over, Replay};
 use crate::fast_hash::{FxHashMap, FxHashSet};
@@ -19,8 +21,10 @@ use crate::motion::PlayerMotion;
 use crate::sprint::Keys;
 use horizon_anticheat::RecorderConfig;
 use horizon_core::geometry::Aabb;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
@@ -45,7 +49,34 @@ pub const WRITES_KEPT: usize = 1 << 19;
 const LOADS_KEPT: usize = 1 << 16;
 
 /// Windows waiting for the writer; one more is dropped.
-pub const QUEUED: usize = 4;
+pub const QUEUED: usize = 16;
+
+/// How long another player stays in a player's recent-combatant set (15 seconds).
+pub const COMBAT_RECENT_TICKS: u64 = 15 * TICKS;
+
+/// How long after a combat event nearby combatants are sampled at full 20 Hz (5 seconds).
+const COMBAT_HIGH_HZ_TICKS: u64 = 5 * TICKS;
+
+/// Blocks kept around crystal place/detonate and PvP attack coordinates.
+const COMBAT_ACROSS: i32 = 5;
+const COMBAT_BELOW: i32 = 3;
+const COMBAT_ABOVE: i32 = 4;
+
+/// Maximum recent combatants tracked per ring and per window header.
+const MAX_PARTICIPANTS: usize = 32;
+
+/// Unique monotonic fight ID generator (seeded from epoch micros on first use).
+fn next_fight_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let cur = NEXT.load(Ordering::Relaxed);
+    if cur == 0 {
+        let seed = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(1, |d| (d.as_micros() as u64).max(1));
+        let _ = NEXT.compare_exchange(0, seed, Ordering::Relaxed, Ordering::Relaxed);
+    }
+    NEXT.fetch_add(1, Ordering::Relaxed).max(1)
+}
 
 /// The longest a server's stop waits for the writer to write the windows it holds.
 pub const STOP_WAIT: Duration = Duration::from_secs(2);
@@ -88,6 +119,11 @@ struct Segment {
     turns: Vec<(u64, u64, [[f64; 3]; 2])>,
     /// Supports the replay's body kept from elsewhere, each turn's place, tick and block.
     supports: Vec<(u64, u64, [i32; 3])>,
+    /// Combat focus blocks (crystal place/detonate, PvP attacks) whose surrounding combat box
+    /// is included in the window's block snapshot.
+    combat_points: Vec<(u64, u64, [i32; 3])>,
+    /// The sequence of the last combat entry: block changes are kept up to it.
+    tail: u64,
     /// A turn's body went farther in a tick than its way is followed, or its collisions looked
     /// through more than a window's box holds: its blocks aren't all known.
     gap: bool,
@@ -102,6 +138,10 @@ pub struct Open {
     pub start: u64,
     pub until: u64,
     pub flags: Vec<Flag>,
+    /// Correlates co-triggered participant windows from the same PvP incident/death.
+    pub fight_id: Option<u64>,
+    /// Involved players observed in this window.
+    pub participants: Vec<Participant>,
     /// Where among the turns its player left the level it was in: it ends before.
     pub sealed: Option<u64>,
     /// Where among the turns its player's replay was last dropped, before it opened (a new
@@ -113,6 +153,7 @@ pub struct Open {
 struct Ring {
     uuid: u128,
     name: String,
+    entity_id: i32,
     dim: String,
     segments: VecDeque<Segment>,
     /// What the segments hold, and the flags of the windows still to be made.
@@ -133,12 +174,27 @@ struct Ring {
     /// The game dropped the player's replay, and no turn of the player's has been kept since: a
     /// window open is the new player's.
     pending: bool,
+    /// Last recorded (health, absorption) for deduplicated HealthChange events.
+    last_vitals: Option<(f32, f32)>,
+    /// Last recorded [head, chest, legs, feet, offhand] for deduplicated EquipSwap events.
+    last_equip: Option<[Option<(String, u16)>; 5]>,
+    /// Server tick of the most recent combat event on this ring.
+    last_combat_tick: Option<u64>,
+    /// Server tick of the most recent hit between players or crystal action: an attack
+    /// attempt or other damage is not one.
+    last_pvp_tick: Option<u64>,
+    /// Server tick of the most recent nearby-combatants snapshot on this ring.
+    last_combatants_tick: Option<u64>,
+    /// Recent involved players `(last_tick, participant)` for PvP-death participant fan-out.
+    recent_combatants: Vec<(u64, Participant)>,
 }
 
 /// What a segment holds for each turn's place besides its bytes.
 const PLACE_BYTES: usize = std::mem::size_of::<(u64, u64, [[f64; 3]; 2])>();
 /// And for each support.
 const SUPPORT_BYTES: usize = std::mem::size_of::<(u64, u64, [i32; 3])>();
+/// And for each combat focus block.
+const COMBAT_POINT_BYTES: usize = std::mem::size_of::<(u64, u64, [i32; 3])>();
 
 /// What a window's flags hold.
 fn flag_bytes(flags: &[Flag]) -> usize {
@@ -209,6 +265,7 @@ impl Ring {
         Self {
             uuid,
             name: name.to_owned(),
+            entity_id: 0,
             dim: dim.to_owned(),
             segments: VecDeque::new(),
             bytes: 0,
@@ -221,6 +278,12 @@ impl Ring {
             replayed: false,
             anew: None,
             pending: false,
+            last_vitals: None,
+            last_equip: None,
+            last_combat_tick: None,
+            last_pvp_tick: None,
+            last_combatants_tick: None,
+            recent_combatants: Vec::new(),
         }
     }
 
@@ -274,8 +337,69 @@ impl Ring {
             data: Vec::new(),
             turns: Vec::new(),
             supports: Vec::new(),
+            combat_points: Vec::new(),
+            tail: 0,
             gap: false,
         });
+    }
+
+    /// A combat focus block (crystal place/detonate, attack) whose surrounding box is kept.
+    fn combat_point(&mut self, seq: u64, tick: u64, cell: [i32; 3]) {
+        if let Some(s) = self.segments.back_mut()
+            && s.combat_points.last().is_none_or(|l| l.2 != cell)
+        {
+            s.combat_points.push((seq, tick, cell));
+            self.bytes += COMBAT_POINT_BYTES;
+        }
+    }
+
+    /// Records another player as recently involved in combat with this player.
+    fn note_combatant(&mut self, tick: u64, participant: Participant) {
+        if participant.uuid == self.uuid {
+            return;
+        }
+        let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
+        self.recent_combatants.retain(|(t, _)| *t >= cutoff);
+        if let Some(existing) = self
+            .recent_combatants
+            .iter_mut()
+            .find(|(_, p)| p.uuid == participant.uuid)
+        {
+            existing.0 = tick;
+            if existing.1.name != participant.name && !participant.name.is_empty() {
+                existing.1.name = participant.name.clone();
+            }
+        } else {
+            if self.recent_combatants.len() >= MAX_PARTICIPANTS
+                && let Some((idx, _)) = self
+                    .recent_combatants
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, (t, _))| *t)
+            {
+                self.recent_combatants.remove(idx);
+            }
+            self.recent_combatants.push((tick, participant.clone()));
+        }
+        if let Some(open) = self.open.as_mut() {
+            merge_participants(&mut open.participants, std::slice::from_ref(&participant));
+        }
+    }
+
+    /// Self plus recent combatants within [`COMBAT_RECENT_TICKS`].
+    fn recent_participants(&self, tick: u64) -> Vec<Participant> {
+        let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
+        let mut out = vec![Participant {
+            uuid: self.uuid,
+            name: self.name.clone(),
+            entity_id: self.entity_id,
+        }];
+        for (t, p) in &self.recent_combatants {
+            if *t >= cutoff {
+                merge_participants(&mut out, std::slice::from_ref(p));
+            }
+        }
+        out
     }
 
     /// A support the replay's body kept from elsewhere in a turn: its block alone, for the window.
@@ -373,6 +497,13 @@ impl Ring {
         }
     }
 
+    fn push_combat(&mut self, seq: u64, bytes: &[u8]) {
+        if let Some(s) = self.segments.back_mut() {
+            s.tail = seq;
+        }
+        self.push_excuse(bytes);
+    }
+
     fn push_excuse(&mut self, bytes: &[u8]) {
         if let Some(s) = self.segments.back_mut() {
             s.data.extend_from_slice(bytes);
@@ -395,7 +526,8 @@ impl Ring {
             self.bytes -= s.keyframe.len()
                 + s.data.len()
                 + s.turns.len() * PLACE_BYTES
-                + s.supports.len() * SUPPORT_BYTES;
+                + s.supports.len() * SUPPORT_BYTES
+                + s.combat_points.len() * COMBAT_POINT_BYTES;
         }
     }
 
@@ -408,19 +540,43 @@ impl Ring {
         config: &RecorderConfig,
         flag: Option<Flag>,
     ) -> bool {
+        self.trigger_with(trigger, tick, config, flag, None, &[])
+    }
+
+    /// Opens or extends the ring's window, optionally attaching a `fight_id` and `participants`.
+    fn trigger_with(
+        &mut self,
+        trigger: &str,
+        tick: u64,
+        config: &RecorderConfig,
+        flag: Option<Flag>,
+        fight_id: Option<u64>,
+        participants: &[Participant],
+    ) -> bool {
         let before = u64::from(config.before_seconds) * TICKS;
         let after = u64::from(config.after_seconds) * TICKS;
         let most = u64::from(config.max_seconds) * TICKS;
+        let recent = self.recent_participants(tick);
         let open = self.open.get_or_insert_with(|| Open {
             trigger: trigger.to_owned(),
             trigger_tick: tick,
             start: tick.saturating_sub(before),
             until: tick + after,
             flags: Vec::new(),
+            fight_id,
+            participants: Vec::new(),
             sealed: None,
             from: self.anew,
         });
         open.until = (tick + after).min(open.start + most).max(open.until);
+        if open.fight_id.is_none() && fight_id.is_some() {
+            open.fight_id = fight_id;
+        }
+        // The incident's own players first: a full header drops the others.
+        if !participants.is_empty() || fight_id.is_some() || recent.len() > 1 {
+            merge_participants(&mut open.participants, participants);
+            merge_participants(&mut open.participants, &recent);
+        }
         let Some(flag) = flag else {
             return true;
         };
@@ -437,17 +593,7 @@ impl Ring {
     /// the first kept), after the last break before its trigger, up to the next break. The path is
     /// each turn's place among the turns, tick, and where the player was.
     /// Last, whether a turn's way went farther than it was followed.
-    fn take(
-        &self,
-        open: &Open,
-    ) -> Option<(
-        Keyframe,
-        Vec<u8>,
-        Vec<(u64, u64, [f64; 3])>,
-        u64,
-        bool,
-        Vec<(u64, u64, [i32; 3])>,
-    )> {
+    fn take(&self, open: &Open) -> Option<Taken> {
         let segments = &self.segments;
         // A window sealed in the level its player left has nothing from the next one, even a
         // turn of its trigger's tick.
@@ -488,16 +634,52 @@ impl Ring {
         let mut last = keyframe.seq;
         let mut gap = false;
         let mut supports = Vec::new();
+        let mut combat_points = Vec::new();
         for s in taken {
             gap |= s.gap;
             data.extend_from_slice(&s.data);
             supports.extend_from_slice(&s.supports);
+            combat_points.extend_from_slice(&s.combat_points);
             for &(seq, tick, at) in &s.turns {
                 path.extend(at.map(|p| (seq, tick, p)));
                 last = seq;
             }
+            last = last.max(s.tail);
         }
-        (!path.is_empty()).then_some((keyframe, data, path, last, gap, supports))
+        (!path.is_empty()).then_some(Taken {
+            keyframe,
+            data,
+            path,
+            last,
+            gap,
+            supports,
+            combat_points,
+        })
+    }
+}
+
+struct Taken {
+    keyframe: Keyframe,
+    data: Vec<u8>,
+    path: Vec<(u64, u64, [f64; 3])>,
+    last: u64,
+    gap: bool,
+    supports: Vec<(u64, u64, [i32; 3])>,
+    combat_points: Vec<(u64, u64, [i32; 3])>,
+}
+
+fn merge_participants(dst: &mut Vec<Participant>, src: &[Participant]) {
+    for p in src {
+        if let Some(existing) = dst.iter_mut().find(|e| e.uuid == p.uuid) {
+            if existing.name.is_empty() && !p.name.is_empty() {
+                existing.name = p.name.clone();
+            }
+            if existing.entity_id == 0 && p.entity_id != 0 {
+                existing.entity_id = p.entity_id;
+            }
+        } else if dst.len() < MAX_PARTICIPANTS {
+            dst.push(p.clone());
+        }
     }
 }
 
@@ -515,6 +697,17 @@ struct BlockWrite {
 pub struct Level<'a> {
     pub dim: &'a str,
     pub world: &'a crate::world::World,
+}
+
+/// Details of a PvP or end-crystal death recorded into correlated participant windows.
+pub struct PvpDeath<'a> {
+    pub victim_conn: u32,
+    pub tick: u64,
+    pub pos: [f64; 3],
+    pub killer_uuid: Option<u128>,
+    pub killer_entity: Option<i32>,
+    pub damage_type: &'a str,
+    pub nearby_conns: &'a [u32],
 }
 
 /// The recorder (one per server, in [`super::anticheat::Anticheat`]).
@@ -700,6 +893,7 @@ impl Recorder {
                 g.conn,
                 g.uuid,
                 &g.name,
+                g.entity_id,
                 dim,
                 tick,
                 record,
@@ -785,6 +979,7 @@ impl Recorder {
         conn: u32,
         uuid: u128,
         name: &str,
+        entity_id: i32,
         dim: &str,
         tick: u64,
         record: &mut Record,
@@ -795,6 +990,7 @@ impl Recorder {
             .rings
             .entry(conn)
             .or_insert_with(|| Ring::new(uuid, name, dim));
+        ring.entity_id = entity_id;
         let log = record.take_log_into(std::mem::take(&mut self.spare.ops));
         let lost = log
             .as_ref()
@@ -894,6 +1090,351 @@ impl Recorder {
         }
     }
 
+    /// Records a server-timed PvP / crystal combat event on `conn`'s rolling ring.
+    pub fn combat_event(
+        &mut self,
+        conn: u32,
+        tick: u64,
+        kind: CombatEventKind,
+        focus_block: Option<[i32; 3]>,
+        other_participant: Option<Participant>,
+    ) {
+        if self.broken {
+            return;
+        }
+        let seq = self.seq;
+        let Some(ring) = self.rings.get_mut(&conn) else {
+            return;
+        };
+        if ring.segments.is_empty() {
+            return;
+        }
+        let pvp = match &kind {
+            CombatEventKind::CrystalPlace { .. } | CombatEventKind::CrystalDetonate { .. } => true,
+            CombatEventKind::Damage { .. } => other_participant.is_some(),
+            _ => false,
+        };
+        let ev = CombatEvent { seq, tick, kind };
+        self.spare.bytes.0.clear();
+        window::put_combat_event(&mut self.spare.bytes, &ev);
+        ring.push_combat(seq, &self.spare.bytes.0);
+        ring.last_combat_tick = Some(tick);
+        if pvp {
+            ring.last_pvp_tick = Some(tick);
+        }
+        if let Some(cell) = focus_block {
+            ring.combat_point(seq, tick, cell);
+        }
+        if let Some(p) = other_participant {
+            ring.note_combatant(tick, p);
+        }
+        self.seq += 1;
+        self.bound(conn, tick);
+    }
+
+    /// Notes that `other` was recently involved in combat with `conn` without writing an event.
+    pub fn note_combatant(&mut self, conn: u32, tick: u64, other: Participant) {
+        if self.broken {
+            return;
+        }
+        if let Some(ring) = self.rings.get_mut(&conn) {
+            ring.note_combatant(tick, other);
+        }
+    }
+
+    /// `conn` hit another player: what a death soon after is put down to.
+    pub fn note_hit(&mut self, conn: u32, tick: u64, victim: Participant) {
+        if let Some(ring) = self.rings.get_mut(&conn) {
+            ring.last_pvp_tick = Some(tick);
+        }
+        self.note_combatant(conn, tick, victim);
+    }
+
+    /// Records a deduplicated health / absorption change on `conn`'s rolling ring.
+    pub fn vitals(&mut self, conn: u32, tick: u64, health: f32, absorption: f32) {
+        if self.broken {
+            return;
+        }
+        let Some(ring) = self.rings.get_mut(&conn) else {
+            return;
+        };
+        match ring.last_vitals {
+            None => {
+                ring.last_vitals = Some((health, absorption));
+            }
+            Some((oh, oa)) if (oh - health).abs() > 1e-4 || (oa - absorption).abs() > 1e-4 => {
+                ring.last_vitals = Some((health, absorption));
+                if ring.segments.is_empty() {
+                    return;
+                }
+                let seq = self.seq;
+                let ev = CombatEvent {
+                    seq,
+                    tick,
+                    kind: CombatEventKind::HealthChange {
+                        old_health: oh,
+                        new_health: health,
+                        old_absorption: oa,
+                        new_absorption: absorption,
+                    },
+                };
+                self.spare.bytes.0.clear();
+                window::put_combat_event(&mut self.spare.bytes, &ev);
+                ring.push_combat(seq, &self.spare.bytes.0);
+                self.seq += 1;
+                self.bound(conn, tick);
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// Records deduplicated armor / offhand changes (`[head, chest, legs, feet, offhand]`).
+    /// Zero allocations when unchanged.
+    pub fn equip(
+        &mut self,
+        conn: u32,
+        tick: u64,
+        slots: [Option<(&str, u16)>; 5],
+        cause: EquipSwapCause,
+    ) {
+        if self.broken {
+            return;
+        }
+        let Some(ring) = self.rings.get_mut(&conn) else {
+            return;
+        };
+        let Some(mut prev) = ring.last_equip.take() else {
+            ring.last_equip = Some(slots.map(|s| s.map(|(n, c)| (n.to_owned(), c))));
+            return;
+        };
+        let mut any_changed = false;
+        for (i, &cur) in slots.iter().enumerate() {
+            let same = match (&prev[i], cur) {
+                (None, None) => true,
+                (Some((pn, pc)), Some((cn, cc))) => pn == cn && *pc == cc,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            let (old_item, old_count) = match prev[i].take() {
+                Some((n, c)) => (n, c),
+                None => (String::new(), 0),
+            };
+            let (new_item, new_count) = match cur {
+                Some((n, c)) => {
+                    prev[i] = Some((n.to_owned(), c));
+                    (n.to_owned(), c)
+                }
+                None => (String::new(), 0),
+            };
+            if !ring.segments.is_empty() {
+                let seq = self.seq;
+                let ev = CombatEvent {
+                    seq,
+                    tick,
+                    kind: CombatEventKind::EquipSwap {
+                        slot: i as u8,
+                        old_item,
+                        old_count,
+                        new_item,
+                        new_count,
+                        cause,
+                    },
+                };
+                self.spare.bytes.0.clear();
+                window::put_combat_event(&mut self.spare.bytes, &ev);
+                ring.push_combat(seq, &self.spare.bytes.0);
+                self.seq += 1;
+                any_changed = true;
+            }
+        }
+        ring.last_equip = Some(prev);
+        if any_changed {
+            self.bound(conn, tick);
+        }
+    }
+
+    /// Whether `conn`'s ring is due for a nearby-combatants snapshot at `tick`
+    /// (20 Hz during active combat, 5 Hz otherwise when nearby players/crystals exist).
+    pub fn wants_combatants(&self, conn: u32, tick: u64) -> bool {
+        if self.broken {
+            return false;
+        }
+        let Some(ring) = self.rings.get(&conn) else {
+            return false;
+        };
+        if ring.segments.is_empty() {
+            return false;
+        }
+        let high_hz = ring
+            .last_combat_tick
+            .is_some_and(|t| tick.saturating_sub(t) <= COMBAT_HIGH_HZ_TICKS);
+        if high_hz {
+            return true;
+        }
+        ring.last_combatants_tick
+            .is_none_or(|t| tick.saturating_sub(t) >= 4)
+    }
+
+    /// An idle scan found nobody near `conn`: the next one is due as after a snapshot.
+    pub fn scanned_combatants(&mut self, conn: u32, tick: u64) {
+        if let Some(ring) = self.rings.get_mut(&conn) {
+            ring.last_combatants_tick = Some(tick);
+        }
+    }
+
+    /// Records a nearby combatants + end crystals snapshot on `conn`'s rolling ring.
+    pub fn combatants(
+        &mut self,
+        conn: u32,
+        tick: u64,
+        players: Vec<CombatantState>,
+        crystals: Vec<CrystalState>,
+    ) {
+        if self.broken || (players.is_empty() && crystals.is_empty()) {
+            return;
+        }
+        if !self.wants_combatants(conn, tick) {
+            return;
+        }
+        let seq = self.seq;
+        let Some(ring) = self.rings.get_mut(&conn) else {
+            return;
+        };
+        let snap = CombatantsSnapshot {
+            seq,
+            tick,
+            players,
+            crystals,
+        };
+        self.spare.bytes.0.clear();
+        window::put_combatants(&mut self.spare.bytes, &snap);
+        ring.push_combat(seq, &self.spare.bytes.0);
+        ring.last_combatants_tick = Some(tick);
+        self.seq += 1;
+        self.bound(conn, tick);
+    }
+
+    /// Whether `conn` has recent PvP or crystal combat activity within [`COMBAT_RECENT_TICKS`].
+    pub fn has_recent_pvp(&self, conn: u32, tick: u64) -> bool {
+        if self.broken {
+            return false;
+        }
+        let Some(ring) = self.rings.get(&conn) else {
+            return false;
+        };
+        let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
+        ring.last_pvp_tick.is_some_and(|t| t >= cutoff)
+    }
+
+    /// Records a PvP/crystal death and persists overlapping windows for victim + involved players.
+    pub fn pvp_death(&mut self, death: PvpDeath<'_>) {
+        let PvpDeath {
+            victim_conn,
+            tick,
+            pos,
+            killer_uuid,
+            killer_entity,
+            damage_type,
+            nearby_conns,
+        } = death;
+        if self.broken {
+            return;
+        }
+        self.combat_event(
+            victim_conn,
+            tick,
+            CombatEventKind::PvpDeath {
+                pos,
+                killer_uuid,
+                killer_entity,
+                damage_type: damage_type.to_owned(),
+            },
+            Some(pos.map(|v| v.floor() as i32)),
+            None,
+        );
+        if !self.config.record_pvp_deaths {
+            return;
+        }
+        let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
+        let (victim_dim, recent_uuids): (String, Vec<u128>) = match self.rings.get(&victim_conn) {
+            Some(ring) => (
+                ring.dim.clone(),
+                ring.recent_combatants
+                    .iter()
+                    .filter(|(t, _)| *t >= cutoff)
+                    .map(|(_, p)| p.uuid)
+                    .collect(),
+            ),
+            None => return,
+        };
+        let mut involved: Vec<u32> = vec![victim_conn];
+        // The killer keeps a place however many others there are.
+        involved.extend(self.rings.iter().find_map(|(&c, ring)| {
+            (c != victim_conn && ring.dim == victim_dim && killer_uuid == Some(ring.uuid))
+                .then_some(c)
+        }));
+        for (&c, ring) in &self.rings {
+            if involved.len() >= MAX_PARTICIPANTS {
+                break;
+            }
+            if involved.contains(&c) || ring.dim != victim_dim {
+                continue;
+            }
+            if recent_uuids.contains(&ring.uuid) || nearby_conns.contains(&c) {
+                involved.push(c);
+            }
+        }
+        let fight_id = self.join_fights(&involved);
+        let mut participants: Vec<Participant> = Vec::new();
+        for &c in &involved {
+            if let Some(ring) = self.rings.get(&c) {
+                merge_participants(
+                    &mut participants,
+                    &[Participant {
+                        uuid: ring.uuid,
+                        name: ring.name.clone(),
+                        entity_id: ring.entity_id,
+                    }],
+                );
+            }
+        }
+        for c in involved {
+            if let Some(ring) = self.rings.get_mut(&c) {
+                ring.trigger_with(
+                    "pvp_death",
+                    tick,
+                    &self.config,
+                    None,
+                    Some(fight_id),
+                    &participants,
+                );
+            }
+            self.bound(c, tick);
+        }
+    }
+
+    /// One fight id for `conns`: open windows under another id join it, so that an
+    /// incident which links two fights still groups all their files.
+    fn join_fights(&mut self, conns: &[u32]) -> u64 {
+        let ids: Vec<u64> = conns
+            .iter()
+            .filter_map(|c| self.rings.get(c)?.open.as_ref()?.fight_id)
+            .collect();
+        let Some(&id) = ids.first() else {
+            return next_fight_id();
+        };
+        for ring in self.rings.values_mut() {
+            if let Some(open) = ring.open.as_mut()
+                && open.fight_id.is_some_and(|other| ids.contains(&other))
+            {
+                open.fight_id = Some(id);
+            }
+        }
+        id
+    }
+
     /// The anticheat flagged guest `conn` (`Hub::flag_to`): a window opens, or the open one goes on.
     pub fn flag(
         &mut self,
@@ -909,10 +1450,13 @@ impl Recorder {
         if self.broken {
             return;
         }
-        let config = &self.config;
-        if let Some(ring) = self.rings.get_mut(&conn) {
+        let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
+        let (should_fanout, co_uuids, primary_participants, existing_fight_id) = {
+            let Some(ring) = self.rings.get_mut(&conn) else {
+                return;
+            };
             // One new alert window per player-minute. Kicks always qualify.
-            if config.alerts_only && ring.open.is_none() && !kick {
+            if self.config.alerts_only && ring.open.is_none() && !kick {
                 if !alert
                     || ring
                         .last_incident
@@ -922,21 +1466,74 @@ impl Recorder {
                 }
                 ring.last_incident = Some(tick);
             }
-            let flag = Flag {
-                tick,
-                check: check.to_owned(),
-                weight,
-                vl,
-                setback,
-                kick,
+            let recent: Vec<u128> = ring
+                .recent_combatants
+                .iter()
+                .filter(|(t, _)| *t >= cutoff)
+                .map(|(_, p)| p.uuid)
+                .collect();
+            let fanout = !recent.is_empty();
+            let participants = if fanout {
+                ring.recent_participants(tick)
+            } else {
+                Vec::new()
             };
-            if !ring.trigger(check, tick, config, Some(flag)) {
+            let fid = ring.open.as_ref().and_then(|o| o.fight_id);
+            (fanout, recent, participants, fid)
+        };
+        let mut co_conns: Vec<u32> = Vec::new();
+        let mut fight_id = existing_fight_id;
+        if should_fanout {
+            let dim = self.rings.get(&conn).map(|r| r.dim.clone());
+            for (&c, ring) in &self.rings {
+                if c != conn && co_uuids.contains(&ring.uuid) && dim.as_ref() == Some(&ring.dim) {
+                    co_conns.push(c);
+                }
+            }
+            if !co_conns.is_empty() {
+                let mut joined = vec![conn];
+                joined.extend_from_slice(&co_conns);
+                fight_id = Some(self.join_fights(&joined));
+            }
+        }
+        let flag = Flag {
+            tick,
+            check: check.to_owned(),
+            weight,
+            vl,
+            setback,
+            kick,
+        };
+        if let Some(ring) = self.rings.get_mut(&conn) {
+            if !ring.trigger_with(
+                check,
+                tick,
+                &self.config,
+                Some(flag),
+                fight_id,
+                &primary_participants,
+            ) {
                 if self.flags_cut == 0 {
                     log::warn!("anticheat recorder: a window has more flags than it keeps");
                 }
                 self.flags_cut += 1;
             }
             self.bound(conn, tick);
+        }
+        if let Some(fid) = fight_id {
+            for c in co_conns {
+                if let Some(ring) = self.rings.get_mut(&c) {
+                    ring.trigger_with(
+                        "pvp_flag",
+                        tick,
+                        &self.config,
+                        None,
+                        Some(fid),
+                        &primary_participants,
+                    );
+                }
+                self.bound(c, tick);
+            }
         }
     }
 
@@ -1168,7 +1765,15 @@ impl Recorder {
         let world = level.world;
         let block = |[x, y, z]: [i32; 3]| (world.block(x, y, z).0, world.loaded(x, z));
         let ring = self.rings.get(&conn)?;
-        let (mut keyframe, mut steps, path, mut last, mut gap, supports) = ring.take(open)?;
+        let Taken {
+            mut keyframe,
+            data: mut steps,
+            path,
+            mut last,
+            mut gap,
+            supports,
+            combat_points,
+        } = ring.take(open)?;
         // The boxes' union as ranges of y a column: a few hash lookups a cell of the path rather
         // than one a block, as this runs on the game thread. Latest first: a path longer than
         // BOX_BLOCKS keeps its end, where the trigger is.
@@ -1218,6 +1823,36 @@ impl Recorder {
                 .or_insert(seq);
             blocks += merge(columns.entry([x, z]).or_default(), [y, y]);
         }
+        // Combat focus blocks (crystal placement/detonation, PvP attacks): include a wider box
+        // around each focus point for obsidian/anchor/blast-occlusion reconstruction.
+        let mut combat_cells: FxHashSet<[i32; 3]> = FxHashSet::default();
+        let mut combat_cut = false;
+        'combat: for &(seq, tick, c) in combat_points.iter().rev() {
+            if cut.is_some_and(|ct| tick < ct) {
+                break;
+            }
+            if !combat_cells.insert(c) {
+                continue;
+            }
+            for cx in (c[0] - COMBAT_ACROSS) >> 4..=(c[0] + COMBAT_ACROSS) >> 4 {
+                for cz in (c[2] - COMBAT_ACROSS) >> 4..=(c[2] + COMBAT_ACROSS) >> 4 {
+                    reached
+                        .entry((cx, cz))
+                        .and_modify(|s| *s = (*s).min(seq))
+                        .or_insert(seq);
+                }
+            }
+            for x in c[0] - COMBAT_ACROSS..=c[0] + COMBAT_ACROSS {
+                for z in c[2] - COMBAT_ACROSS..=c[2] + COMBAT_ACROSS {
+                    if blocks + (COMBAT_BELOW + COMBAT_ABOVE + 1) as usize > BOX_BLOCKS {
+                        combat_cut = true;
+                        break 'combat;
+                    }
+                    let ys = columns.entry([x, z]).or_default();
+                    blocks += merge(ys, [c[1] - COMBAT_BELOW, c[1] + COMBAT_ABOVE]);
+                }
+            }
+        }
         // Cut short: the window starts at the first keyframe after what didn't fit, if that is
         // still before its trigger; else it keeps its start, its blocks incomplete.
         let mut complete = true;
@@ -1235,11 +1870,11 @@ impl Recorder {
                 })
             });
             match retaken {
-                Some((k, s, _, l, g, _)) => (keyframe, steps, last, gap) = (k, s, l, g),
+                Some(t) => (keyframe, steps, last, gap) = (t.keyframe, t.data, t.last, t.gap),
                 None => complete = false,
             }
         }
-        complete &= !gap;
+        complete &= !gap && !combat_cut;
         complete &= self
             .writes_lost
             .get(usize::from(d))
@@ -1355,6 +1990,8 @@ impl Recorder {
             trigger: open.trigger.clone(),
             trigger_tick: open.trigger_tick,
             flags: open.flags.clone(),
+            fight_id: open.fight_id,
+            participants: open.participants.clone(),
             keyframe,
             blocks: Blocks {
                 complete,
@@ -1511,10 +2148,13 @@ pub struct Store {
     pub dir: PathBuf,
     pub min_free: u64,
     pub per_day: u64,
+    pub max_total: u64,
     pub retention: Duration,
     /// The day (since 1970, UTC) counted, and the bytes written on it.
     day: Option<u64>,
     written: u64,
+    /// Cached total bytes of `.acw` files in `dir` (`None` until scanned or after sweep).
+    total_bytes: Cell<Option<u64>>,
     /// Partial files begun, for their names.
     parts: u64,
 }
@@ -1525,16 +2165,18 @@ impl Store {
             dir: dir.to_owned(),
             min_free: (config.min_free_gb * 1e9) as u64,
             per_day: (config.max_mb_per_day * 1e6) as u64,
+            max_total: (config.max_total_mb * 1e6) as u64,
             retention: Duration::from_secs(u64::from(config.retention_days) * 86_400),
             day: None,
             written: 0,
+            total_bytes: Cell::new(None),
             parts: 0,
         }
     }
 
     /// `bytes` as the file `name` (`name-1` and so on where a window has it), unless the disk
     /// (`free`: the bytes free there; unknown counts as too few where a reserve is asked) or the
-    /// day's quota says no.
+    /// day's quota says no. Past `max_total`, the oldest `.acw` files are then evicted.
     pub fn save(
         &mut self,
         name: &str,
@@ -1543,9 +2185,11 @@ impl Store {
         free: impl Fn(&Path) -> Option<u64>,
     ) -> Result<PathBuf, Refused> {
         std::fs::create_dir_all(&self.dir).map_err(|_| Refused::Io)?;
-        let room = free(&self.dir).map_or(self.min_free == 0, |f| {
-            f >= self.min_free + bytes.len() as u64
-        });
+        let len = bytes.len() as u64;
+        if self.max_total > 0 && len > self.max_total {
+            return Err(Refused::Quota);
+        }
+        let room = free(&self.dir).map_or(self.min_free == 0, |f| f >= self.min_free + len);
         if !room {
             return Err(Refused::Disk);
         }
@@ -1559,7 +2203,7 @@ impl Store {
                 .sum();
             self.day = Some(day);
         }
-        if self.written + bytes.len() as u64 > self.per_day {
+        if self.written + len > self.per_day {
             return Err(Refused::Quota);
         }
         // Written under a name no other write has, then published under one no window has. A
@@ -1590,8 +2234,35 @@ impl Store {
         });
         let _ = std::fs::remove_file(&part);
         let path = published.map_err(|_| Refused::Io)?;
-        self.written += bytes.len() as u64;
+        self.written += len;
+        self.evict(&path, len);
         Ok(path)
+    }
+
+    /// Deletes the oldest windows until the directory is within `max_total`, `saved` (just
+    /// published, `len` bytes) kept: nothing goes before its replacement is on disk.
+    fn evict(&self, saved: &Path, len: u64) {
+        if self.max_total == 0 {
+            return;
+        }
+        if let Some(total) = self.total_bytes.get()
+            && total + len <= self.max_total
+        {
+            self.total_bytes.set(Some(total + len));
+            return;
+        }
+        let mut files: Vec<_> = self.files().collect();
+        files.sort_by_key(|(_, at, _)| *at);
+        let mut total: u64 = files.iter().map(|f| f.2).sum();
+        for (path, _, size) in files {
+            if total <= self.max_total {
+                break;
+            }
+            if path != saved && std::fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(size);
+            }
+        }
+        self.total_bytes.set(Some(total));
     }
 
     /// `part` linked as `name`, or, where that is taken, as `name` with `-1`, `-2`… before its
@@ -1649,9 +2320,14 @@ impl Store {
                     .then_some(path)
             })
             .collect();
-        old.iter()
+        let removed = old
+            .iter()
             .filter(|p| std::fs::remove_file(p).is_ok())
-            .count()
+            .count();
+        if removed > 0 {
+            self.total_bytes.set(None);
+        }
+        removed
     }
 }
 

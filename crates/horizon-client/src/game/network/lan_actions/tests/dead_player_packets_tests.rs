@@ -113,9 +113,7 @@ fn a_dead_players_gated_packets_are_dropped_and_the_rest_run() {
             command: "spawn".into(),
         }),
         S::ContainerClose(play::ContainerClose { container: 0 }),
-        S::RenameItem(play::RenameItem {
-            name: "x".into(),
-        }),
+        S::RenameItem(play::RenameItem { name: "x".into() }),
     ];
     for packet in &runs {
         assert_eq!(

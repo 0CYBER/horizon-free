@@ -154,7 +154,9 @@ max_seconds = 120           # ...to at most this long
 sample_rate = 0.01          # share of player-minutes of clean play written too
 min_free_gb = 5             # no window written with less disk free
 max_mb_per_day = 500        # nor once the day's windows reach this
+max_total_mb = 2048         # hard storage cap across all windows (oldest evicted first)
 retention_days = 14         # older windows are deleted
+record_pvp_deaths = true    # also persist involved participants' windows on PvP deaths
 ```
 
 While it runs, each player's last turns of the replay are kept in memory (at most 8 MB a player, places and flags

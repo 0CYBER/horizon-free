@@ -259,7 +259,8 @@ impl mod_api::Hooks for KeepFrame {
 #[test]
 #[ignore = "daily"]
 fn a_cancelled_fixed_frame_break_keeps_the_frame_and_its_item() {
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("keep-frame", Box::new(KeepFrame))].into();
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("keep-frame", Box::new(KeepFrame))].into();
     mod_platform::testing::with_mods(mods, || {
         let mut game = game();
         assert!(game.run_command(
@@ -267,9 +268,11 @@ fn a_cancelled_fixed_frame_break_keeps_the_frame_and_its_item() {
         ));
         // `#bypasses_invulnerability` lets the fixed frame take the hit, but the
         // listener keeps the break: the frame and its item stay.
-        assert!(!game.run_command(
-            "damage @e[type=minecraft:item_frame,limit=1] 1 minecraft:generic_kill"
-        ));
+        assert!(
+            !game.run_command(
+                "damage @e[type=minecraft:item_frame,limit=1] 1 minecraft:generic_kill"
+            )
+        );
         assert_eq!(game.item_frames.len(), 1, "the listener kept the frame");
         assert!(game.item_frames[0].item.is_some(), "its item stays");
         assert_eq!(dropped(&game, "minecraft:item_frame"), 0);

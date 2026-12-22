@@ -1787,9 +1787,7 @@ fn a_crystal_destroyed_by_the_player_carries_them_into_its_blast() {
         game.creative = false;
         game.ui.difficulty = 2;
         game.build_registries();
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(10.5, 64.0, 8.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(10.5, 64.0, 8.5)).unwrap());
         game.crystals.clear();
         game.crystals
             .push(Crystal::new(9000, Vec3::new(8.5, 64.0, 8.5), false, 0));

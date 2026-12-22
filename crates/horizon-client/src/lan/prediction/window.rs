@@ -24,8 +24,9 @@ use codec::{R, Result, W};
 use horizon_core::geometry::Vec3;
 use std::io::{Read, Write};
 
-/// The layout of the file. A build reads only its own.
-pub const FORMAT: u32 = 7;
+/// The layout of the file. A build writes `FORMAT` and reads `LEGACY_FORMAT..=FORMAT`.
+pub const FORMAT: u32 = 8;
+const LEGACY_FORMAT: u32 = 7;
 
 const MAGIC: &[u8; 8] = b"HZACWIN\0";
 
@@ -501,8 +502,409 @@ pub fn put_excuse<K: AsRef<str>>(w: &mut W, excuse: &Excuse<K>) {
     excuse.put(w);
 }
 
-fn get_steps(r: &mut R, template: &codec::Attributes) -> Result<Vec<Step>> {
-    let mut steps: Vec<Step> = Vec::new();
+/// Another player involved in a recorded combat/PvP window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Participant {
+    pub uuid: u128,
+    pub name: String,
+    pub entity_id: i32,
+}
+
+/// Why an armor or offhand equipment slot changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EquipSwapCause {
+    SwapOffhand = 0,
+    ContainerClick = 1,
+    CreativeSlot = 2,
+    TotemConsume = 3,
+    Other = 4,
+}
+
+impl EquipSwapCause {
+    fn from_u8(v: u8) -> Result<Self> {
+        Ok(match v {
+            0 => Self::SwapOffhand,
+            1 => Self::ContainerClick,
+            2 => Self::CreativeSlot,
+            3 => Self::TotemConsume,
+            4 => Self::Other,
+            _ => return Err(format!("no equip swap cause {v}")),
+        })
+    }
+}
+
+/// A server-timed combat/PvP evidence event stored inline in the window stream (tag `3`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CombatEventKind {
+    CrystalPlace {
+        crystal_id: u32,
+        pos: [f64; 3],
+        support: [i32; 3],
+        placer_uuid: Option<u128>,
+        placer_entity: Option<i32>,
+    },
+    CrystalDetonate {
+        crystal_id: u32,
+        pos: [f64; 3],
+        direct_blast: bool,
+        actor_uuid: Option<u128>,
+        actor_entity: Option<i32>,
+    },
+    Attack {
+        target_id: i32,
+        target_uuid: Option<u128>,
+        /// The target's entity type; `rejected` or `rejected:<type>` where the anticheat
+        /// dropped the attack.
+        target_kind: String,
+        target_pos: Option<[f64; 3]>,
+        attacker_pos: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        jab: bool,
+    },
+    Damage {
+        source: String,
+        amount: f32,
+        attacker_id: Option<i32>,
+        attacker_uuid: Option<u128>,
+        direct_id: Option<u32>,
+        victim_pos: [f64; 3],
+    },
+    HealthChange {
+        old_health: f32,
+        new_health: f32,
+        old_absorption: f32,
+        new_absorption: f32,
+    },
+    /// Armor (`0=head, 1=chest, 2=legs, 3=feet`) or offhand (`4=offhand`) slot change.
+    EquipSwap {
+        slot: u8,
+        old_item: String,
+        old_count: u16,
+        new_item: String,
+        new_count: u16,
+        cause: EquipSwapCause,
+    },
+    /// Totem of Undying activation (`hand`: `0=mainhand`, `1=offhand`, `2=other`).
+    TotemPop {
+        pos: [f64; 3],
+        hand: u8,
+        client_tick: u64,
+    },
+    PvpDeath {
+        pos: [f64; 3],
+        killer_uuid: Option<u128>,
+        killer_entity: Option<i32>,
+        damage_type: String,
+    },
+}
+
+/// One server-timed combat event in a window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombatEvent {
+    pub seq: u64,
+    pub tick: u64,
+    pub kind: CombatEventKind,
+}
+
+/// Nearby combatant snapshot entry (players within 24 blocks).
+/// `state_bits`: bit 0 sneaking, bit 1 sprinting, bit 2 gliding, bit 3 using item, bit 4 on_ground, bit 5 dead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombatantState {
+    pub entity_id: i32,
+    pub uuid: u128,
+    pub pos: [f64; 3],
+    pub vel: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub health: f32,
+    pub absorption: f32,
+    pub state_bits: u8,
+}
+
+/// Active end crystal within 24 blocks of a player in a combat snapshot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrystalState {
+    pub entity_id: u32,
+    pub pos: [f64; 3],
+}
+
+/// Compact snapshot of nearby combatants and crystals at one server tick (tag `4`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombatantsSnapshot {
+    pub seq: u64,
+    pub tick: u64,
+    pub players: Vec<CombatantState>,
+    pub crystals: Vec<CrystalState>,
+}
+
+/// All decoded streams in a window, in recorded order.
+#[derive(Clone, Debug, Default)]
+pub struct Timeline {
+    pub steps: Vec<Step>,
+    pub combat_events: Vec<CombatEvent>,
+    pub combatants: Vec<CombatantsSnapshot>,
+}
+
+fn put_u128(w: &mut W, v: u128) {
+    w.u64((v >> 64) as u64);
+    w.u64(v as u64);
+}
+
+fn get_u128(r: &mut R) -> Result<u128> {
+    Ok((u128::from(r.u64()?) << 64) | u128::from(r.u64()?))
+}
+
+/// Append a combat evidence event (tag `3`) into the step stream.
+pub fn put_combat_event(w: &mut W, ev: &CombatEvent) {
+    w.u8(3);
+    w.u64(ev.seq);
+    w.u64(ev.tick);
+    match &ev.kind {
+        CombatEventKind::CrystalPlace {
+            crystal_id,
+            pos,
+            support,
+            placer_uuid,
+            placer_entity,
+        } => {
+            w.u8(0);
+            w.u32(*crystal_id);
+            w.three(*pos);
+            w.pos(*support);
+            w.opt(*placer_uuid, put_u128);
+            w.opt(*placer_entity, W::i32);
+        }
+        CombatEventKind::CrystalDetonate {
+            crystal_id,
+            pos,
+            direct_blast,
+            actor_uuid,
+            actor_entity,
+        } => {
+            w.u8(1);
+            w.u32(*crystal_id);
+            w.three(*pos);
+            w.bool(*direct_blast);
+            w.opt(*actor_uuid, put_u128);
+            w.opt(*actor_entity, W::i32);
+        }
+        CombatEventKind::Attack {
+            target_id,
+            target_uuid,
+            target_kind,
+            target_pos,
+            attacker_pos,
+            yaw,
+            pitch,
+            jab,
+        } => {
+            w.u8(2);
+            w.i32(*target_id);
+            w.opt(*target_uuid, put_u128);
+            w.str(target_kind);
+            w.opt(*target_pos, W::three);
+            w.three(*attacker_pos);
+            w.f32(*yaw);
+            w.f32(*pitch);
+            w.bool(*jab);
+        }
+        CombatEventKind::Damage {
+            source,
+            amount,
+            attacker_id,
+            attacker_uuid,
+            direct_id,
+            victim_pos,
+        } => {
+            w.u8(3);
+            w.str(source);
+            w.f32(*amount);
+            w.opt(*attacker_id, W::i32);
+            w.opt(*attacker_uuid, put_u128);
+            w.opt(*direct_id, W::u32);
+            w.three(*victim_pos);
+        }
+        CombatEventKind::HealthChange {
+            old_health,
+            new_health,
+            old_absorption,
+            new_absorption,
+        } => {
+            w.u8(4);
+            w.f32(*old_health);
+            w.f32(*new_health);
+            w.f32(*old_absorption);
+            w.f32(*new_absorption);
+        }
+        CombatEventKind::EquipSwap {
+            slot,
+            old_item,
+            old_count,
+            new_item,
+            new_count,
+            cause,
+        } => {
+            w.u8(5);
+            w.u8(*slot);
+            w.str(old_item);
+            w.u32(u32::from(*old_count));
+            w.str(new_item);
+            w.u32(u32::from(*new_count));
+            w.u8(*cause as u8);
+        }
+        CombatEventKind::TotemPop {
+            pos,
+            hand,
+            client_tick,
+        } => {
+            w.u8(6);
+            w.three(*pos);
+            w.u8(*hand);
+            w.u64(*client_tick);
+        }
+        CombatEventKind::PvpDeath {
+            pos,
+            killer_uuid,
+            killer_entity,
+            damage_type,
+        } => {
+            w.u8(7);
+            w.three(*pos);
+            w.opt(*killer_uuid, put_u128);
+            w.opt(*killer_entity, W::i32);
+            w.str(damage_type);
+        }
+    }
+}
+
+fn get_combat_event(r: &mut R) -> Result<CombatEvent> {
+    let seq = r.u64()?;
+    let tick = r.u64()?;
+    let kind = match r.u8()? {
+        0 => CombatEventKind::CrystalPlace {
+            crystal_id: r.u32()?,
+            pos: r.three()?,
+            support: r.pos()?,
+            placer_uuid: r.opt(get_u128)?,
+            placer_entity: r.opt(R::i32)?,
+        },
+        1 => CombatEventKind::CrystalDetonate {
+            crystal_id: r.u32()?,
+            pos: r.three()?,
+            direct_blast: r.bool()?,
+            actor_uuid: r.opt(get_u128)?,
+            actor_entity: r.opt(R::i32)?,
+        },
+        2 => CombatEventKind::Attack {
+            target_id: r.i32()?,
+            target_uuid: r.opt(get_u128)?,
+            target_kind: r.str()?,
+            target_pos: r.opt(R::three)?,
+            attacker_pos: r.three()?,
+            yaw: r.f32()?,
+            pitch: r.f32()?,
+            jab: r.bool()?,
+        },
+        3 => CombatEventKind::Damage {
+            source: r.str()?,
+            amount: r.f32()?,
+            attacker_id: r.opt(R::i32)?,
+            attacker_uuid: r.opt(get_u128)?,
+            direct_id: r.opt(R::u32)?,
+            victim_pos: r.three()?,
+        },
+        4 => CombatEventKind::HealthChange {
+            old_health: r.f32()?,
+            new_health: r.f32()?,
+            old_absorption: r.f32()?,
+            new_absorption: r.f32()?,
+        },
+        5 => CombatEventKind::EquipSwap {
+            slot: r.u8()?,
+            old_item: r.str()?,
+            old_count: u16::try_from(r.u32()?).map_err(|_| "equip old_count overflow")?,
+            new_item: r.str()?,
+            new_count: u16::try_from(r.u32()?).map_err(|_| "equip new_count overflow")?,
+            cause: EquipSwapCause::from_u8(r.u8()?)?,
+        },
+        6 => CombatEventKind::TotemPop {
+            pos: r.three()?,
+            hand: r.u8()?,
+            client_tick: r.u64()?,
+        },
+        7 => CombatEventKind::PvpDeath {
+            pos: r.three()?,
+            killer_uuid: r.opt(get_u128)?,
+            killer_entity: r.opt(R::i32)?,
+            damage_type: r.str()?,
+        },
+        k => return Err(format!("no combat event {k}")),
+    };
+    Ok(CombatEvent { seq, tick, kind })
+}
+
+/// Append a nearby combatants + crystals snapshot (tag `4`) into the step stream.
+pub fn put_combatants(w: &mut W, snap: &CombatantsSnapshot) {
+    w.u8(4);
+    w.u64(snap.seq);
+    w.u64(snap.tick);
+    w.len(snap.players.len());
+    for p in &snap.players {
+        w.i32(p.entity_id);
+        put_u128(w, p.uuid);
+        w.three(p.pos);
+        w.f32(p.vel[0]);
+        w.f32(p.vel[1]);
+        w.f32(p.vel[2]);
+        w.f32(p.yaw);
+        w.f32(p.pitch);
+        w.f32(p.health);
+        w.f32(p.absorption);
+        w.u8(p.state_bits);
+    }
+    w.len(snap.crystals.len());
+    for c in &snap.crystals {
+        w.u32(c.entity_id);
+        w.three(c.pos);
+    }
+}
+
+fn get_combatants(r: &mut R) -> Result<CombatantsSnapshot> {
+    let seq = r.u64()?;
+    let tick = r.u64()?;
+    let mut players = Vec::new();
+    for _ in 0..r.count()? {
+        players.push(CombatantState {
+            entity_id: r.i32()?,
+            uuid: get_u128(r)?,
+            pos: r.three()?,
+            vel: [r.f32()?, r.f32()?, r.f32()?],
+            yaw: r.f32()?,
+            pitch: r.f32()?,
+            health: r.f32()?,
+            absorption: r.f32()?,
+            state_bits: r.u8()?,
+        });
+    }
+    let mut crystals = Vec::new();
+    for _ in 0..r.count()? {
+        crystals.push(CrystalState {
+            entity_id: r.u32()?,
+            pos: r.three()?,
+        });
+    }
+    Ok(CombatantsSnapshot {
+        seq,
+        tick,
+        players,
+        crystals,
+    })
+}
+
+fn get_timeline(r: &mut R, template: &codec::Attributes) -> Result<Timeline> {
+    let mut timeline = Timeline::default();
     while !r.done() {
         match r.u8()? {
             1 => {
@@ -530,7 +932,7 @@ fn get_steps(r: &mut R, template: &codec::Attributes) -> Result<Vec<Step>> {
                 for _ in 0..r.count()? {
                     played.push(codec::get_played(r)?);
                 }
-                steps.push(Step {
+                timeline.steps.push(Step {
                     seq,
                     tick,
                     ops,
@@ -545,14 +947,20 @@ fn get_steps(r: &mut R, template: &codec::Attributes) -> Result<Vec<Step>> {
             }
             2 => {
                 let excuse = Excuse::get(r)?;
-                if let Some(step) = steps.last_mut() {
+                if let Some(step) = timeline.steps.last_mut() {
                     step.excuse = Some(excuse);
                 }
             }
+            3 => timeline.combat_events.push(get_combat_event(r)?),
+            4 => timeline.combatants.push(get_combatants(r)?),
             k => return Err(format!("no step entry {k}")),
         }
     }
-    Ok(steps)
+    Ok(timeline)
+}
+
+fn get_steps(r: &mut R, template: &codec::Attributes) -> Result<Vec<Step>> {
+    Ok(get_timeline(r, template)?.steps)
 }
 
 /// The replay, the record and the server's copy of the player at a turn, before the turn.
@@ -636,13 +1044,18 @@ pub struct Window {
     pub config: String,
     pub uuid: u128,
     pub name: String,
-    /// What opened it: a check's name, or `sample`.
+    /// What opened it: a check's name, `pvp_death`, or `sample`.
     pub trigger: String,
     pub trigger_tick: u64,
+    /// Correlates co-triggered participant windows from the same PvP incident/death (ACW v8).
+    pub fight_id: Option<u64>,
+    /// Involved players (UUID, name, entity ID) present during this window (ACW v8).
+    pub participants: Vec<Participant>,
     pub flags: Vec<Flag>,
     pub keyframe: Keyframe,
     pub blocks: Blocks,
-    /// The steps' bytes ([`put_step`], [`put_excuse`]), read with [`Window::steps`].
+    /// The steps' bytes ([`put_step`], [`put_excuse`], [`put_combat_event`], [`put_combatants`]),
+    /// read with [`Window::steps`] or [`Window::timeline`].
     pub steps: Vec<u8>,
 }
 
@@ -660,6 +1073,13 @@ impl Window {
         w.str(&self.name);
         w.str(&self.trigger);
         w.u64(self.trigger_tick);
+        w.opt(self.fight_id, W::u64);
+        w.len(self.participants.len());
+        for p in &self.participants {
+            put_u128(&mut w, p.uuid);
+            w.str(&p.name);
+            w.i32(p.entity_id);
+        }
         w.len(self.flags.len());
         for f in &self.flags {
             w.u64(f.tick);
@@ -698,12 +1118,12 @@ impl Window {
             w.u32(s);
         }
         w.bytes(&self.steps);
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&w.0)?;
         gz.finish()
     }
 
-    /// A file's bytes read back. A file of another [`FORMAT`] is refused.
+    /// A file's bytes read back. Supports format v7 (legacy) and v8 (current).
     pub fn from_bytes(file: &[u8]) -> Result<Self> {
         let mut bytes = Vec::new();
         flate2::read::GzDecoder::new(file)
@@ -715,9 +1135,9 @@ impl Window {
             return Err("not an anticheat window".into());
         }
         let format = r.u32()?;
-        if format != FORMAT {
+        if format != FORMAT && format != LEGACY_FORMAT {
             return Err(format!(
-                "window format {format}; this build reads format {FORMAT}"
+                "window format {format}; this build reads format {LEGACY_FORMAT}..={FORMAT}"
             ));
         }
         let commit = r.str()?;
@@ -727,6 +1147,20 @@ impl Window {
         let name = r.str()?;
         let trigger = r.str()?;
         let trigger_tick = r.u64()?;
+        let (fight_id, participants) = if format >= FORMAT {
+            let fight_id = r.opt(R::u64)?;
+            let mut participants = Vec::new();
+            for _ in 0..r.count()? {
+                participants.push(Participant {
+                    uuid: get_u128(r)?,
+                    name: r.str()?,
+                    entity_id: r.i32()?,
+                });
+            }
+            (fight_id, participants)
+        } else {
+            (None, Vec::new())
+        };
         let mut flags = Vec::new();
         for _ in 0..r.count()? {
             flags.push(Flag {
@@ -775,6 +1209,8 @@ impl Window {
             name,
             trigger,
             trigger_tick,
+            fight_id,
+            participants,
             flags,
             keyframe,
             blocks: Blocks {
@@ -790,6 +1226,11 @@ impl Window {
     /// The steps, their attributes read onto `template` (a new body's).
     pub fn steps(&self, template: &codec::Attributes) -> Result<Vec<Step>> {
         get_steps(&mut R::new(&self.steps), template)
+    }
+
+    /// The full timeline (movement steps, combat events, and nearby combatant snapshots).
+    pub fn timeline(&self, template: &codec::Attributes) -> Result<Timeline> {
+        get_timeline(&mut R::new(&self.steps), template)
     }
 }
 
