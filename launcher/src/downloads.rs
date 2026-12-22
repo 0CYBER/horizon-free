@@ -674,10 +674,9 @@ impl Downloader {
                                 (chunk, meta, HashSet::new())
                             };
                         let state = Arc::new(tokio::sync::Mutex::new(meta_state));
-                        let remaining: Vec<u64> = (0..size.div_ceil(chunk))
-                            .filter(|i| !completed_set.contains(i))
-                            .collect();
-                        let mut work = stream::iter(remaining.into_iter().map(|i| {
+                        let remaining =
+                            (0..size.div_ceil(chunk)).filter(|i| !completed_set.contains(i));
+                        let mut work = stream::iter(remaining.map(|i| {
                             let state = state.clone();
                             let validator = validator.as_deref();
                             async move {
