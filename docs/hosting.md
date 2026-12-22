@@ -83,6 +83,29 @@ Keep these three programs together. If you unpacked a source archive without Git
 set `HORIZON_GAME_BUILD_ID` to the full commit hash of that archive before building.
 You still need the prepared game files in step 2.
 
+**On a board with 8 GB or less** (a Raspberry Pi, for example), the second command can run out of memory. The release
+profile builds `horizon-client-lib` and `horizon-client` with thin LTO and one codegen unit, and one `rustc` for them
+took up to about 7 GB. With several jobs and the default 2 GB of swap, the kernel kills it (`signal: 9`,
+`Out of memory: Killed process ... (rustc)` in `dmesg`). Build the engine with one job and a temporary swap file:
+
+```sh
+swap=$(sudo mktemp /var/tmp/build.XXXXXX.swap)
+export RUSTFLAGS="-C target-cpu=cortex-a76"   # the Pi 5's cores; replaces .cargo/config.toml's -Zthreads=8
+sudo fallocate -l 8G "$swap" && sudo mkswap "$swap" && sudo swapon "$swap" &&
+  cargo build --release --locked -j3 -p horizon-server -p horizon-prepare &&
+  cargo build --release --locked -j1 -p horizon-game --no-default-features --bin horizon-client &&
+  mkdir -p server-bin &&
+  cp target/release/horizon-server target/release/horizon-prepare server-bin/ &&
+  cp target/release/horizon-client server-bin/horizon-engine
+sudo swapoff "$swap"; sudo rm "$swap"   # run this even if a step above failed
+```
+
+The copy only happens if both builds succeed; then run the two `./server-bin` checks above.
+
+Setting `RUSTFLAGS` replaces the repository's `-Zthreads=8`, whose eight front-end threads also cost memory; use
+`-C target-cpu=native` or leave it empty on other boards. On a Raspberry Pi 5 (8 GB, Raspberry Pi OS 64-bit, Debian
+13) at commit `4c15bb324a`, the first command took 10 minutes and the engine about 66 minutes.
+
 On Nix and NixOS, the repository's flake builds `horizon-server` from source and has a
 `services.horizon-server` module: [nix.md](nix.md).
 
