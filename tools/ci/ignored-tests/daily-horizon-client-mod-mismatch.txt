@@ -1,0 +1,3 @@
+# The mod_mismatch hook still fires before a world opens when a content-free missing mod is
+# filtered out of the missing-mod question (#19302): needs the prepared resources.
+horizon-client game::native_hooks::mod_mismatch::tests::a_content_free_missing_mod_still_fires_mod_mismatch_before_open lib daily resources

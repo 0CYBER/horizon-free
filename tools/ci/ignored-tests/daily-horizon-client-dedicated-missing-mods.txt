@@ -1,0 +1,4 @@
+# Dedicated-server missing-mod checks for HUD-only and legacy saves (#19302): need the prepared resources.
+horizon-client game::dedicated::missing_mods::tests::check_missing_mods_opens_a_world_without_persistent_content lib daily resources
+horizon-client game::dedicated::missing_mods::tests::check_missing_mods_refuses_a_legacy_world_with_block_states lib daily resources
+horizon-client game::dedicated::missing_mods::tests::check_missing_mods_refuses_a_world_with_registered_content lib daily resources

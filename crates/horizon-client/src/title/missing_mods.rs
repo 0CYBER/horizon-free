@@ -27,8 +27,9 @@ fn entry(m: &MissingMod) -> String {
             "horizon.missing_mods.changed_entry",
             &[&m.id, &known(&m.saved_version), &known(current)],
         );
-        // A changed mod can still lose blocks whose namespace nothing registers now.
-        if !m.blocks {
+        // A changed mod can still lose blocks or persistent-registry entries nothing registers
+        // now.
+        if !m.blocks && !m.registry {
             return label;
         }
         return lang::tr(

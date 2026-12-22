@@ -631,6 +631,40 @@ pub(super) fn load_resources(
     )
 }
 
+/// Registries whose ids are saved in world or player data; network-only registries such as
+/// menus are left out.
+const PERSISTENT_REGISTRIES: [&str; 15] = [
+    "minecraft:item",
+    "minecraft:entity_type",
+    "minecraft:block_entity_type",
+    "minecraft:fluid",
+    "minecraft:mob_effect",
+    "minecraft:potion",
+    "minecraft:villager_profession",
+    "minecraft:villager_type",
+    "minecraft:attribute",
+    "minecraft:data_component_type",
+    "minecraft:game_rule",
+    "minecraft:custom_stat",
+    "minecraft:stat_type",
+    "minecraft:point_of_interest_type",
+    "minecraft:memory_module_type",
+];
+
+/// The mod namespaces with entries in the persistent registries named in `builtin` or among
+/// `extra` names, sorted and distinct; `minecraft` is left out.
+fn persistent_registry_namespaces<'a>(
+    builtin: &'a horizon_protocol::registry::Builtin,
+    extra: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let names = PERSISTENT_REGISTRIES
+        .iter()
+        .filter_map(|registry| builtin.get(registry))
+        .flat_map(|ids| ids.names.iter().map(String::as_str))
+        .chain(extra);
+    horizon_client::save::level_mods::mod_namespaces(names)
+}
+
 pub(super) fn load_resources_with_source(
     mut resolved: horizon_assets::resource_source::ResourceRoot,
     additional_data: Vec<Arc<horizon_client::datapack::DataPack>>,
@@ -794,6 +828,46 @@ pub(super) fn load_resources_with_source(
             .filter_map(|id| registry.state(horizon_world::registry::BlockStateId(id)))
             .map(|state| state.name.as_str());
         level_mods::set_block_namespaces(Some(level_mods::mod_namespaces(names)));
+    }
+    // The namespaces of the mod entries in the persistent registries: item stacks, chunk
+    // entities, block entities, fluids and mob effects hold these ids, and saved data or item
+    // components name potions, villager professions and types, attributes, data component
+    // types, game rules, statistics, points of interest and memory modules by id. The
+    // data-driven world registries (mob variants, biomes, trims, ...) are named by id in saved
+    // data and item components so are recorded from their files below. A world can lose them
+    // when the mod that registered them is gone. Recorded beside `BlockNamespaces` and checked
+    // against a world before it opens (`level_mods`).
+    {
+        use horizon_client::save::level_mods;
+        use horizon_protocol::registry::Builtin;
+        let path = Builtin::find(resolved.prepared()).ok_or("registries.json not found")?;
+        // The content overlay already added the mods' entries to this report; native mods
+        // declare their custom statistics, attributes, game rules, general entity types and
+        // data component types outside it.
+        let builtin = horizon_client::lan::data::with_custom_stats(Builtin::load(&path)?);
+        let declared_attributes = mod_api::__private::attribute_declarations()
+            .iter()
+            .map(|declared| declared.id.as_str());
+        let declared_game_rules = mod_api::__private::game_rules()
+            .iter()
+            .map(|declared| declared.name.as_str());
+        let declared_entities = mod_api::__private::general_entity_type_declarations()
+            .iter()
+            .map(|declared| declared.id.as_str());
+        let custom_components = horizon_protocol::item::custom::entries().map(|(_, name)| name);
+        let mut namespaces = persistent_registry_namespaces(
+            &builtin,
+            declared_attributes
+                .chain(declared_game_rules)
+                .chain(declared_entities)
+                .chain(custom_components),
+        );
+        namespaces.extend(level_mods::registry_entry_namespaces(
+            resolved.data_changes(),
+        ));
+        namespaces.sort();
+        namespaces.dedup();
+        level_mods::set_registry_namespaces(Some(namespaces));
     }
     if let Some(folder) = launch_world {
         world_loading::preload_launch_world(

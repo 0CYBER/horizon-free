@@ -13,6 +13,7 @@ fn gone() -> MissingMod {
         code: true,
         content: false,
         blocks: true,
+        registry: false,
     }
 }
 
@@ -46,6 +47,15 @@ fn entries_preserve_affected_kinds_and_known_or_unknown_versions() {
                 ..gone()
             }),
             "gone, version unknown (content mod)"
+        );
+        assert_eq!(
+            entry(&MissingMod {
+                code: false,
+                blocks: false,
+                registry: true,
+                ..gone()
+            }),
+            "gone, version 1.0.0 (its registered content)"
         );
     });
 }
@@ -91,6 +101,26 @@ fn changed_versions_show_both_versions_and_their_own_prompt() {
         );
         assert_eq!(
             description(&[changed_lost_blocks]),
+            lang::get("horizon.missing_mods.mixed_description")
+        );
+        // The same holds for a saved persistent-registry namespace nothing registers now.
+        let changed_lost_registry = MissingMod {
+            code: false,
+            content: false,
+            blocks: false,
+            registry: true,
+            ..changed()
+        };
+        assert_eq!(
+            entry(&changed_lost_registry),
+            "gone, saved with 1.0.0, now 2.0.0 (its registered content)"
+        );
+        assert_eq!(
+            count(std::slice::from_ref(&changed_lost_registry)),
+            "Missing or changed mods: 1"
+        );
+        assert_eq!(
+            description(&[changed_lost_registry]),
             lang::get("horizon.missing_mods.mixed_description")
         );
     });

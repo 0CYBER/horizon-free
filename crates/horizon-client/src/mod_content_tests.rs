@@ -2691,6 +2691,94 @@ fn content_root_registers_a_mod_menu_type() {
     fs::remove_dir_all(&scratch).unwrap();
 }
 
+/// A content mod adding only a data-driven registry entry (a wolf variant saved by id) still
+/// records its namespace, so a world saved with it is not treated as contentless when the mod
+/// is gone.
+#[test]
+fn a_content_mod_adding_only_a_variant_records_its_registry_namespace() {
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-mod-variant-registry-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    small_base(&base);
+    // `build` reads the base's registry tables even for a plan with no
+    // blocks: a minimal facts pair satisfies it without the full export.
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states": [["minecraft:stone"]], "defaults": {"minecraft:stone": 0}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states": [{"item": "minecraft:stone"}]}"#,
+    )
+    .unwrap();
+    let m = folder_mod(
+        &scratch.join("variant_mod"),
+        &[
+            ("horizon-mod.toml", &manifest("variant_mod", "")),
+            (
+                "data/variant_mod/wolf_variant/pale.json",
+                r#"{"assets":{"angry":"variant_mod:entity/wolf/pale_angry","tame":"variant_mod:entity/wolf/pale_tame","wild":"variant_mod:entity/wolf/pale"},"spawn_conditions":[{"priority":0}]}"#,
+            ),
+        ],
+    );
+    let root = scratch.join("root");
+    build_fixture(&base, Path::new(""), std::slice::from_ref(&m), &root).unwrap();
+    let resources = resolved_resources(
+        &base,
+        root,
+        Path::new(""),
+        std::slice::from_ref(&m),
+        scratch.join("cache"),
+    )
+    .unwrap();
+    let namespaces = crate::save::level_mods::registry_entry_namespaces(resources.data_changes());
+    assert_eq!(namespaces, ["variant_mod"]);
+    // A world saved with that mod and record counts the gone mod as registered content.
+    use horizon_core::nbt::Tag;
+    let saved = Tag::compound([(
+        "horizon",
+        Tag::compound([
+            (
+                "ContentModList",
+                Tag::List(vec![Tag::compound([
+                    ("ModId", Tag::String("variant_mod".into())),
+                    ("ModVersion", Tag::String("1.0".into())),
+                ])]),
+            ),
+            (
+                "RegistryNamespaces",
+                Tag::List(
+                    namespaces
+                        .into_iter()
+                        .map(|namespace| Tag::String(namespace.as_str().into()))
+                        .collect(),
+                ),
+            ),
+            (
+                "RegistryMods",
+                Tag::List(vec![Tag::String("variant_mod".into())]),
+            ),
+        ]),
+    )]);
+    assert_eq!(
+        crate::save::level_mods::missing(&saved, &crate::save::level_mods::Loaded::default()),
+        [crate::save::level_mods::MissingMod {
+            id: "variant_mod".into(),
+            saved_version: "1.0".into(),
+            current_version: None,
+            code: false,
+            content: true,
+            blocks: false,
+            registry: true,
+        }]
+    );
+    let _ = fs::remove_dir_all(&scratch);
+}
+
 /// A content mod folder from `(path, text)` pairs, read as the game reads it.
 fn folder_mod(dir: &Path, files: &[(&str, &str)]) -> ContentMod {
     for (name, text) in files {

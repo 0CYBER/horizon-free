@@ -1,7 +1,10 @@
 //! A dedicated server's check before it opens a world saved with mods that are not loaded now
-//! (arismoko/horizon#3856): opening it would remove those mods' blocks, and what they hold, for good. The server
-//! refuses, one log line per mod and a last one naming the switch, unless `--allowMissingMods` or
-//! `server.toml`'s `[missing_mods] allow = true` says to open it anyway (off by default).
+//! (arismoko/horizon#3856): opening it would remove those mods' blocks and persistent-registry
+//! entries, and what they hold, for good. The server refuses, one log line per mod and a last one
+//! naming the switch, unless `--allowMissingMods` or `server.toml`'s `[missing_mods] allow = true`
+//! says to open it anyway (off by default). A save recording `RegistryNamespaces` whose missing
+//! mods registered no blocks or persistent content (as a HUD-only wasm mod did not) is not
+//! refused; legacy saves without `RegistryNamespaces` keep refusing.
 
 use super::{Game, Result, log};
 use horizon_client::save::level_mods;
@@ -63,7 +66,9 @@ pub(super) fn in_english<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Logs version-only changes as warnings, and refuses startup when any entry loses content
-/// (missing mod or unregistered saved block namespace) unless `allowed` is true.
+/// (missing mod or unregistered saved block or persistent-registry namespace) unless `allowed`
+/// is true. A save whose recorded namespaces show a missing mod held none of that content has
+/// no such entry (`level_mods::missing`).
 fn handle_problems(problems: Vec<level_mods::MissingMod>, allowed: bool) -> Result<()> {
     if problems.is_empty() {
         return Ok(());
@@ -111,9 +116,11 @@ fn handle_problems(problems: Vec<level_mods::MissingMod>, allowed: bool) -> Resu
 
 impl Game<'_> {
     /// Refuses to open the world in `dir` while a mod it was saved with is missing (or lost its
-    /// saved block namespace) and no `mod_mismatch` listener resolved it, unless `flag`
-    /// (`--allowMissingMods`) or `server.toml` allows it; then the same list is a warning and the
-    /// world opens. Version-only changes are logged as warnings without blocking startup.
+    /// saved block or persistent-registry namespace) and no `mod_mismatch` listener resolved it,
+    /// unless `flag` (`--allowMissingMods`) or `server.toml` allows it; then the same list is a
+    /// warning and the world opens. A save recording `RegistryNamespaces` whose missing mods held
+    /// no persistent content has no such entry and opens; legacy saves keep the check on every
+    /// saved mod. Version-only changes are logged as warnings without blocking startup.
     pub(super) fn check_missing_mods(&mut self, dir: &std::path::Path, flag: bool) -> Result<()> {
         let allowed = flag || allowed_by_server_toml()?;
         let problems = self.ask_missing_mods(dir);
@@ -153,6 +160,7 @@ mod tests {
             code: true,
             content: false,
             blocks: false,
+            registry: false,
         };
         let mut outcome = None;
         let lines = super::super::capture_log(|| {
@@ -168,6 +176,7 @@ mod tests {
             code: false,
             content: false,
             blocks: true,
+            registry: false,
         };
         let mut outcome = None;
         let lines = super::super::capture_log(|| {
@@ -218,6 +227,140 @@ mod tests {
                 assert!(refused.contains(level_mods::ALLOW_FLAG), "{refused}");
                 assert!(game.check_missing_mods(&dir, true).is_ok());
             },
+        );
+        assert_eq!(std::fs::read(dir.join("level.dat")).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A legacy save with missing block states still refuses without the switch.
+    #[test]
+    #[ignore = "daily"]
+    fn check_missing_mods_refuses_a_legacy_world_with_block_states() {
+        use horizon_core::nbt::Tag;
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-dedicated-legacy-blocks-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gone = Tag::compound([
+            ("ModId", Tag::String("gone".into())),
+            ("ModVersion", Tag::String("1.0.0".into())),
+        ]);
+        horizon_client::save::write_dat(
+            &dir.join("level.dat"),
+            Tag::compound([
+                (
+                    "fml",
+                    Tag::compound([("LoadingModList", Tag::List(vec![gone]))]),
+                ),
+                (
+                    level_mods::COMPOUND,
+                    Tag::compound([(
+                        "BlockNamespaces",
+                        Tag::List(vec![Tag::String("gone".into())]),
+                    )]),
+                ),
+            ]),
+        )
+        .unwrap();
+        let before = std::fs::read(dir.join("level.dat")).unwrap();
+        crate::game::native_entity_refs::tests::with_game_role(
+            std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap()),
+            crate::game::execution_role::ExecutionRole::DedicatedServer,
+            |game| {
+                let refused = game
+                    .check_missing_mods(&dir, false)
+                    .unwrap_err()
+                    .to_string();
+                assert!(refused.contains(level_mods::ALLOW_FLAG), "{refused}");
+            },
+        );
+        assert_eq!(std::fs::read(dir.join("level.dat")).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save recording a missing content mod's data-driven registry namespace (a variant file)
+    /// still refuses without the switch.
+    #[test]
+    #[ignore = "daily"]
+    fn check_missing_mods_refuses_a_world_with_registered_content() {
+        use horizon_core::nbt::Tag;
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-dedicated-registry-content-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gone = Tag::compound([
+            ("ModId", Tag::String("gone".into())),
+            ("ModVersion", Tag::String("1.0.0".into())),
+        ]);
+        horizon_client::save::write_dat(
+            &dir.join("level.dat"),
+            Tag::compound([(
+                level_mods::COMPOUND,
+                Tag::compound([
+                    ("ContentModList", Tag::List(vec![gone])),
+                    (
+                        "RegistryNamespaces",
+                        Tag::List(vec![Tag::String("gone".into())]),
+                    ),
+                    ("RegistryMods", Tag::List(vec![Tag::String("gone".into())])),
+                ]),
+            )]),
+        )
+        .unwrap();
+        let before = std::fs::read(dir.join("level.dat")).unwrap();
+        crate::game::native_entity_refs::tests::with_game_role(
+            std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap()),
+            crate::game::execution_role::ExecutionRole::DedicatedServer,
+            |game| {
+                let refused = game
+                    .check_missing_mods(&dir, false)
+                    .unwrap_err()
+                    .to_string();
+                assert!(refused.contains(level_mods::ALLOW_FLAG), "{refused}");
+            },
+        );
+        assert_eq!(std::fs::read(dir.join("level.dat")).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A world played only with mods that registered no block or persistent content (a HUD-only
+    /// wasm mod) opens without `--allowMissingMods`, warning and changing nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn check_missing_mods_opens_a_world_without_persistent_content() {
+        use horizon_core::nbt::Tag;
+        let dir =
+            std::env::temp_dir().join(format!("horizon-dedicated-hud-mod-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hud = Tag::compound([
+            ("ModId", Tag::String("hud".into())),
+            ("ModVersion", Tag::String("1.0.0".into())),
+        ]);
+        horizon_client::save::write_dat(
+            &dir.join("level.dat"),
+            Tag::compound([
+                (
+                    "fml",
+                    Tag::compound([("LoadingModList", Tag::List(vec![hud.clone()]))]),
+                ),
+                (
+                    level_mods::COMPOUND,
+                    Tag::compound([
+                        ("ContentModList", Tag::List(vec![hud])),
+                        ("RegistryNamespaces", Tag::List(Vec::new())),
+                        ("RegistryMods", Tag::List(vec![Tag::String("hud".into())])),
+                    ]),
+                ),
+            ]),
+        )
+        .unwrap();
+        let before = std::fs::read(dir.join("level.dat")).unwrap();
+        crate::game::native_entity_refs::tests::with_game_role(
+            std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap()),
+            crate::game::execution_role::ExecutionRole::DedicatedServer,
+            |game| assert!(game.check_missing_mods(&dir, false).is_ok()),
         );
         assert_eq!(std::fs::read(dir.join("level.dat")).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);

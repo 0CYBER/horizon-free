@@ -13,6 +13,52 @@ impl mod_api::Hooks for Owner {
 }
 
 #[test]
+fn persistent_registries_record_mod_namespaces_and_skip_network_menus() {
+    use horizon_protocol::registry::{Builtin, Ids};
+    let ids =
+        |names: &[&str]| Ids::from_names(names.iter().map(|name| (*name).to_owned()).collect());
+    let builtin = Builtin {
+        registries: [
+            ("minecraft:item", ids(&["minecraft:stone", "items:widget"])),
+            (
+                "minecraft:potion",
+                ids(&["minecraft:healing", "brews:swift"]),
+            ),
+            (
+                "minecraft:villager_profession",
+                ids(&["minecraft:farmer", "jobs:smith"]),
+            ),
+            (
+                "minecraft:villager_type",
+                ids(&["minecraft:plains", "folk:desert"]),
+            ),
+            (
+                "minecraft:attribute",
+                ids(&["minecraft:speed", "stats:mana"]),
+            ),
+            (
+                "minecraft:data_component_type",
+                ids(&["minecraft:damage", "parts:custom"]),
+            ),
+            (
+                "minecraft:point_of_interest_type",
+                ids(&["minecraft:home", "homes:bed"]),
+            ),
+            ("minecraft:menu", ids(&["minecraft:chest", "screens:panel"])),
+        ]
+        .into_iter()
+        .map(|(registry, ids)| (registry.to_owned(), ids))
+        .collect(),
+    };
+    assert_eq!(
+        persistent_registry_namespaces(&builtin, ["minecraft:vanilla", "declared:attr"]),
+        [
+            "brews", "declared", "folk", "homes", "items", "jobs", "parts", "stats"
+        ]
+    );
+}
+
+#[test]
 #[ignore = "daily"]
 fn loader_workers_keep_owning_mod_sets_and_share_only_matching_numeric_payloads() {
     let prepared = std::path::PathBuf::from(

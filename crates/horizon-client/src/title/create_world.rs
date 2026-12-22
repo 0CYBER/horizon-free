@@ -260,62 +260,6 @@ impl WorldOptions {
             }
         }
     }
-    /// `RegistryDataLoader.WORLD_REGISTRIES`' element folders (`Registries.elementsDirPath`),
-    /// sorted for `list_kinds`. `dimension` (`DIMENSION_REGISTRIES`) is not here: `onCreate`
-    /// replaces it with the baked dimensions, judged by `checkStability`.
-    pub(super) const WORLD_REGISTRY_DIRS: [&str; 51] = [
-        "banner_pattern",
-        "block_transformer",
-        "cat_sound_variant",
-        "cat_variant",
-        "chat_type",
-        "chicken_sound_variant",
-        "chicken_variant",
-        "cow_sound_variant",
-        "cow_variant",
-        "damage_type",
-        "decorated_pot_pattern",
-        "dialog",
-        "dimension_type",
-        "enchantment",
-        "enchantment_provider",
-        "frog_variant",
-        "instrument",
-        "jukebox_song",
-        "painting_variant",
-        "pig_sound_variant",
-        "pig_variant",
-        "sulfur_cube_archetype",
-        "test_environment",
-        "test_instance",
-        "timeline",
-        "trade_set",
-        "trial_spawner",
-        "trim_material",
-        "trim_pattern",
-        "villager_trade",
-        "wolf_sound_variant",
-        "wolf_variant",
-        "world_clock",
-        "worldgen/biome",
-        "worldgen/block_state_provider",
-        "worldgen/carver",
-        "worldgen/density_function",
-        "worldgen/feature",
-        "worldgen/flat_level_generator_preset",
-        "worldgen/material_condition",
-        "worldgen/material_rule",
-        "worldgen/multi_noise_biome_source_parameter_list",
-        "worldgen/noise",
-        "worldgen/noise_settings",
-        "worldgen/placed_feature",
-        "worldgen/processor_list",
-        "worldgen/structure",
-        "worldgen/structure_set",
-        "worldgen/template_pool",
-        "worldgen/world_preset",
-        "zombie_nautilus_variant",
-    ];
     /// `ResourceManagerRegistryLoadTask.REGISTRATION_INFO_CACHE` over the selected packs: the
     /// world creation's registry lifecycle (lifecycleFromRegistries) is not stable. An entry of a
     /// world registry comes from a pack that is no known vanilla pack (`KnownPack.isVanilla`, so
@@ -344,7 +288,7 @@ impl WorldOptions {
         let mut winners = std::collections::BTreeMap::new();
         for pack in &selected {
             let vanilla = known_vanilla.contains(&pack.id);
-            for file in pack.list_kinds(&Self::WORLD_REGISTRY_DIRS) {
+            for file in pack.list_kinds(&crate::save::level_mods::WORLD_REGISTRY_DIRS) {
                 if file.ends_with(".json") {
                     winners.insert(file, vanilla);
                 }

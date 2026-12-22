@@ -1330,6 +1330,7 @@
   "horizon.missing_mods.kind.blocks": "its blocks",
   "horizon.missing_mods.kind.code": "code mod",
   "horizon.missing_mods.kind.content": "content mod",
+  "horizon.missing_mods.kind.registry": "its registered content",
   "horizon.missing_mods.mixed_count": "Missing or changed mods: %s",
   "horizon.missing_mods.mixed_description": "This world was saved with mods that are not loaded now, or at other versions. Opening it removes the missing mods' blocks, and everything those blocks hold, for good. Back it up first, or leave it closed until the mods match again.",
   "horizon.missing_mods.mod": "%s (saved with %s): %s",

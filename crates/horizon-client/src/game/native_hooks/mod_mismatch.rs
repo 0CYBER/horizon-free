@@ -23,12 +23,15 @@ impl Game<'_> {
     ) -> Vec<level_mods::MissingMod> {
         let loaded = level_mods::Loaded::now();
         let problems = level_mods::problems_in(dir, &loaded);
-        if problems.is_empty() {
+        // Without a saved mod list the hook does not fire (block namespaces alone), but the
+        // answer is still kept, for the player's choice to attach to. A saved list hears the
+        // hook even when `problems` filters a content-free missing mod out, so listeners keep
+        // hearing mismatches before the world opens.
+        let mismatches = level_mods::mismatches_in(dir, &loaded);
+        let has_mismatches = mismatches.as_ref().is_some_and(|m| !m.is_empty());
+        if problems.is_empty() && !has_mismatches {
             return problems;
         }
-        // Without a saved mod list the hook does not fire (block namespaces alone), but the
-        // answer is still kept, for the player's choice to attach to.
-        let mismatches = level_mods::mismatches_in(dir, &loaded);
         let mut resolved = Vec::new();
         if let Some(mismatches) = &mismatches {
             self.native_mod_mismatch(mismatches, &mut resolved);
@@ -210,6 +213,62 @@ mod tests {
             },
         );
         assert_eq!(std::fs::read(dir.join("level.dat")).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save recording `RegistryNamespaces` whose only missing mod registered no persistent
+    /// content raises no missing-mod question, but the saved difference still reaches
+    /// `mod_mismatch` listeners before the world opens.
+    #[test]
+    #[ignore = "daily"]
+    fn a_content_free_missing_mod_still_fires_mod_mismatch_before_open() {
+        struct Listener(Arc<Mutex<usize>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Listener {
+            fn mod_mismatch(&self, _: HostSide, event: &mut ModMismatchEvent<'_>) {
+                assert!(event.mismatches.iter().any(|m| m.mod_id == "gone"));
+                *self.0.lock().unwrap() += 1;
+            }
+        }
+        use horizon_core::nbt::Tag;
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-content-free-missing-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let entry = Tag::compound([
+            ("ModId", Tag::String("gone".into())),
+            ("ModVersion", Tag::String("1.0.0".into())),
+        ]);
+        horizon_client::save::write_dat(
+            &dir.join("level.dat"),
+            Tag::compound([
+                (
+                    "fml",
+                    Tag::compound([("LoadingModList", Tag::List(vec![entry]))]),
+                ),
+                (
+                    level_mods::COMPOUND,
+                    Tag::compound([
+                        ("RegistryNamespaces", Tag::List(Vec::new())),
+                        ("RegistryMods", Tag::List(vec![Tag::String("gone".into())])),
+                    ]),
+                ),
+            ]),
+        )
+        .unwrap();
+        let heard = Arc::new(Mutex::new(0));
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new("listener", Box::new(Listener(heard.clone())))].into(),
+            || {
+                super::super::super::native_entity_refs::tests::with_game(|game| {
+                    assert!(game.ask_missing_mods(&dir).is_empty());
+                    let (mismatches, _) = level_mods::take_answer(&dir).unwrap();
+                    assert!(mismatches.iter().any(|m| m.mod_id == "gone"));
+                });
+            },
+        );
+        assert_eq!(*heard.lock().unwrap(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
