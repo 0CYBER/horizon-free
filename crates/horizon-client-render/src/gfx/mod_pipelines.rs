@@ -1536,6 +1536,19 @@ mod tests {
     return vec4<f32>(step(0.5, input.uv.x), frame.time, step(0.5, input.uv.y), 1.0);
 }";
 
+    fn quad_batch<'a>(
+        set: &'a Pipelines,
+        vertices: &'a [PipelineVertex],
+        runs: &'a [PipelineRun],
+    ) -> Batch<'a> {
+        Batch {
+            set: Some(set),
+            vertices,
+            runs,
+            ..Default::default()
+        }
+    }
+
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         crate::gfx::test_gpu::optional_device().map(|(_, device, queue)| (device, queue))
     }
@@ -2019,13 +2032,7 @@ mod tests {
         let format = wgpu::TextureFormat::Rgba16Float;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
         let mut draw = |set: &Pipelines| {
-            let batch = Batch {
-                set: Some(set),
-                vertices: &vertices,
-                runs: &runs,
-                time: 0.0,
-                ..Default::default()
-            };
+            let batch = quad_batch(set, &vertices, &runs);
             render(&gpu, &mut primitives, format, batch, STAGES - 1)(32, 32)
         };
 
@@ -2197,13 +2204,7 @@ mod tests {
             &gpu,
             &mut primitives,
             format,
-            Batch {
-                set: Some(&set),
-                vertices: &vertices,
-                runs: &runs,
-                time: 0.0,
-                ..Default::default()
-            },
+            quad_batch(&set, &vertices, &runs),
             STAGES - 1,
         );
         let (red, green) = ([255.0, 0.0, 0.0, 255.0], [0.0, 255.0, 0.0, 255.0]);
@@ -2286,13 +2287,7 @@ mod tests {
         };
         // The top half at AfterSky, the bottom half at AfterOpaqueBlocks.
         let runs = [run(0), run(1)];
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            time: 0.0,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let format = wgpu::TextureFormat::Rgba16Float;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
         let at = render(&gpu, &mut primitives, format, batch, STAGES - 1);
@@ -2461,13 +2456,7 @@ mod tests {
             quads: 1,
             screen: false,
         });
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            time: 0.0,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let at = render(&gpu, &mut primitives, format, batch, STAGES - 1);
         let green = [0.0, 255.0, 0.0, 255.0];
         assert_near(at(16, 32), green, 0.0, "the textured reader");
@@ -2502,13 +2491,7 @@ mod tests {
             quads: 1,
             screen: false,
         }];
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            time: 0.0,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
         let (sky, wall) = ([255.0, 0.0, 0.0, 255.0], [0.0, 255.0, 0.0, 255.0]);
@@ -2573,13 +2556,7 @@ mod tests {
         }];
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            time: 0.0,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let at = render(&gpu, &mut primitives, format, batch, STAGES - 1);
         assert_near(at(16, 32), [0.0, 255.0, 0.0, 255.0], 0.0, "the front");
         assert_near(at(48, 32), [255.0, 0.0, 0.0, 255.0], 0.0, "the back");
@@ -2781,12 +2758,7 @@ mod tests {
                 screen: false,
             },
         ];
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
         let at = render(&gpu, &mut primitives, format, batch, STAGES - 1);
@@ -2866,12 +2838,7 @@ mod tests {
                 screen: false,
             },
         ];
-        let batch = Batch {
-            set: Some(&set),
-            vertices: &vertices,
-            runs: &runs,
-            ..Default::default()
-        };
+        let batch = quad_batch(&set, &vertices, &runs);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
         let at = render(&gpu, &mut primitives, format, batch, STAGES - 1);
@@ -3047,12 +3014,7 @@ mod tests {
                 quads: 1,
                 screen: true,
             }];
-            let batch = Batch {
-                set: Some(&set),
-                vertices: &vertices,
-                runs: &runs,
-                ..Default::default()
-            };
+            let batch = quad_batch(&set, &vertices, &runs);
             render(&gpu, &mut primitives, format, batch, STAGES - 1)
         };
 
@@ -3138,12 +3100,7 @@ mod tests {
                 quads: 1,
                 screen,
             }];
-            let batch = Batch {
-                set: Some(&set),
-                vertices,
-                runs: &runs,
-                ..Default::default()
-            };
+            let batch = quad_batch(&set, vertices, &runs);
             render_over(&gpu, &mut primitives, format, batch, STAGES - 1, 0.0)(32, 32)
         };
         let quad = quad([0.0, 0.0, 64.0, 64.0], 6000.0, [255; 4]);
