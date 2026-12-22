@@ -184,6 +184,24 @@ impl Fixture {
         self.scratch.path().join("sdk")
     }
 
+    fn prebuilt(&self) -> PathBuf {
+        self.scratch.path().join("prebuilt")
+    }
+
+    fn fetch_client(&self, base: &Base) -> Result<Package, Refusal> {
+        let sdk = index_in(&self.kept(), base, COMMIT)?;
+        slices_in(
+            &self.prebuilt(),
+            &sdk,
+            base,
+            Route::Api,
+            TRIPLE,
+            Side::Client,
+            &|_| {},
+            &|| Ok(()),
+        )
+    }
+
     fn keys(&self) -> [PublicKey; 1] {
         [self.key.public()]
     }
@@ -1236,20 +1254,6 @@ fn listed_tag(tag: &str, bytes: &[u8]) -> horizon_release_sign::dist::Tag {
 fn a_kept_index_needs_the_current_keys_before_it_names_a_download() {
     let fixture = Fixture::new();
     fixture.sdk(&[]).unwrap();
-    let prebuilt = fixture.scratch.path().join("prebuilt");
-    let fetch = |base: &Base| {
-        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
-        slices_in(
-            &prebuilt,
-            &sdk,
-            base,
-            Route::Api,
-            TRIPLE,
-            Side::Client,
-            &|_| {},
-            &|| Ok(()),
-        )
-    };
     // Roles rotated since: their keys check what is kept as well as what is new.
     let rotated = vec![SigningKey::generate().unwrap().0.public()];
     let rotated = Base {
@@ -1257,15 +1261,18 @@ fn a_kept_index_needs_the_current_keys_before_it_names_a_download() {
         kept_keys: rotated,
         ..fixture.base()
     };
-    assert!(matches!(fetch(&rotated), Err(Refusal::Unsigned { .. })));
-    fetch(&fixture.base()).unwrap();
+    assert!(matches!(
+        fixture.fetch_client(&rotated),
+        Err(Refusal::Unsigned { .. })
+    ));
+    fixture.fetch_client(&fixture.base()).unwrap();
     // Offline with no roles: the kept index and stamped slices serve.
     fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
     let nothing = Base {
         keys: Vec::new(),
         ..fixture.base()
     };
-    fetch(&nothing).unwrap();
+    fixture.fetch_client(&nothing).unwrap();
 }
 
 /// An SDK the list names is taken at the list's pin, with no keys needed; another copy is refused.
@@ -1429,20 +1436,6 @@ fn a_listed_version_whose_pinned_index_is_gone_is_refused() {
 fn a_listed_sdk_must_agree_with_the_lists_pins() {
     let fixture = Fixture::new();
     let sdk = fixture.sdk(&[]).unwrap();
-    let prebuilt = fixture.scratch.path().join("prebuilt");
-    let fetch = |base: &Base| {
-        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
-        slices_in(
-            &prebuilt,
-            &sdk,
-            base,
-            Route::Api,
-            TRIPLE,
-            Side::Client,
-            &|_| {},
-            &|| Ok(()),
-        )
-    };
     let slice = sdk.index.asset(&runtime()).unwrap();
     let mut other = listed_tag(&tag(COMMIT), b"");
     other.files[0] = horizon_release_sign::dist::File {
@@ -1450,11 +1443,12 @@ fn a_listed_sdk_must_agree_with_the_lists_pins() {
         sha256: "0".repeat(64),
         size: slice.size,
     };
-    let refused = fetch(&Base {
-        listed: vec![other],
-        ..fixture.base()
-    })
-    .unwrap_err();
+    let refused = fixture
+        .fetch_client(&Base {
+            listed: vec![other],
+            ..fixture.base()
+        })
+        .unwrap_err();
     assert!(
         refused.to_string().contains("releases list pins"),
         "{refused}"
@@ -1468,8 +1462,8 @@ fn a_listed_sdk_must_agree_with_the_lists_pins() {
         ..fixture.base()
     };
     assert!(!index_in(&fixture.kept(), &base, COMMIT).unwrap().vouched);
-    assert!(fetch(&base).is_err());
-    let package = Package::at(&prebuilt.join(format!("{COMMIT}-{TRIPLE}")));
+    assert!(fixture.fetch_client(&base).is_err());
+    let package = Package::at(&fixture.prebuilt().join(format!("{COMMIT}-{TRIPLE}")));
     assert!(!stamp_path(&package.runtime).exists());
 }
 
@@ -1564,21 +1558,7 @@ fn a_kept_surface_must_be_the_one_the_index_lists() {
 fn unreadable_records_use_nothing_kept() {
     let fixture = Fixture::new();
     let sdk = fixture.sdk(&[]).unwrap();
-    let prebuilt = fixture.scratch.path().join("prebuilt");
-    let fetch = |base: &Base| {
-        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
-        slices_in(
-            &prebuilt,
-            &sdk,
-            base,
-            Route::Api,
-            TRIPLE,
-            Side::Client,
-            &|_| {},
-            &|| Ok(()),
-        )
-    };
-    fetch(&fixture.base()).unwrap();
+    fixture.fetch_client(&fixture.base()).unwrap();
     drop(sdk);
     fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
     let _held = super::super::Operation::with(Err("roles.json is damaged".into()));
@@ -1587,7 +1567,7 @@ fn unreadable_records_use_nothing_kept() {
         ..reader()
     };
     assert!(base.kept_keys.is_empty());
-    assert!(fetch(&base).is_err());
+    assert!(fixture.fetch_client(&base).is_err());
 }
 
 /// Stamped slices are used only while the current list and today's keys still vouch for them; with
@@ -1596,28 +1576,16 @@ fn unreadable_records_use_nothing_kept() {
 fn stamped_slices_follow_the_current_list() {
     let fixture = Fixture::new();
     let sdk = fixture.sdk(&[]).unwrap();
-    let prebuilt = fixture.scratch.path().join("prebuilt");
-    let fetch = |base: &Base| {
-        let sdk = index_in(&fixture.kept(), base, COMMIT)?;
-        slices_in(
-            &prebuilt,
-            &sdk,
-            base,
-            Route::Api,
-            TRIPLE,
-            Side::Client,
-            &|_| {},
-            &|| Ok(()),
-        )
-    };
-    fetch(&fixture.base()).unwrap();
+    fixture.fetch_client(&fixture.base()).unwrap();
     let current = |listed, keys: Vec<PublicKey>| Base {
         listed,
         kept_keys: keys.clone(),
         keys,
         ..fixture.base()
     };
-    assert!(fetch(&current(vec![], fixture.keys().to_vec())).is_ok());
+    assert!(fixture
+        .fetch_client(&current(vec![], fixture.keys().to_vec()))
+        .is_ok());
     let slice = sdk.index.asset(&runtime()).unwrap();
     let mut other = listed_tag(&tag(COMMIT), b"");
     other.files[0] = horizon_release_sign::dist::File {
@@ -1625,10 +1593,12 @@ fn stamped_slices_follow_the_current_list() {
         sha256: "0".repeat(64),
         size: slice.size,
     };
-    assert!(fetch(&current(vec![other], fixture.keys().to_vec())).is_err());
+    assert!(fixture
+        .fetch_client(&current(vec![other], fixture.keys().to_vec()))
+        .is_err());
     let rotated = vec![SigningKey::generate().unwrap().0.public()];
     assert!(matches!(
-        fetch(&current(vec![], rotated)),
+        fixture.fetch_client(&current(vec![], rotated)),
         Err(Refusal::Unsigned { .. })
     ));
     fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
@@ -1637,7 +1607,7 @@ fn stamped_slices_follow_the_current_list() {
         kept_keys: Vec::new(),
         ..fixture.base()
     };
-    assert!(fetch(&none).is_err());
+    assert!(fixture.fetch_client(&none).is_err());
 }
 
 /// A cache miss downloads new bytes, so it needs a current list as any new download does: an index
