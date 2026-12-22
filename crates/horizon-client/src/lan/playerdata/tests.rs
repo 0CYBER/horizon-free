@@ -633,22 +633,23 @@ fn a_save_cut_off_between_its_renames_loads_the_dat_old() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn backups(dir: &Path, uuid: u128) -> Vec<PathBuf> {
+    let stem = format!("{}_corrupted_", uuid_string(uuid));
+    let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+        .collect();
+    found.sort();
+    found
+}
+
 /// `PlayerDataStorage.load`: a guest file that does not read is copied to
 /// `<uuid>_corrupted_<time>.dat` at load, before the `.dat_old` fallback —
 /// with or without one — so the save that follows cannot bury it.
 #[test]
 fn a_corrupted_guest_file_is_copied_aside_at_load() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     // With a readable `.dat_old`: the guest loads it, and the broken `.dat`
     // survives beside it byte for byte.
     let dir = world("corrupted-guest");
@@ -690,17 +691,6 @@ fn a_corrupted_guest_file_is_copied_aside_at_load() {
 /// and the owner's later save adds none.
 #[test]
 fn a_corrupted_owner_file_is_copied_aside_at_load() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     let owner = 45;
     let dir = world("corrupted-owner");
     let mut level = Level::default();
@@ -741,17 +731,6 @@ fn a_corrupted_owner_file_is_copied_aside_at_load() {
 /// one aside at load too, with the named file's precedence unchanged.
 #[test]
 fn a_corrupted_own_file_is_copied_aside_when_the_named_file_loads() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     let owner = horizon_protocol::crypto::offline_uuid("Player46606");
     let dir = world("corrupted-own-named");
     save(&holding(owner, "minecraft:diamond", 5), &dir);
@@ -784,17 +763,6 @@ fn a_corrupted_own_file_is_copied_aside_when_the_named_file_loads() {
 /// (`world_gen_unstable`, a feature-flag probe) a world opening asks first.
 #[test]
 fn a_world_summary_read_does_not_copy_a_corrupted_player_file_aside() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     let owner = 47;
     let dir = world("corrupted-summary");
     let mut level = Level::default();
@@ -830,17 +798,6 @@ fn a_world_summary_read_does_not_copy_a_corrupted_player_file_aside() {
 /// a load that already copied it is not duplicated by the save.
 #[test]
 fn write_player_copies_aside_a_destination_no_load_backed_up() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     // No load since the corruption: the save-side copy is the only one.
     let owner = 48;
     let dir = world("corrupted-write-player");
@@ -918,17 +875,6 @@ fn a_planted_corrupted_backup_destination_is_not_clobbered() {
 /// the streaming copy, next to the planted file.
 #[test]
 fn an_oversized_corrupted_file_is_copied_aside_without_a_dedup_read() {
-    let backups = |dir: &Path, uuid: u128| {
-        let stem = format!("{}_corrupted_", uuid_string(uuid));
-        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
-            .collect();
-        found.sort();
-        found
-    };
     let dir = world("corrupted-guest-oversized");
     save(&holding(46, "minecraft:diamond", 5), &dir);
     let file = path(&dir, 46);
