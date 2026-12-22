@@ -4,6 +4,7 @@
 //! definitions, and each blockstate gets a vanilla template guessed from its
 //! properties until the oracle's facts replace the guess.
 use crate::{jar::JarInfo, oracle::Facts};
+use horizon_mod_package::dependencies::parse_version;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -118,8 +119,8 @@ pub struct Report {
     #[serde(skip_serializing_if = "is_zero")]
     pub recipes_old_result: usize,
     /// Recipes whose result is one of the mod's own items that isn't declared (its block was
-    /// left out), moved to `outside/`: vanilla refuses a recipe for an unknown item, and the
-    /// game would craft air.
+    /// left out), or that name one of the mod's own data components, moved to `outside/`:
+    /// vanilla refuses a recipe for an unknown item or component, and the game would craft air.
     pub recipes_unregistered: Vec<String>,
     /// Loot tables naming one of the mod's own items that isn't declared, moved to `outside/`:
     /// vanilla refuses the registry for one unknown item, and no world opens.
@@ -2019,7 +2020,7 @@ pub fn carry(
         "# Carried over from {jar} by horizon-port-pack, for local use only.\n# Licence: {license}\nid = {}\nname = {}\nversion = {}\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\n",
         q(&folder),
         q(name),
-        q(&info.version),
+        q(&manifest_version(&info.version)),
         // In a `#` comment: a line break from the jar would end it and write keys of its own.
         jar = jar
             .file_name()
@@ -2100,6 +2101,46 @@ fn recipe_results(recipe: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// The jar's version as the game reads one ([`parse_version`]): kept when it parses; else its leading numbers
+/// (`0.0.0` when it has none, as for a NeoForge `${file.jarVersion}` with no `Implementation-Version`, which
+/// NeoForge itself shows as `0.0NONE`) with the jar's own text as build metadata. The game refuses a manifest
+/// whose version doesn't parse, so the whole mod would be left out.
+fn manifest_version(version: &str) -> String {
+    if parse_version(version).is_ok() {
+        return version.to_owned();
+    }
+    let numbers = version
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(version, |end| &version[..end]);
+    let mut core: Vec<&str> = numbers
+        .split('.')
+        .filter(|n| !n.is_empty())
+        .take(3)
+        .collect();
+    core.resize(3, "0");
+    let core = core
+        .iter()
+        .map(|n| n.trim_start_matches('0').to_owned())
+        .map(|n| if n.is_empty() { "0".to_owned() } else { n })
+        .collect::<Vec<_>>()
+        .join(".");
+    // A number too large for the game's reader (over u64) keeps only the build metadata.
+    let core = if parse_version(&core).is_ok() {
+        core
+    } else {
+        "0.0.0".to_owned()
+    };
+    let build: String = version
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    if build.is_empty() {
+        core
+    } else {
+        format!("{core}+{build}")
+    }
+}
+
 /// The items a recipe takes, in any of vanilla's ingredient keys: a bare id, an object's `item`, or
 /// a list or pattern map of them. A `#tag` isn't an item.
 fn recipe_ingredients(recipe: &Value) -> Vec<&str> {
@@ -2159,10 +2200,44 @@ fn loot_items<'a>(table: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-/// Moves the recipes making or taking an undeclared item of the mod's own namespaces, and the
-/// loot tables naming one, from `inside` to `outside` ([`Report::recipes_unregistered`],
-/// [`Report::loot_tables_unregistered`]). The declared items are the blocks with their item and
-/// the items under `data/<id>/horizon/`.
+/// Whether a recipe or loot table names a data component of the mod's own namespaces in any
+/// `components` patch (a result's, an ingredient's, `set_components`', a predicate's; `!` removals
+/// too). A content mod declares no component types, so the game finds the id unregistered and
+/// refuses the whole pack ("is not a persistent component").
+fn own_components(v: &Value, owned: &[&str]) -> bool {
+    match v {
+        Value::Array(list) => list.iter().any(|v| own_components(v, owned)),
+        Value::Object(map) => map.iter().any(|(key, v)| {
+            // Custom data is opaque NBT, not a patch (as in `loot_items`).
+            let sets_data = ["function", "type"].iter().any(|k| {
+                map.get(*k)
+                    .and_then(Value::as_str)
+                    .is_some_and(|f| f.strip_prefix("minecraft:").unwrap_or(f) == "set_custom_data")
+            });
+            if key.strip_prefix("minecraft:").unwrap_or(key) == "custom_data"
+                || (sets_data && key == "tag")
+            {
+                return false;
+            }
+            // `minecraft:components`: an entity predicate's, as `upgrade_entity_predicate` writes it.
+            let own = key.strip_prefix("minecraft:").unwrap_or(key) == "components"
+                && v.as_object().is_some_and(|patch| {
+                    patch.keys().any(|id| {
+                        id.trim_start_matches('!')
+                            .split_once(':')
+                            .is_some_and(|(ns, _)| owned.contains(&ns))
+                    })
+                });
+            own || own_components(v, owned)
+        }),
+        _ => false,
+    }
+}
+
+/// Moves the recipes making or taking an undeclared item of the mod's own namespaces, or naming
+/// one of its own data components ([`own_components`]), and the loot tables doing either, from
+/// `inside` to `outside` ([`Report::recipes_unregistered`], [`Report::loot_tables_unregistered`]).
+/// The declared items are the blocks with their item and the items under `data/<id>/horizon/`.
 fn unregistered_files(
     inside: &Path,
     outside: &Path,
@@ -2226,7 +2301,7 @@ fn unregistered_files(
                 let unknown = items.iter().any(|item| {
                     item.split_once(':')
                         .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(*item))
-                });
+                }) || own_components(&file, owned);
                 if !unknown {
                     continue;
                 }
@@ -3903,6 +3978,112 @@ mod tests {
             );
         }
         assert!(report.recipes_unregistered.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A recipe or loot table naming one of the mod's own data components (a content mod declares
+    /// none) is moved out like one naming an undeclared item: the game refuses the whole pack for
+    /// it. Vanilla components and another namespace's stay.
+    #[test]
+    fn own_data_components_move_out() {
+        let dir = temp_dir("own-components");
+        let jar = dir.join("own-components.jar");
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        let files: [(&str, &[u8], bool); 9] = [
+            (
+                "data/example/recipe/filled.json",
+                br#"{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:glass_bottle"], "result": {"id": "example:bottle", "components": {"example:contents": {"amount": 250}}}}"#,
+                false,
+            ),
+            (
+                "data/example/recipe/emptied.json",
+                br#"{"type": "minecraft:crafting_shapeless", "ingredients": [{"item": "example:bottle", "components": {"!example:contents": {}}}], "result": {"id": "minecraft:glass_bottle"}}"#,
+                false,
+            ),
+            (
+                "data/example/recipe/named.json",
+                br#"{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:glass_bottle"], "result": {"id": "example:bottle", "components": {"minecraft:custom_name": "'Bottle'"}}}"#,
+                true,
+            ),
+            (
+                "data/example/recipe/plain.json",
+                br#"{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:glass_bottle"], "result": {"id": "example:bottle"}}"#,
+                true,
+            ),
+            (
+                "data/example/loot_table/blocks/filled.json",
+                br#"{"type": "minecraft:block", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "example:bottle", "functions": [{"function": "minecraft:set_components", "components": {"example:contents": {"amount": 1}}}]}]}]}"#,
+                false,
+            ),
+            (
+                "data/example/recipe/tagged.json",
+                br#"{"type": "minecraft:crafting_shapeless", "ingredients": ["minecraft:glass_bottle"], "result": {"id": "example:bottle", "components": {"minecraft:custom_data": {"components": {"example:contents": 1}}}}}"#,
+                true,
+            ),
+            (
+                "data/example/loot_table/blocks/tagged.json",
+                br#"{"type": "minecraft:block", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "example:bottle", "functions": [{"function": "minecraft:set_custom_data", "tag": {"components": {"example:contents": 1}}}]}]}]}"#,
+                true,
+            ),
+            (
+                "data/example/loot_table/blocks/sheared.json",
+                br#"{"type": "minecraft:block", "pools": [{"rolls": 1, "conditions": [{"condition": "minecraft:entity_properties", "entity": "this", "predicate": {"components": {"example:contents": {}}}}], "entries": [{"type": "minecraft:item", "name": "example:bottle"}]}]}"#,
+                false,
+            ),
+            (
+                "data/example/loot_table/blocks/plain.json",
+                br#"{"type": "minecraft:block", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "example:bottle"}]}]}"#,
+                true,
+            ),
+        ];
+        let mut all = vec![("assets/example/models/item/bottle.json", model)];
+        all.extend(files.iter().map(|(name, bytes, _)| (*name, *bytes)));
+        write_jar(&jar, &all);
+        let out = dir.join("out");
+        let report = carry_alone(&jar, &out).unwrap();
+        for (name, _, kept) in &files {
+            assert_eq!(out.join("carry").join(name).exists(), *kept, "{name}");
+            assert_eq!(out.join("outside").join(name).exists(), !kept, "{name}");
+            let rel = name.to_string();
+            let moved = report.recipes_unregistered.contains(&rel)
+                || report.loot_tables_unregistered.contains(&rel);
+            assert_eq!(moved, !kept, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A jar version the game can't read (none at all, as a NeoForge `${file.jarVersion}` with no
+    /// `Implementation-Version` gives, or one that isn't semver) is written so the game's manifest
+    /// reader takes the carried mod, keeping the jar's text; a readable one is kept as it is.
+    #[test]
+    fn a_jar_version_the_game_cant_read_is_made_readable() {
+        let dir = temp_dir("jar-version");
+        let jar = dir.join("version.jar");
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        write_jar(&jar, &[("assets/example/models/item/dust.json", model)]);
+        for (version, written) in [
+            ("", "0.0.0"),
+            ("0.22.0A02-1.21.1", "0.22.0+0-22-0A02-1-21-1"),
+            ("1.21.1-1.4.2", "1.21.1-1.4.2"),
+            ("2.0", "2.0"),
+            ("99999999999999999999.0", "0.0.0+99999999999999999999-0"),
+        ] {
+            let info = crate::jar::JarInfo {
+                mod_id: "example".into(),
+                version: version.into(),
+                ..Default::default()
+            };
+            let pack = Pack {
+                loaded: &|_| true,
+                mods: &|_| false,
+            };
+            let out = dir.join(format!("out-{written}"));
+            carry(&jar, &info, &out, None, &|_| true, &pack, &BTreeMap::new()).unwrap();
+            let text = fs::read_to_string(out.join("carry/horizon-mod.toml")).unwrap();
+            let manifest = horizon_mod_package::Manifest::parse(&text);
+            assert!(manifest.is_ok(), "{version:?}: {manifest:?}");
+            assert_eq!(manifest.unwrap().version, written, "{version:?}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

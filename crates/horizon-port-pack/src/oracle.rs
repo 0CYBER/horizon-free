@@ -274,12 +274,15 @@ impl Block {
     }
     /// The vanilla class a template must have. No vanilla block is a plain `HorizontalDirectionalBlock`
     /// (it is abstract); glazed terracotta adds the least to it, and faces the player when placed.
+    /// Nor a plain `BaseRailBlock` (abstract too): the plain rail is the one that adds nothing to
+    /// it but curves, and only a rail with its states (curves included) matches it.
     fn template_class(&self) -> String {
         let class = self.vanilla_class();
         match class.strip_prefix(VANILLA_PACKAGE) {
             Some(c) if c.ends_with("HorizontalDirectionalBlock") => {
                 class.replace("HorizontalDirectionalBlock", "GlazedTerracottaBlock")
             }
+            Some(c) if c.ends_with(".BaseRailBlock") => class.replace("BaseRailBlock", "RailBlock"),
             _ => class.to_owned(),
         }
     }
@@ -1351,6 +1354,45 @@ mod tests {
         assert_eq!(bridge.properties["push_reaction"], "PUSH_PULL");
         // A name the content format cannot spell is still left out.
         assert_eq!(facts.template("m:bad", &any), None);
+    }
+
+    /// A mod rail whose own class extends vanilla's abstract `BaseRailBlock` with the plain rail's
+    /// states is carried on the plain rail; one with only straight shapes still has no template.
+    #[test]
+    fn a_rail_on_the_abstract_rail_class_is_carried_on_the_plain_rail() {
+        let flat = json!([[0, 0, 0, 1, 0.125, 1]]);
+        let s = |h| state(h, "metal", flat.clone());
+        let base = "net.minecraft.world.level.block.BaseRailBlock";
+        let all: Vec<&str> = "north_south east_west ascending_east ascending_west ascending_north \
+            ascending_south south_east south_west north_west north_east"
+            .split_whitespace()
+            .collect();
+        let states = |shapes: &[&str]| {
+            let mut m = serde_json::Map::new();
+            for shape in shapes {
+                for w in ["false", "true"] {
+                    m.insert(format!("shape={shape},waterlogged={w}"), s(0.7));
+                }
+            }
+            Value::Object(m)
+        };
+        let facts: Facts = serde_json::from_value(json!({
+            "blocks": {
+                "minecraft:rail": block(&["net.minecraft.world.level.block.RailBlock", base],
+                    json!({"shape": all, "waterlogged": ["false", "true"]}), states(&all)),
+                "m:track": block(&["m.Track", base],
+                    json!({"shape": all, "waterlogged": ["false", "true"]}), states(&all)),
+                "m:crossing": block(&["m.Crossing", base],
+                    json!({"shape": ["north_south", "east_west"], "waterlogged": ["false", "true"]}),
+                    states(&["north_south", "east_west"])),
+            },
+            "items": {}
+        }))
+        .unwrap();
+        let any = |_: &str| true;
+        let track = facts.template("m:track", &any).map(|t| t.template);
+        assert_eq!(track.as_deref(), Some("minecraft:rail"));
+        assert_eq!(facts.template("m:crossing", &any), None);
     }
 
     /// A template's experience now comes with it, so an ore's template matches its `xpRange`
