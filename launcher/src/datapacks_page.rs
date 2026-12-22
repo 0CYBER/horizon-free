@@ -92,11 +92,9 @@ impl Launcher {
         let path = world.path.clone();
         div()
             .id(SharedString::from(format!("world-drop-{i}")))
-            .border_2()
             .mx(px(-4.))
             .p(px(2.))
-            .border_color(gpui::transparent_black())
-            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(t.accent))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(t.accent.opacity(0.12)))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 this.add_world_packs(path.clone(), paths.paths().to_vec());
                 // Not the window's import as well.

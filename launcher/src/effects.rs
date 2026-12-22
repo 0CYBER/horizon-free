@@ -17,8 +17,12 @@ pub struct Effects {
 }
 
 impl Default for Effects {
+    /// The grounded look: gradients and sheen, but no halo lifting controls off the pane.
     fn default() -> Self {
-        Self::ALL
+        Self {
+            glow: false,
+            ..Self::ALL
+        }
     }
 }
 

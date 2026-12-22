@@ -444,13 +444,11 @@ impl Launcher {
             .px(px(12.))
             .overflow_hidden()
             .rounded(px(night::RADIUS_CONTROL))
-            .border_1()
-            .border_color(if focused {
-                c(n.accent_hi)
+            .bg(if focused {
+                alpha(n.accent_hi, 0.14)
             } else {
-                alpha(n.stroke, 2. * n.stroke_alpha).into()
+                alpha(n.page, 0.6)
             })
-            .bg(alpha(n.page, 0.6))
             .font_family(theme::MONO)
             .text_size(px(12.))
             .cursor_text()

@@ -1,10 +1,11 @@
 //! The launcher's motion, as the website's launcher plays it (horizon-site's `launcher.css` and
 //! Tailwind's defaults): hovers ease over the design's quick curve (150 ms,
 //! `cubic-bezier(0.4, 0, 0.2, 1)`); toasts and a new page arrive as `hzl-pop` does (a fade and a
-//! 6 px rise over 200 ms); a switch's knob slides for 200 ms; a mouse wheel's notch glides over
-//! `move` ([`GLIDE`], [`crate::glide`]). Under reduced motion
-//! ([`crate::sky::motion`]) nothing moves: everything is drawn where it ends. Menus open at once:
-//! an animation inside a `deferred` menu kept its first frame (invisible) under GPUI Fast.
+//! 6 px rise over 200 ms); a switch eases between off and on ([`settle`]); a mouse wheel's notch
+//! glides over `move` ([`GLIDE`], [`crate::glide`]). Under reduced motion
+//! ([`crate::sky::motion`]) nothing moves: everything is drawn where it ends. Menus and dialogs
+//! come in by [`appear`], plain styles the render works out each frame: an animation inside a
+//! `deferred` menu kept its first frame (invisible) under GPUI Fast.
 use gpui::{px, Animation, AnimationExt, AnyElement, Div, ElementId, IntoElement, Styled};
 use horizon_theme as tokens;
 use std::cell::RefCell;
@@ -26,13 +27,6 @@ pub const PAGE: tokens::Motion = tokens::Motion {
     curve: [0.2, 0.7, 0.2, 1.],
 };
 pub const PAGE_RISE: f32 = 12.;
-
-/// A switch's knob (`transition-[translate] duration-200`, Tailwind's default curve).
-const SLIDE: tokens::Motion = tokens::Motion {
-    name: "slide",
-    ms: 200,
-    curve: tokens::QUICK.curve,
-};
 
 /// A mouse wheel's notch: `move`, the design's ease-out with a long tail (240 ms), so most of the
 /// notch is there within a few frames.
@@ -70,43 +64,208 @@ fn eased_as(motion: tokens::Motion, still: bool) -> Animation {
 }
 
 thread_local! {
-    /// Each switch's last state, and when it last changed.
-    static SWITCHES: RefCell<HashMap<String, (bool, Option<Instant>)>> = RefCell::new(HashMap::new());
+    /// What [`appear`] is showing, with when it appeared and the last frame that drew it.
+    static SHOWN: RefCell<HashMap<String, (Instant, u64)>> = RefCell::new(HashMap::new());
+    /// What [`became`] has seen of each state, with when it last changed.
+    static STATES: RefCell<HashMap<String, (bool, Option<Instant>)>> = RefCell::new(HashMap::new());
+    /// What [`toward`] has of each state: which way it is going, where it set out from, and when.
+    static TOWARD: RefCell<HashMap<String, Toward>> = RefCell::new(HashMap::new());
+    /// What [`follow`] shows of each value: where it set out from, where it is going, and when.
+    static VALUES: RefCell<HashMap<String, (f32, f32, Instant)>> = RefCell::new(HashMap::new());
+    static FRAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Whether anything drawn this frame is still on its way in.
+    static MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// When switch `id`'s knob started sliding towards `on`, while it still slides: a switch seen
-/// for the first time, or changed long ago, is already there.
-fn slide(id: &str, on: bool, now: Instant) -> Option<Instant> {
-    SWITCHES.with_borrow_mut(|switches| {
-        let seen = switches.entry(id.to_string()).or_insert((on, None));
+/// The launcher's render is starting: what [`appear`] or [`became`] ask from here on belongs to
+/// this frame.
+pub fn begin_frame() {
+    FRAME.set(FRAME.get() + 1);
+    MOVING.set(false);
+}
+
+/// The launcher's render is done: whatever no longer showed this frame comes in from the start
+/// next time, and another frame is asked for while something is still moving. These are plain
+/// styles worked out in the render, so they play inside `deferred` menus too (GPUI's own
+/// animations froze on their first frame there).
+pub fn end_frame(window: &mut gpui::Window) {
+    let frame = FRAME.get();
+    SHOWN.with_borrow_mut(|shown| shown.retain(|_, (_, seen)| *seen == frame));
+    if MOVING.get() {
+        window.request_animation_frame();
+    }
+}
+
+/// How far `motion` has played at `now`, 0 to 1 (a spring a little past 1), since `since`, and
+/// whether it is done.
+fn progress(since: Instant, now: Instant, motion: tokens::Motion) -> (f32, bool) {
+    let t = now.saturating_duration_since(since).as_secs_f32() / motion.secs();
+    if t >= 1. {
+        (1., true)
+    } else {
+        (motion.ease(t), false)
+    }
+}
+
+/// How far `motion` has played, 0 to 1 (a spring a little past 1), since `since`; 1 once done.
+fn played(since: Instant, motion: tokens::Motion) -> f32 {
+    let (at, done) = progress(since, Instant::now(), motion);
+    if !done {
+        MOVING.set(true);
+    }
+    at
+}
+
+/// How far `key` has come in, 0 to 1 on `motion`, since the first frame it showed: call it on
+/// every frame the thing shows (a menu, a dialog). A frame without it starts it over.
+pub fn appear(key: &str, motion: tokens::Motion) -> f32 {
+    let frame = FRAME.get();
+    let now = Instant::now();
+    // Under reduced motion it is there at once, and stays noted as in: motion coming back on
+    // while it shows doesn't play it in again.
+    let still = still();
+    let since = SHOWN.with_borrow_mut(|shown| {
+        let arrived = if still { ago(now, motion) } else { now };
+        let seen = shown.entry(key.to_owned()).or_insert((arrived, frame));
+        seen.1 = frame;
+        seen.0
+    });
+    if still {
+        return 1.;
+    }
+    played(since, motion)
+}
+
+/// A time `motion` has already played out by at `now`.
+fn ago(now: Instant, motion: tokens::Motion) -> Instant {
+    now.checked_sub(motion.duration()).unwrap_or(now)
+}
+
+/// How far `key` has come into its state `on`, 0 to 1 on `motion`, since it last changed. One
+/// seen for the first time (a row scrolled into view) is already there.
+pub fn became(key: &str, on: bool, motion: tokens::Motion) -> f32 {
+    let still = still();
+    let since = STATES.with_borrow_mut(|states| {
+        let seen = states.entry(key.to_owned()).or_insert((on, None));
         if seen.0 != on {
-            *seen = (on, Some(now));
+            // Under reduced motion the change is noted as done, so motion coming back on
+            // doesn't play it.
+            *seen = (on, (!still).then(Instant::now));
         }
         seen.1
-            .filter(|since| now.duration_since(*since) < SLIDE.duration())
-    })
+    });
+    if still {
+        return 1.;
+    }
+    since.map_or(1., |since| played(since, motion))
 }
 
-/// A switch's knob at `left` px when off and `left + travel` when on, sliding there when the
-/// switch `id` changed in the last 200 ms. `id` must be this switch's own: the slide is tracked
-/// by id alone, so switches sharing an id slide for each other's changes.
-pub fn knob(id: &str, on: bool, knob: Div, left: f32, travel: f32) -> AnyElement {
-    let at = move |p: f32| left + travel * if on { p } else { 1. - p };
-    match slide(id, on, Instant::now()) {
-        Some(since) => {
-            // Each slide gets its own animation id, from when it started, so it plays once.
-            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-            let start = *START.get_or_init(Instant::now);
-            let key = since.saturating_duration_since(start).as_micros() as usize;
-            knob.with_animation(
-                ElementId::named_usize(format!("{id}-knob"), key),
-                eased(SLIDE),
-                move |d, p| d.left(px(at(p))),
-            )
-            .into_any_element()
-        }
-        None => knob.left(px(at(1.))).into_any_element(),
+/// How far `key` is towards `on`, 0 (off) to 1 (on), eased over `motion`. A change partway
+/// turns back from wherever it had got to, so a quick hover and leave eases back out of the
+/// little it showed instead of jumping. One seen for the first time starts at 0, so something
+/// shown on its first frame comes in. Call it on every frame the thing is drawn.
+pub fn toward(key: &str, on: bool, motion: tokens::Motion) -> f32 {
+    eased_toward(key, on, motion, false)
+}
+
+/// [`toward`] for a state that is simply there when first drawn (a switch already on, a row
+/// scrolled into view): only a change from then on eases.
+pub fn settle(key: &str, on: bool, motion: tokens::Motion) -> f32 {
+    eased_toward(key, on, motion, true)
+}
+
+fn eased_toward(key: &str, on: bool, motion: tokens::Motion, there: bool) -> f32 {
+    if still() {
+        // Drawn where it ends, and noted there: motion coming back on starts from here.
+        TOWARD.with_borrow_mut(|states| {
+            let goal = if on { 1. } else { 0. };
+            if on || there {
+                states.insert(key.to_owned(), (on, goal, ago(Instant::now(), motion)));
+            } else {
+                states.remove(key);
+            }
+        });
+        return if on { 1. } else { 0. };
     }
+    let (value, moving) =
+        TOWARD.with_borrow_mut(|states| toward_in(states, key, on, motion, there, Instant::now()));
+    if moving {
+        MOVING.set(true);
+    }
+    value
+}
+
+/// A state where it was going, and from where and when.
+type Toward = (bool, f32, Instant);
+
+/// [`toward`] and [`settle`] at `now` over `states`: the value, and whether it is still moving.
+fn toward_in(
+    states: &mut HashMap<String, Toward>,
+    key: &str,
+    on: bool,
+    motion: tokens::Motion,
+    there: bool,
+    now: Instant,
+) -> (f32, bool) {
+    let goal = if on { 1. } else { 0. };
+    let at = |(on, from, since): Toward| {
+        let goal = if on { 1. } else { 0. };
+        let (p, done) = progress(since, now, motion);
+        (from + (goal - from) * p, done)
+    };
+    // At rest and off: nothing to keep (a long list's rows cost no entries). [`settle`] keeps
+    // its off states, so turning on later eases instead of being taken as first drawn on.
+    if !on && !there && !states.contains_key(key) {
+        return (0., false);
+    }
+    let done = now.checked_sub(motion.duration()).unwrap_or(now);
+    let first = if there {
+        (on, goal, done)
+    } else {
+        (false, 0., done)
+    };
+    let seen = states.entry(key.to_owned()).or_insert(first);
+    if seen.0 != on {
+        *seen = (on, at(*seen).0, now);
+    }
+    let (value, settled) = at(*seen);
+    if !on && settled && !there {
+        states.remove(key);
+        return (0., false);
+    }
+    (value, !settled)
+}
+
+/// Forgets what [`follow`] showed for `key`: the next value is shown as it is, as a new
+/// operation's first (an install starts from its own fill, not the last one's).
+pub fn forget(key: &str) {
+    VALUES.with_borrow_mut(|values| values.remove(key));
+}
+
+/// `to`, eased over `motion` from wherever `key` was shown when it last changed, so a progress
+/// fill glides between the fractions it is told rather than jumping. The first value is shown
+/// as it is.
+pub fn follow(key: &str, to: f32, motion: tokens::Motion) -> f32 {
+    if still() {
+        // Noted where it is, so motion coming back on glides on from here.
+        let now = Instant::now();
+        VALUES.with_borrow_mut(|values| values.insert(key.to_owned(), (to, to, ago(now, motion))));
+        return to;
+    }
+    VALUES.with_borrow_mut(|values| {
+        let now = Instant::now();
+        let at =
+            |(from, to, since): (f32, f32, Instant)| from + (to - from) * played(since, motion);
+        let seen = values.entry(key.to_owned()).or_insert((
+            to,
+            to,
+            now.checked_sub(motion.duration()).unwrap_or(now),
+        ));
+        if seen.1 != to {
+            *seen = (at(*seen), to, now);
+        }
+        at(*seen)
+    })
 }
 
 /// How long each later item of a list waits before it comes in ([`enter`]), and the most it waits.
@@ -245,43 +404,68 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_slides_only_after_it_changed() {
+    fn a_settled_switch_moves_only_after_it_changed() {
+        let mut states = HashMap::new();
         let t0 = Instant::now();
-        assert_eq!(slide("test-a", true, t0), None, "first seen: already there");
-        assert_eq!(slide("test-a", true, t0 + Duration::from_millis(50)), None);
-        let flip = t0 + Duration::from_millis(100);
-        assert_eq!(slide("test-a", false, flip), Some(flip));
-        assert_eq!(
-            slide("test-a", false, flip + Duration::from_millis(150)),
-            Some(flip),
-            "the same slide while it runs"
-        );
-        assert_eq!(
-            slide("test-a", false, flip + Duration::from_millis(250)),
-            None
-        );
+        let at = |states: &mut HashMap<String, Toward>, key: &str, on: bool, ms: u64| {
+            toward_in(states, key, on, PAGE, true, t0 + Duration::from_millis(ms)).0
+        };
+        // A list drawn on, on and off: each is already where it is.
+        assert_eq!(at(&mut states, "a", true, 0), 1.);
+        assert_eq!(at(&mut states, "b", true, 0), 1.);
+        assert_eq!(at(&mut states, "c", false, 0), 0.);
+        // The middle one turns off: it eases down, the others stay put.
+        assert_eq!(at(&mut states, "b", false, 100), 1.);
+        let partway = at(&mut states, "b", false, 100 + PAGE.ms / 2);
+        assert!(partway > 0. && partway < 1., "{partway}");
+        assert_eq!(at(&mut states, "a", true, 100 + PAGE.ms / 2), 1.);
+        assert_eq!(at(&mut states, "c", false, 100 + PAGE.ms / 2), 0.);
+        assert_eq!(at(&mut states, "b", false, 100 + PAGE.ms + 1), 0.);
     }
 
     #[test]
-    fn switches_in_a_list_slide_apart_from_each_other() {
+    fn a_switch_drawn_off_eases_when_turned_on() {
+        let mut states = HashMap::new();
         let t0 = Instant::now();
-        // A list drawn top to bottom, on, on and off: nothing has changed, so no knob slides.
-        assert_eq!(slide("test-list-a", true, t0), None);
-        assert_eq!(slide("test-list-b", true, t0), None);
-        assert_eq!(slide("test-list-c", false, t0), None);
-        // The middle switch turns off: only its knob slides, and the switches drawn after it
-        // in the same and later frames stay where they are.
-        let flip = t0 + Duration::from_millis(100);
-        assert_eq!(slide("test-list-a", true, flip), None);
-        assert_eq!(slide("test-list-b", false, flip), Some(flip));
-        assert_eq!(slide("test-list-c", false, flip), None);
-        assert_eq!(
-            slide("test-list-a", true, flip + Duration::from_millis(50)),
-            None
-        );
-        assert_eq!(
-            slide("test-list-c", false, flip + Duration::from_millis(50)),
-            None
-        );
+        let at = |states: &mut HashMap<String, Toward>, on: bool, ms: u64| {
+            toward_in(
+                states,
+                "switch",
+                on,
+                PAGE,
+                true,
+                t0 + Duration::from_millis(ms),
+            )
+            .0
+        };
+        assert_eq!(at(&mut states, false, 0), 0.);
+        assert_eq!(at(&mut states, true, 10), 0., "it sets out from off");
+        let partway = at(&mut states, true, 10 + PAGE.ms / 2);
+        assert!(partway > 0. && partway < 1., "{partway}");
+    }
+
+    #[test]
+    fn a_change_partway_turns_back_from_where_it_got() {
+        let mut states = HashMap::new();
+        let t0 = Instant::now();
+        let at = |states: &mut HashMap<String, Toward>, on: bool, ms: u64| {
+            toward_in(
+                states,
+                "hover",
+                on,
+                PAGE,
+                false,
+                t0 + Duration::from_millis(ms),
+            )
+            .0
+        };
+        assert_eq!(at(&mut states, true, 0), 0., "comes in from nothing");
+        let got = at(&mut states, true, PAGE.ms / 3);
+        assert!(got > 0. && got < 1., "{got}");
+        // Left partway: it starts back from there, not from fully on.
+        assert_eq!(at(&mut states, false, PAGE.ms / 3), got);
+        let back = at(&mut states, false, PAGE.ms / 3 + PAGE.ms / 2);
+        assert!(back < got && back > 0., "{back}");
+        assert_eq!(at(&mut states, false, PAGE.ms / 3 + PAGE.ms + 1), 0.);
     }
 }

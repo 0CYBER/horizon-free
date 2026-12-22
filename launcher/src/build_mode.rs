@@ -15,6 +15,11 @@ pub(super) struct NativeStateMemo {
     key: Rc<str>,
     pub(super) state: Option<State>,
     pub(super) unbuilt: Vec<String>,
+    /// The mods folder it was read from, and the last result read there: while the folder is
+    /// read again (a mod switched on or off), the page keeps showing that one instead of
+    /// blinking to "Reading the mods".
+    home: std::path::PathBuf,
+    before: Option<(State, Vec<String>)>,
 }
 
 /// Per-render snapshot of the selected instance's native build state and routes,
@@ -49,9 +54,23 @@ impl NativeStateMemo {
         }
     }
 
+    /// The unbuilt ids to show, of the same read as [`Self::shown`].
+    fn shown_unbuilt(&self) -> &[String] {
+        match (&self.state, &self.before) {
+            (None, Some((_, unbuilt))) => unbuilt,
+            _ => &self.unbuilt,
+        }
+    }
+
     #[cfg(test)]
     fn mod_unbuilt(&self, id: &str) -> Option<bool> {
-        self.state.map(|_| self.unbuilt.iter().any(|u| u == id))
+        self.shown()?;
+        Some(self.shown_unbuilt().iter().any(|u| u == id))
+    }
+
+    /// The result to show: the current one, else the last one from the same folder.
+    fn shown(&self) -> Option<State> {
+        self.state.or(self.before.as_ref().map(|(state, _)| *state))
     }
 
     fn finish(&mut self, key: &Rc<str>, state: State, unbuilt: Vec<String>) -> bool {
@@ -226,7 +245,7 @@ impl Launcher {
         let t = self.theme;
         let pal = Pal::of(&t);
         let instance = self.selected_instance()?;
-        let state = self.native_state_of(instance, cx)?;
+        let state = self.native_state_shown(instance, cx)?;
         let mine = self.native_for.as_deref() == Some(instance.id.as_str());
         let building = self.native_step.as_ref().filter(|_| mine);
         let error = self.native_error.as_ref().filter(|_| mine);
@@ -397,8 +416,17 @@ impl Launcher {
             return previous.state;
         }
         let key = Rc::<str>::from(key);
+        let before = memo
+            .take()
+            .filter(|m| m.home == home)
+            .and_then(|m| match m.state {
+                Some(state) => Some((state, m.unbuilt)),
+                None => m.before,
+            });
         *memo = Some(NativeStateMemo {
             key: key.clone(),
+            home: home.clone(),
+            before,
             ..NativeStateMemo::default()
         });
         let work = cx.background_executor().spawn(async move {
@@ -436,15 +464,16 @@ impl Launcher {
     /// list render so each visible mod row can read them without repeating filesystem fingerprints
     /// or cloning `Routes`.
     pub(super) fn native_row_snapshot(&self, cx: &mut Context<Self>) -> NativeRowSnapshot {
+        // While the folder is read again, the last result from it (`native_state_shown`).
         let state = self
             .selected_instance()
-            .and_then(|instance| self.native_state_of(instance, cx));
+            .and_then(|instance| self.native_state_shown(instance, cx));
         let unbuilt = if state.is_some() {
             self.mods
                 .native_state
                 .borrow()
                 .as_ref()
-                .map(|memo| memo.unbuilt.clone())
+                .map(|memo| memo.shown_unbuilt().to_vec())
                 .unwrap_or_default()
         } else {
             Vec::new()
@@ -455,6 +484,26 @@ impl Launcher {
             unbuilt,
             routes,
         }
+    }
+
+    /// [`Self::native_state_of`] for drawing: while the folder is read again, the last result
+    /// from it, so the page doesn't flicker. Actions wait on `native_state_of` itself.
+    pub(super) fn native_state_shown(
+        &self,
+        instance: &instances::Instance,
+        cx: &mut Context<Self>,
+    ) -> Option<State> {
+        self.native_state_of(instance, cx).or_else(|| {
+            let memo = self.mods.native_state.borrow();
+            memo.as_ref().and_then(NativeStateMemo::shown)
+        })
+    }
+
+    /// Whether the selected Horizon instance's native mods are being read: Play waits for them.
+    pub(super) fn native_state_pending(&self, cx: &mut Context<Self>) -> bool {
+        self.selected_instance()
+            .filter(|i| i.java.is_none())
+            .is_some_and(|i| self.native_state_of(i, cx).is_none())
     }
 
     /// A bordered panel, as the build card and its warning sit on the page.
@@ -469,9 +518,7 @@ impl Launcher {
                 d.rounded(px(horizon_theme::glass::radius::LARGE))
                     .bg(ui::white(0.04))
             })
-            .when(!t.glass, |d| {
-                d.bg(t.well).border_2().border_color(t.outline)
-            })
+            .when(!t.glass, |d| d.bg(t.well))
     }
 
     /// "Build mode", and what the build needs next with its Build button.

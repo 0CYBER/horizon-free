@@ -103,8 +103,6 @@ fn tabular_demo() -> gpui::Div {
                     .w(px(210.))
                     .h(px(40.))
                     .overflow_hidden()
-                    .border_1()
-                    .border_color(accent.opacity(0.5))
                     .rounded(px(radius::LARGE))
                     .bg(accent.opacity(0.35))
                     .child(
@@ -125,8 +123,6 @@ fn tabular_demo() -> gpui::Div {
         .flex_col()
         .rounded(px(14.))
         .bg(ui::white(0.035))
-        .border_1()
-        .border_color(ui::white(ui::edge::REST + 0.03))
         .p(px(16.))
         .gap(px(10.))
         .child(ui::text(14., FontWeight::SEMIBOLD, 1.).child("Tabular figures (OpenType tnum)"))

@@ -222,8 +222,6 @@ impl Launcher {
             Some(icon) => div()
                 .flex_none()
                 .size(px(48.))
-                .border_2()
-                .border_color(t.outline)
                 .child(gpui::img(icon.clone()).size(px(44.)))
                 .into_any_element(),
             None => div()
@@ -232,8 +230,6 @@ impl Launcher {
                 .items_center()
                 .justify_center()
                 .size(px(48.))
-                .border_2()
-                .border_color(t.outline)
                 .bg(t.well)
                 .child(blocks::icon("image", 22., t.muted))
                 .into_any_element(),

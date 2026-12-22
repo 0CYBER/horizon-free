@@ -38,9 +38,7 @@ pub(super) fn chip(live: bool, label: impl Into<SharedString>) -> Div {
             ui::color(0xb8f5cf)
         })
     } else {
-        d.border_1()
-            .border_color(ui::white(0.16))
-            .text_color(ui::white(ink::BODY))
+        d.text_color(ui::white(ink::BODY))
     };
     d.child(label.into())
 }

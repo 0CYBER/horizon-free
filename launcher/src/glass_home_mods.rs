@@ -22,10 +22,10 @@ impl Launcher {
             .map(|i| i.name.clone())
             .unwrap_or_default();
         let m = &self.instance_mods;
-        let (fresh, count) = (m.fresh, m.list.len());
+        let count = m.list.len();
         let mut body = div().flex().flex_col();
         body = body.children(self.mods_busy_plate());
-        if !fresh {
+        if !m.listed() {
             return body
                 .child(ui::empty().child(tr("Reading the mods…")))
                 .child(m.pending_list(&self.content_scroll.handle));
@@ -341,6 +341,16 @@ impl Launcher {
             })
         });
         let status = self.mod_status(&row, left_out, native_snapshot, cx);
+        // Switched off or on, the row eases between its looks with the switch: the status fades
+        // in anew, and an off mod's icon and name dim. A missing file has no switch to follow.
+        let switched = row.on || row.missing;
+        let fresh = motion::became(&format!("mod-on-{}", row.file), switched, motion::POP);
+        let lit = motion::settle(
+            &format!("mod-lit-{}", row.file),
+            switched,
+            horizon_theme::MOVE,
+        );
+        let dim = 0.5 + 0.5 * lit.clamp(0., 1.);
         // A GitHub mod keeps its Update (or Check for updates) and Source on the row.
         let github = row
             .native
@@ -413,15 +423,22 @@ impl Launcher {
         };
         ui::list_row(key, hovered, hover, &t)
             .child(select)
-            .child(icon)
-            .child(ui::list_text(row.name.clone(), note))
+            .child(div().flex_none().opacity(dim).child(icon))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .opacity(dim)
+                    .child(ui::list_text(row.name.clone(), note)),
+            )
             .children(row.kind.as_ref().map(|(kind, _)| {
                 self.with_reason(
                     kind_pill(*kind).id(SharedString::from(format!("kind-{}", row.file))),
                     kind.hint(),
                 )
             }))
-            .child(status.relative())
+            .child(status.relative().opacity(fresh.clamp(0., 1.)))
             .children(update.map(|u| u.relative()))
             .children(github.map(|g| g.relative()))
             .child(
@@ -577,6 +594,8 @@ impl Launcher {
         self.mods.message = horizon_launcher::browser::java::set_enabled(&home, &native.id, !on)
             .err()
             .map(Err);
+        let id = native.id.clone();
+        self.mark_switched(!on, |r| r.native.as_ref().is_some_and(|n| n.id == id));
         self.instance_mods_changed();
     }
 
@@ -627,7 +646,7 @@ impl Launcher {
         let item = |name: &str, label: SharedString, note: String, locked: bool| {
             ui::menu_item(format!("mod-menu-{name}"), label, note, locked, &t)
         };
-        let mut menu = ui::popover(260.)
+        let mut menu = ui::drop_in("mod-menu", ui::popover(260.))
             .bg(if ui::light() {
                 gpui::white().opacity(0.94)
             } else {

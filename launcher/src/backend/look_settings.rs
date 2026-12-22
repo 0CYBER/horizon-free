@@ -77,7 +77,7 @@ mod tests {
         let s = Settings::parse(r#"{"effects": 3, "game_args": "--x"}"#);
         assert_eq!(
             (s.game_args.as_str(), s.effects),
-            ("--x", crate::effects::Effects::ALL)
+            ("--x", crate::effects::Effects::default())
         );
         // Object form still reads its flags, on the direct path.
         let s = Settings::parse(r#"{"effects": {"glow": false}}"#);
@@ -89,8 +89,8 @@ mod tests {
             }
         );
         // Array form is not positional flags: serde would read it as such on the direct
-        // path, so it goes through tidy's recovery instead -- dropped whole, default
-        // (all on), everything else kept. However the key is spelled.
+        // path, so it goes through tidy's recovery instead -- dropped whole, the default
+        // look, everything else kept. However the key is spelled.
         for text in [
             r#"{"effects": [false, false, false], "game_args": "--x"}"#,
             r#"{"effects": [true, false, true], "game_args": "--x"}"#,
@@ -100,7 +100,7 @@ mod tests {
             let s = Settings::parse(text);
             assert_eq!(
                 (s.game_args.as_str(), s.effects),
-                ("--x", crate::effects::Effects::ALL),
+                ("--x", crate::effects::Effects::default()),
                 "{text}"
             );
         }

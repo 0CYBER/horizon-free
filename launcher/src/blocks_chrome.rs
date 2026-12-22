@@ -205,8 +205,6 @@ impl Launcher {
             .min_w_0()
             .pl(px(theme::PAGE_GUTTER - 14.))
             .pr(px(12.))
-            .border_b_1()
-            .border_color(plate::alpha(n.stroke, n.rule_alpha))
             .child(nav)
             .child(
                 div()
@@ -495,10 +493,7 @@ impl Launcher {
                 .pr(px(12.))
                 .rounded(px(theme::night::RADIUS_CONTROL))
                 .bg(plate::alpha(n.card_hi, n.card_hi_alpha))
-                .border_1()
-                .border_color(plate::alpha(n.stroke, n.stroke_alpha))
                 .cursor_pointer()
-                .hover(move |s| s.border_color(plate::alpha(n.stroke, 3. * n.stroke_alpha)))
                 .child(
                     div()
                         .flex()
@@ -527,8 +522,6 @@ impl Launcher {
                 .w(px(340.))
                 .p(px(6.))
                 .rounded(px(theme::night::RADIUS_CONTROL))
-                .border_1()
-                .border_color(plate::alpha(n.stroke, 2. * n.stroke_alpha))
                 .bg(t.surface)
                 .flex()
                 .flex_col()

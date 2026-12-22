@@ -1083,6 +1083,7 @@ impl Launcher {
         let tag = tag_id
             .and_then(|id| w.items.get(id))
             .filter(|i| i.tag.is_some());
+        // The tag's own line under the name: part of what the player wears, not an outline.
         let line = tag
             .and_then(|i| i.tag)
             .map(|g| gpui::rgb(u32::from_be_bytes([0, g.line[0], g.line[1], g.line[2]])));
@@ -1209,19 +1210,17 @@ impl Launcher {
                 .p(px(12.))
                 .rounded(px(radius::LARGE))
                 .cursor_pointer()
-                .bg(ui::white(0.045))
-                .when(on, |d| {
-                    d.border_2().border_color(ui::color(if ui::light() {
+                .bg(if on {
+                    ui::color(if ui::light() {
                         look.accent
                     } else {
                         look.accent_soft
-                    }))
+                    })
+                    .opacity(0.16)
+                } else {
+                    ui::white(0.045)
                 })
-                .when(!on, |d| {
-                    d.border_1()
-                        .border_color(ui::white(0.10))
-                        .hover(|s| s.bg(ui::white(0.08)))
-                })
+                .when(!on, |d| d.hover(|s| s.bg(ui::white(0.08))))
                 .child(ui::text(14., FontWeight::MEDIUM, ink::FULL).child(title))
                 .child(if on {
                     purchases::chip(true, under).mt(px(2.)).self_start()

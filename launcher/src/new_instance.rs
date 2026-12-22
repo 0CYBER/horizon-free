@@ -3,7 +3,6 @@
 //! its version from Mojang's public list (`minecraft_versions`), fetched once when the dialog first
 //! needs it; the game itself comes with the first Play, for an account that owns it.
 use super::*;
-use crate::plate::alpha;
 use crate::shell::{c, Action};
 use horizon_launcher::loaders::{self, Kind as Loader};
 use horizon_launcher::minecraft_versions::{Kind as VersionKind, Versions};
@@ -344,8 +343,6 @@ impl Launcher {
                         .overflow_y_scroll()
                         .on_scroll(|_, _, cx| cx.stop_propagation())
                         .rounded(px(night::RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(alpha(n.stroke, n.stroke_alpha))
                         .children(rows)
                         .into_any_element()
                 }
@@ -399,7 +396,6 @@ impl Launcher {
                 .h(px(48.))
                 .w(px(180.))
                 .justify_start()
-                .when(on, |d| d.border_2().border_color(c(n.accent_hi)))
                 .gap(px(10.))
                 .children(logo.map(|logo| instance_icons::centred(logo, 24., scale).relative()))
                 .child(
@@ -508,8 +504,6 @@ impl Launcher {
             .p(px(4.))
             .overflow_y_scroll()
             .rounded(px(night::RADIUS_CONTROL))
-            .border_1()
-            .border_color(alpha(n.stroke, n.stroke_alpha))
             .children(rows)
             .into_any_element()
     }

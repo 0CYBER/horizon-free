@@ -264,11 +264,8 @@ fn fold(
         .flex_col()
         .overflow_hidden()
         .rounded(px(radius::ROW))
-        .border_1()
-        .border_color(if warn {
-            ui::warn().opacity(0.65)
-        } else {
-            white(ui::edge::REST)
+        .when(warn, |d| {
+            d.border_1().border_color(ui::warn().opacity(0.65))
         })
         .bg(if warn {
             ui::danger().opacity(if open { 0.16 } else { 0.10 })

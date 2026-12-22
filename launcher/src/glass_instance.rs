@@ -177,11 +177,7 @@ fn icon_choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div
             .size(px(52.))
             .rounded(px(15.))
             .cursor_pointer()
-            .when(on, |d| {
-                d.bg(white(0.16))
-                    .border_2()
-                    .border_color(ui::color(ui::look().accent_soft))
-            })
+            .when(on, |d| d.bg(white(0.16)))
             .when(!on, |d| d.child(ui::back_tint(15., white(0.07)))),
         t,
     )
@@ -192,11 +188,37 @@ impl Launcher {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let d = self.instances.dialog.as_ref()?;
-        // Editing an instance is the sheet down the right side; a new one is this dialog.
-        if d.editing.is_some() {
-            return self.instance_sheet(cx);
+        if let Some(d) = &self.instances.dialog {
+            // Editing an instance is the sheet down the right side; a new one is this dialog.
+            if d.editing.is_some() {
+                return self.instance_sheet(cx);
+            }
+            self.instances.leaving = None;
+            let p = motion::toward("instance-dialog", true, motion::PAGE);
+            return self.new_instance_layer(p, false, cx);
         }
+        // Closed: it eases out as it came in, drawn from what it held when it closed.
+        let p = motion::toward("instance-dialog", false, motion::PAGE);
+        if p <= 0. {
+            self.instances.leaving = None;
+            return None;
+        }
+        let ghost = self.instances.leaving.take()?;
+        self.instances.dialog = Some(ghost);
+        let layer = self.new_instance_layer(p, true, cx);
+        self.instances.leaving = self.instances.dialog.take();
+        layer
+    }
+
+    /// The new-instance dialog over the dimmed launcher, `p` of the way in (0 to 1). `leaving`:
+    /// it is easing out, and takes no presses.
+    fn new_instance_layer(
+        &mut self,
+        p: f32,
+        leaving: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let d = self.instances.dialog.as_ref()?;
         let busy = d.busy;
         let editing = d
             .editing
@@ -208,13 +230,18 @@ impl Launcher {
         let main = self.instance_main(editing.as_ref(), kind, cx);
         let close = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
             if !busy {
-                this.instances.dialog = None;
+                this.instances.close_dialog();
             }
             cx.notify();
         });
+        // The scrim fades in and the card rises into place as the dialog opens, and the other way
+        // as it closes.
+        let shown = p.clamp(0., 1.);
         let card = ui::dialog_plate(radius::MODAL)
             .id("instance-card")
             .occlude()
+            .top(px(motion::PAGE_RISE * 2. * (1. - p)))
+            .opacity(shown)
             .flex()
             .w_full()
             .max_w(px(1180.))
@@ -235,7 +262,15 @@ impl Launcher {
                 .p(px(24.))
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .child(ui::scrim_backdrop())
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .opacity(shown)
+                        .child(ui::scrim_backdrop()),
+                )
                 .child(
                     div()
                         .absolute()
@@ -243,9 +278,14 @@ impl Launcher {
                         .left_0()
                         .size_full()
                         .bg(ui::scrim())
+                        .opacity(shown)
                         .on_mouse_down(gpui::MouseButton::Left, close),
                 )
-                .child(card),
+                .child(card)
+                // Easing out, it is already closed: a cover takes the presses meant for it.
+                .when(leaving, |d| {
+                    d.child(div().absolute().top_0().left_0().size_full().occlude())
+                }),
         )
     }
 
@@ -551,7 +591,7 @@ impl Launcher {
                 &t,
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.instances.dialog = None;
+                this.instances.close_dialog();
                 this.show_modpack(None);
                 cx.notify();
             }))
@@ -660,16 +700,11 @@ impl Launcher {
                         .p(px(12.))
                         .relative()
                         .rounded(px(radius::LARGE))
-                        .border_1()
                         .cursor_pointer()
-                        .when(on, |d| {
-                            d.bg(ui::color(accent).opacity(0.14))
-                                .border_color(ui::color(accent).opacity(0.6))
-                        })
+                        .when(on, |d| d.bg(ui::color(accent).opacity(0.14)))
                         .when(!on, |d| {
                             d.bg(white(0.035))
-                                .border_color(white(ui::edge::REST))
-                                .child(ui::back_edge(radius::LARGE, 0.025, true))
+                                .child(ui::back_edge(radius::LARGE, 0.025))
                         })
                         .child(
                             div()
@@ -730,7 +765,7 @@ impl Launcher {
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.instances.dialog = None;
+                    this.instances.close_dialog();
                     this.show_modpack(None);
                     cx.notify();
                 })),
@@ -744,7 +779,7 @@ impl Launcher {
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.instances.dialog = None;
+                    this.instances.close_dialog();
                     this.show_modpack(None);
                     this.choose_pack(false, cx);
                     cx.notify();
@@ -862,7 +897,7 @@ impl Launcher {
                 )
                 .when(!busy, |b| {
                     b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.instances.dialog = None;
+                        this.instances.close_dialog();
                         cx.notify();
                     }))
                 }),
@@ -999,7 +1034,7 @@ impl Launcher {
                 .flex()
                 .gap(px(8.))
                 .child(cancel.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.instances.dialog = None;
+                    this.instances.close_dialog();
                     cx.notify();
                 })))
                 .child(save.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1250,48 +1285,4 @@ impl Launcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn release(tag: &str, nightly: bool, asset: bool) -> Release {
-        Release {
-            tag: tag.into(),
-            name: String::new(),
-            body: String::new(),
-            date: String::new(),
-            time: String::new(),
-            asset: asset.then(|| ("horizon.tar.gz".into(), 1)),
-            prerelease: false,
-            nightly: nightly.then(|| "nightly".into()),
-            minecraft: None,
-        }
-    }
-
-    #[test]
-    fn the_dialog_offers_every_published_nightly_then_what_only_this_computer_has() {
-        let releases = [
-            release("nightly-2026-11-03-aaaaaaa", true, true),
-            // No build for this platform: nothing to install.
-            release("nightly-2026-11-02-bbbbbbb", true, false),
-            release("nightly-2026-11-01-ccccccc", true, true),
-            // The old Alpha channel's releases aren't Nightlies.
-            release("v0.2.1", false, true),
-        ];
-        let installed = [
-            "nightly-2026-11-01-ccccccc".to_string(),
-            "nightly-2026-10-20-ddddddd".to_string(),
-            "imported-2026-10-30".to_string(),
-        ];
-        assert_eq!(
-            horizon_choices(&releases, &installed),
-            [
-                "nightly-2026-11-03-aaaaaaa",
-                "nightly-2026-11-01-ccccccc",
-                "nightly-2026-10-20-ddddddd",
-                "imported-2026-10-30",
-            ]
-        );
-        // Offline, or before the list arrives: what is installed.
-        assert_eq!(horizon_choices(&[], &installed), installed);
-    }
-}
+mod tests;

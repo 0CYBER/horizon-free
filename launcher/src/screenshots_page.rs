@@ -165,11 +165,8 @@ impl Launcher {
                         .flex_none()
                         .w(px(THUMB_W))
                         .h(px(THUMB_H))
-                        .border_2()
-                        .border_color(t.outline)
                         .bg(t.well)
                         .cursor_pointer()
-                        .hover(|s| s.border_color(t.accent))
                         .children(picture.map(|image| {
                             gpui::img(image)
                                 .size_full()
@@ -341,8 +338,6 @@ impl Launcher {
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .border_2()
-                        .border_color(t.outline)
                         .bg(t.well)
                         .children(picture.map(|image| {
                             gpui::img(image)

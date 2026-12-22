@@ -804,6 +804,7 @@ impl Launcher {
         changed |= self.github_tick();
         changed |= self.native_log_read(cx);
         changed |= self.toast_tick();
+        changed |= self.mods_message_tick();
         changed |= self.console.tick_copy(Instant::now());
         if self.page == Page::Play && self.home_tab == home_tabs::HomeTab::Console {
             self.refresh_console(cx);

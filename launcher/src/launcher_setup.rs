@@ -134,6 +134,7 @@ impl Launcher {
             behind: Page::Play,
             switches: 0,
             content_scroll: Scrollbar::default(),
+            rubber: glide::Rubber::default(),
             sheet_scroll: Scrollbar::default(),
             nav_strip: nav_strip::NavStrip::default(),
             settings_pane: gpui::ScrollHandle::new(),
@@ -274,6 +275,7 @@ impl Launcher {
             internet: internet::Internet::new(),
             root_focus: cx.focus_handle(),
             palette: None,
+            palette_leaving: None,
             toast_seen: None,
             accounts: Accounts::load(),
             auth_status: HashMap::new(),
@@ -543,6 +545,8 @@ impl Launcher {
             self.page = page;
             self.switches += 1;
             self.content_scroll = Scrollbar::default();
+            // A bounce on the page left behind isn't carried to the new one.
+            self.rubber = glide::Rubber::default();
             self.long_list = cull::Cull::default();
             self.mods_sticky.reset();
             if page == Page::Mods {

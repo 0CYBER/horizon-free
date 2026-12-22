@@ -471,7 +471,7 @@ impl Launcher {
             .map(storage::format_bytes)
             .unwrap_or_else(|| tr("Unavailable on this platform").into());
         div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(crate::glass_ui::scrim())
-            .child(plate(&t).w(px(520.)).p(px(28.)).bg(t.surface).rounded(px(16.)).border_1().border_color(t.rule).shadow_lg().flex().flex_col().gap(px(18.))
+            .child(plate(&t).w(px(520.)).p(px(28.)).bg(t.surface).rounded(px(16.)).shadow_lg().flex().flex_col().gap(px(18.))
                 .child(div().size(px(48.)).rounded(px(12.)).bg(t.warn.opacity(0.12)).flex().items_center().justify_center().child(crate::glass_ui::icon("information-circle", 26., t.warn)))
                 .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(tr("Allow native mods?")))
                 .children(name.map(|name| div().w_full().font_weight(FontWeight::BOLD).child(name)))
@@ -582,9 +582,11 @@ impl Launcher {
             .h(px(30.))
             .px(px(12.))
             .overflow_hidden()
-            .border_2()
-            .border_color(if focused { t.accent } else { t.outline })
-            .bg(t.well)
+            .bg(if focused {
+                t.accent.opacity(0.12)
+            } else {
+                t.well
+            })
             .font_family(theme::MONO)
             .text_size(px(12.))
             .cursor_text()
@@ -655,9 +657,11 @@ impl Launcher {
             .h(px(30.))
             .px(px(12.))
             .overflow_hidden()
-            .border_2()
-            .border_color(if focused { t.accent } else { t.outline })
-            .bg(t.well)
+            .bg(if focused {
+                t.accent.opacity(0.12)
+            } else {
+                t.well
+            })
             .font_family(theme::MONO)
             .text_size(px(12.))
             .cursor_text()

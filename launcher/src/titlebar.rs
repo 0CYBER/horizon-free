@@ -99,8 +99,6 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
         })
         .when(!theme.glass, |bar| bar.bg(theme.side))
         .text_color(theme.muted)
-        .border_b_1()
-        .border_color(theme.outline)
         .child(drag);
 
     if controls.minimize {
@@ -434,14 +432,10 @@ mod windows {
                         .bottom_0()
                         .rounded(px(RADIUS))
                 },
-                |d, t| {
-                    d.bg(color(0xe5484d).opacity(0.85 * t))
-                        .border_1()
-                        .border_color(color(0xe5484d).opacity(t))
-                },
+                |d, t| d.bg(color(0xe5484d).opacity(0.85 * t)),
             )
         } else {
-            hover_edge(&id, RADIUS, 0.10, false)
+            hover_edge(&id, RADIUS, 0.10)
         };
         let el = div()
             .id(id.clone())
@@ -495,8 +489,6 @@ mod windows {
                 })
                 .when(!theme.glass, |bar| bar.bg(theme.side))
                 .text_color(theme.muted)
-                .border_b_1()
-                .border_color(theme.outline)
                 .child(drag)
                 .child(
                     div()

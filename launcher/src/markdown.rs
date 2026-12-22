@@ -287,19 +287,9 @@ fn block(block: &Block, t: &Theme) -> AnyElement {
             .into_any_element(),
         Block::Rule => div().h(px(1.)).bg(t.rule).my(px(8.)).into_any_element(),
         Block::Table(rows) => {
-            let mut grid = div()
-                .flex()
-                .flex_col()
-                .my(px(4.))
-                .border_t_1()
-                .border_color(t.rule);
+            let mut grid = div().flex().flex_col().my(px(4.));
             for (i, row) in rows.iter().enumerate() {
-                let mut line = div()
-                    .flex()
-                    .gap(px(16.))
-                    .py(px(8.))
-                    .border_b_1()
-                    .border_color(t.rule);
+                let mut line = div().flex().gap(px(16.)).py(px(8.));
                 let columns = row.len();
                 for (j, (text, spans)) in row.iter().enumerate() {
                     // Two-column tables keep a narrow first column; wider ones share the width.

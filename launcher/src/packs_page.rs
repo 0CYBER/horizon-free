@@ -163,9 +163,7 @@ impl Launcher {
             // The drop outline sits just outside the rows, which line up with the other sections.
             .p(px(2.))
             .mx(px(-4.))
-            .border_2()
-            .border_color(gpui::transparent_black())
-            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(t.accent).bg(t.well))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(t.well))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.add_packs(paths.paths().to_vec());
                 // Not the window's import as well.
@@ -242,8 +240,6 @@ impl Launcher {
             .items_center()
             .justify_center()
             .size(px(40.))
-            .border_2()
-            .border_color(t.outline)
             .bg(t.well);
         let picture = match icon {
             Some(image) => picture.child(gpui::img(image).size(px(36.))),

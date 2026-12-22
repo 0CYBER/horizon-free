@@ -28,9 +28,8 @@ thread_local! {
     static EFFECTS: Cell<Effects> = const { Cell::new(Effects::ALL) };
     /// How many [`hover_back`] layers this frame has built so far: the next one's name.
     static BACKS: Cell<usize> = const { Cell::new(0) };
-    /// Each [`hover_back`] layer's pointer: on or off, and since when.
-    static BACK_HOVER: RefCell<HashMap<SharedString, (bool, std::time::Instant)>> =
-        RefCell::new(HashMap::new());
+    /// Whether the pointer is on each [`hover_back`] layer.
+    static BACK_HOVER: RefCell<HashMap<SharedString, bool>> = RefCell::new(HashMap::new());
 }
 
 /// The light appearance's ink: the mockup's text on white (`#100a1f`), at the opacities the dark
@@ -123,10 +122,8 @@ pub fn setting_row(
         .px(px(14.))
         .py(px(13.))
         .rounded(px(12.))
-        .border_1()
-        .border_color(gpui::transparent_black())
         .relative()
-        .child(back_edge(12., 0.03, true))
+        .child(back_edge(12., 0.03))
         .child(
             div()
                 .flex()
@@ -163,10 +160,8 @@ pub fn setting_row_stacked(
         .px(px(14.))
         .py(px(13.))
         .rounded(px(12.))
-        .border_1()
-        .border_color(gpui::transparent_black())
         .relative()
-        .child(back_edge(12., 0.03, true))
+        .child(back_edge(12., 0.03))
         .child(
             div()
                 .flex()
@@ -195,27 +190,11 @@ pub fn wide_field(field: Stateful<Div>, focused: bool) -> Stateful<Div> {
         .max_w(px(560.))
         .h(px(44.))
         .px(px(16.))
-        .border_0()
         .rounded(px(radius::ROW))
         .bg(white(if focused { 0.11 } else { 0.07 }))
         .font_family(horizon_theme::glass::FONT)
         .text_size(px(14.))
         .relative()
-        .when(focused, |d| d.child(focus_ring(radius::ROW)))
-}
-
-/// The mockup's focus ring (`.hzl :focus-visible`: 2 px of the accent's soft shade) over a
-/// focused field, inside its edge with the field's corners: GPUI has no outline, and a field
-/// clips what lies outside it. Put it in a `relative` field round at `radius`.
-pub fn focus_ring(radius: f32) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .rounded(px(radius))
-        .border_2()
-        .border_color(color(look().accent_soft))
 }
 
 /// Whether the pages being built draw the glass look: helpers with no theme at hand ask.
@@ -262,12 +241,20 @@ pub fn grad(angle: f32, from: Hsla, to: Hsla) -> gpui::Background {
     }
 }
 
-/// `shadows` with Glow on; with it off only the inset ones (a control's edge light, not a halo).
+/// A menu or popover coming in as it opens, under `key`: a fade and a few pixels' drop
+/// ([`crate::motion::appear`]). `el` must be `relative` (popovers and plates are).
+pub fn drop_in<E: Styled>(key: &str, el: E) -> E {
+    let p = crate::motion::appear(key, crate::motion::POP);
+    el.opacity(p.clamp(0., 1.))
+        .top(px(-crate::motion::POP_RISE * (1. - p)))
+}
+
+/// `shadows` with Glow on; none with it off.
 pub fn glows(shadows: Vec<gpui::BoxShadow>) -> Vec<gpui::BoxShadow> {
     if effects().glow {
         shadows
     } else {
-        shadows.into_iter().filter(|s| s.inset).collect()
+        Vec::new()
     }
 }
 
@@ -373,45 +360,25 @@ fn layer(r: f32) -> impl Fn() -> Div {
 /// `id`'s fill eased between `from` (white at that opacity) and `to` while hovered, as the
 /// mockup's `transition-colors` does.
 fn hover_fill(id: &SharedString, r: f32, from: f32, to: f32) -> gpui::AnyElement {
-    hover_edge(id, r, to - from, false)
+    hover_edge(id, r, to - from)
 }
 
-/// How opaque white outlines are: every control and inner card at rest, under the pointer, and
-/// open or chosen (redesign pass 2: outlines everywhere, stronger as the pointer comes).
-pub mod edge {
-    pub const REST: f32 = 0.10;
-    pub const HOVER: f32 = 0.24;
-    pub const STRONG: f32 = 0.30;
-}
-
-/// `id`'s hover layer: a white fill at `fill` and an outline at [`edge::HOVER`], both eased in
-/// and out. `bordered`: the element has its own 1 px outline, which the layer's covers.
-pub(crate) fn hover_edge(id: &SharedString, r: f32, fill: f32, bordered: bool) -> gpui::AnyElement {
-    let inset = if bordered { -1. } else { 0. };
+/// `id`'s hover layer: a white fill at `fill`, eased in and out. No outline: the launcher draws
+/// none.
+pub(crate) fn hover_edge(id: &SharedString, r: f32, fill: f32) -> gpui::AnyElement {
     hover_fade(
         id,
-        move || {
-            div()
-                .absolute()
-                .top(px(inset))
-                .left(px(inset))
-                .right(px(inset))
-                .bottom(px(inset))
-                .rounded(px(r))
-        },
-        move |d, t| {
-            d.bg(white(fill * t))
-                .border_1()
-                .border_color(white(edge::HOVER * t))
-        },
+        move || div().absolute().top_0().left_0().size_full().rounded(px(r)),
+        move |d, t| d.bg(white(fill * t)),
     )
 }
 
 /// A hover layer that hears the pointer itself, for an element with no id, or with hoverable
 /// parts in it ([`track_hover`] lights one element at a time, so a row would go dark under its own
 /// button): `paint` draws it at 0 (rest) to 1 (hovered), eased in and out on QUICK, at once under
-/// reduced motion. Put it first in a `relative` element, so the content is drawn over it. At rest
-/// it draws nothing and plays nothing.
+/// reduced motion, turning back from wherever it had got to when the pointer changes its mind.
+/// Put it first in a `relative` element, so the content is drawn over it. At rest it draws
+/// nothing and plays nothing.
 fn hover_back(inset: f32, r: f32, paint: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
     let n = BACKS.get();
     BACKS.set(n + 1);
@@ -419,26 +386,20 @@ fn hover_back(inset: f32, r: f32, paint: impl Fn(Div, f32) -> Div + 'static) -> 
     // shortcut: a row hovered as its page is swapped by the keyboard may stay lit until the
     // pointer moves over it; give the callers ids if that shows.
     let id = SharedString::from(format!("hover-back-{n}"));
-    let state = BACK_HOVER.with_borrow(|all| all.get(&id).copied());
-    let shown = back_phase(state, horizon_theme::QUICK.duration()).map(|(on, at)| {
-        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let start = *START.get_or_init(std::time::Instant::now);
-        let key = ElementId::named_usize(
-            format!("{id}-{on}"),
-            at.saturating_duration_since(start).as_micros() as usize,
-        );
-        div()
-            .absolute()
-            .top(px(inset))
-            .left(px(inset))
-            .right(px(inset))
-            .bottom(px(inset))
-            .rounded(px(r))
-            .with_animation(
-                key,
-                crate::motion::eased(horizon_theme::QUICK),
-                move |d, t| paint(d, if on { t } else { 1. - t }),
-            )
+    let hovered = BACK_HOVER.with_borrow(|all| all.get(&id).copied().unwrap_or(false));
+    // A leave partway through turns back from wherever it had got to.
+    let t = crate::motion::toward(&id, hovered, horizon_theme::QUICK);
+    let shown = (hovered || t > 0.).then(|| {
+        paint(
+            div()
+                .absolute()
+                .top(px(inset))
+                .left(px(inset))
+                .right(px(inset))
+                .bottom(px(inset))
+                .rounded(px(r)),
+            t,
+        )
     });
     let key = id.clone();
     div()
@@ -449,7 +410,7 @@ fn hover_back(inset: f32, r: f32, paint: impl Fn(Div, f32) -> Div + 'static) -> 
         .size_full()
         .on_hover(move |hovered, window, _| {
             BACK_HOVER.with_borrow_mut(|all| {
-                all.insert(key.clone(), (*hovered, std::time::Instant::now()));
+                all.insert(key.clone(), *hovered);
             });
             window.refresh();
         })
@@ -457,38 +418,14 @@ fn hover_back(inset: f32, r: f32, paint: impl Fn(Div, f32) -> Div + 'static) -> 
         .into_any_element()
 }
 
-/// What a [`hover_back`] layer plays from its last pointer change (`state`): easing in while on,
-/// out for `len` after the pointer left, nothing at rest.
-fn back_phase(
-    state: Option<(bool, std::time::Instant)>,
-    len: std::time::Duration,
-) -> Option<(bool, std::time::Instant)> {
-    state.filter(|&(on, at)| on || at.elapsed() < len)
+/// [`hover_back`] as [`hover_edge`]: white at `fill`.
+pub fn back_edge(r: f32, fill: f32) -> AnyElement {
+    hover_back(0., r, move |d, t| d.bg(white(fill * t)))
 }
 
-/// [`hover_back`] as [`hover_edge`]: white at `fill` and the hover outline. `bordered`: the
-/// element has its own 1 px outline, which the layer's covers.
-pub fn back_edge(r: f32, fill: f32, bordered: bool) -> AnyElement {
-    hover_back(if bordered { -1. } else { 0. }, r, move |d, t| {
-        d.bg(white(fill * t))
-            .border_1()
-            .border_color(white(edge::HOVER * t))
-    })
-}
-
-/// [`hover_back`] in one colour (white at a few %, a dark tint, the danger red), no outline.
+/// [`hover_back`] in one colour (white at a few %, a dark tint, the danger red).
 pub fn back_tint(r: f32, c: Hsla) -> AnyElement {
     hover_back(0., r, move |d, t| d.bg(c.opacity(c.a * t)))
-}
-
-/// `a` towards `b` by `t`, for hover-eased colours.
-pub fn towards(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    Hsla {
-        h: a.h + (b.h - a.h) * t,
-        s: a.s + (b.s - a.s) * t,
-        l: a.l + (b.l - a.l) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
 }
 
 /// A lifting card's glow under it, at `t` of its strength (the site's `0 14px 36px -12px`).
@@ -511,16 +448,10 @@ pub fn accent2() -> u32 {
 /// on the spring while the pointer is on it: its outline warms from white to the accent and a glow
 /// opens under it, as the site's cards do. Pressing sinks it [`crate::motion::PRESS`] px instead.
 pub fn lift(id: &SharedString, d: Stateful<Div>) -> AnyElement {
-    let rest = white(edge::REST + 0.03);
-    let warm = color(look().accent).opacity(0.65);
     crate::hover_move(
         id,
-        d.border_1().active(|s| s.top(px(crate::motion::PRESS))),
-        move |d, t| {
-            d.top(px(-crate::motion::LIFT * t))
-                .border_color(towards(rest, warm, t))
-                .shadow(lift_glow(t))
-        },
+        d.active(|s| s.top(px(crate::motion::PRESS))),
+        move |d, t| d.top(px(-crate::motion::LIFT * t)).shadow(lift_glow(t)),
     )
 }
 
@@ -535,8 +466,6 @@ pub fn card(id: impl Into<SharedString>, r: f32, t: &Theme) -> Stateful<Div> {
                 .relative()
                 .rounded(px(r))
                 .bg(white(0.035))
-                .border_1()
-                .border_color(white(edge::REST + 0.03))
                 .cursor_pointer(),
             id,
         ),
@@ -545,62 +474,38 @@ pub fn card(id: impl Into<SharedString>, r: f32, t: &Theme) -> Stateful<Div> {
 }
 
 /// One pass of light across a primary button while the pointer is on it (the site's sheen): a
-/// narrow band of white, sliding through on the spring. Put it inside the button, before its
-/// label; it is gone again by the time the spring settles. Reduced motion shows nothing.
+/// narrow band of white sliding through on its ease, and back the way it came when the pointer
+/// leaves. Put it inside the button, before its label. Reduced motion shows nothing.
 pub fn sheen(id: &SharedString) -> AnyElement {
-    // Out of the flow in every state: an in-flow rest div would sit in the button's gap and
-    // widen it, so the button would narrow the moment the pointer arrives.
-    let nothing = || div().absolute().into_any_element();
     if crate::motion::still() || !effects().sheen {
-        return nothing();
+        // Out of the flow: an in-flow rest div would sit in the button's gap and widen it.
+        return div().absolute().into_any_element();
     }
-    let hovered = crate::hover_is(id);
-    let since = HOVER_SINCE.with_borrow(|times| times.get(id).copied());
-    if !hovered {
-        return nothing();
-    }
-    let Some(at) = since else {
-        return nothing();
-    };
-    let band = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .w(gpui::relative(0.55))
-        // shortcut: GPUI gradients stop at two colours, so the sheen fades in but not out
-        // again; a second band mirrored would restore the full pass.
-        .bg(gpui::linear_gradient(
-            105.,
-            gpui::linear_color_stop(gpui::white().opacity(0.), 0.),
-            gpui::linear_color_stop(gpui::white().opacity(0.3), 1.),
-        ));
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let start = *START.get_or_init(std::time::Instant::now);
-    let key =
-        gpui::ElementId::named_usize(format!("{id}-sheen"), (at - start).as_micros() as usize);
     // One slow pass of light, as the site plays it (750 ms on a long ease-in-out).
     const SHEEN: horizon_theme::Motion = horizon_theme::Motion {
         name: "sheen",
         ms: 750,
         curve: [0.3, 0.7, 0.2, 1.],
     };
-    band.with_animation(key, crate::motion::eased(SHEEN), |d, t| {
-        d.left(gpui::relative(-0.6 + 1.65 * t))
-    })
-    .into_any_element()
-}
-
-thread_local! {
-    /// When each element's hover began, for one-shot animations like [`sheen`].
-    static HOVER_SINCE: RefCell<HashMap<SharedString, std::time::Instant>> =
-        RefCell::new(HashMap::new());
-}
-
-/// Records hover times for [`sheen`]; called from [`crate::note_hover`].
-pub(crate) fn note_hover_since(id: &SharedString, at: std::time::Instant) {
-    HOVER_SINCE.with_borrow_mut(|times| {
-        times.insert(id.clone(), at);
-    });
+    crate::hover_ease(
+        id,
+        || {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(gpui::relative(0.55))
+                // shortcut: GPUI gradients stop at two colours, so the sheen fades in but not
+                // out again; a second band mirrored would restore the full pass.
+                .bg(gpui::linear_gradient(
+                    105.,
+                    gpui::linear_color_stop(gpui::white().opacity(0.), 0.),
+                    gpui::linear_color_stop(gpui::white().opacity(0.3), 1.),
+                ))
+        },
+        |d, t| d.left(gpui::relative(-0.6 + 1.65 * t)),
+        SHEEN,
+    )
 }
 
 /// The state dot before a row's second line (`Dot`): live green, amber for busy (the mockup
@@ -657,19 +562,12 @@ pub fn row(id: impl Into<SharedString>, current: bool, pr: f32, t: &Theme) -> St
         .p(px(8.))
         .pr(px(pr))
         .rounded(px(radius::ROW))
-        .border_1()
         .cursor_pointer();
     // The one shown: tinted with the accent and outlined in it.
     let d = if current {
         d.bg(color(look().accent).opacity(0.16))
-            .border_color(color(look().accent_soft).opacity(0.55))
     } else {
-        d.border_color(gpui::transparent_black()).child(hover_edge(
-            &id,
-            radius::ROW,
-            fill::ROW_HOVER,
-            true,
-        ))
+        d.child(hover_edge(&id, radius::ROW, fill::ROW_HOVER))
     };
     keyboard(track_hover(d, id), t)
 }
@@ -731,8 +629,6 @@ pub fn icon_button(
         .cursor_pointer();
     let d = if active {
         d.bg(white(fill::ACTIVE))
-            .border_1()
-            .border_color(white(edge::STRONG))
     } else {
         d.child(hover_fill(&id, r, 0., fill::BUTTON))
     };
@@ -906,7 +802,7 @@ pub fn menu_row(
 /// material beside them), round at 16 with 6 px around its rows, a shadow setting it above the
 /// card under it.
 pub fn popover(width: f32) -> Div {
-    crate::glass::plate(radius::POPOVER)
+    crate::glass::glass_plate(radius::POPOVER)
         .shadow_lg()
         .w(px(width))
         .p(px(POPOVER_PADDING))
@@ -939,7 +835,7 @@ pub fn dialog_plate(radius: f32) -> Div {
             .rounded(px(radius))
             .bg(c)
     };
-    crate::glass::plate(radius)
+    crate::glass::glass_plate(radius)
         // Light plates are already day-lit: no dimming under them.
         .child(layer(
             color(horizon_theme::glass::SCRIM).opacity(if light() { 0. } else { 0.5 }),
@@ -972,8 +868,6 @@ pub fn solid(
             .rounded(px(radius::CONTROL))
             .text_center()
             .bg(paper())
-            .border_1()
-            .border_color(white(edge::REST))
             .cursor_pointer()
             .hover(|s| {
                 s.opacity(0.94).shadow(vec![gpui::BoxShadow {
@@ -1013,11 +907,9 @@ pub fn big_icon(id: impl Into<SharedString>, name: &'static str, t: &Theme) -> S
             .size(px(56.))
             .rounded(px(radius::LARGE))
             .bg(white(fill::BUTTON))
-            .border_1()
-            .border_color(white(edge::REST))
             .active(|s| s.bg(white(0.18)))
             .cursor_pointer()
-            .child(back_edge(radius::LARGE, 0.05, true))
+            .child(back_edge(radius::LARGE, 0.05))
             .child(glyph.relative()),
         t,
     )
@@ -1118,6 +1010,71 @@ pub fn quiet(
     quiet_icon(id, None, label, h, t)
 }
 
+/// A [`quiet`] button at work: the accent fills it from the left as `fraction` grows, gliding
+/// between the fractions it is told, with the percentage after `label`. Before the first
+/// fraction (none, or 0) a soft band of the accent sweeps across it instead. Presses nothing.
+pub fn progress_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    fraction: Option<f32>,
+    h: f32,
+) -> Stateful<Div> {
+    let id = id.into();
+    let accent = color(look().accent);
+    let bar = div().absolute().top_0().bottom_0().left_0();
+    let bar = match fraction.filter(|f| *f > 0.) {
+        Some(f) => {
+            let f = crate::motion::follow(&id, f.clamp(0., 1.), horizon_theme::MOVE);
+            bar.w(gpui::relative(f))
+                .bg(accent.opacity(0.55))
+                .into_any_element()
+        }
+        None if crate::motion::still() => bar.into_any_element(),
+        None => bar
+            .w(gpui::relative(0.35))
+            .bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(accent.opacity(0.), 0.),
+                gpui::linear_color_stop(accent.opacity(0.45), 1.),
+            ))
+            .with_animation(
+                SharedString::from(format!("{id}-sweep")),
+                gpui::Animation::new(std::time::Duration::from_millis(1200))
+                    .repeat()
+                    .with_easing(gpui::ease_in_out),
+                |d, p| d.left(gpui::relative(-0.35 + 1.35 * p)),
+            )
+            .into_any_element(),
+    };
+    let percent = fraction
+        .filter(|f| *f > 0.)
+        .map(|f| format!("{:.0}%", (f * 100.).clamp(0., 100.)));
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .h(px(h))
+        .min_w(px(120.))
+        .px(px(14.))
+        .overflow_hidden()
+        .rounded(px(radius::CONTROL))
+        .bg(white(fill::BUTTON))
+        .cursor_default()
+        .font_family(horizon_theme::glass::FONT)
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(white(ink::FULL))
+        .child(bar)
+        .child(div().relative().child(label.into()))
+        .children(
+            percent.map(|p| tabular(div().relative().text_color(white(ink::STRONG))).child(p)),
+        )
+}
+
 /// [`quiet`] with a 16 px icon before its label.
 pub fn quiet_icon(
     id: impl Into<SharedString>,
@@ -1139,15 +1096,13 @@ pub fn quiet_icon(
         .px(px(14.))
         .rounded(px(radius::CONTROL))
         .bg(white(fill::BUTTON))
-        .border_1()
-        .border_color(white(edge::REST))
         .active(|s| s.bg(white(0.18)))
         .cursor_pointer()
         .font_family(horizon_theme::glass::FONT)
         .text_size(px(14.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(white(ink::FULL))
-        .child(hover_edge(&id, radius::CONTROL, 0.06, true))
+        .child(hover_edge(&id, radius::CONTROL, 0.06))
         .children(name.map(|n| icon(n, 16., white(ink::FULL)).relative()))
         .child(div().relative().child(label.into()));
     keyboard(track_hover(d, id), t)
@@ -1168,8 +1123,6 @@ pub fn list_row(
     let fill = if held && !hover_is(&id) {
         layer(radius::ROW)()
             .bg(white(fill::ROW_HOVER))
-            .border_1()
-            .border_color(white(edge::HOVER))
             .into_any_element()
     } else {
         hover_fill(&id, radius::ROW, 0., fill::ROW_HOVER)
@@ -1277,15 +1230,7 @@ pub fn field(focused: bool, invalid: bool) -> Div {
         .overflow_hidden()
         .rounded(px(radius::ROW))
         .bg(bg)
-        .border_1()
-        .border_color(if invalid {
-            color(horizon_theme::glass::DANGER_HOVER).opacity(0.6)
-        } else if focused {
-            color(look().accent_soft).opacity(0.7)
-        } else {
-            white(edge::REST)
-        })
-        .child(back_edge(radius::ROW, 0., true))
+        .child(back_edge(radius::ROW, 0.))
         .font_family(horizon_theme::glass::FONT)
         .text_size(px(14.))
 }
@@ -1310,13 +1255,24 @@ pub(super) fn toggle_face(
     on_accent: u32,
 ) -> Stateful<Div> {
     let id = id.into();
+    // One eased value moves everything together: the knob slides, the accent fills the track
+    // and the knob takes its ink, and a flip partway turns back from where it is.
+    let p = crate::motion::settle(&format!("{id}-switch"), on, SWITCH);
+    let lit = p.clamp(0., 1.);
     let knob = div()
         .absolute()
         .top(px(4.))
+        .left(px(4. + 16. * p))
         .size(px(16.))
         .rounded_full()
-        .bg(if on { color(on_accent) } else { white(0.7) });
-    let knob = crate::motion::knob(&id, on, knob, 4., 16.);
+        .bg(white(0.7))
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .bg(color(on_accent))
+                .opacity(lit),
+        );
     div()
         .id(id)
         .relative()
@@ -1324,53 +1280,28 @@ pub(super) fn toggle_face(
         .w(px(40.))
         .h(px(24.))
         .rounded_full()
-        .bg(if on {
-            color(accent)
-        } else {
-            white(fill::BUTTON_HOVER)
-        })
+        .bg(white(fill::BUTTON_HOVER))
         .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded_full()
+                .bg(color(accent))
+                .opacity(lit),
+        )
         .child(knob)
 }
 
-/// A glass button's fill and edge alphas at rest and under the pointer. Both states draw the
-/// same 1 px outline (`border_1` in [`button`]), so hovering never changes the button's size:
-/// a size change under a still pointer flips hover off, the size flips back, and the button
-/// flickers (#23838). The hover fill and edge therefore ride GPUI's own `:hover` styles, like
-/// `Primary`'s shadow, not a tracked overlay layer that is only drawn while tracked hover
-/// says the pointer is on the button.
-#[derive(Clone, Copy)]
-struct ButtonPaint {
-    fill: f32,
-    edge: f32,
-}
-
-fn button_paint(kind: Kind) -> (ButtonPaint, ButtonPaint) {
-    match kind {
-        Kind::Secondary => (
-            ButtonPaint {
-                fill: fill::BUTTON,
-                edge: edge::REST,
-            },
-            ButtonPaint {
-                fill: fill::BUTTON_HOVER,
-                edge: edge::HOVER,
-            },
-        ),
-        Kind::Ghost => (
-            ButtonPaint { fill: 0., edge: 0. },
-            ButtonPaint {
-                fill: 0.06,
-                edge: edge::HOVER,
-            },
-        ),
-        // Primary's hover is its shadow, painted in `button`.
-        Kind::Primary => (
-            ButtonPaint { fill: 0., edge: 0. },
-            ButtonPaint { fill: 0., edge: 0. },
-        ),
-    }
-}
+/// A switch's flip: the knob's slide and the track's colour together, settling with a hint of
+/// give (the knob stays inside the track).
+const SWITCH: horizon_theme::Motion = horizon_theme::Motion {
+    name: "switch",
+    ms: 240,
+    curve: [0.3, 0.9, 0.3, 1.06],
+};
 
 /// The generic [`button`](crate::button) in the glass look, 36 px: `Primary` is the mockup's
 /// `PLAY` (the accent, semibold), `Secondary` its `QUIET` (white at 8 %, 14 % under the pointer),
@@ -1397,73 +1328,34 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
             let accent2 = self::accent2();
             d.overflow_hidden()
                 .bg(grad(135., color(look.accent), color(accent2)))
-                .border_1()
-                .border_color(white(0.16))
                 .text_color(color(look.on_accent))
                 .font_weight(FontWeight::SEMIBOLD)
-                .shadow(glows(vec![
-                    // The site's primary: a light line along the top edge, a glow under it.
-                    gpui::BoxShadow {
-                        color: gpui::white().opacity(0.22),
-                        offset: gpui::point(px(0.), px(1.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(0.),
-                        inset: true,
-                    },
-                    gpui::BoxShadow {
-                        color: color(look.accent).opacity(0.7),
-                        offset: gpui::point(px(0.), px(6.)),
-                        blur_radius: px(22.),
+                .shadow(glows(vec![gpui::BoxShadow {
+                    color: color(look.accent).opacity(0.7),
+                    offset: gpui::point(px(0.), px(6.)),
+                    blur_radius: px(22.),
+                    spread_radius: px(-8.),
+                    inset: false,
+                }]))
+                .hover(move |s| {
+                    s.shadow(glows(vec![gpui::BoxShadow {
+                        color: color(look.accent).opacity(0.95),
+                        offset: gpui::point(px(0.), px(12.)),
+                        blur_radius: px(34.),
                         spread_radius: px(-8.),
                         inset: false,
-                    },
-                ]))
-                .hover(move |s| {
-                    s.border_color(white(0.34)).shadow(glows(vec![
-                        gpui::BoxShadow {
-                            color: gpui::white().opacity(0.28),
-                            offset: gpui::point(px(0.), px(1.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(0.),
-                            inset: true,
-                        },
-                        gpui::BoxShadow {
-                            color: color(look.accent).opacity(0.95),
-                            offset: gpui::point(px(0.), px(12.)),
-                            blur_radius: px(34.),
-                            spread_radius: px(-8.),
-                            inset: false,
-                        },
-                        gpui::BoxShadow {
-                            color: color(look.accent).opacity(0.5),
-                            offset: gpui::point(px(0.), px(0.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(1.),
-                            inset: false,
-                        },
-                    ]))
+                    }]))
                 })
                 .child(sheen(&id2))
         }
-        Kind::Secondary => {
-            let (rest, hovered) = button_paint(kind);
-            d.bg(white(rest.fill))
-                .border_1()
-                .border_color(white(rest.edge))
-                .text_color(white(ink::FULL))
-                .hover(move |s| s.bg(white(hovered.fill)).border_color(white(hovered.edge)))
-        }
-        Kind::Ghost => {
-            let (rest, hovered) = button_paint(kind);
-            d.border_1()
-                .border_color(white(rest.edge))
-                .text_color(white(ink::BODY))
-                .hover(move |s| {
-                    s.bg(white(hovered.fill))
-                        .border_color(white(hovered.edge))
-                        .text_color(white(ink::FULL))
-                })
-        }
+        Kind::Secondary => d
+            .bg(white(fill::BUTTON))
+            .text_color(white(ink::FULL))
+            .child(hover_edge(&id, radius::CONTROL, 0.06)),
+        Kind::Ghost => d
+            .text_color(white(ink::BODY))
+            .hover(|s| s.text_color(white(ink::FULL)))
+            .child(hover_edge(&id, radius::CONTROL, 0.06)),
     };
     let face = d.child(div().relative().child(label));
     let face = crate::press_fade(&id, face, move |d, p| {
@@ -1479,27 +1371,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
     keyboard(track_hover(track_press(base, id.clone()), id), t)
 }
 
-#[cfg(test)]
-mod button_paint_tests {
-    use super::{button_paint, edge, fill, Kind};
-
-    #[test]
-    fn hovering_a_glass_button_changes_only_paint() {
-        // Fill and edge brighten under the pointer; the outline `button` draws is
-        // `border_1` in both states, so the button's size never changes on hover.
-        let (rest, hovered) = button_paint(Kind::Secondary);
-        assert_eq!(rest.fill, fill::BUTTON);
-        assert_eq!(hovered.fill, fill::BUTTON_HOVER);
-        assert_eq!(rest.edge, edge::REST);
-        assert_eq!(hovered.edge, edge::HOVER);
-
-        let (rest, hovered) = button_paint(Kind::Ghost);
-        assert_eq!((rest.fill, rest.edge), (0., 0.));
-        assert_eq!(hovered.fill, 0.06);
-        assert_eq!(hovered.edge, edge::HOVER);
-    }
-}
-
 /// A pill's resting place (left, width) and the slide it plays: when it began, and from where.
 type PillState = ((f32, f32), Option<(std::time::Instant, (f32, f32))>);
 
@@ -1511,12 +1382,13 @@ thread_local! {
     static SEG_PILL: RefCell<HashMap<String, PillState>> = RefCell::new(HashMap::new());
 }
 
-/// The pill's slide between a segmented control's options (the site's, a hair short of the
-/// card spring).
+/// The pill's slide between a segmented control's options: quick, easing out to rest.
 const SEG_SLIDE: horizon_theme::Motion = horizon_theme::Motion {
     name: "seg-slide",
     ms: 280,
-    curve: [0.22, 0.9, 0.3, 1.12],
+    // Settles without overshooting: a pill bouncing past the first or last option was cut off
+    // at the control's edge.
+    curve: [0.22, 0.9, 0.3, 1.],
 };
 
 /// Where a row of options with a sliding pill starts: its options' places are kept from it.
@@ -1571,7 +1443,7 @@ pub fn sliding_pill(id: &str, active: usize, base: impl Fn() -> Div) -> Option<A
     })?;
     // A new place starts a slide; while one runs the pill keeps being built on its animation
     // (a rebuild that drops it would snap it to the end), and once it is done the pill rests.
-    // As `motion::knob` does for a switch.
+    // Each slide plays once, keyed by when it began.
     let running = SEG_PILL.with_borrow_mut(|pills| {
         let entry = pills.entry(id.to_string()).or_insert((at, None));
         if entry.0 != at {
@@ -1626,7 +1498,7 @@ pub fn pill_tab(id: impl Into<SharedString>, on: bool, h: f32, t: &Theme) -> Sta
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(white(if on { ink::FULL } else { ink::BODY }))
                 .when(!on, |d| {
-                    d.child(hover_edge(&id, radius::CONTROL, 0.05, false))
+                    d.child(hover_edge(&id, radius::CONTROL, 0.05))
                         .hover(|s| s.text_color(white(ink::FULL)))
                 }),
             id,
@@ -1652,32 +1524,13 @@ pub fn pill_strip(
             .enumerate()
             .map(|(i, tab)| tab.child(pill_probe(id, i, origin.clone()))),
     );
-    let accent = look().accent;
     let pill = sliding_pill(id, active, move || {
         div()
             .absolute()
             .top(px(top))
             .h(px(h))
             .rounded(px(radius::CONTROL))
-            .bg(grad(180., white(0.16), white(0.07)))
-            .border_1()
-            .border_color(white(edge::STRONG))
-            .shadow(glows(vec![
-                gpui::BoxShadow {
-                    color: gpui::white().opacity(0.18),
-                    offset: gpui::point(px(0.), px(1.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(0.),
-                    inset: true,
-                },
-                gpui::BoxShadow {
-                    color: color(accent).opacity(0.45),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(18.),
-                    spread_radius: px(-8.),
-                    inset: false,
-                },
-            ]))
+            .bg(white(0.1))
     });
     // The pill first, so the names are drawn over it.
     div().relative().children(pill).child(row)
@@ -1703,8 +1556,6 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .p(px(3.))
         .rounded(px(radius::LARGE))
         .bg(white(0.04))
-        .border_1()
-        .border_color(white(edge::REST))
         .child(pill_origin(&origin));
     for (i, &(value, label)) in options.iter().enumerate() {
         let active = current == value;
@@ -1743,8 +1594,6 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .top(px(3.))
             .bottom(px(3.))
             .rounded(px(radius::CONTROL - 1.))
-            .border_1()
-            .border_color(color(look().accent).opacity(0.6))
             .bg(color(look().accent).opacity(0.2))
             .shadow(glows(vec![gpui::BoxShadow {
                 color: color(look().accent).opacity(0.8),
@@ -1813,8 +1662,6 @@ impl Render for Tip {
             .py(px(6.))
             .rounded(px(radius::CONTROL))
             .bg(rgb(look().base))
-            .border_1()
-            .border_color(white(0.12))
             .font_family(horizon_theme::glass::FONT)
             .text_size(px(13.))
             .text_color(white(ink::FULL))
@@ -1826,24 +1673,6 @@ impl Render for Tip {
 pub fn tip(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView {
     let label: SharedString = label.into();
     move |_, cx| cx.new(|_| Tip(label.clone())).into()
-}
-
-#[cfg(test)]
-mod hover_back_tests {
-    use super::back_phase;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn plays_while_on_and_briefly_after() {
-        let len = Duration::from_millis(150);
-        assert_eq!(back_phase(None, len), None);
-        let now = Instant::now();
-        assert!(back_phase(Some((true, now)), len).is_some());
-        assert!(back_phase(Some((false, now)), len).is_some());
-        let old = now - Duration::from_secs(1);
-        assert!(back_phase(Some((true, old)), len).is_some());
-        assert_eq!(back_phase(Some((false, old)), len), None);
-    }
 }
 
 /// Verifies GPUI's OpenType `tnum` pipeline end-to-end through the real OS font shaper rather

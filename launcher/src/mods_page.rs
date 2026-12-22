@@ -214,6 +214,9 @@ pub(super) struct Mods {
     /// The project being installed, and the line and fraction of its download.
     pub(super) busy: Option<(String, String, f32)>,
     pub(super) message: Option<Result<String, String>>,
+    /// The last auto-update or takedown report: while it is the message, it stays on the page
+    /// to be read rather than passing as a toast.
+    report: Option<String>,
     pub(super) updates: HashMap<(SourceId, String), String>,
     update_check: u64,
     /// Generation of the latest background installed-list reload: results
@@ -411,6 +414,7 @@ impl Mods {
             world_picker_open: false,
             busy: None,
             message: None,
+            report: None,
             native_state: Default::default(),
             native_routes: Default::default(),
             native_update: Default::default(),
@@ -1134,13 +1138,15 @@ impl Launcher {
                 }
                 Event::AutoUpdated(lines) => {
                     if !lines.is_empty() {
-                        m.message = Some(Ok(lines.join("\n")));
+                        m.report = Some(lines.join("\n"));
+                        m.message = m.report.clone().map(Ok);
                         m.reload_pending = true;
                         m.installed_list.reset();
                     }
                 }
                 Event::TakenDown(lines) => {
-                    m.message = Some(Ok(lines.join("\n")));
+                    m.report = Some(lines.join("\n"));
+                    m.message = m.report.clone().map(Ok);
                     m.reload_pending = true;
                     m.installed_list.reset();
                 }
@@ -1750,6 +1756,9 @@ impl Launcher {
             trf("Asking {source}…", &[("source", source.label())]),
             0.,
         ));
+        // A new install: its fill starts from nothing, not where the last one stopped.
+        motion::forget("mods-detail-wait");
+        motion::forget(&format!("mods-row-install-{id}"));
         self.mods.updates.remove(&(source, id.clone()));
         let everything = self.mods.everything || self.mods.browse.filters.other_version();
         // A modpack is ported for the selected version as soon as it is imported.
@@ -1970,9 +1979,11 @@ impl Launcher {
             .h(px(theme::FIELD + 4.))
             .px(px(12.))
             .overflow_hidden()
-            .border_2()
-            .border_color(if focused { t.accent } else { t.outline })
-            .bg(t.well)
+            .bg(if focused {
+                t.accent.opacity(0.12)
+            } else {
+                t.well
+            })
             .text_size(px(theme::UI.px))
             .cursor_text()
             .child(if t.glass {
@@ -2016,7 +2027,6 @@ impl Launcher {
             field
                 .h(px(44.))
                 .px(px(14.))
-                .border_0()
                 .rounded(px(radius::ROW))
                 .bg(crate::glass_ui::white(if focused {
                     fill::FIELD_FOCUS
@@ -2441,6 +2451,9 @@ impl Launcher {
                     ),
             );
         }
+        // A short done line is said as a toast ([`Self::mods_message_tick`]), over the page: it
+        // moves nothing here. A report, a long result and a failure stay on the page until
+        // something replaces them.
         match &self.mods.message {
             Some(Ok(done)) => out.push(
                 plate(&t)
@@ -2453,6 +2466,21 @@ impl Launcher {
             None => {}
         }
         out
+    }
+
+    /// From the drain: a short done line goes to the toast, which eases in and out over the
+    /// page instead of pushing the list down. A report or a result the toast would cut short
+    /// stays on the page ([`toasts`]).
+    pub(super) fn mods_message_tick(&mut self) -> bool {
+        let m = &self.mods;
+        if !matches!(&m.message, Some(Ok(done)) if toasts(done) && m.report.as_ref() != Some(done))
+        {
+            return false;
+        }
+        if let Some(Ok(done)) = self.mods.message.take() {
+            crate::glass_toast::say(done);
+        }
+        true
     }
 
     /// Re-read local/GitHub files when the folder changes, not on every frame.
@@ -3235,8 +3263,21 @@ fn reviews_resource_pack(kind: PackKind, source: SourceId, java: Option<&Target>
     java.is_none() && kind == PackKind::ResourcePack && source == SourceId::Modrinth
 }
 
+/// Whether a done line fits the toast whole: one line, short enough not to be cut off in the
+/// top bar. A longer result (a modpack's summary and what it left off) stays on the page.
+fn toasts(done: &str) -> bool {
+    !done.contains('\n') && done.chars().count() <= 80
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_short_line_passes_as_a_toast() {
+        assert!(toasts("Installed Sodium"));
+        assert!(!toasts("Updated Sodium\nCouldn't update Iris: offline"));
+        assert!(!toasts(&"Installed Sodium, Iris, Lithium and ".repeat(4)));
+    }
+
     use super::*;
 
     #[gpui::test]

@@ -29,10 +29,7 @@ pub fn text(step: Step, color: Hsla) -> Div {
 /// 1 px stroke on its right edge. Square: it meets the window's edges.
 pub fn sidebar_plate(t: &Theme) -> Div {
     let n = t.night;
-    div()
-        .bg(alpha(n.card, n.card_alpha))
-        .border_r_1()
-        .border_color(alpha(n.stroke, n.stroke_alpha))
+    div().bg(alpha(n.card, n.card_alpha))
 }
 
 /// A plate behind a selected row or tab: `card_hi`, its corners cut in `steps` pixel steps.
@@ -42,7 +39,6 @@ fn selected(steps: usize, t: &Theme) -> Div {
         night::PIXEL_CORNER,
         steps,
         Some(alpha(n.card_hi, n.card_hi_alpha)),
-        Some((alpha(n.stroke, n.stroke_alpha * 1.5), 1.)),
     )
     .absolute()
     .top_0()
@@ -59,7 +55,6 @@ fn hovered(id: &SharedString, steps: usize, t: &Theme) -> gpui::AnyElement {
             night::PIXEL_CORNER,
             steps,
             Some(alpha(n.card_hi, n.card_hi_alpha * 0.5)),
-            None,
         )
         .absolute()
         .top_0()
@@ -217,16 +212,11 @@ pub fn chip(id: impl Into<SharedString>, t: &Theme) -> Stateful<Div> {
         .pr(px(12.))
         .cursor_pointer()
         .child(
-            cut(
-                night::PIXEL_CORNER,
-                1,
-                Some(alpha(n.card, n.card_alpha)),
-                Some((alpha(n.stroke, n.stroke_alpha), 1.)),
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+            cut(night::PIXEL_CORNER, 1, Some(alpha(n.card, n.card_alpha)))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
         )
         .child(hovered(&id, 1, t));
     keyboard(track_hover(d, id), t)
@@ -269,30 +259,16 @@ pub fn action(id: impl Into<SharedString>, kind: Action, t: &Theme) -> Stateful<
             .text_size(px(night::TITLE.px))
             .font_weight(FontWeight::BOLD)
             .text_color(c(n.on_accent))
-            .child(fill(cut(
-                night::PIXEL_CORNER,
-                1,
-                Some(alpha(n.accent, 1.)),
-                None,
-            )))
+            .child(fill(cut(night::PIXEL_CORNER, 1, Some(alpha(n.accent, 1.)))))
             .child(hover_fade(
                 &id,
-                move || {
-                    fill(cut(
-                        night::PIXEL_CORNER,
-                        1,
-                        Some(alpha(n.on_accent, 0.12)),
-                        None,
-                    ))
-                },
+                move || fill(cut(night::PIXEL_CORNER, 1, Some(alpha(n.on_accent, 0.12)))),
                 |d, a| d.opacity(a),
             )),
         Action::Raised => d
             .h(px(theme::CONTROL))
             .rounded(px(night::RADIUS_CONTROL))
             .bg(alpha(n.card_hi, n.card_hi_alpha))
-            .border_1()
-            .border_color(alpha(n.stroke, n.stroke_alpha))
             .text_color(c(n.ink))
             .child(hover_fade(&id, round, move |d, a| {
                 d.bg(alpha(n.ink, 0.06 * a))

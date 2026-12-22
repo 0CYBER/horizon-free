@@ -1,6 +1,6 @@
 //! Shapes whose corners are cut in pixel steps, like the sky's art (docs/design-system.md, "Night").
-//! The fill and the stroke are rectangles that don't overlap, so a translucent plate keeps one
-//! opacity, and the stroke follows the steps. One canvas paints them all: a plate costs two
+//! The fill is rectangles that don't overlap, so a translucent plate keeps one opacity. There is
+//! no stroke: plates sit flush, with no outline. One canvas paints them all: a plate costs two
 //! elements, however many steps it has.
 use crate::theme::night::{self, Night};
 use gpui::{canvas, div, point, prelude::*, px, rgba, Bounds, Div, Pixels, Rgba};
@@ -10,33 +10,21 @@ pub fn alpha(c: u32, a: f32) -> Rgba {
     rgba(c << 8 | (a * 255.).round() as u32)
 }
 
-/// A plate: `card` at its opacity, each corner cut in two [`night::PIXEL_CORNER`] steps, with its
-/// 1 px `stroke` along the edge. Its content goes in as children, as on any div.
+/// A plate: `card` at its opacity, each corner cut in two [`night::PIXEL_CORNER`] steps. Its content goes in as children, as on any div.
 pub fn plate(n: &Night) -> Div {
     // The glass look has no stepped corners: a glass plate round at 16.
     if crate::glass_ui::on() {
         return crate::glass::plate(horizon_theme::glass::radius::POPOVER);
     }
-    cut(
-        night::PIXEL_CORNER,
-        2,
-        Some(alpha(n.card, n.card_alpha)),
-        Some((alpha(n.stroke, n.stroke_alpha), 1.)),
-    )
+    cut(night::PIXEL_CORNER, 2, Some(alpha(n.card, n.card_alpha)))
 }
 
-/// A box of any size whose corners are cut in `steps` steps of `step` px: `fill` inside, and a
-/// `stroke` of the given colour and width along the edge.
-pub fn cut(step: f32, steps: usize, fill: Option<Rgba>, stroke: Option<(Rgba, f32)>) -> Div {
-    let fill = fill
+/// A box of any size whose corners are cut in `steps` steps of `step` px, `fill` inside.
+pub fn cut(step: f32, steps: usize, fill: Option<Rgba>) -> Div {
+    let quads: Vec<_> = fill
         .into_iter()
-        .flat_map(|c| fill_rects(step, steps).into_iter().map(move |r| (r, c)));
-    let stroke = stroke.into_iter().flat_map(|(c, w)| {
-        stroke_rects(step, steps, w)
-            .into_iter()
-            .map(move |r| (r, c))
-    });
-    let quads: Vec<_> = fill.chain(stroke).collect();
+        .flat_map(|c| fill_rects(step, steps).into_iter().map(move |r| (r, c)))
+        .collect();
     div().relative().child(
         canvas(
             |_, _, _| {},
@@ -90,13 +78,6 @@ impl Rect {
         r
     }
 
-    /// A band `w` wide on the left (or right) edge, `inset` from the top and the bottom.
-    fn down(inset: f32, right: bool, w: f32) -> Rect {
-        let mut r = Rect::at(right, false, 0., 0., w, 0.);
-        r.y = (Edge::Start(inset), Edge::End(inset));
-        r
-    }
-
     /// Where it falls in a box with these bounds.
     fn within(self, b: Bounds<Pixels>) -> Bounds<Pixels> {
         let span = |(from, to): (Edge, Edge), start: Pixels, len: Pixels| {
@@ -133,27 +114,6 @@ fn fill_rects(step: f32, steps: usize) -> Vec<Rect> {
     rects
 }
 
-/// The stroke, `w` wide on the fill's outermost pixels: the four edges, and a riser and a tread
-/// per step at each corner.
-fn stroke_rects(step: f32, steps: usize, w: f32) -> Vec<Rect> {
-    let deep = steps as f32 * step;
-    let mut rects = Vec::new();
-    for far in [false, true] {
-        rects.push(Rect::across(deep, far, 0., w));
-        rects.push(Rect::down(deep + w, far, w));
-    }
-    for right in [false, true] {
-        for bottom in [false, true] {
-            for i in 0..steps {
-                let (i, x) = (i as f32, deep - i as f32 * step);
-                rects.push(Rect::at(right, bottom, x, i * step + w, w, step));
-                rects.push(Rect::at(right, bottom, x - step, (i + 1.) * step, step, w));
-            }
-        }
-    }
-    rects
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,17 +136,12 @@ mod tests {
     }
 
     #[test]
-    fn fill_and_stroke_never_overlap_themselves() {
-        for (step, steps, w) in [(4., 2, 1.), (4., 1, 1.), (4., 1, 2.), (2., 2, 1.)] {
+    fn fill_never_overlaps_itself() {
+        for (step, steps) in [(4., 2), (4., 1), (2., 2)] {
             let fill = raster(&fill_rects(step, steps), 40, 30);
-            let stroke = raster(&stroke_rects(step, steps, w), 40, 30);
             assert!(
                 fill.iter().flatten().all(|&c| c <= 1),
                 "fill {step}×{steps}"
-            );
-            assert!(
-                stroke.iter().flatten().all(|&c| c <= 1),
-                "stroke {step}×{steps} w{w}"
             );
         }
     }
@@ -210,45 +165,5 @@ mod tests {
             [Some(8), Some(4), Some(0), Some(8)]
         );
         assert_eq!(fill[0].iter().rposition(|&c| c == 1), Some(31));
-    }
-
-    #[test]
-    fn the_stroke_is_the_fills_outer_edge() {
-        // A 1 px stroke covers exactly the fill's pixels that touch the outside (or the box's edge)
-        // on a side or a corner, and nothing outside the fill.
-        for (step, steps) in [(4., 2), (4., 1), (2., 2)] {
-            let (w, h) = (40, 30);
-            let fill = raster(&fill_rects(step, steps), w, h);
-            let stroke = raster(&stroke_rects(step, steps, 1.), w, h);
-            let inside = |x: i32, y: i32| {
-                x >= 0
-                    && y >= 0
-                    && (x as usize) < w
-                    && (y as usize) < h
-                    && fill[y as usize][x as usize] == 1
-            };
-            for y in 0..h as i32 {
-                for x in 0..w as i32 {
-                    let edge = inside(x, y)
-                        && [
-                            (-1, 0),
-                            (1, 0),
-                            (0, -1),
-                            (0, 1),
-                            (-1, -1),
-                            (1, -1),
-                            (-1, 1),
-                            (1, 1),
-                        ]
-                        .iter()
-                        .any(|(dx, dy)| !inside(x + dx, y + dy));
-                    assert_eq!(
-                        stroke[y as usize][x as usize] == 1,
-                        edge,
-                        "{step}×{steps} at ({x}, {y})"
-                    );
-                }
-            }
-        }
     }
 }

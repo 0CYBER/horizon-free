@@ -130,8 +130,6 @@ impl Launcher {
                 .h(px(92.))
                 .rounded(px(10.))
                 .bg(gpui::rgb(p.page))
-                .border_1()
-                .border_color(gpui::rgb(theme::night::over(p.stroke, 0.3, p.page)))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -143,9 +141,7 @@ impl Launcher {
                         .h(px(14.))
                         .w_full()
                         .rounded(px(4.))
-                        .bg(gpui::rgb(theme::night::over(p.card, p.card_alpha, p.page)))
-                        .border_1()
-                        .border_color(gpui::rgb(theme::night::over(p.stroke, 0.4, p.page))),
+                        .bg(gpui::rgb(theme::night::over(p.card, p.card_alpha, p.page))),
                 )
                 .child(
                     div()
@@ -175,12 +171,7 @@ impl Launcher {
                 .p(px(4.))
                 .rounded(px(14.))
                 .cursor_pointer()
-                .border_2()
-                .border_color(if chosen {
-                    t.accent
-                } else {
-                    gpui::transparent_black()
-                })
+                .when(chosen, |d| d.bg(ui::white(0.10)))
                 .when(!chosen, |d| d.hover(|s| s.bg(ui::white(0.06))))
                 .child(preview)
                 .child(
@@ -305,8 +296,6 @@ impl Launcher {
                 )
                 .size(px(SWATCH))
                 .bg(face)
-                .border_2()
-                .border_color(if chosen { t.ink } else { t.outline })
                 .cursor_pointer()
                 .when(chosen, |d| {
                     d.flex()
@@ -736,7 +725,6 @@ impl Launcher {
         let current = self.settings.accent.hue();
         let area = self.hue_area.clone();
         let ink = t.ink;
-        let outline = t.outline;
         // Hues per painted quad: 60 of them, fine enough at this width.
         const STEPS: usize = 60;
         div()
@@ -744,8 +732,6 @@ impl Launcher {
             .flex_none()
             .w(px(STRIP))
             .h(px(SWATCH))
-            .border_2()
-            .border_color(outline)
             .cursor_pointer()
             .child(
                 canvas(

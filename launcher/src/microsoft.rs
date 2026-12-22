@@ -50,10 +50,10 @@ pub(super) fn logo(size: f32) -> Div {
 
 /// The button, in the dark or light form the launcher's look calls for.
 pub(super) fn sign_in_button(id: &'static str, t: &Theme) -> Stateful<Div> {
-    let (fill, ink, border) = if t.dark {
-        (0x2f2f2f, 0xffffff, None)
+    let (fill, ink) = if t.dark {
+        (0x2f2f2f, 0xffffff)
     } else {
-        (0xffffff, 0x5e5e5e, Some(0x8c8c8c))
+        (0xffffff, 0x5e5e5e)
     };
     div()
         .id(id)
@@ -64,7 +64,6 @@ pub(super) fn sign_in_button(id: &'static str, t: &Theme) -> Stateful<Div> {
         .h(px(41.))
         .px(px(12.))
         .bg(gpui::rgb(fill))
-        .when_some(border, |d, b| d.border_1().border_color(gpui::rgb(b)))
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
         .child(symbol())

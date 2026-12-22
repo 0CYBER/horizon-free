@@ -13,6 +13,7 @@ impl Render for Launcher {
                 .children(titlebar::render(&t, window))
                 .child(specimen::render(&t));
         }
+        motion::begin_frame();
         if std::mem::take(&mut self.restyle) {
             self.theme = self.settings_theme(window);
         }
@@ -154,14 +155,12 @@ impl Render for Launcher {
             }
             self.backdrop.update(cx, |b, cx| b.set(pushed.back, cx));
         }
-        // Dark: the glass frame over the scene; Light keeps the night one over the dawn.
+        // Dark: the glass frame over the scene, grounded on one pane; Light keeps the night one
+        // over the dawn.
         let (topbar, sidebar) = if t.glass {
             (
                 self.glass_topbar(window, cx),
-                self.glass_rail(window, cx)
-                    .ml(px(frame::MARGIN))
-                    .mb(px(frame::MARGIN))
-                    .into_any_element(),
+                self.glass_rail(window, cx).into_any_element(),
             )
         } else {
             (self.topbar(cx), self.sidebar(window, cx).into_any_element())
@@ -171,30 +170,21 @@ impl Render for Launcher {
         } else {
             None
         };
+        // Past the page's top or end it is pulled a little further, then springs back.
+        let pull = self.rubber.shown(window);
         let page = self
             .content_scroll
-            .wrap(
+            .wrap_watching(
                 div()
                     .id("content")
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    // A scrolled page is drawn from its layer, not
-                    // rendered: the Mods page's card asks, once the
-                    // offset has moved, whether it must follow.
-                    .on_scroll(cx.listener(|this, _: &gpui::ScrollEvent, window, cx| {
-                        if this.page != Page::Mods {
-                            return;
-                        }
-                        cx.on_next_frame(window, |this, _, cx| {
-                            if this.mods_sticky.moved(&this.content_scroll.handle) {
-                                cx.notify();
-                            }
-                        });
-                    }))
                     .child(
                         div()
+                            .relative()
+                            .top(px(pull))
                             .flex()
                             .w_full()
                             .min_w_0()
@@ -210,10 +200,49 @@ impl Render for Launcher {
                             .child(content),
                     ),
                 &t,
+                // A scrolled page is drawn from its layer, not
+                // rendered: the Mods page's card asks, once the
+                // offset has moved, whether it must follow. This hears
+                // the steps that move the page too, so a flick that
+                // crosses the edge bounces.
+                cx.listener(|this, ev: &gpui::ScrollEvent, window, cx| {
+                    let handle = &this.content_scroll.handle;
+                    let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
+                    // Where the step found the page, before it moved it.
+                    let (offset, max) = (
+                        this.content_scroll.wheel_before(),
+                        f32::from(handle.max_offset().y),
+                    );
+                    let precise = matches!(ev.delta, gpui::ScrollDelta::Pixels(_));
+                    let redraw = this.rubber.scroll(dy, ev.touch_phase, precise, offset, max);
+                    // A drag back that went to giving back the pull: the page, which gpui
+                    // already moved by the whole step, keeps only what was left of it.
+                    let held = this.rubber.take_held();
+                    if held != 0. {
+                        let x = handle.offset().x;
+                        let y = (offset + dy - held).clamp(-max.max(0.), 0.);
+                        handle.set_offset(gpui::point(x, px(y)));
+                    }
+                    if redraw || held != 0. {
+                        // Asked for on the next frame: a notify sent while this event
+                        // scrolled the page counts as part of that scroll and draws from
+                        // the page's layer, so a flick meeting the edge would not bounce.
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                    if this.page != Page::Mods {
+                        return;
+                    }
+                    cx.on_next_frame(window, |this, _, cx| {
+                        if this.mods_sticky.moved(&this.content_scroll.handle) {
+                            cx.notify();
+                        }
+                    });
+                }),
             )
             .flex_1()
             .min_h_0()
-            .when(t.glass, |d| d.mt(px(crate::glass::CONTENT_INSET)));
+            .when(t.glass, |d| d.mt(px(crate::glass::CONTENT_INSET)))
+            .child(self.rubber_lift(cx));
         let mut root = div()
             .id("root")
             .track_focus(&self.root_focus)
@@ -294,6 +323,8 @@ impl Render for Launcher {
                     .flex()
                     .flex_col()
                     .size_full()
+                    // The bar and the rail are one solid frame along the window's top and left;
+                    // the page lies on the scene inside it, its corner rounded into the frame.
                     .child(topbar)
                     // The page keeps the collapsed rail's room; the rail opens over it, so the
                     // page never moves or squeezes when the pointer reaches for an instance.
@@ -303,8 +334,16 @@ impl Render for Launcher {
                             .flex()
                             .flex_1()
                             .min_h_0()
-                            .child(div().flex_none().w(px(frame::MARGIN + frame::RAIL)))
+                            .child(div().flex_none().w(px(frame::RAIL)))
                             .child(div().flex().flex_col().flex_1().min_w_0().child(page))
+                            // The page's corner rounds into the frame; the opening rail covers it.
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(frame::RAIL))
+                                    .child(crate::glass::fillet()),
+                            )
                             .child(
                                 div()
                                     .absolute()
@@ -337,8 +376,13 @@ impl Render for Launcher {
         if let Some(dialog) = self.instance_dialog(cx) {
             root = root.child(dialog);
         }
-        if t.glass && self.page == Page::Settings {
-            root = root.child(self.settings_dialog(cx));
+        if t.glass {
+            // Settings eases in over the page it opened from, and back out as it closes.
+            let open = self.page == Page::Settings;
+            let p = motion::toward("settings-dialog", open, motion::PAGE);
+            if open || p > 0. {
+                root = root.child(self.settings_dialog(p, !open, cx));
+            }
         }
         if let Some(panel) = self.native_log_panel(cx) {
             root = root.child(panel);
@@ -364,7 +408,7 @@ impl Render for Launcher {
         }
         root = root.children(self.build_import_consent(window, cx));
         root = root.children(self.toast_float());
-        div()
+        let launcher = div()
             .flex()
             .flex_col()
             .relative()
@@ -372,7 +416,10 @@ impl Render for Launcher {
             .children(titlebar::render(&t, window))
             .children(self.settings_save_notice(cx))
             .child(root.flex_1().min_h_0())
-            .children(titlebar::resize_handles(window))
+            .children(titlebar::resize_handles(window));
+        // Last, once everything this frame draws has asked for its motion.
+        motion::end_frame(window);
+        launcher
     }
 }
 
@@ -390,6 +437,35 @@ pub(crate) struct Pushed {
 }
 
 impl Launcher {
+    /// Hears the finger leave the trackpad wherever the pointer is: the page's own scroll
+    /// listener hears only what lands over it, and a pull let go over the rail must still
+    /// spring back ([`glide::Rubber::lift`]). Paints nothing.
+    fn rubber_lift(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let this = this.clone();
+                window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, _, cx| {
+                    if phase.bubble()
+                        && matches!(
+                            ev.touch_phase,
+                            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled
+                        )
+                    {
+                        let _ = this.update(cx, |l, cx| {
+                            if l.rubber.lift() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size(px(0.))
+    }
+
     /// `horizon-launcher benchmark`: scroll the page a little on every frame, back to the top at
     /// the bottom, so the frame times measure scrolling.
     pub(crate) fn bench_scroll(&mut self, window: &mut Window) {

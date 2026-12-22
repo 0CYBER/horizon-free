@@ -618,7 +618,6 @@ impl Launcher {
                             .px(px(14.))
                             .py(px(7.))
                             .cursor_pointer()
-                            .hover(|s| s.border_color(ui::white(ui::edge::HOVER)))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_settings_updates(window, cx);
                             }))

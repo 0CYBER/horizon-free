@@ -8,17 +8,13 @@ pub(crate) enum Kind {
     Ghost,
 }
 
-/// The element under the pointer and the one it just left, with when that happened. Hover
-/// backgrounds ease in and out from these rather than snapping.
+/// The element under the pointer. Hover looks ease in and out from it ([`motion::toward`])
+/// rather than snapping.
 pub(crate) struct HoverState {
-    on: Option<(SharedString, Instant)>,
-    off: Option<(SharedString, Instant)>,
+    on: Option<SharedString>,
 }
 
-pub(crate) static HOVER: Mutex<HoverState> = Mutex::new(HoverState {
-    on: None,
-    off: None,
-});
+pub(crate) static HOVER: Mutex<HoverState> = Mutex::new(HoverState { on: None });
 
 pub(crate) fn track_hover(el: Stateful<Div>, id: SharedString) -> Stateful<Div> {
     el.on_hover(move |hovered, window, _| note_hover(&id, *hovered, window))
@@ -35,21 +31,17 @@ fn hover_is_in(hover: &Mutex<HoverState>, id: &SharedString) -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .on
         .as_ref()
-        .is_some_and(|(h, _)| h == id)
+        .is_some_and(|h| h == id)
 }
 
 /// Records that `id` is now hovered or not, for [`hover_fade`]: an element whose own hover
 /// listener does more calls it.
 pub(crate) fn note_hover(id: &SharedString, hovered: bool, window: &mut Window) {
     let mut state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
-    let is_on = state.on.as_ref().is_some_and(|(h, _)| h == id);
+    let is_on = state.on.as_ref().is_some_and(|h| h == id);
     if hovered && !is_on {
-        state.off = state.on.take();
-        let at = Instant::now();
-        state.on = Some((id.clone(), at));
-        glass_ui::note_hover_since(id, at);
+        state.on = Some(id.clone());
     } else if !hovered && is_on {
-        state.off = Some((id.clone(), Instant::now()));
         state.on = None;
     }
     window.refresh();
@@ -81,75 +73,38 @@ pub(crate) fn hover_fade(
     hover_ease(id, layer, paint, horizon_theme::QUICK)
 }
 
-/// [`hover_fade`] on any motion: the spring for the site's moving parts, QUICK for colour.
+/// [`hover_fade`] on any motion: the spring for the site's moving parts, QUICK for colour. A
+/// leave partway through turns back from wherever the layer had got to ([`motion::toward`]).
 pub(crate) fn hover_ease(
     id: &SharedString,
     layer: impl FnOnce() -> Div,
     paint: impl Fn(Div, f32) -> Div + 'static,
     on: horizon_theme::Motion,
 ) -> AnyElement {
-    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
-    // Each transition gets its own animation id, from when it started, so it plays once.
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let start = *START.get_or_init(Instant::now);
-    let key = |dir: &str, at: Instant| {
-        ElementId::named_usize(format!("{id}-{dir}"), (at - start).as_micros() as usize)
-    };
-    let ease = move || motion::eased(on);
-    if let Some((_, at)) = state.on.as_ref().filter(|(h, _)| h == id) {
-        return layer()
-            .with_animation(key("in", *at), ease(), paint)
-            .into_any_element();
+    let hovered = hover_is(id);
+    let t = motion::toward(&format!("{id}-{}", on.name), hovered, on);
+    if !hovered && t <= 0. {
+        // Not hovered: nothing to draw (out of the flow, so it takes no gap either).
+        return div().absolute().into_any_element();
     }
-    if let Some((_, at)) = state
-        .off
-        .as_ref()
-        .filter(|(h, at)| h == id && at.elapsed() < on.duration())
-    {
-        return layer()
-            .with_animation(key("out", *at), ease(), move |d, t| paint(d, 1. - t))
-            .into_any_element();
-    }
-    // Not hovered: nothing to draw (out of the flow, so it takes no gap either).
-    div().absolute().into_any_element()
+    paint(layer(), t).into_any_element()
 }
 
 /// The element `el` itself — not a layer inside it — eased between its rest and hovered looks on
 /// the spring, as the site's cards lift: `paint` draws it at a strength from 0 (rest) to 1
-/// (hovered), and the change plays out in reverse when the pointer leaves. `el` is made
-/// `relative()`, so a `top` offset moves it without moving its neighbours.
+/// (hovered), and a leave turns back from wherever it had got to. `el` is made `relative()`, so a
+/// `top` offset moves it without moving its neighbours.
 pub(crate) fn hover_move(
     id: &SharedString,
     el: Stateful<Div>,
     paint: impl Fn(Stateful<Div>, f32) -> Stateful<Div> + 'static,
 ) -> AnyElement {
-    let state = HOVER.lock().unwrap_or_else(|e| e.into_inner());
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let start = *START.get_or_init(Instant::now);
-    let key = |dir: &str, at: Instant| {
-        ElementId::named_usize(
-            format!("{id}-move-{dir}"),
-            (at - start).as_micros() as usize,
-        )
-    };
-    let spring = motion::eased(motion::SPRING);
-    if let Some((_, at)) = state.on.as_ref().filter(|(h, _)| h == id) {
-        return el
-            .relative()
-            .with_animation(key("in", *at), spring, paint)
-            .into_any_element();
+    let hovered = hover_is(id);
+    let t = motion::toward(&format!("{id}-move"), hovered, motion::SPRING);
+    if !hovered && t == 0. {
+        return el.into_any_element();
     }
-    if let Some((_, at)) = state
-        .off
-        .as_ref()
-        .filter(|(h, at)| h == id && at.elapsed() < motion::SPRING.duration())
-    {
-        return el
-            .relative()
-            .with_animation(key("out", *at), spring, move |d, t| paint(d, 1. - t))
-            .into_any_element();
-    }
-    el.into_any_element()
+    paint(el.relative(), t).into_any_element()
 }
 
 thread_local! {
@@ -392,15 +347,11 @@ pub(crate) fn button(
         .font_weight(FontWeight::MEDIUM);
     let face = match kind {
         Kind::Primary => face
-            .border_2()
-            .border_color(t.outline)
             .children(blocks::edges(t.face_bevel, t.face_lip, theme::LIP))
             .bg(t.face)
             .hover(move |s| s.bg(hover_bg))
             .text_color(t.on_face),
         Kind::Secondary => face
-            .border_2()
-            .border_color(t.outline)
             .children(blocks::edges(t.button_bevel, t.lip, theme::LIP))
             .bg(t.button)
             .hover(move |s| s.bg(hover_bg))
@@ -546,8 +497,6 @@ pub(crate) fn switch_face(id: impl Into<SharedString>, on: bool, t: &Theme) -> S
         .flex_none()
         .w(px(44.))
         .h(px(24.))
-        .border_2()
-        .border_color(t.outline)
         .cursor_pointer()
         .bg(if on { t.face } else { t.well })
         .child(
@@ -608,8 +557,6 @@ pub(crate) fn segments<T: Copy + PartialEq + 'static>(
         .flex_none()
         .p(px(2.))
         .gap(px(2.))
-        .border_2()
-        .border_color(t.outline)
         .bg(t.well)
         .children(options.iter().map(|&(value, label)| {
             let active = current == value;
@@ -916,7 +863,6 @@ pub(crate) fn slot_row(
             .child(
                 glass_ui::setting_row(name, detail, right)
                     .p_0()
-                    .border_0()
                     .bg(gpui::transparent_black())
                     .flex_1(),
             );
@@ -1187,8 +1133,7 @@ mod tests {
         let id: SharedString = "poisoned-hover-probe".into();
         let other: SharedString = "not-hovered".into();
         let hover = std::sync::Mutex::new(HoverState {
-            on: Some((id.clone(), Instant::now())),
-            off: None,
+            on: Some(id.clone()),
         });
         assert!(hover_is_in(&hover, &id));
         poison_lock(&hover);

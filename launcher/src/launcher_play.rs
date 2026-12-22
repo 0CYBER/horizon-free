@@ -338,8 +338,6 @@ impl Launcher {
                         plate(&t)
                             .bg(t.surface)
                             .rounded(px(16.))
-                            .border_1()
-                            .border_color(t.rule)
                             .shadow_lg()
                     }
                     .w(px(520.))

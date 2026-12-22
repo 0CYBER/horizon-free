@@ -315,8 +315,6 @@ impl Launcher {
                         .overflow_scroll()
                         .p(px(12.))
                         .rounded(px(radius::CONTROL))
-                        .border_1()
-                        .border_color(white(ui::edge::STRONG))
                         .bg(gpui::black().opacity(0.25))
                         .font_family(theme::MONO)
                         .text_size(px(12.))

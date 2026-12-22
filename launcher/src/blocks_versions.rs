@@ -124,8 +124,6 @@ impl Launcher {
             .py(px(14.))
             .px(px(16.))
             .bg(t.panel)
-            .border_2()
-            .border_color(t.outline)
             .children(blocks::edges(t.bevel, t.lip, theme::BEVEL))
             .child(
                 div()
@@ -512,8 +510,7 @@ impl Launcher {
                         .gap(px(12.))
                         .p(px(18.))
                         .bg(t.panel)
-                        .border_2()
-                        .border_color(if *outdated { t.danger } else { t.outline })
+                        .when(*outdated, |d| d.border_2().border_color(t.danger))
                         .children(blocks::edges(t.bevel, t.lip, theme::BEVEL))
                         .child(head)
                         .children(banner)
@@ -685,8 +682,7 @@ impl Launcher {
             .py(px(14.))
             .px(px(16.))
             .bg(t.panel)
-            .border_2()
-            .border_color(if outdated { t.danger } else { t.outline })
+            .when(outdated, |d| d.border_2().border_color(t.danger))
             .children(blocks::edges(t.bevel, t.lip, theme::BEVEL))
             .child(hover_layer(&id, t.raised, 0., 0.))
             .child(

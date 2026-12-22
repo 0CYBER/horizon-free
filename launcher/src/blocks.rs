@@ -88,8 +88,6 @@ pub fn panel(t: &Theme) -> Div {
     div()
         .relative()
         .bg(t.panel)
-        .border_2()
-        .border_color(t.outline)
         .children(edges(t.bevel, t.lip, theme::BEVEL))
 }
 
@@ -106,8 +104,6 @@ pub fn badge(label: impl Into<SharedString>, color: Hsla, t: &Theme) -> Div {
         .h(px(22.))
         .px(px(8.))
         .bg(color.opacity(tint))
-        .border_2()
-        .border_color(t.outline)
         .child(div().size(px(6.)).bg(color))
         .child(
             pixel(12., FontWeight::MEDIUM)
@@ -140,9 +136,6 @@ pub fn tabs<T: Copy + PartialEq + 'static>(
                 .gap(px(8.))
                 .h(px(if open { 42. } else { 38. }))
                 .px(px(14.))
-                .border_2()
-                .border_b_0()
-                .border_color(t.outline)
                 .cursor_pointer()
                 .bg(if open { t.panel } else { t.side })
                 .child(
@@ -178,8 +171,6 @@ pub fn slot(source: Option<ImageSource>, name: &str, size: f32, t: &Theme) -> Di
         .justify_center()
         .size(px(size))
         .overflow_hidden()
-        .border_2()
-        .border_color(t.outline)
         .bg(t.well);
     match source {
         Some(source) => frame.child(img(source).size(px(size - 4.)).object_fit(ObjectFit::Cover)),

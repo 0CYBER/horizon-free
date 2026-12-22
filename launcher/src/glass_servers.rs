@@ -525,8 +525,6 @@ impl Launcher {
             .px(px(24.))
             .py(px(28.))
             .rounded(px(radius::ROW))
-            .border_1()
-            .border_color(white(0.08))
             .bg(white(0.03))
             .child(ui::icon("computer", 32., white(ink::DIM)))
             .child(

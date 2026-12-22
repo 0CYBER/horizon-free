@@ -288,9 +288,11 @@ impl Launcher {
             .h(px(theme::FIELD + 4.))
             .px(px(12.))
             .overflow_hidden()
-            .border_2()
-            .border_color(if focused { t.accent } else { t.outline })
-            .bg(t.well)
+            .bg(if focused {
+                t.accent.opacity(0.12)
+            } else {
+                t.well
+            })
             .text_size(px(theme::UI.px))
             .cursor_text()
             .child(line_edit::content(

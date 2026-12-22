@@ -480,8 +480,6 @@ impl Launcher {
             .iter()
             .find(|e| e.id == id)
             .map_or("", |e| e.hash.as_str());
-        let line = (item.as_ref().and_then(|i| i.tag))
-            .map(|g| gpui::rgb(u32::from_be_bytes([0, g.line[0], g.line[1], g.line[2]])));
         let mark = item.map(|i| {
             let key = format!("{id}@shop{size}");
             (self.wardrobe_marks)
@@ -513,7 +511,6 @@ impl Launcher {
                     .child(me.name.clone()),
             )
             .children(mark.map(|m| gpui::img(m).size(px(16. * size))))
-            .when_some(line, |d, c| d.border_b_2().border_color(c))
     }
 
     /// A tile: the thing drawn on its colour, its name, its price; lifted under the pointer.
@@ -544,7 +541,6 @@ impl Launcher {
         div().w(px(w)).h(px(h)).child(
             keyboard(div().id(SharedString::from(format!("shop-tile-{id}"))), &t)
                 .relative()
-                .when(up, |d| d.top(px(-6.)))
                 .flex()
                 .flex_col()
                 .w(px(w))
@@ -553,13 +549,6 @@ impl Launcher {
                 .rounded(px(radius::PANEL))
                 .cursor_pointer()
                 .children(ground(colour, if up { 0.5 } else { 0.36 }))
-                .border_1()
-                .border_color(if up {
-                    colour.opacity(0.9)
-                } else {
-                    ui::white(0.10)
-                })
-                .when(up, |d| d.shadow_lg())
                 .child(
                     div()
                         .flex()
@@ -769,8 +758,6 @@ impl Launcher {
                         gpui::linear_color_stop(accent.opacity(0.34), 1.),
                     )),
             )
-            .border_1()
-            .border_color(ui::white(0.12))
             .child(
                 div()
                     .flex_none()
@@ -863,8 +850,6 @@ impl Launcher {
             .overflow_hidden()
             .rounded(px(radius::MODAL))
             .children(ground(colour, 0.36))
-            .border_1()
-            .border_color(ui::white(0.10))
             .child(name_tag)
             .child(div().w(px(VIEW.0)).h(px(VIEW.1)).children(
                 viewer.map(|v| viewer::frame(v, VIEW, self.shop.dragging, Self::shop_drag(cx))),
@@ -952,8 +937,6 @@ impl Launcher {
             .relative()
             .rounded(px(radius::LARGE))
             .children(ground(colour, 0.3))
-            .border_1()
-            .border_color(ui::white(0.08))
             .child(
                 div()
                     .flex()

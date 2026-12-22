@@ -74,8 +74,6 @@ impl Launcher {
                         .max_w(px(560.))
                         .p(px(20.))
                         .rounded(px(16.))
-                        .border_1()
-                        .border_color(t.danger.opacity(0.45))
                         .bg(t.danger.opacity(0.08))
                         .child(
                             div()

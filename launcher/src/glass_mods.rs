@@ -259,7 +259,7 @@ impl Launcher {
             }));
         let mut wrap = div().relative().flex_none().child(button);
         if open {
-            let mut menu = ui::popover(220.)
+            let mut menu = ui::drop_in("mods-sort-menu", ui::popover(220.))
                 .id("mods-sort-menu")
                 .occlude()
                 .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -351,8 +351,6 @@ impl Launcher {
                 .px(px(14.))
                 .py(px(12.))
                 .rounded(px(radius::ROW))
-                .border_1()
-                .border_color(ui::warn())
                 .child(ui::dot(ui::Tone::Warn).mt(px(6.)))
                 .child(
                     div()
@@ -417,8 +415,17 @@ impl Launcher {
             let checking = m.checking(&p);
             let can_install =
                 !installed && !checking && m.busy.is_none() && m.support(&p).installable();
+            // Installed comes in where the button was: a fade and a slide from the right.
+            let arrived = motion::became(
+                &format!("mods-row-installed-{}", p.id),
+                installed,
+                motion::SPRING,
+            );
             let action: AnyElement = if installed {
                 div()
+                    .relative()
+                    .left(px(10. * (1. - arrived)))
+                    .opacity(arrived.clamp(0., 1.))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -431,6 +438,15 @@ impl Launcher {
                             .child(tr("Installed")),
                     )
                     .into_any_element()
+            } else if busy && !checking {
+                let fraction = m.busy.as_ref().map(|b| b.2);
+                ui::progress_button(
+                    format!("mods-row-install-{}", p.id),
+                    tr("Installing…"),
+                    fraction,
+                    32.,
+                )
+                .into_any_element()
             } else if busy || checking || m.support(&p).installable() {
                 let label = if installed {
                     tr("Installed")
@@ -688,6 +704,7 @@ impl Launcher {
         let support = m.support(&p);
         let entry = m.entry(&p).cloned();
         let busy = m.busy.as_ref().map(|b| b.0.clone());
+        let fraction = m.busy.as_ref().map(|b| b.2);
         let checking = m.checking(&p);
         let mut by = Vec::new();
         if !p.author.is_empty() {
@@ -777,20 +794,15 @@ impl Launcher {
                 cx.notify();
             }))
             .into_any_element()
-        } else if busy.as_deref() == Some(p.id.as_str()) || checking {
-            ui::quiet(
-                "mods-detail-wait",
-                if checking {
-                    tr("Checking…")
-                } else {
-                    tr("Installing…")
-                },
-                44.,
-                &t,
-            )
-            .w_full()
-            .opacity(0.6)
-            .into_any_element()
+        } else if checking {
+            ui::quiet("mods-detail-wait", tr("Checking…"), 44., &t)
+                .w_full()
+                .opacity(0.6)
+                .into_any_element()
+        } else if busy.as_deref() == Some(p.id.as_str()) {
+            ui::progress_button("mods-detail-wait", tr("Installing…"), fraction, 44.)
+                .w_full()
+                .into_any_element()
         } else if support.installable() {
             let label = if p.kind == PackKind::Modpack {
                 tr("Import as an instance").to_string()

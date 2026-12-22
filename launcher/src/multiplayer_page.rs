@@ -251,8 +251,6 @@ impl Launcher {
             .items_center()
             .justify_center()
             .size(px(48.))
-            .border_2()
-            .border_color(t.outline)
             .bg(t.well);
         let picture = match icon {
             Some(image) => picture.child(gpui::img(image).size(px(44.))),

@@ -81,7 +81,8 @@ struct Command {
 impl Launcher {
     /// ⌘K: the palette opens, or closes when it is open.
     pub(super) fn palette_toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.take().is_some() {
+        if let Some(open) = self.palette.take() {
+            self.palette_leaving = Some(open);
             window.focus(&self.root_focus, cx);
             return;
         }
@@ -91,7 +92,10 @@ impl Launcher {
     }
 
     fn palette_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = None;
+        // Kept a moment, to ease out as it came in.
+        if let Some(open) = self.palette.take() {
+            self.palette_leaving = Some(open);
+        }
         window.focus(&self.root_focus, cx);
     }
 
@@ -212,6 +216,35 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        if self.palette.is_some() {
+            self.palette_leaving = None;
+            let p = motion::toward("palette", true, motion::POP);
+            return self.palette_layer(p, false, window, cx);
+        }
+        // Closed: it eases out as it came in, drawn from what it held when it closed.
+        let p = motion::toward("palette", false, motion::POP);
+        if p <= 0. {
+            self.palette_leaving = None;
+            return None;
+        }
+        let ghost = self.palette_leaving.take()?;
+        self.palette = Some(ghost);
+        let layer = self.palette_layer(p, true, window, cx);
+        self.palette_leaving = self.palette.take();
+        layer
+    }
+
+    /// The palette over the dimmed launcher, `shown` of the way in (0 to 1). `leaving`: it is
+    /// easing out, and takes no presses.
+    fn palette_layer(
+        &mut self,
+        shown: f32,
+        leaving: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let rise = motion::POP_RISE * (1. - shown);
+        let shown = shown.clamp(0., 1.);
         let p = self.palette.as_ref()?;
         let t = self.theme;
         let raw = p.query.text().to_string();
@@ -350,6 +383,8 @@ impl Launcher {
         // The card is glass over the dimmed launcher (`hzl-glass` over the scrim): its piece of
         // the scene under the same dimming, and the plates' 6 % white.
         let card = ui::dialog_plate(20.)
+            .top(px(-rise))
+            .opacity(shown)
             .id("palette")
             .occlude()
             .w(px(560_f32.min(w - 32.)))
@@ -369,7 +404,15 @@ impl Launcher {
                 .pt(px(h * 0.14))
                 .occlude()
                 .on_scroll(|_, _, cx| cx.stop_propagation())
-                .child(ui::scrim_backdrop())
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .opacity(shown)
+                        .child(ui::scrim_backdrop()),
+                )
                 .child(
                     div()
                         .absolute()
@@ -377,6 +420,7 @@ impl Launcher {
                         .left_0()
                         .size_full()
                         .bg(ui::scrim())
+                        .opacity(shown)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -385,7 +429,11 @@ impl Launcher {
                             }),
                         ),
                 )
-                .child(card),
+                .child(card)
+                // Easing out, it is already closed: a cover takes the presses meant for it.
+                .when(leaving, |d| {
+                    d.child(div().absolute().top_0().left_0().size_full().occlude())
+                }),
         )
     }
 }
