@@ -1634,6 +1634,31 @@ impl Chunk {
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         biome_in_sections(self.min_y, &self.sections, x, y, z)
     }
+    /// If every Y quart corner that `BiomeZoom::quart_at_block` can choose for block `y`
+    /// (after `qy << 2` is clamped to `min_y..=max_y`) lands in section(s) of this chunk
+    /// that share a single uniform biome, returns that biome id without mixing.
+    ///
+    /// Callers must already know that the X and Z Voronoi corners stay inside this chunk
+    /// (`BiomeZoom::stays_in_column`).
+    #[inline]
+    pub fn uniform_zoomed_biome_y(&self, y: i32, min_y: i32, max_y: i32) -> Option<u16> {
+        let n = self.sections.len();
+        if n == 0 {
+            return None;
+        }
+        let max_rel = (n as i32) * 16 - 1;
+        let qy0 = y.wrapping_sub(2) >> 2;
+        let qy1 = qy0.wrapping_add(1);
+        let y0 = (qy0 << 2).clamp(min_y, max_y);
+        let y1 = (qy1 << 2).clamp(min_y, max_y);
+        let s0 = (y0.wrapping_sub(self.min_y).clamp(0, max_rel) >> 4) as usize;
+        let b0 = self.sections[s0].biomes.single_value()?;
+        let s1 = (y1.wrapping_sub(self.min_y).clamp(0, max_rel) >> 4) as usize;
+        if s0 != s1 && self.sections[s1].biomes.single_value() != Some(b0) {
+            return None;
+        }
+        Some(b0 as u16)
+    }
     /// Whether the column holds a biome per block (from a 26.4 server) rather than per quart cell:
     /// its biomes are read as they are, with no zoom.
     pub fn block_biomes(&self) -> bool {
@@ -2503,5 +2528,69 @@ mod tests {
                 .as_ref()
                 .is_none_or(|map| !map.contains_key(&live_key))
         );
+    }
+
+    #[test]
+    fn uniform_zoomed_biome_y_matches_full_zoom_across_sections() {
+        use horizon_core::{biome::BiomeZoom, position::BlockPos};
+
+        // Test both Overworld (-64..=319) and Nether (0..=255 in a -64..320 column).
+        let mut chunk = Chunk::empty(-3, 2);
+        // Make each section hold a distinct uniform biome, except section 6 (mixed)
+        // and sections 8..=9 (same uniform biome 42 to exercise cross-section fast path).
+        for (i, sec) in chunk.sections.iter_mut().enumerate() {
+            let s = Arc::make_mut(sec);
+            let biome = if i == 8 || i == 9 { 42 } else { i as u32 + 1 };
+            s.biomes = PalettedContainer::new(Strategy::biomes(64), biome);
+        }
+        Arc::make_mut(&mut chunk.sections[6]).biomes.set(0, 99);
+
+        let zoom = BiomeZoom::new(0x5eed_1234_i64);
+        for &(min_y, max_y) in &[(-64, 319), (0, 255)] {
+            for lx in 2..=13 {
+                for lz in 2..=13 {
+                    let x = chunk.x * 16 + lx;
+                    let z = chunk.z * 16 + lz;
+                    for y in (min_y - 4)..=(max_y + 4) {
+                        let block = BlockPos::new(x, y, z);
+                        assert!(BiomeZoom::stays_in_column(block));
+                        let [qx, qy, qz] = zoom.quart_at_block(block);
+                        let expected = chunk.biome(qx << 2, (qy << 2).clamp(min_y, max_y), qz << 2);
+                        if let Some(fast) = chunk.uniform_zoomed_biome_y(y, min_y, max_y) {
+                            assert_eq!(
+                                fast, expected,
+                                "mismatch at ({x},{y},{z}) range {min_y}..={max_y}"
+                            );
+                        }
+                    }
+                }
+            }
+            // Cross-section seam between sections 8 and 9 (both biome 42) must hit fast path.
+            let seam_y = chunk.min_y() + 9 * 16;
+            for y in (seam_y - 2)..=(seam_y + 2) {
+                assert_eq!(chunk.uniform_zoomed_biome_y(y, min_y, max_y), Some(42));
+            }
+            // Mixed section 6 must return None inside section 6.
+            let mixed_y = chunk.min_y() + 6 * 16 + 8;
+            assert_eq!(chunk.uniform_zoomed_biome_y(mixed_y, min_y, max_y), None);
+            // Extreme y values must stay bit-exact with wrapped qy << 2 clamping.
+            let x = chunk.x * 16 + 8;
+            let z = chunk.z * 16 + 8;
+            for y in [i32::MIN, i32::MIN + 1, i32::MAX - 1, i32::MAX] {
+                let [qx, qy, qz] = zoom.quart_at_block(BlockPos::new(x, y, z));
+                let expected = chunk.biome(qx << 2, (qy << 2).clamp(min_y, max_y), qz << 2);
+                if let Some(fast) = chunk.uniform_zoomed_biome_y(y, min_y, max_y) {
+                    assert_eq!(fast, expected, "extreme y={y} range {min_y}..={max_y}");
+                }
+            }
+        }
+        // Single-entry Palette::List (from_wire) must hit single_value(); multi-entry must not.
+        let one_list =
+            PalettedContainer::from_wire(Strategy::biomes(64), 1, vec![19], vec![0]).unwrap();
+        assert_eq!(one_list.bits(), 1);
+        assert_eq!(one_list.single_value(), Some(19));
+        let two_list =
+            PalettedContainer::from_wire(Strategy::biomes(64), 1, vec![19, 20], vec![0]).unwrap();
+        assert_eq!(two_list.single_value(), None);
     }
 }

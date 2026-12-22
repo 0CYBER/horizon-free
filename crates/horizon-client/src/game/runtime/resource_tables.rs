@@ -59,6 +59,12 @@ impl Resources {
     pub(super) fn mob_types(&self) -> &HashMap<String, Arc<MobType>> {
         &self.rest().mob_types
     }
+    pub(super) fn spawn_mob_types(
+        &self,
+    ) -> &horizon_client::fast_hash::FxHashMap<String, horizon_client::mobs::spawn_selection::MobType>
+    {
+        &self.rest().spawn_mob_types
+    }
     pub(super) fn mob_data(&self) -> &horizon_client::mobs::MobData {
         &self.rest().mob_data
     }

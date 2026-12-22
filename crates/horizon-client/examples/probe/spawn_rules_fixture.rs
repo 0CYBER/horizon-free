@@ -139,7 +139,7 @@ impl NaturalLevel for Column<'_> {
         _x: i32,
         _y: i32,
         _z: i32,
-    ) -> Option<&HashMap<String, Vec<horizon_client::biome::SpawnEntry>>> {
+    ) -> Option<&horizon_client::biome::BiomeSpawns> {
         None
     }
     fn spawn_cost(&self, _entity: &str, _x: i32, _y: i32, _z: i32) -> Option<SpawnCost> {
@@ -147,6 +147,9 @@ impl NaturalLevel for Column<'_> {
     }
     fn creature_probability(&self, _x: i32, _y: i32, _z: i32) -> f32 {
         0.0
+    }
+    fn chunk_has_structures(&self, _x: i32, _z: i32) -> bool {
+        false
     }
     fn structures_at(
         &self,

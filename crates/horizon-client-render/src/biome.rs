@@ -78,10 +78,15 @@ pub fn parse_costs(costs: &Value) -> HashMap<String, SpawnCost> {
         .collect()
 }
 
+mod spawns;
+pub use spawns::{
+    BiomeSpawns, SPAWN_CATEGORY_COUNT, SPAWN_CATEGORY_NAMES, SpawnList, spawn_category_index,
+};
+
 #[derive(Clone, Debug)]
 pub struct BiomeInfo {
-    /// `natural_mob_spawns` by category (creature, monster, ...).
-    pub spawns: HashMap<String, Vec<SpawnEntry>>,
+    /// `natural_mob_spawns` indexed by `MobCategory` (monster, creature, ...).
+    pub spawns: BiomeSpawns,
     /// `natural_mob_spawns` spawn costs by entity type.
     pub spawn_costs: HashMap<String, SpawnCost>,
     /// The `gameplay/creature_world_gen_spawn_probability` attribute.
@@ -268,7 +273,7 @@ impl BiomeInfo {
             Some("swamp") => GrassModifier::Swamp,
             _ => GrassModifier::None,
         };
-        let mut spawns: HashMap<String, Vec<SpawnEntry>> = HashMap::new();
+        let mut spawns = BiomeSpawns::default();
         let natural = &attributes["minecraft:gameplay/natural_mob_spawns"];
         // A modifier object ({argument, modifier: overlay}) or the plain value;
         // the overlay over the dimension's empty default is the biome's value.
@@ -517,7 +522,7 @@ impl Biomes {
         if self.list.is_empty() {
             static DEFAULT: OnceLock<BiomeInfo> = OnceLock::new();
             return DEFAULT.get_or_init(|| BiomeInfo {
-                spawns: HashMap::new(),
+                spawns: BiomeSpawns::default(),
                 spawn_costs: HashMap::new(),
                 creature_probability: 0.0,
                 increased_fire_burnout: false,
@@ -614,8 +619,8 @@ impl Biomes {
             .spawns
             .iter()
             .map(|(category, entries)| mod_api::world::biome::BiomeSpawners {
-                category: category.clone(),
-                entries: entries.clone(),
+                category: category.to_owned(),
+                entries: entries.to_vec(),
             })
             .collect();
         categories.sort_by(|a, b| a.category.cmp(&b.category));

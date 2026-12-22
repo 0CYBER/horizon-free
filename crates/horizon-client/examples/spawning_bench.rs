@@ -65,7 +65,7 @@ extern crate horizon_client_lib as horizon_client;
 
 use horizon_client::{
     assets::Assets,
-    biome::{Biomes, SpawnEntry},
+    biome::{BiomeSpawns, Biomes},
     blocks::BlockFacts,
     collisions::{self, LookupCollisions, no_collision_empty},
     enchant::Enchantments,
@@ -328,7 +328,7 @@ impl NaturalLevel for World<'_> {
             Category::from_name(&t.category),
         ))
     }
-    fn biome_spawns(&self, _x: i32, _y: i32, _z: i32) -> Option<&HashMap<String, Vec<SpawnEntry>>> {
+    fn biome_spawns(&self, _x: i32, _y: i32, _z: i32) -> Option<&BiomeSpawns> {
         self.biome_info().map(|b| &b.spawns)
     }
     fn spawn_cost(
@@ -342,6 +342,9 @@ impl NaturalLevel for World<'_> {
     }
     fn creature_probability(&self, _x: i32, _y: i32, _z: i32) -> f32 {
         self.biome_info().map_or(0.1, |b| b.creature_probability)
+    }
+    fn chunk_has_structures(&self, _x: i32, _z: i32) -> bool {
+        false
     }
     fn structures_at(
         &self,

@@ -23,7 +23,7 @@
 //! usage: natural_spawn_fixture RESOURCES INPUT OUTPUT
 use horizon_client::{
     assets::Assets,
-    biome::{Biomes, SpawnEntry},
+    biome::{BiomeSpawns, Biomes},
     blocks::BlockFacts,
     collisions::{self, LookupCollisions, no_collision_empty},
     items::{ItemStack, Items},
@@ -270,7 +270,7 @@ impl NaturalLevel for World<'_> {
             Category::from_name(&t.category),
         ))
     }
-    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&HashMap<String, Vec<SpawnEntry>>> {
+    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&BiomeSpawns> {
         self.biome_info(x, y, z).map(|b| &b.spawns)
     }
     fn spawn_cost(&self, entity: &str, x: i32, y: i32, z: i32) -> Option<SpawnCost> {
@@ -279,6 +279,9 @@ impl NaturalLevel for World<'_> {
     fn creature_probability(&self, x: i32, y: i32, z: i32) -> f32 {
         self.biome_info(x, y, z)
             .map_or(0.1, |b| b.creature_probability)
+    }
+    fn chunk_has_structures(&self, _x: i32, _z: i32) -> bool {
+        !self.starts.is_empty()
     }
     fn structures_at(
         &self,

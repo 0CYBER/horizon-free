@@ -721,6 +721,16 @@ impl PalettedContainer {
             }
         }
     }
+    /// The single stored value when the palette holds only one entry, without
+    /// scanning packed words.
+    #[inline]
+    pub fn single_value(&self) -> Option<u32> {
+        match &self.palette {
+            Palette::Single(value) => Some(*value),
+            Palette::List(list) if list.len() == 1 => Some(list[0]),
+            _ => None,
+        }
+    }
     /// The value when every entry is equal, without the palette having to be
     /// minimal.
     pub fn uniform(&self) -> Option<u32> {

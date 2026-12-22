@@ -1,11 +1,12 @@
 //! The game's side of `NaturalSpawner` (`mobs::spawn_selection`): the level
 //! it reads, the spawning chunks and caps of `ServerChunkCache.tickChunks`,
 //! and the mobs it adds (finalized with the game's `finalizeSpawn`).
-use super::{Dim, Game, creatures::Finalized, structures::reaches_in};
+use super::{Dim, Game, creatures::Finalized, structures::reaching};
 use horizon_client::vanillagen::VanillaTerrain;
 use horizon_client::{
-    biome::{BiomeInfo, SpawnEntry},
+    biome::{BiomeInfo, BiomeSpawns, SpawnEntry},
     blocks::BlockFacts,
+    chunk::Chunk,
     collisions::{SceneCollisions, no_collision_empty},
     mobs::{
         Mob, MobWorld, Species,
@@ -810,6 +811,8 @@ pub(super) struct SpawnHost<'g> {
     pub(super) overworld_clock: i64,
     pub(super) border: &'g horizon_core::geometry::border::BorderGeometry,
     pub(super) mob_types: &'g HashMap<String, Arc<horizon_client::mobs::MobType>>,
+    pub(super) spawn_mob_types:
+        &'g horizon_client::fast_hash::FxHashMap<String, spawn_selection::MobType>,
     pub(super) structure_spawns: &'g StructureSpawns,
     /// The terrain that locates the structures (the end state's).
     pub(super) locator: Option<Arc<VanillaTerrain>>,
@@ -868,9 +871,13 @@ pub(super) struct Level<'g, H> {
     /// holds the game); the first ones scan, as the build costs a few scans.
     pub(super) boxes: std::cell::OnceCell<MobBoxes>,
     pub(super) box_queries: std::cell::Cell<u32>,
+    /// 1-slot cached chunk column for block, light, heightmap, biome, and
+    /// structure reads during a spawn pass.
+    pub(super) last_chunk: std::cell::Cell<Option<((i32, i32), Option<&'g Chunk>)>>,
     /// Water ambient spawns check a biome tag and then the list at the same
-    /// position. Cache only the mapping from block to noise cell for this seed.
-    last_zoom: std::cell::Cell<Option<(BlockPos, [i32; 3])>>,
+    /// position. Cache the resolved zoomed biome id when the uniform-section
+    /// bypass does not apply.
+    last_zoom: std::cell::Cell<Option<(BlockPos, Option<u16>)>>,
     /// The `SpawnGroupData` the pack being spawned has so far.
     pub(super) group: std::cell::RefCell<Option<horizon_client::mobs::finalize::Group>>,
     /// The entity types some biome of the level gives a spawn cost (the
@@ -935,7 +942,20 @@ impl MobBoxes {
             .chain(all.into_iter().flatten().copied())
     }
 }
-impl<H: LevelHost> Level<'_, H> {
+impl<'g, H: LevelHost> Level<'g, H> {
+    /// Active 1-slot chunk lookup, avoiding repeated `world.chunks.get_chunk`
+    /// hash probes while validating positions in the same chunk.
+    #[inline]
+    fn chunk_at(&self, cx: i32, cz: i32) -> Option<&'g Chunk> {
+        if let Some((key, chunk)) = self.last_chunk.get()
+            && key == (cx, cz)
+        {
+            return chunk;
+        }
+        let chunk = self.w.world.chunks.get_chunk(cx, cz);
+        self.last_chunk.set(Some(((cx, cz), chunk)));
+        chunk
+    }
     /// The mobs not removed whose boxes may meet `area` (callers test them).
     fn mobs_near(&self, area: Aabb) -> Box<dyn Iterator<Item = MobBox> + '_> {
         if let Some(shared) = self.shared_boxes {
@@ -959,26 +979,40 @@ impl<H: LevelHost> Level<'_, H> {
                 .near(area),
         )
     }
-    fn biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
-        Some(self.w.biomes.get(self.w.world.noise_biome(x, y, z)?))
+    #[inline]
+    fn noise_biome_id(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        let shape = self.w.world.shape;
+        let y = y.clamp(shape.min_y, shape.max_y() - 1);
+        Some(self.chunk_at(x >> 4, z >> 4)?.biome(x, y, z))
     }
-    /// The block whose noise cell `BiomeManager.getBiome` reads.
-    fn zoomed(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+    fn biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
+        Some(self.w.biomes.get(self.noise_biome_id(x, y, z)?))
+    }
+    /// The zoomed biome id (`BiomeManager.getBiome`): bypasses Voronoi mixing
+    /// whenever all eight quart corners stay in chunk `(x >> 4, z >> 4)` and
+    /// the reachable Y section(s) share a single uniform biome.
+    #[inline]
+    fn zoomed(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let pos = BlockPos::new(x, y, z);
+        if BiomeZoom::stays_in_column(pos) {
+            let chunk = self.chunk_at(x >> 4, z >> 4)?;
+            let shape = self.w.world.shape;
+            if let Some(biome) = chunk.uniform_zoomed_biome_y(y, shape.min_y, shape.max_y() - 1) {
+                return Some(biome);
+            }
+        }
         if let Some((last, result)) = self.last_zoom.get()
             && last == pos
         {
             return result;
         }
-        let zoom = self.host.biome_zoom;
-        let [qx, qy, qz] = zoom.quart_at_block(pos);
-        let result = [qx << 2, qy << 2, qz << 2];
+        let [qx, qy, qz] = self.host.biome_zoom.quart_at_block(pos);
+        let result = self.noise_biome_id(qx << 2, qy << 2, qz << 2);
         self.last_zoom.set(Some((pos, result)));
         result
     }
     fn zoomed_biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
-        let [x, y, z] = self.zoomed(x, y, z);
-        self.biome(x, y, z)
+        Some(self.w.biomes.get(self.zoomed(x, y, z)?))
     }
     /// A provisional id, distinct within the pass and mapped to a real one
     /// by [`Game::add_spawned`].
@@ -1187,7 +1221,10 @@ impl<H: LevelHost> SpawnLevel for Level<'_, H> {
             .is_within_bounds(f64::from(x), f64::from(z), 0.0)
     }
     fn state(&self, x: i32, y: i32, z: i32) -> BlockStateId {
-        self.w.state(x, y, z)
+        match self.chunk_at(x >> 4, z >> 4) {
+            Some(chunk) => chunk.block(x & 15, y, z & 15),
+            None => self.w.world.air,
+        }
     }
     fn facts(&self) -> &BlockFacts {
         self.w.facts
@@ -1200,14 +1237,31 @@ impl<H: LevelHost> SpawnLevel for Level<'_, H> {
     }
     // Level.getBiome: the zoomed biome.
     fn biome_tag(&self, tag: &str, x: i32, y: i32, z: i32) -> bool {
-        let [x, y, z] = self.zoomed(x, y, z);
-        self.w.biome_tag(tag, x, y, z)
+        let Some(biome) = self.zoomed_biome(x, y, z) else {
+            return false;
+        };
+        self.w
+            .data
+            .biome_tags
+            .get(tag.trim_start_matches('#'))
+            .is_some_and(|members| members.contains(&biome.name))
     }
     fn sky_light(&self, x: i32, y: i32, z: i32) -> i32 {
-        self.w.sky_light(x, y, z)
+        if !self.w.dimension_type.height.has_skylight {
+            return 0;
+        }
+        let light = match self.chunk_at(x >> 4, z >> 4) {
+            Some(chunk) => chunk.light(x & 15, y, z & 15),
+            None => 0xF0,
+        };
+        i32::from(light >> 4)
     }
     fn block_light(&self, x: i32, y: i32, z: i32) -> i32 {
-        self.w.block_light(x, y, z)
+        let light = match self.chunk_at(x >> 4, z >> 4) {
+            Some(chunk) => chunk.light(x & 15, y, z & 15),
+            None => 0xF0,
+        };
+        i32::from(light & 15)
     }
     fn sky_darken(&self) -> i32 {
         SpawnLevel::sky_darken(&self.w)
@@ -1219,7 +1273,10 @@ impl<H: LevelHost> SpawnLevel for Level<'_, H> {
         self.w.sea_level()
     }
     fn world_surface(&self, x: i32, z: i32) -> i32 {
-        self.w.world_surface(x, z)
+        let bottom = self.w.world.layout().min_y();
+        self.chunk_at(x >> 4, z >> 4).map_or(bottom, |chunk| {
+            chunk.world_surface(x, z, |v| self.w.facts.is_air(BlockStateId(v)))
+        })
     }
     fn peaceful(&self) -> bool {
         self.w.peaceful()
@@ -1276,17 +1333,11 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
         self.w.world.shape.has_ceiling
     }
     fn mob_type(&self, entity: &str) -> Option<(Species, f32, f32, Category)> {
-        let t = self.host.mob_types.get(entity)?;
-        Some((
-            t.species,
-            t.width as f32,
-            t.height as f32,
-            Category::from_name(&t.category),
-        ))
+        self.host.spawn_mob_types.get(entity).copied()
     }
     // The `natural_mob_spawns` attribute reads the zoomed biome
     // (fullResolutionBiomes), the spawn probability the noise cell.
-    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&HashMap<String, Vec<SpawnEntry>>> {
+    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&BiomeSpawns> {
         self.zoomed_biome(x, y, z).map(|b| &b.spawns)
     }
     fn spawn_cost(&self, entity: &str, x: i32, y: i32, z: i32) -> Option<SpawnCost> {
@@ -1298,6 +1349,10 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
     fn creature_probability(&self, x: i32, y: i32, z: i32) -> f32 {
         self.biome(x, y, z).map_or(0.1, |b| b.creature_probability)
     }
+    fn chunk_has_structures(&self, x: i32, z: i32) -> bool {
+        self.chunk_at(x >> 4, z >> 4)
+            .is_some_and(|chunk| !chunk.structure_refs.is_empty())
+    }
     fn structures_at(
         &self,
         x: i32,
@@ -1305,12 +1360,19 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
         z: i32,
         wanted: &dyn Fn(&str) -> bool,
     ) -> Vec<StructureAt> {
-        reaches_in(
-            self.w.world,
-            &|| self.host.locator.clone(),
-            [x, y, z],
-            wanted,
-        )
+        let Some(chunk) = self.chunk_at(x >> 4, z >> 4) else {
+            return Vec::new();
+        };
+        if chunk.structure_refs.is_empty() {
+            return Vec::new();
+        }
+        let Some(locator) = self.host.locator.as_ref() else {
+            return Vec::new();
+        };
+        reaching(chunk, [x, y, z], wanted, &|sx, sz| {
+            Some(locator.starts_at(sx, sz))
+        })
+        .unwrap_or_default()
         .into_iter()
         .map(|reach| StructureAt {
             id: reach.name,
@@ -1341,7 +1403,7 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
     }
     /// `ServerLevel.canSpawnEntitiesInChunk`: the whole chunk is inside the border.
     fn can_spawn_in_chunk(&self, cx: i32, cz: i32) -> bool {
-        self.w.world.chunks.contains_key(&(cx, cz))
+        self.chunk_at(cx, cz).is_some()
             && self.within_world_border(cx << 4, cz << 4)
             && self.within_world_border((cx << 4).wrapping_add(15), (cz << 4).wrapping_add(15))
     }
@@ -1386,11 +1448,9 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
         // narrower than its chunks' column would read the column's bottom).
         let min_y = world.shape.min_y;
         if kind == Heightmap::WorldSurface {
-            return self.w.world_surface(x, z).max(min_y);
+            return self.world_surface(x, z).max(min_y);
         }
-        world
-            .chunks
-            .get(&(x >> 4, z >> 4))
+        self.chunk_at(x >> 4, z >> 4)
             .and_then(|chunk| {
                 chunk.highest(world.air.0, |y| {
                     spawn_selection::heightmap_blocks(self, kind, x, y, z)
@@ -1533,6 +1593,7 @@ impl<'a> Game<'a> {
             overworld_clock: self.named_clock_time("minecraft:overworld"),
             border: self.border.geometry(),
             mob_types: self.res.mob_types(),
+            spawn_mob_types: self.res.spawn_mob_types(),
             structure_spawns: &self.structure_spawns,
             locator: self.end.locator(),
             // The world spawn point lives in the overworld.
@@ -1587,6 +1648,7 @@ impl<'a> Game<'a> {
             provisional: Default::default(),
             boxes: Default::default(),
             box_queries: Default::default(),
+            last_chunk: Default::default(),
             last_zoom: Default::default(),
             group: Default::default(),
             costed: spawn_cost_types(world_biomes!(self)),

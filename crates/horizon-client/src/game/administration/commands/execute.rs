@@ -1727,6 +1727,12 @@ impl Game<'_> {
             return Some(chunk.biome(x, y, z));
         }
         let at = horizon_core::position::BlockPos::new(x, y, z);
+        if horizon_core::biome::BiomeZoom::stays_in_column(at) {
+            let max_y = chunk.min_y() + chunk.sections.len() as i32 * 16 - 1;
+            if let Some(biome) = chunk.uniform_zoomed_biome_y(y, chunk.min_y(), max_y) {
+                return Some(biome);
+            }
+        }
         let [qx, qy, qz] = self.streaming.biome_zoom.quart_at_block(at).map(|q| q << 2);
         Some(self.world.chunks.get(&(qx >> 4, qz >> 4))?.biome(qx, qy, qz))
     }
