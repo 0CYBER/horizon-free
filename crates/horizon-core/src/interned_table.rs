@@ -67,6 +67,22 @@ impl<T> InternedTable<T> {
     }
 }
 
+impl<T> InternedTable<T> {
+    /// A table from its distinct rows and, per index, the row it reads; the
+    /// caller made equal rows one.
+    pub fn from_parts(unique: Vec<T>, index: Vec<u32>) -> Self {
+        let mut sharers = vec![0; unique.len()];
+        for &row in &index {
+            sharers[row as usize] += 1;
+        }
+        Self {
+            unique,
+            sharers,
+            index,
+        }
+    }
+}
+
 impl<T: Clone> InternedTable<T> {
     /// The row of index `i` to change: an index shares its row with the
     /// indices that have an equal one, so it gets a row of its own first.

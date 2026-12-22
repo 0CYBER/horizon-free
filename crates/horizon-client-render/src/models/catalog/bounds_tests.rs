@@ -48,7 +48,7 @@ fn catalog(definition: &str) -> StateModels {
     .collect();
     StateModels {
         choices: vec![choices],
-        states: vec![Some((0, SelectedModels::Variant(0)))],
+        states: vec![super::Bound(Some((0, SelectedModels::Variant(0))))].into(),
         baked,
         ..StateModels::default()
     }
@@ -67,7 +67,7 @@ fn envelopes_cover_weighted_and_multipart_geometry_and_mutation_invalidates_them
         ),
     ] {
         let mut models = catalog(definition);
-        models.states[0] = Some((0, selected));
+        *models.states.make_mut(0) = super::Bound(Some((0, selected)));
         let [lo, hi] = models.render_bounds(BlockStateId(0)).unwrap();
         assert!(
             lo[0] <= -1.0 && hi[1] >= 2.0,

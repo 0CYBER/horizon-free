@@ -13,6 +13,7 @@ use horizon_assets::{
     },
     model::Direction,
 };
+use horizon_core::interned_table::{Interned, InternedTable};
 use horizon_core::{
     position::BlockPos,
     random::{LegacyRandom, position_seed},
@@ -188,6 +189,23 @@ const _: () = {
     assert!((Direction::East as u8) < 6);
 };
 type VariantKey = (String, [u8; 3], bool);
+/// What a block state binds to: its definition's index and the models it selects.
+#[derive(Clone, Debug)]
+struct Bound(Option<(usize, SelectedModels)>);
+impl Interned for Bound {
+    type Key = Option<(usize, std::result::Result<usize, Vec<usize>>)>;
+    fn key(&self) -> Self::Key {
+        self.0.as_ref().map(|(definition, selected)| {
+            (
+                *definition,
+                match selected {
+                    SelectedModels::Variant(model) => Ok(*model),
+                    SelectedModels::Multipart(models) => Err(models.clone()),
+                },
+            )
+        })
+    }
+}
 /// Empty by default: no state has a model (a dedicated server, which draws
 /// nothing).
 #[derive(Default)]
@@ -198,8 +216,9 @@ pub struct StateModels {
     bounds: OnceLock<Vec<Option<[[f32; 3]; 2]>>>,
     /// Precomputed cull flags per `baked` slot, invalidated before mutable model access.
     cull_flags: OnceLock<Vec<CullFlags>>,
-    /// By state id: its definition in `choices` and the models it selects.
-    states: Vec<Option<(usize, SelectedModels)>>,
+    /// By state id: its definition in `choices` and the models it selects, if it is bound: a row
+    /// per distinct pair (a block's states mostly select alike), a `u32` per state.
+    states: InternedTable<Bound>,
     single_models: Vec<Option<u32>>,
     /// Every transformed model once, with the variant it was baked from.
     baked: Vec<(Variant, BakedModel)>,
@@ -387,7 +406,12 @@ impl StateModels {
         models: &crate::model_library::ParsedModels,
     ) -> Result<Self> {
         let mut choices = Vec::new();
-        let mut states = vec![None; registry.len()];
+        // Rows by state id, built block by block: row 0 is the unbound state.
+        let mut rows = vec![Bound(None)];
+        let mut row_of: std::collections::HashMap<<Bound as Interned>::Key, u32> =
+            std::collections::HashMap::new();
+        row_of.insert(None, 0);
+        let mut states = vec![0u32; registry.len()];
         let mut variants = BTreeSet::new();
         let mut by_name: std::collections::HashMap<&str, Vec<BlockStateId>> =
             std::collections::HashMap::new();
@@ -486,7 +510,11 @@ impl StateModels {
             let first = choices.len();
             for ((id, _), picked) in native_order.into_iter().zip(topmost(bound)) {
                 if let Some((layer, selected)) = picked {
-                    states[id.0 as usize] = Some((first + layer, selected));
+                    let bound = Bound(Some((first + layer, selected)));
+                    states[id.0 as usize] = *row_of.entry(bound.key()).or_insert_with(|| {
+                        rows.push(bound);
+                        (rows.len() - 1) as u32
+                    });
                 }
             }
             for definition in definitions {
@@ -557,10 +585,12 @@ impl StateModels {
         }
         // Every variant of every definition was baked above.
         let choices: Vec<_> = choices.iter().map(|c| c.map(|v| index[&key(v)])).collect();
+        drop(row_of);
+        let states = InternedTable::from_parts(rows, states);
         let single_models = states
             .iter()
             .map(|state| {
-                let (choice, selected) = state.as_ref()?;
+                let (choice, selected) = state.0.as_ref()?;
                 choices[*choice].single_variant(selected).copied()
             })
             .collect();
@@ -818,7 +848,7 @@ impl StateModels {
         self.each_slot_seeded(state, seed, |model| f(&self.baked[model as usize]))
     }
     fn state(&self, state: BlockStateId) -> Option<&(usize, SelectedModels)> {
-        self.states.get(state.0 as usize)?.as_ref()
+        self.states.get(state.0 as usize)?.0.as_ref()
     }
 }
 
@@ -1423,10 +1453,11 @@ mod tests {
             bounds: OnceLock::new(),
             cull_flags: OnceLock::new(),
             states: vec![
-                Some((0, SelectedModels::Variant(0))),
-                Some((1, SelectedModels::Variant(0))),
-                Some((2, SelectedModels::Multipart(vec![0, 1, 2]))),
-            ],
+                Bound(Some((0, SelectedModels::Variant(0)))),
+                Bound(Some((1, SelectedModels::Variant(0)))),
+                Bound(Some((2, SelectedModels::Multipart(vec![0, 1, 2])))),
+            ]
+            .into(),
             single_models: vec![Some(0), None, None],
             baked,
             standalone: BTreeMap::new(),
