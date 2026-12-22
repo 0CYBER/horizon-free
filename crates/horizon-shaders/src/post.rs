@@ -4211,14 +4211,13 @@ blend.composite1.colortex3 = ONE ONE ONE ONE
             Some("gbuffers_textured_lit")
         );
         assert!(post.terrain_cutout.is_none());
-        let terrain_notes: Vec<&String> = post
+        let terrain_notes = post
             .notes
             .iter()
             .filter(|n| n.contains("gbuffers_terrain"))
-            .collect();
+            .count();
         assert_eq!(
-            terrain_notes.len(),
-            2,
+            terrain_notes, 2,
             "expected one compile error and one skipped note from gbuffers_terrain: {:?}",
             post.notes
         );
