@@ -6,6 +6,7 @@ use crate::inputs::{
     COMPUTE_INPUT, DISPLACEMENT_INPUT, ENTITY_INPUT, Frame, MATERIAL_INPUT, OptionalFrameFields,
     POST_INPUT, SKY_INPUT, SURFACE, Struct, TONEMAP_INPUT, VERTEX_INPUT, WEATHER_INPUT, ray_hit,
 };
+use crate::manifest::{PackTexture, TextureSource};
 use crate::package::Pack;
 
 /// The bind group of a pack's resources; groups 0 to 2 are the renderer's.
@@ -2216,13 +2217,13 @@ pub const TEXTURE_BINDING: u32 = 16;
 pub const TEXTURE_SAMPLER_BINDING: u32 = 24;
 
 /// The declarations of a pack's `[[textures]]`, part of every stage's prelude.
-pub fn texture_declarations(textures: &[crate::manifest::PackTexture]) -> String {
+pub fn texture_declarations(textures: &[PackTexture]) -> String {
     let mut out = String::new();
     for (i, t) in textures.iter().enumerate() {
-        let ty = if t.depth > 1 {
-            "texture_3d"
-        } else {
-            "texture_2d"
+        let ty = match &t.source {
+            TextureSource::File { depth, .. } if *depth > 1 => "texture_3d",
+            TextureSource::File { .. } => "texture_2d",
+            TextureSource::Sprites(_) => "texture_2d_array",
         };
         out += &format!(
             "@group({GROUP}) @binding({}) var {}: {ty}<f32>;\n\

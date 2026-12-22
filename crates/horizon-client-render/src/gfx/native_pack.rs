@@ -516,8 +516,9 @@ impl NativePack {
     ) -> Result<(Self, Vec<String>), BuildError> {
         check_cancelled(cancel)?;
         let (globals, format) = (terrain.globals, terrain.format);
-        let kept = super::native_post::kept::Signature::of(&report, constants);
-        let textures = super::native_post::pack_textures(device, queue, &report);
+        let kept =
+            super::native_post::kept::Signature::of(&report, constants, terrain.sprite_textures);
+        let textures = super::native_post::pack_textures(device, queue, &report, terrain);
         check_cancelled(cancel)?;
         // `[shadow]`, unless its option is off, at the size its options pick.
         let chosen = report
@@ -2037,6 +2038,7 @@ reads = ["hits"]
             msaa: false,
             sprite_tags: &[],
             sprite_materials: &[],
+            sprite_textures: &[],
             entities: empty,
             retained_entities: empty,
             weather_groups: [empty, empty],
@@ -2974,6 +2976,7 @@ reads = ["hits"]
             msaa: false,
             sprite_tags: &[],
             sprite_materials: &[],
+            sprite_textures: &[],
             entities: &entities,
             retained_entities: &retained,
             weather_groups: [&empty, &empty],

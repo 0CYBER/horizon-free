@@ -34,6 +34,7 @@ fn install(game: &mut super::Game<'_>, shadow: bool) {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
         Default::default(),
     );
     renderer.set_native_shader_pack(Some(pack)).unwrap();

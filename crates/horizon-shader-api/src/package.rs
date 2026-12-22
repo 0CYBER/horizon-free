@@ -266,7 +266,7 @@ impl Pack {
                 MAX_WGSL
             } else if name == MANIFEST
                 || EXTRAS.contains(&name.as_str())
-                || manifest.textures.iter().any(|t| &t.file == name)
+                || manifest.textures.iter().any(|t| t.file() == Some(name))
             {
                 MAX_OTHER
             } else if manifest
@@ -292,12 +292,13 @@ impl Pack {
             }
             totals.add(name, size)?;
         }
-        if let Some(t) = manifest
+        if let Some(file) = manifest
             .textures
             .iter()
-            .find(|t| !files.contains_key(&t.file))
+            .filter_map(|t| t.file())
+            .find(|file| !files.contains_key(*file))
         {
-            return Err(format!("{}: named in {MANIFEST} but missing", t.file));
+            return Err(format!("{file}: named in {MANIFEST} but missing"));
         }
         let mut data = manifest
             .kept

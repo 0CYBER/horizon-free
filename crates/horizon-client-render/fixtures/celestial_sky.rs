@@ -198,7 +198,14 @@ pub(super) fn check(renderer: &mut Renderer, out: &Path) {
         .into(),
     ).unwrap()).unwrap();
     renderer
-        .set_native_shader_pack(Some((report, vec![], vec![], vec![], Default::default())))
+        .set_native_shader_pack(Some((
+            report,
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            Default::default(),
+        )))
         .unwrap();
     let pack = shot(renderer, &frame, OFF, "pack_stock");
     let pack_listened = shot(renderer, &frame, DRAW, "pack_listened");

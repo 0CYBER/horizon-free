@@ -8,7 +8,7 @@
 use horizon_shader_api::check::{CheckedStage, Report};
 use horizon_shader_api::kept::{self, Dispatch, Format, Keep, Kept, Shape};
 use horizon_shader_api::stages::{GROUP, KeptAccess, KeptBinding, kept_bindings};
-use horizon_shader_api::{Manifest, Stage, StageKind};
+use horizon_shader_api::{Manifest, Stage, StageKind, TextureSource};
 
 use super::super::native_pack::option_on;
 use super::{NativePost, Writes};
@@ -966,7 +966,10 @@ impl Epochs {
 }
 
 /// What lets a rebuilt pack keep the kept resources of the pack before (`NativePack::carry`):
-/// the same declaration and composed stages, with its option values and their `resets`.
+/// the same declaration and composed stages, with its option values and their `resets`, and the
+/// same `[[textures]]` sprites on the same layers of the renderer's sprite arrays (what a pack
+/// derives from them and keeps must not outlive a change of either; a renderer made again, as a
+/// resource pack change does, carries nothing). A PNG `[[textures]]` entry is not part of it.
 pub(in crate::gfx) struct Signature {
     hash: u64,
     values: Vec<(String, f64)>,
@@ -974,8 +977,13 @@ pub(in crate::gfx) struct Signature {
 }
 
 impl Signature {
-    /// `report`'s with the option values `constants`, if it declares kept resources.
-    pub(in crate::gfx) fn of(report: &Report, constants: &[(String, f64)]) -> Option<Self> {
+    /// `report`'s with the option values `constants` and the layers `sprite_textures` of its
+    /// `[[textures]]` sprites (`TerrainShape::sprite_textures`), if it declares kept resources.
+    pub(in crate::gfx) fn of(
+        report: &Report,
+        constants: &[(String, f64)],
+        sprite_textures: &[Vec<Option<u32>>],
+    ) -> Option<Self> {
         use std::hash::{Hash, Hasher};
         let kept = &report.manifest.kept;
         if kept.resources.is_empty() {
@@ -1010,6 +1018,12 @@ impl Signature {
         for s in &report.stages {
             (format!("{:?}", s.kind), &s.file, &s.source, &s.scene_source).hash(&mut hasher);
         }
+        for t in &report.manifest.textures {
+            if let TextureSource::Sprites(names) = &t.source {
+                (&t.id, names).hash(&mut hasher);
+            }
+        }
+        sprite_textures.hash(&mut hasher);
         Some(Self {
             hash: hasher.finish(),
             values: constants.to_vec(),
@@ -1487,6 +1501,10 @@ mod material_tests;
 #[cfg(test)]
 #[path = "native_entity_sky_kept_tests.rs"]
 mod entity_sky_tests;
+
+#[cfg(test)]
+#[path = "native_sprite_textures_tests.rs"]
+mod sprite_tests;
 
 #[cfg(test)]
 #[path = "native_block_grid_tests.rs"]

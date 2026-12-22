@@ -15,4 +15,5 @@ mod ray_step;
 mod reference;
 mod schema;
 mod sdk;
+mod sprite_textures;
 mod when;

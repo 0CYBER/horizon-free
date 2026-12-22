@@ -552,6 +552,11 @@ impl Game<'_> {
                     layers.map(|(name, layer)| (name.as_str(), *layer))
                 };
                 let tags = pack.manifest.sprite_tags(sprites());
+                // A sprite the game failed to load has the missing texture's layer: for a
+                // `[[textures]] sprites` entry it is no sprite at all.
+                let loaded =
+                    || sprites().filter(|(name, _)| !render.missing_sprites.contains(*name));
+                let sprite_textures = pack.manifest.sprite_textures(loaded());
                 let mut materials = pack.manifest.sprite_materials(sprites());
                 // `blocks` lists: the sprites their models draw with, where no pattern named them.
                 let listed = pack.manifest.material_blocks();
@@ -641,7 +646,14 @@ impl Game<'_> {
                     return Err(Vec::new());
                 }
                 Ok((
-                    (report, constants, tags, materials, (lights, sources)),
+                    (
+                        report,
+                        constants,
+                        tags,
+                        materials,
+                        sprite_textures,
+                        (lights, sources),
+                    ),
                     NativePackBuiltMeta {
                         manifest: pack.manifest,
                         translucent,

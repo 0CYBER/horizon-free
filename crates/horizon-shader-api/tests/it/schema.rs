@@ -1,5 +1,7 @@
 //! Schema 1 of `horizon-shaders.toml` and the `.hshader` package.
-use horizon_shader_api::{MANIFEST, Manifest, OptionKind, Pack, PageItem, SkyClouds};
+use horizon_shader_api::{
+    MANIFEST, Manifest, OptionKind, Pack, PageItem, SkyClouds, TextureSource,
+};
 use std::{collections::BTreeMap, path::Path};
 
 fn sample_dir() -> &'static Path {
@@ -753,7 +755,7 @@ fn a_pack_texture_is_declared_for_every_stage_and_decoded() {
     let t = &pack.manifest.textures[0];
     assert!(t.linear && !t.repeat);
     let report = horizon_shader_api::check(&pack).unwrap();
-    let image = &report.textures[0].1;
+    let image = report.textures[0].1.as_ref().unwrap();
     assert_eq!((image.width, image.height), (2, 1));
     assert_eq!(image.rgba, [255, 0, 0, 255, 0, 255, 0, 255]);
     // A file that is no PNG is the check's refusal, not a panic.
@@ -1538,9 +1540,15 @@ fn a_pack_texture_with_depth_is_a_3d_texture_of_stacked_slices() {
     // Two 2×1 slices, stacked.
     std::fs::write(dir.join("cloud.png"), rgba_png(2, 2)).unwrap();
     let pack = Pack::read(&dir).unwrap();
-    assert_eq!(pack.manifest.textures[0].depth, 2);
+    assert_eq!(
+        pack.manifest.textures[0].source,
+        TextureSource::File {
+            file: "cloud.png".into(),
+            depth: 2
+        }
+    );
     let report = horizon_shader_api::check(&pack).unwrap();
-    let image = &report.textures[0].1;
+    let image = report.textures[0].1.as_ref().unwrap();
     assert_eq!((image.width, image.height), (2, 2));
     assert_eq!(image.rgba[4..8], [1, 0, 0, 255]);
     // An image that is not whole slices is the check's refusal.

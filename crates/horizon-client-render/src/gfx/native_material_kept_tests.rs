@@ -61,6 +61,20 @@ pub(super) fn built(
     manifest: &str,
     files: &[(&str, &str)],
 ) -> Result<(NativePack, Vec<(StageKind, String, Option<String>)>), String> {
+    built_with(device, queue, (scene, None), manifest, files)
+}
+
+/// `built` against `sprites` in place of 1×1 sprite arrays: the arrays' views, their layers per
+/// array and what `Manifest::sprite_textures` resolved for the pack's `[[textures]] sprites`.
+pub(super) type Sprites<'a> = (&'a [wgpu::TextureView], f64, &'a [Vec<Option<u32>>]);
+
+pub(super) fn built_with(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    (scene, sprites): (Option<&Scene>, Option<Sprites<'_>>),
+    manifest: &str,
+    files: &[(&str, &str)],
+) -> Result<(NativePack, Vec<(StageKind, String, Option<String>)>), String> {
     let manifest = format!("{HEAD}{manifest}[tonemap]\nfile = \"t.wgsl\"\n");
     let mut all: std::collections::BTreeMap<String, Vec<u8>> = (files.iter())
         .chain(&[("t.wgsl", IDENTITY)])
@@ -133,7 +147,9 @@ pub(super) fn built(
         }],
     });
     let terrain = crate::gfx::native_material::TerrainShape {
-        sprite_views: scene.map_or(&own, |s| &s.sprites),
+        sprite_views: scene.map_or(sprites.map_or(&own[..], |s| s.0), |s| &s.sprites[..]),
+        sprites: sprites.map_or([1.0, 2048.0], |s| [s.0.len() as f64, s.1]),
+        sprite_textures: sprites.map_or(&[], |s| s.2),
         pbr: Some(&pbr),
         entity_maps: [None, None],
         entities: &entities,
@@ -149,7 +165,7 @@ pub(super) fn built(
 /// `[[before_world]]` passes and its kept resources' frame start, the terrain's groups; then,
 /// in `encoder`, before the chain, the material's `shown` (of `source`, or `scene_source` where
 /// the terrain traces) drawn with the terrain's group 3. The texel it drew.
-fn frame(
+pub(super) fn frame(
     (device, queue): (&wgpu::Device, &wgpu::Queue),
     pack: &mut NativePack,
     (source, scene_source): (&str, Option<&str>),

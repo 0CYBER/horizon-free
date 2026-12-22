@@ -423,7 +423,7 @@ fn a_rebuild_carries_the_epochs_and_options_reset_what_they_name() {
     let values =
         |[a, b, w]: [f64; 3]| [("a", a), ("b", b), ("w", w)].map(|(k, v)| (k.to_owned(), v));
     let pack = with_options(LAST);
-    let signature = |v| Signature::of(&pack, &values(v)).unwrap();
+    let signature = |v| Signature::of(&pack, &values(v), &[]).unwrap();
     let mut epochs = Epochs::new(None);
     let next = |e: &mut Epochs| e.advance([4, 4], false, false, 0.0);
     assert_eq!(next(&mut epochs), [1, 1, REASON_LOAD]);
@@ -435,7 +435,7 @@ fn a_rebuild_carries_the_epochs_and_options_reset_what_they_name() {
     assert!(signature([1.0, 1.0, 0.0]).carry(&was, &mut epochs));
     assert_eq!(next(&mut epochs), [3, 2, REASON_OPTION]);
     let changed = with_options(&LAST.replace("cells[0]", "cells[1]"));
-    let changed = Signature::of(&changed, &values([1.0; 3])).unwrap();
+    let changed = Signature::of(&changed, &values([1.0; 3]), &[]).unwrap();
     assert!(!changed.carry(&was, &mut epochs));
     assert_eq!(next(&mut epochs), [3, 2, 0]);
     assert_eq!(next(&mut Epochs::new(None)), [1, 1, REASON_LOAD]);
@@ -453,10 +453,46 @@ fn a_rebuild_carries_the_epochs_and_options_reset_what_they_name() {
                     "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n"
                 )]
             ),
+            &[],
             &[]
         )
         .is_none()
     );
+}
+
+/// A rebuild carries the store only for the same `[[textures]] sprites` on the same layers: what
+/// a pack derived from other sprites and kept is not the new pack's to keep.
+#[test]
+fn a_rebuild_carries_the_store_only_for_the_same_sprite_textures() {
+    let pack = |sprites: &str| {
+        let manifest = format!(
+            "{BUFFERS}[[textures]]\nid = \"glass\"\nsprites = [{sprites}]\n\
+             [[post]]\nfile = \"sum.wgsl\"\ncompute = true\ndispatch = [64, 1, 1]\n\
+             workgroup = [64, 1, 1]\nwrites = [\"cells\"]\n\
+             [[post]]\nfile = \"last.wgsl\"\nreads = [\"cells\"]\n"
+        );
+        report(&manifest, &[("sum.wgsl", SUM), ("last.wgsl", LAST)])
+    };
+    let signature = |sprites: &str, layers: &[Vec<Option<u32>>]| {
+        Signature::of(&pack(sprites), &[], layers).unwrap()
+    };
+    let (ice, stone) = (
+        "\"block/ice\", \"block/slime_block\"",
+        "\"block/ice\", \"block/stone\"",
+    );
+    let was = signature(ice, &[vec![Some(7), None]]);
+    let mut epochs = Epochs::new(None);
+    assert!(signature(ice, &[vec![Some(7), None]]).carry(&was, &mut epochs));
+    for (sprites, layers) in [
+        // Another sprite named, the names in another order, the same names on other layers,
+        // and a name that has gained a sprite.
+        (stone, vec![Some(7), None]),
+        ("\"block/slime_block\", \"block/ice\"", vec![Some(7), None]),
+        (ice, vec![Some(8), None]),
+        (ice, vec![Some(7), Some(9)]),
+    ] {
+        assert!(!signature(sprites, &[layers]).carry(&was, &mut epochs));
+    }
 }
 
 #[test]
@@ -522,7 +558,7 @@ file = "last.wgsl"
             .into_iter()
             .zip(values)
             .collect::<Vec<_>>();
-        Signature::of(pack, &constants).unwrap()
+        Signature::of(pack, &constants, &[]).unwrap()
     };
     let before = signature(&pack, [1.0; 3]);
     let mut epochs = Epochs::new(None);
@@ -1274,8 +1310,8 @@ fn a_resource_option_switches_its_shape_and_recreates_the_store() {
         "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
     )];
     let report = report(manifest, &files);
-    let on = Signature::of(&report, &[("use_hist".into(), 1.0)]).unwrap();
-    let off = Signature::of(&report, &[("use_hist".into(), 0.0)]).unwrap();
+    let on = Signature::of(&report, &[("use_hist".into(), 1.0)], &[]).unwrap();
+    let off = Signature::of(&report, &[("use_hist".into(), 0.0)], &[]).unwrap();
     assert_ne!(on.hash, off.hash);
     let mut epochs = Epochs::new(None);
     assert!(!off.carry(&on, &mut epochs));

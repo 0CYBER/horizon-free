@@ -21,6 +21,7 @@ pub type NativePackData = (
     Vec<(String, f64)>,
     Vec<(u32, u32)>,
     Vec<(u32, u32)>,
+    Vec<Vec<Option<u32>>>,
     (LightTable, Sources),
 );
 
@@ -48,6 +49,7 @@ impl OwnedTerrainShape {
         &'a self,
         sprite_tags: &'a [(u32, u32)],
         sprite_materials: &'a [(u32, u32)],
+        sprite_textures: &'a [Vec<Option<u32>>],
         looks: Option<&'a wgpu::BindGroupLayout>,
     ) -> TerrainShape<'a> {
         TerrainShape {
@@ -61,6 +63,7 @@ impl OwnedTerrainShape {
             msaa: self.msaa,
             sprite_tags,
             sprite_materials,
+            sprite_textures,
             entities: &self.entities,
             retained_entities: &self.retained_entities,
             weather_groups: [&self.weather_groups[0], &self.weather_groups[1]],

@@ -136,6 +136,10 @@ filter = "linear"          # optional: linear (default) or nearest
 wrap = "repeat"            # optional: repeat (default) or clamp
 # depth = 32               # optional: a texture_3d<f32> of 32 slices stacked top to bottom in the PNG
 
+[[textures]]               # or block sprites of the player's resource packs: a texture_2d_array<f32>
+id = "glass_sprites"
+sprites = ["block/ice", "block/slime_block", "block/honey_block_top"]   # layer i is the i-th name; 1 to 64
+
 [[lights]]                 # 256 at most: block_light_color's colour, the first entry that matches
 color = [0.3, 0.7, 1.0]    # each channel 0 to 4
 blocks = ["soul_*"]        # block names, any number of * each
@@ -345,6 +349,15 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-22: API 0.2 (addition, experimental; an older 0.2 build refuses a pack that uses it): a `[[textures]]` entry
+  may list block sprites instead of naming a PNG: `sprites = ["block/ice", "block/slime_block"]` makes a
+  `texture_2d_array<f32>` (with its `<id>_sampler`) whose layer i is the i-th name's sprite in the active resource
+  packs, as the game stores it, with every mip level it holds (#25412). 1 to 64 names, `minecraft:` by default, no
+  `*`, none twice; an entry has `file` or `sprites`, and `depth` goes with `file` only. It counts as one of the 8
+  `[[textures]]` and takes one binding, in every stage that reads them. A name no sprite has gives a transparent black
+  layer and a warning in the log. An animated sprite gives the one frame its layer shows when the pack is built.
+  On OpenGL one name or a multiple of six gives one more, empty layer, so count the names, not `textureNumLayers`.
+  `filter = "linear"` also blends mip levels (a PNG has one). Packs without such an entry are unchanged.
 - 2026-12-21: API 0.2 (addition, experimental): `[material] translucent_coverage`.
 - 2026-12-21: API 0.2 (addition, experimental): `[material] translucent_surface = true` (off by default) adds a
   surface layer for the frontmost translucent terrain (water, stained glass, ice): the material's translucent

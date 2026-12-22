@@ -12,7 +12,7 @@
 use crate::inputs::{
     COMPUTE_INPUT, DISPLACEMENT_INPUT, ENTITY_LIGHT_SOURCE, Frame, LIT_TINT, RAY_HIT, SHADED_TINT,
 };
-use crate::manifest::{OptionKind, PackOption};
+use crate::manifest::{OptionKind, PackOption, TextureSource};
 use crate::package::Pack;
 use crate::stages::{
     Build, Composed, GROUP, KEPT_BINDING, RAY_ENTITY_RETAINED_BINDING, RAY_ENTITY_STORE_BINDING,
@@ -411,8 +411,9 @@ pub struct Report {
     pub shadow: Option<crate::manifest::Shadow>,
     /// Whether Horizon fogs the material's colour: not under `[frame] fog = "pack"`.
     pub material_fog: bool,
-    /// The manifest's `[[textures]]`, and each image decoded, in that order.
-    pub textures: Vec<(crate::manifest::PackTexture, Image)>,
+    /// The manifest's `[[textures]]`, and each PNG decoded, in that order: none for an entry
+    /// with `sprites`, whose texels the game's block sprites hold.
+    pub textures: Vec<(crate::manifest::PackTexture, Option<Image>)>,
     /// The manifest the stages were checked against.
     pub manifest: crate::manifest::Manifest,
 }
@@ -603,15 +604,19 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
     }
     let mut textures = Vec::new();
     for t in &m.textures {
-        let bytes = pack.source_bytes(&t.file).unwrap_or_default();
-        let decoded = if t.depth > 1 {
-            texture_3d(bytes, t.depth)
+        let TextureSource::File { file, depth } = &t.source else {
+            textures.push((t.clone(), None));
+            continue;
+        };
+        let bytes = pack.source_bytes(file).unwrap_or_default();
+        let decoded = if *depth > 1 {
+            texture_3d(bytes, *depth)
         } else {
             decode_png(bytes)
         };
         match decoded {
-            Ok(image) => textures.push((t.clone(), image)),
-            Err(e) => problems.push(problem(&t.file, e)),
+            Ok(image) => textures.push((t.clone(), Some(image))),
+            Err(e) => problems.push(problem(file, e)),
         }
     }
     let mut manifest = m.clone();

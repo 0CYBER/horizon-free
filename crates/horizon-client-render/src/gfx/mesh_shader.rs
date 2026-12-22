@@ -5386,6 +5386,7 @@ mod tests {
             msaa: false,
             sprite_tags: &[],
             sprite_materials: &[],
+            sprite_textures: &[],
             entities: &empty_layout,
             retained_entities: &empty_layout,
             weather_groups: [&empty_layout, &empty_layout],
