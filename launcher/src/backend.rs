@@ -1451,7 +1451,9 @@ fn disk_use_in(dir: &Path) -> u64 {
                 Ok(t) if t.is_dir() => size(&e.path()),
                 // `fs::metadata` follows the link (a file link counts its
                 // target); `file_type` above is what stops the recursion.
-                Ok(_) => fs::metadata(e.path()).map_or(0, |m| m.len()),
+                Ok(t) if t.is_symlink() => fs::metadata(e.path()).map_or(0, |m| m.len()),
+                // Windows already returned this metadata with the directory entry.
+                Ok(_) => e.metadata().map_or(0, |m| m.len()),
                 Err(_) => 0,
             })
             .sum()
@@ -5344,6 +5346,13 @@ mod tests {
         if file_link(dir.join("a.txt"), dir.join("filelink")).is_ok() {
             expected += 100;
         }
+        // A dangling link counts 0 (`fs::metadata` on it fails, like a
+        // missing file), so creating one must not change the total. If the
+        // symlink arm ever dropped to entry metadata, this would count the
+        // target-name length instead and fail here.
+        let broken = file_link(dir.join("missing-target"), dir.join("brokenlink"));
+        // Windows refuses links without Developer Mode or admin rights.
+        assert!(cfg!(windows) || broken.is_ok(), "{broken:?}");
         if dir_link(dir.clone(), dir.join("cycle")).is_ok() {
             expected += fs::metadata(&dir).unwrap().len();
         }
