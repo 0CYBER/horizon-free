@@ -83,6 +83,11 @@ pub trait BlockCollisionWorld {
     fn missing_chunks_stay_missing(&self) -> bool {
         false
     }
+    /// Whether `block`'s collision shape is the unit cube under every context, so a scan may
+    /// build it without asking for it. False, the default, asks.
+    fn is_full_cube(&self, _block: CollisionBlock) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -799,78 +804,201 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
         if self.failed {
             return Ok(());
         }
-        let bounds = self.bounds;
+        if self
+            .collect_inner_cells(out)
+            .inspect_err(|_| self.failed = true)?
+        {
+            return Ok(());
+        }
         loop {
             let Some((p, block)) = self.next_candidate().inspect_err(|_| self.failed = true)?
             else {
                 return Ok(());
             };
-            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-            let entity_shape = &mut self.entity_shape;
-            let hit = self
-                .world
-                .with_context_shape(
-                    block,
-                    p,
-                    &self.context,
-                    |shape| -> Result<Option<ScanShape>, ShapeError> {
-                        if shape.is_block() {
-                            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
-                            if !bounds.intersects_corners(offset, top) {
-                                return Ok(None);
-                            }
-                            return Ok(Some(ScanShape::Owned(shape.moved(offset))));
-                        }
-                        if !shape
-                            .bounds()
-                            .is_some_and(|b| b.move_by(offset).intersects(bounds))
-                        {
-                            return Ok(None);
-                        }
-                        match fast_box_overlap(shape, offset, bounds) {
-                            FastOverlap::Outside => Ok(None),
-                            FastOverlap::Inside => Ok(Some(with_moved_shape_entry(
-                                p,
-                                offset,
-                                shape,
-                                |moved, cached| match cached {
-                                    Some(rc) => ScanShape::Cached(Rc::clone(rc)),
-                                    None => ScanShape::Owned(moved.clone()),
-                                },
-                            ))),
-                            FastOverlap::Boundary => {
-                                with_moved_shape_entry(p, offset, shape, |moved, cached| {
-                                    if moved.is_empty() {
-                                        return Ok(None);
-                                    }
-                                    let entity_shape = match entity_shape {
-                                        Some(shape) => shape,
-                                        None => entity_shape.insert(VoxelShape::from_box(bounds)?),
-                                    };
-                                    if !moved.join_is_not_empty(entity_shape, ShapeOp::AND)? {
-                                        return Ok(None);
-                                    }
-                                    Ok(Some(match cached {
-                                        Some(rc) => ScanShape::Cached(Rc::clone(rc)),
-                                        None => ScanShape::Owned(moved.clone()),
-                                    }))
-                                })
-                            }
-                        }
-                    },
-                )
-                .map_err(|error| {
-                    self.failed = true;
-                    CollisionScanError::World(error)
-                })?
-                .map_err(|error| {
-                    self.failed = true;
-                    CollisionScanError::Shape(error)
-                })?;
-            if let Some(shape) = hit {
+            if let Some(shape) = self.shared_shape(p, block)? {
                 out.push(shape);
             }
         }
+    }
+
+    /// [`Self::collect_shared_shapes`] for a fresh scan whose sections hold no block reaching
+    /// out of its cell (a mob's move over ordinary ground): only the cells inside the box's
+    /// outer layer can then give a shape, so they are read directly, in the cursor's order
+    /// (x fastest, then y, then z), without walking the outer ones. False, having collected
+    /// nothing, leaves the scan to the cursor.
+    fn collect_inner_cells(
+        &mut self,
+        out: &mut Vec<ScanShape>,
+    ) -> Result<bool, CollisionScanError<W::Error>> {
+        if self.index != 0
+            || self.only_suffocating
+            || !self.missing_stays
+            || self.budget < self.count
+        {
+            return Ok(false);
+        }
+        let start = self.start;
+        let [width, height, depth] = self.sizes.map(|size| size as i32);
+        let (Some(end_x), Some(end_y), Some(end_z)) = (
+            start.x.checked_add(width - 1),
+            start.y.checked_add(height - 1),
+            start.z.checked_add(depth - 1),
+        ) else {
+            return Ok(false);
+        };
+        // A cursor that wraps past the integer range is narrower than the box: the walk takes it.
+        let inner = |a: i32, b: i32| Some((a.checked_add(1)?, b.checked_sub(1)?));
+        let (Some((x0, x1)), Some((y0, y1)), Some((z0, z1))) = (
+            inner(start.x, end_x),
+            inner(start.y, end_y),
+            inner(start.z, end_z),
+        ) else {
+            return Ok(false);
+        };
+        // The sections of the whole cursor, outer cells included, by column then height.
+        let (cx0, cx1) = (start.x >> 4, end_x >> 4);
+        let (cz0, cz1) = (start.z >> 4, end_z >> 4);
+        let (sy0, sy1) = (start.y >> 4, end_y >> 4);
+        if cx1 - cx0 > 1 || cz1 - cz0 > 1 || sy1 - sy0 > 1 {
+            return Ok(false);
+        }
+        // Per column: its chunk, and whether each of the two sections has anything to read.
+        let mut columns: [Option<(W::Chunk, [bool; 2])>; 4] = [None; 4];
+        for cz in cz0..=cz1 {
+            for cx in cx0..=cx1 {
+                let Some(chunk) = self
+                    .world
+                    .collision_chunk(ChunkPos::new(cx, cz))
+                    .map_err(CollisionScanError::World)?
+                else {
+                    continue;
+                };
+                let mut held = [false; 2];
+                for sy in sy0..=sy1 {
+                    if self
+                        .world
+                        .section_is_empty(chunk, sy)
+                        .map_err(CollisionScanError::World)?
+                    {
+                        continue;
+                    }
+                    if self
+                        .world
+                        .may_reach_out(chunk, sy)
+                        .map_err(CollisionScanError::World)?
+                    {
+                        return Ok(false);
+                    }
+                    held[(sy - sy0) as usize] = true;
+                }
+                columns[((cz - cz0) * 2 + cx - cx0) as usize] = Some((chunk, held));
+            }
+        }
+        self.index = self.count;
+        for z in z0..=z1 {
+            for y in y0..=y1 {
+                let section = ((y >> 4) - sy0) as usize;
+                for x in x0..=x1 {
+                    let column = (((z >> 4) - cz0) * 2 + (x >> 4) - cx0) as usize;
+                    let Some((chunk, held)) = columns[column] else {
+                        continue;
+                    };
+                    if !held[section] {
+                        continue;
+                    }
+                    let p = BlockPos::new(x, y, z);
+                    let block = self.world.collision_block(chunk, p).map_err(|error| {
+                        self.failed = true;
+                        CollisionScanError::World(error)
+                    })?;
+                    if block.empty_shape {
+                        continue;
+                    }
+                    if let Some(shape) = self.shared_shape(p, block)? {
+                        out.push(shape);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// The translated shape `block` at `p` adds to a movement's colliders, if it meets the box.
+    #[inline]
+    fn shared_shape(
+        &mut self,
+        p: BlockPos,
+        block: CollisionBlock,
+    ) -> Result<Option<ScanShape>, CollisionScanError<W::Error>> {
+        let bounds = self.bounds;
+        if self.world.is_full_cube(block) {
+            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+            return Ok(bounds
+                .intersects_corners(offset, top)
+                .then(|| ScanShape::Owned(VoxelShape::block().moved(offset))));
+        }
+        let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+        let entity_shape = &mut self.entity_shape;
+        self.world
+            .with_context_shape(
+                block,
+                p,
+                &self.context,
+                |shape| -> Result<Option<ScanShape>, ShapeError> {
+                    if shape.is_block() {
+                        let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+                        if !bounds.intersects_corners(offset, top) {
+                            return Ok(None);
+                        }
+                        return Ok(Some(ScanShape::Owned(shape.moved(offset))));
+                    }
+                    if !shape
+                        .bounds()
+                        .is_some_and(|b| b.move_by(offset).intersects(bounds))
+                    {
+                        return Ok(None);
+                    }
+                    match fast_box_overlap(shape, offset, bounds) {
+                        FastOverlap::Outside => Ok(None),
+                        FastOverlap::Inside => Ok(Some(with_moved_shape_entry(
+                            p,
+                            offset,
+                            shape,
+                            |moved, cached| match cached {
+                                Some(rc) => ScanShape::Cached(Rc::clone(rc)),
+                                None => ScanShape::Owned(moved.clone()),
+                            },
+                        ))),
+                        FastOverlap::Boundary => {
+                            with_moved_shape_entry(p, offset, shape, |moved, cached| {
+                                if moved.is_empty() {
+                                    return Ok(None);
+                                }
+                                let entity_shape = match entity_shape {
+                                    Some(shape) => shape,
+                                    None => entity_shape.insert(VoxelShape::from_box(bounds)?),
+                                };
+                                if !moved.join_is_not_empty(entity_shape, ShapeOp::AND)? {
+                                    return Ok(None);
+                                }
+                                Ok(Some(match cached {
+                                    Some(rc) => ScanShape::Cached(Rc::clone(rc)),
+                                    None => ScanShape::Owned(moved.clone()),
+                                }))
+                            })
+                        }
+                    }
+                },
+            )
+            .map_err(|error| {
+                self.failed = true;
+                CollisionScanError::World(error)
+            })?
+            .map_err(|error| {
+                self.failed = true;
+                CollisionScanError::Shape(error)
+            })
     }
 
     fn find_next(&mut self) -> Result<Option<BlockCollisionHit>, CollisionScanError<W::Error>> {

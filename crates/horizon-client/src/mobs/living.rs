@@ -333,31 +333,45 @@ impl MobWorld<'_> {
             [*rx.end(), *ry.end(), *rz.end()],
             |s| self.collision.reaches_out(s),
         );
+        // Without such a block, the cursor is just the cells meeting `area`.
+        let meeting = |axis, r: std::ops::RangeInclusive<i32>| {
+            if outer {
+                return r;
+            }
+            let lo = r.clone().find(|&c| meets(axis, c));
+            let hi = r.rev().find(|&c| meets(axis, c));
+            match (lo, hi) {
+                (Some(lo), Some(hi)) => lo..=hi,
+                _ => std::ops::RangeInclusive::new(1, 0),
+            }
+        };
+        let (rx, ry, rz) = (
+            meeting(Axis::X, rx),
+            meeting(Axis::Y, ry),
+            meeting(Axis::Z, rz),
+        );
         let mut best: Option<(f64, [i32; 3])> = None;
         for x in rx {
             for z in rz.clone() {
                 let column = meets(Axis::X, x) && meets(Axis::Z, z);
-                if !outer && !column {
-                    continue;
-                }
                 let Some(chunk) = self.world.chunks.get(&(x >> 4, z >> 4)) else {
                     continue;
                 };
                 for y in ry.clone() {
-                    if !outer && !meets(Axis::Y, y) {
-                        continue;
-                    }
                     let state = chunk.block(x & 15, y, z & 15);
                     let Ok(block) = self.collision.collision_block(state) else {
                         continue;
                     };
-                    if !(block.large_collision_shape
-                        || block.moving_piston
-                        || (column && meets(Axis::Y, y)))
+                    let inside = column && meets(Axis::Y, y);
+                    if block.empty_shape
+                        || !(block.large_collision_shape || block.moving_piston || inside)
                     {
                         continue;
                     }
-                    if !self.block_collides_with(state, x, y, z, area) {
+                    // A unit cube in a cell meeting `area` meets it.
+                    if !(inside && self.collision.is_full_cube(state)
+                        || self.block_collides_with(state, x, y, z, area))
+                    {
                         continue;
                     }
                     let d = (f64::from(x) + 0.5 - from.x).powi(2)
@@ -4071,6 +4085,9 @@ mod horse_fall_sound_tests;
 #[cfg(test)]
 #[path = "ice_friction_tests.rs"]
 mod ice_friction_tests;
+#[cfg(test)]
+#[path = "movement_scan_tests.rs"]
+mod movement_scan_tests;
 #[cfg(test)]
 #[path = "name_tag_nbt_tests.rs"]
 mod name_tag_nbt_tests;
