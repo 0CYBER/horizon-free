@@ -1,0 +1,2 @@
+# The remote hurt-sound test plays a damage event, which needs the prepared sound events.
+horizon-client game::remote::tests::a_damage_event_plays_the_hurt_sound_at_the_player_randoms_pitch lib daily resources

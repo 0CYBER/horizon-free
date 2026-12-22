@@ -6634,6 +6634,62 @@ fn flint_and_steel_use_on_ends_the_click() {
     assert!(done, "flint and steel useOn must end the click");
 }
 
+/// `LivingEntity.handleDamageEvent`: the hurt player's own client plays its
+/// hurt sound at `(nextFloat() - nextFloat()) * 0.2F + 1.0F` from the player's
+/// own random, not at `getVoicePitch`, which is a constant 1.0 for a player.
+#[test]
+#[ignore = "daily"]
+fn a_damage_event_plays_the_hurt_sound_at_the_player_randoms_pitch() {
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "hurt-pitch").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::new(3.0, 64.0, 4.0),
+                )
+                .unwrap(),
+            );
+            // A damage type the client's registries do not know: `hurt`'s own sound.
+            let source = 0;
+            // `new Random(42)`'s first four nextFloat()s are 0.7275637, 0.054665208,
+            // 0.6832234 and 0.0479393; handleDamageEvent's
+            // `(random.nextFloat() - random.nextFloat()) * 0.2F + 1.0F` makes these two,
+            // worked out in Java's float arithmetic.
+            game.player.as_mut().unwrap().random = horizon_core::random::EntityRandom::own(
+                horizon_core::random::LegacyRandom::new(42),
+            );
+            let expected = [1.134_579_7_f32, 1.127_056_8_f32];
+            game.audio.capture = Some(Vec::new());
+            for _ in 0..2 {
+                game.handle_packet(C::DamageEvent(play::DamageEvent {
+                    id: 7,
+                    source_type: source,
+                    cause: None,
+                    direct: None,
+                    position: None,
+                }))
+                .unwrap();
+            }
+            let heard: Vec<f32> = game
+                .audio
+                .capture
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|s| s.event == "minecraft:entity.player.hurt")
+                .map(|s| s.pitch)
+                .collect();
+            assert_eq!(heard, expected);
+        });
+    });
+}
+
 /// #19952: an unfocused window doesn't pause a world whose level loading
 /// screen is still up over `Screen::Playing` (vanilla's screen is the
 /// `LevelLoadingScreen` then); once the screen closes, it pauses as before.

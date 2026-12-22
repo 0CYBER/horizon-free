@@ -1385,11 +1385,12 @@ impl Game<'_> {
         host.hub.damage_event(id, kind, None, None, at);
     }
 
-    /// `LivingEntity.playHurtSound` for a guest: the server's `Entity.playSound`
-    /// reaches every player around but the hurt one, whose own client plays it
-    /// from `handleDamageEvent` (arismoko/horizon#4149).
+    /// `Player.playSound` excludes the guest; its client plays its own sound.
+    /// The copy the others hear is `LivingEntity.makeSound`'s, at
+    /// `getSoundVolume` and `getVoicePitch`.
     pub(super) fn guest_hurt_sound(&mut self, conn: u32, sound: &str) {
-        self.own_sound(conn, sound, 1.0, 1.0);
+        let pitch = crate::game::remote::player_voice_pitch();
+        self.own_sound(conn, sound, 1.0, pitch);
     }
 
     /// `Entity.lavaHurt`'s GENERIC_BURN for a guest whose lava hit landed:
