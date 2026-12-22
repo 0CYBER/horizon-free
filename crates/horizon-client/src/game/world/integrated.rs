@@ -1803,6 +1803,23 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+fn test_server(
+    tasks: Sender<Task>,
+    flags: Arc<Flags>,
+    thread: Option<JoinHandle<()>>,
+) -> Integrated {
+    Integrated {
+        flags,
+        thread,
+        emergency_save: None,
+        tasks,
+        world_name: String::new(),
+        save_folder: String::new(),
+        rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
+    }
+}
+
 /// A window's handle on a server that is `game` itself, with no thread: for a
 /// test of what the server publishes to its window.
 #[cfg(test)]
@@ -1816,15 +1833,7 @@ pub(super) fn serve_in_place(game: &mut Game<'_>) -> Integrated {
         pending: None,
         load: LoadPhase::default(),
     });
-    Integrated {
-        flags,
-        thread: None,
-        emergency_save: None,
-        tasks,
-        world_name: String::new(),
-        save_folder: String::new(),
-        rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
-    }
+    test_server(tasks, flags, None)
 }
 
 #[cfg(test)]
@@ -2098,15 +2107,7 @@ pub(super) mod tests {
         let previous = std::panic::take_hook();
         horizon_client::crash::install(home.clone(), "client");
         let (tasks, receiver) = channel::<Task>();
-        let mut server = Integrated {
-            emergency_save: None,
-            flags: Arc::new(Flags::default()),
-            thread: None,
-            tasks,
-            world_name: String::new(),
-            save_folder: String::new(),
-            rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
-        };
+        let mut server = test_server(tasks, Arc::new(Flags::default()), None);
         assert!(server.post(|_| {
             let _guard = horizon_client::crash::enter_native_mod(horizon_client::crash::ModCall {
                 id: "example:posted",
@@ -2425,15 +2426,7 @@ pub(super) mod tests {
     #[test]
     fn pregen_toggle_back_is_queued_while_server_is_busy() {
         let (tasks, waiting_server) = channel();
-        let server = Integrated {
-            emergency_save: None,
-            flags: Arc::new(Flags::default()),
-            thread: None,
-            tasks,
-            world_name: String::new(),
-            save_folder: String::new(),
-            rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
-        };
+        let server = test_server(tasks, Arc::new(Flags::default()), None);
         // The receiver deliberately does not run either task between the updates. In particular,
         // the dispatcher can still show the old value when the owner toggles back.
         server.queue_pregen_option(true);
@@ -2477,15 +2470,11 @@ pub(super) mod tests {
         let flags = Arc::new(Flags::default());
         let (release, wait) = channel();
         let (tasks, _) = channel();
-        let server = Integrated {
-            emergency_save: None,
-            flags: flags.clone(),
-            thread: Some(std::thread::spawn(move || wait.recv().unwrap())),
+        let server = test_server(
             tasks,
-            world_name: String::new(),
-            save_folder: String::new(),
-            rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
-        };
+            flags.clone(),
+            Some(std::thread::spawn(move || wait.recv().unwrap())),
+        );
         server.request_stop();
         assert!(flags.stop.load(Ordering::Relaxed));
         assert!(!server.stopped());
@@ -2498,17 +2487,13 @@ pub(super) mod tests {
         let flags = Arc::new(Flags::default());
         let saving = flags.clone();
         let (tasks, _) = channel();
-        let server = Integrated {
-            emergency_save: None,
+        let server = test_server(
+            tasks,
             flags,
-            thread: Some(std::thread::spawn(move || {
+            Some(std::thread::spawn(move || {
                 *saving.failure.lock().unwrap() = Some("disk write failed".into());
             })),
-            tasks,
-            world_name: String::new(),
-            save_folder: String::new(),
-            rule_registry: Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
-        };
+        );
         assert_eq!(server.stop().unwrap_err().to_string(), "disk write failed");
     }
 }
