@@ -8,6 +8,7 @@ pub mod atlas_sources;
 pub mod audio;
 pub mod auth;
 pub mod autotune;
+pub(crate) mod background_free;
 pub mod ban_notice;
 mod better_grass;
 pub mod bidi;

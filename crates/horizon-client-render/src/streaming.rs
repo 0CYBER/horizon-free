@@ -488,13 +488,124 @@ pub fn upload_mesh_bytes(mesh: &SectionMesh) -> u64 {
     solid.saturating_add(translucent)
 }
 
-/// Section meshes queued for budgeted or frame-paced GPU upload, stored in a
-/// hash map for `O(1)` dedup and membership checks and prioritized nearest
-/// first via a compact 16-byte min-heap rebuilt only when `(centre, cam_y)`
-/// changes or tombstones exceed a bounded threshold.
+const MESH_SLAB_CHUNK_SHIFT: u32 = 8;
+const MESH_SLAB_CHUNK_SIZE: usize = 1 << MESH_SLAB_CHUNK_SHIFT;
+const MESH_SLAB_CHUNK_MASK: usize = MESH_SLAB_CHUNK_SIZE - 1;
+
+/// Chunked slot storage for queued [`SectionMesh`] payloads so
+/// [`PendingUploads`]'s hash map holds only compact 16-byte `(key, slot)`
+/// entries instead of ~400-byte inline `SectionMesh` structs. Fixed-size
+/// chunks never reallocate or copy existing meshes when growing, and freed
+/// slots are reused in LIFO order without per-mesh heap allocations.
+#[derive(Default)]
+struct MeshSlab {
+    chunks: Vec<Vec<Option<SectionMesh>>>,
+    free: Vec<u32>,
+}
+
+impl MeshSlab {
+    #[inline(always)]
+    fn insert(&mut self, mesh: SectionMesh) -> u32 {
+        if let Some(slot) = self.free.pop() {
+            let chunk = (slot >> MESH_SLAB_CHUNK_SHIFT) as usize;
+            let offset = (slot as usize) & MESH_SLAB_CHUNK_MASK;
+            let entry = &mut self.chunks[chunk][offset];
+            debug_assert!(
+                entry.is_none(),
+                "reusing live PendingUploads slab slot {slot}"
+            );
+            *entry = Some(mesh);
+            return slot;
+        }
+        self.insert_fresh(mesh)
+    }
+
+    #[cold]
+    fn alloc_chunk(&mut self) {
+        self.chunks.push(Vec::with_capacity(MESH_SLAB_CHUNK_SIZE));
+    }
+
+    #[inline(always)]
+    fn insert_fresh(&mut self, mesh: SectionMesh) -> u32 {
+        let need_new = self
+            .chunks
+            .last()
+            .is_none_or(|chunk| chunk.len() == MESH_SLAB_CHUNK_SIZE);
+        if need_new {
+            self.alloc_chunk();
+        }
+        let chunk_idx = self.chunks.len() - 1;
+        let chunk = &mut self.chunks[chunk_idx];
+        let offset = chunk.len();
+        chunk.push(Some(mesh));
+        u32::try_from((chunk_idx << MESH_SLAB_CHUNK_SHIFT) | offset)
+            .expect("PendingUploads slab exceeded u32::MAX slots")
+    }
+
+    #[inline(always)]
+    fn get(&self, slot: u32) -> Option<&SectionMesh> {
+        let chunk = (slot >> MESH_SLAB_CHUNK_SHIFT) as usize;
+        let offset = (slot as usize) & MESH_SLAB_CHUNK_MASK;
+        self.chunks[chunk][offset].as_ref()
+    }
+
+    #[inline(always)]
+    fn replace(&mut self, slot: u32, mesh: SectionMesh) -> Option<SectionMesh> {
+        let chunk = (slot >> MESH_SLAB_CHUNK_SHIFT) as usize;
+        let offset = (slot as usize) & MESH_SLAB_CHUNK_MASK;
+        self.chunks[chunk][offset].replace(mesh)
+    }
+
+    #[inline(always)]
+    fn take_raw(&mut self, slot: u32) -> Option<SectionMesh> {
+        let chunk = (slot >> MESH_SLAB_CHUNK_SHIFT) as usize;
+        let offset = (slot as usize) & MESH_SLAB_CHUNK_MASK;
+        self.chunks[chunk][offset].take()
+    }
+
+    #[inline(always)]
+    fn take(&mut self, slot: u32) -> Option<SectionMesh> {
+        let mesh = self.take_raw(slot);
+        debug_assert!(
+            mesh.is_some(),
+            "double-take of PendingUploads slab slot {slot}"
+        );
+        if mesh.is_some() {
+            self.free.push(slot);
+        }
+        mesh
+    }
+
+    fn clear(&mut self) {
+        self.chunks.clear();
+        self.free.clear();
+    }
+
+    fn shrink_to_fit_empty(&mut self) {
+        self.clear();
+        self.chunks.shrink_to_fit();
+        self.free.shrink_to_fit();
+    }
+
+    fn shrink_to_fit_compacted(&mut self) {
+        for chunk in &mut self.chunks {
+            chunk.shrink_to_fit();
+        }
+        self.chunks.shrink_to_fit();
+        self.free.shrink_to_fit();
+    }
+}
+
+/// Section meshes queued for budgeted or frame-paced GPU upload, indexed by a
+/// compact 16-byte `(key, slot)` hash map backed by a swap-free chunked slab
+/// (`O(1)` dedup/membership without copying large `SectionMesh` values during
+/// table scans or rehashes) and prioritized nearest first via a 16-byte
+/// min-heap rebuilt only when `(centre, cam_y)` changes or tombstones exceed a
+/// bounded threshold.
 #[derive(Default)]
 pub struct PendingUploads {
-    meshes: FxHashMap<(i32, i32, i32), SectionMesh>,
+    index: FxHashMap<(i32, i32, i32), u32>,
+    slots: MeshSlab,
     heap: BinaryHeap<std::cmp::Reverse<(u32, (i32, i32, i32))>>,
     origin: Option<((i32, i32), i32)>,
     chunks_revision: u64,
@@ -509,24 +620,25 @@ impl PendingUploads {
     /// Number of live section meshes currently waiting to upload.
     #[inline]
     pub fn len(&self) -> usize {
-        self.meshes.len()
+        self.index.len()
     }
 
     /// Whether no live section meshes are waiting to upload.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.meshes.is_empty()
+        self.index.is_empty()
     }
 
     /// Whether `key` has a mesh waiting to upload (`O(1)`).
     #[inline]
     pub fn contains(&self, key: &(i32, i32, i32)) -> bool {
-        self.meshes.contains_key(key)
+        self.index.contains_key(key)
     }
 
     /// Discard all queued meshes and reset cached priority state.
     pub fn clear(&mut self) {
-        self.meshes.clear();
+        self.index.clear();
+        self.slots.clear();
         self.heap.clear();
         self.origin = None;
         self.chunks_revision = 0;
@@ -535,7 +647,19 @@ impl PendingUploads {
     /// Gives back the capacity the queue grew to at the peak view: a render distance that went
     /// down leaves a map and a heap sized for the view that is no longer there (#19332).
     pub fn shrink_to_fit(&mut self) {
-        self.meshes.shrink_to_fit();
+        if self.index.is_empty() {
+            self.slots.shrink_to_fit_empty();
+        } else {
+            let mut compacted = MeshSlab::default();
+            for slot in self.index.values_mut() {
+                if let Some(mesh) = self.slots.take_raw(*slot) {
+                    *slot = compacted.insert(mesh);
+                }
+            }
+            compacted.shrink_to_fit_compacted();
+            self.slots = compacted;
+        }
+        self.index.shrink_to_fit();
         self.heap.shrink_to_fit();
     }
 
@@ -545,7 +669,14 @@ impl PendingUploads {
         self.heap.clear();
         self.origin = None;
         self.chunks_revision = 0;
-        self.meshes.drain().collect()
+        let mut drained = Vec::with_capacity(self.index.len());
+        for (key, slot) in self.index.drain() {
+            if let Some(mesh) = self.slots.take_raw(slot) {
+                drained.push((key, mesh));
+            }
+        }
+        self.slots.clear();
+        drained
     }
 
     /// Remove any queued meshes for `keys`, pushing them into `spent` for
@@ -556,11 +687,13 @@ impl PendingUploads {
         keys: impl IntoIterator<Item = (i32, i32, i32)>,
         spent: &mut Vec<((i32, i32, i32), SectionMesh)>,
     ) {
-        if self.meshes.is_empty() {
+        if self.index.is_empty() {
             return;
         }
         for key in keys {
-            if let Some(mesh) = self.meshes.remove(&key) {
+            if let Some(slot) = self.index.remove(&key)
+                && let Some(mesh) = self.slots.take(slot)
+            {
                 spent.push((key, mesh));
             }
         }
@@ -574,13 +707,20 @@ impl PendingUploads {
         unloaded: &FxHashSet<(i32, i32)>,
         spent: &mut Vec<((i32, i32, i32), SectionMesh)>,
     ) {
-        if self.meshes.is_empty() || unloaded.is_empty() {
+        if self.index.is_empty() || unloaded.is_empty() {
             return;
         }
-        spent.extend(
-            self.meshes
-                .extract_if(|k, _| unloaded.contains(&(k.0, k.2))),
-        );
+        let slots = &mut self.slots;
+        self.index.retain(|&k, &mut slot| {
+            if unloaded.contains(&(k.0, k.2)) {
+                if let Some(mesh) = slots.take(slot) {
+                    spent.push((k, mesh));
+                }
+                false
+            } else {
+                true
+            }
+        });
         self.maybe_compact_heap();
     }
 
@@ -595,7 +735,7 @@ impl PendingUploads {
         spent: &mut Vec<((i32, i32, i32), SectionMesh)>,
     ) {
         let rev = chunks.membership_revision();
-        let prune_existing = !self.meshes.is_empty()
+        let prune_existing = !self.index.is_empty()
             && self.chunks_revision != rev
             && chunks
                 .deltas_since(self.chunks_revision)
@@ -630,33 +770,44 @@ impl PendingUploads {
     ) {
         let origin_changed = self.origin != Some(origin);
         if origin_changed {
-            // Pruning and rebuilding both scan every queued mesh; collect the
+            // Pruning and rebuilding both scan every queued key; collect the
             // survivors' heap entries during the prune scan (and the batch's
             // new keys as they land) instead of scanning the map a second
             // time to rebuild the heap.
             let mut entries = std::mem::take(&mut self.heap).into_vec();
             entries.clear();
-            if entries.capacity() > 4096 && entries.capacity() > self.meshes.len().saturating_mul(4)
-            {
-                entries.shrink_to(self.meshes.len().max(256));
+            let needed = self.index.len().saturating_add(uploads.len());
+            if entries.capacity() > 4096 && entries.capacity() > needed.saturating_mul(4) {
+                entries.shrink_to(needed.max(256));
             }
-            entries.reserve(self.meshes.len());
-            if !self.meshes.is_empty() {
-                let entries_ref = &mut entries;
-                spent.extend(self.meshes.extract_if(|k, _| {
-                    let live = loaded(k);
-                    if live {
-                        entries_ref.push(std::cmp::Reverse((section_distance_sq(origin, *k), *k)));
+            entries.reserve(needed);
+            if !self.index.is_empty() {
+                let slots = &mut self.slots;
+                self.index.retain(|&k, &mut slot| {
+                    if loaded(&k) {
+                        entries.push(std::cmp::Reverse((section_distance_sq(origin, k), k)));
+                        true
+                    } else {
+                        if let Some(mesh) = slots.take(slot) {
+                            spent.push((k, mesh));
+                        }
+                        false
                     }
-                    !live
-                }));
+                });
             }
             for (key, mesh) in uploads {
                 if loaded(&key) {
-                    match self.meshes.insert(key, mesh) {
-                        Some(old) => spent.push((key, old)),
-                        None => {
-                            entries.push(std::cmp::Reverse((section_distance_sq(origin, key), key)))
+                    match self.index.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(entry) => {
+                            if let Some(old) = self.slots.replace(*entry.get(), mesh) {
+                                spent.push((key, old));
+                            }
+                        }
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            let slot = self.slots.insert(mesh);
+                            entry.insert(slot);
+                            entries
+                                .push(std::cmp::Reverse((section_distance_sq(origin, key), key)));
                         }
                     }
                 } else {
@@ -667,32 +818,47 @@ impl PendingUploads {
             self.heap = BinaryHeap::from(entries);
             return;
         }
-        if prune_existing && !self.meshes.is_empty() {
-            spent.extend(self.meshes.extract_if(|k, _| !loaded(k)));
+        if prune_existing && !self.index.is_empty() {
+            let slots = &mut self.slots;
+            self.index.retain(|&k, &mut slot| {
+                if loaded(&k) {
+                    true
+                } else {
+                    if let Some(mesh) = slots.take(slot) {
+                        spent.push((k, mesh));
+                    }
+                    false
+                }
+            });
         }
-        {
-            for (key, mesh) in uploads {
-                if loaded(&key) {
-                    if let Some(old) = self.meshes.insert(key, mesh) {
-                        spent.push((key, old));
-                    } else {
+        for (key, mesh) in uploads {
+            if loaded(&key) {
+                match self.index.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        if let Some(old) = self.slots.replace(*entry.get(), mesh) {
+                            spent.push((key, old));
+                        }
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let slot = self.slots.insert(mesh);
+                        entry.insert(slot);
                         self.heap
                             .push(std::cmp::Reverse((section_distance_sq(origin, key), key)));
                     }
-                } else {
-                    spent.push((key, mesh));
                 }
+            } else {
+                spent.push((key, mesh));
             }
-            self.maybe_compact_heap();
         }
+        self.maybe_compact_heap();
     }
 
     /// Return the nearest live queued section and its mesh without removing it,
     /// discarding any stale tombstones at the top of the heap.
     pub fn peek_nearest(&mut self) -> Option<((i32, i32, i32), &SectionMesh)> {
         while let Some(&std::cmp::Reverse((_, key))) = self.heap.peek() {
-            if let Some(mesh) = self.meshes.get(&key) {
-                return Some((key, mesh));
+            if let Some(&slot) = self.index.get(&key) {
+                return self.slots.get(slot).map(|mesh| (key, mesh));
             }
             self.heap.pop();
         }
@@ -703,11 +869,14 @@ impl PendingUploads {
     /// discarding any stale tombstones encountered along the way.
     pub fn pop_nearest(&mut self) -> Option<((i32, i32, i32), SectionMesh)> {
         while let Some(std::cmp::Reverse((_, key))) = self.heap.pop() {
-            if let Some(mesh) = self.meshes.remove(&key) {
-                if self.meshes.is_empty() {
+            if let Some(slot) = self.index.remove(&key) {
+                let mesh = self.slots.take(slot);
+                if self.index.is_empty() {
                     self.heap.clear();
                 }
-                return Some((key, mesh));
+                if let Some(mesh) = mesh {
+                    return Some((key, mesh));
+                }
             }
         }
         None
@@ -717,12 +886,12 @@ impl PendingUploads {
         self.origin = Some(origin);
         let mut entries = std::mem::take(&mut self.heap).into_vec();
         entries.clear();
-        if entries.capacity() > 4096 && entries.capacity() > self.meshes.len().saturating_mul(4) {
-            entries.shrink_to(self.meshes.len().max(256));
+        if entries.capacity() > 4096 && entries.capacity() > self.index.len().saturating_mul(4) {
+            entries.shrink_to(self.index.len().max(256));
         }
-        entries.reserve(self.meshes.len());
+        entries.reserve(self.index.len());
         entries.extend(
-            self.meshes
+            self.index
                 .keys()
                 .map(|&key| std::cmp::Reverse((section_distance_sq(origin, key), key))),
         );
@@ -730,11 +899,11 @@ impl PendingUploads {
     }
 
     fn maybe_compact_heap(&mut self) {
-        if self.meshes.is_empty() {
+        if self.index.is_empty() {
             self.heap.clear();
             return;
         }
-        if self.heap.len() > self.meshes.len().saturating_mul(2).saturating_add(64)
+        if self.heap.len() > self.index.len().saturating_mul(2).saturating_add(64)
             && let Some(origin) = self.origin
         {
             self.rebuild_heap(origin);
@@ -6559,6 +6728,116 @@ mod tests {
         assert_eq!(bytes, 960);
         assert_eq!(pending.len(), 1);
         assert!(pending.contains(&(2, 0, 0)));
+    }
+
+    #[test]
+    fn pending_uploads_shrink_to_fit_compacts_non_empty_and_empty_slabs() {
+        let mut pending = PendingUploads::new();
+        let origin = ((0, 0), 0);
+        let mut spent = Vec::new();
+        // Push 600 sections across 3 slab chunks (256 slots/chunk).
+        pending.push_batch(
+            (0..600)
+                .map(|x| ((x, 0, 0), tagged_mesh(x as u64 + 1)))
+                .collect(),
+            |_| true,
+            origin,
+            false,
+            &mut spent,
+        );
+        assert_eq!(pending.slots.chunks.len(), 3);
+
+        // Remove the first 597 entries so only 3 entries in chunk 2 survive.
+        pending.remove_keys((0..597).map(|x| (x, 0, 0)), &mut spent);
+        assert_eq!(pending.len(), 3);
+        assert_eq!(pending.slots.chunks.len(), 3);
+        assert_eq!(pending.slots.free.len(), 597);
+
+        // Non-empty shrink_to_fit must compact live meshes into a single right-sized chunk.
+        pending.shrink_to_fit();
+        assert_eq!(pending.len(), 3);
+        assert_eq!(pending.slots.chunks.len(), 1);
+        assert_eq!(pending.slots.chunks[0].len(), 3);
+        assert!(pending.slots.free.is_empty());
+
+        let popped: Vec<_> = std::iter::from_fn(|| pending.pop_nearest())
+            .map(|(k, m)| (k, m.visibility))
+            .collect();
+        assert_eq!(
+            popped,
+            [((597, 0, 0), 598), ((598, 0, 0), 599), ((599, 0, 0), 600)]
+        );
+        assert!(pending.is_empty());
+
+        // Empty shrink_to_fit must release all chunk and free-list storage.
+        pending.shrink_to_fit();
+        assert!(pending.slots.chunks.is_empty());
+        assert_eq!(pending.slots.chunks.capacity(), 0);
+        assert!(pending.slots.free.is_empty());
+        assert_eq!(pending.slots.free.capacity(), 0);
+    }
+
+    #[test]
+    fn pending_uploads_clear_and_multi_chunk_slot_reuse() {
+        let mut pending = PendingUploads::new();
+        let origin = ((0, 0), 0);
+        let mut spent = Vec::new();
+        pending.push_batch(
+            (0..600)
+                .map(|x| ((x, 0, 0), tagged_mesh(x as u64)))
+                .collect(),
+            |_| true,
+            origin,
+            false,
+            &mut spent,
+        );
+        assert_eq!(pending.slots.chunks.len(), 3);
+
+        // Remove 300 entries spanning multiple chunks, then insert 300 new entries:
+        // freed slots must be reused without allocating additional chunks.
+        pending.remove_keys((0..300).map(|x| (x * 2, 0, 0)), &mut spent);
+        assert_eq!(pending.len(), 300);
+        assert_eq!(pending.slots.free.len(), 300);
+
+        pending.push_batch(
+            (1000..1300)
+                .map(|x| ((x, 0, 0), tagged_mesh(x as u64)))
+                .collect(),
+            |_| true,
+            origin,
+            false,
+            &mut spent,
+        );
+        assert_eq!(pending.len(), 600);
+        assert_eq!(pending.slots.chunks.len(), 3);
+        assert!(pending.slots.free.is_empty());
+
+        // Clearing resets the slab cleanly and allows fresh inserts afterwards.
+        pending.clear();
+        assert!(pending.is_empty());
+        assert!(pending.slots.chunks.is_empty());
+        assert!(pending.slots.free.is_empty());
+
+        pending.push_batch(
+            vec![((4, 0, 0), tagged_mesh(44)), ((1, 0, 0), tagged_mesh(11))],
+            |_| true,
+            origin,
+            false,
+            &mut spent,
+        );
+        assert_eq!(
+            pending.peek_nearest().map(|(k, m)| (k, m.visibility)),
+            Some(((1, 0, 0), 11))
+        );
+        assert_eq!(
+            pending.pop_nearest().map(|(k, m)| (k, m.visibility)),
+            Some(((1, 0, 0), 11))
+        );
+        assert_eq!(
+            pending.pop_nearest().map(|(k, m)| (k, m.visibility)),
+            Some(((4, 0, 0), 44))
+        );
+        assert!(pending.pop_nearest().is_none());
     }
 
     /// The frame never waits for a worker: while one holds the mailbox, the

@@ -404,18 +404,15 @@ fn global_any_at_least(blocks: &PalettedContainer, limit: u64) -> bool {
         })
 }
 
-/// Frees `columns` (`count` of them) on a short-lived thread of its own
-/// when there are many: a teleport or a dimension change drops a few
-/// thousand columns at once, and freeing their sections took the frame
-/// 15-20 ms. A few are freed here.
+/// Frees `columns` (`count` of them) on the persistent background freeing
+/// worker when there are many: a teleport, dimension change, or high render
+/// distance border crossing drops dozens to thousands of columns at once, and
+/// freeing their sections took the frame 15-20 ms. A few are freed inline here.
 pub fn free_columns<T: Send + 'static>(columns: T, count: usize) {
     if count < 64 {
         return;
     }
-    // Should the thread not start, the closure drops `columns` here.
-    let _ = std::thread::Builder::new()
-        .name("Chunk freeing".into())
-        .spawn(move || drop(columns));
+    crate::background_free::defer(columns);
 }
 
 /// Sizes the block states' global palette for a registry of `states`.

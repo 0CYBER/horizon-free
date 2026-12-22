@@ -1072,9 +1072,10 @@ pub(crate) fn expand_packed_sources(
 /// thread holds its last reference.
 const GRAVE_FRAMES: usize = 4;
 
-/// Buffers of released pages, freed [`GRAVE_FRAMES`] frames later on a thread of their own
-/// ([`free_later`]): giving a page of up to 256 MB back to the driver on the render thread took
-/// that frame 8-14 ms of CPU (Mesa's lavapipe), when flight or a teleport emptied a page.
+/// Buffers of released pages, freed [`GRAVE_FRAMES`] frames later on the background freeing
+/// worker ([`free_later`]): giving a page of up to 256 MB back to the driver on the render
+/// thread took that frame 8-14 ms of CPU (Mesa's lavapipe), when flight or a teleport emptied a
+/// page.
 pub struct Graveyard<T> {
     graves: VecDeque<Vec<T>>,
 }
@@ -1108,15 +1109,13 @@ impl<T> Graveyard<T> {
     }
 }
 
-/// Drops `items` on a short-lived thread of its own, as `chunk::free_columns` does for
-/// unloaded chunks; should the thread not start, they drop here.
+/// Drops `items` on the persistent background freeing worker, as `chunk::free_columns` does for
+/// unloaded chunks; if the worker could not start or its queue is full, they drop here.
 pub fn free_later<T: Send + 'static>(items: Vec<T>) {
     if items.is_empty() {
         return;
     }
-    let _ = std::thread::Builder::new()
-        .name("Buffer freeing".into())
-        .spawn(move || drop(items));
+    crate::background_free::defer(items);
 }
 
 /// `create_buffer` with an out-of-memory failure returned instead of raised
@@ -1158,6 +1157,75 @@ mod tests {
         expected[GRAVE_FRAMES - 1] = vec![1, 2];
         expected[GRAVE_FRAMES] = vec![3];
         assert_eq!(freed, expected);
+    }
+
+    #[test]
+    fn free_later_reuses_single_background_worker_thread() {
+        use std::collections::HashSet;
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::thread::ThreadId;
+        use std::time::{Duration, Instant};
+
+        struct DropProbe {
+            threads: Arc<Mutex<HashSet<ThreadId>>>,
+            done: Arc<(Mutex<usize>, Condvar)>,
+        }
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.threads
+                    .lock()
+                    .unwrap()
+                    .insert(std::thread::current().id());
+                let (lock, cvar) = &*self.done;
+                let mut n = lock.lock().unwrap();
+                *n += 1;
+                cvar.notify_all();
+            }
+        }
+
+        let threads = Arc::new(Mutex::new(HashSet::new()));
+        let done = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let caller = std::thread::current().id();
+        let rounds = 32usize;
+        for _ in 0..rounds {
+            free_later(vec![DropProbe {
+                threads: Arc::clone(&threads),
+                done: Arc::clone(&done),
+            }]);
+        }
+
+        let (lock, cvar) = &*done;
+        let mut n = lock.lock().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while *n < rounds {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "timed out waiting for free_later drops");
+            n = cvar.wait_timeout(n, left).unwrap().0;
+        }
+        drop(n);
+        // The process-wide queue may have been full for every probe above (other tests share
+        // it): send more until the worker takes one.
+        while threads.lock().unwrap().iter().all(|&id| id == caller) {
+            assert!(Instant::now() < deadline, "the worker never took a probe");
+            free_later(vec![DropProbe {
+                threads: Arc::clone(&threads),
+                done: Arc::clone(&done),
+            }]);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let background: Vec<ThreadId> = threads
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .filter(|&id| id != caller)
+            .collect();
+        assert_eq!(
+            background.len(),
+            1,
+            "expected free_later to reuse 1 background worker thread, saw {:?}",
+            background
+        );
     }
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
