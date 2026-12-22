@@ -51,6 +51,32 @@ fn an_orbs_live_fire_wins_over_the_loaded_one() {
     }
 }
 
+/// A chunk keeps its extras while it is loaded: the saved ticks the scheduler
+/// took must not leave their storage behind.
+#[test]
+fn consumed_saved_ticks_free_their_storage() {
+    use horizon_core::ticks::{SavedTick, TickPriority, TickTypeId};
+    let tick = SavedTick {
+        kind: TickTypeId(1),
+        pos: BlockPos::new(0, 64, 0),
+        delay: 0,
+        priority: TickPriority::Normal,
+    };
+    let extras = ChunkExtras {
+        block_ticks: vec![tick; 8],
+        fluid_ticks: vec![tick; 8],
+        ..Default::default()
+    };
+    let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
+    chunk.saved = Some(Arc::new(extras));
+    drop_saved_ticks(&mut chunk);
+    let saved = chunk.saved.unwrap();
+    assert_eq!(
+        (saved.block_ticks.capacity(), saved.fluid_ticks.capacity()),
+        (0, 0)
+    );
+}
+
 /// `Entity.entityTags` is a HashSet: a loaded mob's tags are kept once,
 /// in the set's iteration order, which `/data get entity` and saves show
 /// (#15158, mob_command_damage_vibration).

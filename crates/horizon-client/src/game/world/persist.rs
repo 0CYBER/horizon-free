@@ -390,6 +390,17 @@ const UNLISTED_KINDS: &[&str] = &[
     "minecraft:painting",
 ];
 
+/// Lets go of a resident chunk's saved ticks once the scheduler holds them.
+/// The lists are replaced, not cleared: a chunk keeps its extras as long as it
+/// is loaded, and a cleared list keeps its storage.
+fn drop_saved_ticks(chunk: &mut horizon_client::chunk::Chunk) {
+    if let Some(saved) = chunk.saved.as_mut() {
+        let saved = Arc::make_mut(saved);
+        saved.block_ticks = Vec::new();
+        saved.fluid_ticks = Vec::new();
+    }
+}
+
 /// Queue `tag` with the chunk loads as a fresh add.
 pub(super) fn mark_fresh(tag: &mut Tag) {
     if let Tag::Compound(c) = tag {
@@ -836,14 +847,9 @@ impl Game<'_> {
         }
         // The saved list is consumed: later saves take the scheduler's ticks.
         if loaded {
-            self.world.chunks.mutate_chunk(key, |c| {
-                let c = Arc::make_mut(c);
-                if let Some(s) = c.saved.as_mut() {
-                    let s = Arc::make_mut(s);
-                    s.block_ticks.clear();
-                    s.fluid_ticks.clear();
-                }
-            });
+            self.world
+                .chunks
+                .mutate_chunk(key, |c| drop_saved_ticks(Arc::make_mut(c)));
         }
         // PistonMovingBlockEntity.loadAdditional: blocks saved mid-move carry
         // on moving; later saves take them from the level (arismoko/horizon#3310).
@@ -892,14 +898,9 @@ impl Game<'_> {
                 ChunkTicks::from_saved(fluids),
             );
             if loaded {
-                self.world.chunks.mutate_chunk(key, |c| {
-                    let c = Arc::make_mut(c);
-                    if let Some(s) = c.saved.as_mut() {
-                        let s = Arc::make_mut(s);
-                        s.block_ticks.clear();
-                        s.fluid_ticks.clear();
-                    }
-                });
+                self.world
+                    .chunks
+                    .mutate_chunk(key, |c| drop_saved_ticks(Arc::make_mut(c)));
             }
         }
         if self.block_ticks.has_pending(pos) {
