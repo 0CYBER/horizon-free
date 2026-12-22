@@ -37,7 +37,7 @@ pub(super) type RegionId = u64;
 pub(super) struct Owner {
     pub id: RegionId,
     pub kind: Kind,
-    /// Which time the section changed hands it became this region's ([`SectionMap::stamp`]).
+    /// Which time the section changed hands it became this region's ([`stamp`]).
     pub since: u64,
 }
 
@@ -80,15 +80,28 @@ impl Shard {
 /// The owner of every owned section of one level.
 pub(super) struct SectionMap {
     shards: Vec<RwLock<Shard>>,
-    /// Counts the times a section changed hands.
-    changes: AtomicU64,
+}
+
+/// Counts the times a section of any level changed hands, and the maps made: a level split again gets a new map,
+/// whose numbers must not be those of the one before.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// The next number of a change of hands. Taken under the lock of the section's shard.
+fn stamp() -> u64 {
+    CHANGES.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 impl Default for SectionMap {
     fn default() -> Self {
+        let vacated_before = stamp();
+        let shard = |_| {
+            RwLock::new(Shard {
+                vacated_before,
+                ..Shard::default()
+            })
+        };
         Self {
-            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
-            changes: AtomicU64::new(0),
+            shards: (0..SHARDS).map(shard).collect(),
         }
     }
 }
@@ -120,11 +133,6 @@ impl SectionMap {
     /// Who owns `section`.
     pub fn owner(&self, section: Section) -> Option<Owner> {
         read(self.shard(section)).owners.get(&section).copied()
-    }
-
-    /// The next number of a change of hands. Taken under the lock of the section's shard.
-    fn stamp(&self) -> u64 {
-        self.changes.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     /// Since which change of hands nobody has owned the section of chunk `(x, z)`; `None` while a region does.
@@ -167,7 +175,7 @@ impl SectionMap {
         match shard.owners.get_mut(&section) {
             None => {
                 vacant();
-                let since = self.stamp();
+                let since = stamp();
                 shard.vacated.remove(&section);
                 shard.owners.insert(section, Owner { id, kind, since });
                 Claim::Held
@@ -186,7 +194,7 @@ impl SectionMap {
         let mut shard = write(self.shard(section));
         match shard.owners.get_mut(&section) {
             Some(o) if o.id == from => {
-                let since = self.stamp();
+                let since = stamp();
                 *o = Owner {
                     id: to,
                     kind,
@@ -216,7 +224,7 @@ impl SectionMap {
         let mut shard = write(self.shard(section));
         if shard.owners.get(&section).is_some_and(|o| o.id == id) {
             shard.owners.remove(&section);
-            shard.vacate(section, self.stamp());
+            shard.vacate(section, stamp());
         }
     }
 
@@ -232,7 +240,7 @@ impl SectionMap {
                 .collect();
             for section in gone {
                 shard.owners.remove(&section);
-                shard.vacate(section, self.stamp());
+                shard.vacate(section, stamp());
             }
         }
     }
@@ -243,7 +251,7 @@ impl SectionMap {
             for o in write(shard).owners.values_mut() {
                 if o.id == from {
                     o.id = to;
-                    o.since = self.stamp();
+                    o.since = stamp();
                 }
             }
         }

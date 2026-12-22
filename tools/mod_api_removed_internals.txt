@@ -675,6 +675,10 @@ horizon_client_lib::multiplayer::valid_icon  kind=fn  #18759
 horizon_client::game::combat::AirMemo::built  kind=field  #26085
 horizon_core::geometry::summed_volume::SummedVolume  kind=struct  #26085
 
+# The numbers of a level's changes of hands are unique for the process, not for one split (`region_map::stamp`).
+horizon_client::game::region_map::SectionMap::changes  #26121
+horizon_client::game::region_map::SectionMap::stamp  #26121
+
 # The server-wide far-ring pool replaces the per-ring reader and its work and result types.
 horizon_client_lib::lan::far::Done  kind=type  #25993
 horizon_client_lib::lan::far::Key  kind=type  #25993
