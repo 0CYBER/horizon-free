@@ -101,3 +101,28 @@ fn worker_prepares_owned_models_and_inventory_before_handoff() {
         .is_err()
     );
 }
+
+#[test]
+fn a_server_game_can_read_and_reuse_its_creative_catalog_on_demand() {
+    let root = std::env::temp_dir().join(format!("horizon-region-catalog-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut prepared = GameCpuResources::load_for_game(
+        &horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        None,
+        resource_loader::CatalogLoad::DeferredServer,
+    )
+    .unwrap();
+    // No screen was opened during setup. A later mod query can still read the catalog.
+    std::fs::write(
+        root.join("creative-tabs.json"),
+        r#"[{"id":"minecraft:building_blocks","items":["minecraft:stone"]}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        prepared.creative_screen.tabs[0].items[0].item.as_ref(),
+        "minecraft:stone"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+    prepared.creative_screen.invalidate_catalog();
+    assert!(prepared.creative_screen.available());
+}

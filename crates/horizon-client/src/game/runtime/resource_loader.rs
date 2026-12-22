@@ -3,6 +3,65 @@
 //! `LoaderMsg`), the world's rest loader and a pending world entry, the ordinary launch
 //! (`run_loading`) and the smoke run's report (`write_report`).
 use super::*;
+use std::path::Path;
+
+/// Region games have no inventory screen. Keep the server catalog available to
+/// mod queries without parsing and retaining a copy in every idle region.
+pub(super) struct GameCreative(std::sync::LazyLock<Creative, Box<dyn FnOnce() -> Creative + Send>>);
+
+impl From<Creative> for GameCreative {
+    fn from(value: Creative) -> Self {
+        Self(std::sync::LazyLock::new(Box::new(move || value)))
+    }
+}
+
+impl std::ops::Deref for GameCreative {
+    type Target = Creative;
+
+    fn deref(&self) -> &Creative {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for GameCreative {
+    fn deref_mut(&mut self) -> &mut Creative {
+        std::sync::LazyLock::force_mut(&mut self.0)
+    }
+}
+
+pub(super) enum CatalogLoad {
+    Client,
+    Server,
+    DeferredServer,
+}
+
+impl CatalogLoad {
+    fn load(self, root: &Path) -> std::result::Result<GameCreative, String> {
+        fn server(root: &Path) -> Creative {
+            Creative::load(root).unwrap_or_else(|error| {
+                log::warn!("Horizon: creative catalog unavailable: {error}");
+                Creative::unavailable()
+            })
+        }
+
+        match self {
+            Self::Client => {
+                let mut creative = Creative::load(root).map_err(|error| error.to_string())?;
+                creative.set_pack_modifiers(
+                    horizon_client::pack_hooks::formats().creative_tab_modifiers(root),
+                );
+                Ok(creative.into())
+            }
+            Self::Server => Ok(server(root).into()),
+            Self::DeferredServer => {
+                let root = root.to_owned();
+                Ok(GameCreative(std::sync::LazyLock::new(Box::new(
+                    move || server(&root),
+                ))))
+            }
+        }
+    }
+}
 
 /// CPU-only startup data, owned by one loader generation. No file reads or
 /// model baking are needed when the event loop installs this bundle.
@@ -23,7 +82,7 @@ pub(super) struct GameCpuResources {
     pub(super) bee_stinger_model: Option<horizon_client::mobs::Part>,
     pub(super) trident_model: Option<horizon_client::mobs::Part>,
     pub(super) entity_models: EntityModels,
-    pub(super) creative_screen: Creative,
+    pub(super) creative_screen: GameCreative,
 }
 
 /// Baked layers of entities that may first show up deep into a session. They come from the
@@ -73,6 +132,22 @@ impl GameCpuResources {
         document: Option<&horizon_client::mobs::EntityModelDocument>,
         server: bool,
     ) -> Result<Self> {
+        Self::load_for_game(
+            resources,
+            document,
+            if server {
+                CatalogLoad::Server
+            } else {
+                CatalogLoad::Client
+            },
+        )
+    }
+
+    pub(super) fn load_for_game(
+        resources: &horizon_assets::resource_source::ResourceRoot,
+        document: Option<&horizon_client::mobs::EntityModelDocument>,
+        catalog: CatalogLoad,
+    ) -> Result<Self> {
         let root = resources.prepared();
         let owned_document;
         let document = match document {
@@ -113,22 +188,8 @@ impl GameCpuResources {
             let cart_models = named_scope(scope, "game_cpu.carts", move || {
                 minecarts::CartModels::load(document)
             });
-            let creative_screen = named_scope(scope, "game_cpu.creative", move || {
-                let mut creative = match Creative::load(root) {
-                    Ok(creative) => creative,
-                    Err(error) if server => {
-                        log::warn!("Horizon: creative catalog unavailable: {error}");
-                        Creative::unavailable()
-                    }
-                    Err(error) => return Err(error.to_string()),
-                };
-                if !server {
-                    let modifiers =
-                        horizon_client::pack_hooks::formats().creative_tab_modifiers(root);
-                    creative.set_pack_modifiers(modifiers);
-                }
-                Ok::<_, String>(creative)
-            });
+            let creative_screen =
+                named_scope(scope, "game_cpu.creative", move || catalog.load(root));
             (
                 painting_variants
                     .join()

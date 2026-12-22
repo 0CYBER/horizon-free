@@ -102,12 +102,14 @@ pub fn block_entity_type(name: &str) -> Option<&'static str> {
 pub struct ChunkEncoder {
     /// What encoding a section needs, shared with the warm-up threads.
     coder: Arc<SectionCoder>,
+    /// These state tables never change after construction. Detached encoders share
+    /// them with the server while keeping separate wire and heightmap caches.
     /// Block entity type id per state (-1 for none).
-    entity_types: Vec<i32>,
+    entity_types: Arc<[i32]>,
     /// Vanilla chest types, separate from other containers stored as `BlockEntity::Chest`.
     chest_types: [i32; 3],
     /// A native state's declared type, sent only for a matching instance.
-    mod_entities: Vec<Option<Arc<str>>>,
+    mod_entities: Arc<[Option<Arc<str>>]>,
     /// The mods' update tags (`native_block_entity_update_tag`).
     pub mod_update_tag: Option<ModUpdateTag>,
     /// The level handle passed to `mod_update_tag` (`LevelRef`).
@@ -116,7 +118,7 @@ pub struct ChunkEncoder {
     /// update tag holds `next_mob_spawns_at`.
     pub trial_active: Vec<u32>,
     /// The block registry id of each state's block, for BlockEvent.
-    pub block_ids: Vec<i32>,
+    pub block_ids: Arc<[i32]>,
     /// The save's tables, for the heightmaps.
     pub tables: Option<Arc<crate::save::SaveTables>>,
     /// Sections already looked at, by address (see `Encoded`).
@@ -1356,21 +1358,21 @@ impl ChunkEncoder {
                     .map_or(0, |i| i as i32),
                 biome_bits: ceil_log2(biome_registry.len()),
             }),
-            entity_types,
+            entity_types: entity_types.into(),
             chest_types: [
                 "minecraft:chest",
                 "minecraft:trapped_chest",
                 "minecraft:ender_chest",
             ]
             .map(|name| types.and_then(|ids| ids.id(name)).unwrap_or(-1)),
-            mod_entities,
+            mod_entities: mod_entities.into(),
             mod_update_tag: None,
             mod_level: mod_api::LevelRef::new(
                 mod_api::WorldEpoch::new(0),
                 mod_api::DimensionKey::OVERWORLD,
             ),
             trial_active: Vec::new(),
-            block_ids,
+            block_ids: block_ids.into(),
             tables: None,
             cache: Default::default(),
             heights: Default::default(),

@@ -2067,7 +2067,7 @@ struct Game<'a> {
     trial_spawner_tick_positions: Vec<horizon_client::block_entities::Pos>,
     /// The `[[native.loop]]` slots' state, per published loop (`published_loops.rs`).
     loop_states: published_loops::LoopStates,
-    creative_screen: Creative,
+    creative_screen: resource_loader::GameCreative,
     creative_features: Arc<[String]>,
     /// `CreativeModeInventoryScreen.ignoreTextInput`: the chat key opened the
     /// search tab, so the letter it carries is not typed into the box.
@@ -11670,14 +11670,18 @@ impl<'a> Game<'a> {
             horizon_client::save::LevelShape::OVERWORLD,
         ));
         let prepared = prepared.map(Ok).unwrap_or_else(|| {
-            GameCpuResources::load_for_side(
+            GameCpuResources::load_for_game(
                 &horizon_assets::resource_source::ResourceRoot::new(
                     root.clone(),
                     packs::cache_dir(),
                     pack.source.clone(),
                 ),
                 None,
-                options.execution_role.is_logical_server(),
+                if options.execution_role.is_logical_server() {
+                    resource_loader::CatalogLoad::DeferredServer
+                } else {
+                    resource_loader::CatalogLoad::Client
+                },
             )
         })?;
         let world = Game::world_for_mods(res.facts().air, 0);
@@ -11880,7 +11884,8 @@ impl<'a> Game<'a> {
             text_patches: Default::default(),
             prepared_model_draws: Default::default(),
             particle_quads: Default::default(),
-            world_geometry: Some(Default::default()),
+            // Only a client draws a view. Region games never submit world geometry.
+            world_geometry: (!role.is_logical_server()).then(Default::default),
             debug_renderers: Vec::new(),
             debug_renderers_version: None,
             debug_hitboxes: Vec::new(),

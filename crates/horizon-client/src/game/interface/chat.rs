@@ -942,7 +942,7 @@ impl Game<'_> {
             .map(|k| horizon_client::command::args::normalize(k))
             .collect();
         reg.block_tags.sort();
-        reg.blocks = BlockProperties::clone(&block_properties(self.pack.assets.registry));
+        reg.blocks = block_properties(self.pack.assets.registry).into();
         reg.summonable = summonable_entities(&ids.entity_types, self.res.mob_types().keys());
         let mut types = ids.entity_types.clone();
         if types.is_empty() {

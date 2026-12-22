@@ -2283,7 +2283,7 @@ mod tests {
                     }
                 ]
             }))
-            .unwrap();
+            .unwrap().into();
             game.creative_screen.tabs[0].items[1] = ItemStack::new("minecraft:air", 0);
             game.creative_screen.forget_items();
             game.creative_screen.select(0);
