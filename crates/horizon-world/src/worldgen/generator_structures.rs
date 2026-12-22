@@ -267,6 +267,10 @@ struct StartShard {
     old: FxHashMap<(i32, i32), Starts>,
     /// The chunks in `new` that hold a start.
     new_held: usize,
+    /// The one list every chunk without a start shares. Most chunks have none,
+    /// and each would cost an allocation. A shard has its own, so the workers
+    /// don't all count references on one.
+    none: Starts,
 }
 impl StartShard {
     /// Takes `key`'s starts out of either generation.
@@ -331,7 +335,13 @@ impl StartCache {
     /// everyone keeps the first, so placement state on its pieces is shared.
     fn insert_first(&self, key: (i32, i32), starts: Starts) -> Starts {
         let mut shard = self.shard(key).write().unwrap();
-        let kept = shard.take(key).unwrap_or(starts);
+        let kept = shard.take(key).unwrap_or_else(|| {
+            if starts.is_empty() {
+                shard.none.clone()
+            } else {
+                starts
+            }
+        });
         shard.put(key, kept.clone());
         kept
     }
@@ -2443,13 +2453,44 @@ mod tests {
         assert_eq!(saved_piece_id(&horizon_core::nbt::Tag::Int(1)), None);
     }
 
+    /// A start list of one, told apart from others by identity.
+    fn held(x: i32) -> Starts {
+        Arc::new(vec![Arc::new(StructureStart {
+            structure: 0,
+            name: "minecraft:village_plains".into(),
+            chunk: ChunkPos::new(x, 0),
+            references: 0,
+            pieces: Vec::new(),
+            bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
+            pieces_bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
+            has_settling_piece: false,
+            has_piece_beardifier: false,
+        })])
+    }
+
+    #[test]
+    fn start_cache_shares_one_list_among_chunks_without_a_start() {
+        let cache = StartCache::new();
+        let shard = shard_of((0, 0), START_SHARDS);
+        let mut keys = (1..)
+            .map(|x| (x, 0))
+            .filter(|&k| shard_of(k, START_SHARDS) == shard);
+        let [a, b] = [keys.next().unwrap(), keys.next().unwrap()];
+        let first = cache.insert_first(a, Arc::new(Vec::new()));
+        let second = cache.insert_first(b, Arc::new(Vec::new()));
+        assert!(first.is_empty());
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&cache.get(a).unwrap(), &cache.get(b).unwrap()));
+        assert_eq!(cache.census(), (2, 0));
+    }
+
     /// The start cache keeps the first starts built for a chunk, spreads a
     /// chunk's 289 reference lookups over the shards, and forgets on clear.
     #[test]
     fn start_cache_keeps_first_and_spreads_neighbours() {
         let cache = StartCache::new();
-        let first: Starts = Arc::new(Vec::new());
-        let second: Starts = Arc::new(Vec::new());
+        let first = held(1);
+        let second = held(2);
         assert!(cache.get((3, -4)).is_none());
         assert!(Arc::ptr_eq(
             &cache.insert_first((3, -4), first.clone()),
@@ -2481,8 +2522,8 @@ mod tests {
     #[test]
     fn start_cache_keeps_the_starts_still_asked_for() {
         let cache = StartCache::new();
-        let hot: Starts = Arc::new(Vec::new());
-        let cold: Starts = Arc::new(Vec::new());
+        let hot = held(1);
+        let cold = held(2);
         let shard = shard_of((0, 0), START_SHARDS);
         let mut same_shard = (1..)
             .map(|x| (x, 0))
@@ -2509,19 +2550,6 @@ mod tests {
     #[test]
     fn start_cache_bounds_the_chunks_holding_a_start() {
         let cache = StartCache::new();
-        let held = |x: i32| -> Starts {
-            Arc::new(vec![Arc::new(StructureStart {
-                structure: 0,
-                name: "minecraft:village_plains".into(),
-                chunk: ChunkPos::new(x, 0),
-                references: 0,
-                pieces: Vec::new(),
-                bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
-                pieces_bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
-                has_settling_piece: false,
-                has_piece_beardifier: false,
-            })])
-        };
         let shard = shard_of((0, 0), START_SHARDS);
         let keys: Vec<_> = (1..)
             .map(|x| (x, 0))
@@ -2544,14 +2572,14 @@ mod tests {
     fn start_cache_counts_both_generations_and_replaces_old_starts() {
         let cache = StartCache::new();
         let key = (3, -4);
-        let first: Starts = Arc::new(Vec::new());
+        let first = held(1);
         cache.insert_first(key, first.clone());
         {
             let mut shard = cache.shard(key).write().unwrap();
             shard.old = std::mem::take(&mut shard.new);
         }
         cache.insert_first((99, 100), Arc::new(Vec::new()));
-        assert_eq!(cache.census(), (2, 0));
+        assert_eq!(cache.census(), (2, 1));
         assert!(Arc::ptr_eq(
             &cache.insert_first(key, Arc::new(Vec::new())),
             &first
