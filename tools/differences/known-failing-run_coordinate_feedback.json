@@ -1,8 +1,0 @@
-{
- "id": "known-failing-run_coordinate_feedback",
- "kind": "known-failing",
- "name": "run_coordinate_feedback",
- "harness": "run_coordinate_feedback",
- "reason": "#25417: after the nether scene, Horizon answers 'That position is not loaded' for the forceloaded overworld chunk 0 0 where vanilla finds the test instance block",
- "contributing": null
-}

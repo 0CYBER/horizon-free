@@ -104,11 +104,9 @@ impl Game<'_> {
             .set_forced_area((x0, z0), (x1, z1), true, |_, _, _| {});
     }
 
-    /// `GameTestRunner`: every forced chunk of the level is released when a
-    /// batch is done or a failure halts the run.
+    /// `GameTestRunner`'s batch listener clears `GameTestInfo.getLevel()` only.
     pub(super) fn release_forced_chunks(&mut self) {
         self.streaming.clear_forced();
-        self.levels.release_parked_forced_chunks();
     }
 }
 

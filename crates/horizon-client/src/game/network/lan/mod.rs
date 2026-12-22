@@ -4009,6 +4009,7 @@ impl Game<'_> {
             return;
         };
         host.hub.place_new_player_with(conn, &mut ctx, !defer);
+        self.keep_player_spawn_loaded(conn);
         self.send_or_hold_initial_tree(conn, defer);
         self.bind_player_attachments(conn, false);
         if elsewhere && let Err(e) = self.enter_level(back) {
@@ -4497,6 +4498,7 @@ impl Game<'_> {
                     .map(|chunk| (chunk, 1)),
             )
             .chain(self.portal_ticket_areas())
+            .chain(self.spawn_ticket_areas())
             .chain(self.viewed_extra())
             // The chunk the world spawn search is waiting for after a reset, which no player has loaded.
             .chain(self.world_spawn_search_area())

@@ -962,14 +962,15 @@ impl Levels {
             .collect()
     }
 
-    /// The levels that are not in place, by dimension.
     /// The forced chunks of every level not in place, released.
+    #[allow(dead_code)]
     pub(super) fn release_parked_forced_chunks(&mut self) {
         for level in self.parked.values_mut() {
             level.streaming.clear_forced();
         }
     }
 
+    /// The levels that are not in place, by dimension.
     pub(super) fn parked_dims(&self) -> Vec<Dim> {
         self.parked.keys().copied().collect()
     }
@@ -1803,9 +1804,9 @@ impl Game<'_> {
         if result.is_ok() {
             result = self.drain_idle_levels(&order);
         }
-        // The levels only `Loaded` areas name: streamed and sent, never ticked.
+        // Loaded views and temporary spawn holds stream without ticking the level.
         if result.is_ok() {
-            result = self.run_view_passes(&order);
+            result = self.run_view_passes(&order, running == Some(true));
         }
         if let Some(&first) = order.first()
             && self.dim != first
@@ -2130,6 +2131,38 @@ impl Game<'_> {
         }
     }
 
+    /// `PrepareSpawnTask.Ready.keepAlive` at the final placement. A held proxy login gets
+    /// its ticket only when the transfer commits, at the position it imported.
+    pub(in crate::game) fn keep_player_spawn_loaded(&mut self, conn: u32) {
+        let rule = self
+            .ui
+            .rules
+            .bool_at(horizon_client::gamerules::vanilla::SPECTATORS_GENERATE_CHUNKS);
+        let Some(g) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return;
+        };
+        if !g.placed || !super::game_mode::loads_chunks(rule, g.spectator()) {
+            return;
+        }
+        let dim = Dim::from_name(g.dimension);
+        if dim == self.dim {
+            self.tickets.add_player_spawn(g.chunk());
+        } else if let Some(level) = self.levels.parked.get_mut(&dim) {
+            level.tickets.add_player_spawn(g.chunk());
+        }
+    }
+
+    pub(super) fn player_spawn_ticket_holds(&self, dim: Dim) -> bool {
+        if dim == self.dim {
+            !self.tickets.player_spawn_tickets().is_empty()
+        } else {
+            self.levels
+                .parked
+                .get(&dim)
+                .is_some_and(|p| !p.tickets.player_spawn_tickets().is_empty())
+        }
+    }
+
     /// The parked levels that hold a projectile `of` matches.
     pub(super) fn parked_levels_with_projectile(
         &self,
@@ -2155,6 +2188,17 @@ impl Game<'_> {
         let block_ticking = i32::from(horizon_client::ticket_levels::BLOCK_TICKING);
         self.tickets
             .timed_tickets()
+            .map(|t| (t.chunk, (block_ticking - t.level).max(1)))
+            .collect()
+    }
+
+    /// The areas the level in place's `PLAYER_SPAWN` tickets keep loaded: the 7x7 around
+    /// the chunk (level 30), as `portal_ticket_areas` reaches for a `PORTAL` ticket's.
+    pub(super) fn spawn_ticket_areas(&self) -> Vec<((i32, i32), i32)> {
+        let block_ticking = i32::from(horizon_client::ticket_levels::BLOCK_TICKING);
+        self.tickets
+            .player_spawn_tickets()
+            .iter()
             .map(|t| (t.chunk, (block_ticking - t.level).max(1)))
             .collect()
     }
@@ -3267,6 +3311,67 @@ mod tests {
         assert!(parked.end_tickets.is_empty());
         assert!(parked.end_areas.is_empty());
         assert!(!game.levels_to_tick().contains(&Dim::End));
+    }
+
+    /// `PrepareSpawnTask.Ready.keepAlive`'s ticket outlives the player's stay in the level: the
+    /// 7x7 around its chunk stays streamed without ticking the level until
+    /// it is gone (`TicketType.PLAYER_SPAWN`, 20 counted ticks).
+    #[test]
+    #[ignore = "daily"]
+    fn a_player_spawn_ticket_streams_its_level_without_ticking_it() {
+        if isolated_level_case() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = None;
+        let (mut game, _alice, _bob) =
+            commands::server_with_two_operators(dir.path(), &mut resources);
+        game.enter_level(Dim::Nether).unwrap();
+        assert!(game.spawn_ticket_areas().is_empty());
+        game.enter_level(Dim::Overworld).unwrap();
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(1, |g| {
+                g.dimension = Dim::Nether.id().into();
+                g.placed = false;
+            })
+            .unwrap();
+        game.keep_player_spawn_loaded(1);
+        assert!(!game.player_spawn_ticket_holds(Dim::Nether));
+
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(1, |g| g.placed = true)
+            .unwrap();
+        game.keep_player_spawn_loaded(1);
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(1, |g| g.dimension = Dim::Overworld.id().into())
+            .unwrap();
+        assert!(game.needs_view_pass(Dim::Nether));
+        assert!(!game.levels_to_tick().contains(&Dim::Nether));
+        game.run_view_passes(&[Dim::Overworld], false).unwrap();
+        assert_eq!(game.dim, Dim::Nether);
+        assert_eq!(game.spawn_ticket_areas(), [((0, 0), 2)]);
+        assert_eq!(game.tickets.loading_level(0, 0), 30);
+        for _ in 0..20 {
+            game.tickets.tick_portal(|_| true);
+        }
+        game.enter_level(Dim::Overworld).unwrap();
+        assert!(game.needs_view_pass(Dim::Nether));
+        assert!(!game.levels_to_tick().contains(&Dim::Nether));
+        game.enter_level(Dim::Nether).unwrap();
+        game.tickets.tick_portal(|_| true);
+        assert!(game.spawn_ticket_areas().is_empty());
+        game.enter_level(Dim::Overworld).unwrap();
+        assert!(!game.levels_to_tick().contains(&Dim::Nether));
+        assert!(!game.needs_view_pass(Dim::Nether));
     }
 
     #[test]

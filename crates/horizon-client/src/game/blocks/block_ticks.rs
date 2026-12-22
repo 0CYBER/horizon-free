@@ -37,9 +37,13 @@ impl Game<'_> {
                 .set_alias(self.world.chunks.alias().clone());
         }
         // ServerChunkCache.tick: the tickets that time out.
+        let spawn_before = self.tickets.player_spawn_tickets().len();
         let world = &self.world;
         self.tickets
             .tick_portal(|ticket| portal_ticket_can_expire(world, ticket));
+        if self.tickets.player_spawn_tickets().len() != spawn_before {
+            self.update_chunk_tickets();
+        }
         self.sync_tick_chunks();
         // `tick_blocks` took `tick_scratch` out, so the sync above pruned the
         // empty placeholder it left behind: prune the taken scratch read

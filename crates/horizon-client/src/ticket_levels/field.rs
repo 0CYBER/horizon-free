@@ -1,6 +1,6 @@
 //! The levels kept up to date as tickets come, go and move, instead of rebuilt from every ticket.
 //!
-//! Each chunk holds two strengths, each the largest of `source - distance` over its field's
+//! Each chunk holds three strengths, each the largest of `source - distance` over its field's
 //! sources, spread one chunk at a time to the eight neighbours:
 //! - the players' field: every player's chunk is a source of `reach + 1`, so a chunk's strength
 //!   says how far the nearest player is, and both of a player's levels follow from that distance
@@ -9,7 +9,9 @@
 //!   a viewed `Ticking` area's square, each a source of `UNLOADED - level`, so that the strength
 //!   is `UNLOADED` less the lowest level there. A viewed area's square is a level-31 source on
 //!   every chunk of it: the nearest of them is the distance past the square that the area's level
-//!   rises by.
+//!   rises by;
+//! - the loading-only field: a `PLAYER_SPAWN` ticket spreads like a portal but cannot lower the
+//!   simulation level.
 //!
 //! A viewed `Loaded` area is `FULL` over its square and nothing past it: each chunk counts the
 //! ones over it.
@@ -27,6 +29,8 @@ use crate::fast_hash::FxHashMap;
 
 const PLAYER: usize = 0;
 const OTHER: usize = 1;
+const LOADING_ONLY: usize = 2;
+const FIELDS: usize = 3;
 /// Strengths are below this: a player's is at most `reach + 1` (35), another ticket's at most
 /// `UNLOADED` (34).
 const BUCKETS: usize = 64;
@@ -47,9 +51,9 @@ fn strength(level: i32) -> Option<u8> {
 #[derive(Clone, Copy, Default)]
 struct Cell {
     /// Each field's strength here.
-    strength: [u8; 2],
+    strength: [u8; FIELDS],
     /// Each field's strongest source on this chunk itself.
-    source: [u8; 2],
+    source: [u8; FIELDS],
     /// How many viewed `Loaded` areas or compact-loader border rings cover it.
     loaded: u16,
     /// How many compact loaders cover it as `ENTITY_TICKING` without
@@ -61,8 +65,8 @@ struct Cell {
 
 impl Cell {
     fn live(&self) -> bool {
-        self.strength != [0; 2]
-            || self.source != [0; 2]
+        self.strength != [0; FIELDS]
+            || self.source != [0; FIELDS]
             || self.loaded != 0
             || self.entity_ticking != 0
     }
@@ -170,6 +174,7 @@ impl Params {
             loading = loading.min(level);
             sim = sim.min(level);
         }
+        loading = loading.min(i32::from(UNLOADED - c.strength[LOADING_ONLY]));
         if c.entity_ticking > 0 {
             loading = loading.min(i32::from(ENTITY_TICKING));
             sim = sim.min(i32::from(ENTITY_TICKING));
@@ -301,12 +306,12 @@ pub(super) struct Propagated {
     params: Params,
     cells: Cells,
     /// Each field's sources by chunk: the strengths of the tickets there.
-    sources: [FxHashMap<(i32, i32), SourceList>; 2],
+    sources: [FxHashMap<(i32, i32), SourceList>; FIELDS],
     /// Chunks whose sources did not fit their `SourceList`, with all of them:
     /// their packed word in `sources` is `SPILLED`.
-    overflow: [FxHashMap<(i32, i32), Vec<u8>>; 2],
+    overflow: [FxHashMap<(i32, i32), Vec<u8>>; FIELDS],
     /// The chunks whose sources changed since the last spread.
-    pending: [Vec<(i32, i32)>; 2],
+    pending: [Vec<(i32, i32)>; FIELDS],
     /// Each chunk this update changed, with its levels before.
     touched: Vec<((i32, i32), (u8, u8))>,
     /// Chunks to spread from, by their strength.
@@ -477,9 +482,16 @@ impl Propagated {
         diff(&old.viewed, &new.viewed, |t, added| self.viewed(t, added));
     }
 
+    pub(super) fn apply_spawn(&mut self, old: &[(i32, i32)], new: &[(i32, i32)]) {
+        const SPAWN_STRENGTH: u8 = UNLOADED - super::PLAYER_SPAWN_LEVEL as u8;
+        diff(old, new, |p, added| {
+            self.source(LOADING_ONLY, p, SPAWN_STRENGTH, added)
+        });
+    }
+
     /// Spreads the sources changed since the last call.
     pub(super) fn propagate(&mut self) {
-        for field in [PLAYER, OTHER] {
+        for field in [PLAYER, OTHER, LOADING_ONLY] {
             if self.pending[field].is_empty() {
                 continue;
             }

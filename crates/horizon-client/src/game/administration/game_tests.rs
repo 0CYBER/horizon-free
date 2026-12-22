@@ -2089,6 +2089,11 @@ mod completed_test_coordinate_feedback_tests {
         let runner = game.game_tests.runner.as_ref().unwrap();
         assert_eq!(runner.tracked.len(), 1);
         assert!(runner.tracked.iter().all(|t| t.done && !t.failed));
+        assert_eq!(game.dim, Dim::Nether);
+        assert!(
+            game.streaming.forced.contains(&(0, 0)),
+            "only the test's level releases its forced chunks"
+        );
         messages.extend(
             game.chat_capture
                 .take()
