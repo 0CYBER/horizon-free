@@ -337,20 +337,54 @@ impl LightTables {
         cells
     }
 }
-// Bit-packed BFS coordinates for `light_chunk`: y in bits 12..32, z in bits 6..12, x in bits 0..6.
-// Avoids non-power-of-two divisions/modulos (/ 2304, % 2304, / 48, % 48) in `spread`.
+// Bit-packed BFS coordinates and 6-bit direction mask for `light_chunk`:
+// dirs in bits 26..32, y in bits 12..26 (up to 16384), z in bits 6..12, x in bits 0..6.
+// Avoids non-power-of-two divisions/modulos (/ 2304, % 2304, / 48, % 48) in `spread`,
+// and skips reverse/already-lit directions without extra queue memory.
 const Y_SHIFT: u32 = 12;
 const Z_SHIFT: u32 = 6;
+const DIR_SHIFT: u32 = 26;
+const POS_MASK: u32 = (1 << DIR_SHIFT) - 1;
+const Y_MASK: u32 = (1 << (DIR_SHIFT - Y_SHIFT)) - 1;
 const Y_STEP: u32 = 1 << Y_SHIFT;
 const Z_STEP: u32 = 1 << Z_SHIFT;
 const X_STEP: u32 = 1;
 
+const DIR_DOWN: u32 = 1 << 0;
+const DIR_UP: u32 = 1 << 1;
+const DIR_NORTH: u32 = 1 << 2;
+const DIR_SOUTH: u32 = 1 << 3;
+const DIR_WEST: u32 = 1 << 4;
+const DIR_EAST: u32 = 1 << 5;
+const ALL_DIRS: u32 = 0x3F;
+
+const DIR_DOWN_BIT: u32 = DIR_DOWN << DIR_SHIFT;
+const DIR_UP_BIT: u32 = DIR_UP << DIR_SHIFT;
+const DIR_NORTH_BIT: u32 = DIR_NORTH << DIR_SHIFT;
+const DIR_SOUTH_BIT: u32 = DIR_SOUTH << DIR_SHIFT;
+const DIR_WEST_BIT: u32 = DIR_WEST << DIR_SHIFT;
+const DIR_EAST_BIT: u32 = DIR_EAST << DIR_SHIFT;
+
+/// Packed `relight_layer` increase-queue flags: bits 0..6 are propagation
+/// directions (`1 << d`), and bit 6 (`FROM_SHAPED`) marks cells that may have
+/// a non-empty occlusion shape (`packed >= 16`) so `from_p` is lazily decoded
+/// only when needed.
+const ALL_DIRS_U8: u8 = 0x3F;
+const DIR_DOWN_U8: u8 = 1 << 0;
+const DIR_UP_U8: u8 = 1 << 1;
+const FROM_SHAPED: u8 = 1 << 6;
+
 #[inline(always)]
 const fn pack_pos(x: usize, y: usize, z: usize) -> u32 {
-    ((y as u32) << Y_SHIFT) | ((z as u32) << Z_SHIFT) | (x as u32)
+    pack_pos_dir(x, y, z, ALL_DIRS)
 }
 
-struct LightScratch {
+#[inline(always)]
+const fn pack_pos_dir(x: usize, y: usize, z: usize, dirs: u32) -> u32 {
+    (dirs << DIR_SHIFT) | ((y as u32) << Y_SHIFT) | ((z as u32) << Z_SHIFT) | (x as u32)
+}
+
+pub(crate) struct LightScratch {
     states: Vec<u16>,
     // Same nibbles as the finished column: sky above block.
     light: Vec<u8>,
@@ -367,7 +401,7 @@ struct LightScratch {
 }
 
 impl LightScratch {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             states: Vec::new(),
             light: Vec::new(),
@@ -492,11 +526,24 @@ impl RegionScratch {
     }
 }
 
+#[derive(Clone, Copy)]
+struct IncreaseEntry {
+    pos: Pos,
+    flags: u8,
+}
+
+impl IncreaseEntry {
+    #[inline(always)]
+    const fn new(pos: Pos, flags: u8) -> Self {
+        Self { pos, flags }
+    }
+}
+
 struct RelightQueues {
     decrease: VecDeque<(Pos, u8)>,
     cleared: Vec<Pos>,
     /// 14 descending level buckets (index `level - 2` for `level` in `2..=15`).
-    increase: [Vec<Pos>; 14],
+    increase: [Vec<IncreaseEntry>; 14],
     sources: FxHashMap<(i32, i32), i32>,
 }
 
@@ -780,7 +827,7 @@ pub fn light_chunk(
     lit
 }
 
-fn light_chunk_with_scratch(
+pub(crate) fn light_chunk_with_scratch(
     region: &[[Option<&Chunk>; 3]; 3],
     tables: &LightTables,
     sky_light: bool,
@@ -813,7 +860,7 @@ fn light_chunk_with_scratch(
     // up to 14 blocks into it (sky light there is always 15).
     let h = ((top_section + 1) * 16).min(sections * 16);
     let total = W * W * h;
-    debug_assert!(h <= (1 << (32 - Y_SHIFT)));
+    debug_assert!(h <= (1 << (DIR_SHIFT - Y_SHIFT)));
 
     // Heights vary by whole sections. Growing geometrically for one taller
     // neighbour can leave nearly twice the region in every pooled scratch.
@@ -931,7 +978,18 @@ fn light_chunk_with_scratch(
 
     // 14-bucket descending BFS (levels 15 down to 2): every cell is expanded
     // at most once at its final light level, eliminating FIFO re-visits.
-    let spread = |light: &mut [u8], buckets: &mut [Vec<u32>; 14], shift: u32| {
+    // Specialized on `SHIFT` (`0` for block light while high nibble is zero,
+    // `4` for sky light) so nibble shifts and masks are compile-time constants.
+    #[inline]
+    fn spread_pass<const SHIFT: u32>(
+        light: &mut [u8],
+        buckets: &mut [Vec<u32>; 14],
+        states: &[u16],
+        present: &[bool],
+        block_masks: &[u8],
+        types: usize,
+        h: usize,
+    ) {
         for b in (0..14).rev() {
             let level = (b + 2) as u8;
             let min_threshold = level - 1;
@@ -939,21 +997,23 @@ fn light_chunk_with_scratch(
             for &entry in &rest[0] {
                 let x = (entry & 63) as usize;
                 let z = ((entry >> Z_SHIFT) & 63) as usize;
-                let y = (entry >> Y_SHIFT) as usize;
+                let y = ((entry >> Y_SHIFT) & Y_MASK) as usize;
                 let col = z * W + x;
                 let p = y * (W * W) + col;
-                if light[p] >> shift != level {
+                if light[p] >> SHIFT != level {
                     continue;
                 }
                 let from = states[p];
                 let from_row = (from >> 4) as usize * types;
 
                 // Neighbours by linear offset; `present` only depends on the
-                // column, and the axis bounds rule out wrapping.
+                // column, and the axis bounds rule out wrapping. Each pushed
+                // neighbour clears the reverse direction `d ^ 1` since `p`
+                // already holds `level > new_level` and can never be raised.
                 macro_rules! step_neighbour {
-                    ($d:expr, $q:expr, $next_entry:expr) => {{
+                    ($d:expr, $q:expr, $next_pos:expr) => {{
                         let q = $q;
-                        let cur = light[q] >> shift;
+                        let cur = light[q] >> SHIFT;
                         if cur < min_threshold {
                             let to = states[q];
                             let damp = (to & 0xF).max(1) as u8;
@@ -962,46 +1022,52 @@ fn light_chunk_with_scratch(
                                 if (from | to) < 16
                                     || block_masks[from_row + (to >> 4) as usize] & (1 << $d) == 0
                                 {
-                                    light[q] = (light[q] & !(15 << shift)) | (new_level << shift);
+                                    light[q] = if SHIFT == 0 {
+                                        new_level
+                                    } else {
+                                        (light[q] & 0x0F) | (new_level << 4)
+                                    };
                                     if new_level > 1 {
-                                        lower[(new_level - 2) as usize].push($next_entry);
+                                        const NEXT_DIRS: u32 =
+                                            (ALL_DIRS & !(1u32 << ($d ^ 1))) << DIR_SHIFT;
+                                        lower[(new_level - 2) as usize].push(NEXT_DIRS | $next_pos);
                                     }
                                 }
                             }
                         }
                     }};
                 }
-                if y > 0 {
-                    step_neighbour!(0, p - W * W, entry - Y_STEP);
+                if entry & DIR_DOWN_BIT != 0 && y > 0 {
+                    step_neighbour!(0, p - W * W, (entry & POS_MASK) - Y_STEP);
                 }
-                if y + 1 < h {
-                    step_neighbour!(1, p + W * W, entry + Y_STEP);
+                if entry & DIR_UP_BIT != 0 && y + 1 < h {
+                    step_neighbour!(1, p + W * W, (entry & POS_MASK) + Y_STEP);
                 }
-                if z > 0 && present[col - W] {
-                    step_neighbour!(2, p - W, entry - Z_STEP);
+                if entry & DIR_NORTH_BIT != 0 && z > 0 && present[col - W] {
+                    step_neighbour!(2, p - W, (entry & POS_MASK) - Z_STEP);
                 }
-                if z + 1 < W && present[col + W] {
-                    step_neighbour!(3, p + W, entry + Z_STEP);
+                if entry & DIR_SOUTH_BIT != 0 && z + 1 < W && present[col + W] {
+                    step_neighbour!(3, p + W, (entry & POS_MASK) + Z_STEP);
                 }
-                if x > 0 && present[col - 1] {
-                    step_neighbour!(4, p - 1, entry - X_STEP);
+                if entry & DIR_WEST_BIT != 0 && x > 0 && present[col - 1] {
+                    step_neighbour!(4, p - 1, (entry & POS_MASK) - X_STEP);
                 }
-                if x + 1 < W && present[col + 1] {
-                    step_neighbour!(5, p + 1, entry + X_STEP);
+                if entry & DIR_EAST_BIT != 0 && x + 1 < W && present[col + 1] {
+                    step_neighbour!(5, p + 1, (entry & POS_MASK) + X_STEP);
                 }
             }
             rest[0].clear();
         }
-    };
+    }
 
     // Flood block light while the high nibble is zero. Sky light then
     // reuses the same buckets and preserves the completed low nibble.
     if buckets.iter().any(|b| !b.is_empty()) {
-        spread(light, buckets, 0);
+        spread_pass::<0>(light, buckets, states, present, block_masks, types, h);
     }
 
     if sky_light && h > 0 {
-        scratch.lowest.resize(W * W, h as i32);
+        scratch.lowest.resize(W * W, 0);
         let lowest = &mut scratch.lowest[..W * W];
         let section_flags = &scratch.section_flags[..9 * top_section];
         let down_bit = 1u8 << (Direction::Down as usize);
@@ -1021,7 +1087,7 @@ fn light_chunk_with_scratch(
                 if chunk.is_none() {
                     for lz in 0..16 {
                         let start = (z_base + lz) * W + x_base;
-                        lowest[start..start + 16].fill(h as i32);
+                        lowest[start..start + 16].fill(0);
                     }
                     continue;
                 }
@@ -1076,24 +1142,53 @@ fn light_chunk_with_scratch(
                             continue;
                         }
                         let own = lowest[col] as usize;
-                        let mut deepest = own;
-                        if x > 0 && present[col - 1] {
-                            deepest = deepest.max(lowest[col - 1] as usize);
-                        }
-                        if x + 1 < W && present[col + 1] {
-                            deepest = deepest.max(lowest[col + 1] as usize);
-                        }
-                        if z > 0 && present[col - W] {
-                            deepest = deepest.max(lowest[col - W] as usize);
-                        }
-                        if z + 1 < W && present[col + W] {
-                            deepest = deepest.max(lowest[col + W] as usize);
-                        }
-                        // Seed propagation from source cells that border darker cells.
+                        // Missing chunks have `lowest == 0`, so absent neighbours never
+                        // exceed `own` and need no `present` check here.
+                        let low_w = if x > 0 { lowest[col - 1] as usize } else { 0 };
+                        let low_e = if x + 1 < W {
+                            lowest[col + 1] as usize
+                        } else {
+                            0
+                        };
+                        let low_n = if z > 0 { lowest[col - W] as usize } else { 0 };
+                        let low_s = if z + 1 < W {
+                            lowest[col + W] as usize
+                        } else {
+                            0
+                        };
+                        let deepest = own.max(low_w).max(low_e).max(low_n).max(low_s);
+                        // Seed propagation from source cells that border darker cells,
+                        // encoding only directions that can actually raise a neighbour:
+                        // `Up` is already 15, `Down` only applies at `y == own > 0`
+                        // when the block below accepts light, and horizontal directions
+                        // only apply where `y < lowest[neigh]`.
                         if deepest > own {
                             let end = deepest.min(h);
+                            let mut down_bit =
+                                if own > 0 && (states[own * (W * W) + col - (W * W)] & 0xF) < 15 {
+                                    DIR_DOWN_BIT
+                                } else {
+                                    0
+                                };
+                            let mut pos =
+                                ((own as u32) << Y_SHIFT) | ((z as u32) << Z_SHIFT) | (x as u32);
                             for y in own..end {
-                                sky_top.push(pack_pos(x, y, z));
+                                let mut entry = pos | down_bit;
+                                down_bit = 0;
+                                if y < low_n {
+                                    entry |= DIR_NORTH_BIT;
+                                }
+                                if y < low_s {
+                                    entry |= DIR_SOUTH_BIT;
+                                }
+                                if y < low_w {
+                                    entry |= DIR_WEST_BIT;
+                                }
+                                if y < low_e {
+                                    entry |= DIR_EAST_BIT;
+                                }
+                                sky_top.push(entry);
+                                pos += Y_STEP;
                             }
                         } else if own > 0 {
                             // Flat column: can only propagate straight down if the block below
@@ -1105,7 +1200,7 @@ fn light_chunk_with_scratch(
                                 if (from | below) < 16
                                     || !tables.packed_blocked(from, below, Direction::Down as usize)
                                 {
-                                    sky_top.push(pack_pos(x, own, z));
+                                    sky_top.push(pack_pos_dir(x, own, z, DIR_DOWN));
                                 }
                             }
                         }
@@ -1113,7 +1208,7 @@ fn light_chunk_with_scratch(
                 }
             }
             if !buckets[13].is_empty() {
-                spread(light, buckets, 4);
+                spread_pass::<4>(light, buckets, states, present, block_masks, types, h);
             }
         }
     }
@@ -1459,6 +1554,8 @@ struct Slot {
     light: Option<Box<[u8; 4096]>>,
     /// Lazy palette emission cache for `lt_sources`: 0 = unknown, 1 = none, 2 = may emit.
     has_emitters: u8,
+    /// Lazy palette shape cache for `relight_layer`: 0 = unknown, 1 = none, 2 = may have shaped.
+    has_shaped: u8,
 }
 impl Slot {
     #[inline(always)]
@@ -1494,6 +1591,20 @@ impl Slot {
             self.has_emitters = if emits { 2 } else { 1 };
         }
         self.has_emitters == 2
+    }
+    #[inline]
+    fn may_be_shaped(&mut self, tables: &LightTables) -> bool {
+        if self.has_shaped == 0 {
+            let shaped = if self.section.blocks.bits() == 0 {
+                tables.packed_of(self.section.get(0) as usize) >= 16
+            } else if let Some(list) = self.section.blocks.palette() {
+                list.iter().any(|&id| tables.packed_of(id as usize) >= 16)
+            } else {
+                true
+            };
+            self.has_shaped = if shaped { 2 } else { 1 };
+        }
+        self.has_shaped == 2
     }
 }
 const NONE: u32 = u32::MAX;
@@ -1537,6 +1648,7 @@ impl<'w, 's> Region<'w, 's> {
                     section: section.clone(),
                     light: None,
                     has_emitters: 0,
+                    has_shaped: 0,
                 });
                 (self.slots.len() - 1) as u32
             }
@@ -2088,7 +2200,13 @@ fn relight_layer(
                 }
                 decrease.push_back((p, 0));
                 if emission > 1 {
-                    increase[(emission - 2) as usize].push(p);
+                    let shaped = if tables.packed_of(state as usize) >= 16 {
+                        FROM_SHAPED
+                    } else {
+                        0
+                    };
+                    increase[(emission - 2) as usize]
+                        .push(IncreaseEntry::new(p, ALL_DIRS_U8 | shaped));
                 }
                 continue;
             }
@@ -2107,7 +2225,7 @@ fn relight_layer(
         let (lx, ly, lz) = (from_i & 15, from_i >> 8, (from_i >> 4) & 15);
         let clear_sky_down = sky && from == 15;
         macro_rules! step_decrease {
-            ($q:expr, $same_section:expr, $same_i:expr, $dir:tt) => {{
+            ($d:expr, $q:expr, $same_section:expr, $same_i:expr, $dir:tt) => {{
                 let q = $q;
                 let resolved = if $same_section {
                     Some((from_slot, $same_i))
@@ -2122,7 +2240,13 @@ fn relight_layer(
                             cleared.push(q);
                             decrease.push_back((q, l));
                         } else if l > 1 {
-                            increase[(l - 2) as usize].push(q);
+                            let dirs = if force { ALL_DIRS_U8 } else { 1u8 << ($d ^ 1) };
+                            let shaped = if world.slots[to_slot].may_be_shaped(tables) {
+                                FROM_SHAPED
+                            } else {
+                                0
+                            };
+                            increase[(l - 2) as usize].push(IncreaseEntry::new(q, dirs | shaped));
                         }
                     }
                 }
@@ -2136,12 +2260,12 @@ fn relight_layer(
         }
         // Sky light runs straight down without loss, so a 15 below a cleared 15
         // may have come from it too.
-        step_decrease!((p.0, p.1 - 1, p.2), ly > 0, from_i - 256, down);
-        step_decrease!((p.0, p.1 + 1, p.2), ly < 15, from_i + 256, other);
-        step_decrease!((p.0, p.1, p.2 - 1), lz > 0, from_i - 16, other);
-        step_decrease!((p.0, p.1, p.2 + 1), lz < 15, from_i + 16, other);
-        step_decrease!((p.0 - 1, p.1, p.2), lx > 0, from_i - 1, other);
-        step_decrease!((p.0 + 1, p.1, p.2), lx < 15, from_i + 1, other);
+        step_decrease!(0, (p.0, p.1 - 1, p.2), ly > 0, from_i - 256, down);
+        step_decrease!(1, (p.0, p.1 + 1, p.2), ly < 15, from_i + 256, other);
+        step_decrease!(2, (p.0, p.1, p.2 - 1), lz > 0, from_i - 16, other);
+        step_decrease!(3, (p.0, p.1, p.2 + 1), lz < 15, from_i + 16, other);
+        step_decrease!(4, (p.0 - 1, p.1, p.2), lx > 0, from_i - 1, other);
+        step_decrease!(5, (p.0 + 1, p.1, p.2), lx < 15, from_i + 1, other);
     }
     // Sources inside the cleared area light up again.
     let sources = &mut queues.sources;
@@ -2166,7 +2290,19 @@ fn relight_layer(
                     let i = index(p.0, p.1, p.2);
                     if world.slots[slot_idx].level_at(true, i) < 15 {
                         world.slots[slot_idx].set_level_at(true, i, 15);
-                        increase[13].push(p);
+                        let dirs = if force {
+                            ALL_DIRS_U8
+                        } else if p.1 > lowest {
+                            ALL_DIRS_U8 & !(DIR_UP_U8 | DIR_DOWN_U8)
+                        } else {
+                            ALL_DIRS_U8 & !DIR_UP_U8
+                        };
+                        let shaped = if world.slots[slot_idx].may_be_shaped(tables) {
+                            FROM_SHAPED
+                        } else {
+                            0
+                        };
+                        increase[13].push(IncreaseEntry::new(p, dirs | shaped));
                     }
                 }
             }
@@ -2184,19 +2320,27 @@ fn relight_layer(
                 if seed > world.slots[slot_idx].level_at(false, i) {
                     world.slots[slot_idx].set_level_at(false, i, seed);
                     if seed > 1 {
-                        increase[(seed - 2) as usize].push(p);
+                        let shaped = if tables.packed_of(state as usize) >= 16 {
+                            FROM_SHAPED
+                        } else {
+                            0
+                        };
+                        increase[(seed - 2) as usize]
+                            .push(IncreaseEntry::new(p, ALL_DIRS_U8 | shaped));
                     }
                 }
             }
         }
     });
-    // 14-bucket descending BFS (levels 15 down to 2) with light-first pruning
-    // and single-slot same-section neighbour expansion.
+    // 14-bucket descending BFS (levels 15 down to 2) with light-first pruning,
+    // 6-bit direction masks, `from_shaped` skip, and single-slot same-section
+    // neighbour expansion.
     for b in (0..14).rev() {
         let l = (b + 2) as u8;
         let min_threshold = l - 1;
         let (lower, rest) = increase.split_at_mut(b);
-        for &p in &rest[0] {
+        for &entry in &rest[0] {
+            let p = entry.pos;
             let Some(from_slot) = world.slot(p.0, p.1, p.2) else {
                 continue;
             };
@@ -2204,32 +2348,44 @@ fn relight_layer(
             if world.slots[from_slot].level_at(sky, from_i) != l {
                 continue;
             }
+            let dirs = entry.flags;
+            let from_shaped = dirs & FROM_SHAPED != 0;
             let mut from_p: Option<u16> = None;
             let (lx, ly, lz) = (from_i & 15, from_i >> 8, (from_i >> 4) & 15);
             macro_rules! step_increase {
                 ($d:expr, $q:expr, $same_section:expr, $same_i:expr) => {{
-                    let q = $q;
-                    let resolved = if $same_section {
-                        Some((from_slot, $same_i))
-                    } else {
-                        world.slot(q.0, q.1, q.2).map(|s| (s, index(q.0, q.1, q.2)))
-                    };
-                    if let Some((to_slot, to_i)) = resolved {
-                        let ql = world.slots[to_slot].level_at(sky, to_i);
-                        if ql < min_threshold {
-                            let to_p =
-                                tables.packed_of(world.slots[to_slot].section.get(to_i) as usize);
-                            let next = l.saturating_sub(((to_p & 0xF) as u8).max(1));
-                            if next > ql {
-                                let fp = *from_p.get_or_insert_with(|| {
-                                    tables.packed_of(
-                                        world.slots[from_slot].section.get(from_i) as usize
-                                    )
-                                });
-                                if (fp | to_p) < 16 || !tables.packed_blocked(fp, to_p, $d) {
-                                    world.slots[to_slot].set_level_at(sky, to_i, next);
-                                    if next > 1 {
-                                        lower[(next - 2) as usize].push(q);
+                    if dirs & (1u8 << $d) != 0 {
+                        let q = $q;
+                        let resolved = if $same_section {
+                            Some((from_slot, $same_i))
+                        } else {
+                            world.slot(q.0, q.1, q.2).map(|s| (s, index(q.0, q.1, q.2)))
+                        };
+                        if let Some((to_slot, to_i)) = resolved {
+                            let ql = world.slots[to_slot].level_at(sky, to_i);
+                            if ql < min_threshold {
+                                let to_p = tables
+                                    .packed_of(world.slots[to_slot].section.get(to_i) as usize);
+                                let next = l.saturating_sub(((to_p & 0xF) as u8).max(1));
+                                if next > ql {
+                                    let unblocked = if !from_shaped {
+                                        to_p < 16 || !tables.packed_blocked(0, to_p, $d)
+                                    } else {
+                                        let fp = *from_p.get_or_insert_with(|| {
+                                            tables.packed_of(
+                                                world.slots[from_slot].section.get(from_i) as usize,
+                                            )
+                                        });
+                                        (fp | to_p) < 16 || !tables.packed_blocked(fp, to_p, $d)
+                                    };
+                                    if unblocked {
+                                        world.slots[to_slot].set_level_at(sky, to_i, next);
+                                        if next > 1 {
+                                            let next_flags = (ALL_DIRS_U8 & !(1u8 << ($d ^ 1)))
+                                                | if to_p >= 16 { FROM_SHAPED } else { 0 };
+                                            lower[(next - 2) as usize]
+                                                .push(IncreaseEntry::new(q, next_flags));
+                                        }
                                     }
                                 }
                             }
@@ -4960,8 +5116,8 @@ pub(crate) mod tests {
             assert!(scratch.region.index.is_empty());
             scratch.queues.decrease.resize(32_000, ((0, 0, 0), 0));
             scratch.queues.cleared.resize(32_000, (0, 0, 0));
-            scratch.queues.increase[0].resize(32_000, (0, 0, 0));
-            scratch.queues.increase[13].resize(32_000, (0, 0, 0));
+            scratch.queues.increase[0].resize(32_000, IncreaseEntry::new((0, 0, 0), ALL_DIRS_U8));
+            scratch.queues.increase[13].resize(32_000, IncreaseEntry::new((0, 0, 0), ALL_DIRS_U8));
             scratch.sky_seeds.resize(32_000, (0, 0, 0));
             scratch.clear();
             assert!(scratch.queues.decrease.capacity() < 32_000);
@@ -4982,6 +5138,140 @@ pub(crate) mod tests {
             assert_eq!(scratch.queues.sources.capacity(), 0);
             assert_eq!(scratch.sky_seeds.capacity(), 0);
         });
+    }
+
+    #[test]
+    fn light_chunk_with_scratch_matches_light_chunk_across_reuses() {
+        let t = rich_tables();
+        let mut scratch = LightScratch::new();
+        for (layout, sky_light) in [
+            (ColumnLayout::new(-32, 64).unwrap(), true),
+            (ColumnLayout::VANILLA, true),
+            (ColumnLayout::new(-32, 64).unwrap(), false),
+        ] {
+            let mut chunks = Vec::new();
+            for cz in -1..=1 {
+                for cx in -1..=1 {
+                    let mut c = Chunk::with_layout(cx, cz, layout);
+                    for i in 0..256 {
+                        c.set(i & 15, 0, i >> 4, STONE);
+                    }
+                    // Overhang creating `deepest > own` with both `down_bit` (water at y=1)
+                    // and horizontal sky-seed bits, plus top-of-section (y=15) slabs.
+                    for x in 6..11 {
+                        for z in 6..11 {
+                            c.set(x, 10, z, STONE);
+                        }
+                    }
+                    c.set(5, 1, 8, WATER);
+                    c.set(5, 2, 8, WATER);
+                    c.set(4, 1, 4, TORCH);
+                    c.set(5, 1, 4, SLAB);
+                    c.set(6, 1, 4, TOP_SLAB);
+                    c.set(7, 2, 7, WATER);
+                    c.set(3, 15, 3, SLAB);
+                    c.set(4, 15, 3, TOP_SLAB);
+                    c.set(5, 15, 3, WATER);
+                    chunks.push(c);
+                }
+            }
+            let region: [[Option<&Chunk>; 3]; 3] =
+                std::array::from_fn(|dz| std::array::from_fn(|dx| Some(&chunks[dz * 3 + dx])));
+            let direct = light_chunk_with_scratch(
+                &region,
+                &t,
+                sky_light,
+                &mut scratch,
+                horizon_simd::Isa::detect(),
+            );
+            let want = old_light_chunk(&region, &t, sky_light);
+            assert_eq!(direct.len(), want.len());
+            for (si, (g, w)) in direct.iter().zip(&want).enumerate() {
+                for i in 0..4096 {
+                    assert_eq!(
+                        g.get(i),
+                        w.get(i),
+                        "sky={sky_light} sec={si} cell={i}: got {:#04x}, want {:#04x}",
+                        g.get(i),
+                        w.get(i)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn relight_shaped_skip_and_multi_cleared_boundary_matches_reference() {
+        let t = rich_tables();
+        let layout = ColumnLayout::new(-32, 64).unwrap();
+        for force in [false, true] {
+            let mut w_new = lit_world(layout, &t, |c| {
+                // Surviving bright corner cell at (8, 5, 8) (torch) bordered on two axes
+                // by two cells (9, 5, 8) and (8, 5, 9) whose removal clears both neighbours
+                // simultaneously, plus adjacent shaped slabs in a separate section (y=16).
+                c.set(8, 5, 8, TORCH);
+                c.set(9, 5, 8, TORCH);
+                c.set(8, 5, 9, TORCH);
+                c.set(8, 16, 8, SLAB);
+                c.set(9, 16, 8, TOP_SLAB);
+                c.set(10, 16, 8, TORCH);
+            });
+            let mut w_ref = w_new.clone();
+
+            // Remove the two torches bordering the surviving lit cell (8, 5, 8) and edit
+            // beside the shaped slabs in the upper section.
+            let edits = [
+                (9, 5, 8, AIR),
+                (8, 5, 9, AIR),
+                (10, 16, 8, AIR),
+                (9, 16, 8, SLAB),
+            ];
+            let positions: Vec<Pos> = edits.iter().map(|&(x, y, z, _)| (x, y, z)).collect();
+            for world in [&mut w_new, &mut w_ref] {
+                let c = Arc::make_mut(world.get_mut(&(0, 0)).unwrap());
+                for &(x, y, z, st) in &edits {
+                    c.set(x & 15, y, z & 15, st);
+                }
+            }
+
+            let mut changed = LightChanges::default();
+            relight(&mut w_new, &t, true, &positions, force, &mut changed);
+            reference_relight(&mut w_ref, &t, true, &positions, force);
+
+            for (&key, new_chunk) in &w_new {
+                let ref_chunk = &w_ref[&key];
+                for (si, (ns, rs)) in new_chunk
+                    .sections
+                    .iter()
+                    .zip(&ref_chunk.sections)
+                    .enumerate()
+                {
+                    for i in 0..4096 {
+                        assert_eq!(
+                            ns.light(i),
+                            rs.light(i),
+                            "force={force} chunk={key:?} sec={si} cell={i}: new={:#04x}, ref={:#04x}",
+                            ns.light(i),
+                            rs.light(i)
+                        );
+                    }
+                }
+            }
+
+            let region: [[Option<&Chunk>; 3]; 3] = std::array::from_fn(|dz| {
+                std::array::from_fn(|dx| w_new.get(&(dx as i32 - 1, dz as i32 - 1)).map(|c| &**c))
+            });
+            let full = light_chunk(&region, &t, true);
+            for (si, s) in full.iter().enumerate() {
+                for i in 0..4096 {
+                    assert_eq!(
+                        w_new[&(0, 0)].sections[si].light(i),
+                        s.get(i),
+                        "full light mismatch force={force} sec={si} cell={i}"
+                    );
+                }
+            }
+        }
     }
 
     /// The prepared client resources, when this checkout has them.
