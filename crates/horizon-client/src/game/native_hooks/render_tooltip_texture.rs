@@ -59,6 +59,13 @@ mod render_tooltip_texture_tests {
             h: 100,
         }
     }
+    /// Without the default sprites an unstyled tooltip draws the solid fills.
+    fn fills_only(game: &mut super::Game<'_>) {
+        for part in ["background", "frame"] {
+            let name = format!("gui/sprites/tooltip/{part}");
+            game.gui.atlas.sprites.remove(name.as_str());
+        }
+    }
     fn drawn(game: &super::Game<'_>, stack: Option<&ItemStack>) -> Vec<([f32; 2], u32)> {
         let mut batch = HudBatch::scratch([320, 240]);
         game.tooltip_box(&mut batch, stack, 40.0, 30.0, 60.0, 8.0);
@@ -79,6 +86,7 @@ mod render_tooltip_texture_tests {
         let stone = ItemStack::new("minecraft:stone", 1);
         let mut unheard = Vec::new();
         crate::game::native_entity_refs::tests::with_game(|game| {
+            fills_only(game);
             unheard = [None, Some(&stick)]
                 .map(|stack| drawn(game, stack))
                 .to_vec();
@@ -91,6 +99,7 @@ mod render_tooltip_texture_tests {
             crate::game::native_entity_refs::tests::with_game(|game| {
                 let names = ["background", "frame"]
                     .map(|part| format!("lobby:gui/sprites/tooltip/gold_{part}"));
+                fills_only(game);
                 // No pack has the style: the stick keeps the fills.
                 assert_eq!(drawn(game, Some(&stick)), unheard[1]);
                 for (first, then) in [(0.0, 0.5), (0.25, 0.75)] {
