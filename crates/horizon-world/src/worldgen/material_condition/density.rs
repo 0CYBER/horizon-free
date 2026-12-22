@@ -416,6 +416,53 @@ fn block_index(volume: DensityVolume, position: [i32; 3]) -> Option<usize> {
     (x < sx && y < sy && z < sz).then(|| y + (z + x * sz) * sy)
 }
 
+impl<R: horizon_core::random::RandomSource, S: MaterialSurfaceQueries>
+    super::MaterialConditions<R, MaterialDensitySources<S>>
+{
+    /// Number of cells down from top in which *every* ore vein exits before
+    /// drawing random numbers. Never speculate through a scalar fallback or
+    /// another column. NaN, like a positive density, needs the full rule.
+    pub(crate) fn prefilled_misses(
+        &self,
+        fill: &super::SurfaceFill,
+        top: BlockPos,
+        mut len: usize,
+    ) -> usize {
+        let sources = &self.context.surface;
+        for &key in fill.veins() {
+            let Some(source) = sources.densities.get(key) else {
+                return 0;
+            };
+            let Some(id) = source.buffer else { return 0 };
+            let rows = &sources.buffers[id];
+            let y = if source.two_d { 0 } else { top.y };
+            let Some(at) = block_index(rows.volume, [top.x, y, top.z]) else {
+                return 0;
+            };
+            if source.two_d {
+                if rows.values[at] <= 0.0 {
+                    continue;
+                }
+                return 0;
+            }
+            if rows.volume.steps() != [1; 3] {
+                return 0;
+            }
+            let available = top.y.wrapping_sub(rows.volume.minimum()[1]) as usize + 1;
+            len = len.min(available);
+            len = rows.values[at + 1 - len..=at]
+                .iter()
+                .rev()
+                .take_while(|&&v| v <= 0.0)
+                .count();
+            if len == 0 {
+                break;
+            }
+        }
+        len
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -684,6 +684,25 @@ where
         variants.rules[slot] = Some(rule);
         rule
     }
+    /// A descending column can use this rule down to the returned inclusive
+    /// Y. Keep the general rule until it actually asks for the preliminary
+    /// surface: unreachable branches must not cause a new sampler call.
+    pub(crate) fn descending_band(
+        &mut self,
+        variants: &mut SurfaceVariants,
+        y: i32,
+    ) -> (i32, Option<BandRule>) {
+        if variants.surface && self.context.minimum_revision != self.context.column_revision {
+            return (y, Some(BandRule::Rule(variants.base)));
+        }
+        let band = variants.band(y);
+        let mut low = variants.band_bounds(band)[0];
+        let above = variants.surface && y >= self.context.minimum;
+        if above {
+            low = low.max(self.context.minimum);
+        }
+        (low, self.surface_variant(variants, band, above))
+    }
     /// Whether every ore vein of `fill` places nothing at `position`: each
     /// begins with a density test, and a density that is not positive returns
     /// `None` before any random is drawn or another density is read.
