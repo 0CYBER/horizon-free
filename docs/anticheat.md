@@ -160,10 +160,15 @@ max_seconds = 120           # ...to at most this long
 sample_rate = 0.01          # share of player-minutes of clean play written too
 min_free_gb = 5             # no window written with less disk free
 max_mb_per_day = 500        # nor once the day's windows reach this
-max_total_mb = 2048         # hard storage cap across all windows (oldest evicted first)
+max_total_mb = 0            # cap on all windows together; 0 (default) is none
 retention_days = 14         # older windows are deleted
 record_pvp_deaths = true    # also persist involved participants' windows on PvP deaths
 ```
+
+A `max_total_mb` above 0 deletes the oldest windows to stay under it, ones written before it was set
+included. It does so when the next window is written, so nothing goes while none is (too little
+disk free, say). With `alerts_only`, a PvP death opens no window; a window an alert opened still
+holds it.
 
 While it runs, each player's last turns of the replay are kept in memory (at most 8 MB a player, places and flags
 included; the flags at most 1 MB of it, and any over that are counted as "flags not kept"), with a

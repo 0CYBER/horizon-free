@@ -139,22 +139,18 @@ impl Hub {
         }
     }
 
-    /// An attack the anticheat dropped before the game saw it.
-    pub(super) fn record_rejected_attack(&mut self, i: usize, target: i32) {
+    /// An attack that was dropped. Nothing of the target goes in: the attacker may not be
+    /// able to see it or reach it.
+    pub fn record_rejected_attack(&mut self, i: usize, target: i32) {
         if !self.recorder_active() {
             return;
         }
         let g = &self.guests[i];
-        let victim = self.guests.iter().find(|o| o.entity_id == target);
         let kind = CombatEventKind::Attack {
             target_id: target,
-            target_uuid: victim.map(|v| v.uuid),
-            target_kind: if victim.is_some() {
-                "rejected:minecraft:player".to_owned()
-            } else {
-                "rejected".to_owned()
-            },
-            target_pos: victim.map(|v| v.position),
+            target_uuid: None,
+            target_kind: "rejected".to_owned(),
+            target_pos: None,
             attacker_pos: g.position,
             yaw: g.yaw,
             pitch: g.pitch,
@@ -162,6 +158,27 @@ impl Hub {
         };
         let conn = g.conn;
         self.record_combat_event(conn, kind, None, None);
+    }
+
+    /// [`super::recorder::Recorder::watch`].
+    #[doc(hidden)]
+    pub fn watch_combat(&mut self, conn: u32) {
+        if let Some(r) = self
+            .anticheat
+            .as_deref_mut()
+            .and_then(|ac| ac.recorder.as_deref_mut())
+        {
+            r.watch(conn);
+        }
+    }
+
+    /// [`super::recorder::Recorder::combatants_of`].
+    #[doc(hidden)]
+    pub fn combatants_of(&self, conn: u32) -> Vec<u128> {
+        self.anticheat
+            .as_deref()
+            .and_then(|ac| ac.recorder.as_deref())
+            .map_or_else(Vec::new, |r| r.combatants_of(conn))
     }
 
     /// Guest `conn` hit `victim`.

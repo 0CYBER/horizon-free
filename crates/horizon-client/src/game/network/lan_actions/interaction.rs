@@ -977,6 +977,13 @@ impl Game<'_> {
         }
     }
 
+    /// An attack the checks refused, recorded without anything of its target.
+    fn record_refused_attack(&mut self, gi: usize, target_id: i32) {
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.record_rejected_attack(gi, target_id);
+        }
+    }
+
     /// Records a guest attack (`S::Attack`) for PvP/crystal ACW evidence when the recorder is on.
     pub(super) fn record_guest_attack(&mut self, conn: u32, gi: usize, target_id: i32, jab: bool) {
         let Some(host) = self.lan.as_ref() else {
@@ -1462,6 +1469,7 @@ impl Game<'_> {
         id: i32,
     ) -> Result<bool, ActionRefused> {
         if self.refuse_quarantined_hand(gi, Hand::Main) {
+            self.record_refused_attack(gi, id);
             return Ok(false);
         }
 
@@ -1470,6 +1478,7 @@ impl Game<'_> {
         };
         let attacker = &host.hub.guests[gi];
         if attacker.spectator() {
+            self.record_refused_attack(gi, id);
             return Ok(false);
         }
         // Reject attacks on players hidden from this attacker (`player_hide` / `player_hide_node` /
@@ -1480,6 +1489,7 @@ impl Game<'_> {
                 && host.hub.here(g)
                 && !host.hub.viewer_sees_guest(attacker, g)
         }) {
+            self.record_refused_attack(gi, id);
             return Ok(false);
         }
         // handleAttack: a target inside the world border, then
@@ -1487,9 +1497,11 @@ impl Game<'_> {
         // mobs, objects and fireballs alike.
         if let Some(target) = self.guest_target_box(gi, id) {
             if !self.inside_border(&target) {
+                self.record_refused_attack(gi, id);
                 return Err(ActionRefused::Protected);
             }
             if self.as_guest_at(gi, conn, |g| g.within_attack_range(&target)) != Ok(true) {
+                self.record_refused_attack(gi, id);
                 return Err(ActionRefused::OutOfReach);
             }
         }
@@ -1499,11 +1511,15 @@ impl Game<'_> {
         // player action (`guest_jab`), so a raw Attack packet naming a
         // mob, a player or a fireball lands nothing.
         if self.as_guest_at(gi, conn, |g| g.holds_piercing_weapon()) == Ok(true) {
+            self.record_refused_attack(gi, id);
             return Ok(false);
         }
         if self.guest_attack_stops(gi, id) {
+            self.record_refused_attack(gi, id);
             return Ok(false);
         }
+        // Only now does the recorder learn who and where the target is.
+        self.record_guest_attack(conn, gi, id, false);
         self.guest_player_attack(conn, gi, id, true)
             .map_err(|refused| match refused {
                 mod_api::AttackRefused::Stale | mod_api::AttackRefused::OtherLevel => {

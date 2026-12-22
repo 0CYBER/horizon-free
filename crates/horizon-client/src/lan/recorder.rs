@@ -64,6 +64,8 @@ const COMBAT_ABOVE: i32 = 4;
 
 /// Maximum recent combatants tracked per ring and per window header.
 const MAX_PARTICIPANTS: usize = 32;
+/// Sealed windows one player keeps waiting to be written; the oldest go first.
+const MAX_SEALED: usize = 4;
 
 /// Unique monotonic fight ID generator (seeded from epoch micros on first use).
 fn next_fight_id() -> u64 {
@@ -167,6 +169,8 @@ struct Ring {
     /// Windows whose player left the level they were in, with that level: made with its blocks
     /// at the next tick's end.
     sealed: Vec<(String, Open)>,
+    /// Sealed windows dropped over [`MAX_SEALED`], not yet counted as unmade.
+    dropped: u64,
     /// The last turn left the player a replay.
     replayed: bool,
     /// Where among the turns the game last dropped the player's replay.
@@ -275,6 +279,7 @@ impl Ring {
             open: None,
             last_incident: None,
             sealed: Vec::new(),
+            dropped: 0,
             replayed: false,
             anew: None,
             pending: false,
@@ -289,7 +294,14 @@ impl Ring {
 
     /// Everything it holds.
     fn held(&self) -> usize {
-        self.bytes + self.flag_bytes
+        let names: usize = self
+            .open
+            .iter()
+            .chain(self.sealed.iter().map(|s| &s.1))
+            .flat_map(|open| &open.participants)
+            .map(|p| std::mem::size_of::<Participant>() + p.name.len())
+            .sum();
+        self.bytes + self.flag_bytes + names
     }
 
     /// A window to be made is taken away.
@@ -308,6 +320,7 @@ impl Ring {
             self.seal(seq);
         }
         self.dim = dim.to_owned();
+        self.forget_fights();
         true
     }
 
@@ -316,7 +329,19 @@ impl Ring {
         if let Some(mut open) = self.open.take() {
             open.sealed = Some(seq);
             self.sealed.push((self.dim.clone(), open));
+            if self.sealed.len() > MAX_SEALED {
+                let (_, oldest) = self.sealed.remove(0);
+                self.made(&oldest);
+                self.dropped += 1;
+            }
         }
+    }
+
+    /// The player left the fight: it respawned or changed level.
+    fn forget_fights(&mut self) {
+        self.recent_combatants.clear();
+        self.last_combat_tick = None;
+        self.last_pvp_tick = None;
     }
 
     /// The earliest tick a window still to be made starts at, else `otherwise`.
@@ -341,6 +366,22 @@ impl Ring {
             tail: 0,
             gap: false,
         });
+    }
+
+    /// Whether an incident may open or extend a window at `tick`: one new incident window per
+    /// player-minute, noted here. An open window always goes on.
+    fn may_open(&mut self, tick: u64) -> bool {
+        if self.open.is_some() {
+            return true;
+        }
+        if self
+            .last_incident
+            .is_some_and(|last| tick.saturating_sub(last) < 60 * TICKS)
+        {
+            return false;
+        }
+        self.last_incident = Some(tick);
+        true
     }
 
     /// A combat focus block (crystal place/detonate, attack) whose surrounding box is kept.
@@ -845,6 +886,11 @@ impl Recorder {
         if let Some(ring) = self.rings.get_mut(&conn) {
             ring.seal(self.seq);
             (ring.anew, ring.pending) = (Some(self.seq), true);
+            ring.forget_fights();
+            let left = ring.uuid;
+            for other in self.rings.values_mut() {
+                other.recent_combatants.retain(|(_, p)| p.uuid != left);
+            }
         }
     }
 
@@ -1354,7 +1400,8 @@ impl Recorder {
             Some(pos.map(|v| v.floor() as i32)),
             None,
         );
-        if !self.config.record_pvp_deaths {
+        // `alerts_only` windows open on alerts alone.
+        if !self.config.record_pvp_deaths || self.config.alerts_only {
             return;
         }
         let cutoff = tick.saturating_sub(COMBAT_RECENT_TICKS);
@@ -1401,7 +1448,9 @@ impl Recorder {
             }
         }
         for c in involved {
-            if let Some(ring) = self.rings.get_mut(&c) {
+            if let Some(ring) = self.rings.get_mut(&c)
+                && ring.may_open(tick)
+            {
                 ring.trigger_with(
                     "pvp_death",
                     tick,
@@ -1456,15 +1505,12 @@ impl Recorder {
                 return;
             };
             // One new alert window per player-minute. Kicks always qualify.
-            if self.config.alerts_only && ring.open.is_none() && !kick {
-                if !alert
-                    || ring
-                        .last_incident
-                        .is_some_and(|last| tick.saturating_sub(last) < 60 * TICKS)
-                {
-                    return;
-                }
-                ring.last_incident = Some(tick);
+            if self.config.alerts_only
+                && ring.open.is_none()
+                && !kick
+                && (!alert || !ring.may_open(tick))
+            {
+                return;
             }
             let recent: Vec<u128> = ring
                 .recent_combatants
@@ -1522,7 +1568,10 @@ impl Recorder {
         }
         if let Some(fid) = fight_id {
             for c in co_conns {
-                if let Some(ring) = self.rings.get_mut(&c) {
+                let limited = self.config.alerts_only;
+                if let Some(ring) = self.rings.get_mut(&c)
+                    && (!limited || ring.may_open(tick))
+                {
                     ring.trigger_with(
                         "pvp_flag",
                         tick,
@@ -1724,6 +1773,7 @@ impl Recorder {
                 continue;
             };
             ring.made(&open);
+            self.unmade += std::mem::take(&mut ring.dropped);
             let Some(level) = levels.iter().find(|l| l.dim == dim) else {
                 self.unmade += 1;
                 continue;
@@ -2092,6 +2142,22 @@ impl Recorder {
     /// The bytes the players' turns hold, keyframes, places and flags included.
     pub fn memory(&self) -> usize {
         self.rings.values().map(Ring::held).sum()
+    }
+
+    /// For tests of the game's calls: an empty ring for `conn`.
+    #[doc(hidden)]
+    pub fn watch(&mut self, conn: u32) {
+        self.rings
+            .entry(conn)
+            .or_insert_with(|| Ring::new(u128::from(conn), "", ""));
+    }
+
+    /// For tests of the game's calls: who `conn`'s ring holds as recent combatants.
+    #[doc(hidden)]
+    pub fn combatants_of(&self, conn: u32) -> Vec<u128> {
+        self.rings.get(&conn).map_or_else(Vec::new, |ring| {
+            ring.recent_combatants.iter().map(|c| c.1.uuid).collect()
+        })
     }
 }
 

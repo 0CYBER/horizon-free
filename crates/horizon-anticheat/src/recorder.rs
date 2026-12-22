@@ -44,7 +44,7 @@ impl Default for RecorderConfig {
             sample_rate: 0.01,
             min_free_gb: 5.0,
             max_mb_per_day: 500.0,
-            max_total_mb: 2048.0,
+            max_total_mb: 0.0,
             retention_days: 14,
             record_pvp_deaths: true,
         }

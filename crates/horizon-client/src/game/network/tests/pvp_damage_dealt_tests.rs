@@ -148,3 +148,36 @@ fn a_guest_cannot_attack_a_hidden_player_they_cannot_see() {
         assert!(health(game) < full);
     });
 }
+
+/// The victim's ring, and so its position in the attacker's recording, is learnt only from an
+/// attack that passes the reach check.
+#[test]
+#[ignore = "daily"]
+fn a_refused_attack_records_nothing_of_its_target() {
+    with_guests(|game| {
+        let dir = std::env::temp_dir().join(format!("horizon-pvp-reach-{}", std::process::id()));
+        let mut config = horizon_anticheat::Config {
+            log: String::new(),
+            ..Default::default()
+        };
+        config.recorder.enabled = true;
+        config.recorder.dir = dir.to_string_lossy().into_owned();
+        let hub = &mut game.lan.as_mut().unwrap().hub;
+        hub.set_anticheat(config);
+        hub.watch_combat(13);
+        hub.update_guest(13, |guest| guest.position = [60.0, 64.0, 5.0])
+            .unwrap();
+        let gi = game.guest_index(12).unwrap();
+        assert!(game.guest_attack(12, gi, 13).is_err());
+        assert!(game.lan.as_ref().unwrap().hub.combatants_of(13).is_empty());
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(13, |guest| guest.position = [3.0, 64.0, 5.0])
+            .unwrap();
+        let _ = game.guest_attack(12, gi, 13);
+        assert_eq!(game.lan.as_ref().unwrap().hub.combatants_of(13), [12]);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}

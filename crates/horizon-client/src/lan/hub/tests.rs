@@ -955,7 +955,7 @@ fn sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<play::Clientboun
 }
 
 /// A second placed guest, Alice (uuid 2), whose receiver is returned.
-fn add_alice(hub: &mut Hub) -> std::sync::mpsc::Receiver<crate::lan::Out> {
+pub(in crate::lan) fn add_alice(hub: &mut Hub) -> std::sync::mpsc::Receiver<crate::lan::Out> {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut alice = Guest::new(
         crate::lan::Joined {

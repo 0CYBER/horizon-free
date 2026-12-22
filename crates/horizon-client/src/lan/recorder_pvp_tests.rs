@@ -656,3 +656,117 @@ fn only_a_hit_counts_as_pvp_and_a_linking_death_joins_two_fights() {
         assert_eq!(open.fight_id, Some(joined), "conn {conn}");
     }
 }
+
+#[test]
+fn a_rejected_attack_keeps_nothing_of_its_target() {
+    use crate::lan::hub::tests::{add_alice, hub_with_a_guest};
+    let (mut hub, _rx) = hub_with_a_guest();
+    let _alice = add_alice(&mut hub);
+    let dir = tempfile_dir("rejected");
+    let mut settings = horizon_anticheat::Config {
+        log: String::new(),
+        ..Default::default()
+    };
+    settings.recorder.enabled = true;
+    settings.recorder.dir = dir.to_string_lossy().into_owned();
+    hub.set_anticheat(settings);
+    let away = [1234.5, 70.0, -987.5];
+    hub.guests.update(1, |g| g.position = away);
+    let (conn, target) = (hub.guests[0].conn, hub.guests[1].entity_id);
+    let recorder = hub.anticheat.as_mut().unwrap().recorder.as_mut().unwrap();
+    let mut ring = Ring::new(1, "p", "minecraft:overworld");
+    ring.keyframe(keyframe(0, 10), false);
+    recorder.rings.insert(conn, ring);
+    hub.record_rejected_attack(0, target);
+    let recorder = hub.anticheat.as_ref().unwrap().recorder.as_ref().unwrap();
+    let data = &recorder.rings[&conn].segments[0].data;
+    assert!(!data.is_empty(), "the attempt is recorded");
+    for part in [away[0].to_le_bytes(), away[0].to_be_bytes()] {
+        assert!(!data.windows(8).any(|w| w == part));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn tempfile_dir(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("horizon-pvp-{name}-{}", std::process::id()))
+}
+
+fn fighting_ring(uuid: u128) -> Ring {
+    let mut ring = Ring::new(uuid, "Player", "minecraft:overworld");
+    ring.keyframe(keyframe(0, 10), false);
+    ring
+}
+
+fn player(uuid: u128) -> Participant {
+    Participant {
+        uuid,
+        name: "Player".into(),
+        entity_id: uuid as i32,
+    }
+}
+
+#[test]
+fn a_respawn_or_level_change_ends_the_fight() {
+    let (send, _recv) = std::sync::mpsc::sync_channel(16);
+    let mut r = Recorder::with_sender(config(), send);
+    for respawn in [true, false] {
+        r.rings.insert(1, fighting_ring(1));
+        r.rings.insert(2, fighting_ring(2));
+        r.note_hit(1, 10, player(2));
+        r.note_hit(2, 10, player(1));
+        if respawn {
+            r.replay_dropped(1);
+            assert!(r.combatants_of(2).is_empty(), "the other forgets it too");
+        } else {
+            r.rings
+                .get_mut(&1)
+                .unwrap()
+                .enter("minecraft:the_nether", 1);
+        }
+        assert!(r.combatants_of(1).is_empty());
+        assert!(!r.has_recent_pvp(1, 11));
+    }
+}
+
+fn death(r: &mut Recorder, tick: u64) {
+    r.pvp_death(PvpDeath {
+        victim_conn: 1,
+        tick,
+        pos: [0.0; 3],
+        killer_uuid: None,
+        killer_entity: None,
+        damage_type: "minecraft:player_attack",
+        nearby_conns: &[],
+    });
+}
+
+#[test]
+fn a_death_respects_alerts_only_and_the_incident_limit() {
+    let (send, _recv) = std::sync::mpsc::sync_channel(16);
+    for alerts_only in [true, false] {
+        let mut settings = config();
+        (settings.alerts_only, settings.record_pvp_deaths) = (alerts_only, true);
+        let mut r = Recorder::with_sender(settings, send.clone());
+        r.rings.insert(1, fighting_ring(1));
+        death(&mut r, 100);
+        assert_eq!(r.rings[&1].open.is_some(), !alerts_only);
+        // Its window written, the next death within the minute opens none.
+        r.rings.get_mut(&1).unwrap().open = None;
+        death(&mut r, 100 + 59 * TICKS);
+        assert!(r.rings[&1].open.is_none());
+        death(&mut r, 100 + 60 * TICKS);
+        assert_eq!(r.rings[&1].open.is_some(), !alerts_only);
+    }
+}
+
+#[test]
+fn sealed_windows_waiting_to_be_written_are_bounded() {
+    let mut ring = fighting_ring(1);
+    for k in 0..50 {
+        ring.trigger_with("sample", k, &config(), None, None, &[player(2)]);
+        ring.seal(k);
+    }
+    assert_eq!((ring.sealed.len(), ring.dropped), (MAX_SEALED, 46));
+    let empty = fighting_ring(1).held();
+    assert!(ring.held() > empty, "the participant headers count");
+}

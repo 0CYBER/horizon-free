@@ -768,7 +768,6 @@ impl Game<'_> {
                 self.guest_use_judged(conn, p.sequence);
             }
             S::Attack(p) => {
-                self.record_guest_attack(conn, gi, p.id, false);
                 let _ = self.guest_attack(conn, gi, p.id);
             }
             S::Interact(p) => {
