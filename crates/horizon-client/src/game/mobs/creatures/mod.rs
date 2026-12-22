@@ -5815,11 +5815,6 @@ impl Game<'_> {
             if round.canceled(projectiles[i].id) {
                 continue;
             }
-            let mut swept = None;
-            projectiles.update(i, |p| {
-                swept = Some((p.previous, p.position));
-            });
-            let _ = swept;
             projectiles.update(i, |p| self.sweep_projectile_inside(p));
         }
         self.creatures.projectiles.restore(
