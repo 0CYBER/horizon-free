@@ -973,7 +973,10 @@ impl Game<'_> {
                 || self.rail(None, pos[0], pos[1] + 1, pos[2]).is_some());
         let resistance = match rules.resists {
             Some((at, resistance)) if at == pos => Some(resistance),
-            _ if !self.res.facts().is_air(state) || f.fluid != Fluid::None => {
+            // Air, most of what a blast reads, is told by its id before any name compare.
+            _ if f.fluid != Fluid::None
+                || (state != self.res.facts().air && !self.res.facts().is_air(state)) =>
+            {
                 let immune = rules
                     .wither_immune
                     .as_ref()

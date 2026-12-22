@@ -613,17 +613,27 @@ impl PalettedContainer {
     pub fn is_compressed(&self) -> bool {
         self.packed.is_some()
     }
-    /// The stored id of entry `i`. The widths a resident section carries
-    /// (block list palettes 4-8, biome list palettes 1-3, and the 15/16-bit
-    /// global palette) are specialised: with `bits` and the entries per word
-    /// compile-time constants the word index is a shift or a constant
-    /// multiply and the mask an immediate, where [`locate`] tests the width
-    /// for a power of two, loads its multiply-shift pair from a table and
-    /// shifts by a run-time mask. Other widths keep the general path. A warm
-    /// container's `words` are empty (packed), so it keeps the general path
-    /// through [`Self::word`], which decodes cold.
-    #[inline]
+    /// The stored id of entry `i`. Four bits, what most block sections carry, is read in line:
+    /// the rest is a call. A warm container's `words` are empty (packed), so it never takes the
+    /// inline read.
+    #[inline(always)]
     fn raw(&self, i: usize) -> usize {
+        if self.bits == 4
+            && let Some(&word) = self.words.get(i / 16)
+        {
+            return ((word >> (i % 16 * 4)) & 15) as usize;
+        }
+        self.raw_other(i)
+    }
+    /// [`Self::raw`] of the other widths and of packed words. The widths a resident section
+    /// carries (block list palettes 5-8, biome list palettes 1-3, and the 15/16-bit global
+    /// palette) are specialised: with `bits` and the entries per word compile-time constants the
+    /// word index is a shift or a constant multiply and the mask an immediate, where [`locate`]
+    /// tests the width for a power of two, loads its multiply-shift pair from a table and shifts
+    /// by a run-time mask. Other widths keep the general path, as does a warm container, through
+    /// [`Self::word`], which decodes cold.
+    #[inline(never)]
+    fn raw_other(&self, i: usize) -> usize {
         #[inline(always)]
         fn read_fixed<const BITS: u32, const PER: usize>(words: &[u64], i: usize) -> usize {
             let word = i / PER;
@@ -634,7 +644,6 @@ impl PalettedContainer {
             return ((self.word(word) >> shift) & mask(self.bits)) as usize;
         }
         match self.bits {
-            4 => read_fixed::<4, 16>(&self.words, i),
             8 => read_fixed::<8, 8>(&self.words, i),
             5 => read_fixed::<5, 12>(&self.words, i),
             6 => read_fixed::<6, 10>(&self.words, i),
