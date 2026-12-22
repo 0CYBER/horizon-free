@@ -2928,7 +2928,6 @@ pub(super) fn play_ambient(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>
         Species::Zoglin if m.ai.target.is_some() => "entity.zoglin.angry",
         _ => super::entity_sounds::voices(m)[0],
     };
-    let _ = w;
     if !sound.is_empty() {
         m.voice(sound, events);
     }
