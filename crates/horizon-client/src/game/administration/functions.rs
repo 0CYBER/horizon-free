@@ -1045,12 +1045,11 @@ impl Game<'_> {
             return;
         };
         for e in events {
-            let (Some(Tag::Long(time)), Some(Tag::String(id)), Some(cb)) =
+            let (Some(Tag::Long(time)), Some(Tag::String(id)), Some(_)) =
                 (e.get("trigger_time"), e.get("id"), e.get("callback"))
             else {
                 continue;
             };
-            let _ = cb;
             self.fns.schedule.schedule(&id.to_string_lossy(), *time);
         }
     }
