@@ -1538,15 +1538,16 @@ impl Game<'_> {
 
     /// TeleportTransition.createDefault and missingRespawnBlock: the player
     /// waits at the world spawn for its chunks, then PlayerSpawnFinder puts
-    /// it on a free column within the respawn radius.
+    /// it on a free column within the respawn radius. The spawn's level is
+    /// `findRespawnDimension`'s, and its point the border-adjusted one.
     pub(super) fn world_spawn_trip(&mut self, conn: u32, missing: Option<RespawnConfig>) {
-        let Some([x, y, z]) = self.level.world_spawn else {
+        let Some([x, y, z]) = self.border_adjusted_world_spawn() else {
             return;
         };
         self.server_trips.retain(|t| !t.is(conn));
         self.server_trips.push(Trip {
             conn,
-            dim: Dim::Overworld,
+            dim: self.world_spawn_dimension(),
             source: self.dim,
             target: Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5),
             end: false,
@@ -1568,14 +1569,19 @@ impl Game<'_> {
         });
     }
 
-    /// TeleportTransition.missingRespawnBlock: the world spawn, in the
-    /// Overworld.
+    /// TeleportTransition.missingRespawnBlock: the world spawn, in its own
+    /// level.
     fn respawn_at_world_spawn(&mut self, conn: u32, missing: RespawnConfig) {
-        // The shared spawn, with the End exit's one fallback (`fallback_spawn`): neither set
-        // lands at the same origin column a vehicle out of the End lands at, never a second
-        // default of its own.
-        let s = super::end::fallback_spawn(self.spawn, self.level.world_spawn);
-        let at = [s.x, s.y, s.z];
+        // The world spawn, moved inside the border when it lies outside; with none set, the
+        // shared spawn with the End exit's one fallback (`fallback_spawn`): it lands at the same
+        // origin column a vehicle out of the End lands at, never a second default of its own.
+        let at = match self.border_adjusted_world_spawn() {
+            Some([x, y, z]) => [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+            None => {
+                let s = super::end::fallback_spawn(self.spawn, None);
+                [s.x, s.y, s.z]
+            }
+        };
         // A resident region handing the player off to another level (or another region of the
         // Overworld) loses the guest in `run_level_teleports` below; carry the world-spawn
         // search on the guest (`AfterArrival::WorldSpawnTrip`) so the game that ends up holding
@@ -1591,10 +1597,10 @@ impl Game<'_> {
         }
         self.level_teleports.push(LevelTeleport {
             conn,
-            dim: Dim::Overworld,
+            dim: self.world_spawn_dimension(),
             from: None,
             at,
-            rotation: None,
+            rotation: Some(self.level.world_spawn_angle),
             vehicle: None,
             hurt: None,
         });
@@ -1810,9 +1816,17 @@ impl Game<'_> {
                 self.server_trips.remove(k);
                 continue;
             };
+            // The world spawn is the border-adjusted one of the level in place
+            // (`Level.getWorldBorderAdjustedRespawnData`).
+            let target = if trip.world_spawn {
+                let [x, y, z] = self.world_spawn_position();
+                Vec3::new(x, y, z)
+            } else {
+                trip.target
+            };
             let (cx, cz) = (
-                (trip.target.x.floor() as i32) >> 4,
-                (trip.target.z.floor() as i32) >> 4,
+                (target.x.floor() as i32) >> 4,
+                (target.z.floor() as i32) >> 4,
             );
             if trip.holds_movement() {
                 self.lan.as_mut().unwrap().hub.guests.update(i, |g| {
@@ -1897,9 +1911,13 @@ impl Game<'_> {
                     }
                 }
             } else if trip.world_spawn {
-                // PlayerSpawnFinder.findSpawn around the world spawn.
-                let suggestion =
-                    [trip.target.x, trip.target.y, trip.target.z].map(|v| v.floor() as i32);
+                // PlayerSpawnFinder.findSpawn around the world spawn, whose
+                // respawn data's angle is where the player faces.
+                let suggestion = [target.x, target.y, target.z].map(|v| v.floor() as i32);
+                let spawn_angle = self.level.world_spawn_angle;
+                if let Some(host) = self.lan.as_mut() {
+                    host.hub.guests.update(i, |g| g.pitch = spawn_angle[1]);
+                }
                 match self.search_spawn(suggestion, &mut trip.finder) {
                     // The respawn already put the player on this column:
                     // vanilla teleports once, so no second move.
@@ -1934,7 +1952,7 @@ impl Game<'_> {
                         }
                         continue;
                     }
-                    Ok(at) => (at, yaw),
+                    Ok(at) => (at, spawn_angle[0]),
                     Err(chunk) => {
                         self.spawn_wait.push((trip.dim, chunk));
                         self.server_trips.insert(k, trip);
@@ -3586,6 +3604,10 @@ pub(super) mod pearl_owner;
 #[cfg(test)]
 #[path = "server_travel/pearl_owner_tests.rs"]
 mod pearl_owner_tests;
+
+#[cfg(test)]
+#[path = "server_travel/respawn_data_tests.rs"]
+mod respawn_data_tests;
 
 #[cfg(test)]
 #[path = "server_travel/pose_tests.rs"]

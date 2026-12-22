@@ -1430,11 +1430,17 @@ fn enforce_guest_game_mode(
 impl Game<'_> {
     /// The level's default point, independently of the acting player's bed or spawnpoint.
     pub(super) fn world_spawn_position(&self) -> [f64; 3] {
-        self.level
-            .world_spawn
-            .map_or([0.5, 80.0, 0.5], |[x, y, z]| {
-                [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]
-            })
+        Self::spawn_centre(self.border_adjusted_world_spawn().unwrap_or([0, 80, 0]))
+    }
+
+    /// The world spawn as `level.dat` stores it, outside the border included.
+    pub(super) fn raw_world_spawn_position(&self) -> [f64; 3] {
+        Self::spawn_centre(self.level.world_spawn.unwrap_or([0, 80, 0]))
+    }
+
+    /// `Vec3.atBottomCenterOf` of a spawn block.
+    fn spawn_centre([x, y, z]: [i32; 3]) -> [f64; 3] {
+        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]
     }
     /// MinecraftServer.setRespawnData: every placed player hears a changed world spawn.
     pub(super) fn lan_broadcast_world_spawn(&self) {
@@ -1442,7 +1448,7 @@ impl Game<'_> {
             for guest in host.hub.guests.iter().filter(|guest| guest.placed) {
                 guest.send(&host.hub.default_spawn(
                     self.level.spawn_dimension(),
-                    self.world_spawn_position(),
+                    self.raw_world_spawn_position(),
                     self.level.world_spawn_angle,
                 ));
             }
@@ -3091,7 +3097,11 @@ impl Game<'_> {
                 std::panic::resume_unwind(payload);
             }
         };
-        let Some(back) = self.drain_raw_turns(host, events, entities.as_slice(), spawn) else {
+        // `PrepareSpawnTask.start`: a joining player's place is searched from
+        // the stored world spawn (`overworldData().getRespawnData()`), not the
+        // border-adjusted one the packets carry.
+        let stored_spawn = self.raw_world_spawn_position();
+        let Some(back) = self.drain_raw_turns(host, events, entities.as_slice(), stored_spawn) else {
             return;
         };
         host = back;
@@ -3510,7 +3520,9 @@ impl Game<'_> {
                 return;
             };
             let processed = horizon_client::spans::time("lan_process_events", || {
-                self.lan_process_events(host, events, entities, spawn)
+                // A join's search starts from the stored world spawn
+                // (`PrepareSpawnTask.start`), as in `lan_tick`.
+                self.lan_process_events(host, events, entities, self.raw_world_spawn_position())
             });
             let Some(back) = processed else {
                 return;
@@ -3593,6 +3605,8 @@ impl Game<'_> {
         }
     }
 
+    /// A guest's join: their saved place, or for a player new to the world a
+    /// place searched from `spawn`, the stored world spawn (`PrepareSpawnTask.start`).
     pub(super) fn lan_guest_joined(
         &mut self,
         conn: u32,
@@ -3755,7 +3769,7 @@ impl Game<'_> {
                 return;
             }
         }
-        self.finish_guest_joined(conn, entities, spawn);
+        self.finish_guest_joined(conn, entities);
     }
 
     /// A new player's feet and facing at the world spawn: false when the
@@ -3906,7 +3920,7 @@ impl Game<'_> {
                 continue;
             }
             if returning || self.place_new_guest_at(conn, feet) {
-                self.finish_guest_joined(conn, &entities, spawn);
+                self.finish_guest_joined(conn, &entities);
                 // The join announcements the Joined arm held back
                 // while this spawn waited, now the player is in.
                 self.announce_guest_joined(conn, renamed);
@@ -3919,7 +3933,7 @@ impl Game<'_> {
 
     /// The rest of `lan_guest_joined` once a new player's spawn is settled:
     /// mods may still move them, then they are placed in their level.
-    fn finish_guest_joined(&mut self, conn: u32, entities: &[EntityState], spawn: [f64; 3]) {
+    fn finish_guest_joined(&mut self, conn: u32, entities: &[EntityState]) {
         let in_place = match self.lan.as_ref() {
             Some(host) => host.hub.config.dimension.clone(),
             None => return,
@@ -3969,6 +3983,9 @@ impl Game<'_> {
         };
         let clock_rate = self.network_clock_rate();
         let defer = self.defers_command_tree();
+        // `PlayerList.sendLevelInfo`: the spawn info is `level.getRespawnData()`,
+        // the border-adjusted world spawn.
+        let spawn = self.world_spawn_position();
         let mut ctx = TickCtx {
             sea_level: self.end.locator().map_or(63, |terrain| terrain.sea_level()),
             world: &mut self.world,
