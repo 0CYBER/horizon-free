@@ -889,6 +889,15 @@ impl Game<'_> {
         };
         let size = open.size;
         let hidden = usize::try_from(slot).is_ok_and(|at| at < size && open.hidden.contains(&at));
+        // A spectator moves no items: its click is only told to the mods (`native_menu_clicked`).
+        if self
+            .lan
+            .as_ref()
+            .and_then(|lan| lan.hub.guest(conn))
+            .is_some_and(|guest| guest.spectator())
+        {
+            return hidden;
+        }
         let Some((backed_window, count, locked)) = self.menu_places_of(conn) else {
             return hidden;
         };
@@ -1223,6 +1232,37 @@ pub(super) mod tests {
             }),
             slot: n,
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_spectators_shift_click_on_a_backed_menu_moves_nothing() {
+        with_game(|game| {
+            let window = backpack_menu(game);
+            let host: &mut dyn ServerHost = game;
+            let menu = host.menu(123, window).unwrap();
+            let player = menu.fields().player;
+            let places: Vec<_> = (0..27)
+                .map(|slot| MenuSlotPlace::HeldItem {
+                    hand: Hand::Main,
+                    slot,
+                })
+                .collect();
+            assert_eq!(
+                game.player_back_mod_menu_slots(player, window, places),
+                Ok(())
+            );
+            let lan = game.lan.as_mut().unwrap();
+            let at = lan.hub.guests.iter().position(|g| g.uuid == 123).unwrap();
+            lan.hub.guests.update(at, |guest| {
+                guest.game_mode = horizon_client::lan::guest::SPECTATOR;
+            });
+            // Inventory slot 9 is menu slot 27: told to the mods, not moved into the box.
+            assert!(!game.place_menu_click(123, window, 27, 0, 1));
+            let host: &mut dyn ServerHost = game;
+            assert_eq!(held_slot(0).amount(host), 0);
+            assert_eq!(ItemPlace::MenuSlot { menu, slot: 27 }.amount(host), 64);
+        });
     }
 
     #[test]

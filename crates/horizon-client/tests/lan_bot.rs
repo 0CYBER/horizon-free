@@ -1536,6 +1536,57 @@ fn a_spectators_container_click_is_taken_back() {
     run(&mut s, move || content(&mut bot));
 }
 
+/// A native mod's menu is the mod's own UI: a spectator's click on it is the mod's to answer,
+/// unlike a click on a vanilla container.
+#[test]
+fn a_spectators_click_on_a_native_menu_reaches_the_mod() {
+    use horizon_client::{items::ItemStack, lan::menu::NativeMenuEvent};
+    let Some(resources) = resources() else {
+        return;
+    };
+    let mut s = server(&resources);
+    let port = s.hub.lan.port;
+    let _bot = run(&mut s, move || connect(port, "Watcher", true));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while s.hub.guests.is_empty() {
+        s.tick(&[]);
+        assert!(Instant::now() < deadline, "guest did not join");
+        thread::yield_now();
+    }
+    let conn = s.hub.guests[0].conn;
+    s.hub.set_game_mode(conn, 3, &s.world, None);
+    let window = s
+        .hub
+        .open_native_menu(
+            conn,
+            3,
+            horizon_protocol::text::translatable("container.chest", &[]),
+            vec![Some(ItemStack::new("minecraft:diamond", 1))],
+        )
+        .expect("the menu opens");
+    s.hub.native_menu_events.clear();
+    let click = play::ContainerClick {
+        container: window,
+        state: 1,
+        slot: 0,
+        button: 0,
+        input: 0,
+        changed: vec![],
+        carried: None,
+    };
+    assert!(s.hub.prepare_click(conn, &click, &s.world).is_none());
+    assert_eq!(
+        s.hub.native_menu_events,
+        vec![NativeMenuEvent::Click {
+            uuid: s.hub.guests[0].uuid,
+            window,
+            slot: 0,
+            button: 0,
+            mode: 0,
+        }]
+    );
+}
+
 /// `/fillbiome` on a server: `ChunkMap.resendBiomesForChunks` sends each
 /// player the new biomes of the columns it has been sent, and only those,
 /// in a `ClientboundChunksBiomesPacket` the client reads section by section.

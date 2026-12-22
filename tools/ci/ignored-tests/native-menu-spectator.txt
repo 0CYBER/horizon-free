@@ -1,0 +1,1 @@
+horizon-client game::native_menu_places::tests::a_spectators_shift_click_on_a_backed_menu_moves_nothing lib daily resources
