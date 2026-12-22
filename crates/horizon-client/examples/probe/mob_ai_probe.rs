@@ -1095,9 +1095,9 @@ pub fn main() -> horizon_client::Result<()> {
             hearts.push((at, CreakingHeart::default()));
         }
         let mut created = 0_i64;
-        let keys: Vec<(i32, i32)> = world.chunks.keys().copied().collect();
-        let lit: Vec<((i32, i32), Chunk)> = keys
-            .iter()
+        let lit: Vec<((i32, i32), Chunk)> = world
+            .chunks
+            .keys()
             .map(|&(x, z)| {
                 let region: [[Option<&Chunk>; 3]; 3] = std::array::from_fn(|dz| {
                     std::array::from_fn(|dx| {
