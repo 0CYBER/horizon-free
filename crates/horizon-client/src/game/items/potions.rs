@@ -4876,12 +4876,11 @@ mod mob_health_boost_tests {
             for (_, n, h, _) in cases {
                 assert_eq!(health(game, n), h, "UUID {n}: no heal on the add");
             }
-            for (name, n, _, _) in cases {
+            for (name, ..) in cases {
                 let level = if name == "heal" { 0 } else { 1 };
                 assert!(game.run_command(&format!(
                     "effect give @e[tag=h205_{name},limit=1] minecraft:instant_health 1 {level}"
                 )));
-                let _ = n;
             }
             game.tick_world(true).unwrap();
             // The one tick: the boosts counted down once.
