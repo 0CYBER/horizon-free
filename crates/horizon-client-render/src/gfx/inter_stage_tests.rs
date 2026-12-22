@@ -129,6 +129,11 @@ fn composed() -> Vec<(&'static str, Vec<&'static str>, String)> {
             vec!["custom_sky.wgsl"],
             super::wgsl_prefix::HDR_LIGHT.to_owned() + include_str!("custom_sky.wgsl"),
         ),
+        (
+            "mod celestial",
+            vec!["mod_celestial.wgsl"],
+            super::wgsl_prefix::HDR_LIGHT.to_owned() + include_str!("mod_celestial.wgsl"),
+        ),
         ("entity", vec!["entity.wgsl"], entity.clone()),
         (
             "GPU culling occlusion test",
@@ -184,6 +189,26 @@ fn composed() -> Vec<(&'static str, Vec<&'static str>, String)> {
             super::surface_setup::mesh_shader::vis_shader(),
         ),
         (
+            "terrain mesh culling",
+            vec!["terrain_mesh_cull.wgsl"],
+            super::surface_setup::mesh_shader::cull_shader_with(Default::default()),
+        ),
+        (
+            "frame interpolation",
+            vec!["frame_gen/interpolation.wgsl"],
+            super::world_warp::with_warp(include_str!("frame_gen/interpolation.wgsl")),
+        ),
+        (
+            "motion vectors",
+            vec!["frame_gen/motion.wgsl"],
+            super::world_warp::with_warp(include_str!("frame_gen/motion.wgsl")),
+        ),
+        (
+            "world post-processing",
+            vec!["world_post.wgsl"],
+            super::world_warp::with_warp(include_str!("../world_post.wgsl")),
+        ),
+        (
             "world primitives",
             vec!["world_primitives.wgsl"],
             super::world_primitives::shader(),
@@ -234,7 +259,10 @@ fn audited() -> Vec<(String, Vec<Interface>)> {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read_to_string(&file).unwrap();
         let alone = naga::front::wgsl::parse_str(&source).is_ok();
-        let part = composed.iter().any(|(_, parts, _)| parts.contains(&&*name));
+        // frame_gen/motion.wgsl and tfr/motion.wgsl are different shaders.
+        let part = composed
+            .iter()
+            .any(|(_, parts, _)| parts.iter().any(|part| file.ends_with(part)));
         assert!(
             alone || part,
             "{name} needs other files' declarations: add its assembly to `composed`"
@@ -264,6 +292,30 @@ fn no_pipeline_exceeds_the_weakest_gpus_inter_stage_limit() {
         }
     }
     assert!(over.is_empty(), "over the limit:\n{}", over.join("\n"));
+}
+
+// Check these assemblies without a full daily scan. The compute-only passes have
+// no inter-stage variables, so check their parsed entry points too.
+#[test]
+fn the_audit_parses_the_assembled_passes() {
+    let shaders = composed();
+    for (file, entry) in [
+        ("mod_celestial.wgsl", "fs_celestial_layer"),
+        ("terrain_mesh_cull.wgsl", "cs_cull_meshlets_phase1"),
+        ("frame_gen/interpolation.wgsl", "interpolate_pass"),
+        ("frame_gen/motion.wgsl", "fs_motion"),
+        ("world_post.wgsl", "fs_taa"),
+    ] {
+        let (_, _, source) = shaders
+            .iter()
+            .find(|(_, parts, _)| parts.contains(&file))
+            .unwrap_or_else(|| panic!("missing assembly for {file}"));
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        assert!(
+            module.entry_points.iter().any(|ep| ep.name == entry),
+            "{entry}"
+        );
+    }
 }
 
 /// The audit counts what wgpu counts (the failure of #8195: 15 user-defined + `FrontFacing`).
