@@ -1610,10 +1610,9 @@ fn warm_cache_reads_do_not_shrink_a_containers_packed_share() {
 
 #[test]
 fn packed_words_read_the_same_from_many_threads() {
-    let cases: Vec<_> = (1..6u64).flat_map(warm_cases).collect();
     let shared: Arc<Vec<(PalettedContainer, Vec<u32>)>> = Arc::new(
-        cases
-            .into_iter()
+        (1..6u64)
+            .flat_map(warm_cases)
             .map(|(mut c, v)| {
                 c.compress_words();
                 (c, v)
