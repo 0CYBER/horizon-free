@@ -2423,11 +2423,7 @@ static UNSAVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// What launches since the last showing couldn't save in the keychain, once each.
 pub fn take_unsaved() -> Option<String> {
     let mut held = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
-    if held.is_empty() {
-        None
-    } else {
-        Some(std::mem::take(&mut *held).join("\n"))
-    }
+    (!held.is_empty()).then(|| std::mem::take(&mut *held).join("\n"))
 }
 
 fn note_unsaved(said: String) {
