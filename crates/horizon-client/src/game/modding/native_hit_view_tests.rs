@@ -469,3 +469,195 @@ fn hit_listeners_read_victim_and_causer_live_and_attachments_read_only() {
         assert_eq!(pc.as_ref().unwrap().id, 202);
     });
 }
+
+#[test]
+fn heal_and_motion_hooks_receive_live_entity_view() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct Seen {
+        hook: &'static str,
+        id: u32,
+        health: Option<f32>,
+        absorption: Option<f32>,
+        max_health: Option<f32>,
+        has_speed: bool,
+        speed_duration: Option<i32>,
+        effect_count: Option<usize>,
+        jump_strength: Option<f64>,
+        jump_strength_base: Option<f64>,
+        no_ai: Option<bool>,
+    }
+
+    fn read_view(hook: &'static str, view: &dyn mod_api::LivingEntityView) -> Seen {
+        let speed_key = mod_api::__private::effect_key("minecraft:speed");
+        Seen {
+            hook,
+            id: view.id(),
+            health: view.health(),
+            absorption: view.absorption(),
+            max_health: view.max_health(),
+            has_speed: speed_key.is_some_and(|key| view.potion_affected(key)),
+            speed_duration: speed_key
+                .and_then(|key| view.effect(key))
+                .map(|e| e.duration),
+            effect_count: view.effects().map(|list| list.len()),
+            jump_strength: view.attribute_value("minecraft:jump_strength"),
+            jump_strength_base: view.attribute_base_value("minecraft:jump_strength"),
+            no_ai: view.no_ai(),
+        }
+    }
+
+    struct Listener(Arc<Mutex<Vec<Seen>>>);
+    impl Hooks for Listener {
+        fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
+            &[
+                Some(mod_api::HookId::LivingHeal),
+                Some(mod_api::HookId::LivingJumpPower),
+                Some(mod_api::HookId::LivingSpeed),
+                Some(mod_api::HookId::LivingFlyingSpeed),
+            ]
+        }
+        fn living_heal(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingHealEvent<'_>,
+        ) -> Flow {
+            self.0
+                .lock()
+                .unwrap()
+                .push(read_view("heal", event.living));
+            if event.living.health().is_some_and(|h| h < 15.0) {
+                event.amount *= 2.0;
+            }
+            Flow::Continue
+        }
+        fn living_jump_power(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingJumpPowerEvent<'_>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(read_view("jump_power", event.living));
+            event.power += 0.25;
+        }
+        fn living_speed(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingSpeedEvent<'_>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(read_view("speed", event.living));
+            event.speed += 0.1;
+        }
+        fn living_flying_speed(
+            &self,
+            _: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingFlyingSpeedEvent<'_>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(read_view("flying_speed", event.living));
+            event.speed += 0.05;
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![ModEntry::new(
+        "heal-motion-view-test",
+        Box::new(Listener(Arc::clone(&seen))),
+    )];
+    mod_platform::testing::with_mods(mods.into(), || {
+        super::api_values::register_game_keys(std::iter::empty());
+        let bits = |v: f64| format!("{:016x}", v.to_bits());
+        let catalog = Arc::new(
+            horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+                "data_version": horizon_world::DATA_VERSION,
+                "attributes": [
+                    {
+                        "id": "minecraft:jump_strength",
+                        "default": bits(0.42),
+                        "min": bits(0.0),
+                        "max": bits(32.0),
+                        "syncable": true
+                    }
+                ],
+                "entities": {
+                    "minecraft:zombie": {
+                        "minecraft:jump_strength": bits(0.42)
+                    }
+                }
+            }))
+            .expect("catalog"),
+        );
+        let mut mob = Mob::new(
+            101,
+            mob_type("minecraft:zombie", Species::Zombie, 20.0),
+            Vec3::ZERO,
+            0.0,
+        );
+        mob.health = 12.0;
+        mob.absorption = 3.0;
+        mob.no_ai = true;
+        mob.add_effect("minecraft:speed", 160, 1);
+
+        let loop_ctx = horizon_world::native_load_context::LoadContext::new(
+            horizon_world::native_load_context::DataLoadOrigin::ServerDataLoad,
+            Arc::new(horizon_world::native_load_context::LoadInputs::new(
+                Default::default(),
+                std::path::PathBuf::new(),
+            )),
+            [],
+        )
+        .captured_loop_context(horizon_world::native_load_context::LoopSide::Server)
+        .with_attributes(Arc::clone(&catalog));
+        let reader = horizon_client_render::api_context::LoopReader(&loop_ctx);
+        let api_ctx = reader.context();
+        let view = horizon_client::health::LiveEntityView::mob(&mob, loop_ctx.attributes());
+
+        let (mut amount, mut cancel) = (2.0, false);
+        mod_api::dispatch_living_heal(&api_ctx, mob.id, &view, &mut amount, &mut cancel);
+        assert_eq!(amount, 4.0);
+        assert!(!cancel);
+
+        let mut power = 0.42;
+        mod_api::dispatch_living_jump_power(&api_ctx, mob.id, &mob.kind.id, &view, &mut power);
+        assert!((power - 0.67).abs() < 1e-6);
+
+        let mut speed = 0.23;
+        mod_api::dispatch_living_speed(&api_ctx, mob.id, &mob.kind.id, &view, &mut speed);
+        assert!((speed - 0.33).abs() < 1e-6);
+
+        let mut flying_speed = 0.02;
+        mod_api::dispatch_living_flying_speed(
+            &api_ctx,
+            mob.id,
+            &mob.kind.id,
+            &view,
+            &mut flying_speed,
+        );
+        assert!((flying_speed - 0.07).abs() < 1e-6);
+
+        let entries = seen.lock().unwrap().clone();
+        assert_eq!(entries.len(), 4);
+        for (entry, expected_hook) in entries
+            .iter()
+            .zip(["heal", "jump_power", "speed", "flying_speed"])
+        {
+            assert_eq!(entry.hook, expected_hook);
+            assert_eq!(entry.id, 101);
+            assert_eq!(entry.health, Some(12.0));
+            assert_eq!(entry.absorption, Some(3.0));
+            assert_eq!(entry.max_health, Some(20.0));
+            assert!(entry.has_speed);
+            assert_eq!(entry.speed_duration, Some(160));
+            assert_eq!(entry.effect_count, Some(1));
+            assert_eq!(entry.jump_strength, Some(0.42));
+            assert_eq!(entry.jump_strength_base, Some(0.42));
+            assert_eq!(entry.no_ai, Some(true));
+        }
+    });
+}

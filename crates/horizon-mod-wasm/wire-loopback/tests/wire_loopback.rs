@@ -1780,9 +1780,47 @@ fn wire_loopback_roundtrip_and_atomic_writeback() {
         group: 0,
         corrupt: false,
     };
+    struct TestLivingView;
+    impl mod_api::LivingEntityView for TestLivingView {
+        fn id(&self) -> u32 {
+            42
+        }
+        fn kind(&self) -> Option<mod_api::EntityTypeKey> {
+            None
+        }
+        fn health(&self) -> Option<f32> {
+            Some(14.5)
+        }
+        fn absorption(&self) -> Option<f32> {
+            Some(2.0)
+        }
+        fn max_health(&self) -> Option<f32> {
+            Some(20.0)
+        }
+        fn effect(&self, _: mod_api::EffectKey) -> Option<mod_api::ActiveEffect> {
+            None
+        }
+        fn effects(&self) -> Option<Vec<mod_api::ActiveEffect>> {
+            Some(Vec::new())
+        }
+        fn potion_affected(&self, _: mod_api::EffectKey) -> bool {
+            false
+        }
+        fn attribute_value(&self, id: &str) -> Option<f64> {
+            (id == "minecraft:jump_strength").then_some(0.42)
+        }
+        fn attribute_base_value(&self, id: &str) -> Option<f64> {
+            (id == "minecraft:jump_strength").then_some(0.42)
+        }
+        fn no_ai(&self) -> Option<bool> {
+            Some(false)
+        }
+    }
+    let living = TestLivingView;
     let mut event = mod_api::LivingJumpPowerEvent {
         entity: 42,
         kind: "original",
+        living: &living,
         power: 1.5,
     };
     module.living_jump_power(&Context, &mut event);

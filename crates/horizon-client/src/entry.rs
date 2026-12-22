@@ -304,13 +304,13 @@ pub(crate) fn install_client_hooks() {
         item_stacked_on_other: |context, event, canceled| {
             game::api_values::stacked_on_other(context, event, canceled);
         },
-        living_heal: |context, entity, amount, cancel| {
+        living_heal: |context, entity, living, amount, cancel| {
             if !mod_api::__private::listened(mod_api::HookId::LivingHeal) {
                 return;
             }
             let reader = horizon_client_render::api_context::LoopReader(context);
             let context = reader.context();
-            mod_api::dispatch_living_heal(&context, entity, amount, cancel);
+            mod_api::dispatch_living_heal(&context, entity, living, amount, cancel);
         },
         living_heal_cause: |context, entity, cause, amount| {
             if !mod_api::__private::listened(mod_api::HookId::LivingHealCause) {
@@ -424,29 +424,29 @@ pub(crate) fn install_client_hooks() {
             let context = reader.context();
             mod_api::dispatch_living_jump_velocity(&context, entity, kind, velocity);
         },
-        living_jump_power: |context, entity, kind, power| {
+        living_jump_power: |context, entity, kind, living, power| {
             if !mod_api::__private::listened(mod_api::HookId::LivingJumpPower) {
                 return;
             }
             let reader = horizon_client_render::api_context::LoopReader(context);
             let context = reader.context();
-            mod_api::dispatch_living_jump_power(&context, entity, kind, power);
+            mod_api::dispatch_living_jump_power(&context, entity, kind, living, power);
         },
-        living_speed: |context, entity, kind, speed| {
+        living_speed: |context, entity, kind, living, speed| {
             if !mod_api::__private::listened(mod_api::HookId::LivingSpeed) {
                 return;
             }
             let reader = horizon_client_render::api_context::LoopReader(context);
             let context = reader.context();
-            mod_api::dispatch_living_speed(&context, entity, kind, speed);
+            mod_api::dispatch_living_speed(&context, entity, kind, living, speed);
         },
-        living_flying_speed: |context, entity, kind, speed| {
+        living_flying_speed: |context, entity, kind, living, speed| {
             if !mod_api::__private::listened(mod_api::HookId::LivingFlyingSpeed) {
                 return;
             }
             let reader = horizon_client_render::api_context::LoopReader(context);
             let context = reader.context();
-            mod_api::dispatch_living_flying_speed(&context, entity, kind, speed);
+            mod_api::dispatch_living_flying_speed(&context, entity, kind, living, speed);
         },
         can_swim_in_fluid_listened: || {
             mod_api::__private::listened(mod_api::HookId::CanSwimInFluid)

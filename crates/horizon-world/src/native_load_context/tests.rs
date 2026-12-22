@@ -118,6 +118,7 @@ fn published_loop_readers_share_one_immutable_settings_capture() {
         },
         recipe_properties: Default::default(),
         item_tags: None,
+        attributes: None,
     };
     fs::write(root.join("reader/value"), "after").unwrap();
     fs::write(root.join("reader/later-invalid"), [0xff]).unwrap();

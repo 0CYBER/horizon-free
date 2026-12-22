@@ -743,6 +743,14 @@ class CompareTests(unittest.TestCase):
             lambda dispatch: dispatch.replace("let p1_0: f32", "let p1_0: mod_api::BlockPos"), with_note=False)
         self.assertEqual(status, 1)
 
+    def test_a_version_bump_beside_an_added_host_call_passes(self):
+        status, text = self.compare_bumped_hook(
+            lambda dispatch: dispatch.replace("let p1_0: f32", "let p1_0: mod_api::BlockPos")
+            + 'impl mod_api::prelude::PlayersServerHost for Guest {\n'
+              'fn raw(&self) { host_import!("Players::raw#dd", 1u32, w); }\n}\n')
+        self.assertEqual(status, 0, text)
+        self.assertIn("version-bumped with a change note (accepted): dimension_transition_screen_draw", text)
+
     @staticmethod
     def forwarders(calls, records=(40, 41)):
         """A guest wire's `Guest` impl with one forwarder per (name, number) call, then a hook arm naming two records."""

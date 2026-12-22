@@ -2082,6 +2082,7 @@ impl Recorder {
             changes.push((w.seq, w.at, entry(w.new)?));
         }
         Some(Window {
+            legacy_status: false,
             commit: option_env!("HORIZON_COMMIT").unwrap_or("").to_owned(),
             dimension: level.dim.to_owned(),
             config: self.settings.clone(),

@@ -188,6 +188,7 @@ impl LoadContext {
             snapshot: self.snapshot.clone(),
             recipe_properties: Default::default(),
             item_tags: None,
+            attributes: None,
         }
     }
 
@@ -204,6 +205,7 @@ impl LoadContext {
             snapshot: Snapshot::capture(self.snapshot.inputs.clone(), mod_ids),
             recipe_properties: Default::default(),
             item_tags: None,
+            attributes: None,
         }
     }
 
@@ -251,6 +253,7 @@ pub struct LoopContext {
     snapshot: Snapshot,
     recipe_properties: Arc<HashMap<String, std::collections::HashSet<String>>>,
     item_tags: Option<Arc<item_tags::ItemTagSnapshot>>,
+    attributes: Option<Arc<crate::attributes::entity::Catalog>>,
 }
 
 #[path = "native_load_context/item_tags.rs"]
@@ -279,6 +282,18 @@ impl LoopContext {
     /// A loaded mod's setting captured when this context was built, with no file I/O.
     pub fn setting(&self, mod_id: &str, key: &str) -> Option<String> {
         self.snapshot.setting(mod_id, key)
+    }
+
+    /// Attach the owning side's entity attribute catalog so live entity views can compute
+    /// mob attributes inside loop-context hooks.
+    pub fn with_attributes(mut self, attributes: Arc<crate::attributes::entity::Catalog>) -> Self {
+        self.attributes = Some(attributes);
+        self
+    }
+
+    /// The owning side's entity attribute catalog, when attached.
+    pub fn attributes(&self) -> Option<&Arc<crate::attributes::entity::Catalog>> {
+        self.attributes.as_ref()
     }
 }
 

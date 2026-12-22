@@ -18,10 +18,16 @@ use horizon_world::{
 };
 
 /// A living entity is about to heal. Mods may change the amount or cancel.
-/// `entity` identifies the affected entity.
+/// `entity` identifies the affected entity and `living` lends a read-only live view of it.
 #[inline(never)]
-pub fn native_living_heal(context: &LoopContext, entity: u32, amount: &mut f32, cancel: &mut bool) {
-    crate::native_client_hooks::living_heal(context, entity, amount, cancel);
+pub fn native_living_heal(
+    context: &LoopContext,
+    entity: u32,
+    living: &dyn mod_api::LivingEntityView,
+    amount: &mut f32,
+    cancel: &mut bool,
+) {
+    crate::native_client_hooks::living_heal(context, entity, living, amount, cancel);
 }
 
 /// A living entity healed by `amount` for `cause` (`living_heal_cause`, listen only).
@@ -58,7 +64,14 @@ impl PlayerMotion {
             if health < maximum {
                 let mut amount = 1.0;
                 let mut cancel = false;
-                native_living_heal(context, self.entity_id as u32, &mut amount, &mut cancel);
+                let view = crate::health::LiveEntityView::player(self, None);
+                native_living_heal(
+                    context,
+                    self.entity_id as u32,
+                    &view,
+                    &mut amount,
+                    &mut cancel,
+                );
                 if !cancel {
                     let h = &mut self.health;
                     let mut observer = Updates(&mut self.events);
@@ -252,7 +265,28 @@ impl FoodWorld for TickWorld<'_> {
     }
     fn heal_naturally(&mut self, _: &mut FoodData, mut amount: f32) -> Result<()> {
         let mut cancel = false;
-        native_living_heal(self.context, self.entity as u32, &mut amount, &mut cancel);
+        let health = self
+            .data
+            .get(self.ids.health)
+            .expect("validated health field");
+        let absorption = self
+            .data
+            .get(self.ids.absorption)
+            .expect("validated absorption field");
+        let view = crate::health::LiveEntityView::player_parts(
+            self.entity as u32,
+            health,
+            absorption,
+            self.attributes,
+            &self.status.active_effects,
+        );
+        native_living_heal(
+            self.context,
+            self.entity as u32,
+            &view,
+            &mut amount,
+            &mut cancel,
+        );
         if cancel {
             return Ok(());
         }

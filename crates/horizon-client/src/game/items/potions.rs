@@ -1344,9 +1344,15 @@ impl Game<'_> {
             EffectAction::Heal(mut amount) => {
                 if let Some(player) = self.player.as_ref() {
                     let mut cancel = false;
+                    let view = horizon_client::health::LiveEntityView::player(
+                        player,
+                        // The effect tick holds the list while it heals: the status has it.
+                        Some(self.potions.effects.list.as_slice()).filter(|l| !l.is_empty()),
+                    );
                     horizon_client::hunger::native_living_heal(
                         &self.loop_context,
                         player.entity_id as u32,
+                        &view,
                         &mut amount,
                         &mut cancel,
                     );

@@ -444,6 +444,7 @@ fn a_stop_writes_what_the_writer_holds() {
     for tick in 0..QUEUED as u64 + 2 {
         r.send(
             Window {
+                legacy_status: false,
                 trigger_tick: tick,
                 ..window()
             },
@@ -754,6 +755,7 @@ fn a_stop_hears_no_more_blocks_past_its_deadline() {
 
 fn window() -> Window {
     Window {
+        legacy_status: false,
         commit: "abc".into(),
         dimension: "minecraft:the_nether".into(),
         config: "[prediction]\ntolerance = 0.03\n".into(),

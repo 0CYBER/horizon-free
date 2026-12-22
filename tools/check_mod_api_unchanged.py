@@ -835,6 +835,13 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
             if calls:
                 base = records_in_order(base)
         elif calls or handlers:
+            if bumped:
+                # A version bump that also adds calls: the bumped hooks' arms go on both sides.
+                head, found_head = guest_wire_without_named_hooks(head, bumped)
+                base, found_base = guest_wire_without_named_hooks(base, bumped)
+                if found_head != bumped or found_base != bumped:
+                    return nothing
+                explained_bumped = bumped
             head, base = records_in_order(head), records_in_order(base)
             explained = head
         elif bumped:

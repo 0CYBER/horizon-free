@@ -79,24 +79,42 @@ pub(crate) fn fire_living_jump(context: &LoopContext, entity: u32, kind: &str, v
 /// A living entity's jump power is about to be used (beyond NeoForge: there is no counterpart).
 /// Mods may change it. Fires on replayed ticks too, so a listener must be a pure function of its inputs.
 #[inline(never)]
-pub fn native_living_jump_power(context: &LoopContext, entity: u32, kind: &str, power: &mut f32) {
-    crate::native_client_hooks::living_jump_power(context, entity, kind, power);
+pub fn native_living_jump_power(
+    context: &LoopContext,
+    entity: u32,
+    kind: &str,
+    living: &dyn mod_api::LivingEntityView,
+    power: &mut f32,
+) {
+    crate::native_client_hooks::living_jump_power(context, entity, kind, living, power);
 }
 
 /// A living entity's movement speed is about to drive its travel (beyond NeoForge: there is no
 /// counterpart). Mods may change it. Fires on replayed ticks too, so a listener must be a pure
 /// function of its inputs.
 #[inline(never)]
-pub fn native_living_speed(context: &LoopContext, entity: u32, kind: &str, speed: &mut f32) {
-    crate::native_client_hooks::living_speed(context, entity, kind, speed);
+pub fn native_living_speed(
+    context: &LoopContext,
+    entity: u32,
+    kind: &str,
+    living: &dyn mod_api::LivingEntityView,
+    speed: &mut f32,
+) {
+    crate::native_client_hooks::living_speed(context, entity, kind, living, speed);
 }
 
 /// A living entity's airborne acceleration is about to be used (beyond NeoForge: there is no
 /// counterpart). Mods may change it. Fires on replayed ticks too, so a listener must be a pure
 /// function of its inputs.
 #[inline(never)]
-pub fn native_living_flying_speed(context: &LoopContext, entity: u32, kind: &str, speed: &mut f32) {
-    crate::native_client_hooks::living_flying_speed(context, entity, kind, speed);
+pub fn native_living_flying_speed(
+    context: &LoopContext,
+    entity: u32,
+    kind: &str,
+    living: &dyn mod_api::LivingEntityView,
+    speed: &mut f32,
+) {
+    crate::native_client_hooks::living_flying_speed(context, entity, kind, living, speed);
 }
 
 /// The player's swim admission for a fluid being tested by the movement loop.
@@ -1442,6 +1460,13 @@ impl MotionWorld<'_, '_, '_> {
     /// ServerboundPlayerCommandPacket comes before the tick's move).
     pub fn replayed_tick(&mut self, keys: crate::sprint::Keys, sprinting: bool) -> Result<()> {
         self.player.replaying = true;
+        // `MobEffectInstance.tickClient`: the client's effects count down, and the server's
+        // copy the replay wears says nothing of it until they change.
+        for effect in &mut self.player.status.active_effects {
+            if effect.duration > 0 {
+                effect.duration -= 1;
+            }
+        }
         let result = match self.try_fast_stationary_replayed_tick(keys, sprinting) {
             Ok(true) => Ok(()),
             Ok(false) => self.local_tick(keys, false, |world, keys, in_water| {
@@ -3652,10 +3677,12 @@ impl LivingMotionWorld for MotionWorld<'_, '_, '_> {
         Ok(())
     }
     fn adjust_jump_power(&mut self, mut power: f32) -> f32 {
+        let view = crate::health::LiveEntityView::player(self.player, None);
         native_living_jump_power(
             self.loop_context,
             self.player.entity_id as u32,
             "minecraft:player",
+            &view,
             &mut power,
         );
         power

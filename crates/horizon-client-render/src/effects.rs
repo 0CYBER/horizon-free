@@ -587,6 +587,7 @@ impl PlayerEffects {
                 || self.get("conduit_power").is_some(),
             breath_of_the_nautilus: self.get("breath_of_the_nautilus").is_some(),
             protection: Vec::new(),
+            active_effects: self.list.clone(),
         }
     }
     /// Attribute modifiers of active effects: (attribute, id, amount, operation).
@@ -651,6 +652,8 @@ pub struct StatusFlags {
     pub breath_of_the_nautilus: bool,
     /// Armor enchantment protection per damage type id (`EnchantmentHelper.getDamageProtection`).
     pub protection: Vec<(String, f32)>,
+    /// Active potion/status effects mirrored from `PlayerEffects` for read-only live entity views.
+    pub active_effects: Vec<EffectInstance>,
 }
 impl StatusFlags {
     pub fn protection(&self, damage_type: &str) -> f32 {

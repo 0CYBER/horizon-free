@@ -53,6 +53,7 @@ pub(super) const IMPORTS: &[&str] = &[
     "TicketValidation",
     "DataLoadContext",
     "LoopContext",
+    "LivingEntityView",
     "WorldgenHost",
     "GenerationContext",
     "PieceContext",

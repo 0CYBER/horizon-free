@@ -25,8 +25,10 @@ use horizon_core::geometry::Vec3;
 use std::io::{Read, Write};
 
 /// The layout of the file. A build writes `FORMAT` and reads `LEGACY_FORMAT..=FORMAT`.
-pub const FORMAT: u32 = 8;
+pub const FORMAT: u32 = 9;
 const LEGACY_FORMAT: u32 = 7;
+/// Added the fight and its participants; the last format without effects in a status.
+const FIGHT_FORMAT: u32 = 8;
 
 const MAGIC: &[u8; 8] = b"HZACWIN\0";
 
@@ -270,6 +272,10 @@ impl Sync {
 
     /// Onto `server`, the copy a replay of the window reads.
     pub fn apply(&self, server: &mut PlayerMotion) -> Result<()> {
+        self.apply_as(server, false)
+    }
+
+    fn apply_as(&self, server: &mut PlayerMotion, legacy: bool) -> Result<()> {
         [
             server.may_fly,
             server.flying,
@@ -291,7 +297,7 @@ impl Sync {
             ),
             None => None,
         };
-        server.status = codec::get_status(&mut R::new(&self.status))?;
+        server.status = codec::get_status(&mut R::of(&self.status, legacy))?;
         if let Some(attributes) = &self.attributes {
             let mut fresh = server.attributes.clone();
             codec::get_attributes(&mut R::new(attributes), &mut fresh)?;
@@ -1064,6 +1070,8 @@ pub struct Window {
     /// The steps' bytes ([`put_step`], [`put_excuse`], [`put_combat_event`], [`put_combatants`]),
     /// read with [`Window::steps`] or [`Window::timeline`].
     pub steps: Vec<u8>,
+    /// Read from a format 7 or 8 file: its statuses carry no effects, and it is written as 8.
+    pub legacy_status: bool,
 }
 
 impl Window {
@@ -1071,7 +1079,11 @@ impl Window {
     pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
         let mut w = W::default();
         w.0.extend_from_slice(MAGIC);
-        w.u32(FORMAT);
+        w.u32(if self.legacy_status {
+            FIGHT_FORMAT
+        } else {
+            FORMAT
+        });
         w.str(&self.commit);
         w.str(&self.dimension);
         w.str(&self.config);
@@ -1130,7 +1142,7 @@ impl Window {
         gz.finish()
     }
 
-    /// A file's bytes read back. Supports format v7 (legacy) and v8 (current).
+    /// A file's bytes read back. Supports formats v7 and v8 (legacy) and v9 (current).
     pub fn from_bytes(file: &[u8]) -> Result<Self> {
         let mut bytes = Vec::new();
         flate2::read::GzDecoder::new(file)
@@ -1142,7 +1154,7 @@ impl Window {
             return Err("not an anticheat window".into());
         }
         let format = r.u32()?;
-        if format != FORMAT && format != LEGACY_FORMAT {
+        if !(LEGACY_FORMAT..=FORMAT).contains(&format) {
             return Err(format!(
                 "window format {format}; this build reads format {LEGACY_FORMAT}..={FORMAT}"
             ));
@@ -1154,7 +1166,7 @@ impl Window {
         let name = r.str()?;
         let trigger = r.str()?;
         let trigger_tick = r.u64()?;
-        let (fight_id, participants) = if format >= FORMAT {
+        let (fight_id, participants) = if format >= FIGHT_FORMAT {
             let fight_id = r.opt(R::u64)?;
             let mut participants = Vec::new();
             for _ in 0..r.count()? {
@@ -1227,17 +1239,18 @@ impl Window {
                 changes,
             },
             steps,
+            legacy_status: format < FORMAT,
         })
     }
 
     /// The steps, their attributes read onto `template` (a new body's).
     pub fn steps(&self, template: &codec::Attributes) -> Result<Vec<Step>> {
-        get_steps(&mut R::new(&self.steps), template)
+        get_steps(&mut R::of(&self.steps, self.legacy_status), template)
     }
 
     /// The full timeline (movement steps, combat events, and nearby combatant snapshots).
     pub fn timeline(&self, template: &codec::Attributes) -> Result<Timeline> {
-        get_timeline(&mut R::new(&self.steps), template)
+        get_timeline(&mut R::of(&self.steps, self.legacy_status), template)
     }
 }
 
@@ -1399,12 +1412,15 @@ pub fn play(
     let k = &window.keyframe;
     let template = scene.body(Vec3::ZERO);
     let steps = window.steps(&template.attributes)?;
-    let mut record = codec::get_record(&mut R::new(&k.record), &template.attributes)?;
+    let mut record = codec::get_record(
+        &mut R::of(&k.record, window.legacy_status),
+        &template.attributes,
+    )?;
     let mut server = scene.body(Vec3::ZERO);
-    codec::get_body(&mut R::new(&k.server), &mut server)?;
+    codec::get_body(&mut R::of(&k.server, window.legacy_status), &mut server)?;
     let mut replay = match &k.replay {
         Some(bytes) => Some(Box::new(codec::get_replay(
-            &mut R::new(bytes),
+            &mut R::of(bytes, window.legacy_status),
             scene.body(Vec3::ZERO),
         )?)),
         None => None,
@@ -1455,10 +1471,10 @@ pub fn play(
         match &step.server {
             Some(bytes) => {
                 let mut whole = scene.body(Vec3::ZERO);
-                codec::get_body(&mut R::new(bytes), &mut whole)?;
+                codec::get_body(&mut R::of(bytes, window.legacy_status), &mut whole)?;
                 server = whole;
             }
-            None => step.sync.apply(&mut server)?,
+            None => step.sync.apply_as(&mut server, window.legacy_status)?,
         }
         let (now, now_turned) = turn(
             &mut record,

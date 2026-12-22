@@ -1833,7 +1833,7 @@ impl Game<'_> {
         &self,
         context: horizon_world::native_load_context::LoopContext,
     ) -> PreparedLoopContext {
-        let game = Arc::new(context);
+        let game = Arc::new(context.with_attributes(Arc::clone(&self.motion.attributes)));
         let audio = self
             .options
             .execution_role

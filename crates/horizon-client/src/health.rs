@@ -33,7 +33,7 @@ mod hit_attempt;
 mod living_body;
 pub use accepted_hit::AcceptedHit;
 pub use attack::{damage_type, melee, mob_source, source_damage_type};
-pub use living_body::{LivingBody, PlayerBody, PlayerHitExtra, SimpleBody};
+pub use living_body::{LiveEntityView, LivingBody, PlayerBody, PlayerHitExtra, SimpleBody};
 /// What `LivingEntity.hurtServer` is about to hurt, for [`DamageHooks::incoming`], or
 /// `LivingEntity.knockback` to push, for [`DamageHooks::knockback`]: the entity and the
 /// hit's source.

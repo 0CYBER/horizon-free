@@ -1726,6 +1726,39 @@ pub struct LivingView<'a> {
     party: LivingParty,
 }
 
+/// Read-only live view of a living entity, lent to heal and motion hooks
+/// (`living_heal`, `living_jump_power`, `living_speed`, `living_flying_speed`).
+///
+/// Every method reads directly from the entity's live storage without copying
+/// or mutating it. Available to both native and WebAssembly mods.
+///
+/// On the server's replay of a player's movement, health and absorption are those of when the
+/// replay began, so motion listeners should not depend on them.
+pub trait LivingEntityView {
+    /// The entity's network id (`Entity.getId`).
+    fn id(&self) -> u32;
+    /// The entity's type key (`Entity.getType`), when its registry id is known.
+    fn kind(&self) -> Option<crate::EntityTypeKey>;
+    /// The entity's current health (`LivingEntity.getHealth`).
+    fn health(&self) -> Option<f32>;
+    /// The entity's absorption amount (`LivingEntity.getAbsorptionAmount`).
+    fn absorption(&self) -> Option<f32>;
+    /// The entity's maximum health (`LivingEntity.getMaxHealth`).
+    fn max_health(&self) -> Option<f32>;
+    /// The entity's instance of `effect` (`LivingEntity.getEffect`).
+    fn effect(&self, effect: crate::EffectKey) -> Option<crate::ActiveEffect>;
+    /// All active effects on the entity (`LivingEntity.getActiveEffects`).
+    fn effects(&self) -> Option<Vec<crate::ActiveEffect>>;
+    /// Whether the entity currently has `effect` (`LivingEntity.hasEffect`).
+    fn potion_affected(&self, effect: crate::EffectKey) -> bool;
+    /// Effective computed value of attribute `id` (`LivingEntity.getAttributeValue`).
+    fn attribute_value(&self, id: &str) -> Option<f64>;
+    /// Base value of attribute `id` (`LivingEntity.getAttributeBaseValue`).
+    fn attribute_base_value(&self, id: &str) -> Option<f64>;
+    /// Whether a mob's AI is disabled (`Mob.isNoAi`); `None` for non-mobs.
+    fn no_ai(&self) -> Option<bool>;
+}
+
 impl<'a> LivingView<'a> {
     /// Construct a view for the game's hit host.
     // hidden: a game-side helper, not part of the mod surface.

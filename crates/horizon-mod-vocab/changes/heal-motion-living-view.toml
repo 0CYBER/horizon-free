@@ -1,0 +1,13 @@
+ids = [
+    "hook:living_heal",
+    "hook:living_jump_power",
+    "hook:living_speed",
+    "hook:living_flying_speed",
+    "method:Hooks::living_heal",
+    "method:Hooks::living_jump_power",
+    "method:Hooks::living_speed",
+    "method:Hooks::living_flying_speed",
+    "type:LivingHealEvent",
+]
+why = "Heal, jump power, speed and flying speed hooks (version 3) now pass a read-only live entity view (`living: &dyn LivingEntityView`) on their events so listeners can read the subject entity's current health, absorption, max health, active effects and attributes at call time."
+migrate = "Update `LivingHealEvent` listeners to accept `LivingHealEvent<'_>` (now borrowing `living`), update named injections for `living_heal`, `living_jump_power`, `living_speed` and `living_flying_speed` to `hook_version = 3`, and rebuild Wasm mods against this SDK."
