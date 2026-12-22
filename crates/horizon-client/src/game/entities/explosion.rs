@@ -5,6 +5,7 @@
 use super::{
     Game,
     entity::{Blast, Entity, EntityHandle, finite_velocity_add, with_entity, with_entity_mut},
+    explosion_settings::SourceCalculator,
 };
 use horizon_client::health::DamageLevel;
 use horizon_client::{
@@ -12,13 +13,14 @@ use horizon_client::{
 };
 use horizon_core::{
     geometry::{Vec3, VoxelShape},
+    jmath::floor_i32,
     position::BlockPos,
     random::{LegacyRandom, RandomSource},
 };
 use mod_api::ExplosionStart;
 #[cfg(test)]
 use mod_api::ItemDrop;
-use std::{cmp::Ordering, collections::HashSet, io};
+use std::{cmp::Ordering, collections::HashSet, io, sync::LazyLock};
 use {
     horizon_core::java_hash_map::{JavaHashMap, JavaKey},
     horizon_world::{
@@ -179,6 +181,64 @@ impl JavaKey for Key {
     }
     fn tie_break(&self, _other: &Self) -> Ordering {
         Ordering::Less
+    }
+}
+
+/// The steps of `calculateExplodedPositions`' 1,352 rays, in its loop order: the same for
+/// every blast.
+static RAY_STEPS: LazyLock<Vec<[f64; 3]>> = LazyLock::new(|| {
+    let mut steps = Vec::with_capacity(1352);
+    for xx in 0..16 {
+        for yy in 0..16 {
+            for zz in 0..16 {
+                if !(xx == 0 || xx == 15 || yy == 0 || yy == 15 || zz == 0 || zz == 15) {
+                    continue;
+                }
+                let d = [xx, yy, zz].map(|i: i32| f64::from(i as f32 / 15.0 * 2.0 - 1.0));
+                let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                steps.push(d.map(|v| v / length * f64::from(0.3f32)));
+            }
+        }
+    }
+    steps
+});
+
+/// What a blast's rays learnt of the cells around its centre, which thousands of their steps
+/// share. A cell outside the grid (a blast far larger than TNT's) is asked and put each time.
+struct RayGrid {
+    lo: [i32; 3],
+    side: usize,
+    cells: Vec<RayCell>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct RayCell {
+    /// What a step takes here, when `KNOWN`.
+    taken: f32,
+    flags: u8,
+}
+
+impl RayCell {
+    const KNOWN: u8 = 1;
+    const SPARED: u8 = 2;
+    const IN_SET: u8 = 4;
+}
+
+impl RayGrid {
+    fn new(center: [f64; 3], radius: f32) -> Self {
+        // A ray starts with at most 1.3 * radius and loses 0.225 or more per 0.3 it travels.
+        let half = ((radius * 1.74) as i32).saturating_add(2).clamp(0, 24);
+        let side = 2 * half as usize + 1;
+        Self {
+            lo: center.map(|c| floor_i32(c).wrapping_sub(half)),
+            side,
+            cells: vec![RayCell::default(); side * side * side],
+        }
+    }
+    fn index(&self, pos: [i32; 3]) -> Option<usize> {
+        let [x, y, z] = std::array::from_fn(|k| pos[k].wrapping_sub(self.lo[k]) as u32 as usize);
+        (x < self.side && y < self.side && z < self.side)
+            .then(|| (y * self.side + z) * self.side + x)
     }
 }
 
@@ -949,6 +1009,13 @@ impl Game<'_> {
         };
         (resistance, spared)
     }
+    /// Whether the block at `pos` has no `explosion_resistance` part, or only pure ones.
+    fn resistance_repeats(&self, pos: [i32; 3]) -> bool {
+        use crate::game::api_values::block_state;
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        !block_state::block_listens(mod_api::HookId::ExplosionResistance, state)
+            || block_state::explosion_resistance_pure(state)
+    }
     /// The rules of the blast going off now, `resists` overriding one block's
     /// resistance and `portal_proof` as its source has it.
     pub(super) fn blast_rules(
@@ -1004,56 +1071,70 @@ impl Game<'_> {
             return given;
         }
         let rules = self.blast_rules(resists, portal_proof);
+        // A cell's answer may serve later rays only if asking it again would run no mod
+        // code and no calculator: a rail or `can_entity_destroy` part, or a resistance
+        // part that does not declare its answer pure, is asked as often as rays enter.
+        let settings = &self.combat.blast_settings;
+        let repeats = !rules.rail_proof
+            && (rules.cap.is_none() || rules.direct.is_none())
+            && settings.calculator.is_none()
+            && matches!(settings.source_calculator, SourceCalculator::Default);
+        let hooked = mod_api::__private::has_scoped_hook(mod_api::HookId::ExplosionResistance);
+        let mut grid = RayGrid::new(center, radius);
         let mut set: JavaHashMap<Key, ()> = JavaHashMap::default();
-        for xx in 0..16 {
-            for yy in 0..16 {
-                for zz in 0..16 {
-                    if !(xx == 0 || xx == 15 || yy == 0 || yy == 15 || zz == 0 || zz == 15) {
-                        continue;
+        for step in RAY_STEPS.iter() {
+            let mut power = radius * (0.7 + self.world.random.next_float() * 0.6);
+            let mut at = center;
+            // The last block this ray asked about, for the cells the grid does not keep.
+            // A ray's steps are 0.3 long, about three to a block: a step in the block
+            // the last one was in takes what that one took (the level does not change
+            // while rays cast), and that block is in `set` already if it is to be.
+            // A ray never returns to a block it left.
+            let mut last: Option<([i32; 3], f32)> = None;
+            while power > 0.0 {
+                let pos = [floor_i32(at[0]), floor_i32(at[1]), floor_i32(at[2])];
+                let i = grid.index(pos);
+                let cell = i.map_or_else(RayCell::default, |i| grid.cells[i]);
+                // Most steps are in a kept cell, which was inside the level's bounds.
+                let (taken, flags) = if cell.flags & RayCell::KNOWN != 0 {
+                    (cell.taken, cell.flags)
+                } else {
+                    if pos[1] < min_y
+                        || pos[1] >= max_y
+                        || !(-30_000_000..30_000_000).contains(&pos[0])
+                        || !(-30_000_000..30_000_000).contains(&pos[2])
+                    {
+                        break;
                     }
-                    let mut xd = f64::from(xx as f32 / 15.0 * 2.0 - 1.0);
-                    let mut yd = f64::from(yy as f32 / 15.0 * 2.0 - 1.0);
-                    let mut zd = f64::from(zz as f32 / 15.0 * 2.0 - 1.0);
-                    let d = (xd * xd + yd * yd + zd * zd).sqrt();
-                    xd /= d;
-                    yd /= d;
-                    zd /= d;
-                    let mut power = radius * (0.7 + self.world.random.next_float() * 0.6);
-                    let (mut xp, mut yp, mut zp) = (center[0], center[1], center[2]);
-                    // A ray's steps are 0.3 long, about three to a block: a
-                    // step in the block the last one was in takes what that
-                    // one took (the level does not change while rays cast),
-                    // and that block is in `set` already if it is to be.
-                    let mut last: Option<([i32; 3], f32, bool)> = None;
-                    while power > 0.0 {
-                        let pos = [xp.floor() as i32, yp.floor() as i32, zp.floor() as i32];
-                        if pos[1] < min_y
-                            || pos[1] >= max_y
-                            || !(-30_000_000..30_000_000).contains(&pos[0])
-                            || !(-30_000_000..30_000_000).contains(&pos[2])
-                        {
-                            break;
-                        }
-                        let (taken, spared, again) = match last {
-                            Some((at, taken, spared)) if at == pos => (taken, spared, true),
-                            _ => {
-                                let (resistance, spared) =
-                                    self.cell_explosion_resistance(pos, &rules, explosion, None);
-                                let taken = resistance.map_or(0.0, |r| (r + 0.3) * 0.3);
-                                last = Some((pos, taken, spared));
-                                (taken, spared, false)
+                    match last {
+                        Some((seen, taken)) if seen == pos => (taken, RayCell::IN_SET),
+                        _ => {
+                            let (resistance, spared) =
+                                self.cell_explosion_resistance(pos, &rules, explosion, None);
+                            let taken = resistance.map_or(0.0, |r| (r + 0.3) * 0.3);
+                            let spared = if spared { RayCell::SPARED } else { 0 };
+                            last = Some((pos, taken));
+                            if let Some(i) = i
+                                && repeats
+                                && (!hooked || self.resistance_repeats(pos))
+                            {
+                                let cell = &mut grid.cells[i];
+                                cell.taken = taken;
+                                cell.flags |= RayCell::KNOWN | spared;
                             }
-                        };
-                        power -= taken;
-                        if power > 0.0 && !spared && !again {
-                            set.put(Key(pos), ());
+                            (taken, cell.flags | spared)
                         }
-                        xp += xd * f64::from(0.3f32);
-                        yp += yd * f64::from(0.3f32);
-                        zp += zd * f64::from(0.3f32);
-                        power -= 0.225_000_01;
+                    }
+                };
+                power -= taken;
+                if power > 0.0 && flags & (RayCell::SPARED | RayCell::IN_SET) == 0 {
+                    set.put(Key(pos), ());
+                    if let Some(i) = i {
+                        grid.cells[i].flags |= RayCell::IN_SET;
                     }
                 }
+                at = [at[0] + step[0], at[1] + step[1], at[2] + step[2]];
+                power -= 0.225_000_01;
             }
         }
         set.entries().map(|(k, _)| k.0).collect()
@@ -2936,13 +3017,14 @@ mod tests {
         });
     }
 
-    /// `exploded_positions` before rays reused their last block's lookup:
-    /// every step looked its block up.
+    /// `exploded_positions` before rays reused what they looked up: every step
+    /// looked its block up and put it in the set.
     fn exploded_positions_stepwise(
         game: &mut Game<'_>,
         center: [f64; 3],
         radius: f32,
         resists: Option<([i32; 3], f32)>,
+        portal_proof: bool,
     ) -> Vec<[i32; 3]> {
         let (min_y, max_y) = game.with_level(|_, level, _| {
             use horizon_world::level::LevelAccess;
@@ -2974,7 +3056,9 @@ mod tests {
                         } else {
                             0.0
                         };
+                        let spared = portal_proof && &*f.name == "minecraft:nether_portal";
                         match resists {
+                            _ if spared => {}
                             Some((at, resistance)) if at == pos => {
                                 power -= (resistance + 0.3) * 0.3;
                             }
@@ -2984,7 +3068,7 @@ mod tests {
                             }
                             _ => {}
                         }
-                        if power > 0.0 {
+                        if power > 0.0 && !spared {
                             set.put(Key(pos), ());
                         }
                         xp += xd * f64::from(0.3f32);
@@ -3010,7 +3094,7 @@ mod tests {
             "minecraft:water",
             "minecraft:dirt",
             "minecraft:obsidian",
-            "minecraft:air",
+            "minecraft:nether_portal",
             "minecraft:oak_planks",
             "minecraft:glass",
         ]
@@ -3027,10 +3111,18 @@ mod tests {
                 }
             }
         }
-        let center = [8.3, 64.6, 7.9];
-        for (radius, resists) in [(4.0, None), (6.0, None), (4.0, Some(([8, 64, 8], 1200.0)))] {
+        // The last centre's rays reach negative cells, the last radius past the ray grid.
+        let middle = [8.3, 64.6, 7.9];
+        for (center, radius, resists, portal_proof) in [
+            (middle, 4.0, None, false),
+            (middle, 6.0, None, true),
+            (middle, 4.0, Some(([8, 64, 8], 1200.0)), false),
+            ([0.5, 64.0, 0.2], 4.0, None, false),
+            (middle, 40.0, None, false),
+        ] {
             game.world.random.set_seed(7);
-            let expected = exploded_positions_stepwise(&mut game, center, radius, resists);
+            let expected =
+                exploded_positions_stepwise(&mut game, center, radius, resists, portal_proof);
             game.world.random.set_seed(7);
             let start = ExplosionStart::from(mod_api::__private::built::ExplosionStart {
                 dimension: "minecraft:overworld",
@@ -3042,7 +3134,7 @@ mod tests {
                 source: None,
                 owner: None,
             });
-            let got = game.exploded_positions(center, radius, resists, false, &start);
+            let got = game.exploded_positions(center, radius, resists, portal_proof, &start);
             assert!(expected.len() > 20, "{radius}: {}", expected.len());
             assert_eq!(got, expected, "radius {radius}, {resists:?}");
         }
