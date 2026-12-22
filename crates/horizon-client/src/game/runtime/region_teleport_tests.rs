@@ -567,19 +567,10 @@ fn players_in_separate_regions_teleport_to_each_other_within_a_level_and_across_
         let port = serve(&mut game);
 
         // Three bots join at the world spawn.
-        let mut bots = Vec::new();
-        for name in ["Alpha", "Bravo", "Charlie"] {
-            let joining = std::thread::spawn(move || Bot::connect(port, name));
-            until(&mut game, "a bot's login", 120, |_| joining.is_finished());
-            let bot = joining.join().unwrap().unwrap();
-            BOTS.with(|b| {
-                b.borrow_mut().push(Arc::new(BotSeen {
-                    name: bot.name,
-                    seen: Arc::clone(&bot.seen),
-                }))
-            });
-            bots.push(bot);
-        }
+        let bots: Vec<_> = ["Alpha", "Bravo", "Charlie"]
+            .into_iter()
+            .map(|name| join_bot(&mut game, port, name))
+            .collect();
         let [alpha, bravo, charlie] = &bots[..] else {
             unreachable!()
         };
@@ -725,19 +716,10 @@ fn lent_players_are_bound_to_their_region_and_no_tick_ends_unbalanced_or_with_a_
         let mut resources = None;
         let mut game = open_flat(&mut resources, &root, &home);
         let port = serve(&mut game);
-        let mut bots = Vec::new();
-        for name in ["Alpha", "Bravo", "Charlie"] {
-            let joining = std::thread::spawn(move || Bot::connect(port, name));
-            until(&mut game, "a bot's login", 120, |_| joining.is_finished());
-            let bot = joining.join().unwrap().unwrap();
-            BOTS.with(|b| {
-                b.borrow_mut().push(Arc::new(BotSeen {
-                    name: bot.name,
-                    seen: Arc::clone(&bot.seen),
-                }))
-            });
-            bots.push(bot);
-        }
+        let bots: Vec<_> = ["Alpha", "Bravo", "Charlie"]
+            .into_iter()
+            .map(|name| join_bot(&mut game, port, name))
+            .collect();
         until(&mut game, "the bots in the world", 120, |g| {
             bots.iter()
                 .all(|b| find(g, b.name).is_some() && b.position().is_some())
@@ -922,19 +904,10 @@ fn bots_exploring_in_separate_regions_load_their_terrain_without_landing() {
     on_server_stack(|| {
         let mut resources = None;
         let (mut game, port) = serve_by_regions(&mut resources, "region-explore", 3);
-        let mut bots = Vec::new();
-        for name in ["Alpha", "Bravo"] {
-            let joining = std::thread::spawn(move || Bot::connect(port, name));
-            until(&mut game, "a bot's login", 120, |_| joining.is_finished());
-            let bot = joining.join().unwrap().unwrap();
-            BOTS.with(|b| {
-                b.borrow_mut().push(Arc::new(BotSeen {
-                    name: bot.name,
-                    seen: Arc::clone(&bot.seen),
-                }))
-            });
-            bots.push(bot);
-        }
+        let bots: Vec<_> = ["Alpha", "Bravo"]
+            .into_iter()
+            .map(|name| join_bot(&mut game, port, name))
+            .collect();
         until(&mut game, "the bots in the world", 120, |g| {
             bots.iter()
                 .all(|b| find(g, b.name).is_some() && b.position().is_some())
@@ -1127,19 +1100,11 @@ fn a_big_fill_converges(regions: bool) {
     } else {
         &["Alpha"]
     };
-    let mut bots = Vec::new();
-    for &name in names {
-        let joining = std::thread::spawn(move || Bot::connect(port, name));
-        until(&mut game, "a bot's login", 120, |_| joining.is_finished());
-        let bot = joining.join().unwrap().unwrap();
-        BOTS.with(|b| {
-            b.borrow_mut().push(Arc::new(BotSeen {
-                name: bot.name,
-                seen: Arc::clone(&bot.seen),
-            }))
-        });
-        bots.push(bot);
-    }
+    let bots: Vec<_> = names
+        .iter()
+        .copied()
+        .map(|name| join_bot(&mut game, port, name))
+        .collect();
     until(&mut game, "the bots in the world", 120, |g| {
         bots.iter()
             .all(|b| find(g, b.name).is_some() && b.position().is_some())
