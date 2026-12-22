@@ -910,6 +910,12 @@ fn options_for(id: &str, registry: &Registry) -> ParticleOptions {
     }
 }
 
+// A missing chance always fires. An expression that fails to run never does.
+fn misses_chance(program: Option<&Program>, ctx: &mut Ctx) -> bool {
+    let chance = program.map_or(Some(1.0), |c| eval(c, ctx)).unwrap_or(0.0);
+    ctx.rand() >= chance
+}
+
 /// Runs `emitters` from the subject: each fires `count` times when its `chance` beats a random
 /// draw, its position relative to `base` (the particle, or the block's spawn location).
 fn emit(emitters: &[Emitter], ctx: &mut Ctx, out: &mut Vec<(ParticleOptions, [f64; 3], [f64; 3])>) {
@@ -921,13 +927,7 @@ fn emit(emitters: &[Emitter], ctx: &mut Ctx, out: &mut Vec<(ParticleOptions, [f6
         {
             continue;
         }
-        // No `chance` always fires; one that fails to run never does.
-        let chance = emitter
-            .fields
-            .get("chance")
-            .map_or(Some(1.0), |c| eval(c, ctx))
-            .unwrap_or(0.0);
-        if ctx.rand() >= chance {
+        if misses_chance(emitter.fields.get("chance"), ctx) {
             continue;
         }
         let field = |ctx: &mut Ctx, key: &str| emitter.fields.get(key).and_then(|p| eval(p, ctx));
@@ -999,12 +999,7 @@ fn emit(emitters: &[Emitter], ctx: &mut Ctx, out: &mut Vec<(ParticleOptions, [f6
 /// its position relative to the subject (a block's centre).
 fn emit_sounds(emitters: &[SoundEmitter], ctx: &mut Ctx, out: &mut Vec<Sound>) {
     for emitter in emitters {
-        let chance = emitter
-            .fields
-            .get("chance")
-            .map_or(Some(1.0), |c| eval(c, ctx))
-            .unwrap_or(0.0);
-        if ctx.rand() >= chance {
+        if misses_chance(emitter.fields.get("chance"), ctx) {
             continue;
         }
         let field = |ctx: &mut Ctx, key: &str| emitter.fields.get(key).and_then(|p| eval(p, ctx));
