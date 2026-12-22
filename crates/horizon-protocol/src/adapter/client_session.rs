@@ -357,9 +357,8 @@ impl ClientSession {
 
     /// A client before 1.21.2 has no `client_tick_end`; it sends at most one movement per tick, so the end of
     /// its tick follows each movement (the server allows one movement per client tick).
-    fn tick_ended(&self, pinned: i32) {
+    fn tick_ended(&self) {
         if self.version.at_most(ServerVersion::V1_21_1) {
-            let _ = pinned;
             *self.pending.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some((packet_ids::play::serverbound::CLIENT_TICK_END, Vec::new()));
         }
@@ -520,11 +519,11 @@ impl ClientSession {
             }
             (State::Play, sb::MOVE_PLAYER_POS | sb::MOVE_PLAYER_POS_ROT | sb::MOVE_PLAYER_ROT) => {
                 self.moved(pinned, &payload)?;
-                self.tick_ended(pinned);
+                self.tick_ended();
                 payload
             }
             (State::Play, sb::MOVE_PLAYER_STATUS_ONLY) => {
-                self.tick_ended(pinned);
+                self.tick_ended();
                 payload
             }
             (State::Play, sb::SIGN_UPDATE) => sign_update_up(&payload)?,
