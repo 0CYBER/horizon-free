@@ -1510,10 +1510,7 @@ fn read_slots(data: &Path) -> Result<Option<[SlotRecord; 2]>, Refusal> {
 /// reading its bytes.
 fn read_slot_file(data: &Path, slot: usize) -> Result<Option<Vec<u8>>, Refusal> {
     let path = data.join(SLOTS[slot]);
-    if fs::metadata(&path)
-        .map(|meta| meta.len() as usize > MAX_SLOT_FILE)
-        .unwrap_or(false)
-    {
+    if fs::metadata(&path).is_ok_and(|meta| meta.len() as usize > MAX_SLOT_FILE) {
         return Ok(Some(Vec::new()));
     }
     match fs::read(path) {
