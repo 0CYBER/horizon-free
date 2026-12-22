@@ -228,13 +228,7 @@ impl Pending {
         }
         let sherds = tag.get("sherds");
         let side = |name: &str| match sherds.and_then(|s| s.get(name)) {
-            Some(Tag::String(id)) => Some(ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: std::sync::Arc::from(id.to_string_lossy().as_str()),
-                count: 1,
-                damage: 0,
-                extra: None,
-            }),
+            Some(Tag::String(id)) => Some(ItemStack::new(id.to_string_lossy().as_str(), 1)),
             Some(t) => horizon_client::save::item_from_nbt(t),
             None => None,
         };
