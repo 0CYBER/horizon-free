@@ -95,6 +95,17 @@ fn a_failed_player_write_stays_unsaved_until_one_of_theirs_lands() {
     std::fs::create_dir_all(path(dir.path(), 202).with_extension("dat_new").join("x")).unwrap();
     assert!(!autosaves.save_after_disk(&players[2], dir.path(), true).1);
     assert!(autosaves.unsaved_players(), "a failed logout write");
+    // Scoped to the players a save covers, 202's failure does not judge a save of
+    // the others; a writer stop likewise is its batch's error, not a scoped latch,
+    // while the unscoped ledger keeps both.
+    assert!(autosaves.unsaved_among([202]));
+    assert!(!autosaves.unsaved_among([200, 201]));
+    autosaves.lost = true;
+    assert!(!autosaves.unsaved_among([200, 201]));
+    assert!(
+        autosaves.unsaved_players(),
+        "the ledger keeps the writer stop"
+    );
 }
 
 /// #9965: the owner's warden warning level and cooldown reach the file on

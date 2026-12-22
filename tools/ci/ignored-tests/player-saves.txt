@@ -1,0 +1,3 @@
+horizon-client game::commands::profiles::save_all_command_tests::a_failed_periodic_save_has_no_success_callback_and_can_be_retried lib daily resources
+horizon-client game::commands::profiles::save_all_command_tests::a_failed_player_write_fails_save_all_until_rewritten lib daily resources
+horizon-client game::commands::profiles::save_all_command_tests::a_departed_guests_failed_write_does_not_fail_later_saves lib daily resources

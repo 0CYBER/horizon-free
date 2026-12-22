@@ -748,6 +748,16 @@ impl Autosaves {
         !self.unsaved.is_empty() || self.lost || self.pending > 0
     }
 
+    /// Whether any of `uuids` is unsaved: their latest write failed and none of theirs
+    /// landed since, or writes are still queued. Judges one save by the players it
+    /// covered, so a player who has since left does not fail every later save. `lost`
+    /// is deliberately excluded: a writer stop surfaces once, as the error of the batch
+    /// it happened in (`writes_finished`), while [`Self::unsaved_players`] keeps it for
+    /// the anti-dupe ledger.
+    pub fn unsaved_among(&self, uuids: impl IntoIterator<Item = u128>) -> bool {
+        self.pending > 0 || uuids.into_iter().any(|uuid| self.unsaved.contains(&uuid))
+    }
+
     pub fn writes_finished(&mut self) -> crate::Result<bool> {
         match self.error.take() {
             Some(error) => Err(error.into()),

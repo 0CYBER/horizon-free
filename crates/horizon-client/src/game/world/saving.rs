@@ -473,6 +473,8 @@ impl Game<'_> {
                     }
                     self.restore_failed_chunks();
                     self.save.ensure_durable()?;
+                    self.check_player_saves()?;
+                    self.message = Some(("Saved the game".into(), Instant::now()));
                     Ok(true)
                 }
             }
