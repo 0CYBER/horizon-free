@@ -12,7 +12,8 @@ use crate::plate::alpha;
 use crate::shell::{c, Action};
 use build_mode::ModKind;
 use horizon_launcher::browser::{
-    horizon, images, installed, java, modrinth, Kind as PackKind, SourceId,
+    horizon, images, installed, java, java_instance::switch_jar, modrinth, Kind as PackKind,
+    SourceId,
 };
 use servers_page::Field;
 use std::collections::{HashMap, HashSet};
@@ -596,11 +597,6 @@ fn forget_missing(home: &Path, rows: &[&ModRow]) -> Forgotten {
         }
     }
     done
-}
-
-/// Turns a Java instance's jar on or off by renaming it.
-fn switch_jar(home: &Path, file: &str, on: bool) -> Result<(), String> {
-    horizon_launcher::browser::java_instance::switch_jar(home, file, on)
 }
 
 impl Launcher {
