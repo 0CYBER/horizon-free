@@ -120,13 +120,15 @@ pub const SHRINK_PERIOD: Duration = Duration::from_secs(1);
 /// Per-worker state for a source: worker `i` only ever touches slot `i`, so
 /// the locks are never contended. The source owns it, so it goes with the source.
 pub struct PerWorker<T> {
-    slots: Box<[Mutex<Option<T>>]>,
+    slots: Box<[Padded<Mutex<Option<T>>>]>,
 }
 
 impl<T> PerWorker<T> {
     pub fn new(workers: usize) -> Self {
         Self {
-            slots: (0..workers.max(1)).map(|_| Mutex::new(None)).collect(),
+            slots: (0..workers.max(1))
+                .map(|_| Padded::new(Mutex::new(None)))
+                .collect(),
         }
     }
     /// `f` with worker `worker`'s state, made by `init` the first time.
@@ -178,8 +180,9 @@ struct Entry {
     /// Taken out of the pool: the worker that ends its last job tells
     /// [`Registration`]'s drop, which waits for it.
     retired: AtomicBool,
-    /// When one of its jobs last ended (or it was registered).
-    last_job: Mutex<Instant>,
+    /// When one of its jobs last ended (or it was registered), in nanoseconds
+    /// since [`Inner::origin`].
+    last_job_nanos: Padded<AtomicU64>,
     /// It was told it is idle ([`release_quiet_sources`]) since that job.
     quiet: Padded<AtomicBool>,
 }
@@ -224,7 +227,7 @@ struct Inner {
     /// Workers with a thread: `sched.live`'s count.
     live: Padded<AtomicUsize>,
     sched: Mutex<Sched>,
-    parkers: Box<[Parker]>,
+    parkers: Box<[Padded<Parker>]>,
     /// Signalled (under `done`) when a retired source's job ends.
     finished: Condvar,
     done: Mutex<()>,
@@ -243,6 +246,12 @@ struct Inner {
     starved_at: Padded<AtomicU64>,
     /// A worker sleeps [`GROW_AFTER`] to raise the target if the wait goes on.
     watching: Padded<AtomicBool>,
+    /// When [`release_quiet_sources`] last scanned (nanoseconds from `origin`).
+    quiet_check_at: Padded<AtomicU64>,
+    /// Minimum nanoseconds between [`release_quiet_sources`] scans.
+    quiet_check_nanos: u64,
+    /// `idle_release` in nanoseconds (clamped to `u64::MAX`).
+    idle_release_nanos: u64,
     /// The current [`SHRINK_PERIOD`]'s start, and the busy time before it.
     period_at: AtomicU64,
     period_busy: AtomicU64,
@@ -389,6 +398,11 @@ impl Pool {
         spawn: impl Fn(Arc<Inner>, usize) -> std::io::Result<()> + Send + Sync + 'static,
     ) -> Self {
         let max = threads.max(1);
+        let idle_release_nanos = idle_release.as_nanos().min(u64::MAX as u128) as u64;
+        let quiet_check_nanos = Duration::from_secs(1)
+            .min(idle_release / 2)
+            .as_nanos()
+            .min(u64::MAX as u128) as u64;
         let inner = Arc::new(Inner {
             sources: RwLock::new(Vec::new()),
             next_id: AtomicU64::new(0),
@@ -400,9 +414,11 @@ impl Pool {
                 live: vec![false; max],
             }),
             parkers: (0..max)
-                .map(|_| Parker {
-                    woken: Mutex::new(false),
-                    wake: Condvar::new(),
+                .map(|_| {
+                    Padded::new(Parker {
+                        woken: Mutex::new(false),
+                        wake: Condvar::new(),
+                    })
                 })
                 .collect(),
             finished: Condvar::new(),
@@ -414,6 +430,9 @@ impl Pool {
             running: Padded::new(AtomicUsize::new(0)),
             starved_at: Padded::new(AtomicU64::new(0)),
             watching: Padded::new(AtomicBool::new(false)),
+            quiet_check_at: Padded::new(AtomicU64::new(0)),
+            quiet_check_nanos,
+            idle_release_nanos,
             period_at: AtomicU64::new(0),
             period_busy: AtomicU64::new(0),
             origin: Instant::now(),
@@ -462,6 +481,7 @@ impl Pool {
     /// Add a source; its jobs run until the registration is dropped.
     pub fn register(&self, source: Arc<dyn Source>) -> Registration {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let registered_at = self.inner.now_nanos();
         self.inner
             .sources
             .write()
@@ -471,7 +491,7 @@ impl Pool {
                 source,
                 running: Padded::new(AtomicUsize::new(0)),
                 retired: AtomicBool::new(false),
-                last_job: Mutex::new(Instant::now()),
+                last_job_nanos: Padded::new(AtomicU64::new(registered_at)),
                 quiet: Padded::new(AtomicBool::new(false)),
             }));
         self.inner.notify(true);
@@ -536,8 +556,15 @@ impl Inner {
         self.live.load(Ordering::SeqCst) < self.max && self.start_worker().is_ok()
     }
 
+    fn nanos_at(&self, now: Instant) -> u64 {
+        (now.saturating_duration_since(self.origin)
+            .as_nanos()
+            .min(u64::MAX as u128) as u64)
+            .max(1)
+    }
+
     fn now_nanos(&self) -> u64 {
-        (self.origin.elapsed().as_nanos() as u64).max(1)
+        self.nanos_at(Instant::now())
     }
 
     /// Work is waiting for a place: note since when, unless already noted.
@@ -554,7 +581,10 @@ impl Inner {
     /// empty meanwhile); lower it by one once a [`SHRINK_PERIOD`] if the jobs
     /// kept fewer workers busy than it allows. True if it grew.
     fn adjust(&self) -> bool {
-        let now = self.now_nanos();
+        self.adjust_at(self.now_nanos())
+    }
+
+    fn adjust_at(&self, now: u64) -> bool {
         let starved = self.starved_at.load(Ordering::SeqCst);
         let mut grew = false;
         if starved != 0
@@ -775,6 +805,12 @@ fn any_queued(inner: &Inner) -> bool {
         .any(|e| e.source.next().is_some())
 }
 
+enum JobChoice {
+    Job(Arc<Entry>, bool, bool),
+    BlockedFar,
+    Empty,
+}
+
 /// The most urgent queued job's source, if it may run now: a place under the
 /// target is taken for it (given back when the job ends).
 fn choose(inner: &Inner) -> Choice {
@@ -800,56 +836,67 @@ fn choose(inner: &Inner) -> Choice {
         }
     }
     match choose_job(inner) {
-        Some((entry, far, more)) => Choice::Job(entry, far, more),
-        None => {
+        JobChoice::Job(entry, far, more) => Choice::Job(entry, far, more),
+        JobChoice::BlockedFar => {
             inner.running.fetch_sub(1, Ordering::SeqCst);
-            if any_queued(inner) {
-                // Work is queued but may not run now (only far jobs, and the
-                // far places are taken): it waits for a place, so the target
-                // can grow towards it (the far cap follows the target).
-                inner.mark_starved();
-                Choice::Full
-            } else {
-                // The queues ran dry: whatever waited has its worker.
-                inner.starved_at.store(0, Ordering::SeqCst);
-                Choice::Empty
-            }
+            // Work is queued but may not run now (only far jobs, and the
+            // far places are taken): it waits for a place, so the target
+            // can grow towards it (the far cap follows the target).
+            inner.mark_starved();
+            Choice::Full
+        }
+        JobChoice::Empty => {
+            inner.running.fetch_sub(1, Ordering::SeqCst);
+            // The queues ran dry: whatever waited has its worker.
+            inner.starved_at.store(0, Ordering::SeqCst);
+            Choice::Empty
         }
     }
 }
 
-fn choose_job(inner: &Inner) -> Option<(Arc<Entry>, bool, bool)> {
+fn choose_job(inner: &Inner) -> JobChoice {
     // Far work keeps one place free for near work (when there are two or more).
     let far_cap = inner.target.load(Ordering::SeqCst).saturating_sub(1).max(1);
     let sources = inner.sources.read().unwrap_or_else(|e| e.into_inner());
-    let mut skip_far = false;
-    loop {
-        let far_open = !skip_far && inner.far.load(Ordering::SeqCst) < far_cap;
-        let mut best: Option<(&Arc<Entry>, Rank)> = None;
-        let mut ready = 0;
-        for entry in sources.iter() {
-            let Some(rank) = entry.source.next() else {
-                continue;
-            };
-            if rank.class == Class::Far && !far_open {
-                continue;
-            }
-            ready += 1;
-            if best.is_none_or(|(_, b)| rank < b) {
-                best = Some((entry, rank));
-            }
-        }
-        let (entry, rank) = best?;
-        let far = rank.class == Class::Far;
-        if far && !take_far_place(inner, far_cap) {
-            // Another worker took the last far place meanwhile.
-            skip_far = true;
+    let far_open = inner.far.load(Ordering::SeqCst) < far_cap;
+    let mut best: Option<(&Arc<Entry>, Rank)> = None;
+    let mut ready = 0usize;
+    let mut skipped_far = false;
+    for entry in sources.iter() {
+        let Some(rank) = entry.source.next() else {
+            continue;
+        };
+        if rank.class == Class::Far && !far_open {
+            skipped_far = true;
             continue;
         }
-        let more = ready > 1 || entry.source.queued() > 1;
-        entry.running.fetch_add(1, Ordering::SeqCst);
-        return Some((entry.clone(), far, more));
+        ready += 1;
+        if best.is_none_or(|(_, b)| rank < b) {
+            best = Some((entry, rank));
+        }
     }
+    let Some((entry, rank)) = best else {
+        return if skipped_far {
+            JobChoice::BlockedFar
+        } else {
+            JobChoice::Empty
+        };
+    };
+    let far = rank.class == Class::Far;
+    if far && !take_far_place(inner, far_cap) {
+        // Another worker took the last far place meanwhile. Because
+        // `Class::Urgent < Class::Near < Class::Far`, picking a Far job means
+        // no non-Far job was ready during this scan. Only report `BlockedFar`
+        // if more than the single job the winner is taking remains queued.
+        return if ready > 1 || entry.source.queued() > 1 {
+            JobChoice::BlockedFar
+        } else {
+            JobChoice::Empty
+        };
+    }
+    let more = inner.max > 1 && (ready > 1 || entry.source.queued() > 1);
+    entry.running.fetch_add(1, Ordering::SeqCst);
+    JobChoice::Job(entry.clone(), far, more)
 }
 
 /// Tell each source that has had no job for the idle delay, while others keep
@@ -858,7 +905,22 @@ fn choose_job(inner: &Inner) -> Option<(Arc<Entry>, bool, bool)> {
 /// pool's own release needs every worker idle at once, which a client that
 /// keeps meshing after its world loaded never is, while its server's
 /// generator holds buffers and caches nothing reads until the player moves on.
-fn release_quiet_sources(inner: &Inner) {
+///
+/// Throttled to at most once per `inner.quiet_check_nanos` (~1 s in production)
+/// so completing a job does not take `inner.sources` or poll every source on
+/// every worker iteration.
+fn release_quiet_sources(inner: &Inner, now_nanos: u64) {
+    let last = inner.quiet_check_at.load(Ordering::Relaxed);
+    if now_nanos.saturating_sub(last) < inner.quiet_check_nanos {
+        return;
+    }
+    if inner
+        .quiet_check_at
+        .compare_exchange(last, now_nanos, Ordering::AcqRel, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
     let quiet: Vec<Arc<Entry>> = inner
         .sources
         .read()
@@ -867,7 +929,8 @@ fn release_quiet_sources(inner: &Inner) {
         .filter(|e| {
             !e.quiet.load(Ordering::SeqCst)
                 && e.running.load(Ordering::SeqCst) == 0
-                && lock(&e.last_job).elapsed() >= inner.idle_release
+                && now_nanos.saturating_sub(e.last_job_nanos.load(Ordering::Acquire))
+                    >= inner.idle_release_nanos
                 && e.source.next().is_none()
         })
         .cloned()
@@ -944,6 +1007,7 @@ fn work(inner: &Arc<Inner>, worker: usize) {
                 entry.source.run(worker)
             }));
             let now = Instant::now();
+            let now_nanos = inner.nanos_at(now);
             inner.busy_nanos.fetch_add(
                 now.duration_since(began).as_nanos() as u64,
                 Ordering::Relaxed,
@@ -952,18 +1016,20 @@ fn work(inner: &Arc<Inner>, worker: usize) {
                 inner.far.fetch_sub(1, Ordering::SeqCst);
             }
             inner.running.fetch_sub(1, Ordering::SeqCst);
-            if inner.adjust() {
+            if inner.adjust_at(now_nanos) {
                 inner.wake_one();
             }
-            *lock(&entry.last_job) = now;
-            entry.quiet.store(false, Ordering::SeqCst);
+            entry.last_job_nanos.store(now_nanos, Ordering::Release);
+            if entry.quiet.load(Ordering::Acquire) {
+                entry.quiet.store(false, Ordering::SeqCst);
+            }
             entry.running.fetch_sub(1, Ordering::SeqCst);
             if entry.retired.load(Ordering::SeqCst) {
                 drop(lock(&inner.done));
                 inner.finished.notify_all();
             }
             idle_since = now;
-            release_quiet_sources(inner);
+            release_quiet_sources(inner, now_nanos);
             // Asked to give memory back while jobs keep this worker busy (no
             // gap for the timed checks below): do it between two jobs.
             if crate::release_asked(&mut release_seen) {

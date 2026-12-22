@@ -3,7 +3,7 @@ use super::structure_terrain::{Answer, LandContext, Request};
 use super::{
     biome::BiomeId,
     block_feature::FeatureBlockBindings,
-    generator::{ChunkWork, GeneratorData, GeneratorError, shard_of},
+    generator::{CachePadded, ChunkWork, GeneratorData, GeneratorError, shard_of},
     structure::{
         StructureResources,
         jigsaw::PoolPiece,
@@ -259,7 +259,7 @@ impl HaloCursor {
 /// tick) stay, where clearing a full shard threw them away and players spread
 /// far apart had their villages' jigsaws built again and again.
 struct StartCache {
-    shards: Box<[RwLock<StartShard>]>,
+    shards: Box<[CachePadded<RwLock<StartShard>>]>,
 }
 #[derive(Default)]
 struct StartShard {
@@ -302,7 +302,7 @@ impl StartShard {
 impl StartCache {
     fn new() -> Self {
         Self {
-            shards: (0..START_SHARDS).map(|_| RwLock::default()).collect(),
+            shards: (0..START_SHARDS).map(|_| CachePadded::default()).collect(),
         }
     }
     fn shard(&self, key: (i32, i32)) -> &RwLock<StartShard> {
@@ -2417,7 +2417,7 @@ mod tests {
                     let i = cache
                         .shards
                         .iter()
-                        .position(|s| std::ptr::eq(s, shard))
+                        .position(|s| std::ptr::eq(&**s, shard))
                         .unwrap();
                     used[i] += 1;
                 }

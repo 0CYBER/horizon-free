@@ -14,15 +14,28 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+/// One value on a cache line of its own so adjacent lanes and hot atomics do
+/// not false-share a 64-byte line under concurrent updates.
+#[repr(align(64))]
+#[derive(Debug)]
+struct CachePadded<T>(T);
+
+impl<T> std::ops::Deref for CachePadded<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 /// The shared stream and where each lane is.
 #[derive(Debug)]
 pub struct OrderedDraws {
     /// The stream's state between holders: the generator state and the gaussian cache.
-    state: Mutex<(u64, Option<f64>)>,
+    state: CachePadded<Mutex<(u64, Option<f64>)>>,
     /// The item each lane is on; `usize::MAX` once it has finished.
-    lanes: Box<[AtomicUsize]>,
+    lanes: Box<[CachePadded<AtomicUsize>]>,
     /// Lanes asleep in `wait_until`.
-    sleepers: AtomicUsize,
+    sleepers: CachePadded<AtomicUsize>,
     parked: Mutex<()>,
     wake_up: Condvar,
 }
@@ -45,9 +58,11 @@ impl OrderedDraws {
     /// `random`'s stream shared by `lanes` lanes, none of them started.
     pub fn new(random: &LegacyRandom, lanes: usize) -> Arc<Self> {
         Arc::new(Self {
-            state: Mutex::new((random.state, random.gaussian)),
-            lanes: (0..lanes).map(|_| AtomicUsize::new(0)).collect(),
-            sleepers: AtomicUsize::new(0),
+            state: CachePadded(Mutex::new((random.state, random.gaussian))),
+            lanes: (0..lanes)
+                .map(|_| CachePadded(AtomicUsize::new(0)))
+                .collect(),
+            sleepers: CachePadded(AtomicUsize::new(0)),
             parked: Mutex::new(()),
             wake_up: Condvar::new(),
         })
@@ -475,5 +490,16 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(20))
             .expect("the lanes finished instead of waiting for the one that panicked");
         assert!(panicked, "the panic reached the caller");
+    }
+
+    #[test]
+    fn lane_slots_are_cache_line_padded() {
+        assert!(std::mem::align_of::<CachePadded<AtomicUsize>>() >= 64);
+        assert!(std::mem::size_of::<CachePadded<AtomicUsize>>() >= 64);
+        assert!(std::mem::align_of::<OrderedDraws>() >= 64);
+        let shared = OrderedDraws::new(&LegacyRandom::new(9), 4);
+        let first = (&*shared.lanes[0] as *const AtomicUsize) as usize;
+        let second = (&*shared.lanes[1] as *const AtomicUsize) as usize;
+        assert!(second - first >= 64, "adjacent lanes share a cache line");
     }
 }

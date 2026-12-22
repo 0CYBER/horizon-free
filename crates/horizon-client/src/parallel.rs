@@ -638,13 +638,16 @@ pub fn par_chunks_mut_on<T: Send>(
         }
         return;
     }
-    // A thread takes a chunk whole; the lock is only held while a chunk is taken, never while
-    // it runs: the chunk is popped in a statement of its own, so the guard is gone before `f`
-    // (a guard in a `while let` scrutinee would live through the loop body).
-    let pending = Mutex::new(items.chunks_mut(chunk).collect::<Vec<_>>());
+    // Every thread, this one too, takes the next chunk as it finishes one, so costly chunks that
+    // sit together don't pile up on one thread. The lock is only held while a chunk is taken: the
+    // chunk is taken in a statement of its own, so the guard is gone before `f`.
+    let pending = Mutex::new(items.chunks_mut(chunk));
     let work = || {
         loop {
-            let next = pending.lock().unwrap_or_else(PoisonError::into_inner).pop();
+            let next = pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .next();
             let Some(slice) = next else { break };
             f(slice);
         }

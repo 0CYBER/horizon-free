@@ -517,3 +517,50 @@ fn a_panicking_job_keeps_its_worker() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn worker_slots_and_parkers_are_cache_line_padded() {
+    assert!(std::mem::align_of::<Padded<Mutex<Option<u64>>>>() >= 64);
+    assert!(std::mem::size_of::<Padded<Mutex<Option<u64>>>>() >= 64);
+    assert!(std::mem::align_of::<Padded<Parker>>() >= 64);
+    assert!(std::mem::size_of::<Padded<Parker>>() >= 64);
+    let pw: PerWorker<u64> = PerWorker::new(4);
+    let first = (&*pw.slots[0] as *const Mutex<Option<u64>>) as usize;
+    let second = (&*pw.slots[1] as *const Mutex<Option<u64>>) as usize;
+    assert!(
+        second - first >= 64,
+        "adjacent PerWorker slots share a cache line"
+    );
+}
+
+#[test]
+fn quiet_source_scan_is_throttled() {
+    struct Idled(AtomicBool);
+    impl Source for Idled {
+        fn next(&self) -> Option<Rank> {
+            None
+        }
+        fn run(&self, _worker: usize) -> bool {
+            false
+        }
+        fn idle(&self, _worker: usize) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    // Times handed in, well past the 5 s release delay the workers themselves wait.
+    let pool = Pool::with_idle_release(2, "test-throttle", Duration::from_secs(5));
+    let first = Arc::new(Idled(AtomicBool::new(false)));
+    let second = Arc::new(Idled(AtomicBool::new(false)));
+    let _first = pool.register(first.clone());
+    let scan = pool.inner.now_nanos() + Duration::from_secs(10).as_nanos() as u64;
+    release_quiet_sources(&pool.inner, scan);
+    assert!(first.0.load(Ordering::SeqCst));
+    let _second = pool.register(second.clone());
+    release_quiet_sources(&pool.inner, scan + pool.inner.quiet_check_nanos - 1);
+    assert!(
+        !second.0.load(Ordering::SeqCst),
+        "scanned twice in one window"
+    );
+    release_quiet_sources(&pool.inner, scan + pool.inner.quiet_check_nanos);
+    assert!(second.0.load(Ordering::SeqCst));
+}

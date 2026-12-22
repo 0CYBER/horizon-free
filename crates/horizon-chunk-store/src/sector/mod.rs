@@ -94,6 +94,24 @@ fn poisoned() -> io::Error {
     )
 }
 
+/// One shard on a cache line of its own so adjacent region shards do not
+/// false-share a 64-byte line under concurrent reads and writes.
+#[repr(align(64))]
+struct CachePadded<T>(T);
+
+impl<T: Default> Default for CachePadded<T> {
+    fn default() -> Self {
+        Self(T::default())
+    }
+}
+
+impl<T> std::ops::Deref for CachePadded<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 pub struct SectorStore {
     vfs: Arc<dyn Vfs>,
     root: PathBuf,
@@ -102,7 +120,7 @@ pub struct SectorStore {
     /// (`evict`) only while the map holds the one reference to it. Failed-write cleanup
     /// can detach a region even while a reader holds a reference; reads use the current
     /// map entry under the shard lock.
-    shards: Box<[RwLock<HashMap<RegionKey, Arc<Region>>>]>,
+    shards: Box<[CachePadded<RwLock<HashMap<RegionKey, Arc<Region>>>>]>,
     /// Regions in `shards`.
     open_regions: AtomicUsize,
     /// Ticks when a region is used in the bounded cache.
@@ -202,7 +220,7 @@ impl SectorStore {
             vfs,
             root: root.to_path_buf(),
             options,
-            shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
+            shards: (0..SHARDS).map(|_| CachePadded::default()).collect(),
             open_regions: AtomicUsize::new(0),
             clock: AtomicU64::new(0),
             evictions: AtomicU64::new(0),

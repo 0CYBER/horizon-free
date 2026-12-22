@@ -549,11 +549,31 @@ pub struct CacheCensus {
     pub start_chunks: usize,
     pub start_lists: usize,
 }
+/// One shard on a cache line of its own so adjacent shards do not false-share
+/// a 64-byte line when workers lock distinct neighbourhoods concurrently.
+#[repr(align(64))]
+pub(super) struct CachePadded<T>(pub(super) T);
+
+impl<T: Default> Default for CachePadded<T> {
+    fn default() -> Self {
+        Self(T::default())
+    }
+}
+
+impl<T> std::ops::Deref for CachePadded<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 /// Coordinates only equal missing neighbour keys. Weak entries retain no
 /// computed values across eviction or explicit invalidation. Only one work
 /// lock may be held at a time; finish shared prerequisites before acquiring it.
 /// Sharded by key: every worker asks for the locks of the same neighbourhoods.
-pub(super) struct ChunkWork(Box<[Mutex<FxHashMap<(i32, i32), std::sync::Weak<Mutex<()>>>>]>);
+pub(super) struct ChunkWork(
+    Box<[CachePadded<Mutex<FxHashMap<(i32, i32), std::sync::Weak<Mutex<()>>>>>]>,
+);
 const WORK_SHARDS: usize = 64;
 /// The shard of `key` among `shards` (a power of two).
 pub(super) fn shard_of(key: (i32, i32), shards: usize) -> usize {
@@ -562,7 +582,7 @@ pub(super) fn shard_of(key: (i32, i32), shards: usize) -> usize {
 }
 impl ChunkWork {
     pub(super) fn new() -> Self {
-        Self((0..WORK_SHARDS).map(|_| Mutex::default()).collect())
+        Self((0..WORK_SHARDS).map(|_| CachePadded::default()).collect())
     }
     pub(super) fn at(&self, key: (i32, i32)) -> Arc<Mutex<()>> {
         let mut work = self.0[shard_of(key, WORK_SHARDS)].lock().unwrap();
@@ -584,13 +604,13 @@ const CACHE_SHARDS: usize = 64;
 /// ~33 KB a chunk in To The Max; misses only resample.
 const LATTICE_CACHE_LIMIT: usize = 1024;
 
-struct BiomeCache(Box<[RwLock<BiomeChunks>]>);
+struct BiomeCache(Box<[CachePadded<RwLock<BiomeChunks>>]>);
 impl BiomeCache {
     fn new() -> Self {
         let per = (super::biome_chunks::CACHE_LIMIT / CACHE_SHARDS).max(2);
         Self(
             (0..CACHE_SHARDS)
-                .map(|_| RwLock::new(BiomeChunks::with_limit(per)))
+                .map(|_| CachePadded(RwLock::new(BiomeChunks::with_limit(per))))
                 .collect(),
         )
     }
@@ -648,10 +668,10 @@ impl BiomeCache {
 type LatticeCache = PositionCache<Arc<Vec<LatticeSamples>>, LATTICE_CACHE_LIMIT>;
 type CarverCache = PositionCache<BiomeId, CARVER_CACHE_LIMIT>;
 
-struct PositionCache<V, const LIMIT: usize>(Box<[RwLock<FxHashMap<(i32, i32), V>>]>);
+struct PositionCache<V, const LIMIT: usize>(Box<[CachePadded<RwLock<FxHashMap<(i32, i32), V>>>]>);
 impl<V: Clone, const LIMIT: usize> PositionCache<V, LIMIT> {
     fn new() -> Self {
-        Self((0..CACHE_SHARDS).map(|_| RwLock::default()).collect())
+        Self((0..CACHE_SHARDS).map(|_| CachePadded::default()).collect())
     }
     fn get(&self, key: &(i32, i32)) -> Option<V> {
         self.0[shard_of(*key, CACHE_SHARDS)]
