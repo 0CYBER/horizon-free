@@ -836,19 +836,15 @@ fn mo_placement(p: &mut Value, lost: &mut BTreeMap<String, usize>) -> bool {
     o.remove("config_key");
     o.insert("spacing".into(), spacing.into());
     o.insert("separation".into(), separation.into());
-    let avoid = o.remove("structure_set_to_avoid");
-    let sets: Vec<Value> = avoid
-        .iter()
-        .flat_map(|a| a.as_array().into_iter().flatten())
-        .filter(|s| s.is_string())
-        .cloned()
-        .collect();
-    if !sets.is_empty() {
-        o.insert(
-            "horizon:exclusion_zone".into(),
-            serde_json::json!({"other_sets": sets, "chunk_count": MO_AVOID_CHUNKS,
-                "their_zones": false}),
-        );
+    if let Some(Value::Array(mut sets)) = o.remove("structure_set_to_avoid") {
+        sets.retain(Value::is_string);
+        if !sets.is_empty() {
+            o.insert(
+                "horizon:exclusion_zone".into(),
+                serde_json::json!({"other_sets": sets, "chunk_count": MO_AVOID_CHUNKS,
+                    "their_zones": false}),
+            );
+        }
     }
     o.insert("type".into(), "minecraft:random_spread".into());
     true
