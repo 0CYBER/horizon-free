@@ -227,7 +227,7 @@ impl Snapshot {
                 .cloned()
                 .ok_or_else(|| invalid("bad shape in block facts snapshot"))
         };
-        let mut states = Vec::with_capacity(self.states.len());
+        let mut states = super::StateTableBuilder::with_capacity(self.states.len());
         for (index, s) in self.states.into_iter().enumerate() {
             let state = registry
                 .state(BlockStateId(index as u32))
@@ -304,7 +304,7 @@ impl Snapshot {
         // Fresh `Arc`s, as the source loader makes them.
         let fresh = |id: u32| string(id).map(|text| Arc::<str>::from(&*text));
         Ok(BlockFacts {
-            states,
+            states: states.finish(),
             contacts: Default::default(),
             air: BlockStateId(self.air),
             woods: self

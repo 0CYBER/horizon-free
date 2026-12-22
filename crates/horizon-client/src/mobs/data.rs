@@ -672,7 +672,8 @@ mod adjacent_flags_tests {
                 make_fact("mod:custom_fluid", false, 0, Fluid::Modded),
                 make_fact("minecraft:redstone_torch", false, 7, Fluid::None),
                 make_fact("minecraft:rail", false, 0, Fluid::None),
-            ],
+            ]
+            .into(),
             contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
@@ -699,7 +700,7 @@ mod adjacent_flags_tests {
         ];
         // The redstone torch fact carries its vanilla class chain, as the
         // loader's facts do; the fallback reads signal sources from it.
-        facts.states[14].classes = ["RedstoneTorchBlock", "BaseTorchBlock", "Block"]
+        facts.states.make_mut(14).classes = ["RedstoneTorchBlock", "BaseTorchBlock", "Block"]
             .iter()
             .map(|c| Arc::from(*c))
             .collect();

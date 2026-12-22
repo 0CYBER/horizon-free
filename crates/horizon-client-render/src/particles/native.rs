@@ -195,7 +195,7 @@ pub(super) mod tests {
             .unwrap();
             let collision = BlockCollisionRegistry::new(std::sync::Arc::new(cached)).unwrap();
             let facts = BlockFacts {
-                states: vec![],
+                states: Default::default(),
                 contacts: Default::default(),
                 air: BlockStateId(0),
                 woods: HashMap::new(),

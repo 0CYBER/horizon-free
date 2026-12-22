@@ -1589,7 +1589,8 @@ mod tests {
                 states: vec![
                     flat_state("minecraft:air", false),
                     flat_state("minecraft:grass_block", true),
-                ],
+                ]
+                .into(),
                 air: BlockStateId(0),
                 woods: Default::default(),
                 sign_texts: Default::default(),

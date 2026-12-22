@@ -152,7 +152,7 @@ impl<'de> serde::Deserialize<'de> for ModFluid {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FluidKind {
     Empty,
     FlowingWater,
@@ -314,7 +314,7 @@ impl FluidKind {
         }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FluidState {
     kind: FluidKind,
     amount: u8,

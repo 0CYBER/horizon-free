@@ -28,7 +28,7 @@ pub(super) fn with_empty_particle_level(test: impl FnOnce(&ParticleLevel<'_>)) {
     .unwrap();
     let collision = BlockCollisionRegistry::new(std::sync::Arc::new(cached)).unwrap();
     let facts = BlockFacts {
-        states: vec![],
+        states: Default::default(),
         contacts: Default::default(),
         air: BlockStateId(0),
         woods: HashMap::new(),

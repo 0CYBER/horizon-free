@@ -183,7 +183,7 @@ fn build_facts(n_states: usize) -> BlockFacts {
         states.push(state_facts(emission, dampening, &shared));
     }
     BlockFacts {
-        states,
+        states: states.into(),
         air: BlockStateId(0),
         woods: HashMap::new(),
         sign_texts: HashMap::new(),

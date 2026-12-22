@@ -1028,7 +1028,8 @@ mod mod_spawn_rule_tests {
                     state("minecraft:grass_block", true),
                     state("minecraft:stone", true),
                     state("minecraft:redstone_torch", false),
-                ],
+                ]
+                .into(),
                 contacts: Default::default(),
                 air: AIR,
                 woods: Default::default(),

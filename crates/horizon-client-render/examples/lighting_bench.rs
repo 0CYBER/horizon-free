@@ -104,7 +104,8 @@ fn tables() -> LightTables {
             state("minecraft:torch", 14, 0),
             state("minecraft:glowstone", 15, 0),
             state("minecraft:soul_lantern", 7, 0),
-        ],
+        ]
+        .into(),
         contacts: Default::default(),
         air: BlockStateId(0),
         woods: HashMap::new(),

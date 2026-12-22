@@ -1,0 +1,3 @@
+# The deduplicated block facts table against the loader's flat records (perf(memory): block facts keep one record per distinct set of facts).
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-items blocks::tests::the_deduplicated_table_reads_the_record_of_every_state_of_the_pack lib daily resources

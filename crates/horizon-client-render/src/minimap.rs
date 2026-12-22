@@ -521,7 +521,7 @@ mod tests {
             ..Default::default()
         };
         let facts = BlockFacts {
-            states: Vec::new(),
+            states: Default::default(),
             contacts: Default::default(),
             air: horizon_world::registry::BlockStateId(0),
             woods: Default::default(),
@@ -612,7 +612,7 @@ mod tests {
             ..Default::default()
         };
         let facts = BlockFacts {
-            states: Vec::new(),
+            states: Default::default(),
             contacts: Default::default(),
             air: horizon_world::registry::BlockStateId(0),
             woods: Default::default(),

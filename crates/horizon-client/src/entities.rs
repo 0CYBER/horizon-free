@@ -5081,7 +5081,7 @@ mod slime_bounce_tests {
         let mut item = super::honey_slide_tests::falling_item(0.5, 64.0, 0.5, 0.1, 0.2, -0.1);
         let world = World::new(horizon_world::registry::BlockStateId(0), 0);
         let facts = BlockFacts {
-            states: Vec::new(),
+            states: Default::default(),
             contacts: Default::default(),
             air: horizon_world::registry::BlockStateId(0),
             woods: Default::default(),

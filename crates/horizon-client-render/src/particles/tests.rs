@@ -1034,7 +1034,7 @@ fn mod_animation_advances_in_the_tick_with_and_without_curves() {
     .unwrap();
     let collision = BlockCollisionRegistry::new(std::sync::Arc::new(cached)).unwrap();
     let facts = BlockFacts {
-        states: vec![],
+        states: Default::default(),
         contacts: Default::default(),
         air: BlockStateId(0),
         woods: HashMap::new(),
@@ -1135,7 +1135,7 @@ fn mod_particle_ticks_motion_curves_and_removal() {
     .unwrap();
     let collision = BlockCollisionRegistry::new(std::sync::Arc::new(cached)).unwrap();
     let facts = BlockFacts {
-        states: vec![],
+        states: Default::default(),
         contacts: Default::default(),
         air: BlockStateId(0),
         woods: HashMap::new(),

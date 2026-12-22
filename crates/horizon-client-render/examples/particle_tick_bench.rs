@@ -235,7 +235,8 @@ fn with_terrain_level<R>(f: impl FnOnce(&ParticleLevel) -> R) -> R {
         states: vec![
             state_facts("minecraft:air", false),
             state_facts("minecraft:stone", true),
-        ],
+        ]
+        .into(),
         air: BlockStateId(0),
         woods: HashMap::new(),
         sign_texts: HashMap::new(),

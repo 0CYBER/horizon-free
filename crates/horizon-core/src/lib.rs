@@ -22,6 +22,7 @@ pub mod fast_hash;
 pub mod game_mode;
 pub mod geometry;
 pub mod identifier;
+pub mod interned_table;
 pub mod java_character;
 pub mod java_hash_map;
 pub mod java_number;

@@ -918,7 +918,7 @@ mod tick_parity {
                 prep_cache.remove(&(-1, 0));
             }
             if step == 50 || step == 60 {
-                facts.states[grass.0 as usize].random_ticks = step == 60;
+                facts.states.make_mut(grass.0 as usize).random_ticks = step == 60;
                 cache.clear();
                 mask_cache.clear();
                 prep_cache.clear();

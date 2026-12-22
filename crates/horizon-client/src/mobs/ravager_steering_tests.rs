@@ -72,7 +72,8 @@ fn ravager_steering_follows_resolved_raiders_tag() {
             outline: Arc::from([]),
             outline_edges: Arc::from([]),
             map_color: 0,
-        }],
+        }]
+        .into(),
         contacts: Default::default(),
         air: BlockStateId(0),
         woods: Default::default(),

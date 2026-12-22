@@ -213,7 +213,8 @@ fn validation(iters: u32) -> (u64, u64, u64) {
             facts("minecraft:oak_leaves", Fluid::None, false),
             facts("minecraft:magma_block", Fluid::None, true),
             facts("minecraft:nether_wart_block", Fluid::None, true),
-        ],
+        ]
+        .into(),
         air: AIR,
         woods: Default::default(),
         sign_texts: Default::default(),

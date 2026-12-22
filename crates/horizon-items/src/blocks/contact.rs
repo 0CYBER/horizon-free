@@ -68,7 +68,7 @@ pub struct Table {
 }
 
 /// The [`Table`] of `states`.
-pub fn table(states: &[super::StateFacts]) -> Table {
+pub fn table(states: &super::StateTable) -> Table {
     static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     Table {
         id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

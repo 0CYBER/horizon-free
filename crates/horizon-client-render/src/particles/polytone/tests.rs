@@ -69,7 +69,7 @@ fn scene(blocks: &'static BlockRegistry) -> Scene {
     Scene {
         world,
         facts: crate::blocks::BlockFacts {
-            states: vec![],
+            states: Default::default(),
             contacts: Default::default(),
             air: BlockStateId(0),
             woods: HashMap::new(),
