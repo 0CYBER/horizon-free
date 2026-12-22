@@ -2288,8 +2288,10 @@ impl Game<'_> {
         first_mob: Option<JoinSeq>,
     ) -> bool {
         // `Entity.baseTick`: an `AreaEffectCloud` is fire-immune, so a positive
-        // loaded `Fire` is cleared on its first tick (a load keeps it as given).
+        // loaded `Fire` is cleared on its first tick (a load keeps it as given),
+        // and the loaded `PortalCooldown` counts down.
         if let Some(raw) = self.persist.raw.get_mut(&c.id) {
+            horizon_client::entity_nbt::count_down_portal_cooldown(raw);
             horizon_client::entity_nbt::clear_positive_fire(raw);
         }
         self.tick_potion_cloud_fluids(c);

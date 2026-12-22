@@ -225,6 +225,14 @@ pub fn count_down_fire(tag: &mut Tag) {
         put_map(c, "Fire", Tag::Short(ticks - 1));
     }
 }
+/// `Entity.processPortalCooldown` for an entity Horizon keeps as its loaded
+/// compound, outside the portal pass: one tick off a positive `PortalCooldown`.
+pub fn count_down_portal_cooldown(tag: &mut Tag) {
+    let cooldown = tag.get("PortalCooldown").and_then(int_value).unwrap_or(0);
+    if cooldown > 0 {
+        put(tag, "PortalCooldown", Tag::Int(cooldown - 1));
+    }
+}
 /// `Entity.baseTick` of a fire-immune entity (an `AreaEffectCloud`): a positive
 /// `Fire` is cleared on its tick, while a loaded 0 or negative value stays.
 pub fn clear_positive_fire(tag: &mut Tag) {
@@ -440,17 +448,23 @@ impl Base<'_> {
         let no_gravity = flag(&tag, "NoGravity");
         write_saved_flags(&mut tag, self.on_ground, no_gravity);
         strip_legacy_entity_keys(&mut tag);
+        strip_raw_mob_flags(&mut tag);
         tag
     }
-    /// Preserve Entity data without flags owned by Mob's save writer.
-    /// Only the dedicated boat, item and armor-stand writers use this path.
-    fn non_mob_tag(&self, raw: Option<&Tag>) -> Tag {
-        let mut tag = self.tag(raw);
-        if let Tag::Compound(map) = &mut tag {
-            remove_map(map, "NoAI");
-            remove_map(map, "PersistenceRequired");
-        }
-        tag
+}
+
+/// `Mob.addAdditionalSaveData` owns these flags. `mob_to_nbt` writes them
+/// from live state after the base tag. The dragon has its own writer and
+/// still relies on its loaded values. Mod-owned compounds stay opaque.
+pub fn strip_raw_mob_flags(tag: &mut Tag) {
+    if (tag.get("NoAI").is_some() || tag.get("PersistenceRequired").is_some())
+        && let Some(id) = kind(tag)
+        && id.starts_with("minecraft:")
+        && id != "minecraft:ender_dragon"
+        && let Tag::Compound(map) = tag
+    {
+        remove_map(map, "NoAI");
+        remove_map(map, "PersistenceRequired");
     }
 }
 
@@ -3195,7 +3209,7 @@ fn item_entity_to_nbt_saved(e: &ItemEntity, uuid: [i32; 4], raw: Option<&Tag>, i
         on_ground: e.on_ground,
         fall_distance: e.fall_distance,
     };
-    let mut tag = base.non_mob_tag(raw);
+    let mut tag = base.tag(raw);
     for (key, value) in [
         ("Item", item),
         ("Health", Tag::Short(e.health as i16)),
@@ -4366,7 +4380,7 @@ pub fn armor_stand_to_nbt(a: &ArmorStand, uuid: [i32; 4], raw: Option<&Tag>) -> 
         on_ground: a.on_ground,
         fall_distance: a.enchantment_fall_distance,
     };
-    let mut tag = base.non_mob_tag(raw);
+    let mut tag = base.tag(raw);
     // `equipment` is saved only when something is worn, `Marker` only when set.
     if let Tag::Compound(map) = &mut tag {
         a.equipment.store(map);
@@ -4597,7 +4611,7 @@ pub fn boat_to_nbt(
         on_ground: ground.0,
         fall_distance: ground.1,
     }
-    .non_mob_tag(raw);
+    .tag(raw);
     if let Tag::Compound(map) = &mut tag {
         map.remove(&"Items".into());
         if let Some(items) = items {

@@ -3,6 +3,54 @@ use super::*;
 
 include!("position_load_tests.rs");
 
+#[test]
+fn raw_entity_data_does_not_restore_mob_flags_on_non_mobs() {
+    let raw = Tag::compound([
+        ("NoAI", Tag::Byte(1)),
+        ("PersistenceRequired", Tag::Byte(1)),
+        ("Invulnerable", Tag::Byte(1)),
+        ("data", Tag::compound([("NoAI", Tag::Byte(1))])),
+    ]);
+    for (kind, keep) in [
+        ("minecraft:falling_block", false),
+        ("minecraft:shulker_bullet", false),
+        ("minecraft:ender_dragon", true),
+        ("example:custom_entity", true),
+    ] {
+        let entity = Tag::compound([("id", Tag::String(kind.into()))]);
+        let saved = with_raw(entity, Some(&raw));
+        for key in ["NoAI", "PersistenceRequired"] {
+            assert_eq!(
+                saved.get(key),
+                keep.then_some(&Tag::Byte(1)),
+                "{kind} {key}"
+            );
+        }
+        assert_eq!(saved.get("Invulnerable"), raw.get("Invulnerable"));
+        assert_eq!(saved.get("data"), raw.get("data"));
+    }
+}
+
+/// An orb counts its `Fire` down live, so its save keeps that over the loaded
+/// value. Other kinds take the loaded one.
+#[test]
+fn an_orbs_live_fire_wins_over_the_loaded_one() {
+    let raw = Tag::compound([("Fire", Tag::Short(300)), ("Air", Tag::Short(137))]);
+    for (kind, fire) in [
+        ("minecraft:experience_orb", 280),
+        ("minecraft:falling_block", 300),
+    ] {
+        let entity = Tag::compound([
+            ("id", Tag::String(kind.into())),
+            ("Fire", Tag::Short(280)),
+            ("Air", Tag::Short(300)),
+        ]);
+        let saved = with_raw(entity, Some(&raw));
+        assert_eq!(saved.get("Fire"), Some(&Tag::Short(fire)), "{kind}");
+        assert_eq!(saved.get("Air"), Some(&Tag::Short(137)), "{kind}");
+    }
+}
+
 /// `Entity.entityTags` is a HashSet: a loaded mob's tags are kept once,
 /// in the set's iteration order, which `/data get entity` and saves show
 /// (#15158, mob_command_damage_vibration).

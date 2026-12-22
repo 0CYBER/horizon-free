@@ -956,6 +956,7 @@ impl Game<'_> {
                 }
                 orb.count = new.count;
                 orb.health = new.health;
+                orb.fire_ticks = new.fire_ticks;
                 orb.no_gravity = new.no_gravity;
                 orb.fall_distance = new.fall_distance;
                 self.reload_portal_cooldown(id, &tag);

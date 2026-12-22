@@ -5740,6 +5740,14 @@ impl Game<'_> {
                     }
                 });
             }
+            // `AbstractHurtingProjectile.tick` ignites a fireball every tick, and
+            // `Entity.igniteForTicks` clears its freeze.
+            if projectiles[i].kind.is_item_fireball()
+                && let Some(horizon_core::nbt::Tag::Compound(raw)) =
+                    self.persist.raw.get_mut(&current_id)
+            {
+                raw.remove(&"TicksFrozen".into());
+            }
             if let Some((j, (owner, owner_uuid, guest))) = redirect {
                 let look = self.owner_look(owner, guest);
                 projectiles.update(j, |wind| {

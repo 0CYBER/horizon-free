@@ -21,6 +21,14 @@ fn a_mod_thrown_type_saves_its_id_and_item_and_loads_back() {
     p.no_gravity = true;
     let tag = throwable_to_nbt(&p, [1; 4], None, None).unwrap();
     assert!(throwable_from_nbt(&tag, None).unwrap().no_gravity);
+    let raw = Tag::compound([
+        ("NoAI", Tag::Byte(1)),
+        ("PersistenceRequired", Tag::Byte(1)),
+    ]);
+    let saved = throwable_to_nbt(&p, [1; 4], None, Some(&raw)).unwrap();
+    for key in ["NoAI", "PersistenceRequired"] {
+        assert_eq!(saved.get(key), raw.get(key));
+    }
     // a type no mod declares now is not a thrown kind.
     assert!(throwable_kind("gone:bolt").is_none());
 }

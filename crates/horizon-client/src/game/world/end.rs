@@ -657,8 +657,10 @@ impl Game<'_> {
             if !ticking(o.position.x.floor() as i32, o.position.z.floor() as i32) {
                 return true;
             }
-            // Entity.baseTick: a burning eye's loaded Fire counts down.
+            // Entity.baseTick: the loaded PortalCooldown and a burning eye's
+            // loaded Fire count down.
             if let Some(raw) = self.persist.raw.get_mut(&o.id) {
+                horizon_client::entity_nbt::count_down_portal_cooldown(raw);
                 horizon_client::entity_nbt::count_down_fire(raw);
             }
             let m = eye.motion;
@@ -1032,7 +1034,7 @@ impl Game<'_> {
         // a mod that cancels one keeps its fire out too.
         self.native_joins_flush(false, 0);
         self.tick_crystals();
-        self.clear_crystal_fire();
+        self.count_down_crystal_portal_cooldowns();
         self.tick_eyes();
         self.tick_pending_gateways()?;
         if self.dimension_type().has_ender_dragon_fight {

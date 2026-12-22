@@ -151,6 +151,11 @@ impl Game<'_> {
             if !ticking(s.position[0].floor() as i32, s.position[2].floor() as i32) {
                 return true;
             }
+            // Entity.baseTick: the loaded PortalCooldown and Fire count down.
+            if let Some(raw) = s.raw.as_deref_mut() {
+                horizon_client::entity_nbt::count_down_portal_cooldown(raw);
+                horizon_client::entity_nbt::count_down_fire(raw);
+            }
             s.tick_count += 1;
             let at = block(s.position);
             let center = at.map(|v| f64::from(v) + 0.5);

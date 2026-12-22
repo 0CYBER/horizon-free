@@ -122,6 +122,9 @@ impl Game<'_> {
         if stuck {
             self.crystals[i].fall.1 = 0.0;
         }
+        // A fire-immune entity never counts as burning, so its `Fire` is reset to
+        // `-getFireImmuneTicks()`, which is 0.
+        self.crystals[i].fire_ticks = 0;
     }
 }
 

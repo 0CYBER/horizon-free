@@ -2624,6 +2624,10 @@ fn non_mob_saves_drop_mob_flags_without_losing_entity_fields() {
             "minecraft:oak_chest_boat",
             "minecraft:armor_stand",
             "minecraft:item",
+            "minecraft:minecart",
+            "minecraft:end_crystal",
+            "minecraft:ender_dragon",
+            "minecraft:evoker_fangs",
             "minecraft:pig",
         ] {
             let mut raw = Tag::compound([
@@ -2652,6 +2656,12 @@ fn non_mob_saves_drop_mob_flags_without_losing_entity_fields() {
                 let saved = match id {
                     "minecraft:armor_stand" => armor_stand_to_nbt(&stand, uuid, source),
                     "minecraft:item" => item_entity_to_nbt(&item, uuid, source),
+                    "minecraft:minecart" | "minecraft:end_crystal" | "minecraft:ender_dragon" => {
+                        vehicle_to_nbt(id, boat.0, boat.1, [0.0; 2], (false, 0.0), uuid, source)
+                    }
+                    "minecraft:evoker_fangs" => {
+                        evoker_fangs_to_nbt(boat.0, 0.0, 10, None, uuid, source, None)
+                    }
                     "minecraft:pig" => {
                         let mut mob = mob_from_nbt(&raw, &types, 1, None).unwrap();
                         // The writer must use live state, even opposite stale raw values.
@@ -2677,6 +2687,10 @@ fn non_mob_saves_drop_mob_flags_without_losing_entity_fields() {
                         saved.get("PersistenceRequired"),
                         Some(&Tag::Byte(i8::from(live)))
                     );
+                } else if id == "minecraft:ender_dragon" {
+                    for key in ["NoAI", "PersistenceRequired"] {
+                        assert_eq!(saved.get(key), source.and_then(|tag| tag.get(key)));
+                    }
                 } else {
                     assert!(saved.get("NoAI").is_none(), "{id} {input:?}");
                     assert!(saved.get("PersistenceRequired").is_none(), "{id} {input:?}");
@@ -3283,6 +3297,23 @@ fn a_loaded_fire_counts_down_and_a_cloud_clears_it() {
     assert_eq!(cleared("{Fire:-5s}"), Some(-5));
     assert_eq!(cleared("{Fire:0s}"), Some(0));
     assert_eq!(cleared("{Age:5}"), None);
+}
+
+/// `Entity.processPortalCooldown` takes one tick off a positive
+/// `PortalCooldown`; 0, a negative value and an absent field stay.
+#[test]
+fn a_loaded_portal_cooldown_counts_down_to_zero() {
+    let ticked = |snbt: &str| {
+        let mut tag = horizon_core::nbt::parse_snbt(snbt).unwrap().0;
+        super::count_down_portal_cooldown(&mut tag);
+        tag.get("PortalCooldown").cloned()
+    };
+    assert_eq!(ticked("{PortalCooldown:250}"), Some(Tag::Int(249)));
+    assert_eq!(ticked("{PortalCooldown:1}"), Some(Tag::Int(0)));
+    assert_eq!(ticked("{PortalCooldown:0}"), Some(Tag::Int(0)));
+    assert_eq!(ticked("{PortalCooldown:-5}"), Some(Tag::Int(-5)));
+    assert_eq!(ticked("{PortalCooldown:3b}"), Some(Tag::Int(2)));
+    assert_eq!(ticked("{Age:5}"), None);
 }
 
 #[test]

@@ -3855,8 +3855,10 @@ impl Game<'_> {
             if !due(c) || !ticking(c.at[0].floor() as i32, c.at[2].floor() as i32) {
                 return true;
             }
-            // `Entity.baseTick`: fire-immune even when `/data` set Fire.
+            // `Entity.baseTick`: fire-immune even when `/data` set Fire, and the
+            // loaded `PortalCooldown` counts down.
             if let Some(raw) = self.persist.raw.get_mut(&c.id) {
+                horizon_client::entity_nbt::count_down_portal_cooldown(raw);
                 horizon_client::entity_nbt::clear_positive_fire(raw);
             }
             c.age += 1;
