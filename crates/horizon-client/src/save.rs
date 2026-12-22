@@ -8596,13 +8596,7 @@ mod fresh_encode_canonical_tests {
     use super::*;
 
     fn stack(count: u32) -> horizon_items::items::ItemStack {
-        horizon_items::items::ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:stone".into(),
-            count,
-            damage: 0,
-            extra: None,
-        }
+        horizon_items::items::ItemStack::new("minecraft:stone", count)
     }
 
     /// A fresh encode with the name inserted as `CustomName`, before any
