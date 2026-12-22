@@ -100,8 +100,11 @@ where
             {
                 shapes.push(ScanShape::Owned(border));
             }
-            BlockCollisionScan::new(world, request.context, bounds, false, candidate_budget)?
-                .collect_shared_shapes(shapes)?;
+            // Most boxes in flight are in open air: no scan to set up and walk then.
+            if !world.scan_finds_nothing(bounds) {
+                BlockCollisionScan::new(world, request.context, bounds, false, candidate_budget)?
+                    .collect_shared_shapes(shapes)?;
+            }
             Ok(())
         },
     );
@@ -128,13 +131,18 @@ pub fn no_world_collision<W, E>(
 where
     W: BlockCollisionWorld<Error = E> + EntityMovementWorld<Error = E>,
 {
-    if BlockCollisionScan::any_collision(
-        world,
-        request.context,
-        request.bounds,
-        false,
-        request.candidate_budget,
-    )? {
+    // A box past the budget goes to the scan, which reports it.
+    let nothing = scan_cells(request.bounds).is_some_and(|n| n <= request.candidate_budget)
+        && world.scan_finds_nothing(request.bounds);
+    if !nothing
+        && BlockCollisionScan::any_collision(
+            world,
+            request.context,
+            request.bounds,
+            false,
+            request.candidate_budget,
+        )?
+    {
         return Ok(false);
     }
     if !world

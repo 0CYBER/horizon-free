@@ -135,6 +135,9 @@ impl<W: BlockCollisionWorld> BlockCollisionWorld for EntityCollisions<'_, W> {
     ) -> std::result::Result<bool, Self::Error> {
         self.blocks.section_is_empty(chunk, section_y)
     }
+    fn scan_finds_nothing(&mut self, bounds: Aabb) -> bool {
+        self.blocks.scan_finds_nothing(bounds)
+    }
     fn missing_chunks_stay_missing(&self) -> bool {
         self.blocks.missing_chunks_stay_missing()
     }
@@ -617,6 +620,9 @@ impl<'w> BlockCollisionWorld for SceneCollisions<'w, '_> {
     /// A palette of the whole registry, or a section outside the column, is read cell by cell.
     fn section_is_empty(&mut self, chunk: Self::Chunk, section_y: i32) -> io::Result<bool> {
         Ok(self.section_blocks_all_empty(chunk, section_y))
+    }
+    fn scan_finds_nothing(&mut self, bounds: Aabb) -> bool {
+        self.cells_without_collision(bounds)
     }
     /// The resident columns do not change while a scan runs, and looking one up changes nothing.
     fn missing_chunks_stay_missing(&self) -> bool {
@@ -1121,6 +1127,7 @@ mod shulker_collision_tests {
 #[cfg(test)]
 mod section_tests {
     use super::*;
+    use horizon_world::block_collision_scan::BlockCollisionScan;
 
     impl SceneCollisions<'_, '_> {
         /// `cells_without_collision` as it was before it skipped sections: every cell of the box, one at a time.
@@ -1239,6 +1246,14 @@ mod section_tests {
         assert!(scene.cells_without_collision(torches));
         let over_floor = Aabb::new(Vec3::new(30.4, 5.2, 30.4), Vec3::new(30.6, 5.4, 30.6));
         assert!(scene.cells_without_collision(over_floor));
+        // A movement into the floor is still stopped: resolving scans those cells.
+        let mut falling = SceneCollisions {
+            world: &world,
+            binding: &binding,
+            subject: None,
+        };
+        let fall = Vec3::new(0.0, -3.0, 0.0);
+        assert!(falling.resolve(over_floor, fall, 0.0, false).unwrap().y > -3.0);
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut next = || {
             seed ^= seed << 13;
@@ -1272,6 +1287,16 @@ mod section_tests {
             };
             let moved = full.resolve(bb, d, 0.0, false).unwrap();
             if fast {
+                // Resolving takes the same shortcut: the scan itself says what is there.
+                let mut scan = BlockCollisionScan::new(
+                    &mut full,
+                    CollisionContext::empty(false),
+                    bb.expand_towards(d),
+                    false,
+                    1_000_000,
+                )
+                .unwrap();
+                assert!(scan.next().is_none(), "{bb:?} by {d:?}");
                 skipped += 1;
                 assert_eq!(
                     moved.components().map(f64::to_bits),

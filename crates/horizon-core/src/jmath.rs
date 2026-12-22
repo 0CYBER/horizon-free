@@ -60,6 +60,20 @@ pub fn floor_i32(value: f64) -> i32 {
     truncated.saturating_sub(i32::from(value < f64::from(truncated)))
 }
 
+/// [`floor_i32`] for a value known to lie in `-2^31..=2^31 - 1`, in far fewer
+/// instructions: for a loop that has checked its range once and floors millions of values.
+///
+/// The casts of [`floor_i32`] saturate, which costs several compares each. Adding 1.5 * 2^52
+/// instead leaves the nearest integer (halves to even) in the sum's low bits, and stepping
+/// down when the value was below it gives the floor. Outside the range, or for `NaN`, the
+/// answer is meaningless.
+#[inline]
+pub fn floor_i32_in_range(value: f64) -> i32 {
+    const SHIFT: f64 = 6_755_399_441_055_744.0;
+    let nearest = (value + SHIFT).to_bits() as i32;
+    nearest.wrapping_sub(i32::from(value < f64::from(nearest)))
+}
+
 /// [`floor_i32`] as a method, so `x.floor_i32()` reads where `x.floor() as i32` did.
 pub trait Floor {
     /// `Mth.floor` of this value: see [`floor_i32`].
@@ -1046,6 +1060,44 @@ mod tests {
 #[cfg(test)]
 mod floor_tests {
     use super::Floor;
+
+    /// Integers, halves (which the shift rounds to even), their neighbours and the range's ends.
+    #[test]
+    fn floor_i32_in_range_matches_floor_i32_over_its_range() {
+        let check = |v: f64| {
+            if (-2_147_483_648.0..=2_147_483_647.0).contains(&v) {
+                assert_eq!(super::floor_i32_in_range(v), super::floor_i32(v), "{v:?}");
+            }
+        };
+        for whole in [
+            i32::MIN,
+            -30_000_000,
+            -65,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            319,
+            30_000_000,
+            i32::MAX,
+        ] {
+            for offset in [-1.0, -0.5, -1.0e-9, -0.0, 0.0, 1.0e-9, 0.5, 1.0, 1.5] {
+                let v = f64::from(whole) + offset;
+                [v.next_down(), v, v.next_up()].into_iter().for_each(check);
+            }
+        }
+        [-f64::from_bits(1), f64::from_bits(1), -1.0e-300]
+            .into_iter()
+            .for_each(check);
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        for _ in 0..20_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            check((state as i32) as f64 + (state >> 32) as f64 / 4_294_967_296.0);
+        }
+    }
 
     /// It answers what `x.floor() as i32` answers, for every input: the halves, `-0.0`, the
     /// magnitudes where an f64 stops having a fraction, the saturating ends and NaN.

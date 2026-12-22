@@ -14,7 +14,7 @@ use horizon_client::{
 };
 use horizon_core::{
     geometry::{Vec3, VoxelShape},
-    jmath::floor_i32,
+    jmath::{floor_i32, floor_i32_in_range},
     position::BlockPos,
     random::{LegacyRandom, RandomSource},
 };
@@ -23,7 +23,7 @@ use mod_api::ExplosionStart;
 use mod_api::ItemDrop;
 use std::{cmp::Ordering, collections::HashSet, io, sync::LazyLock};
 use {
-    horizon_core::java_hash_map::{JavaHashMap, JavaKey},
+    horizon_core::java_hash_map::{self, JavaKey},
     horizon_world::{
         block_collision::BlockCollisionRegistry,
         collision_context::{CollisionContext, CollisionEntity, CollisionItem},
@@ -366,21 +366,68 @@ fn collider_memo_clear(
     }
     let a: [usize; 3] = std::array::from_fn(|k| (lo[k] - memo.lo[k]) as usize);
     let b: [usize; 3] = std::array::from_fn(|k| (hi[k] - memo.lo[k]) as usize + 1);
-    let [mx, my, mz] = memo.lo;
-    let height = memo.table.dims()[1] as i32;
+    let (at, height) = (memo.lo, memo.table.dims()[1] as i32);
     let held = memo.table.any(a, b, |x, z| {
-        let (wx, wz) = (mx + x as i32, mz + z as i32);
-        let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
-        (0..height).fold(0, |marks, y| {
-            let block = chunk.map_or(world.air, |chunk| chunk.block(wx & 15, my + y, wz & 15));
-            marks | u32::from(collision.may_collide(block)) << y
-        })
+        collider_column(world, collision, at, height, x, z)
     })?;
     Some(!held)
 }
+
+/// The marks of column `x`, `z` of the blast's collider table whose box starts at `lo`: bit y for a block that
+/// may collide at height y.
+fn collider_column(
+    world: &World,
+    collision: &BlockCollisionRegistry,
+    lo: [i32; 3],
+    height: i32,
+    x: usize,
+    z: usize,
+) -> u32 {
+    let (wx, wz) = (lo[0] + x as i32, lo[2] + z as i32);
+    let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
+    (0..height).fold(0, |marks, y| {
+        let block = chunk.map_or(world.air, |chunk| chunk.block(wx & 15, lo[1] + y, wz & 15));
+        marks | u32::from(collision.may_collide(block)) << y
+    })
+}
+
+/// Whether the block at `p` may collide, by the blast's collider table; None when `p` is outside it.
+fn collider_memo_marked(
+    memo: &mut super::combat::AirMemo,
+    world: &World,
+    collision: &BlockCollisionRegistry,
+    p: BlockPos,
+) -> Option<bool> {
+    let lo = memo.lo;
+    // A cell below the table wraps to a huge index, which the table refuses.
+    let cell = [
+        p.x.wrapping_sub(lo[0]) as u32 as usize,
+        p.y.wrapping_sub(lo[1]) as u32 as usize,
+        p.z.wrapping_sub(lo[2]) as u32 as usize,
+    ];
+    let height = memo.table.dims()[1] as i32;
+    memo.table.marked(cell, || {
+        collider_column(world, collision, lo, height, cell[0], cell[2])
+    })
+}
+/// The largest squared distance from a blast's centre that is still within `diameter`: for `d2` above it, and
+/// for no other, `d2.sqrt() / diameter > 1.0`, so a walk over thousands of entities spares the root and the
+/// division.
+fn squared_reach(diameter: f64) -> f64 {
+    let mut reach = diameter * diameter;
+    while reach < f64::INFINITY && reach.next_up().sqrt() <= diameter {
+        reach = reach.next_up();
+    }
+    reach
+}
+
 /// How far the blast's `center` is from `p`.
 fn blast_distance(center: [f64; 3], p: [f64; 3]) -> f64 {
-    ((p[0] - center[0]).powi(2) + (p[1] - center[1]).powi(2) + (p[2] - center[2]).powi(2)).sqrt()
+    squared_distance(center, p).sqrt()
+}
+
+fn squared_distance(center: [f64; 3], p: [f64; 3]) -> f64 {
+    (p[0] - center[0]).powi(2) + (p[1] - center[1]).powi(2) + (p[2] - center[2]).powi(2)
 }
 
 /// The unit vector from `center` to `origin`, 0 when they coincide.
@@ -830,7 +877,8 @@ impl Game<'_> {
     /// block with an empty shape never stops it.
     ///
     /// With `fast`, a ray that is cast walks its cells here instead of through `clip_world`: the same cells in
-    /// the same order (`traverse_blocks`), a block that cannot collide passed over, and a block without a
+    /// the same order (`traverse_blocks`), a block that cannot collide passed over (by the table without reading
+    /// it, where the table reaches), and a block without a
     /// contextual rule clipped against its cached shape where it lies (`clip_world` copies the shape for every
     /// cell). Any other block, and every error, goes the way `clip_world` takes it. Without it every ray goes
     /// through `clip_world`, the reference the tests compare against.
@@ -872,8 +920,17 @@ impl Game<'_> {
         let (world, binding) = (&self.world, self.collision);
         // The chunk column of the last cell read: a ray stays in one column for most of its cells.
         let mut column: Option<(i32, i32, Option<&horizon_client::chunk::Chunk>)> = None;
-        let mut walk = |rays: &mut ColliderRays<'_, '_>, from: Vec3, to: Vec3| {
+        let mut walk = |rays: &mut ColliderRays<'_, '_>,
+                        mut memo: Option<&mut super::combat::AirMemo>,
+                        from: Vec3,
+                        to: Vec3| {
             let stopped = horizon_core::geometry::traverse_blocks(from, to, 4096, |p| {
+                if memo
+                    .as_deref_mut()
+                    .is_some_and(|m| collider_memo_marked(m, world, binding, p) == Some(false))
+                {
+                    return None;
+                }
                 let chunk = match column {
                     Some((cx, cz, chunk)) if (cx, cz) == (p.x >> 4, p.z >> 4) => chunk,
                     _ => {
@@ -923,7 +980,7 @@ impl Game<'_> {
                     });
                     let missed = clear
                         || if fast {
-                            walk(&mut rays, from, to)
+                            walk(&mut rays, memo.as_deref_mut(), from, to)
                         } else {
                             clip_world(
                                 &mut rays,
@@ -1093,7 +1150,14 @@ impl Game<'_> {
             && matches!(settings.source_calculator, SourceCalculator::Default);
         let hooked = mod_api::__private::has_scoped_hook(mod_api::HookId::ExplosionResistance);
         let mut grid = RayGrid::new(center, radius);
-        let mut set: JavaHashMap<Key, ()> = JavaHashMap::default();
+        // A ray stops at its first position outside the level, so each one it floors is the
+        // centre or a step from inside the level: in `floor_i32_in_range`'s range if the
+        // centre is. Any other centre (a `NaN` one too) takes the general floor.
+        let near = center.iter().all(|c| c.abs() < 1.0e9);
+        // `toBlow` in the order the rays add to it, each position once: the grid marks the
+        // cells that are in, `outside` holds those it does not keep.
+        let mut added: Vec<Key> = Vec::with_capacity(512);
+        let mut outside = HashSet::new();
         for step in RAY_STEPS.iter() {
             let mut power = radius * (0.7 + self.world.random.next_float() * 0.6);
             let mut at = center;
@@ -1104,7 +1168,11 @@ impl Game<'_> {
             // A ray never returns to a block it left.
             let mut last: Option<([i32; 3], f32)> = None;
             while power > 0.0 {
-                let pos = [floor_i32(at[0]), floor_i32(at[1]), floor_i32(at[2])];
+                let pos = if near {
+                    at.map(floor_i32_in_range)
+                } else {
+                    at.map(floor_i32)
+                };
                 let i = grid.index(pos);
                 let cell = i.map_or_else(RayCell::default, |i| grid.cells[i]);
                 // Most steps are in a kept cell, which was inside the level's bounds.
@@ -1140,16 +1208,20 @@ impl Game<'_> {
                 };
                 power -= taken;
                 if power > 0.0 && flags & (RayCell::SPARED | RayCell::IN_SET) == 0 {
-                    set.put(Key(pos), ());
                     if let Some(i) = i {
                         grid.cells[i].flags |= RayCell::IN_SET;
+                        added.push(Key(pos));
+                    } else if outside.insert(pos) {
+                        added.push(Key(pos));
                     }
                 }
                 at = [at[0] + step[0], at[1] + step[1], at[2] + step[2]];
                 power -= 0.225_000_01;
             }
         }
-        set.entries().map(|(k, _)| k.0).collect()
+        // Java iterates its `HashSet`, whose order the shuffle then starts from.
+        let order = java_hash_map::put_order(added);
+        order.into_iter().map(|k| k.0).collect()
     }
     /// `ServerExplosion.hurtEntities` for the player: damage scaled by
     /// distance and exposure, through a raised shield (`hurtServer` blocks
@@ -1605,6 +1677,7 @@ impl Game<'_> {
         // crystals, the dragon, hooks) answer no handle here: the player walk
         // and their own passes read the list for them.
         let mut listed_at = 0;
+        let reach = squared_reach(diameter);
         loop {
             let next = if let Some(list) = self.combat.blast_hit_list.as_ref() {
                 let Some(&id) = list.get(listed_at) else {
@@ -1616,7 +1689,7 @@ impl Game<'_> {
                 // Out of reach, `blast_hit` answers `None` and only a
                 // projectile is looked at again.
                 let Some(next) = self.next_entity_id(&mut cursor, |p| {
-                    blast_distance(center, [p.x, p.y, p.z]) / diameter > 1.0
+                    squared_distance(center, [p.x, p.y, p.z]) > reach
                 }) else {
                     break;
                 };
@@ -2814,6 +2887,7 @@ fn blast_resistance(base: f32, cap: Option<f32>, kept: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_core::java_hash_map::JavaHashMap;
 
     struct DropProbe {
         edit: bool,
@@ -3066,7 +3140,11 @@ mod tests {
                     let (mut xp, mut yp, mut zp) = (center[0], center[1], center[2]);
                     while power > 0.0 {
                         let pos = [xp.floor() as i32, yp.floor() as i32, zp.floor() as i32];
-                        if pos[1] < min_y || pos[1] >= max_y {
+                        if pos[1] < min_y
+                            || pos[1] >= max_y
+                            || !(-30_000_000..30_000_000).contains(&pos[0])
+                            || !(-30_000_000..30_000_000).contains(&pos[2])
+                        {
                             break;
                         }
                         let state = game.world.block(pos[0], pos[1], pos[2]);
@@ -3131,7 +3209,8 @@ mod tests {
                 }
             }
         }
-        // The last centre's rays reach negative cells, the last radius past the ray grid.
+        // The fourth centre's rays reach negative cells, the fifth radius passes the ray grid,
+        // and the rest start on cell borders, at the level's height and at the world's edge.
         let middle = [8.3, 64.6, 7.9];
         for (center, radius, resists, portal_proof) in [
             (middle, 4.0, None, false),
@@ -3139,6 +3218,13 @@ mod tests {
             (middle, 4.0, Some(([8, 64, 8], 1200.0)), false),
             ([0.5, 64.0, 0.2], 4.0, None, false),
             (middle, 40.0, None, false),
+            ([-3.0, 64.0, -2.0], 4.0, None, false),
+            ([8.3, -63.0, 7.9], 4.0, None, false),
+            ([8.0, 319.5, 8.0], 4.0, None, false),
+            ([29_999_999.0, 64.0, -30_000_000.0], 4.0, None, false),
+            ([f64::NAN, 64.0, 8.0], 4.0, None, false),
+            // 2^32 + 8.3: its low 32 bits are a cell inside the level.
+            ([4_294_967_304.3, 64.0, 8.0], 4.0, None, false),
         ] {
             game.world.random.set_seed(7);
             let expected =
@@ -3155,7 +3241,10 @@ mod tests {
                 owner: None,
             });
             let got = game.exploded_positions(center, radius, resists, portal_proof, &start);
-            assert!(expected.len() > 20, "{radius}: {}", expected.len());
+            // Not the centres with no x or far past the level, which find next to nothing.
+            if center[0].abs() < 1.0e9 {
+                assert!(expected.len() > 20, "{center:?}: {}", expected.len());
+            }
             assert_eq!(got, expected, "radius {radius}, {resists:?}");
         }
     }
@@ -3199,6 +3288,33 @@ mod tests {
             BlockInteraction::DestroyWithDecay
         ));
         assert!(!items_ignore_explosion(true, BlockInteraction::Keep));
+    }
+
+    #[test]
+    fn the_squared_reach_passes_over_what_the_root_and_division_do() {
+        for diameter in [
+            8.0,
+            2.0e-5,
+            6.0,
+            0.3,
+            12.000000476837158,
+            1.0e3,
+            f64::INFINITY,
+        ] {
+            let reach = super::squared_reach(diameter);
+            let mut d2 = diameter * diameter;
+            for _ in 0..4 {
+                d2 = d2.next_down();
+            }
+            for _ in 0..12 {
+                assert_eq!(d2 > reach, d2.sqrt() / diameter > 1.0, "{diameter} {d2}");
+                d2 = d2.next_up();
+            }
+        }
+        for d2 in [0.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(d2 > super::squared_reach(8.0), d2.sqrt() / 8.0 > 1.0);
+        }
+        assert!(super::squared_reach(f64::NAN).is_nan());
     }
 
     #[test]

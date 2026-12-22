@@ -127,6 +127,14 @@ fn ranges_hold_the_packets_bodies_did() {
                 }
                 if next(6) == 0 {
                     e.meta = vec![(0, serializer::BYTE, Value::Byte(next(3) as i8))];
+                    // Data only Horizon's clients can read: the others are sent less.
+                    if next(4) == 0 {
+                        e.meta.push((
+                            horizon_protocol::entity_data::HORIZON_VILLAGER_TYPE,
+                            serializer::STRING,
+                            Value::VillagerType(Some(format!("mod:outfit{tick}").into())),
+                        ));
+                    }
                 }
                 e.on_ground = next(4) != 0;
                 e.yaw = next(360) as f32;
@@ -165,7 +173,7 @@ fn ranges_hold_the_packets_bodies_did() {
                     .map(|(k, (tracker, out))| Viewer {
                         entity_id: 1 + k as i32,
                         horizon: k % 3 != 2,
-                        head_sync: false,
+                        head_sync: k % 3 == 0,
                         general_entity: false,
                         sources: None,
                         spectator: all[k].spectator,

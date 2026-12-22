@@ -28,6 +28,68 @@ pub(super) struct Made<'s> {
     span: [(RunMark, RunMark); 2],
 }
 
+/// The tick's changes back to back, once for the clients of Horizon and once for the others,
+/// in bounded shared chunks. A builder is filled only when a client of its kind is being sent to.
+struct Chunks {
+    horizon: RunBuilder,
+    vanilla: RunBuilder,
+    any_horizon: bool,
+    any_vanilla: bool,
+    /// Where [`Self::encode`] writes each packet before it is copied into the chunks.
+    packet: Vec<u8>,
+}
+
+impl Chunks {
+    fn mark(&self) -> (RunMark, RunMark) {
+        (self.horizon.mark(), self.vanilla.mark())
+    }
+
+    fn since(&self, (horizon, vanilla): (RunMark, RunMark)) -> [(RunMark, RunMark); 2] {
+        [
+            (horizon, self.horizon.mark()),
+            (vanilla, self.vanilla.mark()),
+        ]
+    }
+
+    /// Adds an entity's encoded changes; returns where they are.
+    fn push(&mut self, changes: &Bodies) -> [(RunMark, RunMark); 2] {
+        let from = self.mark();
+        if self.any_horizon {
+            for b in &changes.all {
+                self.horizon.push(b);
+            }
+        }
+        if self.any_vanilla {
+            for b in changes.vanilla.as_ref().unwrap_or(&changes.all) {
+                self.vanilla.push(b);
+            }
+        }
+        self.since(from)
+    }
+
+    /// [`Self::push`] of `Bodies::encode(packets)`, without a body of its own for each packet.
+    fn encode(&mut self, packets: &[play::Clientbound]) -> [(RunMark, RunMark); 2] {
+        let from = self.mark();
+        for p in packets {
+            p.encode_into(&mut self.packet);
+            if self.any_horizon {
+                self.horizon.push(&self.packet);
+            }
+            if self.any_vanilla {
+                match p {
+                    play::Clientbound::SetEntityData(data) if names_horizon_data(data) => {
+                        if let Some(body) = vanilla_metadata(data) {
+                            self.vanilla.push(&body);
+                        }
+                    }
+                    _ => self.vanilla.push(&self.packet),
+                }
+            }
+        }
+        self.since(from)
+    }
+}
+
 /// An empty `Vec` of one lifetime's `Made` as another's, keeping the allocation (the same layout
 /// is collected in place), so a pass's scratch outlives the borrows it held.
 fn recycle<A, B>(mut v: Vec<A>) -> Vec<B> {
@@ -87,10 +149,17 @@ impl Entities {
         } = self;
         // Who wants what, from the flags: an entity some client tracks (or sees, for its
         // pairing and synced first changes) is encoded; one nobody wants only has its
-        // state advanced in phase one. And a builder is built only when a client of its
-        // kind is being sent to.
-        let any_horizon = viewers.iter().any(|v| v.horizon);
-        let any_vanilla = viewers.iter().any(|v| !v.horizon);
+        // state advanced in phase one.
+        let mut chunks = Chunks {
+            horizon: RunBuilder::default(),
+            vanilla: RunBuilder::default(),
+            any_horizon: viewers.iter().any(|v| v.horizon),
+            any_vanilla: viewers.iter().any(|v| !v.horizon),
+            packet: Vec::new(),
+        };
+        // On one thread the changes can go straight into the chunks, in the entities' order.
+        // A client viewing from another level is still given a body for each packet.
+        let direct = runs && !parallel && viewers.iter().all(|v| v.sources.is_none());
         // One pass over each client's flags in index order (they are read in lanes), not a
         // lookup of every active entity in every client's flags.
         wanted.clear();
@@ -125,7 +194,7 @@ impl Entities {
         );
         let (pairs, is_moved, synced_ranges) = (&*pairs, &*is_moved, &*synced_ranges);
         let (joined, deferred_first) = (&*joined, &*deferred_first);
-        let phase_one = |part: &mut [Made]| {
+        let phase_one = |part: &mut [Made], mut direct: Option<&mut Chunks>| {
             let mut packets = Vec::new();
             for m in part {
                 let (s, e) = (&mut *m.state, entities[m.index]);
@@ -160,7 +229,16 @@ impl Entities {
                 // encoded only for a client that gets them (tracking, or seeing a
                 // synced entity's first changes).
                 if m.tracked || (m.sees && m.synced) {
-                    m.changes.encode(&packets);
+                    match direct.as_deref_mut() {
+                        // Only tracking clients read them, and they read the chunks.
+                        Some(chunks) if !m.synced => m.span = chunks.encode(&packets),
+                        direct => {
+                            m.changes.encode(&packets);
+                            if let Some(chunks) = direct {
+                                m.span = chunks.push(&m.changes);
+                            }
+                        }
+                    }
                 }
                 if m.sees && pairs[m.index] && !e.bare {
                     let pairing_state = if s.general {
@@ -174,32 +252,23 @@ impl Entities {
         };
         let lanes = crate::parallel::worker_lanes();
         if parallel {
-            crate::parallel::par_chunks_mut_on(&mut made, 64, lanes, phase_one);
+            crate::parallel::par_chunks_mut_on(&mut made, 64, lanes, |part| phase_one(part, None));
         } else {
-            phase_one(&mut made);
+            phase_one(&mut made, direct.then_some(&mut chunks));
         }
         // Nothing to send and nobody to pair with.
-        made.retain(|m| !m.changes.all.is_empty() || m.pairing.is_some());
-        // The tick's changes back to back, once for the clients of Horizon and once for the
-        // others, in bounded shared chunks, and where each entity's are (a span's marks).
-        let mut builders = (RunBuilder::default(), RunBuilder::default());
-        if runs {
+        made.retain(|m| {
+            !m.changes.all.is_empty()
+                || m.pairing.is_some()
+                || m.span.iter().any(|(from, to)| from != to)
+        });
+        // Where each entity's changes are in the chunks (a span's marks).
+        if runs && !direct {
             for m in &mut made {
-                let (a, v) = (builders.0.mark(), builders.1.mark());
-                if any_horizon {
-                    for b in &m.changes.all {
-                        builders.0.push(b);
-                    }
-                }
-                if any_vanilla {
-                    for b in m.changes.vanilla.as_ref().unwrap_or(&m.changes.all) {
-                        builders.1.push(b);
-                    }
-                }
-                m.span = [(a, builders.0.mark()), (v, builders.1.mark())];
+                m.span = chunks.push(&m.changes);
             }
         }
-        let buffers = (builders.0.finish(), builders.1.finish());
+        let buffers = (chunks.horizon.finish(), chunks.vanilla.finish());
         let made_ref = &made;
         let mut clients: Vec<(&mut Viewer, &Vec<u8>)> = viewers.iter_mut().zip(&*flags).collect();
         let phase_two = |part: &mut [(&mut Viewer, &Vec<u8>)]| {

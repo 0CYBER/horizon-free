@@ -92,14 +92,22 @@ macro_rules! packet_enum {
             /// The packet body: VarInt id then payload, for trusted values.
             /// Use `try_encode` for values supplied by mods or other untrusted producers.
             pub fn encode(&self) -> Vec<u8> {
+                let mut body = Vec::new();
+                self.encode_into(&mut body);
+                body
+            }
+            /// [`Self::encode`] over `body`, keeping its allocation.
+            pub fn encode_into(&self, body: &mut Vec<u8>) {
+                body.clear();
                 let mut w = $crate::buf::Writer::new();
+                w.data = std::mem::take(body);
                 w.varint(self.id());
                 match self {
                     $(Self::$variant(p) => <$crate::packet_codec!($ty $(, $codec)?) as $crate::buf::Codec<$ty>>::write(p, &mut w),)*
                     Self::Unknown(_, payload) => w.bytes(payload),
                 }
                 $crate::buf::report_large_nbt(stringify!($ids), self.name(), w.data.len(), &w.large_nbt);
-                w.data
+                *body = w.data;
             }
         }
     };

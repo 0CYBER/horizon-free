@@ -25,6 +25,18 @@ impl ColumnMask {
     pub fn dims(&self) -> [usize; 3] {
         self.n
     }
+    /// Whether one cell is marked, or None when it is outside the table. `column` as in [`Self::any`].
+    #[inline]
+    pub fn marked(&mut self, [x, y, z]: [usize; 3], column: impl FnOnce() -> u32) -> Option<bool> {
+        if x >= self.n[0] || y >= self.n[1] || z >= self.n[2] {
+            return None;
+        }
+        let marks = &mut self.columns[x * self.n[2] + z];
+        if *marks == 0 {
+            *marks = column() | FILLED;
+        }
+        Some(*marks & (1 << y) != 0)
+    }
     /// Whether the box `lo..hi` (half open, cell indices) holds a marked cell, or None when it reaches past the
     /// table. `column(x, z)` gives a column's marks, bit y for the cell at height y; it is asked once per column
     /// until the next [`Self::reset`].
@@ -94,6 +106,14 @@ mod tests {
                     (0..n[1]).fold(0, |m, y| m | u32::from(marked(x, y, z)) << y)
                 });
                 assert_eq!(got, Some(want), "{n:?} {lo:?}..{hi:?}");
+                // One cell, one past the box included.
+                let [x, y, z]: [usize; 3] = std::array::from_fn(|k| next() % (n[k] + 1));
+                let inside = x < n[0] && y < n[1] && z < n[2];
+                let got = table.marked([x, y, z], || {
+                    assert!(!std::mem::replace(&mut asked[x * n[2] + z], true));
+                    (0..n[1]).fold(0, |m, y| m | u32::from(marked(x, y, z)) << y)
+                });
+                assert_eq!(got, inside.then(|| marked(x, y, z)), "{n:?} {x} {y} {z}");
             }
             assert_eq!(table.any([0; 3], [n[0] + 1, n[1], n[2]], |_, _| 0), None);
         }

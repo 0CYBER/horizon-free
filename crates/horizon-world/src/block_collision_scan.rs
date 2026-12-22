@@ -75,6 +75,12 @@ pub trait BlockCollisionWorld {
     ) -> Result<bool, Self::Error> {
         Ok(false)
     }
+    /// True only when a scan of `bounds` would find no shape, told more cheaply than by
+    /// scanning, so that a movement or collision check can leave the scan out. False, the
+    /// default, leaves it to the scan.
+    fn scan_finds_nothing(&mut self, _bounds: Aabb) -> bool {
+        false
+    }
     /// Whether the chunks `collision_chunk` reports, missing or not, stay as they are for the
     /// whole scan, and asking again has no effect: true lets the scan pass the rest of a row in
     /// a missing chunk without asking, and go back to the chunk it just left without asking
