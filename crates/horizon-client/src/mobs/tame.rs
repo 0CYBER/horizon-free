@@ -2082,14 +2082,13 @@ pub fn feline(p: &mut Poses, s: &State, st: &Feline) {
         if !baby {
             p.xrot("body", PI / 2.0);
         }
+        p.xrot("left_hind_leg", (pos * 0.6662).mcos() * sp);
         if sprinting {
-            p.xrot("left_hind_leg", (pos * 0.6662).mcos() * sp);
             p.xrot("right_hind_leg", (pos * 0.6662 + 0.3).mcos() * sp);
             p.xrot("left_front_leg", (pos * 0.6662 + PI + 0.3).mcos() * sp);
             p.xrot("right_front_leg", (pos * 0.6662 + PI).mcos() * sp);
             p.xrot("tail2", 1.727_876_1 + PI / 10.0 * pos.mcos() * sp);
         } else {
-            p.xrot("left_hind_leg", (pos * 0.6662).mcos() * sp);
             p.xrot("right_hind_leg", (pos * 0.6662 + PI).mcos() * sp);
             p.xrot("left_front_leg", (pos * 0.6662 + PI).mcos() * sp);
             p.xrot("right_front_leg", (pos * 0.6662).mcos() * sp);
