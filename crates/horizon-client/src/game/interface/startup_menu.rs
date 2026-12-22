@@ -1539,6 +1539,7 @@ impl Loading {
                 .renderer
                 .as_ref()
                 .map_or(Default::default(), |r| r.output());
+            self.menu.options.nav_focus = self.menu.key_focus.map(|t| t.rect);
             self.menu
                 .options
                 .draw_background(&self.settings, output, batch, &gui.atlas);

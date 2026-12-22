@@ -373,6 +373,7 @@ impl Game<'_> {
             .renderer
             .as_ref()
             .map_or(Default::default(), |r| r.output());
+        self.ui.options.nav_focus = self.pad_focus_rect();
         self.ui
             .options
             .draw_background(&self.settings, output, batch, &self.gui.atlas);

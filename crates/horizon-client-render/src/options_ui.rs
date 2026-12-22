@@ -1975,6 +1975,8 @@ pub struct OptionsUi {
     /// from anywhere (`wheel`). A click focuses its widget too, for the highlight,
     /// but vanilla's wheel ignores that: only the hovered widget then reacts.
     focus_from_keyboard: bool,
+    /// The shared keyboard/pad focus, which hides behind the pointer.
+    pub nav_focus: Option<[f32; 4]>,
     /// Whether a focused slider is in value-editing mode (`AbstractSliderButton.canChangeValue`).
     pub(crate) can_change_value: bool,
     /// The current GUI size (w, h).
@@ -2070,6 +2072,7 @@ impl Default for OptionsUi {
             music_groups: Vec::new(),
             focus: None,
             focus_from_keyboard: false,
+            nav_focus: None,
             can_change_value: false,
             size: (427.0, 240.0),
             framebuffer: [1280, 720],
@@ -8779,6 +8782,15 @@ mod tests {
                     && (t.rect[1] - header_y).abs() < 0.5),
             "a header target at the header's row: {targets:?}"
         );
+        let rect = targets
+            .iter()
+            .find(|t| t.rect[3] == 17.0 && (t.rect[1] - header_y).abs() < 0.5)
+            .unwrap()
+            .rect;
+        let at = (rect[0] + 1.0, rect[1] + 1.0);
+        let mut hovered = HudBatch::scratch([854, 480]);
+        ui.draw_test_frame(&s, NONE, &mut hovered, &atlas, at, &mut |_, _| {});
+        assert_eq!(hovered.vertices.len(), unfocused, "hover draws no box");
         ui.focus = Some(FocusId::Index(header));
         let mut focused = HudBatch::scratch([854, 480]);
         ui.draw_test_frame(&s, NONE, &mut focused, &atlas, (-1.0, -1.0), &mut |_, _| {});
@@ -8786,6 +8798,21 @@ mod tests {
             focused.vertices.len() > unfocused,
             "focused header draws its fill ({} vs {unfocused})",
             focused.vertices.len()
+        );
+        ui.focus = None;
+        ui.nav_focus = Some(rect);
+        let mut navigated = HudBatch::scratch([854, 480]);
+        ui.draw_test_frame(
+            &s,
+            NONE,
+            &mut navigated,
+            &atlas,
+            (-1.0, -1.0),
+            &mut |_, _| {},
+        );
+        assert!(
+            navigated.vertices.len() > unfocused,
+            "a header under the shared nav focus draws its fill"
         );
     }
 
