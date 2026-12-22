@@ -50,6 +50,12 @@ pub(super) struct KeptTiles {
     time: Duration,
     budget: usize,
     max_budget: usize,
+    /// The tiles the view plans (`fit_to_view`), and the share of the budget the memory left allows
+    /// (`set_scale`, `horizon_threads::memory_budget`).
+    view_tiles: usize,
+    scale: f64,
+    /// The budget fell since the last `trim`: it is due now, not a minute from the last one.
+    tighter: bool,
 }
 
 impl KeptTiles {
@@ -65,15 +71,36 @@ impl KeptTiles {
             time,
             budget,
             max_budget: budget,
+            view_tiles: VIEW_512_TILES,
+            scale: 1.0,
+            tighter: false,
         }
     }
 
     /// The budget for a view that plans `tiles`: `max_budget` for a 512-chunk
     /// view, a share of it for a smaller one.
     pub(super) fn fit_to_view(&mut self, tiles: usize) {
-        self.budget = (self.max_budget / VIEW_512_TILES)
-            .saturating_mul(tiles)
+        self.view_tiles = tiles;
+        self.refit();
+    }
+
+    /// The share of the budget the memory left allows: 1 with plenty left, less as the machine runs
+    /// out. A smaller one is due a `trim` at once (`due`), so the tiles go before the memory does.
+    pub(super) fn set_scale(&mut self, scale: f64) {
+        let scale = scale.clamp(0.0, 1.0);
+        if (scale - self.scale).abs() < f64::EPSILON {
+            return;
+        }
+        self.tighter |= scale < self.scale;
+        self.scale = scale;
+        self.refit();
+    }
+
+    fn refit(&mut self) {
+        let share = (self.max_budget / VIEW_512_TILES)
+            .saturating_mul(self.view_tiles)
             .min(self.max_budget);
+        self.budget = (share as f64 * self.scale) as usize;
     }
 
     pub(super) fn len(&self) -> usize {
@@ -120,15 +147,17 @@ impl KeptTiles {
         });
     }
 
-    /// Whether a minute went by since the last `trim`.
+    /// Whether a minute went by since the last `trim`, or the budget fell since.
     pub(super) fn due(&self) -> bool {
-        !self.tiles.is_empty() && self.checked.elapsed() >= Duration::from_secs(60)
+        !self.tiles.is_empty()
+            && (self.tighter || self.checked.elapsed() >= Duration::from_secs(60))
     }
 
     /// Drops the tiles kept past their time, then, past the budget, the
     /// finest and the oldest first.
     pub(super) fn trim(&mut self) {
         self.checked = Instant::now();
+        self.tighter = false;
         let (bytes, time) = (&mut self.bytes, self.time);
         self.tiles.retain(|_, kept| {
             let keep = kept.at.elapsed() < time;
@@ -183,6 +212,29 @@ mod tests {
         assert_eq!(mask, Some([u64::MAX; 4]));
         assert!(kept.take(&key(0)).is_none());
         assert_eq!(kept.bytes(), 0);
+    }
+
+    #[test]
+    fn less_memory_left_shrinks_the_budget_and_makes_a_trim_due() {
+        let mut kept = KeptTiles::new(KEPT_FOR, KEPT_BYTES);
+        kept.fit_to_view(VIEW_512_TILES);
+        for x in 0..8 {
+            kept.keep(TileKey { x, z: 0, level: 0 }, tile(64), None);
+        }
+        assert!(!kept.due(), "a minute has not passed");
+        let full = kept.budget;
+        kept.set_scale(0.2);
+        assert_eq!(kept.budget, (full as f64 * 0.2) as usize);
+        assert!(kept.due(), "a smaller budget is trimmed at once");
+        // A budget under what is held drops the finest tiles first until it fits.
+        kept.budget = kept.bytes() / 2;
+        kept.trim();
+        assert!(kept.bytes() <= kept.budget);
+        assert!(!kept.due());
+        // More memory left raises the budget again and needs no trim.
+        kept.set_scale(1.0);
+        assert_eq!(kept.budget, full);
+        assert!(!kept.due());
     }
 
     #[test]

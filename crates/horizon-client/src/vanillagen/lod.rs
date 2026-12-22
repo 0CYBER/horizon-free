@@ -28,6 +28,8 @@ mod vegetation;
 use islands::EndIslands;
 use vegetation::Vegetation;
 const CACHE: usize = 1024;
+/// What `CACHE` shrinks to when the machine is short of memory (`horizon_threads::memory_budget`).
+const MIN_CACHE: usize = 128;
 /// Chunks waiting for decoration: enough batches to keep every thread busy.
 const REQUESTS: usize = 1024;
 /// Chunks a side a decoration batch emits. Each needs a two-chunk border of
@@ -55,6 +57,13 @@ impl Requests {
     /// while the columns ahead waited: flying at 40 blocks a second, two thirds
     /// of the far columns built had been left behind by the time they were.
     fn ask(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
+        // Short of memory (`horizon_threads::memory_budget`) fewer wait: a batch of chunks at the least.
+        let limit =
+            horizon_threads::memory_budget::scaled(REQUESTS, BATCH as usize * BATCH as usize);
+        self.ask_up_to(chunks, center, limit);
+    }
+    /// `ask`, keeping the `limit` chunks nearest `center` at most.
+    fn ask_up_to(&mut self, chunks: &[(i32, i32)], center: [i32; 2], limit: usize) {
         self.center = center;
         self.chunks.clear();
         for &key in chunks {
@@ -62,10 +71,10 @@ impl Requests {
                 self.chunks.insert(key);
             }
         }
-        if self.chunks.len() > REQUESTS {
+        if self.chunks.len() > limit {
             let mut sorted: Vec<_> = self.chunks.iter().copied().collect();
             sorted.sort_unstable_by_key(|&key| (distance(key, center), key));
-            self.chunks = sorted.into_iter().take(REQUESTS).collect();
+            self.chunks = sorted.into_iter().take(limit).collect();
         }
     }
 }
@@ -149,6 +158,14 @@ impl Builder {
                         if worker.stop.load(Ordering::Relaxed) {
                             break;
                         }
+                        // The pressure may have risen since these were asked for: nothing
+                        // more is started, and the far terrain asks again later.
+                        if horizon_threads::memory_budget::pressure()
+                            == horizon_threads::memory_budget::Pressure::Critical
+                        {
+                            requests.chunks.clear();
+                            continue;
+                        }
                         let key = *requests
                             .chunks
                             .iter()
@@ -189,6 +206,14 @@ impl Builder {
     }
     fn request(&self, chunks: &[(i32, i32)], center: [i32; 2]) {
         if self.shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if horizon_threads::memory_budget::pressure()
+            == horizon_threads::memory_budget::Pressure::Critical
+        {
+            // Out of memory: what the threads have not started is dropped, and nothing new waits
+            // for them. The chunks come back when the pressure eases and the far terrain asks again.
+            self.shared.requests.lock().unwrap().chunks.clear();
             return;
         }
         self.shared.requests.lock().unwrap().ask(chunks, center);
@@ -597,19 +622,22 @@ impl LodSampler for VanillaLodSampler {
                 self.order.push_back(key);
             }
             self.cache.insert(key, columns.clone());
-            while self.cache.len() > CACHE {
-                if let Some(old) = self.order.pop_front() {
-                    self.cache.remove(&old);
-                    builder
-                        .shared
-                        .requests
-                        .lock()
-                        .unwrap()
-                        .finished
-                        .remove(&old);
-                }
-            }
             self.details.push((key, columns));
+        }
+        // Also with nothing new: the limit shrinks when the machine runs short of memory.
+        let cache_limit = horizon_threads::memory_budget::scaled(CACHE, MIN_CACHE);
+        while self.cache.len() > cache_limit {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            self.cache.remove(&old);
+            builder
+                .shared
+                .requests
+                .lock()
+                .unwrap()
+                .finished
+                .remove(&old);
         }
         std::mem::take(&mut self.details)
     }
@@ -762,6 +790,21 @@ mod tests {
     }
 
     use super::*;
+    /// What waits for the decoration threads shrinks with the memory left, and what is kept is
+    /// what is nearest the player.
+    #[test]
+    fn far_detail_asked_for_in_short_memory_keeps_the_nearest() {
+        let mut requests = Requests::default();
+        let chunks: Vec<_> = (0..40).map(|x| (x, 0)).collect();
+        requests.ask_up_to(&chunks, [16 * 20, 0], 5);
+        let mut kept: Vec<_> = requests.chunks.iter().copied().collect();
+        kept.sort_unstable();
+        // Centres are at 16 x + 8, the player at 320: chunks 19 and 20 are 8 blocks away, 18 and 21
+        // 24, and 17 and 22 both 40, of which the lower key goes first.
+        assert_eq!(kept, [(17, 0), (18, 0), (19, 0), (20, 0), (21, 0)]);
+        requests.ask_up_to(&chunks, [0, 0], usize::MAX);
+        assert_eq!(requests.chunks.len(), 40);
+    }
     /// The far decoration threads build what the latest request asks for:
     /// the columns an earlier one asked for, left behind since, are not built.
     #[test]
