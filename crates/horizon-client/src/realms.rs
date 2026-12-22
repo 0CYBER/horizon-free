@@ -10144,25 +10144,15 @@ impl Screen {
                         error: None,
                         job: None,
                     }),
-                    // `warningPopupScreen(this, ...)`: the backup list behind it.
+                    // Both backup popups draw the same list behind them.
                     Popup::RestoreBackup {
                         server,
                         slot_id,
                         list,
                         selected,
                         ..
-                    } => Some(SubScreen::Backups {
-                        server: server.clone(),
-                        slot_id: *slot_id,
-                        backups: Some(Ok(list.clone())),
-                        list_job: None,
-                        restore_job: None,
-                        download_task: None,
-                        selected: *selected,
-                        scroll: crate::ui::Scroll::default(),
-                    }),
-                    // `infoPopupScreen(this, ...)`: the same list behind it.
-                    Popup::DownloadLatest {
+                    }
+                    | Popup::DownloadLatest {
                         server,
                         slot_id,
                         list,
