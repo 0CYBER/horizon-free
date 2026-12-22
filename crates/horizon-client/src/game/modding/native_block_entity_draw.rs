@@ -453,8 +453,7 @@ pub(super) fn place_turning(
     let mut turn: Option<Mat4> = None;
     let mut next = spins.iter().peekable();
     for (i, v) in vertices.iter().enumerate() {
-        while let Some((start, spin)) = next.next_if(|(start, _)| *start <= i) {
-            let _ = start;
+        while let Some((_, spin)) = next.next_if(|(start, _)| *start <= i) {
             turn = spin.map(|s| s.turn(time));
         }
         let mut v = *v;
