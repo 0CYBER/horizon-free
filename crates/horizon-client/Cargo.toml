@@ -214,7 +214,7 @@ socket2 = "0.5"
 horizon-chat-filter = { path = "../horizon-chat-filter" }
 horizon-antidupe = { path = "../horizon-antidupe" }
 horizon-client-core = { path = "../horizon-client-core", features = ["test-language-publication"] }
-horizon-client-lib = { path = "../horizon-client-lib", default-features = false, features = ["test-account-status", "test-payload-probe", "test-publication-scope", "test-residency-observer"] }
+horizon-client-lib = { path = "../horizon-client-lib", default-features = false, features = ["test-account-status", "test-anticheat-clock", "test-payload-probe", "test-publication-scope", "test-residency-observer"] }
 horizon-mod-wasm = { path = "../horizon-mod-wasm", features = ["runtime-fixture", "listener-fixture", "test-copy-probe"] }
 wat = "1.261"
 tempfile = "3"

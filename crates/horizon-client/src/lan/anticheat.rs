@@ -42,6 +42,8 @@ pub struct Anticheat {
     lag_credits: Arc<Mutex<HashMap<u128, (LagCredit, u64)>>>,
     /// When the previous server tick started, for the timer's balance and wall-clock VL decay.
     pub(super) last_tick: Option<Instant>,
+    #[cfg(any(test, feature = "test-anticheat-clock"))]
+    pub(super) test_now_ms: Option<f64>,
     /// Monotonic wall-clock time in milliseconds since this hub's anticheat started.
     clock_ms: f64,
     /// Most recently recorded server tick execution duration in milliseconds.
@@ -115,6 +117,8 @@ impl Anticheat {
             dropped_logs: Arc::default(),
             lag_credits: Arc::default(),
             last_tick: None,
+            #[cfg(any(test, feature = "test-anticheat-clock"))]
+            test_now_ms: None,
             clock_ms: 0.0,
             last_tick_ms: 0.0,
             ticks: 0,
@@ -140,6 +144,8 @@ impl Anticheat {
             tick_rate: self.tick_rate,
             lag_credits: Arc::clone(&self.lag_credits),
             last_tick: None,
+            #[cfg(any(test, feature = "test-anticheat-clock"))]
+            test_now_ms: self.test_now_ms,
             clock_ms: self.clock_ms,
             last_tick_ms: 0.0,
             ticks: 0,
@@ -159,11 +165,21 @@ impl Anticheat {
     /// Monotonic wall-clock time (ms) for VL decay and restriction expiration.
     /// Falls back to `ticks * 50.0` in tests that call `flag()` without `anticheat_tick()`.
     pub(super) fn now_ms(&self, hub_ticks: u64) -> f64 {
+        #[cfg(any(test, feature = "test-anticheat-clock"))]
+        if let Some(now) = self.test_now_ms {
+            return now;
+        }
         if self.clock_ms > 0.0 {
             self.clock_ms
         } else {
             hub_ticks as f64 * 50.0
         }
+    }
+
+    /// Supply the elapsed time used by flags and violation-level reads in a test fixture.
+    #[cfg(any(test, feature = "test-anticheat-clock"))]
+    pub fn set_test_clock_ms(&mut self, now: f64) {
+        self.test_now_ms = Some(now);
     }
 
     /// Records the execution duration of a completed server or region tick.
@@ -367,7 +383,22 @@ fn alert_component(name: &str, check: &str, vl: f32, outcome: &str, hover: &str)
 impl Hub {
     /// Turn the anticheat on with these settings, or off (`config.enabled` false).
     pub fn set_anticheat(&mut self, config: Config) {
+        // Guest state outlives a settings reload: the elapsed clock it was stamped on carries over.
+        let clock = self.anticheat.as_ref().map(|ac| {
+            (
+                ac.clock_ms,
+                #[cfg(any(test, feature = "test-anticheat-clock"))]
+                ac.test_now_ms,
+            )
+        });
         self.anticheat = config.enabled.then(|| Box::new(Anticheat::new(config)));
+        if let (Some(ac), Some(clock)) = (self.anticheat.as_mut(), clock) {
+            ac.clock_ms = clock.0;
+            #[cfg(any(test, feature = "test-anticheat-clock"))]
+            {
+                ac.test_now_ms = clock.1;
+            }
+        }
     }
 
     /// The start of a server tick (or of a resident region's): updates wall-clock time and
@@ -1164,16 +1195,17 @@ impl Hub {
 
     /// Blatant's shadow score ([`horizon_anticheat::shadow`]).
     pub(super) fn blatant_shadow(&mut self, i: usize, ticks: u32, weight: f32) {
-        let now = self.ticks;
+        let ticks_now = self.ticks;
         let Some(ac) = self.anticheat.as_deref_mut() else {
             return;
         };
         if !self.guests[i].left_reason.is_empty() {
             return;
         }
+        let now = ac.now_ms(ticks_now);
         let config = &ac.config.blatant;
         let Some((would, name)) = self.guests.update(i, |g| {
-            let would = g.anticheat.shadow.add(config, ticks, weight, now);
+            let would = g.anticheat.shadow.add_at(config, ticks, weight, now);
             would.map(|would| (would, g.name.clone()))
         }) else {
             return;

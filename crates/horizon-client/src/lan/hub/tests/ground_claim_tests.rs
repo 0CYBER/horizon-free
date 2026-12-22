@@ -181,10 +181,10 @@ fn claim_the_ground_over(
     let Some(anticheat) = hub.anticheat.as_deref() else {
         return 0.0;
     };
-    hub.guests[0].anticheat.vl(
+    hub.guests[0].anticheat.vl_at(
         &anticheat.config,
         horizon_anticheat::Check::Ground,
-        hub.ticks,
+        anticheat.now_ms(hub.ticks),
     )
 }
 
@@ -213,7 +213,8 @@ fn a_ground_claim_without_a_position_is_judged_while_the_server_has_the_player_f
     // The same claim again at the same spot, with a turn of the head or without: dropped, but
     // flagged only once.
     let claims = vec![on_the_ground(), turned(30.0), on_the_ground(), turned(60.0)];
-    assert_eq!(claim_the_ground(&mut hub, claims), 1.0, "flagged once");
+    let level = claim_the_ground(&mut hub, claims);
+    assert!(level > 0.9 && level <= 1.0, "flagged once: {level}");
     let g = &hub.guests[0];
     assert_eq!(g.position, [0.0, 63.5, 0.0]);
     assert!(!g.on_ground, "the claims were dropped");

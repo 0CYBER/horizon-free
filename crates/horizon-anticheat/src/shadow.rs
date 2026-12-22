@@ -14,11 +14,11 @@ use std::collections::VecDeque;
 #[derive(Clone, Debug, Default)]
 pub struct Shadow {
     level: f32,
-    /// The server tick of the last gross tick: the level decays from there.
-    at: u64,
-    /// The server ticks of the gross ticks within the window, oldest first (at most
+    /// The time in milliseconds of the last gross tick: the level decays from there.
+    at: f64,
+    /// The times in milliseconds of the gross ticks within the window, oldest first (at most
     /// `shadow_ticks` of them).
-    recent: VecDeque<u64>,
+    recent: VecDeque<f64>,
 }
 
 /// What the shadow score would have kicked for.
@@ -42,10 +42,21 @@ impl Shadow {
         weight: f32,
         now: u64,
     ) -> Option<WouldKick> {
+        self.add_at(config, ticks, weight, now as f64 * crate::TICK_MS)
+    }
+
+    /// Record gross ticks at the same elapsed milliseconds used for violation levels.
+    pub fn add_at(
+        &mut self,
+        config: &BlatantConfig,
+        ticks: u32,
+        weight: f32,
+        now: f64,
+    ) -> Option<WouldKick> {
         if !self.level.is_finite() || self.level < 0.0 {
             self.level = 0.0;
         }
-        let seconds = now.saturating_sub(self.at) as f32 / 20.0;
+        let seconds = ((now - self.at) / crate::SECOND_MS).max(0.0) as f32;
         let weight = if weight.is_finite() && weight > 0.0 {
             weight
         } else {
@@ -58,12 +69,8 @@ impl Shadow {
         };
         self.level = (self.level - decay * seconds).max(0.0) + weight;
         self.at = now;
-        let window = u64::from(config.shadow_window_s) * 20;
-        while self
-            .recent
-            .front()
-            .is_some_and(|&t| now.saturating_sub(t) >= window)
-        {
+        let window = f64::from(config.shadow_window_s) * crate::SECOND_MS;
+        while self.recent.front().is_some_and(|&t| now - t >= window) {
             self.recent.pop_front();
         }
         let kept = config.shadow_ticks as usize;
@@ -101,6 +108,22 @@ mod tests {
             shadow_window_s: 600,
             ..BlatantConfig::default()
         }
+    }
+
+    #[test]
+    fn shadow_decay_and_window_use_elapsed_milliseconds() {
+        let c = BlatantConfig {
+            shadow_ticks: 2,
+            shadow_window_s: 1,
+            shadow_decay: 1.0,
+            ..config()
+        };
+        let mut s = Shadow::default();
+        assert_eq!(s.add_at(&c, 1, 2.0, 0.0), None);
+        assert_eq!(s.add_at(&c, 1, 2.0, 1_000.0), None);
+        let result = s.add_at(&c, 1, 1.0, 1_500.0).unwrap();
+        assert_eq!(result.level, 3.5);
+        assert_eq!(result.recent, 2);
     }
 
     /// A blink of ten blocks weighs 5 a tick: six such ticks in a second would kick, where

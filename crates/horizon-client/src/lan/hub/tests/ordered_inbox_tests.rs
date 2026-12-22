@@ -820,12 +820,14 @@ fn a_players_anticheat_state_follows_them_across_hubs() {
     use horizon_anticheat::Check;
     let (mut hub, _out) = hub_with_a_guest();
     hub.set_anticheat(horizon_anticheat::Config::default());
+    hub.anticheat.as_mut().unwrap().set_test_clock_ms(5_000.0);
     let config = hub.anticheat.as_ref().unwrap().config.clone();
     let mut first = hub.region_shell();
     first.copy_region_settings(&hub);
     first.guests.push(hub.guests.remove(0));
+    let now = first.anticheat.as_ref().unwrap().now_ms(0);
     first.guests.update(0, |g| {
-        g.anticheat.flag(&config, Check::Ground, 3.0, 100);
+        g.anticheat.flag_at(&config, Check::Ground, 3.0, now);
         g.anticheat.timer.ms = 123.0;
     });
     // Handed to the hub of another region.
@@ -834,7 +836,9 @@ fn a_players_anticheat_state_follows_them_across_hubs() {
     let guest = first.guests.take_rows().pop().unwrap();
     second.guests.push(guest);
     let g = &second.guests[0];
-    assert!(g.anticheat.vl(&config, Check::Ground, 100) >= 2.9);
+    let now = second.anticheat.as_ref().unwrap().now_ms(0);
+    assert_eq!(now, 5_000.0);
+    assert_eq!(g.anticheat.vl_at(&config, Check::Ground, now), 3.0);
     assert_eq!(g.anticheat.timer.ms, 123.0);
     // The server's settings changed: the region's hub takes them at its next start.
     let mut changed = config.clone();

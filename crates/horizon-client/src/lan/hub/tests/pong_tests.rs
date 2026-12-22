@@ -95,10 +95,12 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
                 hub.anticheat_pong(0, hub.ticks as i32);
             }
         }
-        let config = &hub.anticheat.as_deref().unwrap().config;
-        let level = hub.guests[0]
-            .anticheat
-            .vl(config, Check::Prediction, hub.ticks);
+        let anticheat = hub.anticheat.as_deref().unwrap();
+        let level = hub.guests[0].anticheat.vl_at(
+            &anticheat.config,
+            Check::Prediction,
+            anticheat.now_ms(hub.ticks),
+        );
         assert_eq!(
             level > 0.0,
             !answers && !diagnostic,
@@ -108,13 +110,13 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
             assert!(hub.guests[0].record.as_ref().unwrap().overdue().is_some());
             assert!(hub.guests[0].awaiting_teleport.is_none());
             hub.flag(0, Check::Prediction, 2.0, "movement", &mut events);
-            let config = &hub.anticheat.as_deref().unwrap().config;
-            assert!(
-                hub.guests[0]
-                    .anticheat
-                    .vl(config, Check::Prediction, hub.ticks)
-                    > 0.0
+            let anticheat = hub.anticheat.as_deref().unwrap();
+            let level = hub.guests[0].anticheat.vl_at(
+                &anticheat.config,
+                Check::Prediction,
+                anticheat.now_ms(hub.ticks),
             );
+            assert!(level > 0.0);
         }
     }
 }

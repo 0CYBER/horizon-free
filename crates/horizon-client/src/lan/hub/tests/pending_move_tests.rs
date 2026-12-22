@@ -585,8 +585,9 @@ fn a_vetoed_report_is_counted_before_the_hook_and_adds_no_violation() {
         "the record holds what the client sent, vetoed or not"
     );
     assert_eq!(g.anticheat.timer.ms, -50.0, "one tick end of the timer");
+    let now = hub.anticheat.as_deref().unwrap().now_ms(hub.ticks);
     for check in horizon_anticheat::Check::ALL {
-        assert_eq!(g.anticheat.vl(&config, *check, hub.ticks), 0.0, "{check:?}");
+        assert_eq!(g.anticheat.vl_at(&config, *check, now), 0.0, "{check:?}");
     }
 }
 

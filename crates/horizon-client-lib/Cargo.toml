@@ -138,6 +138,8 @@ test-publication-scope = []
 test-residency-observer = []
 # Landing a fetched account status for the game tests only.
 test-account-status = []
+# Explicit anticheat elapsed time for game fixtures only.
+test-anticheat-clock = []
 default = ["audio", "controllers"]
 # Dev-only: the ignored tracker-send benchmark uses the executable's allocator.
 tracker-send-bench = []

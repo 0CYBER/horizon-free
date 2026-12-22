@@ -18,8 +18,10 @@ fn level_after(stall_ms: u64, ticks: usize) -> f32 {
     for _ in 0..ticks {
         hub.anticheat_tick_end(0, &mut events);
     }
-    let config = &hub.anticheat.as_deref().unwrap().config;
-    hub.guests[0].anticheat.vl(config, Check::Timer, hub.ticks)
+    let anticheat = hub.anticheat.as_deref().unwrap();
+    hub.guests[0]
+        .anticheat
+        .vl_at(&anticheat.config, Check::Timer, anticheat.now_ms(hub.ticks))
 }
 
 #[test]
