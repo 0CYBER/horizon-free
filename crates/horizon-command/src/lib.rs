@@ -1410,12 +1410,12 @@ impl Dispatcher {
     /// node of a chain of single children and prefixes each level's text on the way back; this
     /// walks the chain in a loop and joins the parts once, and stops after
     /// [`MAX_USAGE_CHAIN`] nodes with "...".
-    fn smart_usage_of(&self, node: usize, optional: bool, deep: bool, level: u8) -> Option<String> {
+    fn smart_usage_of(&self, mut node: usize, mut optional: bool, level: u8) -> Option<String> {
         if self.nodes[node].permission > level {
             return None;
         }
         let mut parts: Vec<String> = Vec::new();
-        let (mut node, mut optional, mut deep) = (node, optional, deep);
+        let mut deep = false;
         loop {
             if parts.len() >= MAX_USAGE_CHAIN {
                 parts.push("...".to_owned());
@@ -1459,35 +1459,22 @@ impl Dispatcher {
                 continue;
             }
             if children.len() > 1 {
-                // Each child's usage here is deep: its own text only, no further recursion.
-                let mut child_usage: Vec<String> = Vec::new();
-                for &c in &children {
-                    if let Some(u) = self.smart_usage_of(c, child_optional, true, level)
-                        && !child_usage.contains(&u)
-                    {
-                        child_usage.push(u);
-                    }
-                }
-                if child_usage.len() == 1 {
-                    let usage = &child_usage[0];
-                    parts.push(format!(
-                        "{this} {}",
-                        if child_optional {
-                            format!("[{usage}]")
-                        } else {
-                            usage.clone()
-                        }
-                    ));
-                    break;
-                }
-                if child_usage.len() > 1 {
-                    let alternatives: Vec<String> = children
-                        .iter()
-                        .map(|&c| self.nodes[c].usage_text())
-                        .collect();
+                let alternatives: Vec<_> = children
+                    .iter()
+                    .map(|&c| self.nodes[c].usage_text())
+                    .collect();
+                let first = &alternatives[0];
+                if alternatives.iter().all(|text| text == first) {
+                    // Brigadier brackets both the optional child and its single choice.
+                    parts.push(if child_optional {
+                        format!("{this} [[{first}]]")
+                    } else {
+                        format!("{this} {first}")
+                    });
+                } else {
                     parts.push(format!("{this} {open}{}{close}", alternatives.join("|")));
-                    break;
                 }
+                break;
             }
             parts.push(this);
             break;
@@ -1500,10 +1487,7 @@ impl Dispatcher {
         self.nodes[node]
             .children
             .iter()
-            .filter_map(|&c| {
-                self.smart_usage_of(c, optional, false, level)
-                    .map(|u| (c, u))
-            })
+            .filter_map(|&c| self.smart_usage_of(c, optional, level).map(|u| (c, u)))
             .collect()
     }
 }
