@@ -512,13 +512,8 @@ fn own_folders(game_home: &Path) -> Result<Option<Vec<String>>, String> {
             // pays for a stat.
             let is_dir = match entry.file_type() {
                 Ok(t) if t.is_dir() => true,
-                Ok(t) if t.is_symlink() => match fs::metadata(entry.path()) {
-                    Ok(metadata) => metadata.is_dir(),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                    Err(e) => return Err(e),
-                },
-                Ok(_) => false,
-                Err(_) => match fs::metadata(entry.path()) {
+                Ok(t) if !t.is_symlink() => false,
+                _ => match fs::metadata(entry.path()) {
                     Ok(metadata) => metadata.is_dir(),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) => return Err(e),
