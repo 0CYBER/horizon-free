@@ -940,8 +940,8 @@ pub fn meet(
     let mine = requested_items(&mobs[a], table);
     let wanted: Vec<&str> = theirs
         .iter()
+        .filter(|item| !mine.contains(item))
         .map(String::as_str)
-        .filter(|i| !mine.iter().any(|item| item == *i))
         .collect();
     if !wanted.is_empty()
         && let Some(s) =
