@@ -1521,7 +1521,7 @@ impl Loading {
                 Some(Ok(loaded)) => Some(&*loaded.pack.item_renderer),
                 _ => None,
             };
-            title.set_title_banner_parallax(self.settings.extras.title_banner_parallax);
+            title.set_title_banner_mode(self.settings.extras.title_banner_mode);
             title.draw_with_items(
                 &gui.atlas,
                 items,

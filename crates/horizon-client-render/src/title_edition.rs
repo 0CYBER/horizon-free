@@ -5,9 +5,9 @@
 //! time it is replaced with a 3D render of Horizon's clean-room glyph geometry
 //! (`rust_edition.obj`), shaded in the palette sampled from the player's own
 //! texture and framed with a uniform 4-texel screen-space outline and inner
-//! bridge seals matching vanilla's look at rest. When the `titleBannerParallax`
+//! bridge seals matching vanilla's look at rest. When the `titleBannerMode`
 //! Extra is enabled, leaving the main title screen idle past a minute wakes
-//! subtle cursor-following 3D parallax. A resource pack's own `edition.png`
+//! subtle 3D tilt and/or rust oxidation. A resource pack's own `edition.png`
 //! stays untouched.
 
 use glam::DVec3;
@@ -66,6 +66,8 @@ struct ScreenPt {
     sx: f64,
     sy: f64,
     inv_z: f64,
+    ox_inv_z: f64,
+    oy_inv_z: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,6 +77,336 @@ enum Mtl {
     Rim,
     Extrusion,
     Edge,
+}
+
+impl Mtl {
+    const ALL: [Self; 5] = [
+        Self::Face,
+        Self::Highlight,
+        Self::Rim,
+        Self::Extrusion,
+        Self::Edge,
+    ];
+
+    fn idx(self) -> usize {
+        self as usize
+    }
+}
+
+const TEX_SIZE: usize = 16;
+const TEX_GAP: usize = 3;
+const TEX_WIDTH: usize = TEX_SIZE * 4 + TEX_GAP * 3;
+const TEX_CELLS: usize = TEX_WIDTH * TEX_SIZE;
+const RUST_SEED: u64 = 101;
+
+/// Corrugated iron and creeping seam/drip oxidation map across "RUST"'s
+/// `73x16` glyph grid. `"EDITION"` stays unoxidized vanilla stone.
+pub struct RustTexture {
+    seed: u64,
+    palette: Palette,
+    iron_col: [Rgba; TEX_CELLS],
+    rust_col: [Rgba; TEX_CELLS],
+    rust_lvl: [u8; TEX_CELLS],
+    onset: [f32; TEX_CELLS],
+}
+
+/// Seed for [`RustTexture::generate`]: system clock at launch so each
+/// session weathers uniquely, pinned in tests for determinism.
+pub fn runtime_seed() -> u64 {
+    #[cfg(test)]
+    {
+        RUST_SEED
+    }
+    #[cfg(not(test))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(RUST_SEED, |d| (d.as_nanos() as u64) ^ RUST_SEED)
+    }
+}
+
+fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let mix = |ca: u8, cb: u8| -> u8 {
+        (f32::from(ca) + (f32::from(cb) - f32::from(ca)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), a[3]]
+}
+
+fn hash8(x: usize, y: usize, seed: u64) -> u8 {
+    let mut h = (x as u64)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((y as u64).wrapping_mul(668_265_263))
+        .wrapping_add(seed.wrapping_mul(1_442_695_040_888_963_407));
+    h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((h ^ (h >> 31)) & 0xff) as u8
+}
+
+fn noise8(x: usize, y: usize, seed: u64) -> u8 {
+    let i = x / 4;
+    let f = (x % 4) as u16;
+    let a = u16::from(hash8(i, y, seed));
+    let b = u16::from(hash8(i + 1, y, seed));
+    ((a * (4 - f) + b * f) / 4) as u8
+}
+
+/// Derive the `73x16` glyph silhouette mask directly from `rust_edition.obj`'s
+/// `+Z` front quads for `"RUST"`, keeping the mesh as the single source of truth.
+fn rust_texel_mask() -> [bool; TEX_CELLS] {
+    let m = mesh();
+    let mut mask = [false; TEX_CELLS];
+    for quad in &m.quads {
+        if !quad.is_rust_word || !quad.idx.iter().all(|&i| m.verts[i].z.abs() < 1e-4) {
+            continue;
+        }
+        let (mut ox0, mut ox1) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut oy0, mut oy1) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &i in &quad.idx {
+            let v = m.verts[i];
+            ox0 = ox0.min(v.x + VP_X);
+            ox1 = ox1.max(v.x + VP_X);
+            oy0 = oy0.min(v.y);
+            oy1 = oy1.max(v.y);
+        }
+        let letter = (((0.5 * (ox0 + ox1) - 4.0) / 47.0).floor() as isize).clamp(0, 3) as usize;
+        let base_x = 4.0 + letter as f64 * 47.0;
+        let lx0 = (((ox0 - base_x) * 16.0 / 40.0).round() as isize).clamp(0, 16) as usize;
+        let lx1 = (((ox1 - base_x) * 16.0 / 40.0).round() as isize).clamp(0, 16) as usize;
+        let ty0 = (((WORLD_H - oy1) * 16.0 / WORLD_H).round() as isize).clamp(0, 16) as usize;
+        let ty1 = (((WORLD_H - oy0) * 16.0 / WORLD_H).round() as isize).clamp(0, 16) as usize;
+        let gx = letter * (TEX_SIZE + TEX_GAP);
+        for y in ty0..ty1 {
+            for lx in lx0..lx1 {
+                mask[y * TEX_WIDTH + gx + lx] = true;
+            }
+        }
+    }
+    mask
+}
+
+impl RustTexture {
+    pub fn generate(palette: Palette, seed: u64) -> Self {
+        let mask = rust_texel_mask();
+        let iron_hi = lerp_rgba(palette.face, palette.highlight, 0.30);
+        let iron_base = palette.face;
+        let iron_mid = lerp_rgba(palette.face, palette.rim, 0.40);
+        let iron_dark = lerp_rgba(palette.face, palette.rim, 0.68);
+
+        let rust_shades: [Rgba; 4] = [
+            [195, 115, 78, 255],
+            [180, 89, 47, 255],
+            [156, 69, 30, 255],
+            [132, 72, 47, 255],
+        ];
+        let stain_base = lerp_rgba(iron_base, rust_shades[0], 0.45);
+        let stain_hi = lerp_rgba(iron_hi, rust_shades[0], 0.35);
+
+        let mut rust_lvl = [0u8; TEX_CELLS];
+        let mut drip_step = [0u8; TEX_CELLS];
+
+        // Corrugated horizontal seams sit on `y % 3 == 0` so rust anchors inside grooves first.
+        for y in (0..TEX_SIZE).step_by(3) {
+            let sy = y + 1;
+            for x in 0..TEX_WIDTH {
+                if !mask[y * TEX_WIDTH + x] {
+                    continue;
+                }
+                let n = noise8(x, sy, seed).max(if y == 0 { noise8(x, 0, seed) } else { 0 });
+                if n > 112 {
+                    let lvl = (2 + (u16::from(n - 112) * 4 / 143) as u8).min(5);
+                    rust_lvl[y * TEX_WIDTH + x] = lvl;
+                    for dx in [-1isize, 1] {
+                        let nx = x as isize + dx;
+                        if (0..TEX_WIDTH as isize).contains(&nx)
+                            && mask[y * TEX_WIDTH + nx as usize]
+                        {
+                            let nidx = y * TEX_WIDTH + nx as usize;
+                            rust_lvl[nidx] = rust_lvl[nidx].max(1);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Gravity drips spawn from deep seam rust and creep downward across plate faces.
+        for y in (0..TEX_SIZE - 1).step_by(3) {
+            let sy = y + 1;
+            for x in 0..TEX_WIDTH {
+                let lvl = rust_lvl[y * TEX_WIDTH + x];
+                if lvl < 4 || hash8(x, sy, seed ^ 0x1f7) >= 58 {
+                    continue;
+                }
+                let dlen = if hash8(x, sy, seed ^ 0x1fd) < 160 {
+                    2
+                } else {
+                    3
+                };
+                let mut cx = x;
+                for s in 1..=dlen {
+                    let cy = y + s;
+                    if cy >= TEX_SIZE || !mask[cy * TEX_WIDTH + cx] {
+                        break;
+                    }
+                    let dlvl = lvl.saturating_sub(s as u8).max(2);
+                    let idx = cy * TEX_WIDTH + cx;
+                    if dlvl > rust_lvl[idx] {
+                        rust_lvl[idx] = dlvl;
+                        if cy % 3 != 0 {
+                            drip_step[idx] = s as u8;
+                        }
+                    }
+                    if s == 1 {
+                        for dx in [-1isize, 1] {
+                            let nx = cx as isize + dx;
+                            if (0..TEX_WIDTH as isize).contains(&nx)
+                                && mask[cy * TEX_WIDTH + nx as usize]
+                                && hash8(nx as usize, cy, seed ^ 0x259) < 180
+                            {
+                                let nidx = cy * TEX_WIDTH + nx as usize;
+                                let flvl = dlvl.saturating_sub(1).max(1);
+                                if flvl > rust_lvl[nidx] {
+                                    rust_lvl[nidx] = flvl;
+                                    if cy % 3 != 0 {
+                                        drip_step[nidx] = s as u8;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if hash8(cx, cy, seed ^ (0x2c5 + s as u64)) < 82 {
+                        let step = if hash8(cx, cy, seed ^ 0x2cf) < 128 {
+                            1
+                        } else {
+                            -1
+                        };
+                        let nx = cx as isize + step;
+                        if (0..TEX_WIDTH as isize).contains(&nx)
+                            && mask[cy * TEX_WIDTH + nx as usize]
+                        {
+                            cx = nx as usize;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut iron_col = [[0, 0, 0, 0]; TEX_CELLS];
+        let mut rust_col = [[0, 0, 0, 0]; TEX_CELLS];
+        let mut onset = [1.0f32; TEX_CELLS];
+
+        for y in 0..TEX_SIZE {
+            let sy = y + 1;
+            for x in 0..TEX_WIDTH {
+                let idx = y * TEX_WIDTH + x;
+                if !mask[idx] {
+                    continue;
+                }
+                let is_hi = y % 3 == 1 && noise8(x, sy + 19, seed) > 92;
+                let base_iron = if y % 3 == 0 {
+                    if noise8(x, sy, seed ^ 0x55) > 115 {
+                        iron_dark
+                    } else {
+                        iron_mid
+                    }
+                } else if is_hi {
+                    iron_hi
+                } else {
+                    iron_base
+                };
+                iron_col[idx] = base_iron;
+                rust_col[idx] = match rust_lvl[idx] {
+                    0 => base_iron,
+                    1 => {
+                        if is_hi {
+                            stain_hi
+                        } else {
+                            stain_base
+                        }
+                    }
+                    r => rust_shades[(r - 2).min(3) as usize],
+                };
+                let base_onset = match rust_lvl[idx] {
+                    5 => 0.12,
+                    4 => 0.24,
+                    3 => 0.36,
+                    2 => 0.48,
+                    1 => 0.60,
+                    _ => 1.0,
+                };
+                if rust_lvl[idx] > 0 {
+                    let jitter = f32::from(hash8(x, y, seed ^ 0x411)) / 255.0 * 0.12;
+                    let drip_lag = f32::from(drip_step[idx]) * 0.10;
+                    onset[idx] = (base_onset + jitter + drip_lag).min(0.80);
+                }
+            }
+        }
+
+        Self {
+            seed,
+            palette,
+            iron_col,
+            rust_col,
+            rust_lvl,
+            onset,
+        }
+    }
+
+    fn shade(&self, palette: Palette, mtl: Mtl, tx: usize, ty: usize, progress: f32) -> Rgba {
+        let idx = ty * TEX_WIDTH + tx;
+        let lvl = self.rust_lvl[idx];
+        let groove_t = smoothstep(0.0, 0.32, progress);
+        let local_t = if lvl == 0 {
+            0.0
+        } else {
+            let start = self.onset[idx];
+            smoothstep(start, (start + 0.20).min(1.0), progress)
+        };
+        let iron = lerp_rgba(palette.face, self.iron_col[idx], groove_t);
+        let face_col = lerp_rgba(iron, self.rust_col[idx], local_t);
+        match mtl {
+            Mtl::Face => face_col,
+            Mtl::Highlight => lerp_rgba(
+                palette.highlight,
+                lerp_rgba(face_col, palette.highlight, 0.60),
+                groove_t.max(local_t),
+            ),
+            Mtl::Rim => {
+                if lvl >= 3 {
+                    lerp_rgba(
+                        palette.rim,
+                        lerp_rgba(palette.rim, [110, 52, 26, 255], 0.35),
+                        local_t,
+                    )
+                } else {
+                    palette.rim
+                }
+            }
+            Mtl::Extrusion => {
+                if lvl >= 3 {
+                    lerp_rgba(
+                        palette.extrusion,
+                        lerp_rgba(palette.extrusion, [69, 40, 28, 255], 0.55),
+                        local_t,
+                    )
+                } else {
+                    palette.extrusion
+                }
+            }
+            Mtl::Edge => {
+                if lvl >= 3 {
+                    lerp_rgba(
+                        palette.edge,
+                        lerp_rgba(palette.edge, [54, 24, 10, 255], 0.55),
+                        local_t,
+                    )
+                } else {
+                    palette.edge
+                }
+            }
+        }
+    }
 }
 
 /// Shades sampled from vanilla `edition.png` in each brightness band.
@@ -153,6 +485,8 @@ pub struct Scratch {
     outline: Vec<u8>,
     col_dist: Vec<u8>,
     stack: Vec<u32>,
+    rust_lut_key: Option<(Palette, Palette, u64, u32)>,
+    rust_lut: Vec<Rgba>,
 }
 
 impl Scratch {
@@ -264,6 +598,26 @@ impl Scratch {
         }
     }
 
+    // Bake the 5 x 1,168 shade LUT once per (palette, tex_palette, seed, rust) step instead
+    // of evaluating smoothstep/lerp on every covered subpixel.
+    fn ensure_rust_lut(&mut self, palette: Palette, tex: &RustTexture, rust: f32) {
+        let key = (palette, tex.palette, tex.seed, rust.to_bits());
+        let total = Mtl::ALL.len() * TEX_CELLS;
+        if self.rust_lut_key != Some(key) || self.rust_lut.len() != total {
+            self.rust_lut.resize(total, [0, 0, 0, 0]);
+            for mtl in Mtl::ALL {
+                let base = mtl.idx() * TEX_CELLS;
+                for ty in 0..TEX_SIZE {
+                    for tx in 0..TEX_WIDTH {
+                        let idx = ty * TEX_WIDTH + tx;
+                        self.rust_lut[base + idx] = tex.shade(palette, mtl, tx, ty, rust);
+                    }
+                }
+            }
+            self.rust_lut_key = Some(key);
+        }
+    }
+
     fn raster_tri(&mut self, a: ScreenPt, b: ScreenPt, c: ScreenPt, col: Rgba) {
         self.raster_tri_with(a, b, c, |s, idx, a, b, c, w0, w1, w2, inv_area| {
             // Reverse-Z (1/z) avoids per-subpixel division on flat stone faces.
@@ -274,6 +628,37 @@ impl Scratch {
                 s.outline_seed[idx] = 1;
             }
         });
+    }
+
+    fn raster_tri_oxidized(&mut self, tri: [ScreenPt; 3], nudge: [f64; 2], mtl_base: usize) {
+        self.raster_tri_with(
+            tri[0],
+            tri[1],
+            tri[2],
+            |s, idx, a, b, c, w0, w1, w2, inv_area| {
+                let inv_z64 = (w0 * a.inv_z + w1 * b.inv_z + w2 * c.inv_z) * inv_area;
+                let inv_z = inv_z64 as f32;
+                if inv_z > s.zbuf[idx] {
+                    let depth = 1.0 / inv_z64;
+                    let ox =
+                        (w0 * a.ox_inv_z + w1 * b.ox_inv_z + w2 * c.ox_inv_z) * inv_area * depth
+                            + nudge[0];
+                    let oy =
+                        (w0 * a.oy_inv_z + w1 * b.oy_inv_z + w2 * c.oy_inv_z) * inv_area * depth
+                            + nudge[1];
+                    // "RUST" glyphs in rust_edition.obj: left margin 4, width 40, gap 7 (stride 47).
+                    let letter = (((ox - 4.0) / 47.0).floor() as isize).clamp(0, 3) as usize;
+                    let lx = (((ox - (4.0 + letter as f64 * 47.0)) * 16.0 / 40.0).floor() as isize)
+                        .clamp(0, 15) as usize;
+                    let tx = letter * (TEX_SIZE + TEX_GAP) + lx;
+                    let ty =
+                        (((WORLD_H - oy) * 16.0 / WORLD_H).floor() as isize).clamp(0, 15) as usize;
+                    s.zbuf[idx] = inv_z;
+                    s.cbuf[idx] = s.rust_lut[mtl_base + ty * TEX_WIDTH + tx];
+                    s.outline_seed[idx] = 1;
+                }
+            },
+        );
     }
 
     fn raster_mask_tri(&mut self, a: ScreenPt, b: ScreenPt, c: ScreenPt) {
@@ -458,9 +843,16 @@ impl Scratch {
     }
 }
 
+struct Quad {
+    mtl: Mtl,
+    idx: [usize; 4],
+    is_rust_word: bool,
+    nudge: [f64; 2],
+}
+
 struct Mesh {
     verts: Vec<DVec3>,
-    quads: Vec<(Mtl, [usize; 4])>,
+    quads: Vec<Quad>,
     bridge_verts: Vec<DVec3>,
     bridge_quads: Vec<[usize; 4]>,
 }
@@ -493,7 +885,25 @@ impl Mesh {
                     i
                 })
             });
-            quads.push((mtl, idx));
+            // "RUST" sits left of the word gap (x < 195). Extruded side/top/bottom faces lie
+            // on exact grid edges, so nudge 1e-3 inward along -normal to keep floor() inside the glyph.
+            let is_rust_word = idx.iter().all(|&i| verts[i].x + VP_X < 195.0);
+            let p0 = verts[idx[0]];
+            let p1 = verts[idx[1]];
+            let p2 = verts[idx[2]];
+            let n = (p1 - p0).cross(p2 - p0);
+            let len = n.length();
+            let nudge = if len > 1e-9 {
+                [-n.x / len * 1e-3, -n.y / len * 1e-3]
+            } else {
+                [0.0, 0.0]
+            };
+            quads.push(Quad {
+                mtl,
+                idx,
+                is_rust_word,
+                nudge,
+            });
         }
 
         // Silhouette-only 3D boxes matching the connected black pockets in vanilla's
@@ -618,6 +1028,19 @@ pub fn reactivity(idle_secs: f32) -> f32 {
     smoothstep(IDLE_DELAY_SECS, IDLE_DELAY_SECS + IDLE_RAMP_SECS, idle_secs)
 }
 
+/// Idle oxidation progress in `[0.0, 1.0]` for `"RUST"`, holding purely clean
+/// vanilla stone for `IDLE_DELAY_SECS` before creeping organically over `1 -> 4 min`.
+pub fn oxidation(elapsed_secs: f32) -> f32 {
+    reactivity(elapsed_secs)
+}
+
+#[derive(Clone, Copy)]
+struct RenderTarget {
+    width: usize,
+    height: usize,
+    pad: usize,
+}
+
 /// Render the clean-room 3D `"RUST EDITION"` mesh at `(yaw_deg, pitch_deg)`
 /// into a 512x64 RGBA buffer using `palette`.
 pub fn render_pose(
@@ -626,7 +1049,19 @@ pub fn render_pose(
     pitch_deg: f32,
     scratch: &mut Scratch,
 ) -> Vec<u8> {
-    render_into(palette, yaw_deg, pitch_deg, WIDTH, HEIGHT, 0, scratch)
+    render_into(
+        palette,
+        yaw_deg,
+        pitch_deg,
+        RenderTarget {
+            width: WIDTH,
+            height: HEIGHT,
+            pad: 0,
+        },
+        0.0,
+        None,
+        scratch,
+    )
 }
 
 /// Render the padded `LIVE_WIDTH`x`LIVE_HEIGHT` variant used for interactive
@@ -637,13 +1072,30 @@ pub fn render_live_pose(
     pitch_deg: f32,
     scratch: &mut Scratch,
 ) -> Vec<u8> {
+    render_live_pose_oxidized(palette, yaw_deg, pitch_deg, 0.0, None, scratch)
+}
+
+/// Like [`render_live_pose`], also creeping [`RustTexture`] oxidation across
+/// `"RUST"` according to `rust` in `[0.0, 1.0]` while keeping `"EDITION"` stone.
+pub fn render_live_pose_oxidized(
+    palette: Palette,
+    yaw_deg: f32,
+    pitch_deg: f32,
+    rust: f32,
+    texture: Option<&RustTexture>,
+    scratch: &mut Scratch,
+) -> Vec<u8> {
     render_into(
         palette,
         yaw_deg,
         pitch_deg,
-        LIVE_WIDTH,
-        LIVE_HEIGHT,
-        LIVE_PAD,
+        RenderTarget {
+            width: LIVE_WIDTH,
+            height: LIVE_HEIGHT,
+            pad: LIVE_PAD,
+        },
+        rust.clamp(0.0, 1.0),
+        texture,
         scratch,
     )
 }
@@ -652,13 +1104,26 @@ fn render_into(
     palette: Palette,
     yaw_deg: f32,
     pitch_deg: f32,
-    width: usize,
-    height: usize,
-    pad: usize,
+    target: RenderTarget,
+    rust: f32,
+    texture: Option<&RustTexture>,
     scratch: &mut Scratch,
 ) -> Vec<u8> {
     let m = mesh();
-    scratch.prepare(m.verts.len(), m.bridge_verts.len(), width, height);
+    scratch.prepare(
+        m.verts.len(),
+        m.bridge_verts.len(),
+        target.width,
+        target.height,
+    );
+    let oxidizing = if rust > 0.0
+        && let Some(tex) = texture
+    {
+        scratch.ensure_rust_lut(palette, tex, rust);
+        true
+    } else {
+        false
+    };
 
     let (sin0, cos0) = PITCH_DEG.to_radians().sin_cos();
     let cam_pos = DVec3::new(0.0, -FOCAL * sin0, FOCAL * cos0);
@@ -667,7 +1132,7 @@ fn render_into(
     let dpitch_rad = f64::from(pitch_deg).to_radians();
     let (sy, cy) = yaw_rad.sin_cos();
     let (sp, cp) = dpitch_rad.sin_cos();
-    let pad_f = pad as f64;
+    let pad_f = target.pad as f64;
 
     let transform = |raw: &[DVec3], world: &mut [DVec3], proj: &mut [ScreenPt]| {
         // Pivot around the mesh midpoint so yaw/pitch swing the ends symmetrically.
@@ -691,6 +1156,8 @@ fn render_into(
                 sx: (VP_X + pad_f + FOCAL * wv.x * inv_z) * SS as f64,
                 sy: (BASE_Y + pad_f - FOCAL * y_cam * inv_z) * SS as f64,
                 inv_z,
+                ox_inv_z: (v.x + VP_X) * inv_z,
+                oy_inv_z: v.y * inv_z,
             };
         }
     };
@@ -719,23 +1186,29 @@ fn render_into(
         scratch.dirty_y1 = 0;
     }
 
-    for &(mtl, idx) in &m.quads {
-        let p0 = scratch.world_verts[idx[0]];
-        let p1 = scratch.world_verts[idx[1]];
-        let p2 = scratch.world_verts[idx[2]];
+    for quad in &m.quads {
+        let p0 = scratch.world_verts[quad.idx[0]];
+        let p1 = scratch.world_verts[quad.idx[1]];
+        let p2 = scratch.world_verts[quad.idx[2]];
         let n = (p1 - p0).cross(p2 - p0);
         if n.dot(cam_pos - p0) <= 0.0 {
             continue;
         }
-        let col = palette.color(mtl);
         let s = [
-            scratch.proj[idx[0]],
-            scratch.proj[idx[1]],
-            scratch.proj[idx[2]],
-            scratch.proj[idx[3]],
+            scratch.proj[quad.idx[0]],
+            scratch.proj[quad.idx[1]],
+            scratch.proj[quad.idx[2]],
+            scratch.proj[quad.idx[3]],
         ];
-        scratch.raster_tri(s[0], s[1], s[2], col);
-        scratch.raster_tri(s[0], s[2], s[3], col);
+        if oxidizing && quad.is_rust_word {
+            let mtl_base = quad.mtl.idx() * TEX_CELLS;
+            scratch.raster_tri_oxidized([s[0], s[1], s[2]], quad.nudge, mtl_base);
+            scratch.raster_tri_oxidized([s[0], s[2], s[3]], quad.nudge, mtl_base);
+        } else {
+            let col = palette.color(quad.mtl);
+            scratch.raster_tri(s[0], s[1], s[2], col);
+            scratch.raster_tri(s[0], s[2], s[3], col);
+        }
     }
 
     for &idx in &m.bridge_quads {
@@ -771,7 +1244,7 @@ fn render_into(
         }
     }
 
-    scratch.downsample(width, height)
+    scratch.downsample(target.width, target.height)
 }
 
 fn edge_fn(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
@@ -943,6 +1416,90 @@ mod tests {
     }
 
     #[test]
+    fn oxidation_curve_ramps_over_1_to_4_minutes() {
+        assert_eq!(oxidation(0.0), 0.0);
+        assert_eq!(oxidation(60.0), 0.0);
+        let mid = oxidation(150.0);
+        assert!((mid - 0.5).abs() < 1e-5, "expected ~0.5 at 150s, got {mid}");
+        assert_eq!(oxidation(240.0), 1.0);
+        assert_eq!(oxidation(400.0), 1.0);
+    }
+
+    #[test]
+    fn oxidation_zero_matches_clean_stone() {
+        let palette = test_palette();
+        let tex = RustTexture::generate(palette, runtime_seed());
+        let mut scratch = Scratch::default();
+        let clean = render_live_pose(palette, 1.5, -1.0, &mut scratch);
+        let zero = render_live_pose_oxidized(palette, 1.5, -1.0, 0.0, Some(&tex), &mut scratch);
+        assert_eq!(clean, zero);
+    }
+
+    #[test]
+    fn oxidation_rusts_only_rust_word_organically() {
+        let palette = test_palette();
+        let tex = RustTexture::generate(palette, runtime_seed());
+        let mut scratch = Scratch::default();
+        let px = |buf: &[u8], x: usize, y: usize| -> Rgba {
+            let i = (y * LIVE_WIDTH + x) * 4;
+            [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+        };
+        let count_rust = |buf: &[u8]| -> usize {
+            (0..LIVE_HEIGHT)
+                .flat_map(|y| (LIVE_PAD..LIVE_PAD + 195).map(move |x| px(buf, x, y)))
+                .filter(|p| p[3] == 255 && p[0] > p[2] + 35)
+                .count()
+        };
+
+        let s0 = render_live_pose_oxidized(palette, 0.0, 0.0, 0.0, Some(&tex), &mut scratch);
+        let s25 = render_live_pose_oxidized(palette, 0.0, 0.0, 0.25, Some(&tex), &mut scratch);
+        let s60 = render_live_pose_oxidized(palette, 0.0, 0.0, 0.60, Some(&tex), &mut scratch);
+        let s100 = render_live_pose_oxidized(palette, 0.0, 0.0, 1.0, Some(&tex), &mut scratch);
+
+        // "EDITION" stays identical vanilla stone regardless of oxidation.
+        for y in 0..LIVE_HEIGHT {
+            for x in (208 + LIVE_PAD)..LIVE_WIDTH {
+                assert_eq!(
+                    px(&s100, x, y),
+                    px(&s0, x, y),
+                    "EDITION changed at ({x}, {y})"
+                );
+            }
+        }
+
+        // Corrugated grooves alter "RUST" early, and warm rust blooms progressively.
+        assert_ne!(s25, s0);
+        let r0 = count_rust(&s0);
+        let r25 = count_rust(&s25);
+        let r60 = count_rust(&s60);
+        let r100 = count_rust(&s100);
+        assert_eq!(r0, 0);
+        assert!(
+            r25 < r60 && r60 < r100 && r100 > 100,
+            "expected monotonic bloom: r25={r25}, r60={r60}, r100={r100}"
+        );
+
+        // Tilted fully oxidized extreme keeps a clean transparent border.
+        let tilted = render_live_pose_oxidized(
+            palette,
+            MAX_YAW_DEG,
+            MAX_PITCH_DEG,
+            1.0,
+            Some(&tex),
+            &mut scratch,
+        );
+        assert!(count_rust(&tilted) > 100);
+        assert!(
+            (0..LIVE_WIDTH)
+                .all(|x| px(&tilted, x, 0)[3] == 0 && px(&tilted, x, LIVE_HEIGHT - 1)[3] == 0)
+        );
+        assert!(
+            (0..LIVE_HEIGHT)
+                .all(|y| px(&tilted, 0, y)[3] == 0 && px(&tilted, LIVE_WIDTH - 1, y)[3] == 0)
+        );
+    }
+
+    #[test]
     fn prepared_vanilla_edition() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/horizon-client")
@@ -983,5 +1540,33 @@ mod tests {
         let mut edited = pixels.clone();
         edited[3] ^= 1;
         assert!(rust_edition(w, h, &edited).is_none());
+    }
+
+    #[test]
+    fn rust_lut_cache_tracks_texture_generation_palette() {
+        let out_pal = Palette::sample(&[]);
+        let dark_pal = Palette {
+            highlight: [60, 60, 60, 255],
+            face: [40, 40, 40, 255],
+            rim: [25, 25, 25, 255],
+            extrusion: [15, 15, 15, 255],
+            edge: [10, 10, 10, 255],
+            outline: [0, 0, 0, 255],
+        };
+        let dark_tex = RustTexture::generate(dark_pal, RUST_SEED);
+        let light_tex = RustTexture::generate(out_pal, RUST_SEED);
+        let mut scratch = Scratch::default();
+        let _ = render_live_pose_oxidized(out_pal, 0.0, 0.0, 0.25, Some(&dark_tex), &mut scratch);
+        let reused =
+            render_live_pose_oxidized(out_pal, 0.0, 0.0, 0.25, Some(&light_tex), &mut scratch);
+        let fresh = render_live_pose_oxidized(
+            out_pal,
+            0.0,
+            0.0,
+            0.25,
+            Some(&light_tex),
+            &mut Scratch::default(),
+        );
+        assert_eq!(reused, fresh);
     }
 }

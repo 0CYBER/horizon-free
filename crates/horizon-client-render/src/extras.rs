@@ -22,6 +22,66 @@ const OLD_EMOTE_LINE: &str = "key_key.emote";
 pub const MINIMAP_SIZES: [(u8, &str); 3] = [(64, "Small"), (96, "Medium"), (128, "Large")];
 pub const MINIMAP_ZOOMS: [f32; 4] = [0.5, 1.0, 2.0, 4.0];
 
+/// Idle animation mode for the 3D "Rust Edition" banner (`titleBannerMode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleBannerMode {
+    #[default]
+    Off,
+    Tilt,
+    Rust,
+    Both,
+}
+
+impl TitleBannerMode {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Tilt, Self::Rust, Self::Both];
+
+    pub const fn tilt(self) -> bool {
+        matches!(self, Self::Tilt | Self::Both)
+    }
+
+    pub const fn oxidation(self) -> bool {
+        matches!(self, Self::Rust | Self::Both)
+    }
+
+    pub const fn active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Tilt => "tilt",
+            Self::Rust => "rust",
+            Self::Both => "both",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Self::Off),
+            "tilt" | "parallax" => Some(Self::Tilt),
+            "rust" | "oxidation" => Some(Self::Rust),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Off => crate::lang::get_or("Off", "Off"),
+            Self::Tilt => crate::lang::get_or("horizon.extras.title_banner_mode.tilt", "Tilt"),
+            Self::Rust => crate::lang::get_or("horizon.extras.title_banner_mode.rust", "Rust"),
+            Self::Both => crate::lang::get_or("horizon.extras.title_banner_mode.both", "Both"),
+        }
+    }
+
+    pub fn step(self, back: bool) -> Self {
+        let i = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
+        let len = Self::ALL.len();
+        Self::ALL[(i + if back { len - 1 } else { 1 }) % len]
+    }
+}
+
 /// A screen corner for an overlay.
 pub use mod_api::client::extras::Corner;
 
@@ -161,10 +221,10 @@ pub struct Extras {
     /// The wheel over a cycle button in the settings changes it (`CycleButton.mouseScrolled`,
     /// on by default as vanilla); off, the wheel only scrolls the list.
     pub wheel_cycles_settings: bool,
-    /// After a minute idle on the title screen, the 3D `"RUST EDITION"` banner smoothly tilts
-    /// toward the cursor (`titleBannerParallax`). Off by default: vanilla's title banner is
-    /// static.
-    pub title_banner_parallax: bool,
+    /// After a minute idle on the title screen, the 3D "Rust Edition" banner tilts toward the
+    /// cursor and/or weathers with rust (`titleBannerMode`). Off by default: vanilla's title
+    /// banner stays static clean stone.
+    pub title_banner_mode: TitleBannerMode,
     /// The built-in music tracks the Music page turned off (sound ids): they
     /// leave every pool they play in (`musicOff`, empty by default: vanilla's
     /// random selection).
@@ -231,7 +291,7 @@ impl Default for Extras {
             splitscreen_three: 0,
             splitscreen_names: true,
             wheel_cycles_settings: false,
-            title_banner_parallax: false,
+            title_banner_mode: TitleBannerMode::Off,
             music_off: Vec::new(),
             music_page: false,
             three_d_skin_layers: false,
@@ -404,7 +464,18 @@ impl Extras {
                 "wheelCyclesListSettings" => {
                     e.wheel_cycles_settings = flag(e.wheel_cycles_settings)
                 }
-                "titleBannerParallax" => e.title_banner_parallax = flag(e.title_banner_parallax),
+                "titleBannerMode" => {
+                    if let Some(mode) = TitleBannerMode::parse(value) {
+                        e.title_banner_mode = mode;
+                    }
+                }
+                "titleBannerParallax" => {
+                    e.title_banner_mode = if flag(e.title_banner_mode.tilt()) {
+                        TitleBannerMode::Tilt
+                    } else {
+                        TitleBannerMode::Off
+                    };
+                }
                 "musicOff" => {
                     e.music_off = value
                         .split(',')
@@ -427,7 +498,7 @@ impl Extras {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "packBrowser:{}\n{}:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerParallax:{}\n",
+            "packBrowser:{}\n{}:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerMode:{}\n",
             bool_text(self.pack_browser),
             BETTER_GRASS_KEY,
             match self.better_grass {
@@ -482,7 +553,7 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
             bool_text(self.spyglass_polar_look),
             bool_text(self.macos_shift_hotbar_scroll_fix),
-            bool_text(self.title_banner_parallax),
+            self.title_banner_mode.key(),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
         text.push_str(&format!("{FULLBRIGHT_KEY}:{}\n", self.fullbright_key));
@@ -692,8 +763,8 @@ pub enum Item {
     WheelCyclesSettings,
     /// The Select Resource Packs screen's Add button (Modrinth).
     PackBrowser,
-    /// After a minute idle on the title screen, the 3D banner tilts toward the cursor.
-    TitleBannerParallax,
+    /// Idle behaviour for the 3D title banner (`Off`, `Tilt`, `Rust`, `Both`).
+    TitleBannerMode,
     /// On the PvP & HUD page (`pvp::rows`).
     Pvp(crate::pvp::Opt),
 }
@@ -724,7 +795,7 @@ pub fn rows() -> Vec<Result<Item, &'static str>> {
         Err("horizon.extras.header.menus"),
         Ok(WheelCyclesSettings),
         Ok(PackBrowser),
-        Ok(TitleBannerParallax),
+        Ok(TitleBannerMode),
     ]
 }
 impl Item {
@@ -747,7 +818,7 @@ impl Item {
             Item::ChatIndicator => "horizon.extras.chat_indicator",
             Item::WheelCyclesSettings => "horizon.extras.wheel_cycles_settings",
             Item::PackBrowser => "horizon.extras.pack_browser",
-            Item::TitleBannerParallax => "horizon.extras.title_banner_parallax",
+            Item::TitleBannerMode => "horizon.extras.title_banner_mode",
             Item::Pvp(o) => o.caption_key(),
         }
     }
@@ -770,7 +841,7 @@ impl Item {
             Item::ChatIndicator => "horizon.extras.chat_indicator.tooltip",
             Item::WheelCyclesSettings => "horizon.extras.wheel_cycles_list_settings.tooltip",
             Item::PackBrowser => "horizon.extras.pack_browser.tooltip",
-            Item::TitleBannerParallax => "horizon.extras.title_banner_parallax.tooltip",
+            Item::TitleBannerMode => "horizon.extras.title_banner_mode.tooltip",
             Item::Pvp(o) => o.description_key(),
         }
     }
@@ -802,7 +873,7 @@ impl Item {
             Item::Splitscreen => "Splitscreen",
             Item::WheelCyclesSettings => "Scroll wheel changes settings",
             Item::PackBrowser => "Resource pack browser",
-            Item::TitleBannerParallax => "3D title banner parallax",
+            Item::TitleBannerMode => "3D title banner",
             Item::Pvp(o) => o.caption(),
         }
     }
@@ -815,7 +886,7 @@ impl Item {
             Pvp(o) => return o.parent().map(Pvp),
             Fullbright | DynamicLights | HideBlockParticles | ShaderPackKey | AutoReconnect
             | NoAi | AgentControl | ReproKeys | Splitscreen | ChatAnimation
-            | WheelCyclesSettings | MusicPage | PackBrowser | TitleBannerParallax
+            | WheelCyclesSettings | MusicPage | PackBrowser | TitleBannerMode
             | SpyglassPolarLook => {
                 return None;
             }
@@ -869,8 +940,8 @@ impl Item {
             Item::PackBrowser => {
                 "Select Resource Packs gets an Add button that searches Modrinth and installs a pack into your packs folder. Off, the game never contacts Modrinth."
             }
-            Item::TitleBannerParallax => {
-                "After a minute idle on the title screen, the 3D \"RUST EDITION\" banner smoothly tilts toward the cursor. Off, the banner stays static."
+            Item::TitleBannerMode => {
+                "Leave the title screen idle for a minute and see how a Rust Edition does things. Off, the banner stays static."
             }
         }
     }
@@ -889,7 +960,7 @@ impl Item {
             | Item::WheelCyclesSettings
             | Item::SpyglassPolarLook
             | Item::PackBrowser
-            | Item::TitleBannerParallax => Some(Cost::None),
+            | Item::TitleBannerMode => Some(Cost::None),
             _ => None,
         }
     }
@@ -911,15 +982,15 @@ impl Item {
             Item::Splitscreen => e.splitscreen,
             Item::WheelCyclesSettings => e.wheel_cycles_settings,
             Item::PackBrowser => e.pack_browser,
-            Item::TitleBannerParallax => e.title_banner_parallax,
             Item::Pvp(o) => return o.switch(&e.pvp),
-            Item::ShaderPackKey => return None,
+            Item::ShaderPackKey | Item::TitleBannerMode => return None,
         })
     }
     /// The value of the other items, as their button shows it.
     pub fn value(self, e: &Extras) -> String {
         match self {
             Item::ShaderPackKey => crate::keybinds::display_name(&e.shader_pack_key).plain(),
+            Item::TitleBannerMode => e.title_banner_mode.label(),
             Item::Pvp(o) if o.switch(&e.pvp).is_none() => o.value(&e.pvp).unwrap_or_default(),
             other => match other.switch(e) {
                 Some(true) => crate::lang::get_or("On", "On"),
@@ -946,7 +1017,7 @@ impl Item {
             Item::Splitscreen => e.splitscreen = !e.splitscreen,
             Item::WheelCyclesSettings => e.wheel_cycles_settings = !e.wheel_cycles_settings,
             Item::PackBrowser => e.pack_browser = !e.pack_browser,
-            Item::TitleBannerParallax => e.title_banner_parallax = !e.title_banner_parallax,
+            Item::TitleBannerMode => e.title_banner_mode = e.title_banner_mode.step(back),
             Item::Pvp(o) => o.cycle(&mut e.pvp, back),
             Item::ShaderPackKey => {}
         }
@@ -1079,10 +1150,26 @@ mod tests {
         assert!(!e.music_page);
         Item::MusicPage.cycle(&mut e, false);
         assert_eq!(Item::MusicPage.switch(&e), Some(true));
-        assert!(!d.title_banner_parallax);
-        assert!(!e.title_banner_parallax);
-        Item::TitleBannerParallax.cycle(&mut e, false);
-        assert_eq!(Item::TitleBannerParallax.switch(&e), Some(true));
+        assert_eq!(d.title_banner_mode, TitleBannerMode::Off);
+        assert_eq!(Item::TitleBannerMode.switch(&e), None);
+        Item::TitleBannerMode.cycle(&mut e, false);
+        assert_eq!(e.title_banner_mode, TitleBannerMode::Tilt);
+        for mode in TitleBannerMode::ALL {
+            e.title_banner_mode = mode;
+            let serialized = e.serialize();
+            assert!(serialized.contains(&format!("titleBannerMode:{}\n", mode.key())));
+            assert_eq!(Extras::parse(&serialized).title_banner_mode, mode);
+        }
+        assert_eq!(
+            Extras::parse("titleBannerParallax:true\n").title_banner_mode,
+            TitleBannerMode::Tilt
+        );
+        assert_eq!(
+            Extras::parse("titleBannerParallax:false\n").title_banner_mode,
+            TitleBannerMode::Off
+        );
+        Item::TitleBannerMode.cycle(&mut e, true);
+        assert_eq!(e.title_banner_mode, TitleBannerMode::Rust);
         e.macos_shift_hotbar_scroll_fix = true;
         assert_eq!(Extras::parse(&e.serialize()), e);
     }

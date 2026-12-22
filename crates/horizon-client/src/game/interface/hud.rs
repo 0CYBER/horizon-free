@@ -266,7 +266,7 @@ impl Game<'_> {
                     .then_some(
                         &mut decorate as &mut horizon_client::multiplayer::DecorateServerRow<'_>,
                     );
-                title.set_title_banner_parallax(self.settings.extras.title_banner_parallax);
+                title.set_title_banner_mode(self.settings.extras.title_banner_mode);
                 title.draw_with_items(
                     &self.gui.atlas,
                     Some(&self.pack.item_renderer),
