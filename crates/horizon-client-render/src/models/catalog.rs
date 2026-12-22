@@ -772,8 +772,9 @@ impl StateModels {
         seed: i64,
     ) -> Result<Vec<(&Variant, &BakedModel)>> {
         let mut models = Vec::new();
-        self.each_seeded(state, seed, |(variant, model)| {
-            models.push((variant, model))
+        self.each_slot_seeded(state, seed, |slot| {
+            let (variant, model) = &self.baked[slot as usize];
+            models.push((variant, model));
         })?;
         Ok(models)
     }
@@ -786,11 +787,9 @@ impl StateModels {
         out: &mut Vec<&'a BakedModel>,
     ) -> Result<()> {
         out.clear();
-        if let Some(Some(model)) = self.single_models.get(state.0 as usize) {
-            out.push(&self.baked[*model as usize].1);
-            return Ok(());
-        }
-        self.each_seeded(state, position_seed(position), |(_, model)| out.push(model))
+        self.each_slot_at(state, position, |slot| {
+            out.push(&self.baked[slot as usize].1)
+        })
     }
     /// The baked-model slots a block draws at `position`, written into a
     /// caller-owned list reused across calls, so a per-frame caller (falling
@@ -804,11 +803,7 @@ impl StateModels {
         out: &mut Vec<u32>,
     ) -> Result<()> {
         out.clear();
-        if let Some(Some(model)) = self.single_models.get(state.0 as usize) {
-            out.push(*model);
-            return Ok(());
-        }
-        self.each_slot_seeded(state, position_seed(position), |model| out.push(model))
+        self.each_slot_at(state, position, |model| out.push(model))
     }
     /// Like [`Self::models_at`], writing baked-model slot indices into a stack-backed
     /// `SmallVec` so single-variant and small multipart blocks avoid heap allocation
@@ -820,11 +815,19 @@ impl StateModels {
         out: &mut smallvec::SmallVec<A>,
     ) -> Result<()> {
         out.clear();
+        self.each_slot_at(state, position, |model| out.push(model))
+    }
+    fn each_slot_at(
+        &self,
+        state: BlockStateId,
+        position: BlockPos,
+        mut f: impl FnMut(u32),
+    ) -> Result<()> {
         if let Some(Some(model)) = self.single_models.get(state.0 as usize) {
-            out.push(*model);
+            f(*model);
             return Ok(());
         }
-        self.each_slot_seeded(state, position_seed(position), |model| out.push(model))
+        self.each_slot_seeded(state, position_seed(position), f)
     }
     fn each_slot_seeded(
         &self,
@@ -838,14 +841,6 @@ impl StateModels {
             f(model);
         })?;
         Ok(())
-    }
-    fn each_seeded<'a>(
-        &'a self,
-        state: BlockStateId,
-        seed: i64,
-        mut f: impl FnMut(&'a (Variant, BakedModel)),
-    ) -> Result<()> {
-        self.each_slot_seeded(state, seed, |model| f(&self.baked[model as usize]))
     }
     fn state(&self, state: BlockStateId) -> Option<&(usize, SelectedModels)> {
         self.states.get(state.0 as usize)?.0.as_ref()
