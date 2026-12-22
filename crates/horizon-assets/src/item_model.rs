@@ -687,14 +687,14 @@ impl SwitchCase {
         let m = object(v)?;
         let when = required(m, "when")?;
         // `compactListCodec`: a list, or one value; the list must not be empty.
-        let raw: Vec<&Value> = match when {
-            Value::Array(a) if !a.is_empty() => a.iter().collect(),
+        let raw: &[Value] = match when {
+            Value::Array(a) if !a.is_empty() => a,
             Value::Array(_) => return Err(err("list must have contents")),
-            single => vec![single],
+            single => std::slice::from_ref(single),
         };
         Ok(Self {
             values: raw
-                .into_iter()
+                .iter()
                 .map(|v| property.decode_value(v))
                 .collect::<Result<_>>()?,
             model: ItemModelNode::decode(required(m, "model")?)?,
