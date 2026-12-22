@@ -265,10 +265,10 @@ pub fn traverse_blocks_skipping<T>(
 mod tests {
     use super::*;
 
-    /// A ray visits no cell outside the floors of its two ends grown by one (what a blast's ray shortcut reads
+    /// A ray visits no cell outside the floors of its two ends moved out by 1e-3 (what a blast's ray shortcut reads
     /// instead of casting): random segments, short and long, axis-aligned and diagonal, ends on cell borders.
     #[test]
-    fn a_ray_stays_within_the_floors_of_its_ends_and_one_more() {
+    fn a_ray_stays_within_the_floors_of_its_ends() {
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut next = || {
             seed ^= seed << 13;
@@ -292,8 +292,8 @@ mod tests {
                     b[i] = b[i].floor() + 0.5;
                 }
             }
-            let lo: [i32; 3] = std::array::from_fn(|i| a[i].min(b[i]).floor() as i32 - 1);
-            let hi: [i32; 3] = std::array::from_fn(|i| a[i].max(b[i]).floor() as i32 + 1);
+            let lo: [i32; 3] = std::array::from_fn(|i| (a[i].min(b[i]) - 1e-3).floor() as i32);
+            let hi: [i32; 3] = std::array::from_fn(|i| (a[i].max(b[i]) + 1e-3).floor() as i32);
             let start = Vec3::new(a[0], a[1], a[2]);
             let end = Vec3::new(b[0], b[1], b[2]);
             let outside = traverse_blocks(start, end, 4096, |p| {

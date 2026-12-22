@@ -670,3 +670,7 @@ horizon_client::game::graphics_tuning::Tuning::effective_recommendation  kind=me
 horizon_client::game::graphics_tuning::Tuning::vsync  kind=field  #25540
 horizon_client::game::graphics_tuning::profile_with_api  kind=fn  #25540
 horizon_client_lib::multiplayer::valid_icon  kind=fn  #18759
+
+# A blast's collider table is a lazily read bit mask per column (`ColumnMask`), not a summed volume built up front.
+horizon_client::game::combat::AirMemo::built  kind=field  #26085
+horizon_core::geometry::summed_volume::SummedVolume  kind=struct  #26085

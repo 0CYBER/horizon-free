@@ -10,6 +10,7 @@ use super::{
 use horizon_client::health::DamageLevel;
 use horizon_client::{
     Result, blocks::Fluid, collisions::SceneCollisions, items::ItemStack, mobs::Who, text::Text,
+    world::World,
 };
 use horizon_core::{
     geometry::{Vec3, VoxelShape},
@@ -24,6 +25,7 @@ use std::{cmp::Ordering, collections::HashSet, io, sync::LazyLock};
 use {
     horizon_core::java_hash_map::{JavaHashMap, JavaKey},
     horizon_world::{
+        block_collision::BlockCollisionRegistry,
         collision_context::{CollisionContext, CollisionEntity, CollisionItem},
         entity_obstruction::EntityIdentity,
         registry::BlockStateId,
@@ -339,15 +341,42 @@ pub(super) fn blast_spares_decorations(
     source_in_water || mob_refused || (!mob_griefing && !interaction.affects_blocklike())
 }
 
+/// More than a ray reaches past its ends (`traverse_blocks` stretches it by 1e-7 of its length, at most 48 a
+/// side), so the floors of the ends moved out by this bound the cells it visits.
+const RAY_SLACK: f64 = 1.0e-3;
+/// The first and last cell of an axis that rays with ends from `a` to `b` can visit.
+fn ray_cells(a: f64, b: f64) -> (i32, i32) {
+    (
+        floor_i32(a.min(b) - RAY_SLACK),
+        floor_i32(a.max(b) + RAY_SLACK),
+    )
+}
+
 /// Whether the block box `lo..=hi` holds no block that may collide, by the blast's collider table
-/// ([`Game::collider_memo`]); None when the box is not inside the table.
-fn collider_memo_clear(memo: &super::combat::AirMemo, lo: [i32; 3], hi: [i32; 3]) -> Option<bool> {
-    if !memo.built || (0..3).any(|k| lo[k] < memo.lo[k] || lo[k] > hi[k]) {
+/// ([`Game::collider_memo`]), reading the columns not read yet; None when the box is not inside the table.
+fn collider_memo_clear(
+    memo: &mut super::combat::AirMemo,
+    world: &World,
+    collision: &BlockCollisionRegistry,
+    lo: [i32; 3],
+    hi: [i32; 3],
+) -> Option<bool> {
+    if (0..3).any(|k| lo[k] < memo.lo[k] || lo[k] > hi[k]) {
         return None;
     }
     let a: [usize; 3] = std::array::from_fn(|k| (lo[k] - memo.lo[k]) as usize);
     let b: [usize; 3] = std::array::from_fn(|k| (hi[k] - memo.lo[k]) as usize + 1);
-    Some(memo.table.count(a, b)? == 0)
+    let [mx, my, mz] = memo.lo;
+    let height = memo.table.dims()[1] as i32;
+    let held = memo.table.any(a, b, |x, z| {
+        let (wx, wz) = (mx + x as i32, mz + z as i32);
+        let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
+        (0..height).fold(0, |marks, y| {
+            let block = chunk.map_or(world.air, |chunk| chunk.block(wx & 15, my + y, wz & 15));
+            marks | u32::from(collision.may_collide(block)) << y
+        })
+    })?;
+    Some(!held)
 }
 /// How far the blast's `center` is from `p`.
 fn blast_distance(center: [f64; 3], p: [f64; 3]) -> f64 {
@@ -693,16 +722,16 @@ impl Game<'_> {
         min: [f64; 3],
         max: [f64; 3],
     ) -> f32 {
-        let memo = self.collider_memo(center);
-        let memo = memo.as_deref();
-        if self.rays_clear(center, min, max, memo) {
+        let mut memo = self.collider_memo(center);
+        let mut memo = memo.as_deref_mut();
+        if self.rays_clear(center, min, max, memo.as_deref_mut()) {
             return 1.0;
         }
         self.seen_percent_rays(center, min, max, memo, true)
     }
     /// Whether every ray of `seen_percent` is certain to miss: the box is finite and not flat-negative, the centre
-    /// is outside it (no ray of length zero), the rays are short, and no block of the hull of the box and the
-    /// centre, a block of slack all round (the rays start up to half a ray step beyond the box), can collide
+    /// is outside it (no ray of length zero), the rays are short, and no block the rays can reach ([`ray_cells`]
+    /// of the box and the centre; x and z start up to half a ray step beyond the box) can collide
     /// (`BlockCollisionRegistry::may_collide`: false only for a shape that is empty in every context). The block
     /// read is the one the rays make (`ColliderRays::block_state`).
     fn rays_clear(
@@ -710,7 +739,7 @@ impl Game<'_> {
         center: [f64; 3],
         min: [f64; 3],
         max: [f64; 3],
-        memo: Option<&super::combat::AirMemo>,
+        memo: Option<&mut super::combat::AirMemo>,
     ) -> bool {
         const MAX_CELLS: i64 = 1024;
         for k in 0..3 {
@@ -726,9 +755,14 @@ impl Game<'_> {
         if (0..3).all(|k| center[k] >= min[k] - 0.5 && center[k] <= max[k] + 0.5) {
             return false;
         }
-        let lo: [i32; 3] = std::array::from_fn(|k| (min[k].min(center[k]) - 1.0).floor() as i32);
-        let hi: [i32; 3] = std::array::from_fn(|k| (max[k].max(center[k]) + 1.0).floor() as i32);
-        if let Some(clear) = memo.and_then(|m| collider_memo_clear(m, lo, hi)) {
+        let cells: [(i32, i32); 3] = std::array::from_fn(|k| {
+            let reach = if k == 1 { max[k] } else { max[k] + 0.5 };
+            ray_cells(min[k].min(center[k]), reach.max(center[k]))
+        });
+        let (lo, hi) = (cells.map(|c| c.0), cells.map(|c| c.1));
+        if let Some(clear) =
+            memo.and_then(|m| collider_memo_clear(m, &self.world, self.collision, lo, hi))
+        {
             return clear;
         }
         let cells: i64 = (0..3).map(|k| i64::from(hi[k] - lo[k] + 1)).product();
@@ -746,10 +780,10 @@ impl Game<'_> {
         }
         true
     }
-    /// The blast's collider table for `center`: a count, summed over boxes, of the blocks within
-    /// `AIR_MEMO_REACH` of the centre that may collide (`BlockCollisionRegistry::may_collide`), so whether a box
-    /// of blocks holds one is eight lookups. None for the first two boxes asked about a centre (a blast that
-    /// meets one or two entities does not pay for the table). The table is built again when a section it covers
+    /// The blast's collider table for `center`: which blocks within `AIR_MEMO_REACH` of the centre may collide
+    /// (`BlockCollisionRegistry::may_collide`), a word per column, each read when first asked about
+    /// ([`collider_memo_clear`]). None for the first two boxes asked about a centre (a blast that meets one or two
+    /// entities does not pay for the table). Its columns are forgotten when the box moves or a section it covers
     /// was written since (`World::section_stamps`, compared in place): a hurt entity may change blocks.
     fn collider_memo(
         &self,
@@ -761,61 +795,39 @@ impl Game<'_> {
         }
         let mut memo = self.combat.air_memo.try_borrow_mut().ok()?;
         if memo.center != center {
-            *memo = Default::default();
             memo.center = center;
+            memo.asked = 0;
         }
         memo.asked = memo.asked.saturating_add(1);
         if memo.asked < 3 {
             return None;
         }
-        let n = [2 * AIR_MEMO_REACH + 1; 3];
-        if memo.built {
-            let hi_memo: [i32; 3] = std::array::from_fn(|k| memo.lo[k] + n[k] - 1);
-            let (stamps, mut at) = (&memo.stamps, 0);
-            let same = self.world.section_stamps(memo.lo, hi_memo, |stamp| {
+        let side = 2 * AIR_MEMO_REACH + 1;
+        let lo = center.map(|v| floor_i32(v) - AIR_MEMO_REACH);
+        let hi = lo.map(|v| v + side - 1);
+        let (stamps, mut at) = (&memo.stamps, 0);
+        let same = memo.lo == lo
+            && self.world.section_stamps(lo, hi, |stamp| {
                 at += 1;
                 stamps.get(at - 1) == Some(&stamp)
             });
-            if !same || at != stamps.len() {
-                memo.built = false;
-            }
-        }
-        if !memo.built {
-            let c: [i32; 3] = std::array::from_fn(|k| center[k].floor() as i32);
-            let mlo: [i32; 3] = std::array::from_fn(|k| c[k] - AIR_MEMO_REACH);
-            // The cells come column by column: the column's chunk is looked up once (`World::block` per cell).
-            let world = &self.world;
-            let mut column = None;
-            memo.table.build(n.map(|v| v as usize), |x, y, z| {
-                let (wx, wy, wz) = (mlo[0] + x as i32, mlo[1] + y as i32, mlo[2] + z as i32);
-                let chunk = match column {
-                    Some((cx, cz, chunk)) if (cx, cz) == (wx, wz) => chunk,
-                    _ => {
-                        let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
-                        column = Some((wx, wz, chunk));
-                        chunk
-                    }
-                };
-                let block = chunk.map_or(world.air, |chunk| chunk.block(wx & 15, wy, wz & 15));
-                self.collision.may_collide(block)
-            });
-            let hi_memo: [i32; 3] = std::array::from_fn(|k| mlo[k] + n[k] - 1);
+        if !same || at != stamps.len() {
             let mut stamps = std::mem::take(&mut memo.stamps);
             stamps.clear();
-            self.world.section_stamps(mlo, hi_memo, |stamp| {
+            self.world.section_stamps(lo, hi, |stamp| {
                 stamps.push(stamp);
                 true
             });
             memo.stamps = stamps;
-            memo.lo = mlo;
-            memo.built = true;
+            memo.lo = lo;
+            memo.table.reset([side as usize; 3]);
         }
         Some(memo)
     }
     /// `ServerExplosion.getSeenPercent` for an entity box, by its rays.
     /// With the blast's collider table (`memo`), a ray whose cells hold no block that may collide is a miss
-    /// without being cast: `traverse_blocks` visits only cells between the floors of its two ends (a cell of slack
-    /// is added for the ends' 1e-7 stretch), and a block with an empty shape never stops it.
+    /// without being cast: `traverse_blocks` visits only the cells [`ray_cells`] gives for its two ends, and a
+    /// block with an empty shape never stops it.
     ///
     /// With `fast`, a ray that is cast walks its cells here instead of through `clip_world`: the same cells in
     /// the same order (`traverse_blocks`), a block that cannot collide passed over, and a block without a
@@ -827,7 +839,7 @@ impl Game<'_> {
         center: [f64; 3],
         min: [f64; 3],
         max: [f64; 3],
-        memo: Option<&super::combat::AirMemo>,
+        mut memo: Option<&mut super::combat::AirMemo>,
         fast: bool,
     ) -> f32 {
         let xs = 1.0 / ((max[0] - min[0]) * 2.0 + 1.0);
@@ -899,18 +911,15 @@ impl Game<'_> {
                     let z = min[2] + (max[2] - min[2]) * zz;
                     let from = Vec3::new(x + x_offset, y, z + z_offset);
                     let to = Vec3::new(center[0], center[1], center[2]);
-                    let clear = memo.is_some_and(|m| {
+                    let clear = memo.as_deref_mut().is_some_and(|m| {
                         let ends = [[from.x, from.y, from.z], center];
-                        ends.iter().flatten().all(|v| v.is_finite())
-                            && collider_memo_clear(
-                                m,
-                                std::array::from_fn(|k| {
-                                    ends[0][k].min(ends[1][k]).floor() as i32 - 1
-                                }),
-                                std::array::from_fn(|k| {
-                                    ends[0][k].max(ends[1][k]).floor() as i32 + 1
-                                }),
-                            ) == Some(true)
+                        if !ends.iter().flatten().all(|v| v.is_finite()) {
+                            return false;
+                        }
+                        let cells: [(i32, i32); 3] =
+                            std::array::from_fn(|k| ray_cells(ends[0][k], ends[1][k]));
+                        let (lo, hi) = (cells.map(|c| c.0), cells.map(|c| c.1));
+                        collider_memo_clear(m, world, binding, lo, hi) == Some(true)
                     });
                     let missed = clear
                         || if fast {
@@ -3730,7 +3739,8 @@ mod exposure_shortcut_tests {
     /// A box's exposure by the blast's collider table and the cell walk is, bit for bit, the exposure by
     /// `clip_world`'s rays: among full blocks, partial shapes (slabs, fences, panes), blocks without a collision
     /// shape (grass, water), contextual shapes (scaffolding, powder snow) and open air, for boxes of an item's,
-    /// a primed TNT's and a mob's size, near and far, and past the table's reach.
+    /// a primed TNT's and a mob's size, near and far, past the table's reach, resting on the floor and on cell
+    /// borders, and with a block written between two centres of one cell (which keep the table's columns).
     #[test]
     #[ignore = "daily"]
     fn exposure_by_the_table_and_the_cell_walk_is_the_rays_exposure() {
@@ -3770,17 +3780,27 @@ mod exposure_shortcut_tests {
             (seed >> 11) as f64 / (1u64 << 53) as f64
         };
         let (mut partial, mut open, mut hidden) = (0, 0, 0);
-        for center in [
-            [16.5, 201.06, 14.5],
-            [11.0, 204.5, 11.0],
-            [19.3, 202.2, 19.7],
-            [13.5, 201.5, 9.5],
-            [16.5, 230.0, 16.5],
+        for (center, write) in [
+            ([16.5, 201.06, 14.5], ""),
+            ([16.7, 201.3, 14.2], ""),
+            ([16.6, 201.2, 14.4], "setblock 15 202 14 stone"),
+            ([11.0, 204.5, 11.0], ""),
+            ([19.3, 202.2, 19.7], ""),
+            ([13.5, 201.5, 9.5], ""),
+            ([16.5, 230.0, 16.5], ""),
         ] {
+            assert!(write.is_empty() || game.run_command(write), "{write}");
             for k in 0..500 {
                 let reach = if k % 5 == 0 { 30.0 } else { 14.0 };
                 let half = [0.125, 0.49, 0.3][k % 3];
-                let feet: [f64; 3] = std::array::from_fn(|i| center[i] + (next() - 0.5) * reach);
+                let mut feet: [f64; 3] =
+                    std::array::from_fn(|i| center[i] + (next() - 0.5) * reach);
+                if k % 4 == 0 {
+                    feet[1] = 201.0;
+                }
+                if k % 7 == 0 {
+                    feet = [feet[0].round() + half, feet[1], feet[2].round()];
+                }
                 let min = [feet[0] - half, feet[1], feet[2] - half];
                 let max = [
                     feet[0] + half,

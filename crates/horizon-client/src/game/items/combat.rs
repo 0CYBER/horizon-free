@@ -71,18 +71,17 @@ impl CombatTracker {
         self.last_hurt_by_player = Some((credit, now));
     }
 }
-/// The blocks that may collide (`BlockCollisionRegistry::may_collide`) in a box around one blast centre, as a
-/// summed table: whether a smaller box holds none is eight lookups, not one per block. Built at the third entity
-/// box asked about the same centre; trusted while the stamps of the sections it covers are unchanged.
+/// The blocks that may collide (`BlockCollisionRegistry::may_collide`) in a box around a blast centre, as a bit
+/// per block. Used from the third entity box asked about the same centre; a column is read when first asked about,
+/// and trusted while the box stays where it is and the stamps of the sections it covers are unchanged.
 #[derive(Default)]
 pub(super) struct AirMemo {
     pub(super) center: [f64; 3],
     pub(super) asked: u32,
-    pub(super) built: bool,
     pub(super) lo: [i32; 3],
-    /// `World::section_stamps` of the table's box when it was built.
+    /// `World::section_stamps` of the table's box when its columns were forgotten.
     pub(super) stamps: Vec<Option<(u64, u32)>>,
-    pub(super) table: horizon_core::geometry::SummedVolume,
+    pub(super) table: horizon_core::geometry::ColumnMask,
 }
 
 #[derive(Default)]
@@ -230,7 +229,7 @@ pub(super) struct CombatTracker {
     /// `.isInWater`): paintings, item frames and cushions ignore it
     /// (`BlockAttachedEntity.ignoreExplosion`).
     pub(super) explosion_in_water: bool,
-    /// `Game::collider_memo`'s count of the blocks that may collide around the blast centre now asked about
+    /// `Game::collider_memo`'s table of the blocks that may collide around the blast centre now asked about
     pub(super) air_memo: std::cell::RefCell<AirMemo>,
     /// The blast now going off comes from a primed TNT, creeper, wither
     /// skull, wither or TNT minecart, the sources that empty a hive they
