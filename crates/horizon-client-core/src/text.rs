@@ -1146,7 +1146,7 @@ fn style_json_with(
                 ClickEvent::CopyToClipboard(value) => {
                     json!({ "action": "copy_to_clipboard", "value": value })
                 }
-                ClickEvent::RunCommand(command) => {
+                ClickEvent::RunCommand(command) | ClickEvent::Profiler(command) => {
                     json!({ "action": "run_command", "command": command })
                 }
                 // ClickEvent.ShowDialog.CODEC: the dialog the server sent it with.
@@ -1161,9 +1161,6 @@ fn style_json_with(
                         event["payload"] = horizon_core::json_nbt::tag_to_json(payload).ok()?;
                     }
                     event
-                }
-                ClickEvent::Profiler(command) => {
-                    json!({ "action": "run_command", "command": command })
                 }
                 ClickEvent::OpenFile(path) => json!({ "action": "open_file", "path": path }),
             })
