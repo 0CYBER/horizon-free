@@ -824,7 +824,6 @@ impl Launcher {
                 .iter()
                 .map(|i| Entry {
                     id: i.id.clone(),
-                    hash: String::new(),
                     slot: slot(i).to_owned(),
                     names: [("en_us".to_owned(), title_case(&i.id))].into(),
                     ..Default::default()
