@@ -717,7 +717,10 @@ pub trait Catalogue {
     fn versions(&self, id: &str) -> Result<Option<Vec<CatalogueVersion>>, String>;
 }
 
+type ManifestProbe<'a> = dyn FnMut(&ResolvedDep) -> Result<Option<Vec<Requirement>>, String> + 'a;
+
 struct ResolveCtx<'a> {
+    probe: &'a mut ManifestProbe<'a>,
     selected: std::collections::HashMap<&'a str, &'a Node>,
     chosen: std::collections::HashMap<&'a str, &'a Node>,
     installed: std::collections::HashMap<&'a str, &'a InstalledMod>,
@@ -849,28 +852,36 @@ impl ResolveCtx<'_> {
                 req.id, req.requirement, req.id
             )
         })?;
-        let picked = versions
-            .iter()
-            .find(|v| req.matches(&v.version, Some(&v.sha256)))
-            .ok_or_else(|| {
-                format!(
-                    "{owner} requires {} {}, but Horizon's registry has no matching version of {}.",
-                    req.id, req.requirement, req.id
-                )
-            })?;
-        let node = Node {
-            id: req.id.clone(),
-            version: picked.version.clone(),
-            sha256: Some(picked.sha256.clone()),
-            requirements: picked.requirements.clone(),
-        };
-        self.visit(&node, stack)?;
-        self.install.push(ResolvedDep {
-            id: node.id,
-            version: node.version,
-            sha256: picked.sha256.clone(),
-        });
-        Ok(())
+        for candidate in versions {
+            if !req.matches(&candidate.version, Some(&candidate.sha256)) {
+                continue;
+            }
+            let dep = ResolvedDep {
+                id: req.id.clone(),
+                version: candidate.version,
+                sha256: candidate.sha256,
+            };
+            // Only a proven mismatch skips a candidate. An unverified download
+            // aborts planning, and the original range and hash still apply.
+            let Some(extra) = (self.probe)(&dep)? else {
+                continue;
+            };
+            let mut requirements = candidate.requirements;
+            requirements.extend(extra);
+            let node = Node {
+                id: dep.id.clone(),
+                version: dep.version.clone(),
+                sha256: Some(dep.sha256.clone()),
+                requirements,
+            };
+            self.visit(&node, stack)?;
+            self.install.push(dep);
+            return Ok(());
+        }
+        Err(format!(
+            "{owner} requires {} {}, but Horizon's registry has no matching version of {}.",
+            req.id, req.requirement, req.id
+        ))
     }
 }
 
@@ -885,7 +896,20 @@ pub fn resolve_plan(
     chosen: &[Node],
     catalogue: &dyn Catalogue,
 ) -> Result<Plan, String> {
+    plan_with_fetcher(selected, installed, chosen, catalogue, |_| {
+        Ok(Some(Vec::new()))
+    })
+}
+
+fn plan_with_fetcher(
+    selected: &[Node],
+    installed: &[InstalledMod],
+    chosen: &[Node],
+    catalogue: &dyn Catalogue,
+    mut probe: impl FnMut(&ResolvedDep) -> Result<Option<Vec<Requirement>>, String>,
+) -> Result<Plan, String> {
     let mut ctx = ResolveCtx {
+        probe: &mut probe,
         selected: selected.iter().map(|n| (n.id.as_str(), n)).collect(),
         chosen: chosen.iter().map(|n| (n.id.as_str(), n)).collect(),
         installed: installed.iter().map(|m| (m.id.as_str(), m)).collect(),
@@ -965,38 +989,6 @@ impl Catalogue for RegistryCatalogue {
     }
 }
 
-/// Resolves `selected_nodes` against `installed` and `catalogue`, fetching each planned registry
-/// dependency through `fetch_manifest` so its own manifest requirements are resolved too.
-fn plan_with_fetcher(
-    selected_nodes: &[Node],
-    installed: &[InstalledMod],
-    catalogue: &dyn Catalogue,
-    mut fetch_manifest: impl FnMut(&ResolvedDep) -> Result<Vec<Requirement>, String>,
-) -> Result<Plan, String> {
-    let mut fetched: Vec<Node> = Vec::new();
-    loop {
-        let plan = resolve_plan(selected_nodes, installed, &fetched, catalogue)?;
-        let pending: Vec<ResolvedDep> = plan
-            .install
-            .iter()
-            .filter(|d| !fetched.iter().any(|n| n.id == d.id))
-            .cloned()
-            .collect();
-        if pending.is_empty() {
-            return Ok(plan);
-        }
-        for dep in pending {
-            let requirements = fetch_manifest(&dep)?;
-            fetched.push(Node {
-                id: dep.id.clone(),
-                version: dep.version.clone(),
-                sha256: Some(dep.sha256.clone()),
-                requirements,
-            });
-        }
-    }
-}
-
 /// The plan for installing `selected` into `home`: every required mod resolved and, for a
 /// registry mod that must be installed, downloaded and checked against the registry index so
 /// that what its manifest itself requires is in the plan too. Nothing in `home` changes: the
@@ -1014,29 +1006,48 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
     if selected_nodes.iter().all(|n| n.requirements.is_empty()) {
         return Ok(Plan::default());
     }
+    let _game = crate::game_shader_api::for_home(home);
     let installed = installed_mods(home);
     let folder = unique_scratch("registry-requirements");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let plan = plan_with_fetcher(&selected_nodes, &installed, &RegistryCatalogue, |dep| {
-        let dir = folder.join(format!("{}-{}", dep.id, dep.version));
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = crate::browser::horizon::fetch_verified(
-            &dep.id,
-            &dep.version,
-            &dep.sha256,
-            &dir,
-            &|_, _| {},
-        )?;
-        let package = horizon_platform::mod_package::Package::read(&path)
-            .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
-        if package.manifest.id != dep.id || package.manifest.version != dep.version {
-            return Err(format!(
-                "{} {}: the registry file is {} {}, not the mod the index lists.",
-                dep.id, dep.version, package.manifest.id, package.manifest.version
-            ));
-        }
-        Ok(requirements_of(&package.manifest))
-    });
+    let mut refused = std::collections::HashSet::new();
+    let plan = plan_with_fetcher(
+        &selected_nodes,
+        &installed,
+        &[],
+        &RegistryCatalogue,
+        |dep| {
+            let dir = folder.join(format!("{}-{}", dep.id, dep.version));
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let path = crate::browser::horizon::fetch_verified(
+                &dep.id,
+                &dep.version,
+                &dep.sha256,
+                &dir,
+                &|_, _| {},
+            )?;
+            let package = horizon_platform::mod_package::Package::read(&path)
+                .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
+            if package.manifest.id != dep.id || package.manifest.version != dep.version {
+                return Err(format!(
+                    "{} {}: the registry file is {} {}, not the mod the index lists.",
+                    dep.id, dep.version, package.manifest.id, package.manifest.version
+                ));
+            }
+            if crate::browser::horizon::dependency_refused(
+                &dep.id,
+                &dep.version,
+                &dep.sha256,
+                &package,
+                &path,
+                refused.contains(&dep.id),
+            )? {
+                refused.insert(dep.id.clone());
+                return Ok(None);
+            }
+            Ok(Some(requirements_of(&package.manifest)))
+        },
+    );
     let _ = fs::remove_dir_all(&folder);
     plan
 }

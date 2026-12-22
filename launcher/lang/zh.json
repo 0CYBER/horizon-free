@@ -2127,5 +2127,8 @@
   "The build tools weren't installed: {status} {last}": "构建工具没有安装成功：{status} {last}",
   "Tailscale isn't installed.": "Tailscale 尚未安装。",
   "Your user name isn't known (USER is unset).": "无法确定你的用户名（USER 未设置）。",
-  "Tailscale's sign-in didn't finish: {problem}": "Tailscale 登录没有完成：{problem}"
+  "Tailscale's sign-in didn't finish: {problem}": "Tailscale 登录没有完成：{problem}",
+  "Could not verify the mod SDK for this game. Try again.": "无法验证此游戏版本的模组 SDK。请重试。",
+  "This mod is incompatible with Horizon {build}.": "此模组与 Horizon {build} 不兼容。",
+  "{mod} {version} cannot be installed for this game.": "无法为此游戏版本安装 {mod} {version}。"
 }

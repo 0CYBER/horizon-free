@@ -314,7 +314,10 @@ impl Launcher {
         let everything = self.mods.everything || self.mods.browse.filters.other_version();
         self.mods.browse.request += 1;
         let request = self.mods.browse.request;
+        let instance_home = self.mods.home();
         std::thread::spawn(move || {
+            let _game = (p.source == SourceId::Horizon)
+                .then(|| horizon_launcher::game_shader_api::for_home(&instance_home));
             let Some(source) = browser::source(p.source) else {
                 return;
             };

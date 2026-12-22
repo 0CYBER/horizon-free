@@ -2014,5 +2014,8 @@
   "The build tools weren't installed: {status} {last}": "The build tools weren't installed: {status} {last}",
   "Tailscale isn't installed.": "Tailscale isn't installed.",
   "Your user name isn't known (USER is unset).": "Your user name isn't known (USER is unset).",
-  "Tailscale's sign-in didn't finish: {problem}": "Tailscale's sign-in didn't finish: {problem}"
+  "Tailscale's sign-in didn't finish: {problem}": "Tailscale's sign-in didn't finish: {problem}",
+  "Could not verify the mod SDK for this game. Try again.": "Could not verify the mod SDK for this game. Try again.",
+  "This mod is incompatible with Horizon {build}.": "This mod is incompatible with Horizon {build}.",
+  "{mod} {version} cannot be installed for this game.": "{mod} {version} cannot be installed for this game."
 }

@@ -366,6 +366,8 @@ impl Browser {
                     let current = selected.filter(|b| b.commit == *id);
                     let result = if blocked {
                         Verdict::Unchecked
+                    } else if current.is_some() && wasm::listed(v).is_some() {
+                        Verdict::Incompatible
                     } else {
                         let other = others.get(id);
                         let sdk = current
@@ -400,6 +402,8 @@ impl Browser {
 
 /// Re-resolve the instance and revalidate the offer against the current verified index before
 /// installation. Never silently substitute a newer release, build or a different kind of mod.
+/// A content mod's own file decides whether this build loads it: when it can't, the newest
+/// older release that can is installed.
 pub fn install(
     offer: &Offer,
     home: &Path,
@@ -411,6 +415,7 @@ pub fn install(
     if instance.home != home {
         return Err(changed());
     }
+    let _game = crate::game_shader_api::for_home(home);
     let browser = Browser::new(Some(&instance))?;
     if browser.offer(&offer.0.project).as_ref() != Some(offer) {
         return Err(changed());
@@ -431,6 +436,13 @@ pub fn install(
         }
         Ok(())
     };
+    if !offer.native() {
+        let unchanged = || {
+            let (lock, current) = crate::instances::lock_selected()?;
+            check_fit(&current).map(|()| lock)
+        };
+        return install_planned(&loaded.index, &loaded.files, p, home, unchanged, progress);
+    }
     // Check before any original-jar download without holding instances.lock across network I/O,
     // then lock the instances store right before publishing so pin changes stay serialized with
     // the file, settings and receipt commit.

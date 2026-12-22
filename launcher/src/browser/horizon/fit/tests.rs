@@ -49,7 +49,9 @@ fn native_table(dir: &Path, version: &str, table: Option<String>) -> Index {
     v.capabilities = Default::default();
     v.requires.clear();
     v.file.name = "hud.hmod".into();
-    v.file.url = format!("file://{}", path.display());
+    // The index drops a URL that isn't `file:///`, as a Windows path's `C:\` would be.
+    let slashed = path.display().to_string().replace('\\', "/");
+    v.file.url = format!("file:///{}", slashed.trim_start_matches('/'));
     v.file.size = fs::metadata(&path).unwrap().len();
     v.file.sha256 = index::sha256_file(&path).unwrap();
     v.file.signature = None;

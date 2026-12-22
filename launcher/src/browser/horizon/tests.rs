@@ -3029,62 +3029,7 @@ fn version_picker_skips_incompatible_wasm_and_install_checks_legacy_index_downlo
     let dir = scratch("wasm-legacy-index-install");
     let home = dir.join("home");
     fs::create_dir_all(&home).unwrap();
-    // Minimal valid Wasm module importing `ClientHost::clipboard_text#00000000000000ff`.
-    let module: Vec<u8> = {
-        let mut out = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-        let mut section = |id: u8, body: &[u8]| {
-            out.push(id);
-            let mut len = body.len();
-            loop {
-                let mut byte = (len & 0x7f) as u8;
-                len >>= 7;
-                if len != 0 {
-                    byte |= 0x80;
-                }
-                out.push(byte);
-                if len == 0 {
-                    break;
-                }
-            }
-            out.extend_from_slice(body);
-        };
-        let encode_str = |s: &str, buf: &mut Vec<u8>| {
-            buf.push(s.len() as u8);
-            buf.extend_from_slice(s.as_bytes());
-        };
-        // Custom section `dylink.0` with MemInfo(0, 0, 0, 0).
-        let mut dylink = Vec::new();
-        encode_str("dylink.0", &mut dylink);
-        dylink.extend_from_slice(&[1, 4, 0, 0, 0, 0]);
-        section(0, &dylink);
-        // Type section: 1 func type `() -> ()`.
-        section(1, &[1, 0x60, 0, 0]);
-        // Import section: `env::memory` (memory 1) + `horizon::ClientHost::clipboard_text#00000000000000ff` (func 0).
-        let mut imports = vec![2];
-        encode_str("env", &mut imports);
-        encode_str("memory", &mut imports);
-        imports.extend_from_slice(&[0x02, 0x00, 0x01]);
-        encode_str("horizon", &mut imports);
-        encode_str("ClientHost::clipboard_text#00000000000000ff", &mut imports);
-        imports.extend_from_slice(&[0x00, 0x00]);
-        section(2, &imports);
-        // Function section: 3 functions of type 0.
-        section(3, &[3, 0, 0, 0]);
-        // Export section: `horizon_layout` (1), `horizon_in` (2), `horizon_hook` (3).
-        let mut exports = vec![3];
-        for (idx, name) in [
-            (1u8, "horizon_layout"),
-            (2, "horizon_in"),
-            (3, "horizon_hook"),
-        ] {
-            encode_str(name, &mut exports);
-            exports.extend_from_slice(&[0x00, idx]);
-        }
-        section(7, &exports);
-        // Code section: 3 empty bodies.
-        section(10, &[3, 2, 0, 0x0b, 2, 0, 0x0b, 2, 0, 0x0b]);
-        out
-    };
+    let module = wasm_importing("ClientHost::clipboard_text#00000000000000ff");
     let manifest = format!(
         "id = \"bad_wasm\"\nname = \"Bad Wasm\"\nversion = \"1.0.0\"\napi = \"0.2\"\n\
          capabilities = [\"registries\"]\n[wasm]\nsha512 = \"{}\"\ntoolchain = \"1.99.1\"\n\
@@ -3155,4 +3100,60 @@ fn version_picker_skips_incompatible_wasm_and_install_checks_legacy_index_downlo
         "reused incompatible Wasm mod must not be re-enabled"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+pub(super) fn wasm_importing(import: &str) -> Vec<u8> {
+    let mut out = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    let mut section = |id: u8, body: &[u8]| {
+        out.push(id);
+        let mut len = body.len();
+        loop {
+            let mut byte = (len & 0x7f) as u8;
+            len >>= 7;
+            if len != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if len == 0 {
+                break;
+            }
+        }
+        out.extend_from_slice(body);
+    };
+    let encode_str = |s: &str, buf: &mut Vec<u8>| {
+        buf.push(s.len() as u8);
+        buf.extend_from_slice(s.as_bytes());
+    };
+    // Custom section `dylink.0` with MemInfo(0, 0, 0, 0).
+    let mut dylink = Vec::new();
+    encode_str("dylink.0", &mut dylink);
+    dylink.extend_from_slice(&[1, 4, 0, 0, 0, 0]);
+    section(0, &dylink);
+    // Type section: 1 func type `() -> ()`.
+    section(1, &[1, 0x60, 0, 0]);
+    // Import section: `env::memory` (memory 1) + `the named Horizon import` (func 0).
+    let mut imports = vec![2];
+    encode_str("env", &mut imports);
+    encode_str("memory", &mut imports);
+    imports.extend_from_slice(&[0x02, 0x00, 0x01]);
+    encode_str("horizon", &mut imports);
+    encode_str(import, &mut imports);
+    imports.extend_from_slice(&[0x00, 0x00]);
+    section(2, &imports);
+    // Function section: 3 functions of type 0.
+    section(3, &[3, 0, 0, 0]);
+    // Export section: `horizon_layout` (1), `horizon_in` (2), `horizon_hook` (3).
+    let mut exports = vec![3];
+    for (idx, name) in [
+        (1u8, "horizon_layout"),
+        (2, "horizon_in"),
+        (3, "horizon_hook"),
+    ] {
+        encode_str(name, &mut exports);
+        exports.extend_from_slice(&[0x00, idx]);
+    }
+    section(7, &exports);
+    // Code section: 3 empty bodies.
+    section(10, &[3, 2, 0, 0x0b, 2, 0, 0x0b, 2, 0, 0x0b]);
+    out
 }

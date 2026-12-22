@@ -1007,6 +1007,42 @@ fn installed_mods_reports_what_the_game_finds_and_what_is_on() {
 }
 
 #[test]
+fn github_plan_skips_a_mismatch_before_pinning_but_keeps_exact_pins_and_errors() {
+    let catalogue = FakeCatalogue(vec![(
+        "lib".into(),
+        vec![
+            cver("1.2.0", "new", vec![req("unavailable", "*")]),
+            cver("1.1.0", "old", vec![]),
+        ],
+    )]);
+    let selected = [mnode("zoom", "0.1.0", vec![req("lib", "^1")])];
+    let probe = |dep: &ResolvedDep| Ok((dep.sha256 == "old").then(Vec::new));
+    let plan = plan_with_fetcher(&selected, &[], &[], &catalogue, probe).unwrap();
+    assert_eq!(
+        plan.install,
+        [ResolvedDep {
+            id: "lib".into(),
+            version: "1.1.0".into(),
+            sha256: "old".into(),
+        }]
+    );
+    let pinned = [mnode(
+        "zoom",
+        "0.1.0",
+        vec![Requirement::exact("lib", "1.2.0", "new").unwrap()],
+    )];
+    assert!(plan_with_fetcher(&pinned, &[], &[], &catalogue, probe).is_err());
+    let refused = plan_with_fetcher(&selected, &[], &[], &catalogue, |dep| {
+        if dep.sha256 == "new" {
+            Err("bad signature".into())
+        } else {
+            Ok(Some(vec![]))
+        }
+    });
+    assert_eq!(refused.unwrap_err(), "bad signature");
+}
+
+#[test]
 fn plan_with_fetcher_resolves_transitive_requirements_from_fetched_manifests() {
     let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1")]);
     let catalogue = FakeCatalogue(vec![
@@ -1014,12 +1050,12 @@ fn plan_with_fetcher_resolves_transitive_requirements_from_fetched_manifests() {
         ("core".into(), vec![cver("1.2.0", "sha-core12", vec![])]),
     ]);
     let mut fetched_ids = Vec::new();
-    let plan = plan_with_fetcher(&[zoom], &[], &catalogue, |dep| {
+    let plan = plan_with_fetcher(&[zoom], &[], &[], &catalogue, |dep| {
         fetched_ids.push(dep.id.clone());
-        Ok(match dep.id.as_str() {
+        Ok(Some(match dep.id.as_str() {
             "lib" => vec![req("core", "^1")],
             _ => Vec::new(),
-        })
+        }))
     })
     .unwrap();
     assert_eq!(fetched_ids, ["lib", "core"]);
