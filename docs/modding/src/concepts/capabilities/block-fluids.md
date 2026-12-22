@@ -66,6 +66,12 @@ Changes exchange one item, splitting the changed item from a larger stack.
 
 Vanilla buckets expose one 1000 mB tank. Empty buckets accept plain water or lava
 and become filled buckets; filled buckets drain whole and become empty buckets.
+A glass bottle exposes one 333 mB tank: it takes plain water whole and becomes a
+water potion, and a water potion drains whole back to a glass bottle. Other
+potions hold no fluid and accept none. A water cauldron's levels are 333, 666,
+and 1000 mB, so a bottle fills from or drains to the first two levels only; the
+top step is 334 mB and a 333 mB bottle transfer there refuses whole rather than
+rounding.
 `move_resources` transfers between item and block handlers: a full cauldron can
 fill a bucket in a player slot, but a cauldron holding two levels cannot.
 

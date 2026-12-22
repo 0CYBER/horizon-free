@@ -249,6 +249,8 @@ mod tests {
             "minecraft:bucket",
             "minecraft:water_bucket",
             "minecraft:lava_bucket",
+            "minecraft:glass_bottle",
+            "minecraft:potion",
         ] {
             assert!(
                 builtin(ProvidedBy::Item, mod_api::ITEM_FLUIDS.name, kind),
@@ -259,6 +261,7 @@ mod tests {
             "minecraft:milk_bucket",
             "minecraft:powder_snow_bucket",
             "minecraft:cod_bucket",
+            "minecraft:splash_potion",
         ] {
             assert!(
                 !builtin(ProvidedBy::Item, mod_api::ITEM_FLUIDS.name, kind),

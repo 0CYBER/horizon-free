@@ -1,0 +1,1 @@
+horizon-client game::native_item_places::tests::a_glass_bottle_fills_and_empties_whole_through_its_place_and_splits_off_its_stack lib daily resources

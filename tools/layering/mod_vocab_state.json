@@ -199,6 +199,11 @@
     "category": "immutable lookup cache",
     "reason": "Three vanilla bucket identifiers resolved once; no live registration or world state."
   },
+  "block/fluid_capability.rs::BOTTLE_IDS": {
+    "type": "std::sync::LazyLock<[crate::Identifier;2]>",
+    "category": "immutable lookup cache",
+    "reason": "Two vanilla bottle identifiers resolved once; no live registration or world state."
+  },
   "parts/datapack_registries.rs::PROCESS_DECLARATIONS": {
     "type": "OnceLock<Vec<DatapackRegistryDeclaration>>",
     "category": "test-support",

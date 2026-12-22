@@ -7,6 +7,7 @@ use crate::{
     BlockSide, CapabilityKey, DataLoadContext, FluidIdentity, FluidKey, ItemCapabilityKey,
     ItemPlace, ItemResource, ItemStack, ResourceHandler, ServerHost, Transaction,
 };
+use horizon_core::nbt::{Compound, JavaString, Tag};
 use std::{fmt, marker::PhantomData};
 
 /// An amount of one fluid, as NeoForge's `FluidStack`: its registered or unresolved
@@ -303,10 +304,25 @@ impl ResourceHandler<FluidResource> for GameFluids {
 /// one, so from a stack of more than one the changed item splits off. The game answers it for
 /// the empty bucket and every game-registered filled bucket (NeoForge's `BucketResourceHandler`):
 /// one tank of a bucket, filled and drained whole, an empty bucket taking any plain fluid that
-/// has a bucket (`TagsHost::fluid_bucket`).
+/// has a bucket (`TagsHost::fluid_bucket`). It also answers the glass bottle and the potion: a
+/// glass bottle takes 333 mB of plain water whole and becomes a water bottle, and a water bottle
+/// drains whole back to a glass bottle; other potions hold nothing and take nothing.
 pub const ITEM_FLUIDS: ItemCapabilityKey<dyn ResourceHandler<FluidResource>> = ItemCapabilityKey {
     name: "horizon:item_fluids",
     default: Some(|host, place, stack| {
+        let glass = host.item_key(&BOTTLE_IDS[0]);
+        let potion = host.item_key(&BOTTLE_IDS[1]);
+        let water = host.fluid_key("minecraft:water");
+        if let (Some(glass), Some(potion), Some(water)) = (glass, potion, water)
+            && (stack.item() == glass || stack.item() == potion)
+        {
+            return Some(Box::new(GameBottle {
+                place: place.clone(),
+                glass,
+                potion,
+                water,
+            }) as Box<dyn ResourceHandler<FluidResource>>);
+        }
         let empty = host.item_key(&BUCKET_IDS[0])?;
         if stack.item() != empty && host.bucket_fluid(stack.item()).is_none() {
             return None;
@@ -330,13 +346,26 @@ static BUCKET_IDS: std::sync::LazyLock<[crate::Identifier; 3]> = std::sync::Lazy
     .map(|id| crate::Identifier::parse_namespaced(id).expect("vanilla identifier"))
 });
 
-/// Type-only coverage uses the very identifiers resolved by the default bucket provider.
-pub(crate) fn builtin_bucket(item: &str) -> bool {
-    crate::Identifier::parse_namespaced(item).is_some_and(|item| BUCKET_IDS.contains(&item))
+/// Resolve the vanilla bottle identifiers once; lookups thereafter build no strings.
+static BOTTLE_IDS: std::sync::LazyLock<[crate::Identifier; 2]> = std::sync::LazyLock::new(|| {
+    ["minecraft:glass_bottle", "minecraft:potion"]
+        .map(|id| crate::Identifier::parse_namespaced(id).expect("vanilla identifier"))
+});
+
+/// Type-only coverage uses the very identifiers resolved by the default item fluid provider.
+pub(crate) fn builtin_item_fluid(item: &str) -> bool {
+    crate::Identifier::parse_namespaced(item)
+        .is_some_and(|item| BUCKET_IDS.contains(&item) || BOTTLE_IDS.contains(&item))
 }
 
 /// A bucket holds this much, all or nothing.
 const BUCKET: u32 = 1000;
+
+/// A water bottle holds this much, all or nothing: a third of a bucket. A
+/// water cauldron's levels are 333, 666, and 1000 mB, so a bottle fills from
+/// or drains to the first two levels only; the top step is 334 mB and a
+/// 333 mB bottle transfer there refuses whole rather than rounding.
+const BOTTLE: u32 = 333;
 
 /// The game's own [`ITEM_FLUIDS`] for one bucket place.
 struct GameBucket {
@@ -426,6 +455,156 @@ impl ResourceHandler<FluidResource> for GameBucket {
             Some(held) if held == *resource && amount >= BUCKET => {
                 self.exchange(host, tx, self.empty)
             }
+            _ => 0,
+        }
+    }
+}
+
+/// The game's own [`ITEM_FLUIDS`] for one bottle place.
+struct GameBottle {
+    place: ItemPlace,
+    glass: crate::ItemKey,
+    potion: crate::ItemKey,
+    water: FluidKey,
+}
+impl GameBottle {
+    /// Whether `stack` is a water bottle: a potion whose `minecraft:potion_contents`
+    /// names plain `minecraft:water` and nothing else.
+    fn is_water_bottle(&self, stack: &ItemStack) -> bool {
+        if stack.item() != self.potion {
+            return false;
+        }
+        let Some(contents) = stack
+            .components()
+            .and_then(|c| c.as_nbt().get(&JavaString::from("minecraft:potion_contents")))
+        else {
+            return false;
+        };
+        match contents {
+            Tag::String(potion) => potion.to_string_lossy() == "minecraft:water",
+            Tag::Compound(contents) => {
+                contents.len() == 1
+                    && matches!(
+                        contents.get(&JavaString::from("potion")),
+                        Some(Tag::String(potion)) if potion.to_string_lossy() == "minecraft:water"
+                    )
+            }
+            _ => false,
+        }
+    }
+    /// Whether `fluid` is plain water, flowing or still.
+    fn is_plain_water(&self, host: &mut dyn ServerHost, fluid: &FluidResource) -> bool {
+        if fluid.0.has_components() {
+            return false;
+        }
+        let Some(key) = fluid.fluid().key() else {
+            return false;
+        };
+        if key == self.water {
+            return true;
+        }
+        let (Some(id), Some(water)) = (
+            crate::content::registry_keys::fluid_id(key),
+            crate::content::registry_keys::fluid_id(self.water),
+        ) else {
+            return false;
+        };
+        host.fluid_is_same(id, water)
+    }
+}
+impl ResourceHandler<FluidResource> for GameBottle {
+    fn size(&self, _: &mut dyn ServerHost) -> usize {
+        1
+    }
+    fn resource(&self, host: &mut dyn ServerHost, index: usize) -> Option<FluidResource> {
+        if index != 0 {
+            return None;
+        }
+        let stack = self.place.stack(host)?;
+        self.is_water_bottle(&stack)
+            .then(|| FluidResource::of(&FluidStack::new(self.water, 1)))
+    }
+    fn amount(&self, host: &mut dyn ServerHost, index: usize) -> u32 {
+        match self.resource(host, index) {
+            Some(_) => BOTTLE,
+            None => 0,
+        }
+    }
+    fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
+        if index != 0 || !self.is_plain_water(host, resource) {
+            return 0;
+        }
+        let Some(stack) = self.place.stack(host) else {
+            return 0;
+        };
+        if stack.item() == self.glass || self.is_water_bottle(&stack) {
+            BOTTLE
+        } else {
+            0
+        }
+    }
+    fn insert(
+        &self,
+        host: &mut dyn ServerHost,
+        tx: &Transaction,
+        index: usize,
+        resource: &FluidResource,
+        amount: u32,
+    ) -> u32 {
+        if index != 0 || amount < BOTTLE || !self.is_plain_water(host, resource) {
+            return 0;
+        }
+        let empty = self
+            .place
+            .stack(host)
+            .is_some_and(|stack| stack.item() == self.glass);
+        if !empty {
+            return 0;
+        }
+        let mut water = ItemStack::of(self.potion);
+        let mut contents = Compound::new();
+        contents.insert(
+            JavaString::from("potion"),
+            Tag::String(JavaString::from("minecraft:water")),
+        );
+        if water
+            .set_component_value("minecraft:potion_contents", Tag::Compound(contents))
+            .is_err()
+        {
+            return 0;
+        }
+        let full = ItemResource::of(&water);
+        match self.place.exchange(host, tx, &full, 1) {
+            1 => BOTTLE,
+            _ => 0,
+        }
+    }
+    fn extract(
+        &self,
+        host: &mut dyn ServerHost,
+        tx: &Transaction,
+        index: usize,
+        resource: &FluidResource,
+        amount: u32,
+    ) -> u32 {
+        // Extraction answers only the held resource itself, `minecraft:water`
+        // as `resource` reports it; flowing water is accepted on insert only.
+        if index != 0
+            || amount < BOTTLE
+            || *resource != FluidResource::of(&FluidStack::new(self.water, 1))
+        {
+            return 0;
+        }
+        let held = self
+            .place
+            .stack(host)
+            .is_some_and(|stack| self.is_water_bottle(&stack));
+        if !held {
+            return 0;
+        }
+        let glass = ItemResource::of(&ItemStack::of(self.glass));
+        match self.place.exchange(host, tx, &glass, 1) {
+            1 => BOTTLE,
             _ => 0,
         }
     }
