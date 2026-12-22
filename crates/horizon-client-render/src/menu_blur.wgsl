@@ -3,7 +3,7 @@
 struct Blur {
     // InSize (pixels), BlurDir.
     size_dir: vec4<f32>,
-    // Radius, unused, unused, unused.
+    // Radius (a half where half-size blur halves an odd one), unused, unused, unused.
     radius: vec4<f32>,
 }
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -22,11 +22,16 @@ struct Out {
 }
 @fragment fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let step = blur.size_dir.zw / blur.size_dir.xy;
-    let radius = round(blur.radius.x);
+    let radius = floor(blur.radius.x);
     var blurred = vec4(0.0);
     for (var a = -radius + 0.5; a <= radius; a += 2.0) {
         blurred += textureSampleLevel(src, samp, in.uv + step * a, 0.0);
     }
     blurred += textureSampleLevel(src, samp, in.uv + step * radius, 0.0) / 2.0;
-    return blurred / (radius + 0.5);
+    // The part of a pixel left over, from the next pixel out on each side.
+    let rest = blur.radius.x - radius;
+    let edge = step * (radius + 1.0);
+    blurred += (textureSampleLevel(src, samp, in.uv + edge, 0.0)
+        + textureSampleLevel(src, samp, in.uv - edge, 0.0)) * (rest / 2.0);
+    return blurred / (radius + 0.5 + rest);
 }

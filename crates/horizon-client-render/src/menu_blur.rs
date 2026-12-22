@@ -5,7 +5,8 @@
 //! frame's own (gamma) values, as vanilla's main target does, and needs a
 //! swapchain that can be copied from.
 //!
-//! On a software adapter (WARP, llvmpipe) the rounds run at half the frame's
+//! On a software adapter (WARP, llvmpipe) and on integrated GPUs other than
+//! Apple's the rounds run at half the frame's
 //! width and height with half the radius: the same blur, a quarter of the
 //! pixels. At full size they took 250 ms of a CPU per frame at 1440x900, and
 //! every blurred menu ran at 3 FPS (#5185).
@@ -39,16 +40,16 @@ pub struct MenuBlur {
     targets: Vec<(wgpu::Texture, wgpu::TextureView)>,
     size: [u32; 2],
     format: wgpu::TextureFormat,
-    /// Blur at half size (`new`'s `software`).
+    /// Blur at half size (`new`'s `half`).
     half: bool,
     /// The frame size its targets had no room at (#13624): not tried again there until
     /// `release`.
     no_room: Option<[u32; 2]>,
 }
 impl MenuBlur {
-    /// `format` is the swapchain's; the blur works in its non-sRGB view. `software`:
-    /// the adapter renders on the CPU, so the blur runs at half size.
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, software: bool) -> Self {
+    /// `format` is the swapchain's; the blur works in its non-sRGB view. `half`:
+    /// the adapter is slow at it, so the blur runs at half size.
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, half: bool) -> Self {
         let format = format.remove_srgb_suffix();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Menu blur"),
@@ -142,7 +143,7 @@ impl MenuBlur {
             targets: Vec::new(),
             size: [0, 0],
             format,
-            half: software,
+            half,
             no_room: None,
         }
     }
@@ -273,6 +274,8 @@ impl MenuBlur {
             return;
         }
         let work = self.work_size(size);
+        // Halved after rounding, so each strength keeps a kernel of its own at half size.
+        let radius = radius.round_ties_even();
         let radius = if self.half { radius / 2.0 } else { radius };
         if self.half {
             // A radius of 0 samples each half-size pixel's 2x2 block at its shared
@@ -373,12 +376,14 @@ impl MenuBlur {
 mod tests {
     use super::*;
 
-    /// A frame of hard stripes, blurred, read back.
+    /// A frame of hard stripes `stripe` pixels wide, blurred, read back.
     fn blurred(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         blur: &mut MenuBlur,
         size: [u32; 2],
+        radius: f32,
+        stripe: u32,
     ) -> Vec<u8> {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let extent = wgpu::Extent3d {
@@ -387,7 +392,13 @@ mod tests {
             depth_or_array_layers: 1,
         };
         let stripes: Vec<u8> = (0..size[0] * size[1])
-            .flat_map(|i| if i % 4 < 2 { [255; 4] } else { [0, 0, 0, 255] })
+            .flat_map(|i| {
+                if i % (2 * stripe) < stripe {
+                    [255; 4]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            })
             .collect();
         let frame = wgpu::util::DeviceExt::create_texture_with_data(
             device,
@@ -416,7 +427,16 @@ mod tests {
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         let view = frame.create_view(&Default::default());
-        blur.apply(device, queue, &mut encoder, &frame, &view, size, 2.0, None);
+        blur.apply(
+            device,
+            queue,
+            &mut encoder,
+            &frame,
+            &view,
+            size,
+            radius,
+            None,
+        );
         encoder.copy_texture_to_buffer(
             frame.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -445,11 +465,11 @@ mod tests {
         };
         let mut blur = MenuBlur::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, false);
         let size = [64, 8];
-        let first = blurred(&device, &queue, &mut blur, size);
+        let first = blurred(&device, &queue, &mut blur, size, 2.0, 2);
         // The stripes are blurred into greys.
         assert!(first.chunks(4).any(|p| p[0] != 0 && p[0] != 255));
         blur.release();
-        assert_eq!(blurred(&device, &queue, &mut blur, size), first);
+        assert_eq!(blurred(&device, &queue, &mut blur, size, 2.0, 2), first);
     }
 
     /// Without the room for its targets (#13624) the blur leaves the frame as drawn and keeps
@@ -465,7 +485,7 @@ mod tests {
         let mut blur = MenuBlur::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, false);
         let size = [64, 8];
         crate::gfx::frame_targets::NO_ROOM.set(1);
-        let unblurred = blurred(&device, &queue, &mut blur, size);
+        let unblurred = blurred(&device, &queue, &mut blur, size, 2.0, 2);
         assert_eq!(crate::gfx::frame_targets::NO_ROOM.get(), 0);
         // The stripes as drawn, and nothing that failed is kept.
         assert!(unblurred.chunks(4).all(|p| p[0] == 0 || p[0] == 255));
@@ -474,7 +494,7 @@ mod tests {
         assert!(blur.targets.is_empty());
         // The screen closed; the next one blurs.
         blur.release();
-        let next = blurred(&device, &queue, &mut blur, size);
+        let next = blurred(&device, &queue, &mut blur, size, 2.0, 2);
         assert!(next.chunks(4).any(|p| p[0] != 0 && p[0] != 255));
     }
 
@@ -493,12 +513,16 @@ mod tests {
             &queue,
             &mut MenuBlur::new(&device, format, false),
             size,
+            2.0,
+            2,
         );
         let half = blurred(
             &device,
             &queue,
             &mut MenuBlur::new(&device, format, true),
             size,
+            2.0,
+            2,
         );
         // Away from the edges, both are within a few levels of the stripes' mean grey.
         for row in 0..size[1] as usize {
@@ -508,6 +532,25 @@ mod tests {
                     let v = frame[at];
                     assert!((120..=136).contains(&v), "{name} size: {v} at ({x}, {row})");
                 }
+            }
+        }
+    }
+
+    /// Halving the radius merges no two blur strengths.
+    #[test]
+    fn the_half_size_blur_tells_every_strength_apart() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        let mut blur = MenuBlur::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, true);
+        // Every strength above zero, over one hard edge.
+        let frames: Vec<_> = (1..=10)
+            .map(|r| blurred(&device, &queue, &mut blur, [64, 8], r as f32, 32))
+            .collect();
+        for (i, a) in frames.iter().enumerate() {
+            for b in &frames[i + 1..] {
+                assert_ne!(a, b);
             }
         }
     }
