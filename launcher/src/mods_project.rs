@@ -136,8 +136,8 @@ pub(super) struct Browse {
     pub(super) sort_menu: bool,
     tags: HashMap<(SourceId, PackKind), Tags>,
     tags_asked: HashSet<(SourceId, PackKind)>,
-    /// Images on disk, by URL and size; `None` while they load or when they failed.
-    images: HashMap<(String, u32), Option<PathBuf>>,
+    /// Images on disk, by URL and size: ready, loading in the background, or unavailable.
+    images: HashMap<(String, u32), markdown::ImageState>,
     image_queue: Option<std::sync::mpsc::Sender<(String, u32)>>,
     /// Cached project details (for sidebar dependency preview & reopening).
     details_cache: HashMap<(SourceId, String), Result<Arc<Details>, String>>,
@@ -259,8 +259,14 @@ impl Launcher {
             }
             Loaded::Image(key, path) => {
                 // A refresh that failed (offline) keeps the cached image.
-                if path.is_some() || !matches!(b.images.get(&key), Some(Some(_))) {
-                    b.images.insert(key, path);
+                match path {
+                    Some(p) => {
+                        b.images.insert(key, markdown::ImageState::Ready(p));
+                    }
+                    None if !matches!(b.images.get(&key), Some(markdown::ImageState::Ready(_))) => {
+                        b.images.insert(key, markdown::ImageState::Unavailable);
+                    }
+                    None => {}
                 }
             }
             Loaded::Tags(key, Ok(tags)) => {
@@ -353,9 +359,10 @@ impl Launcher {
         self.mods.browse.open = Some(Opened::new(project, request));
     }
 
-    /// The image of `url` at `size` when it is on disk; else asks for it once. One cached longer
-    /// than `images::FRESH` is shown and asked for again, with its validators.
-    pub(super) fn mods_image(&mut self, url: &str, size: u32) -> Option<PathBuf> {
+    /// The image of `url` at `size`: ready on disk, loading in the background, or unavailable
+    /// (refused by host policy or failed). One cached longer than `images::FRESH` is shown and
+    /// asked for again, with its validators.
+    pub(super) fn mods_image_state(&mut self, url: &str, size: u32) -> markdown::ImageState {
         let key = (url.to_owned(), size);
         if let Some(state) = self.mods.browse.images.get(&key) {
             return state.clone();
@@ -363,18 +370,37 @@ impl Launcher {
         // The launcher's data folder, shared by every instance.
         let home = backend::data_dir();
         if let Some(p) = images::cached(&home, url, size) {
-            self.mods.browse.images.insert(key.clone(), Some(p.clone()));
+            self.mods
+                .browse
+                .images
+                .insert(key.clone(), markdown::ImageState::Ready(p.clone()));
             if images::stale(&home, url, size) {
                 let _ = self.mods_image_queue().send(key);
             }
-            return Some(p);
+            return markdown::ImageState::Ready(p);
         }
-        self.mods.browse.images.insert(key.clone(), None);
         if images::refuse(url).is_some() {
-            return None;
+            self.mods
+                .browse
+                .images
+                .insert(key, markdown::ImageState::Unavailable);
+            return markdown::ImageState::Unavailable;
         }
+        self.mods
+            .browse
+            .images
+            .insert(key.clone(), markdown::ImageState::Loading);
         let _ = self.mods_image_queue().send(key);
-        None
+        markdown::ImageState::Loading
+    }
+
+    /// The image of `url` at `size` when it is on disk; else asks for it once. One cached longer
+    /// than `images::FRESH` is shown and asked for again, with its validators.
+    pub(super) fn mods_image(&mut self, url: &str, size: u32) -> Option<PathBuf> {
+        match self.mods_image_state(url, size) {
+            markdown::ImageState::Ready(p) => Some(p),
+            markdown::ImageState::Loading | markdown::ImageState::Unavailable => None,
+        }
     }
 
     /// The image workers' queue, started the first time an image is asked for.
@@ -1223,7 +1249,11 @@ impl Launcher {
             Tab::Description => match &details {
                 None => centered(tr("Loading…"), &t),
                 Some(Err(e)) => notice(e.clone(), &t),
-                Some(Ok(d)) => div().max_w(px(760.)).child(markdown::render(&d.body, &t)),
+                Some(Ok(d)) => div()
+                    .max_w(px(760.))
+                    .child(markdown::render(&d.body, &t, |url| {
+                        self.mods_image_state(url, images::GALLERY)
+                    })),
             },
             Tab::Gallery => match &details {
                 None => centered(tr("Loading…"), &t),
