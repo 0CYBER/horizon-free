@@ -1074,7 +1074,7 @@ impl Pass {
     fn lower(&mut self, root: &Path, path: &str, whole_module: bool) -> Result<(), String> {
         self.cfg.clear();
         let parsed: syn::Path = syn::parse_str(path).map_err(|e| format!("invalid path: {e}"))?;
-        let mut segments = parsed.segments.iter();
+        let mut segments = parsed.segments.iter().peekable();
         let crate_name = segments.next().ok_or("empty path")?.ident.to_string();
         let (_, lib) = crate::source::crate_root(root, &crate_name)?;
         let mut file = self.load(&lib)?;
@@ -1085,8 +1085,7 @@ impl Pass {
             .to_owned();
         let mut items = self.sources[file].parsed.items.clone();
         let mut module = crate_name;
-        let segments: Vec<_> = segments.collect();
-        for (index, segment) in segments.iter().enumerate() {
+        while let Some(segment) = segments.next() {
             let ident = &segment.ident;
             let child = items.iter().find_map(|item| match item {
                 Item::Mod(value) if value.ident == *ident && !test_only(&value.attrs) => {
@@ -1097,7 +1096,7 @@ impl Pass {
             if let Some(child) = child {
                 self.item(file, &module, &Item::Mod(child.clone()), false);
                 module = format!("{module}::{ident}");
-                if !whole_module && index + 1 == segments.len() {
+                if !whole_module && segments.peek().is_none() {
                     return Ok(());
                 }
                 self.cfg.extend(conditions(&child.attrs));
@@ -1141,8 +1140,7 @@ impl Pass {
             if whole_module {
                 return Err("module not found".into());
             }
-            let rest = &segments[index..];
-            if rest.len() == 1 {
+            let Some(member) = segments.next() else {
                 let selected = items
                     .iter()
                     .find(|item| match item {
@@ -1159,9 +1157,9 @@ impl Pass {
                     .ok_or("item not found")?;
                 self.item(file, &module, selected, false);
                 return Ok(());
-            }
-            if rest.len() == 2 {
-                let member_name = &rest[1].ident;
+            };
+            if segments.next().is_none() {
+                let member_name = &member.ident;
                 let mut found = false;
                 for item in &items {
                     if let Item::Impl(block) = item
