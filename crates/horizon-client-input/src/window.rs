@@ -642,6 +642,20 @@ pub fn settle_created_fullscreen(window: &winit::window::Window, fullscreen: boo
     }
 }
 
+/// Whether exclusive fullscreen can be asked for: winit ignores `Fullscreen::Exclusive` on
+/// Wayland, so a Wayland window asks for borderless on its monitor instead (#22192).
+fn exclusive_fullscreen_askable(exclusive: bool, wayland: bool) -> bool {
+    exclusive && !wayland
+}
+
+fn window_on_wayland(window: &winit::window::Window) -> bool {
+    use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+    matches!(
+        window.display_handle().map(|h| h.as_raw()),
+        Ok(RawDisplayHandle::Wayland(_))
+    )
+}
+
 /// `Window.applyFullscreen`: the fullscreen the window asks for. Exclusive fullscreen takes
 /// `Monitor.getPreferredVideoMode` (the preferred mode if the monitor has it, else the desktop
 /// mode); a monitor with no usable mode falls back to borderless, as vanilla does.
@@ -654,7 +668,7 @@ pub fn fullscreen_request(
     let monitor = window
         .current_monitor()
         .or_else(|| window.primary_monitor());
-    if !exclusive {
+    if !exclusive_fullscreen_askable(exclusive, window_on_wayland(window)) {
         return Fullscreen::Borderless(monitor);
     }
     let Some(monitor) = monitor else {
@@ -838,6 +852,28 @@ mod tests {
     fn the_window_icon_decodes() {
         assert!(decode_icon(horizon_theme::ICON_PNG).is_some());
         assert!(decode_icon(b"not a png").is_none());
+    }
+
+    #[test]
+    fn exclusive_fullscreen_is_askable_only_when_exclusive_and_not_wayland() {
+        assert!(exclusive_fullscreen_askable(true, false));
+        assert!(!exclusive_fullscreen_askable(true, true));
+        assert!(!exclusive_fullscreen_askable(false, false));
+        assert!(!exclusive_fullscreen_askable(false, true));
+    }
+
+    #[test]
+    fn fullscreen_can_be_reentered_after_leaving() {
+        for exclusive in [false, true] {
+            let mut f = FullscreenState::new(true);
+            if exclusive {
+                f.set_exclusive(true);
+            }
+            assert_eq!(f.request(false), Some(false));
+            assert_eq!(f.request(true), Some(true));
+            assert_eq!(f.request(false), Some(false));
+            assert_eq!(f.request(true), Some(true));
+        }
     }
 
     #[test]
