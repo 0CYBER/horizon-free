@@ -660,7 +660,9 @@ impl BlockEntities {
         self.pending.insert(pos, token);
         self.added.push((pos, token, joined));
     }
-    fn wake(&mut self, pos: &Pos) {
+    /// Wakes the block entity at `pos` (or the position it aliases), if it sleeps.
+    pub fn wake(&mut self, pos: &Pos) {
+        let pos = &self.stored(*pos);
         if self.asleep.remove(pos) {
             self.awake_tickers = None;
             self.wake_epoch = self.wake_epoch.wrapping_add(1);
@@ -1213,6 +1215,23 @@ impl BlockEntities {
         let pos = &self.stored(*pos);
         self.asleep.contains(pos)
     }
+    /// Whether any block entity sleeps (a cheap gate for scans that wake them).
+    pub fn any_asleep(&self) -> bool {
+        !self.asleep.is_empty()
+    }
+    /// Wakes the block entity directly below `pos`: a hopper sleeping there
+    /// reads the container above it, so a change up here is a change for it.
+    pub fn wake_below(&mut self, pos: &Pos) {
+        self.wake(&(pos.0, pos.1 - 1, pos.2));
+    }
+    /// Wakes the hoppers a block entity at `pos` can reach: the one below reads
+    /// it, and one beside may be fed by it (a feeder reads the receiver's
+    /// `tickedGameTime`, so the receiver must keep ticking).
+    fn wake_neighbours(&mut self, pos: &Pos) {
+        for (dx, dy, dz) in [(0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+            self.wake(&(pos.0 + dx, pos.1 + dy, pos.2 + dz));
+        }
+    }
     fn replace_taken(&mut self, pos: Pos) {
         if self.out.remove(&pos).is_some() {
             self.replaced.insert(pos);
@@ -1260,6 +1279,7 @@ impl BlockEntities {
         self.note_sign_editor(pos, &entity);
         note_listed(&mut self.listed, pos, Some(&entity));
         self.wake(&pos);
+        self.wake_neighbours(&pos);
         index_chunk(&mut self.by_chunk, pos);
         let old = self.map.insert(pos, entity);
         if new_identity && old.is_some() {
@@ -1306,6 +1326,7 @@ impl BlockEntities {
             self.add(pos);
         }
         self.wake(&pos);
+        self.wake_neighbours(&pos);
         index_chunk(&mut self.by_chunk, pos);
         let entity = self.map.get_or_insert_with(pos, make);
         if absent && matches!(entity, BlockEntity::Mod(_)) {
@@ -1721,6 +1742,7 @@ impl BlockEntities {
     pub fn state_changed(&mut self, pos: Pos, old: u32, new: u32) {
         let pos = self.stored(pos);
         self.wake(&pos);
+        self.wake_neighbours(&pos);
         if self.states.is_empty() || !self.map.contains_key(&pos) {
             return;
         }
@@ -2449,6 +2471,36 @@ mod tests {
             all[idx..].iter().map(|(p, _)| *p).collect::<Vec<_>>(),
             [p1, p2]
         );
+    }
+    #[test]
+    fn a_sleeping_block_entity_wakes_when_a_block_entity_above_or_beside_changes() {
+        let p = (5, 64, 5);
+        let above = (5, 65, 5);
+        let mut b = level();
+        b.insert(p, hopper());
+        let sleep = |b: &mut BlockEntities| {
+            b.sleep(p);
+            assert!(b.is_asleep(&p));
+        };
+        sleep(&mut b);
+        b.insert(above, BlockEntity::Chest(vec![None; 27]));
+        assert!(!b.is_asleep(&p));
+        sleep(&mut b);
+        b.state_changed(above, 1, 1);
+        assert!(!b.is_asleep(&p));
+        sleep(&mut b);
+        b.wake_below(&above);
+        assert!(!b.is_asleep(&p));
+        // A hopper placed beside may feed it: that wakes it too.
+        sleep(&mut b);
+        b.insert((6, 64, 5), hopper());
+        assert!(!b.is_asleep(&p));
+        // One below or further away does not.
+        sleep(&mut b);
+        b.insert((5, 63, 5), hopper());
+        b.insert((7, 64, 5), hopper());
+        b.state_changed((5, 66, 5), 1, 1);
+        assert!(b.is_asleep(&p));
     }
     #[test]
     fn mod_block_entities_are_listed_by_chunk_until_they_go() {

@@ -428,6 +428,9 @@ impl Game<'_> {
         if this.world.game_time % 20 == 0 {
             this.forget_gone_hoppers();
         }
+        this.wake_hoppers_near_vehicles();
+        // Items spawned in the entity pass, after the pickup's wake scan (a laid egg).
+        this.wake_hoppers_near_items();
         // The game's own loop reads the pending-entity set in place; a mod's slot may change it
         // mid-pass, so it keeps the start-of-pass copy.
         let levels = this.tickets.levels();

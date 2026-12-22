@@ -1291,7 +1291,11 @@ impl Game<'_> {
             After::FluidEffects(effects) => self.commit_fluid_effects(*effects),
             After::CauldronData(pos) => self.mark_block_entity_updated(pos),
             After::Changed(pos) => self.container_changed(pos),
-            After::Capabilities(pos) => self.world.capability_generations.invalidate(pos),
+            After::Capabilities(pos) => {
+                self.world.capability_generations.invalidate(pos);
+                // A sleeping hopper below looks the provider up again.
+                self.world.block_entities.wake_below(&pos);
+            }
             After::BreakProgress(breaker, pos, progress) => {
                 self.server_destroy_block_progress(breaker, pos, progress);
             }
