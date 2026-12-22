@@ -9,7 +9,6 @@ description = "The game with a native mod that adds levels, for tools/mod_dimens
 [dependencies]
 horizon-client = { path = "../horizon-client" }
 horizon-mod-api = { path = "../horizon-mod-api" }
-horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
 log = "0.4"
 
 horizon-mod-host = { path = "../horizon-mod-host" }

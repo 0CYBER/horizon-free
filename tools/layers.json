@@ -175,7 +175,6 @@
     "horizon-client -> horizon-shader-api",
     "horizon-client -> horizon-shaders",
     "horizon-client-lib -> horizon-anticheat",
-    "horizon-client-lib -> horizon-hdr",
     "horizon-client-lib -> horizon-optifine",
     "horizon-client-lib -> horizon-shader-api",
     "horizon-client-lib -> horizon-shaders",
