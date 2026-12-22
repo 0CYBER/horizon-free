@@ -592,13 +592,11 @@ pub(crate) fn fix_1493(base: &Path) -> io::Result<()> {
             base.join(folder).join("region")
         };
         upgrade_regions(&region, &Progress::none(), None, |tag| {
-            let version = as_int(tag.get("DataVersion"), -1);
             let x = as_int(tag.get("Level").and_then(|l| l.get("xPos")), 0);
             let z = as_int(tag.get("Level").and_then(|l| l.get("zPos")), 0);
             let Some(legacy) = structures.get(&(x, z)) else {
                 return;
             };
-            let _ = version;
             super::update_chunk_to(tag, dimension, Some(generator), 1493);
             let mut level = tag
                 .get("Level")
