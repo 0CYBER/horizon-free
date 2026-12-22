@@ -1,18 +1,39 @@
-//! The top bar's Build log: the native-mods build's own log (`native_mods::log_path`), read on
-//! a background thread when the panel opens or Refresh is pressed, never per frame. Copy log
-//! copies the whole file; Open full log and Show in folder point at the file itself, and only
-//! a bounded tail of it is shown, with a notice when there is more. Each build attempt starts
-//! its own log before its preflight can fail (`native_log_reset`, `native_log_preflight`), so
-//! the panel never shows the last attempt as the latest, and an open panel reads again when a
-//! build starts or ends.
+//! The top bar's Build log and the running build card's live compiler-output pane: the
+//! native-mods build's own log (`native_mods::log_path`), read on a background thread when a
+//! viewer opens, when Refresh is pressed, or about twice a second while a build is running —
+//! never on the drawing path. Before reading, the path is verified to stay inside the build
+//! workspace without following links and opened non-blocking as a regular file. Copy log copies
+//! the whole file; Open full log and Show in folder point at the file itself, and only a bounded
+//! tail of it is shown, with a notice when there is more. Each build attempt starts its own log
+//! before its preflight can fail (`native_log_reset`, `native_log_preflight`), so the panel never
+//! shows the last attempt as the latest, and an open viewer reads again when a build starts or
+//! ends.
 use super::*;
 use crate::glass_ui::{self as ui, white};
 use gpui::{ClipboardItem, ScrollHandle, SharedString};
 use horizon_launcher::native_mods;
 use horizon_theme::glass::{ink, radius};
+use std::io::Read as _;
+use std::path::{Component, Path};
+use std::time::{Duration, Instant, SystemTime};
 
-/// How much of the log the panel shows: its last lines. Copy log still copies all of it.
+/// How much of the log the modal panel shows: its last lines. Copy log still copies all of it.
 const SHOWN: usize = LOG_LINES;
+
+/// How many recent lines the inline live pane inside the running build card shows.
+const INLINE_LINES: usize = 16;
+
+/// How often an open viewer polls the log while a native build is running (~twice a second).
+const LIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// A file's length and modification time: if neither changed, a live poll skips re-reading.
+type LogStamp = (u64, Option<SystemTime>);
+
+/// Result of a background read against an optional previous [`LogStamp`].
+enum ReadOutcome {
+    Unchanged,
+    Loaded(Log),
+}
 
 /// The complete copyable snapshot and the bounded tail shown in the panel.
 pub(super) struct Log {
@@ -22,6 +43,8 @@ pub(super) struct Log {
     lines: usize,
     /// Its last [`SHOWN`] lines, as the panel lays them out without copying per frame.
     preview: Vec<SharedString>,
+    /// The file's `(len, mtime)` when this snapshot was read.
+    stamp: Option<LogStamp>,
 }
 
 /// What the panel shows in place of the log.
@@ -35,13 +58,19 @@ pub(super) enum Missing {
 pub(super) struct NativeLog {
     /// Whether the panel is open over the window.
     pub(super) open: bool,
-    /// A read is wanted: the panel opened, or a build attempt began or ended. `drain` picks it
-    /// up between frames, so `render` never reads the file.
+    /// Whether the inline live compiler-output pane inside the running build card is expanded.
+    pub(super) inline_open: bool,
+    /// A read is wanted: a viewer opened, a build attempt began or ended, or the live poll
+    /// interval elapsed. `drain` picks it up between frames, so `render` never reads the file.
     pub(super) stale: bool,
-    /// Whether a log exists at all, for the top bar's Build log button (checked in `drain`).
+    /// Ignore the cached [`LogStamp`] on the next read (set on open, Refresh, or build reset/end).
+    pub(super) force: bool,
+    /// Whether a log exists at all, for the top bar's Build log button.
     pub(super) available: bool,
     /// A read is under way.
     pub(super) reading: bool,
+    /// When the last background read started, throttling live polls while a build runs.
+    pub(super) last_poll: Option<Instant>,
     /// The log as it was last read: `None` while the first read of this opening is under way.
     pub(super) loaded: Option<Result<Log, Missing>>,
     /// Why this attempt's log could not be reset, shown in place of the last attempt's file.
@@ -50,6 +79,8 @@ pub(super) struct NativeLog {
     pub(super) held: bool,
     /// The panel's scroll, kept to land on the newest output.
     pub(super) scroll: ScrollHandle,
+    /// The inline live pane's scroll, kept to land on the newest output.
+    pub(super) inline_scroll: ScrollHandle,
     /// What the last Copy log did.
     pub(super) note: Option<String>,
 }
@@ -58,57 +89,263 @@ impl Default for NativeLog {
     fn default() -> Self {
         NativeLog {
             open: false,
+            inline_open: false,
             stale: false,
-            available: native_mods::log_path().is_file(),
+            force: false,
+            available: open_safe_log(&backend::build_dir(), &native_mods::log_path()).is_ok(),
             reading: false,
+            last_poll: None,
             loaded: None,
             reset: None,
             held: false,
             scroll: ScrollHandle::new(),
+            inline_scroll: ScrollHandle::new(),
             note: None,
         }
     }
 }
 
-impl Log {
-    fn read(path: &std::path::Path) -> Result<Self, Missing> {
-        match std::fs::read_to_string(path) {
-            Ok(full) => {
-                let lines = full.lines().count();
-                let preview = full
-                    .lines()
-                    .skip(lines.saturating_sub(SHOWN))
-                    .map(SharedString::from)
-                    .collect();
-                Ok(Log {
-                    full,
-                    lines,
-                    preview,
-                })
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x0400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    meta.file_type().is_symlink() || reparse
+}
+
+/// Opens `path` for reading only if it stays inside `workspace`, traverses no symbolic links or
+/// reparse points, and is a regular file (opened non-blocking so a FIFO/named pipe cannot hang
+/// the reader thread).
+fn open_safe_log(workspace: &Path, path: &Path) -> Result<std::fs::File, Missing> {
+    let rel = path
+        .strip_prefix(workspace)
+        .map_err(|_| Missing::Failed(tr("Build log path is outside the build folder.").into()))?;
+    let mut components = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => components.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(Missing::Failed(
+                    tr("Build log path is outside the build folder.").into(),
+                ));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Missing::None),
-            Err(e) => Err(Missing::Failed(e.to_string())),
         }
+    }
+    if components.is_empty() {
+        return Err(Missing::Failed(
+            tr("Build log is not a regular file.").into(),
+        ));
+    }
+
+    let canon_workspace = match std::fs::canonicalize(workspace) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::None),
+        Err(e) => return Err(Missing::Failed(e.to_string())),
+    };
+
+    // Walk every component inside `workspace` with `symlink_metadata` so symlinks, junctions,
+    // and non-regular files are rejected before opening.
+    let mut current = workspace.to_path_buf();
+    let last_idx = components.len() - 1;
+    for (idx, part) in components.iter().enumerate() {
+        current.push(part);
+        let meta = match std::fs::symlink_metadata(&current) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::None),
+            Err(e) => return Err(Missing::Failed(e.to_string())),
+        };
+        if is_link(&meta) {
+            return Err(Missing::Failed(
+                tr("Refused to read build log through a link.").into(),
+            ));
+        }
+        if idx < last_idx {
+            if !meta.is_dir() {
+                return Err(Missing::Failed(
+                    tr("Build log is not a regular file.").into(),
+                ));
+            }
+        } else if !meta.is_file() {
+            return Err(Missing::Failed(
+                tr("Build log is not a regular file.").into(),
+            ));
+        }
+    }
+
+    // Confirm the canonical parent directory stays inside the canonical workspace.
+    if let Some(parent) = path.parent() {
+        let canon_parent = match std::fs::canonicalize(parent) {
+            Ok(p) => p,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::None),
+            Err(e) => return Err(Missing::Failed(e.to_string())),
+        };
+        if !canon_parent.starts_with(&canon_workspace) {
+            return Err(Missing::Failed(
+                tr("Build log path is outside the build folder.").into(),
+            ));
+        }
+    }
+
+    open_regular_nonblocking(path)
+}
+
+#[cfg(unix)]
+fn open_regular_nonblocking(path: &Path) -> Result<std::fs::File, Missing> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::None),
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(Missing::Failed(
+                tr("Refused to read build log through a link.").into(),
+            ));
+        }
+        Err(e) => return Err(Missing::Failed(e.to_string())),
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| Missing::Failed(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(Missing::Failed(
+            tr("Build log is not a regular file.").into(),
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_regular_nonblocking(path: &Path) -> Result<std::fs::File, Missing> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Missing::None),
+        Err(e) => return Err(Missing::Failed(e.to_string())),
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| Missing::Failed(e.to_string()))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(Missing::Failed(
+            tr("Refused to read build log through a link.").into(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(Missing::Failed(
+            tr("Build log is not a regular file.").into(),
+        ));
+    }
+    let file_type =
+        unsafe { windows_sys::Win32::Storage::FileSystem::GetFileType(file.as_raw_handle() as _) };
+    if file_type != windows_sys::Win32::Storage::FileSystem::FILE_TYPE_DISK {
+        return Err(Missing::Failed(
+            tr("Build log is not a regular file.").into(),
+        ));
+    }
+    Ok(file)
+}
+
+impl Log {
+    fn read_in(
+        workspace: &Path,
+        path: &Path,
+        known: Option<LogStamp>,
+    ) -> Result<ReadOutcome, Missing> {
+        let mut file = open_safe_log(workspace, path)?;
+        let meta = file
+            .metadata()
+            .map_err(|e| Missing::Failed(e.to_string()))?;
+        let stamp = (meta.len(), meta.modified().ok());
+        if known == Some(stamp) {
+            return Ok(ReadOutcome::Unchanged);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|e| Missing::Failed(e.to_string()))?;
+        let full = String::from_utf8_lossy(&bytes).into_owned();
+        let lines = full.lines().count();
+        let preview = full
+            .lines()
+            .skip(lines.saturating_sub(SHOWN))
+            .map(SharedString::from)
+            .collect();
+        Ok(ReadOutcome::Loaded(Log {
+            full,
+            lines,
+            preview,
+            stamp: Some(stamp),
+        }))
     }
 }
 
 impl NativeLog {
-    fn begin_read(&mut self) -> bool {
-        if !self.open || !self.stale || self.reading {
-            return false;
+    fn viewing(&self, building: bool) -> bool {
+        self.open || (self.inline_open && building)
+    }
+
+    fn begin_read(&mut self, building: bool, now: Instant) -> Option<Option<LogStamp>> {
+        if !self.viewing(building) || self.reading {
+            return None;
+        }
+        if !self.stale {
+            if !building {
+                return None;
+            }
+            if self
+                .last_poll
+                .is_some_and(|at| now.saturating_duration_since(at) < LIVE_POLL_INTERVAL)
+            {
+                return None;
+            }
         }
         self.stale = false;
         self.reading = true;
-        self.loaded = None;
-        self.note = None;
-        true
+        self.last_poll = Some(now);
+        let force = std::mem::take(&mut self.force);
+        if force {
+            self.note = None;
+        }
+        let known = if force {
+            None
+        } else {
+            self.loaded
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .and_then(|log| log.stamp)
+        };
+        Some(known)
     }
 
-    fn finish_read(&mut self, result: Result<Log, Missing>) {
+    fn finish_read(&mut self, result: Result<ReadOutcome, Missing>) -> bool {
         self.reading = false;
         // A refresh or new attempt queued during this read supersedes its result.
-        if !self.stale {
-            self.loaded = Some(result);
+        if self.stale {
+            return false;
+        }
+        match result {
+            Ok(ReadOutcome::Unchanged) => false,
+            Ok(ReadOutcome::Loaded(log)) => {
+                self.loaded = Some(Ok(log));
+                true
+            }
+            Err(missing) => {
+                self.loaded = Some(Err(missing));
+                true
+            }
         }
     }
 }
@@ -119,6 +356,22 @@ impl Launcher {
         self.native_log.open = true;
         self.native_log.note = None;
         self.native_log.stale = true;
+        self.native_log.force = true;
+    }
+
+    /// Toggles the inline live compiler-output pane inside the running build card.
+    pub(super) fn native_log_toggle_inline(&mut self) {
+        self.native_log.inline_open = !self.native_log.inline_open;
+        if self.native_log.inline_open {
+            self.native_log.stale = true;
+            self.native_log.force = true;
+        }
+    }
+
+    /// Marks the build log stale for a forced refresh (for example when a build ends).
+    pub(super) fn native_log_mark_stale(&mut self) {
+        self.native_log.stale = true;
+        self.native_log.force = true;
     }
 
     /// Escape closes the panel. Whether it was open.
@@ -139,6 +392,8 @@ impl Launcher {
         self.native_log.loaded = None;
         self.native_log.note = None;
         self.native_log.stale = true;
+        self.native_log.force = true;
+        self.native_log.last_poll = None;
     }
 
     /// Records a failure from before the build itself started (no Horizon to build on, no mods
@@ -148,32 +403,81 @@ impl Launcher {
             self.native_log.reset = native_mods::append_log(error).err();
         }
         self.native_log.stale = true;
+        self.native_log.force = true;
     }
 
-    /// Reads the log again on a background thread, for an open panel: the newest output lands
-    /// in view. A read already under way is not restarted; the next `drain` picks this up.
+    /// Reads the log again on a background thread, for an open modal panel or inline live pane:
+    /// the newest output lands in view. A read already under way is not restarted; the next
+    /// `drain` picks this up.
     pub(super) fn native_log_read(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.native_log.begin_read() {
+        let building = self.native_step.is_some();
+        let Some(known) = self.native_log.begin_read(building, Instant::now()) else {
             return false;
-        }
+        };
+        let initial = self.native_log.loaded.is_none();
         let reset = self.native_log.reset.clone();
         let task = cx.background_executor().spawn(async move {
             if let Some(e) = reset {
                 // This attempt never got a fresh log: its own error replaces the file.
                 return Err(Missing::Failed(e));
             }
-            Log::read(&native_mods::log_path())
+            // Both resolve the data folder on disk, so they stay off the UI thread.
+            Log::read_in(&backend::build_dir(), &native_mods::log_path(), known)
         });
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.native_log.finish_read(done);
-                this.native_log.scroll.scroll_to_bottom();
-                cx.notify();
+                if this.native_log.finish_read(done) {
+                    this.native_log.scroll.scroll_to_bottom();
+                    this.native_log.inline_scroll.scroll_to_bottom();
+                    cx.notify();
+                }
             });
         })
         .detach();
-        true
+        initial
+    }
+
+    /// Inline live compiler-output tail rendered inside the running build card when toggled open.
+    /// Reads only the cached background snapshot — never touches the filesystem during draw.
+    pub(super) fn native_log_inline_pane(&self) -> Option<Stateful<Div>> {
+        if !self.native_log.inline_open {
+            return None;
+        }
+        let t = self.theme;
+        let content = match &self.native_log.loaded {
+            Some(Ok(log)) if !log.preview.is_empty() => {
+                let start = log.preview.len().saturating_sub(INLINE_LINES);
+                div().flex().flex_col().gap(px(2.)).children(
+                    log.preview[start..]
+                        .iter()
+                        .map(|line| div().text_color(t.ink_soft).child(line.clone())),
+                )
+            }
+            Some(Err(Missing::Failed(e))) => div().text_color(ui::danger()).child(trf(
+                "Could not read the build log: {error}",
+                &[("error", e.as_str())],
+            )),
+            None | Some(Ok(_)) | Some(Err(Missing::None)) => div()
+                .text_color(t.muted)
+                .child(tr("Waiting for compiler output…")),
+        };
+        Some(
+            div()
+                .id("native-log-inline")
+                .track_scroll(&self.native_log.inline_scroll)
+                .w_full()
+                .max_h(px(180.))
+                .overflow_scroll()
+                .p(px(10.))
+                .rounded(px(radius::CONTROL))
+                .border_1()
+                .border_color(white(ui::edge::STRONG))
+                .bg(gpui::black().opacity(0.25))
+                .font_family(theme::MONO)
+                .text_size(px(11.5))
+                .child(content),
+        )
     }
 
     /// The Build log panel over the whole window, while it is open.
@@ -185,7 +489,7 @@ impl Launcher {
         let path = native_mods::log_path();
         // Rendering clones only the preview lines' shared text handles.
         let loaded = &self.native_log.loaded;
-        let gone = self.native_log.reset.is_some() || matches!(loaded, Some(Err(Missing::None)));
+        let gone = self.native_log.reset.is_some() || matches!(loaded, Some(Err(_)));
         let open = path.clone();
         let reveal = path.clone();
         let copy = {
@@ -228,7 +532,7 @@ impl Launcher {
             .child(
                 button("native-log-refresh", "Refresh", Kind::Secondary, &t).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
-                        this.native_log.stale = true;
+                        this.native_log_mark_stale();
                         cx.notify();
                     },
                 )),
@@ -291,6 +595,9 @@ impl Launcher {
                 ),
                 &t,
             ),
+            Some(Ok(log)) if log.preview.is_empty() && self.native_step.is_some() => {
+                centered(tr("Waiting for compiler output…"), &t)
+            }
             Some(Ok(log)) => div()
                 .flex()
                 .flex_col()
@@ -394,13 +701,18 @@ mod tests {
 
     #[test]
     fn snapshot_keeps_complete_diagnostics_and_only_renders_the_tail() {
-        let dir = std::env::temp_dir().join(format!("horizon-log-preview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("build.log");
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        let path = native.join("build.log");
         let full = "first build context\n".repeat(SHOWN + 5)
             + "error[E0308]: expected String, found &str\n";
         std::fs::write(&path, &full).unwrap();
-        let log = Log::read(&path).unwrap_or_else(|_| panic!("read the diagnostic fixture"));
+        let ReadOutcome::Loaded(log) = Log::read_in(dir.path(), &path, None)
+            .unwrap_or_else(|_| panic!("read the diagnostic fixture"))
+        else {
+            panic!("expected loaded log");
+        };
         assert_eq!(log.full, full);
         assert_eq!(log.lines, SHOWN + 6);
         assert_eq!(log.preview.len(), SHOWN);
@@ -408,30 +720,130 @@ mod tests {
             log.preview.last().unwrap().as_ref(),
             "error[E0308]: expected String, found &str"
         );
+        // Same stamp skips re-reading.
+        assert!(matches!(
+            Log::read_in(dir.path(), &path, log.stamp),
+            Ok(ReadOutcome::Unchanged)
+        ));
         std::fs::remove_file(&path).unwrap();
-        assert!(matches!(Log::read(&path), Err(Missing::None)));
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(matches!(
+            Log::read_in(dir.path(), &path, None),
+            Err(Missing::None)
+        ));
     }
 
     #[test]
     fn refresh_during_a_read_discards_old_output_and_retries() {
+        let now = Instant::now();
         let mut state = NativeLog {
             open: true,
             stale: true,
             ..Default::default()
         };
-        assert!(state.begin_read());
+        assert!(state.begin_read(false, now).is_some());
         state.stale = true; // A new build, a refresh, or completion while I/O is pending.
-        assert!(!state.begin_read());
-        state.finish_read(Err(Missing::Failed("old build error".into())));
+        assert!(state.begin_read(false, now).is_none());
+        assert!(!state.finish_read(Err(Missing::Failed("old build error".into()))));
         assert!(state.loaded.is_none());
-        assert!(state.begin_read());
-        state.finish_read(Err(Missing::None));
+        assert!(state.begin_read(false, now).is_some());
+        assert!(state.finish_read(Err(Missing::None)));
         assert!(matches!(state.loaded, Some(Err(Missing::None))));
         state.open = false;
         state.stale = true;
-        assert!(!state.begin_read());
+        assert!(state.begin_read(false, now).is_none());
         state.open = true;
-        assert!(state.begin_read());
+        assert!(state.begin_read(false, now).is_some());
+    }
+
+    #[test]
+    fn live_polling_refreshes_at_cadence_while_building_and_stops_when_idle() {
+        let start = Instant::now();
+        let mut state = NativeLog {
+            inline_open: true,
+            stale: true,
+            ..Default::default()
+        };
+        // Inline pane only reads while a build is running.
+        assert!(state.begin_read(false, start).is_none());
+        assert!(state.begin_read(true, start).is_some());
+        assert!(state.finish_read(Ok(ReadOutcome::Loaded(Log {
+            full: "Compiling foo\n".into(),
+            lines: 1,
+            preview: vec![SharedString::from("Compiling foo")],
+            stamp: Some((14, None)),
+        }))));
+        // Before LIVE_POLL_INTERVAL, no poll fires.
+        assert!(state
+            .begin_read(true, start + Duration::from_millis(200))
+            .is_none());
+        // At LIVE_POLL_INTERVAL, a live poll fires carrying the previous stamp.
+        assert_eq!(
+            state.begin_read(true, start + LIVE_POLL_INTERVAL),
+            Some(Some((14, None)))
+        );
+        // Unchanged result does not trigger a redraw.
+        assert!(!state.finish_read(Ok(ReadOutcome::Unchanged)));
+        // Once the build stops, polling stops too.
+        assert!(state
+            .begin_read(false, start + LIVE_POLL_INTERVAL * 3)
+            .is_none());
+    }
+
+    #[test]
+    fn rejects_log_paths_outside_workspace() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_log = outside.path().join("build.log");
+        std::fs::write(&outside_log, "secret\n").unwrap();
+        assert!(matches!(
+            Log::read_in(workspace.path(), &outside_log, None),
+            Err(Missing::Failed(_))
+        ));
+        let traversal = workspace.path().join("native/../outside.log");
+        assert!(matches!(
+            Log::read_in(workspace.path(), &traversal, None),
+            Err(Missing::Failed(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_and_non_regular_files_without_blocking() {
+        use std::os::unix::fs::symlink;
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, "secret\n").unwrap();
+
+        let native = workspace.path().join("native");
+        std::fs::create_dir_all(&native).unwrap();
+
+        // File symlink inside workspace.
+        let link_log = native.join("build.log");
+        symlink(&secret, &link_log).unwrap();
+        assert!(matches!(
+            Log::read_in(workspace.path(), &link_log, None),
+            Err(Missing::Failed(_))
+        ));
+        std::fs::remove_file(&link_log).unwrap();
+
+        // Directory symlink as `native/`.
+        std::fs::remove_dir(&native).unwrap();
+        symlink(outside.path(), &native).unwrap();
+        assert!(matches!(
+            Log::read_in(workspace.path(), &native.join("secret.txt"), None),
+            Err(Missing::Failed(_))
+        ));
+        std::fs::remove_file(&native).unwrap();
+
+        // Named pipe (FIFO) must be rejected immediately without blocking.
+        std::fs::create_dir_all(&native).unwrap();
+        let fifo = native.join("build.log");
+        let c_fifo = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        assert!(matches!(
+            Log::read_in(workspace.path(), &fifo, None),
+            Err(Missing::Failed(_))
+        ));
     }
 }

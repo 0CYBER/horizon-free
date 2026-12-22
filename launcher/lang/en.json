@@ -2017,5 +2017,11 @@
   "Tailscale's sign-in didn't finish: {problem}": "Tailscale's sign-in didn't finish: {problem}",
   "Could not verify the mod SDK for this game. Try again.": "Could not verify the mod SDK for this game. Try again.",
   "This mod is incompatible with Horizon {build}.": "This mod is incompatible with Horizon {build}.",
-  "{mod} {version} cannot be installed for this game.": "{mod} {version} cannot be installed for this game."
+  "{mod} {version} cannot be installed for this game.": "{mod} {version} cannot be installed for this game.",
+  "Build log is not a regular file.": "Build log is not a regular file.",
+  "Build log path is outside the build folder.": "Build log path is outside the build folder.",
+  "Hide compiler output": "Hide compiler output",
+  "Refused to read build log through a link.": "Refused to read build log through a link.",
+  "Show compiler output": "Show compiler output",
+  "Waiting for compiler output…": "Waiting for compiler output…"
 }

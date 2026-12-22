@@ -2130,5 +2130,11 @@
   "Tailscale's sign-in didn't finish: {problem}": "Tailscale 登录没有完成：{problem}",
   "Could not verify the mod SDK for this game. Try again.": "无法验证此游戏版本的模组 SDK。请重试。",
   "This mod is incompatible with Horizon {build}.": "此模组与 Horizon {build} 不兼容。",
-  "{mod} {version} cannot be installed for this game.": "无法为此游戏版本安装 {mod} {version}。"
+  "{mod} {version} cannot be installed for this game.": "无法为此游戏版本安装 {mod} {version}。",
+  "Build log is not a regular file.": "构建日志不是常规文件。",
+  "Build log path is outside the build folder.": "构建日志路径位于构建文件夹之外。",
+  "Hide compiler output": "隐藏编译器输出",
+  "Refused to read build log through a link.": "已拒绝通过链接读取构建日志。",
+  "Show compiler output": "显示编译器输出",
+  "Waiting for compiler output…": "正在等待编译器输出…"
 }

@@ -981,10 +981,36 @@ impl Launcher {
             )
             .child(bar)
             .child(
-                ui::tabular(text_in(13., pal.muted))
-                    .truncate()
-                    .child(step.to_owned()),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        ui::tabular(text_in(13., pal.muted))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(step.to_owned()),
+                    )
+                    .child(
+                        button(
+                            "native-build-live-output",
+                            if self.native_log.inline_open {
+                                tr("Hide compiler output")
+                            } else {
+                                tr("Show compiler output")
+                            },
+                            Kind::Ghost,
+                            &t,
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.native_log_toggle_inline();
+                            cx.notify();
+                        })),
+                    ),
             )
+            .children(self.native_log_inline_pane())
             .children(self.first_build.map(|bytes| {
                 text_in(13., pal.muted).child(trf(
                     "First time only: Horizon downloads a compiler ({size}) and the mod tools for this game. Later builds take seconds.",
