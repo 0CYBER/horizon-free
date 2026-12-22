@@ -2152,21 +2152,9 @@ fn carrier_recovery_round_trips_assemble_disassemble_and_write_failure_on_native
     let moved_pos = (TARGET.0 * 16, y, TARGET.1 * 16);
     let kept_pos = (TARGET.0 * 16 + 2, y, TARGET.1 * 16);
     let mut moved_slots = vec![None; 27];
-    moved_slots[0] = Some(ItemStack {
-        stack_id: StackId::NONE,
-        item: "minecraft:stone".into(),
-        count: 5,
-        damage: 0,
-        extra: None,
-    });
+    moved_slots[0] = Some(ItemStack::new("minecraft:stone", 5));
     let mut kept_slots = vec![None; 27];
-    kept_slots[1] = Some(ItemStack {
-        stack_id: StackId::NONE,
-        item: "minecraft:stone".into(),
-        count: 9,
-        damage: 0,
-        extra: None,
-    });
+    kept_slots[1] = Some(ItemStack::new("minecraft:stone", 9));
 
     let mut original = chunk(TARGET, 21);
     original.set(0, y, 0, 2); // minecraft:chest
