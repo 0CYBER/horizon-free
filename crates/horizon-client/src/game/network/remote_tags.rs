@@ -312,6 +312,22 @@ mod tests {
                 assert!(game.native_tag_items().is_none());
 
                 game.handle_packet(login()).unwrap();
+                // The parser answers only in a world, which the client is in once it has a player.
+                game.player = Some(
+                    crate::game::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+                    )
+                    .unwrap(),
+                );
+                let coolant = game
+                    .recipe_fluid_ingredient(r##""#test:fluids""##)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    coolant.fluids(),
+                    [mod_api::__private::fluid_key("minecraft:lava").unwrap()]
+                );
                 let received = TagsUpdateCause::ClientPacketReceived {
                     integrated_server: false,
                 };

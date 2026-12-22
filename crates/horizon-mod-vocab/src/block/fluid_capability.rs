@@ -125,6 +125,51 @@ pub struct FluidIngredient {
     fluids: Vec<FluidKey>,
 }
 
+/// Shared parser for a fluid, `#tag`, list, or standard shape against a
+/// fluid-tag table and fluid-key resolver.
+// hidden: the game parses against its own published tags; mods call `RecipesHost`
+#[doc(hidden)]
+pub fn parse_fluid_ingredient(
+    v: &serde_json::Value,
+    tags: &std::collections::HashMap<String, Vec<String>>,
+    fluid_key: &dyn Fn(&str) -> Option<FluidKey>,
+) -> Result<FluidIngredient, FluidIngredientError> {
+    // A custom kind is the item ingredient's hook; a fluid one fails
+    // the file, as a kind outside these does.
+    let keys = std::cell::RefCell::new(std::collections::HashMap::new());
+    let unknown = std::cell::RefCell::new(None);
+    let source =
+        WalkedIngredient::walk_registry::<false>(v, tags, &|_| None, &|_| None, &|_| None, &|id| {
+            let Some(key) = fluid_key(id) else {
+                *unknown.borrow_mut() = Some(id.to_owned());
+                return None;
+            };
+            let canonical = if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("minecraft:{id}")
+            };
+            keys.borrow_mut().insert(canonical.clone(), key);
+            Some(canonical)
+        });
+    fn nonempty_tree(source: &WalkedIngredient) -> bool {
+        !source.order.is_empty()
+            && source
+                .children
+                .as_ref()
+                .is_none_or(|(_, children)| children.iter().all(nonempty_tree))
+    }
+    let source = source.filter(nonempty_tree).ok_or_else(|| {
+        unknown.into_inner().map_or(
+            FluidIngredientError::Invalid,
+            FluidIngredientError::UnknownFluid,
+        )
+    })?;
+    let keys = keys.into_inner();
+    let fluids = source.order.iter().map(|id| keys[id]).collect();
+    Ok(FluidIngredient { fluids })
+}
+
 impl FluidIngredient {
     /// Parse a fluid, tag, list or standard shape against this load's fluid registry.
     /// Invalid shapes or unknown names return a typed error.
@@ -139,40 +184,7 @@ impl FluidIngredient {
                 tags.insert(tag.clone(), fluids.iter().cloned().collect());
             }
         }
-        // A custom kind is the item ingredient's hook; a fluid one fails
-        // the file, as a kind outside these does.
-        let keys = std::cell::RefCell::new(std::collections::HashMap::new());
-        let unknown = std::cell::RefCell::new(None);
-        let source =
-            WalkedIngredient::walk_registry::<false>(v, &tags, &|_| None, &|_| None, &|_| None, &|id| {
-                let Some(key) = context.fluid_key(id) else {
-                    *unknown.borrow_mut() = Some(id.to_owned());
-                    return None;
-                };
-                let canonical = if id.contains(':') {
-                    id.to_owned()
-                } else {
-                    format!("minecraft:{id}")
-                };
-                keys.borrow_mut().insert(canonical.clone(), key);
-                Some(canonical)
-            });
-        fn nonempty_tree(source: &WalkedIngredient) -> bool {
-            !source.order.is_empty()
-                && source
-                    .children
-                    .as_ref()
-                    .is_none_or(|(_, children)| children.iter().all(nonempty_tree))
-        }
-        let source = source.filter(nonempty_tree).ok_or_else(|| {
-            unknown.into_inner().map_or(
-                FluidIngredientError::Invalid,
-                FluidIngredientError::UnknownFluid,
-            )
-        })?;
-        let keys = keys.into_inner();
-        let fluids = source.order.iter().map(|id| keys[id]).collect();
-        Ok(Self { fluids })
+        parse_fluid_ingredient(v, &tags, &|id| context.fluid_key(id))
     }
     /// `FluidIngredient.test`: the stack's fluid among the ones the source
     /// named — and for a shape, each child its own way (any for

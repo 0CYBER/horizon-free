@@ -34,6 +34,51 @@ impl mod_api::prelude::RecipesHost for World {
         assert_eq!(json, "fixture:ingredient");
         Ok(Some(ingredient()))
     }
+    fn recipe_fluid_ingredient(
+        &self,
+        json: &str,
+    ) -> Result<Option<mod_api::FluidIngredient>, mod_api::RecipeJsonError> {
+        assert_eq!(json, r##""#minecraft:water""##);
+        let tags = [(
+            "minecraft:water".to_owned(),
+            vec!["minecraft:water".to_owned()],
+        )]
+        .into();
+        let parsed = mod_api::__private::parse_fluid_ingredient(
+            &serde_json::from_str(json).unwrap(),
+            &tags,
+            &mod_api::__private::fluid_key,
+        )
+        .ok();
+        Ok(parsed)
+    }
+}
+#[test]
+fn fluid_ingredient_crosses_the_host_wire() {
+    mod_api::__private::initialize().unwrap();
+    mod_api::__private::resolve_fluids(&["minecraft:empty", "minecraft:water"], &[]).unwrap();
+    let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+    let world = World;
+    let mut frame = boundary::Frame::default();
+    frame.set_host(&world);
+    let mut cx = boundary::Cx::default();
+    cx.frames.push(frame);
+    let id = boundary::import_id("Host", "recipe_fluid_ingredient").unwrap();
+    let mut input = Writer::new();
+    input.put(&r##""#minecraft:water""##.to_owned());
+    let mut output = Writer::new();
+    unsafe { boundary::serve(id, &mut cx, input.bytes(), &mut output) }.unwrap();
+    let decoded =
+        Reader::decode::<Result<Option<mod_api::FluidIngredient>, mod_api::RecipeJsonError>>(
+            output.bytes(),
+        )
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        decoded.fluids(),
+        [mod_api::__private::fluid_key("minecraft:water").unwrap()]
+    );
 }
 #[test]
 fn ingredient_components_and_custom_display_cross_the_host_wire() {

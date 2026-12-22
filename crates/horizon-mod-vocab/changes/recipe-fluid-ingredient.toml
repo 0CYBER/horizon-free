@@ -1,0 +1,3 @@
+ids = ["method:prelude::RecipesHost::recipe_fluid_ingredient"]
+why = "Exposes fluid recipe ingredient parsing through `RecipesHost` against the current fluid registry and published fluid tags, including after data reload, so mods do not need a `DataLoadContext`."
+migrate = "Additive. Call `host.recipe_fluid_ingredient(json)` in Setup, Reloading, or World; invalid JSON returns `Err(RecipeJsonError::InvalidJson)`, and invalid/empty shapes, missing tags, unknown fluids, or calls outside a world return `Ok(None)`."
