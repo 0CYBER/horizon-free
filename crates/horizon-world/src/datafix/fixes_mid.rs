@@ -118,10 +118,12 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
         })
     }));
     out.push((key(1963, 0), |cx| {
-        cx.entity("minecraft:villager", |e| {
-            map_elements_filter(e, "Gossips", |g| {
-                as_str(g.get("Type")).as_deref() != Some("golem")
-            });
+        cx.entity("minecraft:villager", |e| match e.get_mut("Gossips") {
+            Some(Tag::List(entries)) => {
+                entries.retain(|g| as_str(g.get("Type")).as_deref() != Some("golem"));
+            }
+            Some(other) => *other = Tag::List(stream(Some(other))),
+            None => {}
         })
     }));
     out.push((key(2100, 0), |cx| {
@@ -1638,13 +1640,6 @@ fn level_status(cx: &mut Cx, f: impl Fn(&str) -> Option<&'static str>) {
             set(level, "Status", string(new));
         }
     });
-}
-
-/// A list field filtered by `keep`; a present field that is no list becomes empty.
-fn map_elements_filter(tag: &mut Tag, field: &str, keep: impl Fn(&Tag) -> bool) {
-    if let Some(v) = tag.get_mut(field) {
-        *v = Tag::List(stream(Some(v)).into_iter().filter(|e| keep(e)).collect());
-    }
 }
 
 /// `VillagerDataFix`: profession and career become `VillagerData`.
