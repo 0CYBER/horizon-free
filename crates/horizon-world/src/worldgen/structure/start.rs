@@ -1906,6 +1906,15 @@ impl StructureStart {
             let r = enhanced.radius();
             bounding_box = bounding_box.inflated(r, r);
         }
+        // A start is cached for as long as players are near, and its lists grew
+        // by pushes or took over a larger list's buffer: give the slack back.
+        let mut pieces = pieces;
+        pieces.shrink_to_fit();
+        for piece in &mut pieces {
+            if let Piece::Pool(piece) = piece {
+                piece.junctions.shrink_to_fit();
+            }
+        }
         Self {
             structure,
             name: def.name.clone(),

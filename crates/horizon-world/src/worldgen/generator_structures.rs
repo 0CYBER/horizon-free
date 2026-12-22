@@ -968,7 +968,10 @@ impl StructureState {
             saved,
             |start| self.trimmed(vec![start]).pop(),
         );
-        let starts: Starts = Arc::new(starts.into_iter().map(Arc::new).collect());
+        // Collected in place into the starts' own buffer, hence the shrink.
+        let mut starts: Vec<_> = starts.into_iter().map(Arc::new).collect();
+        starts.shrink_to_fit();
+        let starts: Starts = Arc::new(starts);
         Some(self.starts.insert_first((chunk.x, chunk.z), starts))
     }
     /// `Structure.generate` for `/place structure`: the start `structure`
@@ -2035,6 +2038,51 @@ mod tests {
             ]))
             .unwrap(),
         ))
+    }
+
+    #[test]
+    fn a_new_start_keeps_no_slack_in_its_piece_lists() {
+        use crate::worldgen::structure::{
+            Rotation,
+            jigsaw::{Junction, PoolElement, Projection},
+            start::StructureKind,
+        };
+        use horizon_core::{bounding_box::BoundingBox, density::TerrainAdjustment};
+        let def = StructureDef {
+            name: "test:jigsaw".into(),
+            kind: StructureKind::Unsupported("test".into()),
+            biomes: BTreeSet::new(),
+            step: 0,
+            terrain: TerrainAdjustment::None,
+            enhanced_terrain: None,
+        };
+        let mut junctions = Vec::with_capacity(16);
+        junctions.push(Junction {
+            source_x: 0,
+            source_ground_y: 64,
+            source_z: 0,
+            delta_y: 0,
+            dest_projection: Projection::Rigid,
+        });
+        let mut pieces = Vec::with_capacity(64);
+        pieces.push(Piece::Pool(PoolPiece {
+            element: Arc::new(PoolElement::Feature {
+                feature: "test:tree".into(),
+                projection: Projection::Rigid,
+            }),
+            position: [0, 64, 0],
+            ground_level_delta: 1,
+            rotation: Rotation::None,
+            bounding_box: BoundingBox::new([0, 64, 0], [4, 70, 4]),
+            junctions,
+            waterlogging: false,
+        }));
+        let start = StructureStart::new(0, &def, ChunkPos::new(0, 0), pieces);
+        assert_eq!(start.pieces.capacity(), 1);
+        let Piece::Pool(piece) = &start.pieces[0] else {
+            panic!("a pool piece")
+        };
+        assert_eq!(piece.junctions.capacity(), 1);
     }
 
     #[test]
