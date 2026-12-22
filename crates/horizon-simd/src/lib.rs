@@ -46,7 +46,8 @@ pub mod light;
 pub mod unpack;
 
 use core::ops::{
-    Add, AddAssign, BitAnd, BitOr, Div, DivAssign, Mul, MulAssign, Neg, Not, Sub, SubAssign,
+    Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, Div, DivAssign, Mul, MulAssign, Neg,
+    Not, Sub, SubAssign,
 };
 use std::sync::OnceLock;
 #[cfg(not(target_arch = "wasm32"))]
@@ -597,6 +598,20 @@ impl<S: Simd> BitOr for Mask32<S> {
     }
 }
 
+impl<S: Simd> BitAndAssign for Mask32<S> {
+    #[inline(always)]
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.raw = self.simd.mask_and(self.raw, rhs.raw);
+    }
+}
+
+impl<S: Simd> BitOrAssign for Mask32<S> {
+    #[inline(always)]
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.raw = self.simd.mask_or(self.raw, rhs.raw);
+    }
+}
+
 impl<S: Simd> Not for Mask32<S> {
     type Output = Self;
     #[inline(always)]
@@ -907,6 +922,38 @@ pub mod testing {
                     g.to_bits(),
                     e.to_bits(),
                     "{label}: bit mismatch on {isa:?} at index {i} (got={g:?}, expected={e:?})"
+                );
+            }
+        }
+    }
+
+    /// Evaluates `eval` on every runtime-supported ISA and asserts exact equality against
+    /// `expected` (or against [`Isa::Scalar`] when `expected` is `None`). Useful for bitmask,
+    /// `bool`, and integer-output SIMD kernels.
+    pub fn assert_all_isas_eq<T, F>(label: &str, expected: Option<&[T]>, mut eval: F)
+    where
+        T: PartialEq + core::fmt::Debug,
+        F: FnMut(Isa) -> Vec<T>,
+    {
+        let owned_ref;
+        let reference: &[T] = match expected {
+            Some(exp) => exp,
+            None => {
+                owned_ref = eval(Isa::Scalar);
+                &owned_ref
+            }
+        };
+        for isa in Isa::supported_list() {
+            let got = eval(isa);
+            assert_eq!(
+                got.len(),
+                reference.len(),
+                "{label}: length mismatch on {isa:?}"
+            );
+            for (i, (e, g)) in reference.iter().zip(&got).enumerate() {
+                assert_eq!(
+                    g, e,
+                    "{label}: value mismatch on {isa:?} at index {i} (got={g:?}, expected={e:?})"
                 );
             }
         }
@@ -1262,7 +1309,9 @@ mod tests {
                     let m_gt = va.gt(vb);
                     let m_ge = va.ge(vb);
                     let m_eq = va.eq(vb);
-                    let combined = (m_lt | m_eq) & !m_gt;
+                    let mut combined = m_lt;
+                    combined |= m_eq;
+                    combined &= !m_gt;
                     let chosen = combined.select(div, abs_neg);
                     let final_v = (m_le & m_ge).select(vb, chosen);
                     final_v.store(&mut out[i..i + n]);
@@ -1372,6 +1421,12 @@ mod tests {
                 }
             }
         }
+        testing::assert_all_isas_eq("edge_ops_bitmasks", Some(&scalar_bm), |isa| {
+            let mut out = vec![0.0_f32; 32];
+            let mut bm = vec![0u32; 32];
+            edge_ops(isa, &a, &b, &mut out, &mut bm);
+            bm
+        });
     }
 
     #[test]

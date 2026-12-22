@@ -3,6 +3,10 @@
 use super::world_warp::WorldWarp;
 use glam::{BVec4A, Mat4, Vec3, Vec4};
 
+#[path = "view_frustum_batch.rs"]
+mod batch;
+pub use batch::AabbBatch;
+
 /// The lane values one four-plane evaluation needs. A frustum is built once per frame and
 /// asked thousands of times, so the transpose and the corner masks are stored here instead of
 /// being rebuilt on every query.

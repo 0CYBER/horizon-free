@@ -7788,7 +7788,7 @@ impl Renderer {
             return;
         }
         self.sections_dropped |=
-            self.sections.len() > 0 || !self.lods.is_empty() || self.lod_pending.is_some();
+            !self.sections.is_empty() || !self.lods.is_empty() || self.lod_pending.is_some();
         self.clear_sections(self.layout);
         (self.sorted_indices, self.translucent_arena) = arena::Arena::translucent_arenas(
             &self.device,
@@ -8499,7 +8499,7 @@ impl Renderer {
             return;
         }
         self.sections_dropped |=
-            self.sections.len() > 0 || !self.lods.is_empty() || self.lod_pending.is_some();
+            !self.sections.is_empty() || !self.lods.is_empty() || self.lod_pending.is_some();
         self.clear_sections(self.layout);
         if attributes {
             self.packed_quads = false;
@@ -8624,7 +8624,7 @@ impl Renderer {
         }
         if !holds || on {
             self.sections_dropped |=
-                self.sections.len() > 0 || !self.lods.is_empty() || self.lod_pending.is_some();
+                !self.sections.is_empty() || !self.lods.is_empty() || self.lod_pending.is_some();
             self.clear_sections(self.layout);
             // Flat draws size a translucent page's table by it when they make the table: it
             // changes with `clear_sections`, which drops the tables.
@@ -12347,11 +12347,40 @@ impl Renderer {
         if cloud_quads > 0 {
             let top_y = self.cloud_mesh.tile_top();
             let [ox, oy, oz] = cloud_offset;
-            let pad = Vec3::splat(0.5);
-            for tile in self.cloud_mesh.tiles() {
-                let min = Vec3::new(ox + tile.min_x, oy, oz + tile.min_z) - pad;
-                let max = Vec3::new(ox + tile.max_x, oy + top_y, oz + tile.max_z) + pad;
-                if view.intersects(min, max) {
+            let tiles = self.cloud_mesh.tiles();
+            let n = tiles.len();
+            if (4..=16).contains(&n) {
+                let mut min_x = [0.0f32; 16];
+                let mut min_y = [0.0f32; 16];
+                let mut min_z = [0.0f32; 16];
+                let mut max_x = [0.0f32; 16];
+                let mut max_y = [0.0f32; 16];
+                let mut max_z = [0.0f32; 16];
+                let lo_y = oy - 0.5;
+                let hi_y = oy + top_y + 0.5;
+                for (i, tile) in tiles.iter().enumerate() {
+                    min_x[i] = ox + tile.min_x - 0.5;
+                    min_y[i] = lo_y;
+                    min_z[i] = oz + tile.min_z - 0.5;
+                    max_x[i] = ox + tile.max_x + 0.5;
+                    max_y[i] = hi_y;
+                    max_z[i] = oz + tile.max_z + 0.5;
+                }
+                let batch = AabbBatch {
+                    min_x: &min_x[..n],
+                    min_y: &min_y[..n],
+                    min_z: &min_z[..n],
+                    max_x: &max_x[..n],
+                    max_y: &max_y[..n],
+                    max_z: &max_z[..n],
+                };
+                let mut mask = [0u64; 1];
+                view.intersects_batch_soa_masks(&batch, &mut mask);
+                let mut m = mask[0];
+                while m != 0 {
+                    let i = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    let tile = &tiles[i];
                     let start = tile.first_index;
                     let end = start + tile.index_count;
                     if cloud_range_count > 0 && cloud_range_buf[cloud_range_count - 1].end == start
@@ -12360,6 +12389,24 @@ impl Renderer {
                     } else if cloud_range_count < cloud_range_buf.len() {
                         cloud_range_buf[cloud_range_count] = start..end;
                         cloud_range_count += 1;
+                    }
+                }
+            } else {
+                let pad = Vec3::splat(0.5);
+                for tile in tiles {
+                    let min = Vec3::new(ox + tile.min_x, oy, oz + tile.min_z) - pad;
+                    let max = Vec3::new(ox + tile.max_x, oy + top_y, oz + tile.max_z) + pad;
+                    if view.intersects(min, max) {
+                        let start = tile.first_index;
+                        let end = start + tile.index_count;
+                        if cloud_range_count > 0
+                            && cloud_range_buf[cloud_range_count - 1].end == start
+                        {
+                            cloud_range_buf[cloud_range_count - 1].end = end;
+                        } else if cloud_range_count < cloud_range_buf.len() {
+                            cloud_range_buf[cloud_range_count] = start..end;
+                            cloud_range_count += 1;
+                        }
                     }
                 }
             }
@@ -16891,7 +16938,9 @@ pub(crate) fn square_downscale(pixels: &[u8], width: u32, height: u32, size: [u3
     out
 }
 mod view_frustum;
-pub use view_frustum::Frustum;
+#[doc(hidden)]
+pub use resident::{Resident, Visible as ResidentVisible};
+pub use view_frustum::{AabbBatch, Frustum};
 
 #[cfg(feature = "test-support")]
 pub fn test_frustum(planes: [Vec4; 6]) -> JoinedFrusta {

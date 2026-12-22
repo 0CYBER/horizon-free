@@ -156,16 +156,80 @@ impl<M> Tiles<M> {
         out: &mut Vec<Visible>,
     ) {
         let whole = now.checked_sub(super::FADE);
-        let fine = self.fine.iter().filter_map(|(&coord, group)| {
-            group
-                .intersects(coord, camera, view)
-                .then_some(&group.tiles)
-        });
-        for tiles in std::iter::once(&self.coarse).chain(fine) {
-            for (&key, tile) in tiles {
-                if let Some(v) = tile.visible(key, camera, view, now, whole) {
-                    out.push(v);
+        for (&key, tile) in &self.coarse {
+            if let Some(v) = tile.visible(key, camera, view, now, whole) {
+                out.push(v);
+            }
+        }
+        if self.fine.len() < 4 || view.warp.is_some() {
+            for (&coord, group) in &self.fine {
+                if group.intersects(coord, camera, view) {
+                    for (&key, tile) in &group.tiles {
+                        if let Some(v) = tile.visible(key, camera, view, now, whole) {
+                            out.push(v);
+                        }
+                    }
                 }
+            }
+            return;
+        }
+
+        const CELL_BATCH: usize = 64;
+        let mut refs: [Option<&Members<M>>; CELL_BATCH] = [None; CELL_BATCH];
+        let mut min_x = [0.0f32; CELL_BATCH];
+        let mut min_y = [0.0f32; CELL_BATCH];
+        let mut min_z = [0.0f32; CELL_BATCH];
+        let mut max_x = [0.0f32; CELL_BATCH];
+        let mut max_y = [0.0f32; CELL_BATCH];
+        let mut max_z = [0.0f32; CELL_BATCH];
+        let mut count = 0usize;
+
+        let total = self.fine.len();
+        for (idx, (&(x, z), group)) in self.fine.iter().enumerate() {
+            if group.tiles.len() == 1 {
+                for (&key, tile) in &group.tiles {
+                    if let Some(v) = tile.visible(key, camera, view, now, whole) {
+                        out.push(v);
+                    }
+                }
+            } else {
+                let first = DVec3::new(f64::from(x * WIDTH), 0.0, f64::from(z * WIDTH));
+                let last = first + DVec3::new(WIDTH as f64, 0.0, WIDTH as f64);
+                let lo = (first - camera + group.bounds.min.as_dvec3()).as_vec3();
+                let hi = (last - camera + group.bounds.max.as_dvec3()).as_vec3();
+                refs[count] = Some(&group.tiles);
+                min_x[count] = lo.x;
+                min_y[count] = lo.y;
+                min_z[count] = lo.z;
+                max_x[count] = hi.x;
+                max_y[count] = hi.y;
+                max_z[count] = hi.z;
+                count += 1;
+            }
+            if count == CELL_BATCH || (idx + 1 == total && count > 0) {
+                let batch = crate::gfx::AabbBatch {
+                    min_x: &min_x[..count],
+                    min_y: &min_y[..count],
+                    min_z: &min_z[..count],
+                    max_x: &max_x[..count],
+                    max_y: &max_y[..count],
+                    max_z: &max_z[..count],
+                };
+                let mut mask = [0u64; 1];
+                view.intersects_batch_soa_masks(&batch, &mut mask);
+                let mut m = mask[0];
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    if let Some(tiles) = refs[bit] {
+                        for (&key, tile) in tiles {
+                            if let Some(v) = tile.visible(key, camera, view, now, whole) {
+                                out.push(v);
+                            }
+                        }
+                    }
+                }
+                count = 0;
             }
         }
     }

@@ -1,7 +1,7 @@
 //! What the renderer culls with: frusta, their unions (the water mirror's, the world views') and
 //! the shader pack shadow camera's box.
 
-use super::{Frustum, SectionKey};
+use super::{AabbBatch, Frustum, SectionKey};
 use crate::fast_hash::FxHashMap;
 use crate::render_views::MAX_DRAWN_WORLD_VIEWS;
 use glam::{DVec3, Mat4, Vec3, Vec4};
@@ -17,6 +17,36 @@ pub trait Cull {
     fn tight(&self) -> bool {
         true
     }
+    /// Tests a SoA batch of camera-relative boxes, setting bit `i & 63` of `out_masks[i >> 6]`
+    /// iff box `i` intersects this culler. Clears all words in `out_masks[..len.div_ceil(64)]`.
+    fn intersects_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        let len = boxes.len();
+        let words = len.div_ceil(64);
+        assert!(out_masks.len() >= words);
+        out_masks[..words].fill(0);
+        for i in 0..len {
+            let min = Vec3::new(boxes.min_x[i], boxes.min_y[i], boxes.min_z[i]);
+            let max = Vec3::new(boxes.max_x[i], boxes.max_y[i], boxes.max_z[i]);
+            if self.intersects(min, max) {
+                out_masks[i >> 6] |= 1u64 << (i & 63);
+            }
+        }
+    }
+    /// Tests a SoA batch of camera-relative boxes for full containment, setting bit `i & 63` of
+    /// `out_masks[i >> 6]` iff box `i` is entirely contained.
+    fn contains_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        let len = boxes.len();
+        let words = len.div_ceil(64);
+        assert!(out_masks.len() >= words);
+        out_masks[..words].fill(0);
+        for i in 0..len {
+            let min = Vec3::new(boxes.min_x[i], boxes.min_y[i], boxes.min_z[i]);
+            let max = Vec3::new(boxes.max_x[i], boxes.max_y[i], boxes.max_z[i]);
+            if self.contains(min, max) {
+                out_masks[i >> 6] |= 1u64 << (i & 63);
+            }
+        }
+    }
 }
 impl Cull for Frustum {
     #[inline]
@@ -26,6 +56,14 @@ impl Cull for Frustum {
     #[inline]
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
         Frustum::contains(self, min, max)
+    }
+    #[inline]
+    fn intersects_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.intersects_batch_soa_masks(boxes, out_masks);
+    }
+    #[inline]
+    fn contains_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.contains_batch_soa_masks(boxes, out_masks);
     }
 }
 impl Cull for Frusta {
@@ -37,6 +75,20 @@ impl Cull for Frusta {
     #[inline]
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
         self.0.contains(min, max) || self.1.is_some_and(|f| f.contains(min, max))
+    }
+    #[inline]
+    fn intersects_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.0.intersects_batch_soa_masks(boxes, out_masks);
+        if let Some(other) = &self.1 {
+            other.intersects_batch_soa_masks_or(boxes, out_masks);
+        }
+    }
+    #[inline]
+    fn contains_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.0.contains_batch_soa_masks(boxes, out_masks);
+        if let Some(other) = &self.1 {
+            other.contains_batch_soa_masks_or(boxes, out_masks);
+        }
     }
 }
 /// The camera's frustum joined to this frame's world views' (`Renderer::camera_frustum`): what
@@ -106,6 +158,55 @@ impl JoinedFrusta {
             len: self.len,
         }
     }
+    /// Batched `Frustum::intersects_batch_soa_masks` across the camera frustum and any views.
+    #[inline]
+    pub fn intersects_batch_soa_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.camera.intersects_batch_soa_masks(boxes, out_masks);
+        for view in self.views() {
+            view.intersects_batch_soa_masks_or(boxes, out_masks);
+        }
+    }
+    /// Batched `Frustum::contains_batch_soa_masks` across the camera frustum and any views.
+    #[inline]
+    pub fn contains_batch_soa_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        self.camera.contains_batch_soa_masks(boxes, out_masks);
+        for view in self.views() {
+            view.contains_batch_soa_masks_or(boxes, out_masks);
+        }
+    }
+    /// Batched `Frustum::intersects_batch_soa` across the camera frustum and any views.
+    #[inline]
+    pub fn intersects_batch_soa(&self, boxes: &AabbBatch<'_>, out: &mut [bool]) {
+        if self.len == 0 {
+            self.camera.intersects_batch_soa(boxes, out);
+            return;
+        }
+        let len = boxes.len();
+        assert!(
+            out.len() >= len,
+            "JoinedFrusta::intersects_batch_soa output too short"
+        );
+        const WORDS: usize = 16;
+        const TILE: usize = WORDS * 64;
+        let mut masks = [0u64; WORDS];
+        let mut offset = 0;
+        while offset < len {
+            let chunk = (len - offset).min(TILE);
+            let sub = AabbBatch {
+                min_x: &boxes.min_x[offset..offset + chunk],
+                min_y: &boxes.min_y[offset..offset + chunk],
+                min_z: &boxes.min_z[offset..offset + chunk],
+                max_x: &boxes.max_x[offset..offset + chunk],
+                max_y: &boxes.max_y[offset..offset + chunk],
+                max_z: &boxes.max_z[offset..offset + chunk],
+            };
+            self.intersects_batch_soa_masks(&sub, &mut masks[..chunk.div_ceil(64)]);
+            for (i, dst) in out[offset..offset + chunk].iter_mut().enumerate() {
+                *dst = ((masks[i >> 6] >> (i & 63)) & 1) != 0;
+            }
+            offset += chunk;
+        }
+    }
 }
 /// The camera's frustum alone, with no world views.
 impl From<Frustum> for JoinedFrusta {
@@ -119,6 +220,14 @@ impl Cull for JoinedFrusta {
     }
     fn contains(&self, min: Vec3, max: Vec3) -> bool {
         JoinedFrusta::contains(self, min, max)
+    }
+    #[inline]
+    fn intersects_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        JoinedFrusta::intersects_batch_soa_masks(self, boxes, out_masks);
+    }
+    #[inline]
+    fn contains_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        JoinedFrusta::contains_batch_soa_masks(self, boxes, out_masks);
     }
 }
 /// A shader pack's shadow camera's box, and with `casters` only what can shade the camera's view
@@ -170,6 +279,76 @@ impl Cull for ShadowCull {
             && self
                 .casters
                 .is_none_or(|c| c.iter().all(|f| f.contains(grown_min, grown_max)))
+    }
+    #[inline]
+    fn intersects_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        let len = boxes.len();
+        let words = len.div_ceil(64);
+        assert!(
+            out_masks.len() >= words,
+            "ShadowCull::intersects_batch_masks output too short"
+        );
+        self.light
+            .intersects_batch_soa_masks(boxes, &mut out_masks[..words]);
+        if self.reach.is_none() && self.casters.is_none() {
+            return;
+        }
+        for (w_idx, word) in out_masks[..words].iter_mut().enumerate() {
+            let mut m = *word;
+            let mut keep = 0u64;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let i = w_idx * 64 + bit;
+                let min = Vec3::new(boxes.min_x[i], boxes.min_y[i], boxes.min_z[i]);
+                let max = Vec3::new(boxes.max_x[i], boxes.max_y[i], boxes.max_z[i]);
+                let (grown_min, grown_max) =
+                    (min - SHADOW_CASTER_MARGIN, max + SHADOW_CASTER_MARGIN);
+                if self.within_reach(min, max, false)
+                    && self
+                        .casters
+                        .is_none_or(|c| c.iter().all(|f| f.intersects(grown_min, grown_max)))
+                {
+                    keep |= 1u64 << bit;
+                }
+            }
+            *word = keep;
+        }
+    }
+    #[inline]
+    fn contains_batch_masks(&self, boxes: &AabbBatch<'_>, out_masks: &mut [u64]) {
+        let len = boxes.len();
+        let words = len.div_ceil(64);
+        assert!(
+            out_masks.len() >= words,
+            "ShadowCull::contains_batch_masks output too short"
+        );
+        self.light
+            .contains_batch_soa_masks(boxes, &mut out_masks[..words]);
+        if self.reach.is_none() && self.casters.is_none() {
+            return;
+        }
+        for (w_idx, word) in out_masks[..words].iter_mut().enumerate() {
+            let mut m = *word;
+            let mut keep = 0u64;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let i = w_idx * 64 + bit;
+                let min = Vec3::new(boxes.min_x[i], boxes.min_y[i], boxes.min_z[i]);
+                let max = Vec3::new(boxes.max_x[i], boxes.max_y[i], boxes.max_z[i]);
+                let (grown_min, grown_max) =
+                    (min - SHADOW_CASTER_MARGIN, max + SHADOW_CASTER_MARGIN);
+                if self.within_reach(min, max, true)
+                    && self
+                        .casters
+                        .is_none_or(|c| c.iter().all(|f| f.contains(grown_min, grown_max)))
+                {
+                    keep |= 1u64 << bit;
+                }
+            }
+            *word = keep;
+        }
     }
     /// Our probe's Iris 1.11.7 maps fit testing the casters' whole sections (a guess that matched).
     fn tight(&self) -> bool {
