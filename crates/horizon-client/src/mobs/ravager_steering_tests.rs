@@ -66,6 +66,7 @@ fn ravager_steering_follows_resolved_raiders_tag() {
             waterlogged: false,
             random_offset: false,
             outline_offset: false,
+            spawn_terrain_particles: true,
             legacy_solid: false,
             sturdy_full: 0,
             classes: Arc::from([]),

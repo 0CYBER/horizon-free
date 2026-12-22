@@ -88,6 +88,7 @@ fn state_facts(name: &str, full_collision: bool) -> StateFacts {
         waterlogged: false,
         random_offset: false,
         outline_offset: false,
+        spawn_terrain_particles: true,
         legacy_solid: false,
         sturdy_full: 0,
         classes: [Arc::from("Block")].into_iter().collect(),

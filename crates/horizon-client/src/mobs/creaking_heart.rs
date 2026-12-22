@@ -1227,6 +1227,7 @@ mod tests {
             waterlogged: false,
             random_offset: false,
             outline_offset: false,
+            spawn_terrain_particles: true,
             legacy_solid: full,
             // isFaceSturdy(FULL) on all six faces.
             sturdy_full: if full { 0b11_1111 } else { 0 },

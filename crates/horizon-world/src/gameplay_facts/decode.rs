@@ -357,6 +357,7 @@ object!(pub Entry<'a> {
     sound: Sound<'a> = Sound::default() => typed,
     offset: bool = false => flag,
     outline_offset: Option<bool> = None => optflag,
+    spawn_terrain_particles: Option<bool> = None => optflag,
     map_color: Option<u64> = None => unsigned,
     outline: Option<&'a RawValue> = None => typed,
     outline_edges: Option<&'a RawValue> = None => typed,

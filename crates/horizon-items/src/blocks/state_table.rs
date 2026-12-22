@@ -68,6 +68,7 @@ impl Interned for StateFacts {
             outline,
             outline_edges,
             map_color,
+            spawn_terrain_particles,
         } = state;
         let Sounds {
             volume,
@@ -95,6 +96,7 @@ impl Interned for StateFacts {
             *random_offset,
             *outline_offset,
             *legacy_solid,
+            *spawn_terrain_particles,
         ]
         .iter()
         .enumerate()
@@ -181,6 +183,7 @@ mod tests {
             outline: Arc::from(Vec::new()),
             outline_edges: Arc::from(Vec::new()),
             map_color: 0,
+            spawn_terrain_particles: true,
         }
     }
 

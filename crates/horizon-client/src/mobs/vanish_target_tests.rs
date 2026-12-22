@@ -63,6 +63,7 @@ fn hidden_player_is_untargetable_by_mobs_and_hostile_triggers() {
             waterlogged: false,
             random_offset: false,
             outline_offset: false,
+            spawn_terrain_particles: true,
             legacy_solid: false,
             sturdy_full: 0,
             classes: Arc::from([]),

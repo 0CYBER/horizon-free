@@ -78,6 +78,7 @@ fn state_facts(name: &str, solid: bool, classes: &[&str]) -> crate::blocks::Stat
         waterlogged: false,
         random_offset: false,
         outline_offset: false,
+        spawn_terrain_particles: true,
         legacy_solid: solid,
         sturdy_full: if solid { 0x3f } else { 0 },
         classes: classes.iter().map(|c| Arc::from(*c)).collect(),

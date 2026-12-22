@@ -51,6 +51,7 @@ mod tests {
             waterlogged: false,
             random_offset: false,
             outline_offset: false,
+            spawn_terrain_particles: true,
             legacy_solid: false,
             sturdy_full: 0,
             classes: classes.iter().map(|&c| Arc::from(c)).collect(),
