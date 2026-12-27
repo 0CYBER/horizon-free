@@ -76,14 +76,10 @@ pub struct JarRequirement {
 struct RequirementFields {
     owners: Vec<String>,
     jar: JarRef,
-    #[serde(default = "both_sides")]
+    #[serde(default = "super::both_sides")]
     side: Side,
     #[serde(default)]
     url: Option<String>,
-}
-
-fn both_sides() -> Side {
-    Side::Both
 }
 
 impl JarRequirement {

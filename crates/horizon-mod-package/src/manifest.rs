@@ -209,7 +209,7 @@ pub enum Rule {
 #[serde(deny_unknown_fields)]
 pub struct RuleDetails {
     /// Every version when left out.
-    #[serde(default = "any_version")]
+    #[serde(default)]
     pub version: semver::VersionReq,
     /// Why, shown when the rule fails.
     #[serde(default)]
@@ -224,10 +224,6 @@ pub struct RuleDetails {
 
 fn both_sides() -> Side {
     Side::Both
-}
-
-fn any_version() -> semver::VersionReq {
-    semver::VersionReq::STAR
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
