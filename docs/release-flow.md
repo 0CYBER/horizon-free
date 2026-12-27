@@ -869,7 +869,9 @@ When a partial build succeeds after the launcher identifies one mod that failed 
 includes the compiler error it recorded for that mod.
 The report separates exact-build packages and baseline failures from inconclusive comparisons, including
 toolchain failures and timeouts. It processes native projects in descending order of registry downloads, with
-ties sorted by mod ID. The coverage count shows how many projects fit in the time budget. A dry run samples
+ties sorted by mod ID. Live runs install serially and compare up to six projects concurrently in separate
+containers. Each project must build on the baseline first. The report keeps download order and counts the
+projects that fit in the same one-hour budget. A dry run samples
 five projects against the previous published SDK twice, exercising the worker with a real signed SDK.
 Mods that need to compile patches against the game's source also require that source to be pinned in the
 signed releases list. A candidate with no source pin can still be checked for fit, but an attempted patch

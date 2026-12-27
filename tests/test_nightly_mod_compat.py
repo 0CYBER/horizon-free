@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -34,7 +35,7 @@ class FakeLauncher:
                     manifest = f'[native]\nhorizon = "{BEFORE.commit}"\n'
                     if id_ == "excluded":
                         manifest += "[[native.module]]\nid = 'local'\n"
-                    archive.writestr("horizon-mod.toml", manifest)
+                    archive.writestr(zipfile.ZipInfo("horizon-mod.toml"), manifest)
                 self.packages[id_] = data.getvalue()
             index = json.dumps({"projects": [
                 {"id": id_, "kind": "native-mod" if id_ in ids else "mod",
@@ -122,6 +123,22 @@ class NightlyModCompatibilityTests(unittest.TestCase):
         self.assertEqual([entry["id"] for entry in report["results"]], ["regression", "new"])
         self.assertIn("Processed 2 of 7 listed native projects in descending order of registry downloads.",
                       audit.summarize(report))
+
+    def test_independent_comparisons_overlap_without_changing_report_order_or_results(self):
+        together = threading.Barrier(2, timeout=5)
+
+        class ConcurrentWorker(FakeLauncher):
+            def probe(self, home, nightly, mod):
+                if nightly == BEFORE and mod in ("timed_out", "regression"):
+                    together.wait()
+                return super().probe(home, nightly, mod)
+
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            serial = FakeLauncher(Path(first))
+            expected = audit.evaluate(serial, serial, BEFORE, AFTER, None)
+            parallel = ConcurrentWorker(Path(second))
+            actual = audit.evaluate(parallel, parallel, BEFORE, AFTER, None, jobs=6)
+        self.assertEqual(actual, expected)
 
     def test_refreshed_registry_cannot_swap_a_dependency(self):
         with tempfile.TemporaryDirectory() as root:

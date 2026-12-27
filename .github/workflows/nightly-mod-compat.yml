@@ -85,7 +85,8 @@ jobs:
           root="$RUNNER_TEMP/mod-compat"
           baseline=$(cat "$root/baseline")
           candidate=$(cat "$root/candidate")
-          limit=()
+          # Live Nightlies compare six independent installs at once. The smoke sample stays serial.
+          limit=(--jobs 6)
           proof=()
           if [[ "$DRY_RUN" == true ]]; then limit=(--limit 5); proof=(--require-built); fi
           # The coordinator stages verified packages. Only fresh disposable

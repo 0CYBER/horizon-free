@@ -19,6 +19,7 @@ import time
 import tomllib
 import uuid
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -415,7 +416,24 @@ def run_probe(version, mod, timeout):
     return launcher.probe(home, nightly, mod)
 
 
-def evaluate(launcher, worker, baseline, candidate, limit, deadline=float("inf")):
+PROJECT_ERRORS = (AuditError, ValueError, OSError, KeyError, zipfile.BadZipFile, subprocess.TimeoutExpired)
+
+
+def compare(worker, home, mod, baseline, candidate):
+    """The pair uses one read-only installation. Never try the candidate if the baseline failed."""
+    try:
+        before = worker.probe(home, baseline, mod)
+        if before.status != "built":
+            status = "baseline_failed" if before.status == "failed" else before.status
+            return Result(mod, status, before.diagnostic)
+        after = worker.probe(home, candidate, mod)
+        status = "regression" if after.status == "failed" else after.status
+        return Result(mod, status, after.diagnostic)
+    except PROJECT_ERRORS as error:
+        return Result(mod, "unavailable", str(error)[:DIAGNOSTIC_LIMIT])
+
+
+def evaluate(launcher, worker, baseline, candidate, limit, deadline=float("inf"), jobs=1):
     baseline.stage(launcher.home)
     scratch = launcher.root / "game"
     code, diagnostic = launcher.command(scratch, "mods", "search", "--source", "horizon", "--everything")
@@ -434,36 +452,33 @@ def evaluate(launcher, worker, baseline, candidate, limit, deadline=float("inf")
         return report
     packages = registry_packages(index)
     rows = []
-    for mod in projects[:limit]:
+    selected = projects[:limit]
+    for start in range(0, len(selected), jobs):
         if time.monotonic() >= deadline:
             break
-        # Installing uses the baseline's version/dependency solver. Each worker
-        # gets the same installation as a read-only input and copies it locally.
-        with tempfile.TemporaryDirectory(dir=launcher.root) as folder:
-            base_home = Path(folder) / "baseline"
-            try:
-                code, diag = launcher.command(base_home, "instance", "version", "horizon", baseline.version)
-                if code:
-                    rows.append(Result(mod, "unavailable", diag))
-                    continue
-                code, diag = launcher.command(base_home, "mods", "install", "--source", "horizon", mod)
-                if code:
-                    rows.append(Result(mod, "unavailable", diag))
-                    continue
-                package = verify_install(base_home, mod, packages)
-                if (pin := exact_pin(package)) and pin != candidate.commit:
-                    rows.append(Result(mod, "exact", "the package requires its declared build"))
-                    continue
-                before = worker.probe(base_home, baseline, mod)
-                if before.status != "built":
-                    status = "baseline_failed" if before.status == "failed" else before.status
-                    rows.append(Result(mod, status, before.diagnostic))
-                    continue
-                after = worker.probe(base_home, candidate, mod)
-                status = "regression" if after.status == "failed" else after.status
-                rows.append(Result(mod, status, after.diagnostic))
-            except (AuditError, ValueError, OSError, KeyError, zipfile.BadZipFile, subprocess.TimeoutExpired) as error:
-                rows.append(Result(mod, "unavailable", str(error)[:DIAGNOSTIC_LIMIT]))
+        # The launcher shares one home and command log. Install in download order on this thread.
+        # Only independent Docker comparisons overlap. Join before deleting the batch's installations.
+        batch = []
+        with tempfile.TemporaryDirectory(dir=launcher.root) as folder, ThreadPoolExecutor(max_workers=jobs) as pool:
+            for mod in selected[start:start + jobs]:
+                if time.monotonic() >= deadline:
+                    break
+                home = Path(folder) / mod
+                try:
+                    code, diag = launcher.command(home, "instance", "version", "horizon", baseline.version)
+                    if not code:
+                        code, diag = launcher.command(home, "mods", "install", "--source", "horizon", mod)
+                    if code:
+                        batch.append(Result(mod, "unavailable", diag))
+                        continue
+                    package = verify_install(home, mod, packages)
+                    if (pin := exact_pin(package)) and pin != candidate.commit:
+                        batch.append(Result(mod, "exact", "the package requires its declared build"))
+                        continue
+                    batch.append(pool.submit(compare, worker, home, mod, baseline, candidate))
+                except PROJECT_ERRORS as error:
+                    batch.append(Result(mod, "unavailable", str(error)[:DIAGNOSTIC_LIMIT]))
+            rows.extend(item.result() if isinstance(item, Future) else item for item in batch)
     report["results"] = [asdict(row) for row in rows]
     return report
 
@@ -548,6 +563,7 @@ def main():
     run.add_argument("--timeout", type=int, default=180)
     run.add_argument("--budget", type=int, default=3600)
     run.add_argument("--limit", type=int)
+    run.add_argument("--jobs", type=int, choices=range(1, 9), default=1)
     probe = sub.add_parser("probe")
     probe.add_argument("--version", required=True)
     probe.add_argument("--mod", required=True)
@@ -581,7 +597,7 @@ def main():
             deadline = time.monotonic() + args.budget
             launcher = Launcher(args.launcher, Path(directory), args.sdk_mirror, args.timeout, deadline)
             worker = DockerProbes(args.worker_image, args.sdk_mirror, args.timeout, deadline)
-            print(json.dumps(evaluate(launcher, worker, baseline, candidate, args.limit, deadline)))
+            print(json.dumps(evaluate(launcher, worker, baseline, candidate, args.limit, deadline, args.jobs)))
     except (AuditError, ValueError, TypeError, KeyError, OSError) as error:
         parser.exit(1, f"nightly mod compatibility unavailable: {error}\n")
 
