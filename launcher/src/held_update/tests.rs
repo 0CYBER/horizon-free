@@ -110,6 +110,43 @@ fn an_instance_with_mods_moves_only_once_they_are_known_to_load() {
 }
 
 #[test]
+fn an_unreadable_inventory_preserves_the_hold_and_stay_until_it_can_be_checked() {
+    let Some(root) =
+        own_home("an_unreadable_inventory_preserves_the_hold_and_stay_until_it_can_be_checked")
+    else {
+        return;
+    };
+    let home = two_instances(&root);
+    let switches = home.join("horizon-mods.txt");
+    fs::write(&switches, [0xff]).unwrap();
+    publish(NOV_22);
+    assert_eq!(plays("plain"), NOV_22);
+    assert_eq!(plays("modded"), NOV_21);
+    stay("modded", NOV_22).unwrap();
+    let unknown = |path: &Path| {
+        let waiting = settle();
+        assert!(matches!(&waiting[0].state, State::Unknown(why)
+            if why.contains(&path.display().to_string())));
+        assert_eq!(plays("modded"), NOV_21);
+        assert_eq!(
+            instances::find("modded").unwrap().held.stayed.as_deref(),
+            Some(NOV_22)
+        );
+    };
+    unknown(&switches);
+    fs::write(&switches, "mod.ores:true\n").unwrap();
+    fs::remove_dir_all(home.join("horizon-mods")).unwrap();
+    for folder in ["horizon-mods", crate::native_mods::INSTALLED] {
+        let path = home.join(folder);
+        fs::write(&path, "not a directory").unwrap();
+        unknown(&path);
+        fs::remove_file(path).unwrap();
+    }
+    assert!(settle().is_empty());
+    assert_eq!(plays("modded"), NOV_22);
+}
+
+#[test]
 fn staying_is_remembered_for_that_build_and_a_newer_one_asks_again() {
     let Some(root) = own_home("staying_is_remembered_for_that_build_and_a_newer_one_asks_again")
     else {

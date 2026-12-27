@@ -74,9 +74,11 @@ pub struct Waiting {
 /// would move to it unasked.
 pub(crate) fn before_install(tag: &str) -> Result<(), String> {
     let has_mods = |i: &Instance| {
-        let on = crate::browser::java::mods_list(&i.home);
-        !next_build::files(&i.home).is_empty()
-            && on.lines().any(|line| line.trim_end().ends_with("true"))
+        // Hold on uncertainty too. The post-install check can then report Unknown
+        // or release the hold if the inventory is readable again.
+        next_build::inventory(&i.home).map_or(true, |(on, paths)| {
+            !paths.is_empty() && on.lines().any(|line| line.trim_end().ends_with("true"))
+        })
     };
     instances::hold_followers(tag, has_mods).map_err(|e| {
         trf(
@@ -327,7 +329,7 @@ impl Failed {
         Ok(Failed {
             said,
             count: failed.len(),
-            plan: check.with(home, next_build::without(home, &check.mods, failed))?,
+            plan: check.with(home, next_build::without(home, &check.mods, failed)?)?,
         })
     }
 }

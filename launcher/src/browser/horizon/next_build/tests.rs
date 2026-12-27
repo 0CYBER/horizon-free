@@ -183,7 +183,7 @@ fn a_failed_version_leaves_every_file_as_it_was() {
         };
         assert_eq!(failed[0].0, "coords_hud");
         assert_eq!(fs::read(&file).unwrap(), ours);
-        let left = without(&home, &mods, &failed);
+        let left = without(&home, &mods, &failed).unwrap();
         assert_eq!(left.fitting, []);
         let ids: Vec<_> = left.unfit.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["coords_hud", "addon"]);
@@ -274,7 +274,7 @@ fn a_library_that_is_replaced_too_is_part_of_the_plan() {
         ];
         assert_eq!(planned, both);
         let failed = [("coords_hud".to_owned(), "no space".to_owned())];
-        assert_eq!(without(&home, &mods, &failed).fitting, []);
+        assert_eq!(without(&home, &mods, &failed).unwrap().fitting, []);
         // A plan that didn't say so isn't what the player agreed to.
         let mut untold = mods.clone();
         untold.fitting.retain(|m| m.wanted);

@@ -64,15 +64,32 @@ impl Mods {
     }
 }
 
-/// The packages in `home`, on or off: content mods, then native ones.
-pub(crate) fn files(home: &Path) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = std::fs::read_dir(home.join(crate::browser::java::MODS_DIR))
-        .map(|dir| dir.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
-    paths.retain(|p: &PathBuf| p.extension().is_some_and(|e| e == "hmod"));
-    paths.sort();
-    paths.extend(crate::native_status::hmods(home));
-    paths
+fn packages(folder: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
+    let dir = match std::fs::read_dir(folder) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !folder.is_symlink() => return Ok(()),
+        Err(e) => return Err(format!("{}: {e}", folder.display())),
+    };
+    let start = paths.len();
+    for entry in dir {
+        let path = entry
+            .map_err(|e| format!("{}: {e}", folder.display()))?
+            .path();
+        if path.extension().is_some_and(|e| e == "hmod") {
+            paths.push(path);
+        }
+    }
+    paths[start..].sort();
+    Ok(())
+}
+
+/// The switches and the complete list of packages: content mods, then native ones.
+pub(crate) fn inventory(home: &Path) -> Result<(String, Vec<PathBuf>), String> {
+    let on = crate::browser::java::mods_list_checked(home)?;
+    let mut paths = Vec::new();
+    packages(&home.join(crate::browser::java::MODS_DIR), &mut paths)?;
+    packages(&home.join(crate::native_mods::INSTALLED), &mut paths)?;
+    Ok((on, paths))
 }
 
 /// One mod turned on in the folder.
@@ -349,9 +366,9 @@ fn look<'a>(
     registry: &dyn Fn() -> Result<&'a Loaded, &'a String>,
     skipped: &[(String, String)],
 ) -> Result<Vec<Found>, String> {
-    let on = crate::browser::java::mods_list(place.home);
+    let (on, paths) = inventory(place.home)?;
     let mut found = Vec::new();
-    for path in files(place.home) {
+    for path in paths {
         let Some((entry, native, mut m)) = read(place.home, list, &on, &path) else {
             continue;
         };
@@ -479,7 +496,11 @@ fn leave_dependents(mods: &mut Mods, found: &[Found]) {
 /// `mods` when the promised versions of `failed` (ids, and why) can't be had: those are left out,
 /// and with them the mods that need them and the libraries only they needed. Nothing is asked or
 /// downloaded.
-pub(crate) fn without(home: &Path, mods: &Mods, failed: &[(String, String)]) -> Mods {
+pub(crate) fn without(
+    home: &Path,
+    mods: &Mods,
+    failed: &[(String, String)],
+) -> Result<Mods, String> {
     let mut mods = mods.clone();
     for (id, why) in failed {
         let Some(at) = mods.fitting.iter().position(|m| m.id == *id) else {
@@ -494,9 +515,9 @@ pub(crate) fn without(home: &Path, mods: &Mods, failed: &[(String, String)]) -> 
             why: why.clone(),
         });
     }
-    let on = crate::browser::java::mods_list(home);
-    let list = installed::Installed::for_display(home);
-    let found: Vec<Found> = files(home)
+    let list = installed::Installed::load(home)?;
+    let (on, paths) = inventory(home)?;
+    let found: Vec<Found> = paths
         .iter()
         .filter_map(|path| read(home, &list, &on, path))
         .map(|(_, _, found)| found)
@@ -506,7 +527,7 @@ pub(crate) fn without(home: &Path, mods: &Mods, failed: &[(String, String)]) -> 
         let needed = |m: &Fitting| m.wanted || mods.fitting.iter().any(|f| f.needs.contains(&m.id));
         let kept: Vec<Fitting> = mods.fitting.iter().filter(|m| needed(m)).cloned().collect();
         if kept.len() == mods.fitting.len() {
-            return mods;
+            return Ok(mods);
         }
         mods.fitting = kept;
     }
@@ -707,7 +728,9 @@ fn copy_native(home: &Path, new: &[(String, PathBuf)], out: &Path) -> Result<(),
             .map_err(|e| format!("{}: {e}", from.display()))
     };
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    for path in crate::native_status::hmods(home) {
+    let mut paths = Vec::new();
+    packages(&home.join(crate::native_mods::INSTALLED), &mut paths)?;
+    for path in paths {
         // One that can't be read is the build's to report.
         let id = index::native::Bundle::read(&path).map(|b| b.manifest.id);
         if !id.is_ok_and(|id| new.iter().any(|(new, _)| *new == id)) {
@@ -718,7 +741,7 @@ fn copy_native(home: &Path, new: &[(String, PathBuf)], out: &Path) -> Result<(),
         copy(path, format!("{id}.hmod").as_ref())?;
     }
     let list = out.join(horizon_platform::mod_package::mod_list::FILE);
-    std::fs::write(&list, crate::browser::java::mods_list(home))
+    std::fs::write(&list, crate::browser::java::mods_list_checked(home)?)
         .map_err(|e| format!("{}: {e}", list.display()))?;
     let ids: Vec<&str> = new.iter().map(|(id, _)| id.as_str()).collect();
     crate::browser::java::set_all_enabled(out, &ids, true)

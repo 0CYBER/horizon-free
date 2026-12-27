@@ -147,7 +147,20 @@ pub fn is_enabled(home: &Path, id: &str) -> bool {
 
 /// The text of `home`'s `horizon-mods.txt`, empty when there is none.
 pub fn mods_list(home: &Path) -> String {
-    fs::read_to_string(home.join(MODS_LIST)).unwrap_or_default()
+    mods_list_checked(home).unwrap_or_default()
+}
+
+/// Only a missing list means all switches are off. Decisions about updates must not
+/// treat a failed read (including a dangling link) as an empty list.
+pub(crate) fn mods_list_checked(home: &Path) -> Result<String, String> {
+    let path = home.join(MODS_LIST);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            Ok(String::new())
+        }
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// Whether mod `id` is on in `list`, the text of a `horizon-mods.txt` ([`mods_list`]).
@@ -199,12 +212,7 @@ pub fn set_all_enabled(home: &Path, ids: &[&str], on: bool) -> Result<(), String
 }
 
 pub(super) fn settings(home: &Path, ids: &[&str], enable: Option<&str>) -> Result<String, String> {
-    let path = home.join(MODS_LIST);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let text = mods_list_checked(home)?;
     let keys: Vec<String> = ids.iter().map(|id| format!("mod.{id}")).collect();
     let mut lines: Vec<String> = text
         .lines()
@@ -227,12 +235,7 @@ pub(super) fn settings(home: &Path, ids: &[&str], enable: Option<&str>) -> Resul
 /// Produces the new `horizon-mods.txt` content after applying multiple `(mod_id, enabled)` changes
 /// at once, preserving unrelated lines.
 pub(super) fn settings_many(home: &Path, changes: &[(&str, bool)]) -> Result<String, String> {
-    let path = home.join(MODS_LIST);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    let text = mods_list_checked(home)?;
     let keys: Vec<String> = changes.iter().map(|(id, _)| format!("mod.{id}")).collect();
     let mut lines: Vec<String> = text
         .lines()
