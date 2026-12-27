@@ -895,6 +895,16 @@ fn far_narrow_packed_decodes_in_shader_gpu() {
     ]
     .map(|pos| crate::mesher::TerrainVertex::new(pos, [0.0; 2], 0, u32::MAX, 0));
     quads.push(spill);
+    // Leaf textures reverse V on top and U on the north and east faces.
+    // Exercise both the direct and indirect paths with the same geometry.
+    for (index, axis) in [(0usize, 1usize), (2, 0), (5, 0), (6, 1)] {
+        let mut face = quads[index];
+        let end = face.iter().map(|v| v.uv[axis]).max().unwrap();
+        for v in &mut face {
+            v.uv[axis] = end - v.uv[axis];
+        }
+        quads.push(face);
+    }
     // Add a few more direct quads so narrowing is strictly smaller.
     for k in 0..8u32 {
         quads.push(make_y(k * 16, 64, 64, 16, 16, 0xF0F0));

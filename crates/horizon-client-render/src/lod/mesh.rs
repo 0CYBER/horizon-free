@@ -43,6 +43,7 @@ struct Style {
 }
 #[derive(Clone, Copy)]
 struct Styles {
+    leaves: bool,
     faces: [Option<Style>; 2],
     fluid: u8,
     water_amount: u8,
@@ -60,11 +61,41 @@ struct Paint<L> {
 }
 #[derive(Clone, Copy)]
 struct Material<L> {
+    leaf: Option<LeafFaces>,
     faces: [Option<Paint<L>>; 2],
     fluid: u8,
     water_amount: u8,
     opaque: bool,
 }
+impl<L> Material<L> {
+    fn cutout_leaf(&self) -> bool {
+        matches!(
+            self.leaf,
+            Some(LeafFaces::Shell | LeafFaces::All | LeafFaces::Hidden)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LeafFaces {
+    #[default]
+    Opaque = 0,
+    Shell = 1,
+    All = 2,
+    Hidden = 3,
+}
+impl LeafFaces {
+    pub(super) fn for_view(cutouts: bool, mode: crate::graphics::LeafCullingMode) -> Self {
+        use crate::graphics::LeafCullingMode;
+        match (cutouts, mode) {
+            (false, _) => Self::Opaque,
+            (true, LeafCullingMode::Off) => Self::All,
+            (true, LeafCullingMode::Hidden) => Self::Hidden,
+            _ => Self::Shell,
+        }
+    }
+}
+
 /// What a far face carries of its quad's look, chosen once per tile: nothing (`()`) where tiles
 /// carry no looks, so the paints, materials and segments a tile keeps and the key its faces
 /// merge by have their sizes before looks; the `QuadLook`'s words (`[u32; 2]`) where they do.
@@ -102,6 +133,7 @@ pub(super) struct Mesher {
     /// A `shaders/` pack draws the terrain: the vertex alpha as the section mesher's
     /// `shader_pack` gives it (`crate::mesher::for_shaders_format`).
     pub(super) shader_pack: bool,
+    pub(super) leaf_faces: LeafFaces,
 }
 impl Mesher {
     pub(super) fn mesh(
@@ -114,6 +146,14 @@ impl Mesher {
         neighbors: &[Vec<EdgeColumn<'_>>; 4],
         finer: &[TileKey],
     ) -> SectionMesh {
+        // Two-block cells still repeat the sprite once per block but don't
+        // describe individual leaves. Wider cells keep their opaque canopy.
+        let leaves = match (key.level, self.leaf_faces) {
+            (0, faces) => faces,
+            (1, LeafFaces::Shell | LeafFaces::All | LeafFaces::Hidden) => LeafFaces::Shell,
+            _ => LeafFaces::Opaque,
+        };
+        let backs_leaf = |state| leaves == LeafFaces::Hidden && context.tables.opaque_cube(state);
         let (c, b) = (covered, covered_bounds);
         let context = &mut TileContext {
             worker: context,
@@ -121,18 +161,23 @@ impl Mesher {
         };
         match self.looks != 0 {
             false => {
-                let material = |s: &Span, d, at| self.material(s, d, at, context);
-                mesh_columns_with_edges::<()>(key, columns, c, b, neighbors, finer, material)
+                let material = |s: &Span, d, at| self.material(leaves, s, d, at, context);
+                mesh_columns_with_backing::<()>(
+                    key, columns, c, b, neighbors, finer, material, backs_leaf,
+                )
             }
             true => {
-                let material = |s: &Span, d, at| self.material(s, d, at, context);
-                mesh_columns_with_edges::<[u32; 2]>(key, columns, c, b, neighbors, finer, material)
+                let material = |s: &Span, d, at| self.material(leaves, s, d, at, context);
+                mesh_columns_with_backing::<[u32; 2]>(
+                    key, columns, c, b, neighbors, finer, material, backs_leaf,
+                )
             }
         }
     }
     /// `at`: the block column the face covers, for biome blending and swamp grass.
     fn material<L: Look>(
         &mut self,
+        leaf_faces: LeafFaces,
         span: &Span,
         direction: Direction,
         at: [i32; 2],
@@ -143,7 +188,7 @@ impl Mesher {
                 light: span.light & !SNOW_ON_TOP,
                 ..*span
             };
-            let ground = self.material(&bare, direction, at, context);
+            let ground = self.material(leaf_faces, &bare, direction, at, context);
             if direction != Direction::Up || ground.fluid != 0 {
                 return ground;
             }
@@ -156,7 +201,7 @@ impl Mesher {
                 snow.unwrap_or(span.state)
             });
             let faces = self
-                .material(&Span { state, ..bare }, direction, at, context)
+                .material(leaf_faces, &Span { state, ..bare }, direction, at, context)
                 .faces;
             return Material { faces, ..ground };
         }
@@ -190,6 +235,7 @@ impl Mesher {
                         .copied()
                         .unwrap_or(0) as u16;
                     return Styles {
+                        leaves: false,
                         faces: [
                             Some(Style {
                                 layer,
@@ -245,14 +291,9 @@ impl Mesher {
                 for slot in &mut faces {
                     let Some(face) = matching.next() else { break };
                     *slot = Some(Style {
-                        // As the mesher marks them: opaque leaves and faces over opaque
-                        // texels skip the cutout and draw in the opaque pass.
-                        layer: face.layer as u16
-                            | if leaves || face.opaque {
-                                OPAQUE_LAYER
-                            } else {
-                                0
-                            },
+                        // A worker reuses this sprite across tile sizes. Apply
+                        // the view's leaf setting when painting each tile.
+                        layer: face.layer as u16 | if face.opaque { OPAQUE_LAYER } else { 0 },
                         tint: if face.quad.tint_index >= 0 {
                             tint
                         } else {
@@ -268,6 +309,7 @@ impl Mesher {
                     }
                 }
                 Styles {
+                    leaves,
                     opaque,
                     faces,
                     fluid,
@@ -283,6 +325,7 @@ impl Mesher {
             Direction::West | Direction::East => 0.6,
         };
         Material {
+            leaf: styles.leaves.then_some(leaf_faces),
             faces: styles.faces.map(|face| {
                 face.map(|face| {
                     let rgb = tints.resolve(face.tint, span, at, &context.biomes);
@@ -296,7 +339,12 @@ impl Mesher {
                     );
                     Paint {
                         look: L::make(|| far_look(looks, rgb, direction, fluid)),
-                        layer: face.layer,
+                        layer: face.layer
+                            | if styles.leaves && leaf_faces == LeafFaces::Opaque {
+                                OPAQUE_LAYER
+                            } else {
+                                0
+                            },
                         light: span.light,
                         color,
                         translucent: face.translucent,
@@ -360,6 +408,7 @@ pub(crate) fn far_top_vertex(light: (u8, u8), layer: u16) -> TerrainVertex {
         level: 0,
     };
     let paint = |s: &Span, _, _| Material::<()> {
+        leaf: None,
         faces: [
             Some(Paint {
                 layer,
@@ -404,6 +453,7 @@ struct Segment<'a, L> {
     min: f32,
     max: f32,
     material: Material<L>,
+    backs_leaf: bool,
     top: bool,
     bottom: bool,
 }
@@ -413,6 +463,11 @@ fn hides<L>(
     current: &Span,
     current_material: Material<L>,
 ) -> bool {
+    // A leaf cutout exposes the trunk, ground and (without culling)
+    // the next layer of leaves, even when both have the same state.
+    if material.cutout_leaf() {
+        return current_material.leaf == Some(LeafFaces::Shell);
+    }
     material.opaque
         || neighbor.state == current.state
         || (material.fluid != 0 && material.fluid == current_material.fluid)
@@ -436,6 +491,7 @@ struct FaceKey {
     overlay: u8,
     layer: u16,
     light: u16,
+    mirror: bool,
     color: u32,
     kind: FaceKind,
 }
@@ -470,6 +526,12 @@ fn add_face<L: Look>(
             overlay: overlay as u8,
             layer: paint.layer,
             light: paint.light,
+            // Leaf models use +Z on top and reverse U on north and east.
+            mirror: material.leaf.is_some()
+                && matches!(
+                    direction,
+                    Direction::Up | Direction::North | Direction::East
+                ),
             color: paint.color,
             kind: if material.fluid == 1 {
                 FaceKind::Water
@@ -560,6 +622,7 @@ fn heightmap(column: &[Span], mut fluid: impl FnMut(&Span) -> bool) -> Spans {
     }
     spans
 }
+#[cfg(test)]
 fn mesh_columns_with_edges<L: Look>(
     key: TileKey,
     columns: &[&[Span]],
@@ -567,7 +630,28 @@ fn mesh_columns_with_edges<L: Look>(
     covered_bounds: Option<[i32; 4]>,
     neighbors: &[Vec<EdgeColumn<'_>>; 4],
     finer: &[TileKey],
+    material: impl FnMut(&Span, Direction, [i32; 2]) -> Material<L>,
+) -> SectionMesh {
+    mesh_columns_with_backing(
+        key,
+        columns,
+        covered,
+        covered_bounds,
+        neighbors,
+        finer,
+        material,
+        |_| false,
+    )
+}
+fn mesh_columns_with_backing<L: Look>(
+    key: TileKey,
+    columns: &[&[Span]],
+    covered: &FxHashSet<(i32, i32)>,
+    covered_bounds: Option<[i32; 4]>,
+    neighbors: &[Vec<EdgeColumn<'_>>; 4],
+    finer: &[TileKey],
     mut material: impl FnMut(&Span, Direction, [i32; 2]) -> Material<L>,
+    opaque_cube: impl Fn(BlockStateId) -> bool,
 ) -> SectionMesh {
     assert_eq!(columns.len(), CELLS * CELLS);
     let [ox, _, oz] = key.origin();
@@ -637,7 +721,7 @@ fn mesh_columns_with_edges<L: Look>(
         neighbors,
         stride,
         |x, z| cell_step(x, z) == stride,
-        |span| material(span, Direction::Up, [ox, oz]).fluid != 0,
+        |span| material(span, Direction::Up, [ox, oz]),
     );
     // The tile's own faces sample at cell centres.
     let centre = |i: usize| {
@@ -689,6 +773,7 @@ fn mesh_columns_with_edges<L: Look>(
                         min: f32::from(span.min),
                         max,
                         material: current,
+                        backs_leaf: current.leaf.is_some() || opaque_cube(span.state),
                         top,
                         bottom,
                     }
@@ -721,6 +806,22 @@ fn mesh_columns_with_edges<L: Look>(
             let (wx, wz) = (ox + x as i32 * stride, oz + z as i32 * stride);
             let step = cell_step(x, z);
             let column = prepared(z * CELLS + x);
+            let at = centre(z * CELLS + x);
+            // Hidden removes a shared face only when the next leaf is in
+            // this section and a leaf or full opaque cube backs it.
+            let hidden_cap = |plane: i32, up: bool| {
+                if plane.rem_euclid(16) == 0 {
+                    return false;
+                }
+                let at_y = |y: i32| {
+                    column
+                        .iter()
+                        .find(|s| i32::from(s.span.min) <= y && y < i32::from(s.span.max))
+                };
+                let next = if up { plane } else { plane - 1 };
+                at_y(next).is_some_and(|s| s.material.cutout_leaf())
+                    && at_y(if up { next + 1 } else { next - 1 }).is_some_and(|s| s.backs_leaf)
+            };
             let own_sky = column.last().map_or(0, |top| top.span.light & 0xf0);
             for dz in (0..stride).step_by(step as usize) {
                 for dx in (0..stride).step_by(step as usize) {
@@ -733,32 +834,60 @@ fn mesh_columns_with_edges<L: Look>(
                     );
                     let (x1, z1) = (x0 + step as f32, z0 + step as f32);
                     for segment in column {
-                        if segment.top {
-                            add_face(
-                                &mut faces,
-                                Direction::Up,
-                                segment.max,
-                                Rect {
-                                    u0: x0,
-                                    v0: z0,
-                                    u1: x1,
-                                    v1: z1,
-                                },
-                                segment.material,
-                            );
+                        let rect = Rect {
+                            u0: x0,
+                            u1: x1,
+                            v0: z0,
+                            v1: z1,
+                        };
+                        let snowy = segment.span.light & SNOW_ON_TOP != 0;
+                        // A run of identical leaves loses its internal caps.
+                        // Restore visible faces at block scale and bound
+                        // the expansion of custom vertical spans.
+                        let hidden = segment.material.leaf == Some(LeafFaces::Hidden);
+                        if (hidden || segment.material.leaf == Some(LeafFaces::All))
+                            && (2.0..=32.0).contains(&(segment.max - segment.min))
+                        {
+                            let up = if snowy {
+                                let bare = Span {
+                                    light: segment.span.light & !SNOW_ON_TOP,
+                                    ..*segment.span
+                                };
+                                material(&bare, Direction::Up, at)
+                            } else {
+                                segment.material
+                            };
+                            let down = material(segment.span, Direction::Down, at);
+                            for plane in
+                                i32::from(segment.span.min) + 1..i32::from(segment.span.max)
+                            {
+                                if !hidden || !hidden_cap(plane, true) {
+                                    add_face(&mut faces, Direction::Up, plane as f32, rect, up);
+                                }
+                                if !hidden || !hidden_cap(plane, false) {
+                                    add_face(&mut faces, Direction::Down, plane as f32, rect, down);
+                                }
+                            }
                         }
-                        if segment.bottom {
+                        if segment.top
+                            && (!hidden || !hidden_cap(i32::from(segment.span.max), true))
+                        {
+                            // A snow cover uses the snow block's own UV axes.
+                            let mut top = segment.material;
+                            if snowy {
+                                top.leaf = None;
+                            }
+                            add_face(&mut faces, Direction::Up, segment.max, rect, top);
+                        }
+                        if segment.bottom
+                            && (!hidden || !hidden_cap(i32::from(segment.span.min), false))
+                        {
                             add_face(
                                 &mut faces,
                                 Direction::Down,
                                 segment.min,
-                                Rect {
-                                    u0: x0,
-                                    v0: z0,
-                                    u1: x1,
-                                    v1: z1,
-                                },
-                                material(segment.span, Direction::Down, centre(z * CELLS + x)),
+                                rect,
+                                material(segment.span, Direction::Down, at),
                             );
                         }
                         for (direction, nx, nz, edge, nw, plane, u0, u1) in [
@@ -817,7 +946,8 @@ fn mesh_columns_with_edges<L: Look>(
                                         u1,
                                         segment,
                                         &[],
-                                        || material(segment.span, direction, centre(z * CELLS + x)),
+                                        &[],
+                                        || material(segment.span, direction, at),
                                         own_sky,
                                     );
                                 }
@@ -830,12 +960,39 @@ fn mesh_columns_with_edges<L: Look>(
                                     u1,
                                     segment,
                                     column,
-                                    || material(segment.span, direction, centre(z * CELLS + x)),
+                                    &[],
+                                    || material(segment.span, direction, at),
                                     own_sky,
                                 );
                             } else if (0..CELLS as i32).contains(&nx)
                                 && (0..CELLS as i32).contains(&nz)
                             {
+                                let mut backing: &[Segment<'_, L>] = &[];
+                                if hidden {
+                                    let bx = 2 * nx - x as i32;
+                                    let bz = 2 * nz - z as i32;
+                                    if (0..CELLS as i32).contains(&bx)
+                                        && (0..CELLS as i32).contains(&bz)
+                                    {
+                                        backing = prepared(bz as usize * CELLS + bx as usize);
+                                    } else {
+                                        // Only a known block-sized border sample can back a leaf.
+                                        let (side, along) = match direction {
+                                            Direction::West => (0, z),
+                                            Direction::East => (1, z),
+                                            Direction::North => (2, x),
+                                            Direction::South => (3, x),
+                                            _ => unreachable!(),
+                                        };
+                                        if let Some(i) = neighbors[side].iter().position(|e| {
+                                            !e.unknown
+                                                && e.start == along as i32
+                                                && e.end == e.start + 1
+                                        }) {
+                                            backing = prepared(edge_offsets[side] + i);
+                                        }
+                                    }
+                                }
                                 add_side(
                                     &mut faces,
                                     direction,
@@ -844,7 +1001,8 @@ fn mesh_columns_with_edges<L: Look>(
                                     u1,
                                     segment,
                                     prepared(nz as usize * CELLS + nx as usize),
-                                    || material(segment.span, direction, centre(z * CELLS + x)),
+                                    backing,
+                                    || material(segment.span, direction, at),
                                     own_sky,
                                 );
                             } else {
@@ -864,7 +1022,8 @@ fn mesh_columns_with_edges<L: Look>(
                                         u1,
                                         segment,
                                         &[],
-                                        || material(segment.span, direction, centre(z * CELLS + x)),
+                                        &[],
+                                        || material(segment.span, direction, at),
                                         own_sky,
                                     );
                                 }
@@ -885,13 +1044,8 @@ fn mesh_columns_with_edges<L: Look>(
                                             end,
                                             segment,
                                             prepared(edge_offsets[edge_side] + i),
-                                            || {
-                                                material(
-                                                    segment.span,
-                                                    direction,
-                                                    centre(z * CELLS + x),
-                                                )
-                                            },
+                                            &[],
+                                            || material(segment.span, direction, at),
                                             own_sky,
                                         );
                                     }
@@ -952,12 +1106,12 @@ impl FilledSpans<'_> {
 /// the sky through any clearing, where filling it raised pillars of the floor
 /// block. Unknown neighbours, and cells that `whole` rejects (they meet
 /// full-detail or finer terrain), count as open; those cells keep their gaps.
-fn fill_buried_gaps<'a>(
+fn fill_buried_gaps<'a, L>(
     columns: &'a [&'a [Span]],
     neighbors: &'a [Vec<EdgeColumn<'a>>; 4],
     stride: i32,
     whole: impl Fn(usize, usize) -> bool,
-    mut fluid: impl FnMut(&Span) -> bool,
+    mut material: impl FnMut(&Span) -> Material<L>,
 ) -> Vec<FilledSpans<'a>> {
     let top = |spans: &[Span]| {
         spans
@@ -1046,13 +1200,29 @@ fn fill_buried_gaps<'a>(
         .into_iter()
         .min()
         .unwrap_or(i16::MIN);
-        for (g, &(_, lo, hi)) in gaps[i].iter().enumerate() {
+        for (g, &(above, lo, hi)) in gaps[i].iter().enumerate() {
             let gap = (lo, hi);
+            // A closed canopy can admit light through its roof or sides.
+            // Seed the same flood as a clearing so the whole floor survives.
+            let mut through_leaves = || {
+                let mut leaf = |span: &Span| material(span).cutout_leaf();
+                if leaf(&columns[i][above]) || leaf(&columns[i][above - 1]) {
+                    return true;
+                }
+                let mut across =
+                    |column: &[Span]| column.iter().any(|s| s.min < hi && lo < s.max && leaf(s));
+                around(i).any(|j| across(columns[j]))
+                    || (x == 0 && touching(0, z).any(|e| across(e.spans)))
+                    || (x + 1 == CELLS && touching(1, z).any(|e| across(e.spans)))
+                    || (z == 0 && touching(2, x).any(|e| across(e.spans)))
+                    || (z + 1 == CELLS && touching(3, x).any(|e| across(e.spans)))
+            };
             if hi > lowest
                 || (x == 0 && edge_gap(0, z, gap))
                 || (x + 1 == CELLS && edge_gap(1, z, gap))
                 || (z == 0 && edge_gap(2, x, gap))
                 || (z + 1 == CELLS && edge_gap(3, x, gap))
+                || (stride <= 2 && through_leaves())
             {
                 open[i][g] = true;
                 reached.push((i, g));
@@ -1085,7 +1255,7 @@ fn fill_buried_gaps<'a>(
                     .zip(&open[i])
                     .any(|(&(above, _, _), &open)| above == k && !open);
                 if buried && let Some(below) = filled.last_mut() {
-                    if fluid(&span) {
+                    if material(&span).fluid != 0 {
                         span.min = below.max;
                     } else {
                         below.max = span.min;
@@ -1120,6 +1290,7 @@ fn add_side<L: Look>(
     u1: f32,
     segment: &Segment<'_, L>,
     neighbor: &[Segment<'_, L>],
+    backing: &[Segment<'_, L>],
     mut side: impl FnMut() -> Material<L>,
     own_sky: u16,
 ) {
@@ -1149,16 +1320,25 @@ fn add_side<L: Look>(
     };
     let mut floor = segment.min;
     for next in neighbor {
-        if next.max <= floor
-            || next.min >= segment.max
-            || !hides(next.span, next.material, segment.span, segment.material)
-        {
+        if next.max <= floor || next.min >= segment.max {
             continue;
         }
-        if floor < next.min {
-            add(floor, next.min.min(segment.max));
+        let mut hide = |lo: f32, hi: f32| {
+            if lo < hi && hi > floor && lo < segment.max {
+                if floor < lo {
+                    add(floor, lo);
+                }
+                floor = floor.max(hi);
+            }
+        };
+        if hides(next.span, next.material, segment.span, segment.material) {
+            hide(next.min, next.max);
+        } else if !backing.is_empty() && next.material.cutout_leaf() {
+            // A run of leaves can be backed for only part of its height.
+            for behind in backing.iter().filter(|s| s.backs_leaf) {
+                hide(next.min.max(behind.min), next.max.min(behind.max));
+            }
         }
-        floor = floor.max(next.max);
         if floor >= segment.max {
             break;
         }
@@ -1299,6 +1479,17 @@ fn emit_quad(
         Direction::North | Direction::South => [pos[0], -pos[1]],
         Direction::West | Direction::East => [pos[2], -pos[1]],
     });
+    // Reflect in texture space before finding the low corner so merged
+    // leaves retain one repeat per block, including below zero.
+    let uvs = if key.mirror {
+        let axis = usize::from(key.direction == Direction::Up);
+        uvs.map(|mut uv| {
+            uv[axis] = -uv[axis];
+            uv
+        })
+    } else {
+        uvs
+    };
     let corner = [0, 1].map(|i| {
         crate::fast_round::floor_f32(uvs.iter().map(|uv| uv[i]).fold(f32::INFINITY, f32::min))
     });

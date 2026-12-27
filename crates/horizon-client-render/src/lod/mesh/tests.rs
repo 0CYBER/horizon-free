@@ -19,6 +19,7 @@ fn columns() -> Vec<Column> {
 fn material(span: &Span, _: Direction, _: [i32; 2]) -> Material<()> {
     let water = span.state.0 == 2;
     Material {
+        leaf: None,
         faces: [
             Some(Paint {
                 layer: span.state.0 as u16,
@@ -51,6 +52,128 @@ fn tiled_uv(v: &TerrainVertex) -> [f32; 2] {
     v.uv.map(|u| f32::from(u) / crate::mesher::TILED_UV_STEPS)
 }
 #[test]
+fn hidden_leaves_keep_exposed_faces_and_section_boundaries() {
+    use crate::graphics::LeafCullingMode;
+    let draw = |grid: &[Column]| {
+        mesh_columns(
+            TileKey {
+                x: 0,
+                z: 0,
+                level: 0,
+            },
+            grid,
+            &FxHashSet::default(),
+            None,
+            |s, d, at| {
+                let mut m = material(s, d, at);
+                m.leaf = Some(LeafFaces::for_view(true, LeafCullingMode::Hidden));
+                m
+            },
+        )
+    };
+    let mut grid = columns();
+    let i = 6 * CELLS + 5;
+    grid[i].spans.push(span(10, 12, 3));
+    grid[i + 1].spans.push(span(10, 12, 3));
+    let shared = |m: &SectionMesh| {
+        let mut heights = [0.; 2];
+        for q in m.solid.as_chunks::<4>().0 {
+            if q.iter().all(|v| v.pos[0] == 6.) {
+                let x = normal(q).x;
+                heights[usize::from(x > 0.)] += x.abs();
+            }
+        }
+        heights
+    };
+    assert_eq!(shared(&draw(&grid)), [2., 2.]);
+    // Only the lower half of the east-facing interior has a third leaf.
+    grid[i + 2].spans.push(span(10, 11, 3));
+    assert_eq!(shared(&draw(&grid)), [2., 1.]);
+    grid[i + 2].spans[0].max = 12;
+    assert_eq!(shared(&draw(&grid)), [2., 0.]);
+
+    let mut grid = columns();
+    grid[i].spans.push(span(14, 18, 3));
+    let stack = draw(&grid);
+    // Exact same-state leaves share a run. Keep both faces across
+    // section Y=16 and one face next to each exposed end.
+    for (plane, count) in [(15., 1), (16., 2), (17., 1)] {
+        assert_eq!(
+            stack
+                .solid
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|q| q.iter().all(|v| v.pos[1] == plane))
+                .count(),
+            count
+        );
+    }
+}
+
+#[test]
+fn distant_leaves_use_the_model_texture_axes_on_every_face() {
+    let mut grid = columns();
+    for z in 2..5 {
+        for x in 2..5 {
+            grid[z * CELLS + x].spans.push(span(-8, -6, 3));
+        }
+    }
+    for leaves in [LeafFaces::Opaque, LeafFaces::Shell, LeafFaces::All] {
+        let mesh = mesh_columns(
+            TileKey {
+                x: 0,
+                z: 0,
+                level: 0,
+            },
+            &grid,
+            &FxHashSet::default(),
+            None,
+            |s, direction, at| {
+                let mut mat = material(s, direction, at);
+                mat.leaf = Some(leaves);
+                if leaves == LeafFaces::Opaque {
+                    mat.faces[0].as_mut().unwrap().layer |= OPAQUE_LAYER;
+                }
+                mat
+            },
+        );
+        for (direction, axis, plane) in [
+            (Direction::Up, 1, -6.),
+            (Direction::Down, 1, -8.),
+            (Direction::North, 2, 2.),
+            (Direction::South, 2, 5.),
+            (Direction::East, 0, 5.),
+            (Direction::West, 0, 2.),
+        ] {
+            let quad = mesh
+                .solid
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .find(|q| q.iter().all(|v| v.pos[axis] == plane))
+                .expect("an outer face of the merged canopy");
+            for v in quad {
+                let [x, y, z] = v.pos;
+                // The cube model's local axes, repeated once per block.
+                let uv = match direction {
+                    Direction::Up => [x - 2., z - 2.],
+                    Direction::Down => [x - 2., 5. - z],
+                    Direction::North => [5. - x, -6. - y],
+                    Direction::South => [x - 2., -6. - y],
+                    Direction::East => [5. - z, -6. - y],
+                    Direction::West => [z - 2., -6. - y],
+                };
+                assert_eq!(tiled_uv(v), uv, "{direction:?}");
+            }
+            let words = crate::lod::packed::pack(quad).unwrap();
+            let decoded = crate::lod::packed::corners(words).unwrap();
+            assert_eq!(bytemuck::bytes_of(quad), bytemuck::bytes_of(&decoded));
+        }
+    }
+}
+
+#[test]
 fn wide_faces_split_and_keep_their_texture_phase() {
     let mut mesh = SectionMesh::default();
     let key = FaceKey {
@@ -59,6 +182,7 @@ fn wide_faces_split_and_keep_their_texture_phase() {
         overlay: 0,
         layer: 1,
         light: 0,
+        mirror: false,
         color: 0,
         kind: FaceKind::Solid,
     };
@@ -137,6 +261,7 @@ fn world_sized_faces_are_one_quad_with_uvs_that_fit() {
         overlay: 0,
         layer: 1,
         light: 0,
+        mirror: false,
         color: 0,
         kind: FaceKind::Solid,
     };
@@ -188,6 +313,7 @@ fn far_faces_of_other_light_levels_stay_apart() {
             look: (),
         };
         Material {
+            leaf: None,
             faces: [Some(paint), None],
             fluid: 0,
             water_amount: 0,
@@ -294,6 +420,7 @@ fn far_looks_follow_their_quads_and_give_back_their_colour() {
             look: [span.state.0, direction as u32],
         };
         Material {
+            leaf: None,
             faces: [Some(paint), None],
             fluid: u8::from(water),
             water_amount: if water { 8 } else { 0 },
@@ -395,6 +522,7 @@ fn tiles_without_looks_keep_their_sizes_and_their_mesh() {
             look: L::make(|| [0; 2]),
         };
         Material {
+            leaf: None,
             faces: [Some(paint), None],
             fluid: u8::from(water),
             water_amount: if water { 8 } else { 0 },
@@ -601,6 +729,58 @@ fn exposed_buried_sides_take_the_sky_light_over_their_neighbor() {
     assert!(cave[0].iter().all(|v| v.light == 0));
 }
 #[test]
+fn cutout_leaves_expose_enclosed_ground_through_the_roof_or_side() {
+    let (x, z) = (7, 6);
+    let i = z * CELLS + x;
+    for level in [0, 1] {
+        for roof in [false, true] {
+            let mut grid = columns();
+            for column in &mut grid {
+                column.spans.push(span(0, 20, 1));
+            }
+            // The gap continues one cell past the window. Preserve its
+            // whole floor, even through a single patch of leaves.
+            for col in &mut grid[i..=i + 1] {
+                col.spans = vec![span(0, 5, 1), span(10, 20, 1)].into();
+            }
+            if roof {
+                grid[i].spans[1].state = BlockStateId(3);
+            } else {
+                grid[i - 1].spans[0].state = BlockStateId(3);
+            }
+            for cutout in [false, true] {
+                let mesh = mesh_columns(
+                    TileKey { x: 0, z: 0, level },
+                    &grid,
+                    &FxHashSet::default(),
+                    None,
+                    |s, dir, at| {
+                        let mut m = material(s, dir, at);
+                        if s.state.0 == 3 {
+                            m.leaf = Some(if cutout {
+                                LeafFaces::Shell
+                            } else {
+                                LeafFaces::Opaque
+                            });
+                        }
+                        m
+                    },
+                );
+                let floor = mesh
+                    .solid
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .find(|q| q.iter().all(|v| v.pos[1] == 5.));
+                assert_eq!(floor.is_some(), cutout, "roof={roof}, level={level}");
+                if let Some(q) = floor {
+                    assert_eq!(q[1].pos[0] - q[0].pos[0], (2 << level) as f32);
+                }
+            }
+        }
+    }
+}
+#[test]
 fn air_under_a_canopy_stays_open_through_a_clearing() {
     let column = |spans: Vec<Span>| Column {
         surface: None,
@@ -617,10 +797,16 @@ fn air_under_a_canopy_stays_open_through_a_clearing() {
     let neighbors = [vec![hill()], vec![hill()], vec![hill()], vec![hill()]];
     let fill = |columns: &[Column]| -> Vec<Vec<Span>> {
         let columns: Vec<&[Span]> = columns.iter().map(|c| c.spans.as_slice()).collect();
-        fill_buried_gaps(&columns, &neighbors, 1, |_, _| true, |_| false)
-            .iter()
-            .map(|filled| filled.as_slice().to_vec())
-            .collect()
+        fill_buried_gaps(
+            &columns,
+            &neighbors,
+            1,
+            |_, _| true,
+            |s| material(s, Direction::Up, [0; 2]),
+        )
+        .iter()
+        .map(|filled| filled.as_slice().to_vec())
+        .collect()
     };
     let mut forest = vec![column(vec![span(0, 5, 1), span(10, 14, 3)]); CELLS * CELLS];
     // A closed canopy hides the floor: filling it under there shows nowhere.

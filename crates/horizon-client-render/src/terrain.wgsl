@@ -693,9 +693,11 @@ fn far_corner(lo: vec3<u32>, hi: vec3<u32>, corner: u32) -> ArenaCorner {
     } else if axis == 2u {
         pos = vec3(plane, far_v, far_u);
     }
-    // The UV is `[u, -v]` of the face counted from its corner, which is `[u0, -v1]`: every
-    // coordinate is whole, so the mesher's `floor` of the least corner is the corner itself.
-    let uv = vec2<u32>(vec2(far_u - u0, v1 - far_v) * TILED_UV_STEPS);
+    // Reflect only the texture, keeping the corner order and plane intact.
+    let mirror = (hi.z & 0x02000000u) != 0u;
+    let tex_u = select(far_u - u0, u1 - far_u, mirror && axis != 0u);
+    let tex_v = select(v1 - far_v, far_v - v0, mirror && axis == 0u);
+    let uv = vec2<u32>(vec2(tex_u, tex_v) * TILED_UV_STEPS);
     // Word 1 is the layer with the light, word 0 the colour, as a vertex holds them.
     return ArenaCorner(bitcast<vec3<u32>>(pos), vec3(uv.x | (uv.y << 16u), lo.y, lo.x), false,
         vec3(0.0));
@@ -748,7 +750,8 @@ fn far_narrow_record(r: u32) -> Record {
     }
     let axis = tag >> 1u;
     let rev = tag & 1u;
-    let shift = (w.y >> 24u) & 0x1fu;
+    let shift = (w.y >> 24u) & 0xfu;
+    let mirror = (w.y >> 3u) & 0x02000000u;
     let light = ((w.y >> 12u) & 0x00f0u) | ((w.y >> 8u) & 0xf000u);
     let lo_y = (w.y & 0xffffu) | (light << 16u);
     var plane: u32;
@@ -769,7 +772,7 @@ fn far_narrow_record(r: u32) -> Record {
         du = (((w.z >> 9u) & 0xfu) + 1u) << shift;
         dv = ((w.z >> 23u) & 0x1ffu) + 1u;
     }
-    let hi_z = axis | (rev << 2u) | (du << 3u) | (dv << 14u);
+    let hi_z = axis | (rev << 2u) | (du << 3u) | (dv << 14u) | mirror;
     return Record(vec3(w.x, lo_y, plane), vec3(u0, v0, hi_z), slot);
 }
 // The record a section's compact draw vertex names (from PACKED_BASE to FAR_BASE, or from

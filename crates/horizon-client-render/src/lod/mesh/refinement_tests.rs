@@ -35,6 +35,7 @@ fn fallback_mesh_leaves_exactly_the_fine_tiles_footprints_empty() {
         &[Vec::new(), Vec::new(), Vec::new(), Vec::new()],
         &[fine],
         |_, _, _| Material {
+            leaf: None,
             faces: [
                 Some(Paint {
                     layer: 1,
@@ -124,6 +125,7 @@ fn unknown_neighbor_leaves_its_side_out() {
             &neighbors,
             &[],
             |_, _, _| Material {
+                leaf: None,
                 faces: [
                     Some(Paint {
                         layer: 1,

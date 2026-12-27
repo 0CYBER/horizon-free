@@ -656,7 +656,10 @@ void hz_far_corner(uvec3 hz_lo, uvec3 hz_hi, uint hz_k, out uvec3 hz_p, out uint
     } else if (hz_axis == 2u) {\n        \
         hz_pos = vec3(hz_plane, hz_fv, hz_fu);\n    \
     }\n    \
-    uvec2 hz_fuv = uvec2(vec2(hz_fu - hz_u0, hz_v1 - hz_fv) * 32.0);\n    \
+    bool hz_mirror = (hz_hi.z & 0x02000000u) != 0u;\n    \
+    float hz_tex_u = hz_mirror && hz_axis != 0u ? hz_u1 - hz_fu : hz_fu - hz_u0;\n    \
+    float hz_tex_v = hz_mirror && hz_axis == 0u ? hz_fv - hz_v0 : hz_v1 - hz_fv;\n    \
+    uvec2 hz_fuv = uvec2(vec2(hz_tex_u, hz_tex_v) * 32.0);\n    \
     hz_p = floatBitsToUint(hz_pos);\n    \
     hz_uv = hz_fuv.x | (hz_fuv.y << 16u);\n\
 }\n\
@@ -664,7 +667,8 @@ void hz_far_narrow_expand(uvec3 hz_nw, out uvec3 hz_lo, out uvec3 hz_hi) {\n    
     uint hz_tag = hz_nw.y >> 29u;\n    \
     uint hz_axis = hz_tag >> 1u;\n    \
     uint hz_rev = hz_tag & 1u;\n    \
-    uint hz_shift = (hz_nw.y >> 24u) & 0x1fu;\n    \
+    uint hz_shift = (hz_nw.y >> 24u) & 0xfu;\n    \
+    uint hz_mirror = (hz_nw.y >> 3u) & 0x02000000u;\n    \
     uint hz_light = ((hz_nw.y >> 12u) & 0x00f0u) | ((hz_nw.y >> 8u) & 0xf000u);\n    \
     uint hz_loy = (hz_nw.y & 0xffffu) | (hz_light << 16u);\n    \
     uint hz_pl; uint hz_u0; uint hz_v0; uint hz_du; uint hz_dv;\n    \
@@ -682,7 +686,7 @@ void hz_far_narrow_expand(uvec3 hz_nw, out uvec3 hz_lo, out uvec3 hz_hi) {\n    
         hz_dv = ((hz_nw.z >> 23u) & 0x1ffu) + 1u;\n    \
     }\n    \
     hz_lo = uvec3(hz_nw.x, hz_loy, hz_pl);\n    \
-    hz_hi = uvec3(hz_u0, hz_v0, hz_axis | (hz_rev << 2u) | (hz_du << 3u) | (hz_dv << 14u));\n\
+    hz_hi = uvec3(hz_u0, hz_v0, hz_axis | (hz_rev << 2u) | (hz_du << 3u) | (hz_dv << 14u) | hz_mirror);\n\
 }\n";
 
 /// GLSL: a flat-drawn vertex's inputs, and its quad's four corners' positions (`hz_cp0`..) and
