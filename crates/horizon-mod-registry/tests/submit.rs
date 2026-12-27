@@ -11,6 +11,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use horizon_mod_registry::{App, Config, github, router};
 use horizon_platform::mod_package::index::registry::Entry;
+use horizon_release_sign::native_build;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::{
@@ -1450,22 +1451,24 @@ sha256 = "{BUILD_SHA}"
     );
 }
 
-#[tokio::test]
-async fn native_cache_and_status_do_not_dispatch() {
-    use horizon_release_sign::native_build::{self, Mod, Request as BuildRequest};
-
-    let (mut client, mock) = setup().await;
-    let build = BuildRequest::new(
+fn native_build_key(base: &str) -> String {
+    native_build::Request::new(
         BUILD_TARGET,
-        BUILD_BASE,
-        vec![Mod {
+        base,
+        vec![native_build::Mod {
             id: "native_example".into(),
             version: "1.0.0".into(),
             sha256: BUILD_SHA.into(),
         }],
     )
-    .unwrap();
-    let key = build.key();
+    .unwrap()
+    .key()
+}
+
+#[tokio::test]
+async fn native_cache_and_status_do_not_dispatch() {
+    let (mut client, mock) = setup().await;
+    let key = native_build_key(BUILD_BASE);
     let tag = native_build::release_tag(BUILD_BASE);
     let archive = native_build::archive(&key, BUILD_TARGET);
     let uri = format!("/api/mods/native-builds?target={BUILD_TARGET}&base={BUILD_BASE}&key={key}");
@@ -1496,8 +1499,6 @@ async fn native_cache_and_status_do_not_dispatch() {
 /// nothing: past the 12 requests an hour that would use up, it is still answered.
 #[tokio::test]
 async fn running_builds_are_capped_and_repeats_are_free() {
-    use horizon_release_sign::native_build::{self, Mod, Request as BuildRequest};
-
     let (mut client, mock) = setup().await;
     let base = |i: usize| format!("c{i:039x}");
     {
@@ -1532,17 +1533,7 @@ async fn running_builds_are_capped_and_repeats_are_free() {
         assert_eq!(body["status"], "queued");
     }
     // A finished build gives its place back.
-    let key = BuildRequest::new(
-        BUILD_TARGET,
-        &base(0),
-        vec![Mod {
-            id: "native_example".into(),
-            version: "1.0.0".into(),
-            sha256: BUILD_SHA.into(),
-        }],
-    )
-    .unwrap()
-    .key();
+    let key = native_build_key(&base(0));
     mock.lock().unwrap().native_release = Some((
         native_build::release_tag(&base(0)),
         native_build::archive(&key, BUILD_TARGET),
