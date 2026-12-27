@@ -3349,6 +3349,51 @@ mod tests {
         (lan, lines)
     }
 
+    fn start_guest_login(client: TcpStream, name: &str) -> Connection {
+        let mut c = Connection::from_stream(client).unwrap();
+        c.reader
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for packet in [
+            handshake::Serverbound::Intention(handshake::Intention {
+                protocol: horizon_protocol::PROTOCOL_VERSION,
+                host: "127.0.0.1".into(),
+                port: 0,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+            login::Serverbound::Hello(login::ServerHello {
+                name: name.into(),
+                uuid: offline_uuid(name),
+            })
+            .encode(),
+        ] {
+            c.send(&packet).unwrap();
+        }
+        c
+    }
+
+    fn finish_guest_login(c: &mut Connection) {
+        let mut threshold = None;
+        let options = loop {
+            let (id, body) = c.recv().unwrap();
+            match login::Clientbound::decode(id, &body).unwrap() {
+                login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
+                login::Clientbound::LoginFinished(done) => break done.options,
+                other => panic!("unexpected login packet {other:?}"),
+            }
+        };
+        // LoginFinished's options turn compression on around the acknowledgement.
+        horizon_protocol::login_client::apply_connection_options(
+            c,
+            options,
+            threshold,
+            None,
+            &login::Serverbound::LoginAcknowledged(Empty).encode(),
+        )
+        .unwrap();
+    }
+
     /// A connected pair of sockets: the client's end and the server's.
     fn socket_pair() -> (TcpStream, TcpStream) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3870,44 +3915,8 @@ mod tests {
             SocketAddr::new(ip("198.51.100.41"), 40000),
         )
         .expect("served");
-        let mut c = Connection::from_stream(client).unwrap();
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        for packet in [
-            handshake::Serverbound::Intention(handshake::Intention {
-                protocol: horizon_protocol::PROTOCOL_VERSION,
-                host: "127.0.0.1".into(),
-                port: 0,
-                intent: handshake::LOGIN,
-            })
-            .encode(),
-            login::Serverbound::Hello(login::ServerHello {
-                name: "Guest".into(),
-                uuid: offline_uuid("Guest"),
-            })
-            .encode(),
-        ] {
-            c.send(&packet).unwrap();
-        }
-        let mut threshold = None;
-        let options = loop {
-            let (id, body) = c.recv().unwrap();
-            match login::Clientbound::decode(id, &body).unwrap() {
-                login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
-                login::Clientbound::LoginFinished(done) => break done.options,
-                other => panic!("unexpected login packet {other:?}"),
-            }
-        };
-        // LoginFinished's options turn compression on around the acknowledgement.
-        horizon_protocol::login_client::apply_connection_options(
-            &mut c,
-            options,
-            threshold,
-            None,
-            &login::Serverbound::LoginAcknowledged(Empty).encode(),
-        )
-        .unwrap();
+        let mut c = start_guest_login(client, "Guest");
+        finish_guest_login(&mut c);
         loop {
             let (id, body) = c.recv().unwrap();
             match cfg::Clientbound::decode(id, &body).unwrap() {
@@ -3997,44 +4006,8 @@ mod tests {
         let rest: Vec<Counted> = (1..most)
             .map(|_| shared.count(ip("127.0.0.1")).unwrap())
             .collect();
-        let mut c = Connection::from_stream(client).unwrap();
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        for packet in [
-            handshake::Serverbound::Intention(handshake::Intention {
-                protocol: horizon_protocol::PROTOCOL_VERSION,
-                host: "127.0.0.1".into(),
-                port: 0,
-                intent: handshake::LOGIN,
-            })
-            .encode(),
-            login::Serverbound::Hello(login::ServerHello {
-                name: "Guest".into(),
-                uuid: offline_uuid("Guest"),
-            })
-            .encode(),
-        ] {
-            c.send(&packet).unwrap();
-        }
-        let mut threshold = None;
-        let options = loop {
-            let (id, body) = c.recv().unwrap();
-            match login::Clientbound::decode(id, &body).unwrap() {
-                login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
-                login::Clientbound::LoginFinished(done) => break done.options,
-                other => panic!("unexpected login packet {other:?}"),
-            }
-        };
-        // LoginFinished's options turn compression on around the acknowledgement.
-        horizon_protocol::login_client::apply_connection_options(
-            &mut c,
-            options,
-            threshold,
-            None,
-            &login::Serverbound::LoginAcknowledged(Empty).encode(),
-        )
-        .unwrap();
+        let mut c = start_guest_login(client, "Guest");
+        finish_guest_login(&mut c);
         let packs = loop {
             let (id, body) = c.recv().unwrap();
             match cfg::Clientbound::decode(id, &body).unwrap() {
@@ -4080,44 +4053,8 @@ mod tests {
         let mut raw = client.try_clone().unwrap();
         let thread =
             admit(shared, server, SocketAddr::new(ip("198.51.100.43"), 40000)).expect("served");
-        let mut c = Connection::from_stream(client).unwrap();
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        for packet in [
-            handshake::Serverbound::Intention(handshake::Intention {
-                protocol: horizon_protocol::PROTOCOL_VERSION,
-                host: "127.0.0.1".into(),
-                port: 0,
-                intent: handshake::LOGIN,
-            })
-            .encode(),
-            login::Serverbound::Hello(login::ServerHello {
-                name: "Slow".into(),
-                uuid: offline_uuid("Slow"),
-            })
-            .encode(),
-        ] {
-            c.send(&packet).unwrap();
-        }
-        let mut threshold = None;
-        let options = loop {
-            let (id, body) = c.recv().unwrap();
-            match login::Clientbound::decode(id, &body).unwrap() {
-                login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
-                login::Clientbound::LoginFinished(done) => break done.options,
-                other => panic!("unexpected login packet {other:?}"),
-            }
-        };
-        // LoginFinished's options turn compression on around the acknowledgement.
-        horizon_protocol::login_client::apply_connection_options(
-            &mut c,
-            options,
-            threshold,
-            None,
-            &login::Serverbound::LoginAcknowledged(Empty).encode(),
-        )
-        .unwrap();
+        let mut c = start_guest_login(client, "Slow");
+        finish_guest_login(&mut c);
         loop {
             let (id, body) = c.recv().unwrap();
             if let cfg::Clientbound::SelectKnownPacks(_) =
@@ -4195,26 +4132,7 @@ mod tests {
             .unwrap();
         let thread =
             admit(shared, server, SocketAddr::new(ip("198.51.100.45"), 40000)).expect("served");
-        let mut c = Connection::from_stream(client).unwrap();
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        for packet in [
-            handshake::Serverbound::Intention(handshake::Intention {
-                protocol: horizon_protocol::PROTOCOL_VERSION,
-                host: "127.0.0.1".into(),
-                port: 0,
-                intent: handshake::LOGIN,
-            })
-            .encode(),
-            login::Serverbound::Hello(login::ServerHello {
-                name: "Stall".into(),
-                uuid: offline_uuid("Stall"),
-            })
-            .encode(),
-        ] {
-            c.send(&packet).unwrap();
-        }
+        let mut c = start_guest_login(client, "Stall");
         let mut threshold = None;
         let options = loop {
             let (id, body) = c.recv().unwrap();
@@ -4401,26 +4319,7 @@ mod tests {
         let mut raw = client.try_clone().unwrap();
         let thread =
             admit(shared, server, SocketAddr::new(ip("198.51.100.44"), 40000)).expect("served");
-        let mut c = Connection::from_stream(client).unwrap();
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        for packet in [
-            handshake::Serverbound::Intention(handshake::Intention {
-                protocol: horizon_protocol::PROTOCOL_VERSION,
-                host: "127.0.0.1".into(),
-                port: 0,
-                intent: handshake::LOGIN,
-            })
-            .encode(),
-            login::Serverbound::Hello(login::ServerHello {
-                name: "Ack".into(),
-                uuid: offline_uuid("Ack"),
-            })
-            .encode(),
-        ] {
-            c.send(&packet).unwrap();
-        }
+        let mut c = start_guest_login(client, "Ack");
         // 26.4 turns compression on only around the acknowledgement, which this client sends raw.
         loop {
             let (id, body) = c.recv().unwrap();

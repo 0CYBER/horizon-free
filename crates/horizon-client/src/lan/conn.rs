@@ -5256,13 +5256,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_empty_server_checks_a_horizon_clients_extra_mods() {
-        use horizon_protocol::mod_list::{self, Entry, Side};
+    fn owner_connection(motd: &str) -> (crate::lan::Lan, Connection) {
         let config = crate::lan::NetConfig {
             announce: false,
             listen: false,
-            ..crate::lan::NetConfig::lan(0, "Owner - World".into(), 8)
+            ..crate::lan::NetConfig::lan(0, motd.into(), 8)
         };
         let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
         let mut c = Connection::local(lan.connect_local().unwrap());
@@ -5272,6 +5270,13 @@ mod tests {
         login_profile(&mut c, "Owner");
         c.send(&login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode())
             .unwrap();
+        (lan, c)
+    }
+
+    #[test]
+    fn an_empty_server_checks_a_horizon_clients_extra_mods() {
+        use horizon_protocol::mod_list::{self, Entry, Side};
+        let (_lan, mut c) = owner_connection("Owner - World");
         let mut brand = horizon_protocol::buf::Writer::new();
         brand.string("horizon");
         c.send(
@@ -5349,21 +5354,7 @@ mod tests {
             oversized,
             vec![0xFF],
         ] {
-            let config = crate::lan::NetConfig {
-                announce: false,
-                listen: false,
-                ..crate::lan::NetConfig::lan(0, "Owner - World".into(), 8)
-            };
-            let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-            let mut c = Connection::local(lan.connect_local().unwrap());
-            c.reader
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            login_profile(&mut c, "Owner");
-            c.send(
-                &login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode(),
-            )
-            .unwrap();
+            let (_lan, mut c) = owner_connection("Owner - World");
             let mut brand = horizon_protocol::buf::Writer::new();
             brand.string("vanilla");
             c.send(
@@ -5431,21 +5422,7 @@ mod tests {
         for mode in [0, 1, 2] {
             let wrong_version = mode == 1;
             let compatible = mode == 2;
-            let config = crate::lan::NetConfig {
-                announce: false,
-                listen: false,
-                ..crate::lan::NetConfig::lan(0, "test".into(), 8)
-            };
-            let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-            let mut c = Connection::local(lan.connect_local().unwrap());
-            c.reader
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            login_profile(&mut c, "Owner");
-            c.send(
-                &login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode(),
-            )
-            .unwrap();
+            let (_lan, mut c) = owner_connection("test");
             let mut brand = horizon_protocol::buf::Writer::new();
             brand.string("horizon");
             c.send(
@@ -5549,21 +5526,7 @@ mod tests {
             CHANNEL, Control, Flow, Manifest, RegistrationPhase,
         };
         for optional in [true, false] {
-            let config = crate::lan::NetConfig {
-                announce: false,
-                listen: false,
-                ..crate::lan::NetConfig::lan(0, "test".into(), 8)
-            };
-            let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-            let mut c = Connection::local(lan.connect_local().unwrap());
-            c.reader
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            login_profile(&mut c, "Owner");
-            c.send(
-                &login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode(),
-            )
-            .unwrap();
+            let (lan, mut c) = owner_connection("test");
             let mut builder = Manifest::builder();
             for n in 0..500 {
                 builder
@@ -5640,19 +5603,7 @@ mod tests {
 
     #[test]
     fn vanilla_configuration_does_not_disclose_horizon_mods() {
-        let config = crate::lan::NetConfig {
-            announce: false,
-            listen: false,
-            ..crate::lan::NetConfig::lan(0, "Owner - World".into(), 8)
-        };
-        let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let mut c = Connection::local(lan.connect_local().unwrap());
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        login_profile(&mut c, "Owner");
-        c.send(&login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode())
-            .unwrap();
+        let (_lan, mut c) = owner_connection("Owner - World");
         let mut data = horizon_protocol::buf::Writer::new();
         data.string("vanilla");
         c.send(
@@ -5691,19 +5642,7 @@ mod tests {
     /// mod needs to tell it from a vanilla one.
     #[test]
     fn a_client_that_sends_no_brand_joins_with_none() {
-        let config = crate::lan::NetConfig {
-            announce: false,
-            listen: false,
-            ..crate::lan::NetConfig::lan(0, "Owner - World".into(), 8)
-        };
-        let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let mut c = Connection::local(lan.connect_local().unwrap());
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        login_profile(&mut c, "Owner");
-        c.send(&login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode())
-            .unwrap();
+        let (lan, mut c) = owner_connection("Owner - World");
         loop {
             let (id, payload) = c.recv().unwrap();
             match cfg::Clientbound::decode(id, &payload).unwrap() {
@@ -5738,19 +5677,7 @@ mod tests {
     #[test]
     fn a_malformed_mod_list_gets_a_disconnect_reason() {
         use horizon_protocol::mod_list;
-        let config = crate::lan::NetConfig {
-            announce: false,
-            listen: false,
-            ..crate::lan::NetConfig::lan(0, "Owner - World".into(), 8)
-        };
-        let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
-        let mut c = Connection::local(lan.connect_local().unwrap());
-        c.reader
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        login_profile(&mut c, "Owner");
-        c.send(&login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode())
-            .unwrap();
+        let (_lan, mut c) = owner_connection("Owner - World");
         let mut brand = horizon_protocol::buf::Writer::new();
         brand.string("horizon");
         c.send(
