@@ -1,0 +1,3 @@
+# The live TicksFrozen in the player data commands read: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::commands::data::bell_command_identity_tests::the_players_live_ticks_frozen_is_in_its_command_data lib daily resources

@@ -8568,6 +8568,15 @@ impl Game<'_> {
                     ),
                 );
                 map.insert("Air".into(), horizon_core::nbt::Tag::Short(p.air as i16));
+                // Entity.saveWithoutId writes TicksFrozen only above 0.
+                if p.ticks_frozen > 0 {
+                    map.insert(
+                        "TicksFrozen".into(),
+                        horizon_core::nbt::Tag::Int(p.ticks_frozen),
+                    );
+                } else {
+                    map.remove(&"TicksFrozen".into());
+                }
                 // Entity.saveWithoutId: the live portal cooldown, as for Fire/Air.
                 map.insert(
                     "PortalCooldown".into(),

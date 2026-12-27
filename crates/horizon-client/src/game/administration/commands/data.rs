@@ -2987,6 +2987,19 @@ mod bell_command_identity_tests {
 
     #[test]
     #[ignore = "daily"]
+    fn the_players_live_ticks_frozen_is_in_its_command_data() {
+        with_game(|game| {
+            for (ticks, saved) in [(120, Some(horizon_core::nbt::Tag::Int(120))), (0, None)] {
+                game.player.as_mut().unwrap().ticks_frozen = ticks;
+                game.sync_level();
+                let extra = game.level.player_extra.as_ref().unwrap();
+                assert_eq!(extra.get("TicksFrozen"), saved.as_ref(), "ticks={ticks}");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn data_get_finds_no_block_entity_in_the_tick_its_block_is_broken() {
         with_game(|game| {
             let pos = [4, 200, 4];
