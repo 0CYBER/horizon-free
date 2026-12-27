@@ -2,19 +2,12 @@
 //! window: a tap is one click and one `input_key` press, each repeat one more click, a screen or
 //! overlay opening drops them at once, a binding's modifier must be held, a rebinding moves the
 //! mapping, and a mouse press counts for a mapping on its button.
-use super::event_loop::EventLoopCtl;
+use super::event_loop::NoEventLoop;
 use super::{Game, Screen};
 use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
 use mod_api::prelude::ClientInputClientHost;
 use mod_api::*;
 use std::sync::Mutex;
-use winit::event_loop::ControlFlow;
-
-struct NoLoop;
-impl EventLoopCtl for NoLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: ControlFlow) {}
-}
 
 /// The `input_key` events heard, as `key action`.
 static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -47,7 +40,7 @@ fn click(game: &mut Game<'_>, id: &str) -> bool {
     ClientInputClientHost::consume_click(game, "keys", id)
 }
 fn line(game: &mut Game<'_>, line: &str) {
-    game.replay_line(line, &NoLoop);
+    game.replay_line(line, &NoEventLoop);
 }
 fn heard() -> Vec<String> {
     std::mem::take(&mut *HEARD.lock().unwrap())

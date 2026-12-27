@@ -570,16 +570,10 @@ mod swap_hands_tests {
 
 #[cfg(test)]
 mod global_mouse_tests {
+    use crate::game::event_loop::NoEventLoop;
     use crate::game::{Game, Screen, game_tests::tests::server_game};
     use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-    use winit::event_loop::ControlFlow;
     use winit::keyboard::KeyCode;
-
-    struct Loop;
-    impl crate::game::event_loop::EventLoopCtl for Loop {
-        fn exit(&self) {}
-        fn set_control_flow(&self, _: ControlFlow) {}
-    }
 
     fn mouse(state: ElementState, button: MouseButton) -> WindowEvent {
         WindowEvent::MouseInput {
@@ -620,7 +614,7 @@ mod global_mouse_tests {
             game.settings.keys.set("key.forward", "key.mouse.7");
             let was = game.settings.fullscreen;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_ne!(game.settings.fullscreen, was, "the press toggles");
@@ -635,7 +629,7 @@ mod global_mouse_tests {
             );
 
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Released, MouseButton::Other(6)),
             );
             assert_ne!(game.settings.fullscreen, was, "a release toggles nothing");
@@ -643,7 +637,7 @@ mod global_mouse_tests {
             // With a screen open the press is still the global key's.
             game.screen = Screen::Paused;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_eq!(game.settings.fullscreen, was, "the press toggles it back");
@@ -715,7 +709,7 @@ mod global_mouse_tests {
             ));
             let was = game.settings.fullscreen;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_ne!(
@@ -725,7 +719,7 @@ mod global_mouse_tests {
             assert_eq!(game.drag_button, Some(MouseButton::Other(6)));
 
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(7)),
             );
             assert_eq!(
@@ -739,7 +733,7 @@ mod global_mouse_tests {
             );
 
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Released, MouseButton::Other(7)),
             );
             assert_eq!(
@@ -763,7 +757,7 @@ mod global_mouse_tests {
             game.test_pack_reload();
             let was = game.settings.fullscreen;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_eq!(
@@ -778,7 +772,7 @@ mod global_mouse_tests {
 
             game.pack_reload = None;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_ne!(
@@ -801,7 +795,7 @@ mod global_mouse_tests {
             game.reload_overlay_hidden = true;
             let was = game.settings.fullscreen;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_ne!(
@@ -835,7 +829,7 @@ mod global_mouse_tests {
             ));
             let was = game.settings.fullscreen;
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(3)),
             );
             assert!(
@@ -843,7 +837,7 @@ mod global_mouse_tests {
                 "the modifier press registers above the pending-entry gate"
             );
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_eq!(
@@ -852,7 +846,7 @@ mod global_mouse_tests {
             );
 
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Released, MouseButton::Other(3)),
             );
             assert!(
@@ -860,7 +854,7 @@ mod global_mouse_tests {
                 "the modifier release registers above the gate"
             );
             game.handle_window_event_inner(
-                &Loop,
+                &NoEventLoop,
                 mouse(ElementState::Pressed, MouseButton::Other(6)),
             );
             assert_ne!(

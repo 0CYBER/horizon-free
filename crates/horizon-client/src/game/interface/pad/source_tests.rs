@@ -2,7 +2,7 @@
 //! nothing meanwhile (spec #14205 step 1).
 
 use super::super::Game;
-use super::super::event_loop::EventLoopCtl;
+use super::super::event_loop::NoEventLoop;
 use super::parity_tests::{pad_press, playing};
 use horizon_client::actions::Action;
 use horizon_client::gamepad::Button;
@@ -11,7 +11,6 @@ use horizon_client::input_source::{InputHost, InputSource};
 use horizon_client::motion::PlayerMotion;
 use horizon_core::geometry::Vec3;
 use std::sync::Arc;
-use winit::event_loop::ControlFlow;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 /// `std::cell::Cell` over a lock, so a source that shares it with the test is `Send` as `InputSource` asks.
@@ -123,25 +122,18 @@ fn a_registered_source_answers_in_the_pads_place() {
     });
 }
 
-struct Loop;
-
-impl EventLoopCtl for Loop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _flow: ControlFlow) {}
-}
-
 #[test]
 #[ignore = "daily"]
 fn the_pad_acts_on_nothing_while_a_source_drives() {
     playing(|game| {
         game.pad.inject_button(Button::South, true);
-        game.poll_pads(&Loop);
+        game.poll_pads(&NoEventLoop);
         assert!(game.keys.held(Action::Jump), "with no source the pad jumps");
     });
     playing(|game| {
         install(game);
         game.pad.inject_button(Button::South, true);
-        game.poll_pads(&Loop);
+        game.poll_pads(&NoEventLoop);
         assert!(
             !game.keys.held(Action::Jump),
             "the source drives, not the pad"

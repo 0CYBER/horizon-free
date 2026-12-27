@@ -2499,16 +2499,11 @@ pub(super) fn title_owns_text(screen: &Screen, title_up: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::event_loop::NoEventLoop;
 
     #[test]
     #[ignore = "daily"]
     fn benchmark_smoke_counts_each_burst_before_the_particle_tick() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             game.options.benchmark = Some("autotune-quick".into());
             game.particles.clear();
@@ -2516,7 +2511,7 @@ mod tests {
             let command =
                 "benchmark-fixture particle campfire_signal_smoke -1100.5 117 -373 3 1 4 96";
             for _ in 0..2 {
-                let response = game.control_command(command, &reply, &NoLoop).unwrap();
+                let response = game.control_command(command, &reply, &NoEventLoop).unwrap();
                 assert_eq!(response, Some(json!({ "queued": 96 })));
                 assert!(game.particles.is_empty(), "nothing has drained the queue");
             }
@@ -2807,16 +2802,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn camera_commands_pose_status_and_turn_off_the_control_camera() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             let (reply, _) = std::sync::mpsc::channel();
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["active"], false);
@@ -2830,7 +2819,7 @@ mod tests {
                 .control_command(
                     "camera pose 12 70 -8 42 -12 --roll 15 --fov 80",
                     &reply,
-                    &NoLoop,
+                    &NoEventLoop,
                 )
                 .unwrap();
             assert_eq!(response, Some(json!({ "ok": true })));
@@ -2842,7 +2831,7 @@ mod tests {
             assert_eq!(camera.fov, Some(80.0));
 
             let error = game
-                .control_command("camera pose NaN 70 -8 42 -12", &reply, &NoLoop)
+                .control_command("camera pose NaN 70 -8 42 -12", &reply, &NoEventLoop)
                 .unwrap_err();
             assert!(error.to_string().contains("finite"), "{error}");
             let after = game.control_camera.unwrap();
@@ -2853,7 +2842,7 @@ mod tests {
             );
 
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["active"], true);
@@ -2863,7 +2852,9 @@ mod tests {
             assert_eq!(status["roll"], json!(15.0));
             assert_eq!(status["fov"], json!(80.0));
 
-            let response = game.control_command("camera off", &reply, &NoLoop).unwrap();
+            let response = game
+                .control_command("camera off", &reply, &NoEventLoop)
+                .unwrap();
             assert_eq!(response, Some(json!({ "ok": true })));
             assert!(game.control_camera.is_none());
         });
@@ -2872,16 +2863,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn camera_path_playback_interpolates_and_finishes_at_the_last_keyframe() {
-        struct NoLoop;
-        impl EventLoopCtl for NoLoop {
-            fn exit(&self) {}
-            fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-        }
-
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             let (reply, finished) = std::sync::mpsc::channel();
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .is_err()
             );
             for line in [
@@ -2889,12 +2874,12 @@ mod tests {
                 "camera path add 1000 10 70 0 90 -10 --roll 20 --fov 90",
             ] {
                 assert_eq!(
-                    game.control_command(line, &reply, &NoLoop).unwrap(),
+                    game.control_command(line, &reply, &NoEventLoop).unwrap(),
                     Some(json!({ "ok": true }))
                 );
             }
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .unwrap()
                     .is_none()
             );
@@ -2905,13 +2890,13 @@ mod tests {
                 (0.0, -10.0, Some(0.0), Some(70.0))
             );
             assert!(
-                game.control_command("camera pose NaN 70 0 0 0", &reply, &NoLoop)
+                game.control_command("camera pose NaN 70 0 0 0", &reply, &NoEventLoop)
                     .is_err()
             );
             assert!(game.control_camera_path.started.is_some());
             assert!(finished.try_recv().is_err());
             let status = game
-                .control_command("camera status", &reply, &NoLoop)
+                .control_command("camera status", &reply, &NoEventLoop)
                 .unwrap()
                 .unwrap();
             assert_eq!(status["path"]["playing"], true);
@@ -2950,12 +2935,13 @@ mod tests {
             );
 
             assert!(
-                game.control_command("camera path play", &reply, &NoLoop)
+                game.control_command("camera path play", &reply, &NoEventLoop)
                     .unwrap()
                     .is_none()
             );
             assert_eq!(
-                game.control_command("camera off", &reply, &NoLoop).unwrap(),
+                game.control_command("camera off", &reply, &NoEventLoop)
+                    .unwrap(),
                 Some(json!({ "ok": true }))
             );
             let cancelled: Value = serde_json::from_str(&finished.try_recv().unwrap()).unwrap();

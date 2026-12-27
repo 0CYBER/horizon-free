@@ -176,13 +176,9 @@ use horizon_client::container_screen::{Button, Clicks, Release, Target};
 #[test]
 #[ignore = "daily"]
 fn client_modifier_snapshot_tracks_focus_loss() {
+    use crate::game::event_loop::NoEventLoop;
     use mod_api::ClientHost;
-    use winit::{event_loop::ControlFlow, keyboard::ModifiersState};
-    struct TestLoop;
-    impl EventLoopCtl for TestLoop {
-        fn exit(&self) {}
-        fn set_control_flow(&self, _: ControlFlow) {}
-    }
+    use winit::keyboard::ModifiersState;
     super::native_entity_refs::tests::with_client_game(|game| {
         game.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
         let snapshot = (game as &dyn ClientHost).modifiers();
@@ -190,7 +186,7 @@ fn client_modifier_snapshot_tracks_focus_loss() {
         assert!(snapshot.alt());
         assert!(!snapshot.control());
         assert!(!snapshot.super_key());
-        game.handle_window_event_inner(&TestLoop, WindowEvent::Focused(false));
+        game.handle_window_event_inner(&NoEventLoop, WindowEvent::Focused(false));
         assert_eq!((game as &dyn ClientHost).modifiers().bits, 0);
         assert_eq!(snapshot.bits, 5);
     });

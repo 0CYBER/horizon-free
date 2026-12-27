@@ -2,6 +2,7 @@
 //! screen (Mods' Homepage/Issues/License, Accessibility Help, Browse Mods'
 //! Open project page) replaces the title for the frame and takes its own
 //! clicks and Escape, returning to Options instead of leaving the title up.
+use crate::game::event_loop::NoEventLoop;
 use crate::game::native_entity_refs::tests::with_client_game;
 use crate::game::{Game, Screen};
 use crate::widgets;
@@ -11,18 +12,11 @@ use horizon_client::{
 };
 use winit::{
     event::{DeviceId, ElementState, MouseButton, WindowEvent},
-    event_loop::ControlFlow,
     keyboard::{KeyCode, PhysicalKey},
 };
 
 const FRAME: [u32; 2] = [1280, 720];
 const URL: &str = "https://example.net/help";
-
-struct TestLoop;
-impl crate::game::event_loop::EventLoopCtl for TestLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: ControlFlow) {}
-}
 
 /// Open the link through the Options event that supplies its parent and trust level.
 fn title_confirmation(game: &mut Game<'_>, page: Page, event: Event) {
@@ -93,7 +87,7 @@ fn a_title_confirmation_click_answers_it_and_returns_to_options() {
             .find(|widget| widget.enabled && widget.label == no)
             .expect("the confirmation must draw an enabled No button");
         game.cursor = (button.x + button.w / 2.0, button.y + button.h / 2.0).into();
-        game.handle_window_event_inner(&TestLoop, left_press());
+        game.handle_window_event_inner(&NoEventLoop, left_press());
         assert_eq!(
             game.screen,
             Screen::Options,

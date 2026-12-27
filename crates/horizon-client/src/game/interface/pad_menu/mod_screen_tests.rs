@@ -1,6 +1,7 @@
 //! A controller over a native mod's own screen, which takes its input only through the screen
 //! hooks: what each of the pad's inputs makes the mod hear, beside the mouse's.
 use super::*;
+use crate::game::event_loop::NoEventLoop;
 use crate::game::input_trace::InputOrigin;
 use mod_api::client::widgets::{TextField, Widgets};
 use mod_api::{
@@ -93,13 +94,6 @@ impl Hooks for Probe {
         self.hear(event.screen.id, format!("char {}", event.c));
         Flow::Continue
     }
-}
-
-/// A step of an event loop that is never asked to stop.
-struct NoEventLoop;
-impl EventLoopCtl for NoEventLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
 }
 
 /// A mod's screen drawing its widgets with the game's own text field.

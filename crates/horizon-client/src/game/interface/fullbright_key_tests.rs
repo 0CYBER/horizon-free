@@ -61,15 +61,9 @@ fn the_fullbright_key_toggles_the_extra_and_does_nothing_where_the_server_holds_
 #[test]
 #[ignore = "daily"]
 fn a_mouse_bound_fullbright_press_toggles_the_extra_and_keeps_the_buttons_mappings() {
+    use crate::game::event_loop::NoEventLoop;
     use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-    use winit::event_loop::ControlFlow;
     use winit::keyboard::KeyCode;
-
-    struct Loop;
-    impl crate::game::event_loop::EventLoopCtl for Loop {
-        fn exit(&self) {}
-        fn set_control_flow(&self, _: ControlFlow) {}
-    }
 
     with_playing_game(|game, dir| {
         game.settings.keys.set("key.fullbright", "key.mouse.7");
@@ -83,7 +77,7 @@ fn a_mouse_bound_fullbright_press_toggles_the_extra_and_keeps_the_buttons_mappin
             button: MouseButton::Other(6),
         };
 
-        game.handle_window_event_inner(&Loop, mouse(ElementState::Pressed));
+        game.handle_window_event_inner(&NoEventLoop, mouse(ElementState::Pressed));
         assert!(
             game.settings.extras.fullbright,
             "the press toggles the extra"
@@ -97,13 +91,13 @@ fn a_mouse_bound_fullbright_press_toggles_the_extra_and_keeps_the_buttons_mappin
         );
 
         // A release is not a press: the extra stays as it is.
-        game.handle_window_event_inner(&Loop, mouse(ElementState::Released));
+        game.handle_window_event_inner(&NoEventLoop, mouse(ElementState::Released));
         assert!(game.settings.extras.fullbright, "a release toggled it");
         assert!(!game.keys.raw(&KeyCode::KeyW));
 
         // A button the player did not bind to it is not this one's.
         game.handle_window_event_inner(
-            &Loop,
+            &NoEventLoop,
             WindowEvent::MouseInput {
                 device_id: DeviceId::dummy(),
                 state: ElementState::Pressed,

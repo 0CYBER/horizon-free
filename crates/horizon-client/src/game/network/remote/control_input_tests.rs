@@ -1,7 +1,7 @@
 //! Control commands leave the client as a player's own input does: in the tick's order, with a
 //! yaw that never wraps, and chat only once the server has heard the keys come up.
 use super::*;
-use crate::game::{Screen, event_loop::EventLoopCtl};
+use crate::game::{Screen, event_loop::NoEventLoop};
 use std::sync::mpsc::{Receiver, channel};
 
 /// Every packet sent, with its body.
@@ -18,12 +18,6 @@ impl Hooks for Recorder {
         let sent = (e.packet.id.to_string(), e.body.clone());
         self.0.lock().unwrap().push(sent);
     }
-}
-
-struct NoLoop;
-impl EventLoopCtl for NoLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
 }
 
 fn with_playing_game(test: impl FnOnce(&mut Game<'_>, &Log)) {
@@ -49,7 +43,7 @@ fn with_playing_game(test: impl FnOnce(&mut Game<'_>, &Log)) {
 
 fn command(game: &mut Game<'_>, line: &str) -> Receiver<String> {
     let (reply, answer) = channel();
-    if let Some(value) = game.control_command(line, &reply, &NoLoop).unwrap() {
+    if let Some(value) = game.control_command(line, &reply, &NoEventLoop).unwrap() {
         reply.send(value.to_string()).unwrap();
     }
     answer
@@ -112,7 +106,10 @@ fn control_looks_keep_the_yaw_continuous_across_turns() {
         command(game, &format!("look-at {} {y} {z}", x + 5.0));
         assert!((game.yaw - 630.0).abs() < 1e-3, "{}", game.yaw);
         let (reply, _answer) = channel();
-        assert!(game.control_command("look NaN 0", &reply, &NoLoop).is_err());
+        assert!(
+            game.control_command("look NaN 0", &reply, &NoEventLoop)
+                .is_err()
+        );
         assert!((game.yaw - 630.0).abs() < 1e-3, "{}", game.yaw);
     });
 }

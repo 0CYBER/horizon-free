@@ -1,15 +1,10 @@
 use super::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+use crate::game::event_loop::NoEventLoop;
 use std::sync::mpsc::channel;
 
 const NAME: &str =
     "game::datapack_failure_tests::a_world_with_a_broken_pack_opens_in_safe_mode_and_recovers";
 const AT: [i32; 3] = [2, 100, 2];
-
-struct NoLoop;
-impl super::EventLoopCtl for NoLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-}
 
 /// Hears the screens and lets each one open, which is enough for the title to hold a new
 /// one back until the game has asked (`Title::gated`).
@@ -118,7 +113,7 @@ fn a_world_with_a_broken_pack_opens_in_safe_mode_and_recovers() {
                 title.mode = horizon_client::title::Mode::Main;
                 assert_eq!(title.gated, gated);
                 let (reply, _) = channel();
-                let heard = game.control_command("open broken", &reply, &NoLoop);
+                let heard = game.control_command("open broken", &reply, &NoEventLoop);
                 let heard = heard.expect_err("the refusal").to_string();
                 assert!(heard.contains("already open"), "{heard}");
                 assert!(matches!(

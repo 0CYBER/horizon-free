@@ -37,6 +37,15 @@ impl EventLoopCtl for ActiveEventLoop {
 }
 
 #[cfg(test)]
+pub(super) struct NoEventLoop;
+
+#[cfg(test)]
+impl EventLoopCtl for NoEventLoop {
+    fn exit(&self) {}
+    fn set_control_flow(&self, _: ControlFlow) {}
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,17 +1,11 @@
 //! The keyboard's focus over the Mods screen's list: the row it lands on selects that mod, as
 //! `AbstractSelectionList.setFocused` does.
 use super::*;
+use crate::game::event_loop::NoEventLoop;
 use crate::game::native_entity_refs::tests::with_client_game;
 use horizon_client::hud::HudBatch;
 use horizon_client::options_ui::Page;
 use winit::keyboard::KeyCode;
-
-/// A step of an event loop that is never asked to stop.
-struct NoEventLoop;
-impl EventLoopCtl for NoEventLoop {
-    fn exit(&self) {}
-    fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-}
 
 /// Draws the open Options screen as frame `frame`: what it registers is the last frame's.
 fn draw(game: &mut Game<'_>, frame: u64) {

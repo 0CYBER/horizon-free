@@ -178,6 +178,7 @@ pub(super) const CREATIVE_SEARCH_CHARS: usize = 50;
 
 #[cfg(test)]
 mod tests {
+    use crate::game::event_loop::NoEventLoop;
     use mod_api::{
         ClientHost, ClientTickPreEvent, Flow, Hooks, ModEntry, MouseButtonPreEvent,
         RenderGuiPreEvent,
@@ -196,12 +197,6 @@ mod tests {
         }
     }
     struct Mod(Reads);
-    /// A step of an event loop that is never asked to stop.
-    struct NoEventLoop;
-    impl crate::game::event_loop::EventLoopCtl for NoEventLoop {
-        fn exit(&self) {}
-        fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
-    }
     #[mod_api::__subscriptions]
     impl Hooks for Mod {
         fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
