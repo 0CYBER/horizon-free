@@ -2,8 +2,8 @@
 //!
 //! The platform installs one backend before loading mods. A backend receives a
 //! factory capability on entry: it cannot manufacture guards associated with a
-//! different backend. No allocation or erased object is needed for a call.
-use crate::content::crash::ModCall;
+//! different backend. Ordinary nested calls need no allocation or erased object.
+use crate::content::crash::{ModCall, NativeFrame};
 use std::sync::OnceLock;
 
 static BACKEND: OnceLock<Option<Backend>> = OnceLock::new();
@@ -74,53 +74,42 @@ pub struct State {
 // no wire: process-local scope ownership or callbacks cannot cross a mod boundary.
 pub struct ModGuardFactory {
     leave: fn(State),
-    owner: (u64, Option<ModCall>),
+    owner: Option<NativeFrame>,
 }
 impl ModGuardFactory {
     /// Consume the capability, transferring the backend's per-call state.
     pub fn finish(self, state: State) -> ModGuard {
         ModGuard {
-            owner: Some(self.owner),
+            owner: self.owner,
             _timing: state.timing.map(|timing| TimingGuard {
                 leave: self.leave,
                 timing,
             }),
-            _thread: std::marker::PhantomData,
         }
     }
 }
 
-/// An allocation-free dispatch scope. With no instrumentation backend this is
-/// inert; otherwise Drop restores attribution, including during unwinding.
+/// A dispatch scope. With no instrumentation backend this is inert; otherwise
+/// Drop restores attribution, allocating only for out-of-order drops.
 #[must_use]
 // exhaustive: the platform or fixture constructs this process-local record as a complete unit.
 // no wire: process-local scope ownership or callbacks cannot cross a mod boundary.
 pub struct ModGuard {
-    owner: Option<(u64, Option<ModCall>)>,
+    owner: Option<NativeFrame>,
     _timing: Option<TimingGuard>,
-    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 impl ModGuard {
     pub(crate) const fn empty() -> Self {
         Self {
             owner: None,
             _timing: None,
-            _thread: std::marker::PhantomData,
         }
     }
 
     #[inline]
     fn clear(&mut self) {
-        if let Some((frame, call)) = self.owner.take() {
-            crate::content::crash::pop(frame, call);
-        }
+        drop(self.owner.take());
         drop(self._timing.take());
-    }
-}
-impl Drop for ModGuard {
-    #[inline]
-    fn drop(&mut self) {
-        self.clear();
     }
 }
 
@@ -194,7 +183,7 @@ impl Scope {
             if let Some((enter, leave)) = self.timing {
                 *guard = enter(ModGuardFactory { leave, owner }, call);
             } else {
-                guard.owner = Some(owner);
+                guard.owner = owner;
             }
         }
     }

@@ -54,6 +54,11 @@
     "category": "crash owner",
     "reason": "The one addition to #2587: call and frame ownership stay local to avoid indirect callbacks on every subscribed dispatch."
   },
+  "content/crash.rs::RETIRED": {
+    "type": "RefCell<Vec<(u64,Predecessor)>>",
+    "category": "crash owner",
+    "reason": "Keeps predecessors of native frames dropped out of order on this thread until the active guard can skip them when restoring crash attribution."
+  },
   "content/registry_keys.rs::ENCHANTMENTS": {
     "type": "std::sync::LazyLock<std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,>",
     "category": "Parts lookup table",

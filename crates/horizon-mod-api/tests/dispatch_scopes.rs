@@ -45,9 +45,41 @@ impl Hooks for Probe {
     }
 }
 
+fn check_guard_order() {
+    use mod_api::content::crash::{ModCall, current_native_call, enter_native_mod};
+    use mod_vocab::content::crash::native_frame;
+
+    let call = |id| ModCall {
+        id,
+        hook: "nested",
+        part: None,
+    };
+    let outer = enter_native_mod(call("outer"));
+    let frame = native_frame();
+    let first = enter_native_mod(call("first"));
+    let second = enter_native_mod(call("second"));
+    let inner = enter_native_mod(call("inner"));
+    let inner_frame = native_frame();
+    drop(second);
+    drop(first);
+    assert_eq!(native_frame(), inner_frame);
+    assert_eq!(current_native_call(), Some(call("inner")));
+    drop(inner);
+    assert_eq!(native_frame(), frame);
+    assert_eq!(current_native_call(), Some(call("outer")));
+
+    let inner = enter_native_mod(call("inner"));
+    drop(outer);
+    assert_eq!(current_native_call(), Some(call("inner")));
+    drop(inner);
+    assert_eq!(current_native_call(), None);
+    assert_eq!(native_frame(), None);
+}
+
 #[test]
 fn dispatch_snapshot_nested_scopes_and_unwind_restore_the_outer_owner() {
     mod_api::__private::initialize().unwrap();
+    check_guard_order();
     let state = Arc::new(State {
         phase: AtomicUsize::new(0),
         nested: AtomicBool::new(false),
@@ -83,9 +115,14 @@ fn dispatch_snapshot_nested_scopes_and_unwind_restore_the_outer_owner() {
     let frame = mod_vocab::content::crash::native_frame();
     let mut host = FakeHost::new();
     dispatch_client_tick_pre(&mut host);
+    assert_eq!(mod_vocab::content::crash::native_frame(), frame);
+    drop(outer);
+    check_guard_order();
     mod_api::__private::profiler::stop();
     assert!(!mod_api::__private::profiler::summary().contains("client_tick_pre"));
 
+    let outer = mod_api::content::crash::enter_native_mod(outer_call);
+    let frame = mod_vocab::content::crash::native_frame();
     assert!(mod_api::__private::profiler::start());
     state.phase.store(1, SeqCst);
     dispatch_client_tick_pre(&mut host);
