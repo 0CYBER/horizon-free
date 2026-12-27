@@ -88,8 +88,10 @@ Disk caches use LZ4 and cache missing entries (#25608); baked caches can move be
 Neighbours are rebuilt only when the tile border they read changes (#25697), and saved chunks provide far-terrain surfaces directly (#26532). \
 Android has a far-terrain worker cap (#25698). \
 Eligible vanilla mesh-shader frames can draw far terrain (#22229), and the CPU column reducer has a targeted benchmark (#24682). \
+Per-frame allocation work removed hot-path heap churn in terrain and mesh shaders (#21602, #25977, #25989, #21986, #22030, #22037). \
+Compute-sliced mesh shaders and Hi-Z meshlet occlusion (#21649), device/cache-aware terrain autotuning (#21679, #21697, #23619), far-terrain LODs on mesh-shader frames (#22229, #22241, #22279, #22297), lossless partial terrain face packing (#19120), opt-in greedy meshing (#25708), SIMD frustum culling (#26034), cheaper Simple Distant Chunks meshes (#27184), section prefetch (#27271) and visible rain and snow streaks (#27284) also merged. \
 These changes do not establish an end-to-end frame-rate gain; compare the same loaded scene, settings and terrain detail (docs/benchmark.md)."""
-links = ["#3909", "#25771", "#25952", "#26420", "#25608", "#25699", "#25697", "#26532", "#25698", "#22229", "#24682", "docs/benchmark.md"]
+links = ["#3909", "#25771", "#25952", "#26420", "#25608", "#25699", "#25697", "#26532", "#25698", "#22229", "#24682", "#21602", "#25977", "#25989", "#21986", "#22030", "#22037", "#21649", "#21679", "#21697", "#23619", "#22241", "#22279", "#22297", "#19120", "#25708", "#26034", "#27184", "#27271", "#27284", "docs/benchmark.md"]
 
 [[item]]
 id = "modpack-worldgen"
@@ -106,9 +108,10 @@ packs built on Lithostitched) generate their worlds in Horizon, natively and fas
 dev = """`horizon-port-pack` carries a pack's data-driven content over, including the earlier upgrade of 26.2 data packs to \
 26.3's format (#3369). Merged work includes worlds taller than 32 sections and each level's shape from its \
 dimension type (#3480, #3488), data-pack biomes in local and remote worlds (#3491), block state providers (#3802), surface rules by biome \
-id (#3366), Lithostitched's pool and processor modifiers (#1777). Mods whose Java code does more than world \
-generation don't run (docs/modpacks.md)."""
-links = ["#3369", "#3480", "#3488", "#3491", "#3802", "#3366", "#1777", "docs/modpacks.md"]
+id (#3366), Lithostitched's pool and processor modifiers (#1777). \
+Merged world-generation work also shares a chunk's biome search and deep rock (#29318), consolidates placement checks and block write paths (#29344), and uses the world's generator settings for far terrain (#29116). \
+Mods whose Java code does more than world generation don't run (docs/modpacks.md)."""
+links = ["#3369", "#3480", "#3488", "#3491", "#3802", "#3366", "#1777", "#29318", "#29344", "#29116", "docs/modpacks.md"]
 
 [[item]]
 id = "server-thread"
@@ -124,8 +127,11 @@ behaves differently there; every fix also works for LAN and server players."""
 dev = """Since #1514 single player runs on the server thread (`game/integrated.rs`) and the window joins it as a \
 client. The open `[server-thread]` issues list the gaps. Merged: breeding's \
 advancement and statistic (#3873), and the client's menu when the server replaces the player (#3841). The \
-water-splash pull request (#3621) was closed without merging. docs/server-levels.md."""
-links = ["#1514", "#3873", "#3841", "#3621", "docs/server-levels.md"]
+water-splash pull request (#3621) was closed without merging. \
+Recent merged work: the integrated server's own player no longer times out (#21823), guests save on save-all (#23263), \
+dedicated advancement announcements are logged and integrated joins cached (#23258), the single-player client receives 128 chunks a tick (#27688), \
+and far terrain recovers after a slow server tick (#25771). docs/server-levels.md."""
+links = ["#1514", "#3873", "#3841", "#3621", "#21823", "#23263", "#23258", "#27688", "#25771", "docs/server-levels.md"]
 
 [[item]]
 id = "java-instances"
@@ -136,8 +142,11 @@ ongoing = true
 owner = "ludovic111"
 issue = "#3915"
 plain = """Play the real Java game from the Horizon launcher too: vanilla and modded instances, any version, mods from Modrinth filtered to what fits, and your instances imported from other launchers."""
-dev = """For an account that owns the game: any version downloaded with the Java it needs (#3406), Java instances, the version list and the CLI (#3395), the start command read from the version JSON (#3419). Next: Play for a Java instance, Fabric and Quilt, then NeoForge and Forge; Modrinth with compatibility filtering and dependencies; imports from Prism, MultiMC, the CurseForge app, the Modrinth App, ATLauncher and the official launcher, each from its documented on-disk format."""
-links = ["#3395", "#3406", "#3419", "#3506"]
+dev = """For an account that owns the game: any version downloaded with the Java it needs (#3406), Java instances, the version list and the CLI (#3395), the start command read from the version JSON (#3419). \
+Merged launcher work: Forge and NeoForge loader kinds and version lists (#7736, #7740), picking a loader's version in New instance (#7998), and importing a modded .mrpack as a Java instance (#7987). \
+Recent fixes reject new Horizon build pins on Java instances (#28639), report unreadable imports and refuse open worlds (#28588), try the next source when a .mrpack fails (#28430), and find Modrinth projects by slug or id (#28197). \
+Still open: Play for a Java instance, Fabric and Quilt; Modrinth compatibility filtering and dependencies; imports from Prism, MultiMC, the CurseForge app, the Modrinth App, ATLauncher and the official launcher, each from its documented on-disk format."""
+links = ["#3395", "#3406", "#3419", "#3506", "#7736", "#7740", "#7987", "#7998", "#28639", "#28588", "#28430", "#28197"]
 
 [[item]]
 id = "lean-code"
@@ -150,9 +159,9 @@ issue = "#3916"
 plain = """Cleaning up Horizon's code: removing what nothing uses and making it quicker to build, so fixes and new \
 features land faster."""
 dev = """A review of the whole tree: dead code and stubs removed (#1432, #1658), one probe binary per crate (#1453, \
-#1454), shared harness helpers (#1448), clippy clean on the whole tree (#1707). docs/architecture.md maps each \
-feature to its files and harnesses."""
-links = ["#1432", "#1658", "#1453", "#1454", "#1448", "#1707", "docs/architecture.md"]
+#1454), shared harness helpers (#1448), clippy clean on the whole tree (#1707). \
+Recent merged cleanup restores unused-code warnings for section writes (#26686), shares module-handle resources (#29478), and streamlines server configuration publishing (#29522). docs/architecture.md maps each feature to its files and harnesses."""
+links = ["#1432", "#1658", "#1453", "#1454", "#1448", "#1707", "#26686", "#29478", "#29522", "docs/architecture.md"]
 
 [[item]]
 id = "port-ledger"
@@ -187,8 +196,9 @@ parts is theirs. Native mods on stable hook points (game/native_hooks.rs, #3345,
 launcher (#3388, #3855); server-side hooks (#3878, #3706); mod-owned screens, input and drawing; tools for mod makers \
 (templates, `native.py check`); the registry (#1634, #1642, #1659); machines with inventories and menus (#1189); mods \
 that read and change the world through the server. \
+The native mod host and Mod API expanded with new hooks, storage, screens, world data and client calls (#22687, #25254, #25271, #26953, #26954, #26955, #27048, #27055, #27063, #27103, #27116, #27120, #27126, #27182, #27205, #27269, #27280, #27299, #27312, #27358, #27370, #27437). \
 docs/modding/src/how-to/native-mods.md."""
-links = ["docs/modding/src/how-to/native-mods.md"]
+links = ["#22687", "#25254", "#25271", "#26953", "#26954", "#26955", "#27048", "#27055", "#27063", "#27103", "#27116", "#27120", "#27126", "#27182", "#27205", "#27269", "#27280", "#27299", "#27312", "#27358", "#27370", "#27437", "docs/modding/src/how-to/native-mods.md"]
 
 [[item]]
 id = "server-tick"
@@ -201,11 +211,10 @@ issue = "#3910"
 plain = """Servers that keep 20 ticks per second with 50 to 100 players. Today Horizon holds it up to 50 bots and drops \
 to about 10 at 100."""
 dev = """Measured against vanilla on equal work (docs/server.md, Scale): Horizon is ahead with few players and when \
-exploring, but vanilla's tick is shorter with 25 to 50 players near spawn. Ideas on the list: send entity \
-changes instead of rebuilding every entity each tick (about 15 percent), fewer memory reads in random ticks \
-and collision scans, cheaper item collision checks, mob AI and natural spawning. The bot benchmark \
-(`horizon-bots`) is the proof."""
-links = ["#3847", "#2608", "docs/server.md"]
+exploring, but vanilla's tick is shorter with 25 to 50 players near spawn. \
+Merged work reduces entity-tracking scratch reuse, tick stalls, scheduled-tick deadline skips, and random-tick, collision, spawning and TNT costs, and adds short chunk references for Horizon clients (#22228, #22312, #22335, #22354, #23721, #23815, #24372, #24625, #24669, #24949, #25552, #25650, #25794, #26319, #26705, #27021, #27079); TNT chain and tick-sprint benchmarks and timed `/profiler` captures also landed (#27199, #27436). \
+Still open: send entity changes instead of rebuilding every entity each tick, cheaper item collision checks, mob AI and natural spawning. The bot benchmark (`horizon-bots`) is the proof."""
+links = ["#3847", "#2608", "#22228", "#22312", "#22335", "#22354", "#23721", "#23815", "#24372", "#24625", "#24669", "#24949", "#25552", "#25650", "#25794", "#26319", "#26705", "#27021", "#27079", "#27199", "#27436", "docs/server.md"]
 
 # ---------------------------------------------------------------------------------------------------- Next
 
@@ -374,13 +383,12 @@ status = "next"
 area = "performance"
 plain = """New public numbers comparing Horizon with vanilla on many kinds of computers, measured the same way every \
 time, with a history that shows what each release changed."""
-dev = """Redo the comparison after the current performance work (#1073); reliability, coverage and presentation \
-(#1346); a scene must count as loaded only once its first chunk arrives (#1749). Next: a performance history \
-across releases (an automatic comparison of each release with the last, on a timeline), more report fields \
-(server TPS and MSPT, power, battery drain, temperature, throttling) and more hardware (a MacBook on \
-battery, low-end laptops, community reports). Server scale is published in #12930 and \
-docs/performance/server-benchmarks.md. Players' reports come in through `--benchmark` and \
-`horizon-launcher data benchmark` (docs/benchmark.md)."""
+dev = """Earlier comparison issues are closed (#1073, #1346, #1749). Next: fresh public numbers on the current game \
+version and on more hardware, a performance history across releases (an automatic comparison of each release \
+with the last, on a timeline), more report fields (server TPS and MSPT, power, battery drain, temperature, \
+throttling) and more hardware (a MacBook on battery, low-end laptops, community reports). Server scale is \
+published in #12930 and docs/performance/server-benchmarks.md. Players' reports come in through `--benchmark` \
+and `horizon-launcher data benchmark` (docs/benchmark.md)."""
 links = ["#1073", "#1346", "#1749", "#12930", "docs/benchmark.md", "docs/performance/server-benchmarks.md"]
 
 [[item]]
@@ -391,11 +399,11 @@ area = "performance"
 plain = """Creating a world and joining it should be quick even on a four-thread laptop, where a fresh world at 32 \
 chunks can make you wait minutes for the first terrain."""
 dev = """Merged: workers build free structure starts rather than queuing (#1760), worker pools leave one core \
-free by default (#1778), and chunks load and generate while a save waits for the disk (#27771). Further work on \
-per-column generation cost includes noise sampling, surface rules and aquifers. Fluid remeshing is profiled and \
-left as it is: the sections meshed again in the minute after loading are 3 % of those meshed while loading. \
+free by default (#1778), and chunks load and generate while a save waits for the disk (#27771). \
+Merged generation work vectorizes noise, density, surface rules, splines and aquifers (#21978, #22185, #22188, #25905, #25906, #25950, #25967, #25970, #26015), cuts structure and chunk-generator overhead (#24637, #24748, #24780, #25491, #26622), speeds biome and lighting work (#26091), shares scheduler work and scratch state (#25969), and shares chunk-column biome and deep-rock work (#29318). \
+Fluid remeshing is profiled and left as it is: the sections meshed again in the minute after loading are 3 % of those meshed while loading. \
 Measure with `tools/perf_bench.py` (docs/benchmark.md, docs/profiling.md)."""
-links = ["#1760", "#1778", "docs/benchmark.md", "docs/profiling.md"]
+links = ["#1760", "#1778", "#27771", "#21978", "#22185", "#22188", "#25905", "#25906", "#25950", "#25967", "#25970", "#26015", "#24637", "#24748", "#24780", "#25491", "#26622", "#26091", "#25969", "#29318", "docs/benchmark.md", "docs/profiling.md"]
 
 [[item]]
 id = "low-end-mode"
@@ -417,10 +425,10 @@ status = "next"
 area = "performance"
 plain = """Draw the game at a lower resolution and sharpen it to your screen's size, in the way of FSR or DLSS, to gain \
 frames on weaker graphics cards. An optional graphics setting."""
-dev = """A render-scale setting below the window size with an upscaler of our own that runs on every wgpu backend. \
-Proof: frame time against native resolution on integrated GPUs, and screenshots for image quality. Issue \
-#1403."""
-links = ["#1403", "#3762", "#3763", "#3764"]
+dev = """Existing TAA upscaling gained a sharpness setting (#11786) and works under a shader pack without a post chain (#18665). \
+Still open: a render-scale setting below the window size with an upscaler of our own that runs on every wgpu backend. \
+Proof: frame time against native resolution on integrated GPUs, and screenshots for image quality."""
+links = ["#11786", "#18665", "#3762", "#3763", "#3764"]
 
 [[item]]
 id = "server-admin"
@@ -431,8 +439,8 @@ plain = """Manage a server from a console, ban and pardon players, and drive it 
 API and an MCP server for AI agents."""
 dev = """`horizon-server console` (a text interface), `ban`, `pardon`, `ban-ip` and `mcp` over stdio. Admin API \
 additions: the player list, kick, ban, op and whitelist, an SSE stream of logs and events, a text metrics \
-endpoint, config GET and PATCH, backup delete and download. The last pieces merged: bans edited while the server \
-is stopped (#9767) and the MCP tools' contracts pinned by a test (#9748). The panel's later features and \
+endpoint, config GET and PATCH, backup delete and download. All linked pull requests are merged, including bans \
+edited while the server is stopped (#9767) and the MCP tools' contracts pinned by a test (#9748); it moves to shipped once a game release carries them. The panel's later features and \
 vanilla's management protocol are their own item (server-panel-management). docs/server.md, docs/api/server.md."""
 links = ["#9767", "#9748", "docs/server.md", "docs/api/server.md"]
 
@@ -469,10 +477,10 @@ area = "gameplay"
 plain = """Single player has one way to run, the server thread, so every fix works everywhere and there are fewer \
 bugs. The older in-frame mode is removed."""
 dev = """`--in-frame` (also `--no-server-thread` and `HORIZON_SERVER_THREAD=0`) ticked the world inside the \
-window's `Game`. #6473 removes it with the code only it reached (the window's world loader and player tick, its \
-portal travel and loading screen, the in-frame LAN host); the harnesses run on the server thread. See also \
-'Single player as a server' and docs/server-levels.md."""
-links = ["#6473", "docs/server-levels.md"]
+window's `Game`. The in-frame path and the code only it reached (the window's world loader and player tick, its \
+portal travel and loading screen, the in-frame LAN host) were removed (#6473, #6965); the harnesses run on the server thread. \
+It stays in Next until a game release carries the removal. See also 'Single player as a server' and docs/server-levels.md."""
+links = ["#6473", "#6965", "docs/server-levels.md"]
 
 [[item]]
 id = "mod-languages"
@@ -491,9 +499,9 @@ area = "performance"
 plain = """Speeding up the code that reads and writes the blocks of the world, which almost everything in the game \
 goes through: generation, lighting, meshing and ticking."""
 dev = """`PalettedContainer` and `PackedStorage` find an entry's word by multiply and shift instead of an integer \
-division (#1790, #1794); meshing looks up baked models by index, not by name (#1747). Each change keeps the paletted \
-storage harnesses identical and shows its microbenchmark in its pull request."""
-links = ["#1790", "#1794", "#1747"]
+division (#1794); meshing looks up baked models by index, not by name (#1747). The earlier draft #1790 closed without merging. \
+Merged work since: SIMD palette unpacking (#22189), smaller resident `BlockSection` (#24281), precomputed `PackedStorage` slot parameters (#24373), bit-packing and SWAR fast paths (#25931), less resident-region memory (#25543) and deduplicated load tables (#27227). Each change keeps the paletted storage harnesses identical and shows its microbenchmark in its pull request."""
+links = ["#1794", "#1747", "#22189", "#24281", "#24373", "#25931", "#25543", "#27227"]
 
 [[item]]
 id = "server-clients"
@@ -529,8 +537,8 @@ status = "next"
 area = "launcher"
 owner = "ludovic111"
 plain = """A redesigned launcher: every button where you expect it, the fewest clicks to play, add an instance or add mods, smooth animations, and instant startup."""
-dev = """Based on the site concept by the Team (Bricolage Grotesque, a night sky and an animated pixel sunset). Screens and flows are designed first, then small PRs; tokens in crates/horizon-theme and rules in docs/design-system.md, the game's vanilla look unchanged. Measured before and after: startup, frame time and idle CPU/GPU, reduced motion honoured. Mods screens separate Horizon native mods from Java mods; a running instance can be stopped from the launcher."""
-links = ["#3635", "#3636", "#3637", "docs/design-system.md", "crates/horizon-theme"]
+dev = """Based on the site concept by the Team (Bricolage Grotesque, a night sky and an animated pixel sunset). Screens and flows are designed first, then small PRs; tokens in crates/horizon-theme and rules in docs/design-system.md, the game's vanilla look unchanged. Measured before and after: startup, frame time and idle CPU/GPU, reduced motion honoured. Mods screens separate Horizon native mods from Java mods; a running instance can be stopped from the launcher. Recent launcher work adds accessible control names and roles (#23908, #24813) and further layout and navigation fixes (#26878, #27012); linked pull requests are merged and wait for a release."""
+links = ["#3635", "#3636", "#3637", "#23908", "#24813", "#26878", "#27012", "docs/design-system.md", "crates/horizon-theme"]
 
 [[item]]
 id = "splitscreen"
@@ -799,8 +807,9 @@ area = "launcher"
 plain = """Screen readers read the launcher's buttons, lists and settings, and every part of it works from the \
 keyboard."""
 dev = """Issue #4537: the launcher is GPUI (not Electron), so it exposes nothing to UI Automation, NSAccessibility \
-or AT-SPI yet. Needs an accessibility tree from GPUI (an AccessKit bridge) and a role and label on each widget."""
-links = ["#4537"]
+or AT-SPI yet. Needs an accessibility tree from GPUI (an AccessKit bridge) and a role and label on each widget. \
+Accessible control names and roles landed in #23908 and #24813; keyboard focus fixes continue."""
+links = ["#4537", "#23908", "#24813"]
 
 [[item]]
 id = "linux-arm64"
@@ -919,9 +928,9 @@ supported hardware (#27263); jigsaw \
 shortcuts that skip blocked connectors and pool elements known not to fit, with layouts unchanged (trial \
 chambers and ancient cities first); batched raw mouse input on Windows for 8000 Hz mice; a better atlas \
 packer for huge resource packs (a 64x pack builds a 704 MiB atlas for 452 MiB of textures); sign-heavy \
-scenes (#1461). Resource-pack startup work was cut in #24804; further gains need measurement. \
+scenes (#1461). Resource-pack startup work was cut in #24804, with further merged savings in #25359, #27234 and #27342; further gains need measurement. \
 Profile first, keep what pays, show before and after numbers."""
-links = ["#1461", "docs/profiling.md", "#7752", "#8251", "#10229", "#27263", "#24804"]
+links = ["#1461", "docs/profiling.md", "#7752", "#8251", "#10229", "#27263", "#24804", "#25359", "#27234", "#27342"]
 
 [[item]]
 id = "convert-to-rust"
