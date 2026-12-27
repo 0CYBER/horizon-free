@@ -125,6 +125,7 @@ impl World {
     }
     fn cached(&self, chunk: &Chunk, cache: &BlockEntityCache) -> Vec<u8> {
         let caches = SaveCaches {
+            lists: Lists::All,
             palettes: None,
             provenance: false,
             block_entities: Some(cache),
@@ -574,6 +575,7 @@ fn bench_repeated_block_entity_saves() {
     };
     let encode = |chunks: &[Arc<Chunk>], cache: Option<&BlockEntityCache>| -> Vec<NamedTag> {
         let caches = SaveCaches {
+            lists: Lists::All,
             palettes: None,
             provenance: false,
             block_entities: cache,

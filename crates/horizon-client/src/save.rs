@@ -41,6 +41,7 @@ mod respawn;
 mod saved_range;
 pub use saved_range::check_saved_ranges;
 mod section_nbt;
+mod tick_bytes;
 mod writes;
 pub use writes::WriteFenced;
 use writes::{Outstanding, Writer};
@@ -1708,9 +1709,20 @@ pub fn encode_with(
     )
 }
 
+/// Which of the lists a chunk's `SaveTables` allow its root gets.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Lists {
+    None,
+    /// The heightmaps; the caller writes the ticks ([`Record::with_bytes`]).
+    Heightmaps,
+    #[default]
+    All,
+}
+
 /// The caches a `SaveDir` lends its chunk encoder; none for a one-off encode.
 #[derive(Clone, Copy, Default)]
 struct SaveCaches<'a> {
+    lists: Lists,
     palettes: Option<&'a Arc<SavedPaletteBudget>>,
     block_entities: Option<&'a block_entity_cache::BlockEntityCache>,
     provenance: bool,
@@ -1908,7 +1920,7 @@ fn encode_with_palette_cache(
         registry,
         tables,
         shape,
-        true,
+        caches.lists,
         caches.block_entities,
     )
 }
@@ -1922,7 +1934,15 @@ pub fn encode_rest(
     tables: Option<&SaveTables>,
     shape: LevelShape,
 ) -> NamedTag {
-    encode_root(chunk, Vec::new(), registry, tables, shape, false, None)
+    encode_root(
+        chunk,
+        Vec::new(),
+        registry,
+        tables,
+        shape,
+        Lists::None,
+        None,
+    )
 }
 
 /// [`encode_rest`] with the old chunk's calculated blending data, as [`encode_saved`] does.
@@ -1964,7 +1984,15 @@ fn encode_rest_with_cache(
     blending: Option<&BlendingData>,
     cache: Option<&BlockEntityCache>,
 ) -> NamedTag {
-    let mut root = encode_root(chunk, Vec::new(), registry, tables, shape, false, cache);
+    let mut root = encode_root(
+        chunk,
+        Vec::new(),
+        registry,
+        tables,
+        shape,
+        Lists::None,
+        cache,
+    );
     if let Some(data) = blending {
         put_calculated_blending(&mut root, data);
     }
@@ -2020,7 +2048,7 @@ fn encode_root(
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
     shape: LevelShape,
-    lists: bool,
+    lists: Lists,
     block_entity_cache: Option<&block_entity_cache::BlockEntityCache>,
 ) -> NamedTag {
     let extras = chunk.saved.as_deref();
@@ -2194,14 +2222,20 @@ fn encode_root(
         map.entry("PostProcessing".into())
             .or_insert_with(|| Tag::List(vec![Tag::List(Vec::new()); shape.section_count()]));
     }
-    if let Some(t) = tables.filter(|_| lists) {
+    if let Some(t) = tables.filter(|_| lists != Lists::None) {
         put(&mut root, "Heightmaps", heightmaps(chunk, t, shape));
-        let names = |k: u32| t.block_names.get(k as usize).cloned();
-        let (blocks, fluids) = extras.map_or((&[][..], &[][..]), |e| {
-            (&e.block_ticks[..], &e.fluid_ticks[..])
-        });
-        put(&mut root, "block_ticks", tick_list(blocks, names));
-        put(&mut root, "fluid_ticks", tick_list(fluids, fluid_name));
+        if lists == Lists::All {
+            let names = |k: u32| t.block_names.get(k as usize).cloned();
+            let (blocks, fluids) = extras.map_or((&[][..], &[][..]), |e| {
+                (&e.block_ticks[..], &e.fluid_ticks[..])
+            });
+            put(&mut root, "block_ticks", tick_list(blocks, names));
+            put(&mut root, "fluid_ticks", tick_list(fluids, fluid_name));
+        } else if let Tag::Compound(map) = &mut root {
+            // Those the chunk was loaded with.
+            map.remove(&"block_ticks".into());
+            map.remove(&"fluid_ticks".into());
+        }
     }
     NamedTag {
         name: "".into(),
@@ -3328,6 +3362,11 @@ impl Record {
     }
 
     fn tag(&self) -> Option<Arc<NamedTag>> {
+        self.tag_with(Lists::All)
+    }
+
+    /// [`Record::tag`], where a chunk's has `lists`.
+    fn tag_with(&self, lists: Lists) -> Option<Arc<NamedTag>> {
         match self {
             Record::Tag(t) => Some(t.clone()),
             Record::Chunk(c, e, blending) => Some(Arc::new(encode_saved(
@@ -3338,6 +3377,7 @@ impl Record {
                 e.shape,
                 blending.as_deref(),
                 SaveCaches {
+                    lists,
                     palettes: e.section_palettes.as_ref(),
                     block_entities: e.block_entities.as_deref(),
                     provenance: e.provenance,
@@ -5186,6 +5226,7 @@ impl SaveDir {
                         self.shape,
                         blending.as_deref(),
                         SaveCaches {
+                            lists: Lists::All,
                             palettes: Some(&self.section_palettes),
                             block_entities: Some(&self.block_entities),
                             provenance: self.provenance_on(),

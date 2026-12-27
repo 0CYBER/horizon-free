@@ -379,6 +379,8 @@ enum Job {
     /// for in the save under: the saved one is taken instead, if there is one.
     Recheck(Chunk, Option<u64>),
     Light(i32, i32, Box<Region>, u64, bool),
+    /// Four columns to light, each with its sequence, and the square around them.
+    LightFour([((i32, i32), u64); 4], Box<light_four::Square>, bool),
     Mesh(
         i32,
         i32,
@@ -412,6 +414,8 @@ pub enum Done {
     /// decoration wrote into them.
     Decorated(i32, i32, Box<[Proto; 9]>, Vec<usize>, FinalWrites),
     Lit(i32, i32, Vec<crate::chunk::Light>, u64),
+    /// `Job::LightFour`'s columns and the light of each.
+    LitFour([((i32, i32), u64); 4], Box<light_four::LitFour>),
     Meshed(i32, i32, i32, SectionMesh, u64),
     Saved(Vec<((i32, i32), Proto)>),
     /// A proto chunk back from `Job::LightView`, with its view.
@@ -1965,7 +1969,7 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
                 Job::Generate(..) => 1,
                 Job::Decorate(..) => 2,
                 Job::Finish(..) | Job::Recheck(..) => 3,
-                Job::Light(..) => 4,
+                Job::Light(..) | Job::LightFour(..) => 4,
                 Job::Mesh(..) => 5,
                 _ => 6,
             };
@@ -1982,7 +1986,7 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
             Job::Generate(..) => "stream.generate",
             Job::Decorate(..) => "stream.decorate",
             Job::Finish(..) | Job::Recheck(..) => "stream.finish",
-            Job::Light(..) => "stream.light",
+            Job::Light(..) | Job::LightFour(..) => "stream.light",
             Job::Mesh(..) => "stream.mesh",
             _ => "stream.other",
         });
@@ -2156,6 +2160,13 @@ impl<G: ChunkGenerator> Jobs<G> {
                     seq,
                 )
             }
+            Job::LightFour(columns, region, sky) => {
+                let scratch = light_scratch.get_or_insert_with(LightScratch::new);
+                Done::LitFour(
+                    columns,
+                    light_four::light_four(&region, light, sky, scratch),
+                )
+            }
             Job::Mesh(x, sy, z, region, model_data, seq, settings) => {
                 let context = shared.context.read().unwrap().clone();
                 let recycled = shared.meshes.lock().unwrap().take();
@@ -2211,6 +2222,7 @@ pub mod immediate_mesh;
 pub use deferred::NEAR_CHUNKS;
 mod job_order;
 mod light_backlog;
+mod light_four;
 mod mesh_job;
 mod ready_columns;
 mod regenerate;
@@ -3065,11 +3077,17 @@ impl Streaming {
     /// A proto neighbour without its view yet is checked out to a worker,
     /// which builds the view off the server thread (`Job::LightView`); the
     /// region is asked for again once it is back.
-    fn light_region(&mut self, world: &World, x: i32, z: i32) -> Option<Box<Region>> {
-        let mut region: Region = Default::default();
+    /// With `N` past 3, the columns of the larger square whose second row and column (`x`, `z`) is.
+    fn light_region<const N: usize>(
+        &mut self,
+        world: &World,
+        x: i32,
+        z: i32,
+    ) -> Option<Box<[[Option<Arc<Chunk>>; N]; N]>> {
+        let mut region = [const { [const { None }; N] }; N];
         let mut complete = true;
-        for dz in 0..3 {
-            for dx in 0..3 {
+        for dz in 0..N {
+            for dx in 0..N {
                 let n = world
                     .chunks
                     .canonical((x + dx as i32 - 1, z + dz as i32 - 1));
@@ -3474,6 +3492,14 @@ impl Streaming {
                     }
                     self.lighting.remove(&(x, z));
                     self.apply_lit(world, x, z, sections);
+                }
+                Done::LitFour(columns, lights) => {
+                    for (((x, z), seq), sections) in columns.into_iter().zip(*lights) {
+                        if self.lighting.get(&(x, z)) == Some(&seq) {
+                            self.lighting.remove(&(x, z));
+                            self.apply_lit(world, x, z, sections);
+                        }
+                    }
                 }
                 Done::Meshed(x, sy, z, mesh, seq) => {
                     if self.meshing.get(&(x, sy, z)) != Some(&seq) {
@@ -3938,7 +3964,10 @@ impl Streaming {
                 for &(x, z) in world.dirty_light.iter() {
                     if !world.chunks.contains_key(&(x, z)) {
                         gone.push((x, z));
-                    } else if room > 0 && self.light_region_ready(world, x, z) {
+                    } else if room > 0
+                        && self.light_region_ready(world, x, z)
+                        && self.lighting_of(world, x, z) != light_four::Lighting::Held
+                    {
                         light.push((ranges.job_priority(x, z), x, z));
                     }
                 }
@@ -3948,8 +3977,19 @@ impl Streaming {
             }
             if room > 0 && !light.is_empty() {
                 nearest_first(&mut light, room);
+                let full = self.lighting.len() + room;
                 for (_, x, z) in light.drain(..) {
-                    let Some(region) = self.light_region(world, x, z) else {
+                    let lighting = self.lighting_of(world, x, z);
+                    // The room is in columns. What finds none stays in `dirty_light`, and so does
+                    // all that is ranked after it.
+                    if !lighting.fits(full - self.lighting.len()) {
+                        break;
+                    }
+                    if lighting == light_four::Lighting::Four {
+                        self.light_four(world, x, z);
+                        continue;
+                    }
+                    let Some(region) = self.light_region::<3>(world, x, z) else {
                         continue;
                     };
                     world.dirty_light.remove(&(x, z));
@@ -5094,7 +5134,7 @@ impl Streaming {
                 counts[1] += 1;
             } else {
                 counts[2] += 1;
-                if self.light_region(world, key.0, key.1).is_some()
+                if self.light_region::<3>(world, key.0, key.1).is_some()
                     || (-1..=1).any(|dz| {
                         (-1..=1).any(|dx| self.viewing.contains(&(key.0 + dx, key.1 + dz)))
                     })
@@ -5731,8 +5771,8 @@ fn rank_again(queue: &mut BinaryHeap<Queued>, distance: impl Fn(i32, i32) -> i64
     }
     let mut jobs = std::mem::take(queue).into_vec();
     for job in &mut jobs {
-        if let Some((x, z)) = job.at {
-            job.priority = queued_priority(distance(x, z), job.bias, &job.job);
+        if let Some(nearest) = job.columns().map(|(x, z)| distance(x, z)).min() {
+            job.priority = queued_priority(nearest, job.bias, &job.job);
         }
     }
     *queue = BinaryHeap::from(jobs);
@@ -5750,7 +5790,7 @@ fn release_columns(queue: &mut BinaryHeap<Queued>, gone: &FxHashSet<(i32, i32)>)
     let before = queued.len();
     let kept: Vec<Queued> = queued
         .into_iter()
-        .filter(|job| !job.at.is_some_and(|at| gone.contains(&at)))
+        .filter(|job| job.at.is_none() || job.columns().any(|at| !gone.contains(&at)))
         .collect();
     let released = before - kept.len();
     *queue = BinaryHeap::from(kept);

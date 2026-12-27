@@ -388,3 +388,48 @@ fn dropping_after_wait_does_not_wait_again_for_a_completed_save() {
     drop(streaming);
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+/// The light jobs in flight stay within the limit counted in columns, whether they light one or a
+/// square of four, and what finds no room is lit later.
+#[test]
+fn squares_and_single_columns_share_the_room_for_light() {
+    horizon_threads::jobs::configure(3);
+    for workers in 1..=3 {
+        let generator = Arc::new(NotingGenerator::default());
+        let mut streaming = streamer(&generator, workers);
+        // The pool may have fewer threads than asked for (`HORIZON_JOB_THREADS`).
+        let workers = streaming.workers;
+        let mut world = World::new(BlockStateId(0), 0);
+        // Squares start at even columns: the band's outermost ones have only half of theirs.
+        let band = Band {
+            x0: 1,
+            x1: 6,
+            z0: 1,
+            z1: 6,
+            circle: None,
+        };
+        for z in band.z0 - 1..=band.z1 + 1 {
+            for x in band.x0 - 1..=band.x1 + 1 {
+                world.chunks.insert((x, z), Arc::new(Chunk::empty(x, z)));
+                if band.within(x, z, 0) {
+                    world.dirty_light.insert((x, z));
+                }
+            }
+        }
+        streaming.set_band(Some(band));
+        let _ = streaming.update(&mut world);
+        let lighting = streaming.lighting.len();
+        assert!(
+            (workers * 4 - 3..=workers * 4).contains(&lighting),
+            "{lighting} columns for {workers} workers"
+        );
+        assert_eq!(world.dirty_light.len(), 36 - lighting);
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !(1..=6).all(|z| (1..=6).all(|x| streaming.is_lit(x, z))) {
+            assert!(Instant::now() < deadline, "{:?}", streaming.stages());
+            streaming.wait(Duration::from_millis(5));
+            let _ = streaming.update(&mut world);
+        }
+    }
+}

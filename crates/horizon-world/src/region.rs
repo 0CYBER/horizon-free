@@ -59,7 +59,7 @@ pub fn set_sync_chunk_writes(writes: bool) {
 /// normal chunk decodes to well under this, and a crafted one that expands
 /// toward [`Limits::saved`]'s byte cap must not pin that much per thread for
 /// the thread's life.
-const RETAINED_DECODE_BYTES: usize = 1 << 20;
+pub const RETAINED_DECODE_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Debug)]
 pub struct ChunkRecord {
@@ -75,9 +75,13 @@ impl ChunkRecord {
         limits: Limits,
     ) -> io::Result<Self> {
         let bytes = nbt::write_named(root, limits).map_err(|e| invalid(e.to_string()))?;
+        Self::from_bytes(&bytes, compression, timestamp)
+    }
+    /// The record of a root already written as NBT.
+    pub fn from_bytes(bytes: &[u8], compression: Compression, timestamp: u32) -> io::Result<Self> {
         Ok(Self {
             compression,
-            compressed: compression.encode(&bytes)?,
+            compressed: compression.encode(bytes)?,
             timestamp,
         })
     }

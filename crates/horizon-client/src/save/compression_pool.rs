@@ -284,10 +284,9 @@ pub fn compress_records_with_pool(
     let compress = move |record: &Record| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             record.ensure_saveable()?;
-            record
-                .tag()
-                .map(|tag| ChunkRecord::from_nbt(&tag, compression, timestamp, Limits::saved()))
-                .transpose()
+            record.with_bytes(Limits::saved(), |bytes| {
+                ChunkRecord::from_bytes(bytes, compression, timestamp)
+            })
         }))
         .unwrap_or_else(|_| Err(io::Error::other("chunk compression worker panicked")))
     };

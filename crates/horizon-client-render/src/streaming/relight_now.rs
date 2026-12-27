@@ -51,7 +51,7 @@ impl Streaming {
         } else {
             // Edits not lit yet go first: they are lit from what the columns held before them.
             self.relight_edits(world);
-            let Some(region) = self.light_region(world, x, z) else {
+            let Some(region) = self.light_region::<3>(world, x, z) else {
                 world.dirty_light.insert((x, z));
                 return;
             };

@@ -47,7 +47,7 @@ impl Ranges<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Band, NO_ALIAS, Queued, rank_again};
+    use super::super::{Band, NO_ALIAS, Queued, rank_again, release_columns};
     use super::*;
     use std::collections::{BinaryHeap, HashSet};
 
@@ -152,6 +152,44 @@ mod tests {
             pops(&r, jobs),
             [(3, 3), (8, 0), (499, 3), (500, 1025), (500, 0)]
         );
+    }
+
+    /// A square lit in one job goes as early as the column of it nearest a player, and stays
+    /// queued until its last column unloads.
+    #[test]
+    fn a_square_runs_for_each_of_its_columns() {
+        let square = |order| {
+            let columns = [(4, 0), (5, 0), (4, 1), (5, 1)].map(|at| (at, 1));
+            Queued {
+                priority: 0,
+                at: Some((4, 0)),
+                bias: 2,
+                order,
+                job: Job::LightFour(columns, Box::default(), true),
+            }
+        };
+        let forced = HashSet::new();
+        let band = Band {
+            x0: 0,
+            x1: 20,
+            z0: -9,
+            z1: 9,
+            circle: None,
+        };
+        // A player's chunks and their margin come as far as column 5 of the square, not 4.
+        let extra = [((11, 1), 2)];
+        let r = ranges(-1, &extra, &forced, Some(&band));
+        assert!(r.job_priority(4, 0) >= AFTER_PLAYERS && r.job_priority(5, 1) < AFTER_PLAYERS);
+        assert_eq!(
+            pops(&r, vec![generate(0, -9, 1), square(2)]),
+            [(4, 0), (0, -9)]
+        );
+
+        let mut queue = BinaryHeap::from([square(1)]);
+        let mut gone = [(4, 0), (5, 0), (4, 1)].into_iter().collect();
+        assert_eq!(release_columns(&mut queue, &gone), 0);
+        gone.insert((5, 1));
+        assert_eq!(release_columns(&mut queue, &gone), 1);
     }
 
     /// Columns a player, an extra area or a forced chunk asks for keep their order, inside the

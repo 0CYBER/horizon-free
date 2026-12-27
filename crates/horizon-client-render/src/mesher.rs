@@ -4629,7 +4629,7 @@ pub(crate) fn cardinal_shade(nether: bool, face: ModelDirection) -> f32 {
 }
 /// Snapshot of the 3x3 chunk neighbourhood used by a worker job.
 pub type Region = [[Option<Arc<Chunk>>; 3]; 3];
-pub fn borrow(region: &Region) -> [[Option<&Chunk>; 3]; 3] {
+pub fn borrow<const N: usize>(region: &[[Option<Arc<Chunk>>; N]; N]) -> [[Option<&Chunk>; N]; N] {
     std::array::from_fn(|z| std::array::from_fn(|x| region[z][x].as_deref()))
 }
 #[cfg(test)]

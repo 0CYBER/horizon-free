@@ -171,6 +171,7 @@ fn only_the_surface_of_a_lava_pool_is_queued() {
     });
     let none = FxHashMap::default();
     let at = At {
+        w: W,
         x: 0,
         y: 0,
         z: 0,

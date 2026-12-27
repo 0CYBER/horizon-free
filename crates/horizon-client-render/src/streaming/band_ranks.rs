@@ -206,7 +206,8 @@ mod tests {
                 );
                 let band = band(x0, x1, row);
                 streaming.set_band(Some(band));
-                if (x0, row) == (STRIPS[1].0, LATE.1 - DEPTH) {
+                // The row before waits for the light of this one, which reads the late column's.
+                if (x0, row) == (STRIPS[1].0, LATE.1 - DEPTH - 1) {
                     *generator.held.lock().unwrap() = None;
                     generator.released.notify_all();
                 }
