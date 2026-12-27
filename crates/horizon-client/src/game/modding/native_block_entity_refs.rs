@@ -294,6 +294,16 @@ impl Game<'_> {
             }
         }
         self.journal_block_entity(key);
+        // A mod's block entity loaded with a lock has it among its own fields too, and they are
+        // saved as they are: a lock taken off here would come back with the next load.
+        if let Some(BlockEntity::Mod(entity)) = self.world.block_entities.get_mut(&key)
+            && matches!(entity.nbt.get(&"lock".into()), Some(Tag::Compound(_)))
+        {
+            match tag.get(&"lock".into()) {
+                Some(new) => entity.nbt.insert("lock".into(), new.clone()),
+                None => entity.nbt.remove(&"lock".into()),
+            };
+        }
         self.world.set_block_lock(key, &Tag::Compound(tag));
         self.block_entity_updated(key);
         self.container_changed(key);
