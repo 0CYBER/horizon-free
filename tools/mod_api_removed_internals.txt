@@ -1036,3 +1036,18 @@ horizon_client::game::armor_stands::overlaps  kind=fn  #29816
 horizon_client_render::models::cube::CubeStyle  kind=struct  #29829
 # The F3 overlay's copy is drawn with its blend runs (`PaintCache::replay`), not handed out as bare vertices.
 horizon_client_lib::debug_overlay::PaintCache::fresh  kind=method  #29925
+# SDL on macOS moved to `steam_sdl::macos`: one poll a frame answers from a snapshot, never waiting on the worker.
+horizon_client::game::pad::hardware::steam_sdl::ANY_MAPPED  kind=static  #30221
+horizon_client::game::pad::hardware::steam_sdl::GilrsInfo::new  kind=method  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::Job  kind=type  #30221
+horizon_client::game::pad::hardware::steam_sdl::WORKER  kind=static  #30221
+horizon_client::game::pad::hardware::steam_sdl::any_mapped  kind=fn  #30221
+horizon_client::game::pad::hardware::steam_sdl::close  kind=fn  cfg=all(feature = "controllers", target_os = "macos")  #30221
+horizon_client::game::pad::hardware::steam_sdl::connected  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::forget  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::mapped  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::pump  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::replay  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::state_any  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::state_for  kind=fn  cfg=feature = "controllers"  #30221
+horizon_client::game::pad::hardware::steam_sdl::with_sdl  kind=fn  cfg=all(feature = "controllers", target_os = "macos")  #30221

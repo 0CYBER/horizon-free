@@ -208,6 +208,7 @@ PLATFORM_CODE = (r"target_(os|vendor|family|env|arch|endian)|macos|cfg.*[^a-z_](
 # Modules macOS builds and Linux lint may not, whose platform only the file declaring them names. Kept exact by
 # tests/test_ci_rust_changes.py, which finds every such declaration in crates/.
 MACOS_MODULES = {
+    "crates/horizon-client/src/game/interface/pad/hardware/steam_sdl/macos.rs",
     "crates/horizon-mod-package/src/holder.rs",
     "crates/horizon-mod-package/src/local_control/windows.rs",
     "crates/horizon-mod-package/src/local_control/windows_tests.rs",

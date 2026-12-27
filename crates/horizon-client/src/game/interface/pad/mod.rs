@@ -490,6 +490,24 @@ impl Game<'_> {
 
     /// Once per loop iteration: read the pads and act on button changes.
     pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
+        // A nested macOS run loop can deliver another idle callback in the
+        // middle of a poll. Only the outer poll may consume this frame's taps.
+        #[cfg(target_os = "macos")]
+        {
+            thread_local! {
+                static POLLING: std::cell::RefCell<()> = const { std::cell::RefCell::new(()) };
+            }
+            POLLING.with(|polling| {
+                if let Ok(_guard) = polling.try_borrow_mut() {
+                    self.poll_pads_once(event_loop);
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.poll_pads_once(event_loop);
+    }
+
+    fn poll_pads_once(&mut self, event_loop: &dyn EventLoopCtl) {
         self.pad.virtual_input = self.pad.injected != PadState::default();
         // Before anything below lets go of the old pad's buttons as its own releases.
         self.pad_source_lost(event_loop);

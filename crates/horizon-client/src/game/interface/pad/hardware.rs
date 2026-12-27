@@ -533,7 +533,7 @@ impl Pads {
         self.devices.sdl_only = false;
         self.peaks = [[0.0; 2]; 2];
         self.seen = gamepad::Seen::default();
-        steam_sdl::pump();
+        steam_sdl::pump(self.devices.gilrs.as_ref());
         let Some(gilrs) = self.devices.gilrs.as_mut() else {
             if let Some((state, name, vendor, product)) =
                 steam_sdl::state_any(&mut self.seen, &mut self.peaks)
@@ -1335,7 +1335,7 @@ impl PadRouter {
         let mut events = Vec::new();
         self.peaks.clear();
         self.seen.clear();
-        steam_sdl::pump();
+        steam_sdl::pump(Some(gilrs));
         while let Some(gilrs::Event { id, event, .. }) = gilrs.next_event() {
             let use_gilrs = gilrs_history(gilrs, id);
             if use_gilrs && matches!(event, gilrs::EventType::AxisChanged(..)) {

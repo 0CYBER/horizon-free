@@ -8,18 +8,18 @@ use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button as SdlButton, Gamepad};
 use sdl3::joystick::{Joystick, JoystickId};
 pub(super) mod rumble;
+#[cfg(not(target_os = "macos"))]
+use std::cell::RefCell;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-#[cfg(not(target_os = "macos"))]
-use std::cell::RefCell;
 #[cfg(target_os = "macos")]
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
-};
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::with_sdl;
+#[cfg(target_os = "macos")]
+pub(super) use macos::{close, connected, forget, mapped, pump, replay, state_any, state_for};
 
 struct SteamSdl {
     _sdl: sdl3::Sdl,
@@ -58,6 +58,15 @@ pub(super) fn is_switch_2(vendor: Option<u16>, product: Option<u16>) -> bool {
 
 impl SteamSdl {
     fn open() -> Option<Self> {
+        // MFi's connect observer takes the joystick lock on the main thread.
+        // We only need HIDAPI here. Disable both native joystick drivers
+        // before SDL registers callbacks, even if the environment enables them.
+        #[cfg(target_os = "macos")]
+        for hint in ["SDL_JOYSTICK_MFI", "SDL_JOYSTICK_IOKIT"] {
+            if !sdl3::hint::set_with_priority(hint, "0", &sdl3::hint::Hint::Override) {
+                return None;
+            }
+        }
         sdl3::hint::set("SDL_JOYSTICK_HIDAPI_STEAMDECK", "1");
         sdl3::hint::set("SDL_JOYSTICK_HIDAPI_SWITCH2", "1");
         let sdl = sdl3::init().ok()?;
@@ -356,6 +365,7 @@ struct GilrsInfo {
     devpath: Option<String>,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl GilrsInfo {
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     fn new(gilrs: &gilrs::Gilrs, id: gilrs::GamepadId) -> Self {
@@ -630,92 +640,17 @@ thread_local! {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn with_sdl<R>(
-    f: impl FnOnce(&mut Option<SteamSdl>, &mut Option<Instant>) -> R,
-) -> R {
+fn with_sdl<R>(f: impl FnOnce(&mut Option<SteamSdl>, &mut Option<Instant>) -> R) -> R {
     READER.with(|reader| {
         let (sdl, failed_at) = &mut *reader.borrow_mut();
         f(sdl, failed_at)
     })
 }
 
-// On macOS, SDL's `hid_enumerate` runs the calling thread's CFRunLoop in
-// `kCFRunLoopDefaultMode`, which re-enters winit's event handler and panics
-// if called on the main thread. Keep all SDL state on one dedicated thread.
-#[cfg(target_os = "macos")]
-static ANY_MAPPED: AtomicBool = AtomicBool::new(false);
-
-/// Whether SDL may be reading a gilrs pad. Most pads are none of its business, and
-/// each of their events would otherwise cost a round trip to the worker.
-#[cfg(target_os = "macos")]
-fn any_mapped() -> bool {
-    ANY_MAPPED.load(Ordering::Relaxed)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn any_mapped() -> bool {
-    true
-}
-
-#[cfg(target_os = "macos")]
-type Job = Box<dyn FnOnce(&mut Option<SteamSdl>, &mut Option<Instant>) + Send>;
-
-#[cfg(target_os = "macos")]
-static WORKER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
-
-#[cfg(target_os = "macos")]
-fn with_sdl<R: Send + 'static>(
-    f: impl FnOnce(&mut Option<SteamSdl>, &mut Option<Instant>) -> R + Send + 'static,
-) -> R {
-    let tx = WORKER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::Builder::new()
-            .name("steam-sdl".into())
-            .spawn(move || {
-                let mut reader: Option<SteamSdl> = None;
-                let mut failed_at: Option<Instant> = None;
-                while let Ok(job) = rx.recv() {
-                    job(&mut reader, &mut failed_at);
-                }
-            })
-            .expect("spawn steam-sdl thread");
-        tx
-    });
-    let (res_tx, res_rx) = mpsc::sync_channel(1);
-    let _ = tx.send(Box::new(move |reader, failed_at| {
-        let answer = f(reader, failed_at);
-        // Stored before the answer, so the caller sees what its own job did.
-        let mapped = reader.as_ref().is_some_and(|sdl| !sdl.pads.is_empty());
-        ANY_MAPPED.store(mapped, Ordering::Relaxed);
-        let _ = res_tx.send(answer);
-    }));
-    res_rx.recv().expect("steam-sdl thread exited")
-}
-
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
-/// Closes SDL when the game quits, which hands a Steam controller back to the
-/// mouse and keyboard mode it had. Elsewhere the thread-local reader is dropped
-/// on exit; the macOS worker thread would only be killed.
-#[cfg(target_os = "macos")]
-pub(super) fn close() {
-    // Only a worker already running can hold SDL. The save on exit comes next,
-    // so neither a dead worker nor a stuck one may stop the quit.
-    let Some(jobs) = WORKER.get() else {
-        return;
-    };
-    let (done_tx, done_rx) = mpsc::sync_channel(1);
-    let job: Job = Box::new(move |sdl, _| {
-        *sdl = None;
-        ANY_MAPPED.store(false, Ordering::Relaxed);
-        let _ = done_tx.send(());
-    });
-    if jobs.send(job).is_err() || done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
-        log::warn!("SDL did not close; quitting without it");
-    }
-}
-
-pub(super) fn pump() {
+#[cfg(not(target_os = "macos"))]
+pub(super) fn pump(_gilrs: Option<&gilrs::Gilrs>) {
     with_sdl(|sdl, _| {
         if let Some(sdl) = sdl.as_mut() {
             sdl.pump();
@@ -723,6 +658,7 @@ pub(super) fn pump() {
     });
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn forget(id: gilrs::GamepadId) {
     with_sdl(move |sdl, _| {
         if let Some(sdl) = sdl.as_mut() {
@@ -734,6 +670,7 @@ pub(super) fn forget(id: gilrs::GamepadId) {
     });
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn connected(id: gilrs::GamepadId, pad: &gilrs::Gamepad) {
     let model = (pad.vendor_id(), pad.product_id());
     with_sdl(move |sdl, _| {
@@ -749,26 +686,24 @@ pub(super) fn connected(id: gilrs::GamepadId, pad: &gilrs::Gamepad) {
     });
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn mapped(id: gilrs::GamepadId) -> bool {
-    any_mapped()
-        && with_sdl(move |sdl, _| {
-            sdl.as_ref().is_some_and(|sdl| {
-                sdl.pads
-                    .get(&id)
-                    .is_some_and(|(key, _, _)| sdl.histories.contains_key(key))
-            })
+    with_sdl(move |sdl, _| {
+        sdl.as_ref().is_some_and(|sdl| {
+            sdl.pads
+                .get(&id)
+                .is_some_and(|(key, _, _)| sdl.histories.contains_key(key))
         })
+    })
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn replay(
     id: gilrs::GamepadId,
     seen: &mut Seen,
     peaks: &mut [[f32; 2]; 2],
     common: Option<PadState>,
 ) {
-    if !any_mapped() {
-        return;
-    }
     let samples = with_sdl(move |sdl, _| {
         let sdl = sdl.as_ref()?;
         let (key, _, _) = sdl.pads.get(&id)?;
@@ -779,6 +714,7 @@ pub(super) fn replay(
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn state_for(
     gilrs: &gilrs::Gilrs,
     id: gilrs::GamepadId,
@@ -801,6 +737,7 @@ pub(super) fn state_for(
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn state_any(
     seen: &mut Seen,
     peaks: &mut [[f32; 2]; 2],
