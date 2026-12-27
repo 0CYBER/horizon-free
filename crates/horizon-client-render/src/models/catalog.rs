@@ -134,7 +134,6 @@ pub struct BakedModel {
     /// The model's particle slot also exists for models without block faces.
     pub particle: Option<u32>,
     pub faces: Vec<BakedFace>,
-    pub cube: Option<[super::cube::CubeStyle; 6]>,
 }
 /// Compact 1-byte summary of a [`BakedModel`]'s face cull directions.
 ///
@@ -257,12 +256,10 @@ fn bake_resolved(
         let (translucent, opaque) = face_transparency(sprites, &quad, layer);
         faces.push(BakedFace::new(quad, layer, opaque, translucent, None));
     }
-    let cube = super::cube::cube_styles(&faces);
     Ok(BakedModel {
         ambient_occlusion: model.ambient_occlusion,
         particle,
         faces,
-        cube,
     })
 }
 
@@ -304,7 +301,6 @@ fn bake_form(
                 ambient_occlusion: true,
                 particle: None,
                 faces: Vec::new(),
-                cube: None,
             };
             for part in parts {
                 let baked = bake_variant(sprites, &library, part, [0; 3], false)?;
@@ -314,7 +310,6 @@ fn bake_form(
                 combined.ambient_occlusion &= baked.ambient_occlusion;
                 combined.faces.extend(baked.faces);
             }
-            combined.cube = super::cube::cube_styles(&combined.faces);
             Ok(combined)
         }
     }

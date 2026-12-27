@@ -320,7 +320,6 @@ fn a_standalone_model_a_state_bakes_unturned_is_shared() -> Result<()> {
         ambient_occlusion: true,
         particle: None,
         faces: Vec::new(),
-        cube: None,
     };
     models.baked.push((variant([0, 90, 0]), empty()));
     models.baked.push((variant([0; 3]), empty()));

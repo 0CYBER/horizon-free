@@ -1032,3 +1032,5 @@ horizon_client::game::persist::save_index::Game<'_>::begin_save_index  kind=meth
 horizon_client::game::persist::save_index::Game<'_>::end_save_index  kind=method  #29053
 # Placing an armor stand asks for any entity in the way (`entity_in`), not only other stands.
 horizon_client::game::armor_stands::overlaps  kind=fn  #29816
+# Unused `BakedModel::cube` precomputation and `models::cube` removed; `face_shade` is inlined in `models`.
+horizon_client_render::models::cube::CubeStyle  kind=struct  #29829

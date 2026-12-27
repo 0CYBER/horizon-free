@@ -140,7 +140,6 @@ impl Fixture {
                 for ((av, am), (bv, bm)) in a.into_iter().zip(b) {
                     assert_eq!(av, bv);
                     assert_eq!(am.ambient_occlusion, bm.ambient_occlusion);
-                    assert_eq!(am.cube, bm.cube);
                     assert_eq!(am.faces.len(), bm.faces.len());
                     for (af, bf) in am.faces.iter().zip(&bm.faces) {
                         assert_eq!(af.quad, bf.quad);

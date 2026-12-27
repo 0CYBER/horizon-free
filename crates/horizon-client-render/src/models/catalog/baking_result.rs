@@ -174,7 +174,6 @@ impl BakedModelsAccess for Candidate<'_> {
             quad.cull = cull;
             true
         });
-        model.cube = crate::models::cube::cube_styles(&model.faces);
         self.catalog.bounds.take();
         Ok(())
     }

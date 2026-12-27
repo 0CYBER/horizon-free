@@ -132,7 +132,6 @@ mod tests {
         BakedModel {
             ambient_occlusion: true,
             particle: None,
-            cube: None,
             faces: vec![BakedFace::new(
                 ModelQuad {
                     positions: [
