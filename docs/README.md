@@ -31,7 +31,6 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Play with Friends](play-with-friends.md): invite codes, encrypted tunnels and the relay for sharing a local world without port forwarding.
 - [Narrator](narrator.md): vanilla's text-to-speech (Ctrl+B): the voices per platform, how screens record what they narrate, `horizon-ctl narration`, and where it still differs from vanilla.
 - [Resource packs](resource-packs.md): everything a 26.3 resource pack can change, whether Horizon honours it, and the proof.
-- [Reusing resource-pack overlays](reuse-pack-overlays.md): historical benchmark baseline and notes for the previous materialising overlay loader (superseded by in-place resolution in [resource-packs.md](resource-packs.md)).
 - [Realms availability](realms-availability.md): vanilla's check that this client may use Realms, the five results, how a screen reads it (one `Pending`, kept), its caching, and how to test a consumer.
 - [Translations](translations.md): language coverage across ~85 languages and human review of machine-written strings.
 
@@ -102,12 +101,6 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Paper and Bukkit porting ledger](paper-ledger.md): mapping of Paper/Bukkit plugin services to Horizon native-mod routes and limits.
 - [CI runners](ci-runners.md): which jobs run on GitHub's runners and which on ours (the CI VPS, playhorizon, the Mac mini), the `SELF_HOSTED_CI` switch, and where a fork's pull request may run.
 - Area notes: [block behaviours and ticking](parity/blocks.md), [section meshing](parity/meshing.md), [redstone machines tick by tick](parity/redstone-diff.md), [the same seed in vanilla and Horizon](parity/world-compare.md).
-- [GPU noise parity](gpu-noise-parity.md): the WGSL Perlin probe, the locked per-adapter FMA contract and its coverage limits.
-- [RADV divergence](radv-divergence.md): explicit-FMA tolerance, backend probes and the remaining scope.
-- [Density-program IR design](density-ir-design.md): the density-graph export subset, the CPU/GPU lowering plan and representability limits.
-- [GPU adapter enablement](gpu-adapter-enablement.md): host inventory, WGPU adapter selection and the device-passthrough blocker.
-- [GPU density progress](gpu-noise-parity-progress.md): phases 1–48, measured gates and the resume anchor for the exact-or-off tier.
-- [GPU density handoff](session-handoff.md): the short read-first list, the locked contract and the open next step.
 - [Version ports](version-ports.md): how a new Minecraft release is detected, diffed against the pinned one and ported, and what stays manual.
 - [Reading vanilla](parity-workflow.md#reading-vanilla): the local decompiled sources and bytecode queries the harnesses build on.
 
@@ -126,4 +119,3 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Live mod reloading](design/mod-hotload.md): loading, enabling and updating mods from inside the game without a restart.
 - [Wasm group faults](design/wasm-group-faults.md): what a wasm dependency group does after a trap or an interruption, and how interruption counts guest work.
 - [Mod registry v2](design/registry-v2.md): project kinds, metadata, installation locations and the registry rollout.
-- [Scoped whole-stack rollback](design/stack-snapshot.md): transaction-scoped, same-place savepoints for internals mods; the real transaction lifetime must be confirmed before implementation, and provider-owned places are initially refused.

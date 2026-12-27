@@ -5,7 +5,7 @@ geometry added by a mod belongs to one section compilation, replaces its previou
 contribution on remesh, and dies with that section's lifetime. Ari's side must
 post the decision on the issue before implementation. No Rust API is added here.
 
-[Section meshing](section-meshing.md) already proposes the worker capability,
+[The section-meshing proposal](https://github.com/horizon-rust/horizon/blob/f45b569a3451bb7090fd7b74fc17c459b0234ec3/docs/design/mod-api/section-meshing.md) already proposes the worker capability,
 Wire geometry, budgets, epochs and teardown needed here. Extend that contract;
 do not create another context, store, callback bus or publication boundary.
 arismoko/horizon#1508's returned comments contain only a claim, so approval is **not verified**.

@@ -101,7 +101,7 @@ poison disables that listener for this hook for the session. Both take
 the existing path without snapshots, allocations or mod scans when nobody
 subscribes — dispatch only to subscribed mods, resolved once.
 
-Integrate with the [client action pipeline](client-action-pipeline.md), preserving
+Integrate with the [client action pipeline](https://github.com/horizon-rust/horizon/blob/f45b569a3451bb7090fd7b74fc17c459b0234ec3/docs/design/mod-api/client-action-pipeline.md), preserving
 its input/action ordering and server validation. Negotiate movement-rule identity
 and deterministic configuration before enabling prediction. Server validates intent,
 attachment state, reach and environment independently; it never trusts a client's
