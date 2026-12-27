@@ -988,11 +988,7 @@ impl ChunkTickets {
         self.revision
     }
     pub fn levels(&self) -> Levels {
-        let mut levels = if self.alias.is_some() {
-            self.stored.clone()
-        } else {
-            self.levels.clone()
-        };
+        let mut levels = self.levels_unpaused();
         levels.3.clone_from(&self.paused);
         levels
     }
