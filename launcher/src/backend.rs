@@ -1572,13 +1572,17 @@ pub fn is_prepared(tag: &str) -> bool {
         &PREPARED,
         &version_dir(tag),
         std::time::Instant::now(),
-        || prepared_at(&resources(tag)),
+        || {
+            complete_reports_for(tag);
+            prepared_at(&resources(tag))
+        },
     )
 }
 
 /// Whether `tag` is prepared, checked on the disk now: `research-lock.json`, the manifest and
 /// every prepared table are read. The answer replaces the one [`is_prepared`] keeps.
 pub fn check_prepared(tag: &str) -> bool {
+    complete_reports_for(tag);
     checked_prepared(
         &PREPARED,
         &version_dir(tag),
@@ -1596,6 +1600,19 @@ fn checked_prepared(
     let prepared = prepared_at(resources);
     lock_prepared(cache).put(dir, prepared, now);
     prepared
+}
+
+/// Completes the runtime reports before a launch, page or hosted server judges the prepared
+/// folder. Older preparations left them in `.local/datagen/out/reports`, and copies made by
+/// `reuse_prepared` leave them out until a matching source is found.
+pub(crate) fn complete_reports_for(tag: &str) -> bool {
+    complete_reports(&versions_dir(), &prepared_in(tag))
+}
+
+/// The same report repair for callers that validate an explicit versions directory, such as the
+/// managed-server setup tests.
+pub(crate) fn complete_reports_in(versions: &Path, tag: &str) -> bool {
+    complete_reports(versions, tag)
 }
 
 /// Marks `tag`'s prepared resources (its base's, for a native build) as needing a new
@@ -1633,12 +1650,14 @@ pub(crate) fn prepared_at(resources: &Path) -> bool {
     if read_json(&resources.join(RESOURCES_MANIFEST)).is_none() {
         return false;
     }
-    // Left by a damaged report, until a copy or a preparation puts a whole one there.
-    if resources.join(REPORT_DAMAGED).exists()
-        && !RUNTIME_REPORTS
-            .iter()
-            .all(|name| readable(&resources.join(name)))
+    if !REQUIRED_RUNTIME_REPORTS
+        .iter()
+        .all(|name| readable(&resources.join(name)))
     {
+        return false;
+    }
+    // A missing command report is optional unless we removed a damaged report.
+    if resources.join(REPORT_DAMAGED).exists() && !readable(&resources.join("commands.json")) {
         return false;
     }
     let Ok(entries) = fs::read_dir(resources) else {
@@ -2128,6 +2147,7 @@ pub(crate) fn reuse_prepared_for(tag: &str) {
     let about = crate::native_mods::about(tag);
     let tag = about.as_ref().map_or(tag, |about| about.base.as_str());
     reuse_prepared(&versions_dir(), tag);
+    complete_reports_for(tag);
     complete_assets(tag);
     forget_prepared();
     spawn_cache_preparation(tag);
@@ -2230,6 +2250,9 @@ fn reuse_prepared_in(versions: &Path) -> Vec<(String, String)> {
 /// The data generator reports the game reads at run time: the built-in registries' network ids
 /// (without them no server can be joined or hosted) and the command tree.
 const RUNTIME_REPORTS: [&str; 2] = ["registries.json", "commands.json"];
+/// Only the registry report is required for game startup. The command report is optional and is
+/// repaired when a matching source is available.
+const REQUIRED_RUNTIME_REPORTS: [&str; 1] = ["registries.json"];
 
 /// Left in resources a damaged report was removed from (`prepared_at`).
 const REPORT_DAMAGED: &str = "horizon-report-damaged";
@@ -8840,6 +8863,9 @@ pub fn {f}("
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(RESOURCES_MANIFEST), "{}").unwrap();
+        for name in REQUIRED_RUNTIME_REPORTS {
+            fs::write(dir.join(name), "{}").unwrap();
+        }
         fs::write(dir.join("items.json"), "{}").unwrap();
         let version = dir.join("version-folder");
         let cache = Mutex::new(PreparedCache::default());
@@ -8911,6 +8937,19 @@ pub fn {f}("
         assert!(!prepared_at(&dir), "no manifest is not prepared");
 
         fs::write(dir.join(RESOURCES_MANIFEST), "{}").unwrap();
+        for name in REQUIRED_RUNTIME_REPORTS {
+            fs::write(dir.join(name), "{}").unwrap();
+        }
+        assert!(prepared_at(&dir));
+
+        // A missing command report is accepted so an older installation can be repaired from a
+        // matching source, while a killed export that left an empty one needs preparation again.
+        fs::write(dir.join("commands.json"), "").unwrap();
+        assert!(
+            !prepared_at(&dir),
+            "an empty command report is not prepared"
+        );
+        fs::write(dir.join("commands.json"), "{}\n").unwrap();
         assert!(prepared_at(&dir));
 
         // A killed export left the biggest table empty: Play must prepare
@@ -8924,6 +8963,141 @@ pub fn {f}("
         fs::write(dir.join(RESOURCES_MANIFEST), "").unwrap();
         assert!(!prepared_at(&dir), "an empty manifest is not prepared");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ready_rejects_a_version_without_runtime_reports() {
+        const ROOT: &str = "READY_MISSING_RUNTIME_REPORTS_ROOT";
+        if std::env::var_os(ROOT).is_none() {
+            let root = tempfile::tempdir().unwrap();
+            assert!(Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--include-ignored",
+                    "--exact",
+                    "backend::tests::ready_rejects_a_version_without_runtime_reports",
+                ])
+                .env(ROOT, root.path())
+                .env("HORIZON_LAUNCHER_HOME", root.path())
+                .env("HORIZON_HOME", root.path().join("home"))
+                .status()
+                .unwrap()
+                .success());
+            return;
+        }
+        let tag = "nightly-missing-runtime-reports";
+        let version = version_dir(tag);
+        fs::create_dir_all(version.join(".local/horizon-client/26.4")).unwrap();
+        fs::write(version.join(COMPLETE), "").unwrap();
+        fs::write(
+            version.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4","server_sha1":"server"}}"#,
+        )
+        .unwrap();
+        fs::write(resources(tag).join(RESOURCES_MANIFEST), "{}").unwrap();
+        assert_eq!(
+            ready(tag),
+            Err(NotReady::Unprepared(tag.to_owned())),
+            "a manifest without registries.json must be prepared again"
+        );
+
+        // The launcher page's cached preparation check repairs an older folder from its own
+        // generator output before deciding whether Play needs preparation.
+        let scratch_tag = "nightly-scratch-runtime-reports";
+        let scratch = version_dir(scratch_tag);
+        fs::create_dir_all(scratch.join(".local/horizon-client/26.4")).unwrap();
+        fs::write(scratch.join(COMPLETE), "").unwrap();
+        fs::write(
+            scratch.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4","server_sha1":"scratch"}}"#,
+        )
+        .unwrap();
+        fs::write(resources(scratch_tag).join(RESOURCES_MANIFEST), "{}").unwrap();
+        fs::create_dir_all(scratch.join(".local/datagen/out/reports")).unwrap();
+        fs::write(
+            scratch.join(".local/datagen/out/reports/registries.json"),
+            "{}",
+        )
+        .unwrap();
+        assert!(!resources(scratch_tag).join("registries.json").exists());
+        assert!(is_prepared(scratch_tag));
+        assert!(resources(scratch_tag).join("registries.json").is_file());
+
+        // A report-less donor is what older `reuse_prepared` could copy before readiness checked
+        // runtime reports. The current copy refuses that donor, and the new version remains
+        // unprepared instead of starting with a manifest that cannot load its registries.
+        let source = version_dir("nightly-report-donor");
+        fs::create_dir_all(source.join(".local/horizon-client/26.4.1")).unwrap();
+        fs::write(source.join(COMPLETE), "").unwrap();
+        fs::write(
+            source.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4.1","client_sha1":"client","server_sha1":"donor"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(source.join("mods/horizon/src/test/java/dev/horizonlab/parity"))
+            .unwrap();
+        fs::write(
+            source.join(
+                "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+            ),
+            "",
+        )
+        .unwrap();
+        fs::create_dir_all(source.join(PREPARER_CRATE).join("src")).unwrap();
+        fs::write(
+            source.join(PREPARER_CRATE).join("src/lib.rs"),
+            include_str!("../../crates/horizon-prepare/src/lib.rs"),
+        )
+        .unwrap();
+        fs::write(
+            resources("nightly-report-donor").join(RESOURCES_MANIFEST),
+            r#"{"schema":7}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(resources("nightly-report-donor").join("worldgen")).unwrap();
+        fs::write(
+            resources("nightly-report-donor").join("worldgen/biomes.json"),
+            "{}",
+        )
+        .unwrap();
+        let target = "nightly-report-copy";
+        let target_dir = version_dir(target);
+        fs::create_dir_all(target_dir.join(".local/horizon-client/26.4.1")).unwrap();
+        fs::write(target_dir.join(COMPLETE), "").unwrap();
+        fs::write(
+            target_dir.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4.1","client_sha1":"client","server_sha1":"target"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(target_dir.join("mods/horizon/src/test/java/dev/horizonlab/parity"))
+            .unwrap();
+        fs::write(
+            target_dir.join(
+                "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+            ),
+            "",
+        )
+        .unwrap();
+        fs::create_dir_all(target_dir.join(PREPARER_CRATE).join("src")).unwrap();
+        fs::write(
+            target_dir.join(PREPARER_CRATE).join("src/lib.rs"),
+            include_str!("../../crates/horizon-prepare/src/lib.rs"),
+        )
+        .unwrap();
+        assert_eq!(reuse_prepared(&versions_dir(), target), None);
+        // Different server pins correctly prevent a report copy, so this is the no-source case.
+        fs::write(
+            target_dir.join("research-lock.json"),
+            r#"{"minecraft":{"version":"26.4.1","client_sha1":"client","server_sha1":"donor"}}"#,
+        )
+        .unwrap();
+        assert_eq!(reuse_prepared(&versions_dir(), target), None);
+        assert!(!resources(target).join(RESOURCES_MANIFEST).exists());
+        fs::remove_dir_all(source).unwrap();
+        assert_eq!(
+            ready(target),
+            Err(NotReady::Unprepared(target.to_owned())),
+            "reuse without a same-jar report source must still ask for preparation"
+        );
     }
 
     #[test]
@@ -8941,6 +9115,9 @@ pub fn {f}("
         assert!(!resources.join(FILE_NAME).exists());
 
         fs::write(resources.join(RESOURCES_MANIFEST), "{}").unwrap();
+        for name in REQUIRED_RUNTIME_REPORTS {
+            fs::write(resources.join(name), "{}").unwrap();
+        }
         write_data_file(&resources).unwrap();
         let written = fs::read(resources.join(FILE_NAME)).unwrap();
         let held = b"{\"stick\":1}";
@@ -8984,6 +9161,13 @@ pub fn {f}("
                 &format!(".local/horizon-client/{minecraft}/{RESOURCES_MANIFEST}"),
                 &manifest.to_string(),
             );
+            for name in REQUIRED_RUNTIME_REPORTS {
+                write(
+                    tag,
+                    &format!(".local/horizon-client/{minecraft}/{name}"),
+                    "{}",
+                );
+            }
             write(
                 tag,
                 &format!(".local/horizon-client/{minecraft}/worldgen/biomes.json"),
@@ -9108,6 +9292,9 @@ pub fn {f}("
                 &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
                 r#"{"schema": 7}"#,
             );
+            for name in REQUIRED_RUNTIME_REPORTS {
+                write(tag, &format!(".local/horizon-client/26.3/{name}"), "{}");
+            }
             write(tag, ".local/horizon-client/26.3/facts.json", tag);
         };
         let facts = |tag: &str| {
@@ -9196,6 +9383,9 @@ pub fn {f}("
             &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
             r#"{"schema": 7}"#,
         );
+        for name in REQUIRED_RUNTIME_REPORTS {
+            write("v1", &format!(".local/horizon-client/26.3/{name}"), "{}");
+        }
         write(
             "v1",
             ".local/horizon-client/26.3/worldgen/biomes.json",
@@ -9267,6 +9457,9 @@ pub fn {f}("
             &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
             r#"{"schema": 7}"#,
         );
+        for name in REQUIRED_RUNTIME_REPORTS {
+            write("v1", &format!(".local/horizon-client/26.3/{name}"), "{}");
+        }
         write(
             "v1",
             ".local/horizon-client/26.3/worldgen/biomes.json",
@@ -9374,6 +9567,9 @@ pub fn {f}("
             &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
             r#"{"schema": 7}"#,
         );
+        for name in REQUIRED_RUNTIME_REPORTS {
+            write("v1", &format!(".local/horizon-client/26.3/{name}"), "{}");
+        }
         write(
             "v1",
             ".local/horizon-client/26.3/worldgen/biomes.json",
@@ -9443,6 +9639,9 @@ pub fn {f}("
             &format!("{root}/{RESOURCES_MANIFEST}"),
             b"{\"schema\": 7}",
         );
+        for name in REQUIRED_RUNTIME_REPORTS {
+            write("v1", &format!("{root}/{name}"), b"{}");
+        }
         write("v1", &format!("{root}/worldgen/biomes.json"), b"{}");
         write("v1", &format!("{root}/{sound}"), &texture);
         write("v1", &format!("{root}/{tag_file}"), b"[1]");
@@ -9579,6 +9778,19 @@ pub fn {f}("
 
         // The first donor in line is cut off: the next one serves, and it repairs the first.
         prepared("v1", "{\"good\": {}}\n");
+        // Older preparers skip damaged files that are still present.
+        let commands = resources("v1").join("commands.json");
+        fs::write(&commands, zeros).unwrap();
+        write("v1", ".local/datagen/out/reports/commands.json", zeros);
+        assert!(!complete_reports(&versions, "v1"));
+        assert!(!commands.exists());
+        assert!(!versions
+            .join("v1/.local/datagen/out/reports/commands.json")
+            .exists());
+        assert!(!prepared_at(&resources("v1")));
+        fs::write(&commands, "{}").unwrap();
+        assert!(prepared_at(&resources("v1")));
+
         // Cut off where its ends still look whole.
         prepared("v2", "{\"cut\": {}");
         release("v3");
@@ -10331,6 +10543,7 @@ pub fn {f}("
         assert_eq!(crash_summary("no report"), None);
         let stale = "Description: Horizon crashed\n\nresources do not match Horizon's pinned data version\nPrepare resources with the launcher, or: horizon-prepare --prepare\n\n\tat main\n";
         assert!(crash_needs_prepare(&crash_summary(stale).unwrap()));
+        assert!(crash_needs_prepare("Run horizon-prepare again"));
         assert!(!crash_needs_prepare("panicked at src/game.rs:10:5: boom"));
         let log = dir.join("latest.log");
         fs::write(&log, "a\nb\nc\n").unwrap();

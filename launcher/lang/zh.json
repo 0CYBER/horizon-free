@@ -2141,6 +2141,7 @@
   "Server programs are already set up for Minecraft {current}; Horizon {tag} uses Minecraft {version}. Choose a Horizon version for Minecraft {current} to refresh the game files.": "服务端程序已设置为 Minecraft {current}；Horizon {tag} 使用 Minecraft {version}。请选择与 Minecraft {current} 对应的 Horizon 版本以刷新游戏文件。",
   "Stable": "稳定版",
   "follows the newest {channel} build": "跟随最新的 {channel} 构建",
+  "{tag}: the prepared resource source has no version name": "{tag}：已准备的资源源没有版本名称",
   "not played yet; follows the newest {channel} build": "尚未游玩；跟随最新的 {channel} 构建",
   "not played yet; stays on {version}": "尚未游玩；保持在 {version}",
   "the pinned address has no host": "固定的地址没有主机",

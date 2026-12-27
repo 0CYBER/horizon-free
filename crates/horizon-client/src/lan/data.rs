@@ -982,9 +982,8 @@ impl SyncData {
         use crate::spans::startup;
         let registries_step = startup::step("sync.registries");
         let builtin = with_custom_stats(
-            Builtin::find(resources)
-                .and_then(|p| Builtin::load(&p).ok())
-                .ok_or("registries.json not found next to the resources")?,
+            Builtin::load(&Builtin::require(resources).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?,
         );
         let root: PathBuf = resources.join("data/minecraft");
         let mut registries = Vec::new();

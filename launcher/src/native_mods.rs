@@ -3961,6 +3961,10 @@ pub(crate) mod tests {
     use crate::instances;
     use horizon_platform::world::nbt::{self, Limits, Tag};
 
+    fn write_registry_report(resources: &Path) {
+        fs::write(resources.join("registries.json"), "{}").unwrap();
+    }
+
     #[test]
     fn nothing_to_build_says_so() {
         assert!(!Failed::Nothing.to_string().is_empty());
@@ -4721,6 +4725,7 @@ pub(crate) mod tests {
             let resources = backend::resources(tag);
             fs::create_dir_all(&resources).unwrap();
             fs::write(resources.join("horizon-resources.json"), b"{}").unwrap();
+            write_registry_report(&resources);
         };
         let (old, new) = ("v2026.11.01", "v2026.11.02");
         // (a) A fresh install: the release is the build's base, chosen as the launcher chooses.
@@ -4839,6 +4844,7 @@ pub(crate) mod tests {
         let resources = backend::resources(base);
         fs::create_dir_all(&resources).unwrap();
         fs::write(resources.join("horizon-resources.json"), "{}").unwrap();
+        write_registry_report(&resources);
         let game = backend::version_dir(base);
         fs::write(game.join(".installed"), "").unwrap();
         fs::write(
@@ -6449,6 +6455,7 @@ pub(crate) mod tests {
         let resources = backend::resources(base);
         fs::create_dir_all(&resources).unwrap();
         fs::write(resources.join("horizon-resources.json"), "{}").unwrap();
+        write_registry_report(&resources);
         let game = backend::version_dir(base);
         fs::write(game.join(".installed"), "").unwrap();
         fs::write(

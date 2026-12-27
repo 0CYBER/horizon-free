@@ -867,7 +867,7 @@ pub(super) fn load_resources_with_source(
     {
         use horizon_client::save::level_mods;
         use horizon_protocol::registry::Builtin;
-        let path = Builtin::find(resolved.prepared()).ok_or("registries.json not found")?;
+        let path = Builtin::require(resolved.prepared())?;
         // The content overlay already added the mods' entries to this report; native mods
         // declare their custom statistics, attributes, game rules, general entity types and
         // data component types outside it.

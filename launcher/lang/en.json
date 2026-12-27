@@ -2094,6 +2094,7 @@
   "Older Minecraft versions are hidden by default (Settings).": "Older Minecraft versions are hidden by default (Settings).",
   "Stable": "Stable",
   "follows the newest {channel} build": "follows the newest {channel} build",
+  "{tag}: the prepared resource source has no version name": "{tag}: the prepared resource source has no version name",
   "not played yet; follows the newest {channel} build": "not played yet; follows the newest {channel} build",
   "not played yet; stays on {version}": "not played yet; stays on {version}",
   "Horizon SMP": "Horizon SMP",
