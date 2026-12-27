@@ -799,6 +799,12 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertIn("mod-baseline", prerequisites("publish"))
         self.assertIn("mod-baseline", prerequisites("mod-compatibility"))
         self.assertNotIn("mod-compatibility", prerequisites("publish"))
+        self.assertNotIn("mod-list", prerequisites("publish"))
+        self.assertIn("publish", prerequisites("mod-list"))
+        self.assertIn("mod-list", prerequisites("mod-compatibility"))
+        self.assertIn("needs.pick.outputs.dry_run != 'true'", jobs["mod-list"]["if"])
+        self.assertIn("needs.pick.outputs.dry_run == 'true' || needs.mod-list.outputs.ready == 'true'",
+                      jobs["mod-compatibility"]["if"])
 
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
         runs = [

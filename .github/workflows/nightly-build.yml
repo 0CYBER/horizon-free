@@ -309,13 +309,50 @@ jobs:
           path: ${{ runner.temp }}/mod-baseline
           if-no-files-found: error
           retention-days: 3
+      - name: Explain a missing baseline
+        if: failure()
+        run: echo 'Published native mod compatibility skipped because the previous Nightly index could not be saved.' >> "$GITHUB_STEP_SUMMARY"
+
+  # Only the advisory comparison waits for distribution. Publication never waits for this job.
+  mod-list:
+    name: Wait for the signed Nightly and SDK
+    needs: [pick, publish, mod-baseline]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.pick.outputs.dry_run != 'true' &&
+      needs.mod-baseline.outputs.artifact != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 70
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.list.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-index
+          path: sdk-index
+      - name: Build the release list verifier
+        run: cargo build --locked -p horizon-release-sign
+      - id: list
+        name: Check both tags against this build's SDK index
+        env:
+          CANDIDATE: nightly-${{ needs.pick.outputs.date }}-${{ needs.pick.outputs.short }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: python3 tools/ci/nightly_mod_list.py "$CANDIDATE" "$SHA" sdk-index/sdk.json
+      - name: Explain a failed readiness check
+        if: failure()
+        run: echo 'Published native mod compatibility skipped because the signed list check could not run to completion. See the failed step above.' >> "$GITHUB_STEP_SUMMARY"
 
   mod-compatibility:
     name: Published native mod compatibility (advisory)
-    needs: [pick, sdk-index, sign, mod-baseline]
+    needs: [pick, sdk-index, sign, mod-baseline, mod-list]
     if: >-
       !cancelled() && needs.pick.result == 'success' && needs.sdk-index.result == 'success' && needs.sign.result == 'success' &&
-      (needs.pick.outputs.dry_run == 'true' || needs.mod-baseline.outputs.artifact != '')
+      (needs.pick.outputs.dry_run == 'true' || needs.mod-list.outputs.ready == 'true')
     permissions:
       contents: read
     uses: ./.github/workflows/nightly-mod-compat.yml
@@ -483,7 +520,7 @@ jobs:
     # A dry run's own nightly/dry-run-<run id>-<attempt> branch goes when the run ends, failed or cancelled too: that
     # exact name, which `pick` reports right after pushing it, and only if it carries this run's id. Never in a real
     # run, and never a pattern.
-    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, mod-baseline, mod-compatibility, publish, answer]
+    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, mod-baseline, mod-list, mod-compatibility, publish, answer]
     if: always() && needs.pick.outputs.dry_run == 'true' && needs.pick.outputs.pushed != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5

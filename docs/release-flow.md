@@ -853,9 +853,15 @@ commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/h
 
 ### Published native mod compatibility
 
-Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After signing,
-the advisory job uses that snapshot to compare the previous Nightly's SDK with the candidate's Linux x86-64
-client SDK. It takes one snapshot of the launcher-verified registry. For each listed native mod it uses the
+Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After a live
+publish, a two-core Blacksmith job checks the signed releases list about every five minutes for up to an
+hour. The Nightly tag and the SDK tag for its full commit must both pin this run's `sdk.json`. Until then
+the launcher may be unable to check the mods. If the list never catches up, the summary says
+`skipped: not in the signed list yet` and the comparison job is skipped. Publication does not wait.
+The release train still waits for the workflow to finish. Dry runs and standalone smoke checks skip the wait.
+
+The advisory job uses the original snapshot to compare the previous Nightly's SDK with the candidate's
+Linux x86-64 client SDK. It takes one snapshot of the launcher-verified registry. For each listed native mod it uses the
 launcher's normal install and dependency selection on the baseline. It copies that installation before
 building, so both builds see the same package version and dependencies. Each installed package must match
 a version and checksum from the starting snapshot. The launcher's installer filters packages by its compiled
@@ -887,11 +893,16 @@ toolchain. The SDK mirror and staged packages are mounted read only. Each attemp
 launcher home and compiler caches, including when the smoke test uses the same SDK twice. The worker can
 reach public dependency hosts and has no checkout, GitHub token, release keys or writable host mounts.
 The report is a triage aid because package code can influence logs and results in its own build container.
-Publication waits for the baseline snapshot attempt and the existing release prerequisites. It can proceed
-while the advisory builds run, and the report may arrive after the release. The advisory job has a 100-minute
-timeout including setup once the job starts. The publishing job uses only its existing release inputs.
-The first attempt captures the baseline. Retry the compatibility job to reuse that snapshot. A live comparison
-requires a baseline with a different SDK commit from the candidate.
+Publication waits for the baseline snapshot attempt and the existing release prerequisites. The advisory
+worker's 100-minute timeout includes setup and starts after the signed list is ready.
+
+Only the first attempt saves the baseline. A live comparison requires a baseline with a different SDK
+commit from the candidate. While the original artifacts are available (three days), retry the compatibility
+job to reuse the snapshot. If the wait expired, retry **Wait for the signed Nightly and SDK** instead
+so it checks the list again and starts the comparison when ready. Check the wait logs for verification
+errors first. During a role rotation the list can move to a newer epoch before the checkout includes
+its signed roles file. A retry of that checkout cannot verify the newer epoch. The comparison stays
+skipped until a build with the updated roles can verify the list.
 
 ### Trusted reviewers
 
