@@ -2,7 +2,7 @@
 # Called inside rust:alpine3.22 by game-build.yml, without release credentials.
 set -eu
 
-apk add --no-cache build-base pkgconf linux-headers alsa-lib-dev eudev-dev python3 git bash
+apk add --no-cache build-base cmake pkgconf linux-headers alsa-lib-dev eudev-dev python3 git bash
 git config --global --add safe.directory /work
 # Match the shared release/SDK pin, not the image's bundled Rust or the moving stable channel.
 bash tools/ci/rustup_install.sh --profile minimal --component llvm-tools

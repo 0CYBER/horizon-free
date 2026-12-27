@@ -102,9 +102,12 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           rustc -vV | grep -Fx "host: $TARGET"
-      - name: ALSA and udev headers
+      - name: Linux audio, input and SDL3 build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev cmake \
+            libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
       - name: The runner's cores and memory
         run: |
           case "$RUNNER_OS" in
