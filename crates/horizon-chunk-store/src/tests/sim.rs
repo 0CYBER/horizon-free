@@ -36,6 +36,21 @@ enum Pending {
     SetLen(u64),
 }
 
+impl Pending {
+    /// Apply one change and return the byte range touched for crash sampling.
+    fn replay(&self, image: &mut Vec<u8>) -> std::ops::Range<usize> {
+        match self {
+            Self::Write { offset, data } => apply(image, *offset, data),
+            Self::SetLen(len) => {
+                let old = image.len();
+                let len = *len as usize;
+                image.resize(len, 0);
+                len.min(old)..len.max(old)
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct FileState {
     unlinked: bool,
@@ -54,10 +69,7 @@ impl FileState {
             Crash::KeepAll => {
                 let mut image = self.durable.clone();
                 for change in &self.pending {
-                    match change {
-                        Pending::Write { offset, data } => apply(&mut image, *offset, data),
-                        Pending::SetLen(len) => image.resize(*len as usize, 0),
-                    }
+                    change.replay(&mut image);
                 }
                 return image;
             }
@@ -91,18 +103,7 @@ impl FileState {
         let mut latest = self.durable.clone();
         let mut seen = vec![1; image.len().div_ceil(SECTOR)];
         for change in &self.pending {
-            let range = match change {
-                Pending::Write { offset, data } => {
-                    apply(&mut latest, *offset, data);
-                    *offset as usize..*offset as usize + data.len()
-                }
-                Pending::SetLen(len) => {
-                    let old = latest.len();
-                    let len = *len as usize;
-                    latest.resize(len, 0);
-                    len.min(old)..len.max(old)
-                }
-            };
+            let range = change.replay(&mut latest);
             if range.is_empty() {
                 continue;
             }
@@ -161,12 +162,13 @@ impl SimFile {
     }
 }
 
-fn apply(image: &mut Vec<u8>, offset: u64, data: &[u8]) {
+fn apply(image: &mut Vec<u8>, offset: u64, data: &[u8]) -> std::ops::Range<usize> {
     let end = offset as usize + data.len();
     if image.len() < end {
         image.resize(end, 0);
     }
     image[offset as usize..end].copy_from_slice(data);
+    offset as usize..end
 }
 
 impl VFile for SimFile {
@@ -265,10 +267,7 @@ impl VFile for SimFile {
             return Err(fault);
         }
         for change in state.pending.drain(..) {
-            match change {
-                Pending::Write { offset, data } => apply(&mut state.durable, offset, &data),
-                Pending::SetLen(len) => state.durable.resize(len as usize, 0),
-            }
+            change.replay(&mut state.durable);
         }
         Ok(())
     }
