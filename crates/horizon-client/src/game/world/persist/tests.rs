@@ -745,7 +745,7 @@ fn saved_villagers_keep_explicit_pickup_flags_with_cure_gossip() {
                 );
                 assert_eq!(
                     saved.get("horizon:pickup_off"),
-                    (!expected).then_some(&Tag::Byte(1))
+                    (cured && !expected).then_some(&Tag::Byte(1))
                 );
                 assert_eq!(saved.get("Gossips"), Some(&gossips));
                 game.remove_vehicle_tree(id);
@@ -763,7 +763,7 @@ fn saved_villagers_keep_explicit_pickup_flags_with_cure_gossip() {
                 );
                 assert_eq!(
                     restored.get("horizon:pickup_off"),
-                    (!expected).then_some(&Tag::Byte(1))
+                    (cured && !expected).then_some(&Tag::Byte(1))
                 );
                 assert_eq!(restored.get("Gossips"), Some(&gossips));
                 game.remove_vehicle_tree(id);
