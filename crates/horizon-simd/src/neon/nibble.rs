@@ -50,7 +50,8 @@ pub(crate) fn classify_and_pack(
     sky_out: &mut [u64; 256],
     block_out: &mut [u64; 256],
 ) -> SectionLightKind {
-    // SAFETY: `NeonToken` proves NEON support; caller validated `1 <= valid_y <= 16` and `max_end`.
+    crate::nibble::validate_strided_section(light, base, y_stride, z_stride, valid_y);
+    // SAFETY: `NeonToken` proves NEON support; all row bounds are checked above.
     unsafe {
         classify_and_pack_strided_section_neon(
             light, base, y_stride, z_stride, valid_y, fill_byte, sky_out, block_out,

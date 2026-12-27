@@ -281,10 +281,6 @@ pub fn classify_and_pack_strided_section_with_isa(
     block_out: &mut [u64; 256],
     isa: Isa,
 ) -> SectionLightKind {
-    assert!(
-        valid_y <= 16,
-        "classify_and_pack_strided_section: valid_y ({valid_y}) > 16"
-    );
     if valid_y == 0 {
         sky_out.fill(spread_nibble(fill_byte >> 4));
         block_out.fill(spread_nibble(fill_byte & 0x0F));
@@ -294,21 +290,6 @@ pub fn classify_and_pack_strided_section_with_isa(
             block_varies: false,
         };
     }
-
-    let max_end = base
-        .checked_add(
-            (valid_y - 1)
-                .checked_mul(y_stride)
-                .expect("y_stride overflow"),
-        )
-        .and_then(|v| v.checked_add(15usize.checked_mul(z_stride)?))
-        .and_then(|v| v.checked_add(16))
-        .expect("classify_and_pack_strided_section: offset overflow");
-    assert!(
-        max_end <= light.len(),
-        "classify_and_pack_strided_section: max_end ({max_end}) > light.len() ({})",
-        light.len()
-    );
 
     #[cfg(all(
         target_endian = "little",
@@ -375,6 +356,33 @@ pub fn classify_and_pack_strided_section_with_isa(
     classify_and_pack_strided_section_scalar(
         light, base, y_stride, z_stride, valid_y, fill_byte, sky_out, block_out,
     )
+}
+
+/// Check at each safe kernel boundary, not just in the dispatcher: ISA tokens prove
+/// CPU support, not that every 16-byte load or output row is in bounds.
+#[inline]
+pub(crate) fn validate_strided_section(
+    light: &[u8],
+    base: usize,
+    y_stride: usize,
+    z_stride: usize,
+    valid_y: usize,
+) {
+    assert!(
+        (1..=16).contains(&valid_y),
+        "classify_and_pack_strided_section: valid_y ({valid_y}) outside 1..=16"
+    );
+    let max_end = (valid_y - 1)
+        .checked_mul(y_stride)
+        .and_then(|v| v.checked_add(base))
+        .and_then(|v| v.checked_add(15usize.checked_mul(z_stride)?))
+        .and_then(|v| v.checked_add(16))
+        .expect("classify_and_pack_strided_section: offset overflow");
+    assert!(
+        max_end <= light.len(),
+        "classify_and_pack_strided_section: max_end ({max_end}) > light.len() ({})",
+        light.len()
+    );
 }
 
 /// Unpacks 4-bit nibble rows (16 nibbles per `u64`, low nibble first) into `out`:
@@ -708,6 +716,7 @@ fn classify_and_pack_strided_section_scalar(
     sky_out: &mut [u64; 256],
     block_out: &mut [u64; 256],
 ) -> SectionLightKind {
+    validate_strided_section(light, base, y_stride, z_stride, valid_y);
     let first = light[base];
     let first_u64 = Swar8x8::splat(first).to_raw();
     let mut diff_u64 = 0u64;
@@ -990,25 +999,108 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "valid_y")]
-    fn classify_and_pack_strided_section_panics_on_valid_y_gt_16() {
-        let buf = vec![0u8; 20 * 48 * 48];
-        let mut sky = [0u64; 256];
-        let mut blk = [0u64; 256];
-        classify_and_pack_strided_section(&buf, 0, 48 * 48, 48, 17, 0xF0, &mut sky, &mut blk);
+    fn classify_and_pack_strided_section_invalid_bounds_all_isas() {
+        for isa in Isa::supported_list() {
+            for (base, y_stride, z_stride, valid_y, expected) in [
+                (0, 0, 0, 17, "valid_y"),
+                (1, 256, 16, 16, "max_end"), // last load one byte short
+                (0, usize::MAX / 2 + 1, 16, 3, "offset overflow"),
+                (0, 256, usize::MAX / 15 + 1, 1, "offset overflow"),
+                (usize::MAX - 15, 0, 0, 1, "offset overflow"),
+            ] {
+                let result = std::panic::catch_unwind(|| {
+                    classify_and_pack_strided_section_with_isa(
+                        &[0; 4096],
+                        base,
+                        y_stride,
+                        z_stride,
+                        valid_y,
+                        0,
+                        &mut [0; 256],
+                        &mut [0; 256],
+                        isa,
+                    )
+                });
+                let error = result.expect_err("invalid strided section accepted");
+                let message = error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied())
+                    .unwrap_or_default();
+                assert!(message.contains(expected), "{isa:?}: {message}");
+            }
+        }
+    }
+
+    #[cfg(any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
+    #[test]
+    fn classify_and_pack_strided_section_backends_reject_zero_layers() {
+        // Zero layers are fill-only at the public boundary. The kernels that read
+        // `first` must reject them even if the buffer contains a readable first row.
+        macro_rules! check {
+            ($token:ty, $kernel:path) => {
+                if let Some(tok) = <$token>::try_new() {
+                    let result = std::panic::catch_unwind(|| {
+                        $kernel(
+                            tok,
+                            &[0; 16],
+                            0,
+                            0,
+                            0,
+                            0,
+                            0xA3,
+                            &mut [0; 256],
+                            &mut [0; 256],
+                        )
+                    });
+                    assert!(result.is_err(), "{}", stringify!($kernel));
+                }
+            };
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        {
+            check!(Sse2Token, crate::x86::nibble::classify_and_pack_sse2);
+            check!(Sse41Token, crate::x86::nibble::classify_and_pack_sse41);
+            check!(Avx2Token, crate::x86::nibble::classify_and_pack_avx2);
+        }
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        check!(NeonToken, crate::neon::nibble::classify_and_pack);
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        check!(Wasm128Token, crate::wasm::nibble::classify_and_pack);
     }
 
     #[test]
-    #[should_panic(expected = "max_end")]
-    fn classify_and_pack_strided_section_panics_on_short_buffer() {
-        const W: usize = 48;
-        const Y_STRIDE: usize = W * W;
-        const BASE: usize = 16 * W + 16;
-        let max_end = BASE + 15 * Y_STRIDE + 15 * W + 16;
-        let buf = vec![0u8; max_end - 1];
-        let mut sky = [0u64; 256];
-        let mut blk = [0u64; 256];
-        classify_and_pack_strided_section(&buf, BASE, Y_STRIDE, W, 16, 0xF0, &mut sky, &mut blk);
+    fn classify_and_pack_strided_section_zero_layers_ignores_offsets() {
+        for isa in Isa::supported_list() {
+            let mut sky = [0; 256];
+            let mut block = [0; 256];
+            let kind = classify_and_pack_strided_section_with_isa(
+                &[],
+                usize::MAX,
+                usize::MAX,
+                usize::MAX,
+                0,
+                0xA3,
+                &mut sky,
+                &mut block,
+                isa,
+            );
+            assert_eq!(
+                kind,
+                SectionLightKind {
+                    first: 0xA3,
+                    sky_varies: false,
+                    block_varies: false
+                }
+            );
+            assert_eq!(sky, [0xAAAA_AAAA_AAAA_AAAA; 256]);
+            assert_eq!(block, [0x3333_3333_3333_3333; 256]);
+        }
     }
 
     #[test]

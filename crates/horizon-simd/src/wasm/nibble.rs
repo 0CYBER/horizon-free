@@ -156,6 +156,7 @@ fn classify_and_pack_strided_section_wasm128(
     sky_out: &mut [u64; 256],
     block_out: &mut [u64; 256],
 ) -> SectionLightKind {
+    crate::nibble::validate_strided_section(light, base, y_stride, z_stride, valid_y);
     let first = light[base];
     let first_v = u8x16_splat(first);
     let mask_0f = u8x16_splat(0x0F);
@@ -172,7 +173,7 @@ fn classify_and_pack_strided_section_wasm128(
         for lz in (0..16).step_by(2) {
             let p0 = y_off + lz * z_stride;
             let p1 = p0 + z_stride;
-            // SAFETY: Caller asserted `base + (valid_y - 1)*y_stride + 15*z_stride + 16 <= light.len()`,
+            // SAFETY: Validated `base + (valid_y - 1)*y_stride + 15*z_stride + 16 <= light.len()`,
             // so `p0 + 16` and `p1 + 16` are in bounds; `row_base + lz + 2 <= 256`.
             unsafe {
                 let v0 = v128_load(src_base.add(p0).cast());
