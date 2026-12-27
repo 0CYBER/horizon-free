@@ -30,6 +30,18 @@ mod structure_modifier_tests;
 mod tuple_shapes_tests;
 #[path = "mod_content_worldgen_tests.rs"]
 mod worldgen_tests;
+
+fn fresh_scratch(case: &str) -> PathBuf {
+    let scratch = std::env::temp_dir().join(format!("horizon-{case}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    scratch
+}
+
+fn prepared_scratch(case: &str) -> Option<(PathBuf, PathBuf)> {
+    let base = prepared()?;
+    Some((base, fresh_scratch(case)))
+}
+
 /// A Java jar's assets are a pack layer under the mod's own files, in mod
 /// order under the later mods. Passive assets stay in the jar, and the files
 /// every pack stacks (atlases here) merge across vanilla, the jars and the
@@ -37,8 +49,7 @@ mod worldgen_tests;
 #[test]
 fn a_mods_jars_layer_under_its_files_in_mod_order() {
     use std::io::Write as _;
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-jars-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-jars");
     let base = scratch.join("base");
     small_base(&base);
     // `build` reads the base's registry tables even for a plan with no
@@ -229,9 +240,7 @@ fn a_mods_jars_layer_under_its_files_in_mod_order() {
 /// decoded pack root exists.
 #[test]
 fn a_missing_jar_refuses_the_whole_load_before_decoded_output() {
-    let scratch =
-        std::env::temp_dir().join(format!("horizon-mod-jar-missing-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-jar-missing");
     let base = scratch.join("base");
     small_base(&base);
     // `build` reads the base's registry tables even for a plan with no
@@ -678,11 +687,7 @@ fn block_compiles_ordinary_bindings_without_changing_components() {
 
 #[test]
 fn plain_block_properties_replace_template_facts_and_face_rule() {
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-mod-block-props-facts-faces-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-block-props-facts-faces");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -844,11 +849,7 @@ fn plain_block_properties_replace_template_facts_and_face_rule() {
 
 #[test]
 fn redstone_conductor_property_overrides_behaviours_and_mob_data() {
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-mod-content-redstone-conductor-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-content-redstone-conductor");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -1132,8 +1133,7 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
 
 #[test]
 fn creative_search_lists_tab_variants_once_then_unlisted_items() {
-    let scratch = std::env::temp_dir().join(format!("horizon-search-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("search");
     fs::create_dir_all(&scratch).unwrap();
     fs::write(
         scratch.join("facts.json"),
@@ -1285,8 +1285,7 @@ fn creative_tab_item_variants_emit_component_stacks() {
 
 #[test]
 fn creative_tab_ordering_and_rich_icons_merge_across_packages() {
-    let scratch = std::env::temp_dir().join(format!("horizon-tab-order-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("tab-order");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -1406,8 +1405,7 @@ fn creative_tab_ordering_and_rich_icons_merge_across_packages() {
 /// and a second use for an item with `shrink_after_ticks`, here another mod's.
 #[test]
 fn creative_tabs_leave_out_only_the_stacks_they_cannot_show() {
-    let scratch = std::env::temp_dir().join(format!("horizon-tab-stacks-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("tab-stacks");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -1533,8 +1531,7 @@ fn creative_tabs_leave_out_only_the_stacks_they_cannot_show() {
 /// vanilla item has fails the build.
 #[test]
 fn block_items_patch_their_template_item() {
-    let scratch = std::env::temp_dir().join(format!("horizon-block-item-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("block-item");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -1596,11 +1593,7 @@ fn block_items_patch_their_template_item() {
 
 #[test]
 fn a_block_item_takes_its_own_name_key_when_the_block_says_so() {
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-block-item-name-key-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("block-item-name-key");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -1699,8 +1692,7 @@ fn a_mods_atlas_sources_follow_vanillas() {
 /// Registry IDs and state IDs must not depend on package discovery order.
 #[test]
 fn allocated_ids_follow_mod_and_entry_order_after_vanilla() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-order-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-order");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
@@ -2086,11 +2078,9 @@ fn ruby_mod_with_pistons(dir: &Path, pistons: bool) -> ContentMod {
 #[test]
 #[ignore = "daily"]
 fn content_root_loads_with_every_table() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-content") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-content-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = ruby_mod_with_pistons(&scratch.join("ruby"), true);
     // The base as a relative path (cargo runs tests in the crate's folder):
     // the overlay's links still resolve.
@@ -2493,11 +2483,9 @@ fn content_root_loads_with_every_table() {
 
 #[test]
 fn refuses_unknown_templates_and_vanilla_ids() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-refuse") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-refuse-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let mut m = ruby_mod(&scratch.join("ruby"));
     m.content.blocks[0].template = "minecraft:not_a_block".into();
     let e = build_fixture(
@@ -2557,11 +2545,9 @@ fn refuses_unknown_templates_and_vanilla_ids() {
 
 #[test]
 fn refuses_more_states_than_a_world_holds() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-states") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-states-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let mut m = ruby_mod(&scratch.join("ruby"));
     // Redstone wire has 1296 states: 810 copies pass 2^20 with any game.
     let mut wire = m.content.blocks[0].clone();
@@ -2589,11 +2575,9 @@ fn refuses_more_states_than_a_world_holds() {
 
 #[test]
 fn builds_past_sixteen_bit_states() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-wide") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-wide-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let mut m = ruby_mod(&scratch.join("ruby"));
     // 40 redstone wires: 51,840 states, past 65,536 with vanilla's 35,723.
     let mut wire = m.content.blocks[0].clone();
@@ -2697,9 +2681,9 @@ fn shared_behaviour_document_matches_independent_loaders() {
 #[test]
 #[ignore = "daily"]
 fn independent_reloads_read_changed_behaviour_json_and_report_invalid_files() {
-    let Some(base) = prepared() else { return };
-    let scratch = std::env::temp_dir().join(format!("horizon-json-reloads-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let Some((base, scratch)) = prepared_scratch("json-reloads") else {
+        return;
+    };
     fs::create_dir_all(&scratch).unwrap();
     // Keep the remaining resource tree intact without copying a huge prepared client.
     for entry in fs::read_dir(&base).unwrap() {
@@ -2819,11 +2803,9 @@ fn independent_reloads_read_changed_behaviour_json_and_report_invalid_files() {
 #[test]
 #[ignore = "daily"]
 fn content_root_is_reused_until_a_mod_changes() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-reuse") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-reuse-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let mut m = ruby_mod(&scratch.join("ruby"));
     let cache = scratch.join("cache");
     let root =
@@ -2917,11 +2899,9 @@ fn additions_append_by_priority_then_order_and_skip_unknown_targets() {
 #[test]
 #[ignore = "daily"]
 fn content_root_registers_a_mod_mob_effect() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-effect") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-effect-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("glow"),
         &[
@@ -3042,11 +3022,9 @@ fn a_vanilla_client_joins_only_worlds_whose_mods_register_nothing() {
 #[test]
 #[ignore = "daily"]
 fn content_root_with_only_an_item_checks_its_identity() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-item") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-item-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("gem"),
         &[
@@ -3081,11 +3059,9 @@ fn content_root_with_only_an_item_checks_its_identity() {
 #[test]
 #[ignore = "daily"]
 fn content_root_with_only_a_potion_checks_its_identity() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-potion") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-potion-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("gem"),
         &[
@@ -3124,11 +3100,9 @@ fn content_root_with_only_a_potion_checks_its_identity() {
 #[test]
 #[ignore = "daily"]
 fn content_root_registers_a_mod_entity_type() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-entity") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-entity-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("example"),
         &[
@@ -3201,11 +3175,9 @@ fn content_root_registers_a_mod_entity_type() {
 #[test]
 #[ignore = "daily"]
 fn content_root_registers_a_mod_menu_type() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-menu") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-menu-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("example"),
         &[
@@ -3248,11 +3220,7 @@ fn content_root_registers_a_mod_menu_type() {
 /// is gone.
 #[test]
 fn a_content_mod_adding_only_a_variant_records_its_registry_namespace() {
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-mod-variant-registry-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-variant-registry");
     let base = scratch.join("base");
     small_base(&base);
     // `build` reads the base's registry tables even for a plan with no
@@ -3562,8 +3530,7 @@ fn content_mod_trims_keep_their_wire_ids_and_resolve_both_draw_paths() {
 #[test]
 fn a_package_entry_past_its_end_count_is_not_mounted() {
     use std::io::Write as _;
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-hidden-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-hidden");
     fs::create_dir_all(&scratch).unwrap();
     let path = scratch.join("ruby.hmod");
     let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
@@ -3607,11 +3574,9 @@ fn manifest(id: &str, namespaces: &str) -> String {
 /// `kaisyn`): they join the root, and loaders read those namespaces.
 #[test]
 fn listed_namespaces_join_the_root() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-ns") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-ns-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let toml = manifest("towers", "\"kaisyn\"");
     let m = folder_mod(
         &scratch.join("towers"),
@@ -3648,11 +3613,9 @@ fn listed_namespaces_join_the_root() {
 /// A mod's `assets/minecraft/atlases/blocks.json` adds its sources after vanilla's.
 #[test]
 fn a_content_root_appends_a_mods_atlas_sources() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-atlas") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-atlas-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("gauge"),
         &[
@@ -3695,8 +3658,7 @@ fn a_content_root_appends_a_mods_atlas_sources() {
 /// or both list it) are refused together, naming both.
 #[test]
 fn mods_sharing_a_namespace_are_refused() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-clash-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-clash");
     let towers = folder_mod(
         &scratch.join("towers"),
         &[("horizon-mod.toml", &manifest("towers", "\"kaisyn\""))],
@@ -3729,10 +3691,9 @@ fn mods_sharing_a_namespace_are_refused() {
 #[test]
 #[ignore = "daily"]
 fn conditional_tag_layers_replace_only_when_server_inventory_accepts_them() {
-    let Some(base) = prepared() else { return };
-    let scratch =
-        std::env::temp_dir().join(format!("horizon-tag-conditions-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let Some((base, scratch)) = prepared_scratch("tag-conditions") else {
+        return;
+    };
     let file = "data/minecraft/tags/block/conditional_probe.json";
     let packages = [
         ("lower", r#"{"values":["minecraft:stone"]}"#),
@@ -3812,11 +3773,9 @@ mod more;
 /// starts that reuse it.
 #[test]
 fn a_replacing_mod_tag_reaches_the_root() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-replace") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-replace-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let file = "data/minecraft/tags/worldgen/biome/has_structure/village_plains.json";
     let adds = folder_mod(
         &scratch.join("adds"),
@@ -4098,11 +4057,9 @@ fn an_old_chunks_saved_village_comes_back_with_its_pieces() {
 #[test]
 #[ignore = "daily"]
 fn mod_recipe_results_are_an_item_stack_or_a_bare_item_id() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-results") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-results-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let dir = scratch.join("ruby");
     let _ = ruby_mod(&dir);
     // Each recipe takes one item no vanilla recipe crafts alone and makes one of the mod's.
@@ -4202,11 +4159,9 @@ fn mod_recipe_results_are_an_item_stack_or_a_bare_item_id() {
 #[test]
 #[ignore = "daily"]
 fn creative_tabs_come_on_their_own_page() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-tabs") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-tabs-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let dir = scratch.join("gems");
     for (name, text) in [
         (
@@ -4332,8 +4287,7 @@ fn block_base(tag: &str, declarations: &[&str]) -> (PathBuf, Vec<ContentMod>) {
 /// the plan reads are built from its state count, so a template can have one
 /// state and no properties of its own (a `stone`) as easily as two.
 fn block_base_of(tag: &str, declarations: &[&str], facts: &str) -> (PathBuf, Vec<ContentMod>) {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch(&format!("mod-{tag}"));
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(base.join("facts.json"), facts).unwrap();
@@ -4503,11 +4457,9 @@ fn biome_features(root: &Path) -> BTreeMap<String, serde_json::Value> {
 #[ignore = "daily"]
 fn blocks_and_items_declared_in_code_get_ids() {
     use horizon_mod_package::content::Block;
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-declared") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-declared-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let known = known_components(&base).unwrap();
     let block = |id: &str| Block {
         id: id.into(),
@@ -4677,11 +4629,9 @@ fn a_file_item_whose_remainder_was_refused_takes_only_its_mod_out() {
 fn signs_take_their_form_wood_and_wall_block_from_their_declaration() {
     use horizon_world::level::{Behaviours, ItemKind};
 
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-signs") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-signs-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("signs"),
         &[
@@ -4803,12 +4753,9 @@ fn content_wall_pairs_place_each_forms_own_state() {
     };
     use std::cell::RefCell;
 
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-wall-pairs") else {
         return;
     };
-    let scratch =
-        std::env::temp_dir().join(format!("horizon-mod-wall-pairs-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("sconce"),
         &[
@@ -5004,11 +4951,9 @@ fn content_wall_pairs_place_each_forms_own_state() {
 fn a_content_fence_gate_plays_its_own_sounds_or_its_woods() {
     use horizon_world::level::Behaviours;
 
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-gates") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-gates-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("gates"),
         &[
@@ -5082,12 +5027,9 @@ fn a_content_fence_gate_plays_its_own_sounds_or_its_woods() {
 fn a_block_yields_the_item_it_names_or_its_own_or_none() {
     use horizon_world::level::Behaviours;
 
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-blockitem") else {
         return;
     };
-    let scratch =
-        std::env::temp_dir().join(format!("horizon-mod-blockitem-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("pick"),
         &[
@@ -5211,12 +5153,9 @@ fn a_feature_gives_a_mods_sign_its_block_entity() {
     use crate::containers::BlockEntity;
     use crate::streaming::{ChunkGenerator, Proto};
 
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-sign-feature") else {
         return;
     };
-    let scratch =
-        std::env::temp_dir().join(format!("horizon-mod-sign-feature-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let m = folder_mod(
         &scratch.join("post"),
         &[
@@ -5354,8 +5293,7 @@ fn edit_in_place(path: &Path, bytes: &[u8]) {
 /// holding copies of them.
 #[test]
 fn the_overlay_shares_the_base_files() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-share-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-share");
     let (base, out) = (scratch.join("base"), scratch.join("root"));
     small_base(&base);
     Overlay::new(&base, &out).unwrap();
@@ -5376,8 +5314,7 @@ fn the_overlay_shares_the_base_files() {
 /// files of the overlay still follow the base.
 #[test]
 fn writing_into_the_overlay_leaves_the_base_alone() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-write-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-write");
     let (base, out) = (scratch.join("base"), scratch.join("root"));
     small_base(&base);
     let overlay = Overlay::new(&base, &out).unwrap();
@@ -5414,8 +5351,7 @@ fn writing_into_the_overlay_leaves_the_base_alone() {
 /// on Windows; where it can, the file is linked.
 #[test]
 fn a_file_is_linked_or_else_copied() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-linkfile-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-linkfile");
     fs::create_dir_all(&scratch).unwrap();
     let target = scratch.join("base.json");
     fs::write(&target, b"original").unwrap();
@@ -5448,8 +5384,7 @@ fn a_file_is_linked_or_else_copied() {
 #[cfg(unix)]
 #[test]
 fn a_symlink_file_is_copied_through() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-symfile-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-symfile");
     fs::create_dir_all(&scratch).unwrap();
     fs::write(scratch.join("real.json"), b"real").unwrap();
     std::os::unix::fs::symlink("real.json", scratch.join("alias.json")).unwrap();
@@ -5500,8 +5435,7 @@ fn glint_mod(dir: &Path) -> ContentMod {
 
 #[test]
 fn only_assets_and_data_switch_live() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-live-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-live");
     assert_eq!(
         live_switch(&glint_mod(&scratch.join("glint")).content),
         Ok(())
@@ -5561,11 +5495,9 @@ fn only_assets_and_data_switch_live() {
 #[test]
 #[ignore = "daily"]
 fn a_data_mod_loads_unloads_and_loads_again() {
-    let Some(base) = prepared() else {
+    let Some((base, scratch)) = prepared_scratch("mod-reload") else {
         return;
     };
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-reload-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
     let cache = scratch.join("cache");
     let glint = glint_mod(&scratch.join("glint"));
     let dirt = || Some(crate::items::ItemStack::new("minecraft:dirt", 1));
@@ -5666,8 +5598,7 @@ fn a_data_mod_loads_unloads_and_loads_again() {
 
 #[test]
 fn roots_unused_for_a_day_are_removed() {
-    let scratch = std::env::temp_dir().join(format!("horizon-mod-prune-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("mod-prune");
     let roots = scratch.join("mod-content");
     let root = |name: &str, age_s: u64| {
         let dir = roots.join(name);
@@ -5713,12 +5644,9 @@ fn roots_unused_for_a_day_are_removed() {
 #[test]
 #[ignore = "daily"]
 fn declared_growing_plant_family_reaches_world_behaviours() {
-    let Some(base) = prepared() else { return };
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-growing-plant-family-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let Some((base, scratch)) = prepared_scratch("growing-plant-family") else {
+        return;
+    };
     let manifest = manifest("testmod", "");
     let m = folder_mod(
         &scratch.join("mod"),
@@ -5758,8 +5686,7 @@ fn declared_growing_plant_family_reaches_world_behaviours() {
 
 #[test]
 fn suspicious_stew_effects_flow_through_holders_creative_and_block_behaviours() {
-    let scratch = std::env::temp_dir().join(format!("horizon-stew-effects-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("stew-effects");
     let base = scratch.join("base");
     let out = scratch.join("out");
     fs::create_dir_all(base.join("assets/minecraft/blockstates")).unwrap();
@@ -6098,11 +6025,7 @@ fn suspicious_stew_effects_flow_through_holders_creative_and_block_behaviours() 
 
 #[test]
 fn suspicious_stew_effects_refuses_unknown_mob_effect() {
-    let scratch = std::env::temp_dir().join(format!(
-        "horizon-stew-unknown-effect-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
+    let scratch = fresh_scratch("stew-unknown-effect");
     let base = scratch.join("base");
     fs::create_dir_all(&base).unwrap();
     fs::write(
