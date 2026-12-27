@@ -1525,7 +1525,7 @@ mod fieldless_enum_goldens;
 mod tests;
 
 #[cfg(test)]
-mod revision_tests;
+pub(crate) mod revision_tests;
 
 #[cfg(test)]
 mod depth_tests;

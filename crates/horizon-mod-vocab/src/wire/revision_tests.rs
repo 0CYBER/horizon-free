@@ -66,7 +66,7 @@ enum Draw {
     Refused(String),
 }
 
-fn bytes<T: Put + ?Sized>(value: &T, revision: u32) -> Result<Vec<u8>, WireError> {
+pub(crate) fn bytes<T: Put + ?Sized>(value: &T, revision: u32) -> Result<Vec<u8>, WireError> {
     let mut out = Writer::for_revision(revision);
     out.put(value);
     match out.error() {
@@ -75,7 +75,7 @@ fn bytes<T: Put + ?Sized>(value: &T, revision: u32) -> Result<Vec<u8>, WireError
     }
 }
 
-fn read<T: Wire>(bytes: &[u8], revision: u32) -> Result<T, WireError> {
+pub(crate) fn read<T: Wire>(bytes: &[u8], revision: u32) -> Result<T, WireError> {
     let mut input = Reader::for_revision(bytes, revision);
     let value = input.take()?;
     assert!(input.rest().is_empty());
