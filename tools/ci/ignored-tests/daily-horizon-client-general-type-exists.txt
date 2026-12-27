@@ -1,0 +1,3 @@
+# A mod's general entity type exists: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::spawner::entity_registry::tests::a_declared_general_type_exists lib daily resources

@@ -3,8 +3,17 @@ use super::Game;
 use std::collections::HashSet;
 
 impl Game<'_> {
-    /// `EntityType.byString`: the type is in the registry.
+    /// `EntityType.byString`: the type is in the registry, or a mod declared it as a
+    /// general type.
     pub(in crate::game) fn entity_type_exists(&self, id: &str) -> bool {
+        self.exported_entity_type_exists(id)
+            || crate::game::general::general_type_catalog()
+                .slot(id)
+                .is_some()
+    }
+    /// The type is in the exported registry alone. Mob spawners use this: they cannot
+    /// spawn a general entity, which needs a UUID they don't plan.
+    pub(in crate::game) fn exported_entity_type_exists(&self, id: &str) -> bool {
         self.spawners
             .entity_types
             .as_ref()
@@ -76,6 +85,7 @@ pub(in crate::game) fn entity_type_saves(kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::game::general::with_test_general_catalog;
     use crate::game::native_entity_refs::tests::with_game;
 
     /// The registry answers by the id as written: a namespaced id is in it, a bare name and an
@@ -89,6 +99,37 @@ mod tests {
             assert!(game.entity_type_exists("minecraft:zombie"));
             assert!(!game.entity_type_exists("zombie"));
             assert!(!game.entity_type_exists("minecraft:no_such_mob"));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_declared_general_type_exists() {
+        let declared = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "mymod".to_owned(),
+            id: "mymod:robot".to_owned(),
+            category: mod_api::GeneralEntityCategory::Misc,
+            width: 0.8,
+            height: 1.9,
+            save_policy: mod_api::GeneralSavePolicy::Save,
+            summonable: true,
+            tracking_chunks: 8,
+            update_interval: 3,
+            payload_version: 1,
+            required_features: Vec::new(),
+            push_reaction: mod_api::PushReaction::PushPull,
+            pickable: false,
+            collidable: false,
+        };
+        with_game(|game| {
+            game.spawners.entity_types =
+                Some(["minecraft:zombie".to_owned()].into_iter().collect());
+            assert!(!game.entity_type_exists("mymod:robot"));
+            with_test_general_catalog(&[declared], || {
+                assert!(game.entity_type_exists("mymod:robot"));
+                assert!(!game.exported_entity_type_exists("mymod:robot"));
+                assert!(game.entity_type_exists("minecraft:zombie"));
+            });
         });
     }
 

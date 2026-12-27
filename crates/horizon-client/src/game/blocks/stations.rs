@@ -2222,7 +2222,7 @@ impl Game<'_> {
             // would answer for the types it knows.
             match block_entity_item::spawner_entity(stack, |id| {
                 !self.entity_types_loaded()
-                    || self.entity_type_exists(id)
+                    || self.exported_entity_type_exists(id)
                     || self.res.mob_types().get(id).is_some()
             }) {
                 Some(id) => {

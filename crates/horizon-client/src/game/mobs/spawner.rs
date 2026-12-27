@@ -424,7 +424,7 @@ impl Game<'_> {
         } else {
             // `BaseSpawner.serverTick` and `TrialSpawner.spawnMob` both
             // load any registered entity, but only finalize and equip mobs.
-            if r.id == "minecraft:player" || !self.entity_type_exists(r.id) {
+            if r.id == "minecraft:player" || !self.exported_entity_type_exists(r.id) {
                 return None;
             }
             let [width, height] = self
@@ -690,7 +690,7 @@ impl Game<'_> {
         let Some(display) = mob else {
             self.spawners.displays.remove(&key);
             self.load_entity_types();
-            return kind != "minecraft:player" && self.entity_type_exists(&kind);
+            return kind != "minecraft:player" && self.exported_entity_type_exists(&kind);
         };
         self.spawners.displays.insert(key, display);
         true
