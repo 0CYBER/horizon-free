@@ -127,7 +127,8 @@ class DatafixSourceCoverage(unittest.TestCase):
         with mock.patch.object(self.generator, 'WORLDS', ['1.12.2', '26.4']), \
                 mock.patch.object(sys, 'argv', ['datafix', '--band', '5138', '--vanilla-only']), \
                 mock.patch.object(self.harness, 'java_classpath', return_value=''), \
-                mock.patch.object(self.harness, 'run_vanilla', lambda _classpath, world, *_: checked.append(world.name)), \
+                mock.patch.object(self.harness, 'run_vanilla',
+                                  lambda _classpath, pairs, *_: checked.extend(world.name for world, _ in pairs)), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.harness.main()
         self.assertEqual(checked, ['1.12.2'])

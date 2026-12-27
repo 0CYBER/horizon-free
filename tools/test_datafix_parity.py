@@ -125,18 +125,28 @@ def build_rust():
     return Path(meta['target_directory']) / 'fast' / 'examples' / 'world_probe'
 
 
-def run_vanilla(classpath, world, out, target=None):
-    # The oracle replaces OUT itself: left in place, an unchanged run's outputs can be reused.
-    log = out.parent / (out.name + '.log')
+def run_vanilla(classpath, worlds, target=None):
+    # Keep every input and output on the command line so the oracle cache tracks them all.
+    # Each upgrade still opens its own fresh copy. Only bootstrap and the fixers are shared.
+    if len(worlds) == 1:
+        (world, out), = worlds
+        args = [str(world), str(out)] + ([str(target)] if target else [])
+        log = out.with_name(out.name + '.log')
+    else:
+        args = ['--batch', *(str(path) for pair in worlds for path in pair)]
+        # Two manual batches can share a shard label but have disjoint output paths.
+        first = worlds[0][1]
+        log = first.with_name(first.name + '.batch.log')
     with log.open('w') as f:
         result = subprocess.run(['java', '-Xmx3g', '-Djava.awt.headless=true', '-cp', classpath,
-                                 'dev.horizonlab.parity.VanillaDataFixOracle', str(world), str(out), *([str(target)] if target else [])],
+                                 'dev.horizonlab.parity.VanillaDataFixOracle', *args],
                                 stdout=f, stderr=subprocess.STDOUT)
     if result.returncode:
         # The traceback of a failed check names the command, not why the JVM stopped: show its exit and last output.
         how = f'exit {result.returncode}' + (' (killed by signal %d)' % -result.returncode if result.returncode < 0 else '')
         tail = '\n'.join(log.read_text(errors='replace').splitlines()[-20:])
-        raise SystemExit(f'the vanilla oracle failed on {world.name} ({how}); the end of {log}:\n{tail}')
+        names = ', '.join(world.name for world, _ in worlds)
+        raise SystemExit(f'the vanilla oracle failed on {names} ({how}); the end of {log}:\n{tail}')
 
 
 def run_horizon(binary, world, out, target=None):
@@ -298,14 +308,17 @@ def main():
         print('26.4 source heightmap chunk coverage:', ', '.join(f'{name}={count}' for name, count in coverage.items()), flush=True)
     classpath = java_classpath()
     binary = None if args.vanilla_only else Path(args.binary) if args.binary else build_rust()
+    RUN.mkdir(parents=True, exist_ok=True)
+    if versions and not band:
+        run_vanilla(classpath, [(world_path(v), RUN / f'{v}-vanilla') for v in versions])
     total = 0
     for version in versions:
         world = world_path(version)
         source = json.loads((world / 'datafix-source.json').read_text())
         print(f'{version} (DataVersion {source["data_version"]})')
-        RUN.mkdir(parents=True, exist_ok=True)
         tag = f'{version}-band{band}' if band else version
-        run_vanilla(classpath, world, RUN / f'{tag}-vanilla', band)
+        if band:
+            run_vanilla(classpath, [(world, RUN / f'{tag}-vanilla')], band)
         if binary is None:
             continue
         run_horizon(binary, world, RUN / f'{tag}-horizon', band)

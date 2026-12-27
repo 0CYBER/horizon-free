@@ -38,7 +38,8 @@ import net.minecraft.world.level.storage.LevelStorageSource;
  * (PlayerDataStorage.load), saved data file (SavedDataStorage.readTagFromDisk),
  * advancements and statistics through the real DataFixers.
  *
- *   VanillaDataFixOracle IN_WORLD OUT_WORLD
+ *   VanillaDataFixOracle IN_WORLD OUT_WORLD [TARGET]
+ *   VanillaDataFixOracle --batch IN_WORLD OUT_WORLD [IN_WORLD OUT_WORLD ...]
  *
  * Files the game rewrites after loading get the current DataVersion so that the
  * output compares with what the game would save. Nothing is answered by hand.
@@ -53,13 +54,24 @@ public final class VanillaDataFixOracle {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        Path in = Path.of(args[0]);
-        Path out = Path.of(args[1]);
+        if (args[0].equals("--batch")) {
+            if (args.length < 3 || args.length % 2 == 0) throw new IllegalArgumentException("Expected world pairs");
+            for (int i = 1; i < args.length; i += 2) {
+                upgrade(Path.of(args[i]), Path.of(args[i + 1]), null);
+            }
+        } else {
+            upgrade(Path.of(args[0]), Path.of(args[1]), args.length > 2 ? Integer.valueOf(args[2]) : null);
+        }
+        System.exit(0);
+    }
+
+    private static void upgrade(Path in, Path out, Integer target) throws Exception {
+        System.out.println("Upgrading " + in.getFileName());
         delete(out);
         copy(in, out);
-        if (args.length > 2) {
-            band(out, Integer.parseInt(args[2]));
-            System.exit(0);
+        if (target != null) {
+            band(out, target);
+            return;
         }
         int current = SharedConstants.getCurrentVersion().dataVersion().version();
         var fixer = DataFixers.getDataFixer();
@@ -115,7 +127,6 @@ public final class VanillaDataFixOracle {
             fixed = fixed.set("DataVersion", fixed.createInt(current));
             Files.writeString(file, GSON.toJson(fixed.getValue()), StandardCharsets.UTF_8);
         }
-        System.exit(0);
     }
 
     /**

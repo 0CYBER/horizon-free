@@ -143,6 +143,25 @@ class BotConfiguration(unittest.TestCase):
 
 
 class Shards(unittest.TestCase):
+    def test_disjoint_batches_keep_their_own_failure_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def batch(prefix):
+                return [(root / name, root / (name + '-vanilla')) for name in (prefix + '1', prefix + '2')]
+
+            def upgrade(command, *, stdout, stderr):
+                if str(root / 'a1') in command:
+                    print('first upgrade failed', file=stdout, flush=True)
+                    harness.run_vanilla('', batch('b'))
+                    return SimpleNamespace(returncode=1)
+                print('second upgrade passed', file=stdout)
+                return SimpleNamespace(returncode=0)
+
+            with (mock.patch.object(harness, 'RUN', root),
+                  mock.patch.object(harness.subprocess, 'run', upgrade),
+                  self.assertRaisesRegex(SystemExit, 'first upgrade failed')):
+                harness.run_vanilla('', batch('a'))
+
     def test_a_shard_makes_and_checks_its_own_worlds_and_together_they_check_every_one(self):
         checked = []
         for index in range(1, harness.PARITY_SHARDS + 1):
@@ -162,7 +181,8 @@ class Shards(unittest.TestCase):
                               mock.patch.object(harness.subprocess, 'run', generate),
                               mock.patch.object(harness, 'coverage_26_4', return_value={}),
                               mock.patch.object(harness, 'java_classpath', lambda: ''),
-                              mock.patch.object(harness, 'run_vanilla', lambda path, world, *_: mine.append(world.name)),
+                              mock.patch.object(harness, 'run_vanilla',
+                                                lambda path, pairs: mine.extend(world.name for world, _ in pairs)),
                               mock.patch.object(sys, 'argv', ['datafix', '--vanilla-only']),
                               patched_environment(PARITY_SHARD=f'{index}/{harness.PARITY_SHARDS}'),
                               contextlib.redirect_stdout(io.StringIO())):
