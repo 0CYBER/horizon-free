@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare native DyeItem.interactLivingEntity with Horizon's sheep-dye interaction."""
+"""Compare native Sheep.mobInteract with Horizon's answer to dye, shears and another item."""
 import os
 from pathlib import Path
 import tempfile
@@ -52,19 +52,20 @@ def main():
                       'dev.horizonlab.parity.VanillaSheepDyeOracle', build / 'client.txt'],
                      build, 'client', env=env)
         h.run_logged([*probe, build / 'rust.txt'], build, 'rust', env=env)
-    matched = h.compare(build / 'client.txt', build / 'rust.txt', 1152)
+    matched = h.compare(build / 'client.txt', build / 'rust.txt', 1160)
     h.base.ensure_sources_unchanged(sources, hashes)
     lab.write_json(report, dict(
         schema=1, minecraft=lock['minecraft']['version'], sources_sha256=hashes,
         client_jar_sha256=lab.digest(client, 'sha256'), matched_output_lines=matched,
         output_sha256=lab.digest(build / 'rust.txt', 'sha256'),
-        scope='Actual DyeItem.interactLivingEntity compared with the production sheep-dye function: '
+        scope='Actual Sheep.mobInteract compared with the production sheep click function: '
               '576 cases with two consecutive interactions, both hands, client/server, alive/dead, '
-              'sheared/woolly, four sheep colors, three dye items and default/overridden/removed DYE components. '
-              'Compares success, resulting color/count and sound call. Native sheep properties/setters and '
+              'sheared/woolly, four sheep colors, three dye items and default/overridden/removed DYE components; '
+              'and a client\'s answer to shears and a stick, sheared/woolly. '
+              'Compares the answer (SUCCESS, CONSUME or PASS), resulting color/count and sound call. Native sheep properties/setters and '
               'sound delivery are fixture boundaries. Does not compare metadata encoding, Game wiring, '
               'Player.interactOn creative count restoration, playback, network delivery or world ticks.'))
-    print(f'{matched} sheep dye snapshots match: {report}', flush=True)
+    print(f'{matched} sheep click snapshots match: {report}', flush=True)
 
 
 if __name__ == '__main__':

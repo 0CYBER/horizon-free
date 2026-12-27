@@ -13,7 +13,7 @@ import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.Level;
 
-/** Actual Sheep.mobInteract dyeing (26.4 moved it off DyeItem); sheep properties and sound delivery are fixture boundaries. */
+/** Actual Sheep.mobInteract (26.4 moved dyeing off DyeItem); sheep properties and sound delivery are fixture boundaries. */
 public final class VanillaSheepDyeOracle {
     static Object unsafe;
     static java.lang.reflect.Method allocate;
@@ -65,6 +65,11 @@ public final class VanillaSheepDyeOracle {
         var bindTags = net.minecraft.core.Holder.Reference.class.getDeclaredMethod("bindTags", java.util.Collection.class);
         bindTags.setAccessible(true);
         for (var item : items) bindTags.invoke(item.builtInRegistryHolder(), List.of(net.minecraft.tags.ItemTags.SHEEP_WOOL_DYES));
+        Item[] others = {Items.SHEARS, Items.STICK};
+        for (var item : others) {
+            item.builtInRegistryHolder().bindComponents(DataComponentMap.EMPTY);
+            bindTags.invoke(item.builtInRegistryHolder(), List.of());
+        }
         world = make(World.class); var actor = make(Actor.class);
         try (var out = new java.io.PrintWriter(java.nio.file.Files.newBufferedWriter(java.nio.file.Path.of(args[0])))) {
             for (var initial : new DyeColor[]{DyeColor.WHITE, DyeColor.GRAY, DyeColor.RED, DyeColor.BLACK})
@@ -79,12 +84,24 @@ public final class VanillaSheepDyeOracle {
                 if (patch == 2) stack.remove(DataComponents.DYE);
                 for (int step = 0; step < 2; step++) {
                     heard.clear();
-                    boolean result = sheep.mobInteract(actor, hand) == InteractionResult.SUCCESS;
+                    var result = answer(sheep.mobInteract(actor, hand));
                     out.println(initial.getId()+" "+hand+" "+item+" "+patch+" "+sheared+" "+alive+" "+client+" "+step+
                         " => result="+result+" color="+sheep.color.getId()+" count="+stack.getCount()+" sounds="+heard);
                 }
             }
+            // The world is no ServerLevel, so shears never shear here: only a client's answer to them is asked.
+            set(world, Level.class, "isClientSide", true);
+            for (var item : others) for (boolean sheared : new boolean[]{false, true}) for (var hand : InteractionHand.values()) {
+                var sheep = make(Subject.class); sheep.color = DyeColor.WHITE; sheep.sheared = sheared; sheep.alive = true;
+                actor.held = new ItemStack(item, 2); heard.clear();
+                var result = answer(sheep.mobInteract(actor, hand));
+                out.println(item+" "+hand+" "+sheared+" => result="+result+" count="+actor.held.getCount()+" sounds="+heard);
+            }
         }
         System.exit(0);
+    }
+    static String answer(InteractionResult result) {
+        return result == InteractionResult.SUCCESS ? "SUCCESS" : result == InteractionResult.CONSUME ? "CONSUME"
+            : result == InteractionResult.PASS ? "PASS" : result.toString();
     }
 }

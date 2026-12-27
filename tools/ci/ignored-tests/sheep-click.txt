@@ -1,0 +1,4 @@
+# Clicks on a sheep that change nothing still end the click; they use prepared mob and item data.
+horizon-client game::sheep_dye::tests::a_sheeps_own_colour_and_shears_end_the_click_without_a_swing lib daily resources
+horizon-client game::sheep_dye::tests::a_sheep_takes_a_click_that_changes_nothing lib daily resources
+horizon-client game::remote::cooldown_use_tests::a_click_that_the_sheep_takes_gives_the_off_hand_no_turn lib daily resources

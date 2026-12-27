@@ -422,6 +422,7 @@ horizon_client::game::trident::Game<'_>::trident_max_damage  kind=method  #22227
 horizon_client::game::use_hand::Game<'_>::bow_volley  kind=method  #22227
 horizon_client::game::remote_projectiles::Game<'_>::remote_eye  kind=method  #22138
 horizon_client::game::remote_mob_use::dye_color  kind=fn  #22244
+horizon_client::game::sheep_dye::Game<'_>::sheep_would_take_dye  #29790
 horizon_client::game::sulfur_cubes::Game<'_>::burning_arrow_primes  #22447
 horizon_client::game::deflect::attackable  #22416
 horizon_client::game::deflect::redirectable  #22416
