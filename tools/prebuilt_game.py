@@ -18,7 +18,7 @@ The folder holds compiler outputs and game-owned registry patch crates, never va
 """
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import hashlib
 import json
 import lzma
@@ -1191,7 +1191,8 @@ def validate_release(dist: Path, commit: str) -> None:
     for entries in patches.values():
         for spec in entries.values():
             spec["path"] = f"patches/{Path(spec['path']).name}"
-    for target, suffix in SDK_LEGS:
+
+    def validate_leg(target: str, suffix: str) -> None:
         files = {}
         identity = None
         by_slice = {}
@@ -1240,6 +1241,12 @@ def validate_release(dist: Path, commit: str) -> None:
             sys.exit(f"SDK {target}/{side}: slice contents differ from their compiler/patch inventory")
         if any(files.get(name) != digest for name, digest in patch_files.items()):
             sys.exit(f"SDK {target}/{side}: patch bytes differ from the exact source commit")
+
+    # Each worker reads its own three xz streams. Observe errors in the same order as the inventory.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(validate_leg, target, suffix) for target, suffix in SDK_LEGS]
+        for future in futures:
+            future.result()
     print(f"SDK {commit}: complete exact-build assets, host/side/toolchain and patch inventories checked")
 
 

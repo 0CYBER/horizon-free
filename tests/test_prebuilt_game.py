@@ -1247,6 +1247,11 @@ class PublicationInventoryTests(unittest.TestCase):
                     with self.subTest(field=field), self.assertRaisesRegex(SystemExit, "wrong build"):
                         prebuilt_game.validate_release(dist, commit)
                 (out / prebuilt_game.IDENTITY).write_bytes(original)
+                repack(target, suffix)
+                # A failure in the last leg must still reject an otherwise valid release.
+                target, suffix = SDK_LEGS[-1]
+                out = packages[target, suffix]
+                original = (out / prebuilt_game.IDENTITY).read_bytes()
                 changed = out / "patches/fix/src/lib.rs"
                 changed.write_text("pub fn changed() {}\n")
                 identity = json.loads(original)
