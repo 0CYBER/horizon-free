@@ -333,6 +333,25 @@ class PortLedgerCliTests(unittest.TestCase):
             self.assertEqual(helped.returncode, 0, helped.stderr)
             self.assertIn("--json", helped.stdout)
 
+    def test_coverage_groups_a_shallow_package_whole(self):
+        found, missing = "client/Minecraft", "client/Options"
+        classes = (found, missing, "world/entity/Entity", "world/entity/Entity$RemovalReason",
+                   "world/entity/animal/Sheep", "SharedConstants")
+        methods = {f"net/minecraft/{c}#tick": {"class": f"net/minecraft/{c}", "name": "tick", "accessor": False,
+                                               "abstract": False, "size": 40} for c in classes}
+        ledger = {"methods": methods, "ported": {f"net/minecraft/{found}#tick": ["f"]}, "mentioned": {}, "inferred": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+            for depth, expected in (("2", {"client": 2, "world/entity": 3, "net/minecraft": 1}),
+                                    ("3", {"client": 2, "world/entity": 2, "world/entity/animal": 1,
+                                           "net/minecraft": 1})):
+                with self.subTest(depth=depth):
+                    done = self.run_cli(tmp, "coverage", "--depth", depth, "--json")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    rows = {row["package"]: row for row in json.loads(done.stdout)}
+                    self.assertEqual({name: row["total"] for name, row in rows.items()}, expected)
+                    self.assertEqual(rows["client"]["found_pct"], 50.0)
+
 
 class PortLedgerFixTests(unittest.TestCase):
     """Pure-Python regressions: inherited methods, untracked ports, lost methods and dotted names."""

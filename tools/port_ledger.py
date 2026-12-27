@@ -2374,9 +2374,11 @@ def cmd_class(led, query, as_json):
 
 
 def package_of(path, depth):
-    parts = path.split("/")
-    base = 2 if parts[:2] == ["net", "minecraft"] else 1
-    return "/".join(parts[base:base + depth])
+    """The class's package below net/minecraft (or com), cut to `depth` parts: never the class name itself. A class
+    right in net/minecraft keeps that package's full name."""
+    package = path.split("/")[:-1]
+    base = 2 if package[:2] == ["net", "minecraft"] else 1
+    return "/".join(package[base:base + depth] or package)
 
 
 def coverage_rows(led, package=None, depth=2):
