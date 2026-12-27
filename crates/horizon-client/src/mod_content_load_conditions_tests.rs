@@ -129,6 +129,39 @@ fn code_only_mods_with_registered_conditions_reuse_their_root() {
     assert_eq!(roots[0], roots[1]);
 }
 
+/// A content root, new or used again, reads a folder it only links to from the base's data file.
+#[test]
+fn a_content_root_reads_the_folders_it_links_to_from_the_base_file() {
+    use horizon_core::prepared_files;
+    let scratch = tempfile::tempdir().unwrap();
+    let base = scratch.path().join("base");
+    for folder in ["data/minecraft/recipe", "assets", "worldgen/structure"] {
+        fs::create_dir_all(base.join(folder)).unwrap();
+    }
+    let recipe = "data/minecraft/recipe/stick.json";
+    fs::write(base.join("horizon-resources.json"), b"{}").unwrap();
+    fs::write(base.join(recipe), b"{}").unwrap();
+    prepared_files::write(&base).unwrap();
+    // Only the data file still has the first bytes, so a read from the disk shows.
+    fs::write(base.join(recipe), b"disk").unwrap();
+    let inventory =
+        horizon_mod_package::enabled::EnabledMods::new([("codeonly".into(), mod_api::Side::Both)]);
+    for start in ["new", "used again"] {
+        let root = super::super::resource_root_with_conditions(
+            &base,
+            Path::new(""),
+            &[],
+            &scratch.path().join("cache"),
+            &inventory,
+            &LoadConditions::new(["codeonly"]),
+        )
+        .unwrap();
+        assert_ne!(root, base);
+        let read = prepared_files::read(&root.join(recipe)).unwrap();
+        assert_eq!(read, b"{}", "{start}");
+    }
+}
+
 #[test]
 fn conditional_base_tag_does_not_gate_later_accepted_layers() {
     let base = r#"{"neoforge:conditions":[{"type":"neoforge:mod_loaded","modid":"code_only"}],"values":["minecraft:stone"]}"#;

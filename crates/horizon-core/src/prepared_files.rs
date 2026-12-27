@@ -11,7 +11,8 @@
 //! (sounds, the top-level tables), and for everything when it is missing,
 //! written for another root (a resource pack's or a content mod's mirror of
 //! this one), from another preparation (its copy of `horizon-resources.json`
-//! differs), or damaged. `HORIZON_NO_DATA_FILE=1` turns it off.
+//! differs), or damaged. `HORIZON_NO_DATA_FILE=1` turns it off. A mirror's folders
+//! that only link to this root's are read through it too, once [`share`] says so.
 //!
 //! Small reads go through a few cached blocks (`BLOCK`) rather than one read
 //! each: the entries are in name order, the order a start reads them in, so a
@@ -31,7 +32,7 @@ use std::{
     io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -278,6 +279,36 @@ impl PreparedFiles {
     }
 }
 
+/// Roots whose folders link to another root's: the root, the folder, the root it links to.
+static SHARED: RwLock<Vec<(PathBuf, &'static str, PathBuf)>> = RwLock::new(Vec::new());
+
+/// Lets readers under `root`, a finished mirror of `base`, use `base`'s file for each of its
+/// folders that is a link to `base`'s own. A folder that is real in `root` holds files of its
+/// own, so it is read from the disk. Call it again when `root` was built anew.
+pub fn share(root: &Path, base: &Path) {
+    let linked = FOLDERS.into_iter().filter(|folder| {
+        let ours = fs::canonicalize(root.join(folder));
+        ours.is_ok_and(|ours| {
+            fs::canonicalize(base.join(folder)).is_ok_and(|theirs| ours == theirs)
+        })
+    });
+    let linked: Vec<_> = linked
+        .map(|folder| (root.to_owned(), folder, base.to_owned()))
+        .collect();
+    let mut shared = SHARED.write().unwrap_or_else(PoisonError::into_inner);
+    shared.retain(|(mirror, ..)| mirror != root);
+    shared.extend(linked);
+}
+
+/// The root whose file holds `rel` of `root`: the one [`share`] named for its folder, or itself.
+fn holder(root: &Path, rel: &str) -> PathBuf {
+    let shared = SHARED.read().unwrap_or_else(PoisonError::into_inner);
+    shared
+        .iter()
+        .find(|(mirror, folder, _)| Path::new(rel).starts_with(folder) && mirror == root)
+        .map_or_else(|| root.to_owned(), |(.., base)| base.clone())
+}
+
 /// `root`'s file, opened once per process; `None` when it has no usable one.
 pub fn open(root: &Path) -> Option<Arc<PreparedFiles>> {
     type Opened = Vec<(PathBuf, Option<Arc<PreparedFiles>>)>;
@@ -310,7 +341,7 @@ pub fn find(path: &Path) -> Option<(Arc<PreparedFiles>, String)> {
         let rel = path.strip_prefix(root).ok()?;
         let rel = rel.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
         holds_folder(&rel).then_some(())?;
-        Some((open(root)?, rel))
+        Some((open(&holder(root, &rel))?, rel))
     })
 }
 
@@ -774,6 +805,21 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&mirror);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A folder a mirror holds itself is read from the disk. The client's content root tests
+    /// have one that links to the base's.
+    #[test]
+    fn a_mirror_shares_no_file_for_a_folder_of_its_own() {
+        let base = root("share-base");
+        write(&base).unwrap();
+        let mirror = root("share-mirror");
+        let stick = mirror.join("data/minecraft/recipe/stick.json");
+        fs::write(&stick, b"the mod's").unwrap();
+        share(&mirror, &base);
+        assert_eq!(read(&stick).unwrap(), b"the mod's");
+        let _ = fs::remove_dir_all(&mirror);
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// A folder's files come from the file, without the disk: one added since

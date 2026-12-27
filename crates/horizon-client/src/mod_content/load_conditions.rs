@@ -779,6 +779,7 @@ pub fn resource_root_with_conditions(
         // Used again: kept another day. Marked beside the root, not in it: the pack overlay
         // laid over the root reads its files, and a rewritten one would rebuild it (#12403).
         super::root_lifetime::renew_root(&out);
+        horizon_core::prepared_files::share(&out, base);
         return Ok(out);
     }
     let build = |into: &Path| -> Result<()> {
@@ -802,9 +803,12 @@ pub fn resource_root_with_conditions(
         super::root_check::publish(into, &stamp)
     };
     if building.is_none() {
-        return super::root_check::build_apart(&out, build, || reusable(&out) == Ok(true));
+        let root = super::root_check::build_apart(&out, build, || reusable(&out) == Ok(true))?;
+        horizon_core::prepared_files::share(&root, base);
+        return Ok(root);
     }
     build(&out)?;
+    horizon_core::prepared_files::share(&out, base);
     // Old roots go on a thread of their own: removing one linked file by file takes seconds, and
     // the start would wait for each. Tests prune inline: a detached prune holds lock files open
     // while a test removes its cache, which Windows refuses.
