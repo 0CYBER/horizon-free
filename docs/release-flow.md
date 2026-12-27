@@ -1039,6 +1039,7 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
 /nightly clear         empties the set: back to main alone; builds now
 /nightly status        what the set holds
 /nightly dry-run 2640  builds main + these and signs with a throwaway key; publishes nothing, the set stays
+                       (in a fork: here a Nightly is main's own commit, so it is refused)
 ```
 
 - **The answer.** The workflow answers in the thread with one comment starting `🤖 Nightly:`: the set, the build's

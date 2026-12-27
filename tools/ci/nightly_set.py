@@ -14,6 +14,7 @@ its owner renames or deletes the account, an ID is never reused (docs/release-fl
     /nightly clear         empties the set: the Nightly is main alone again; builds now
     /nightly status        what the set holds
     /nightly dry-run 2640  builds main + these and signs with a throwaway key; publishes nothing, the set stays
+                           (in a fork: here a Nightly is main's own commit, so it is refused)
 
 The set (set.json on the nightly-state branch) keeps each pull request at the head it had when someone asked for
 it; the scheduled nightly builds them at those heads and drops the merged and closed ones (nightly.py pick).
@@ -57,6 +58,8 @@ STATE_BRANCH = "nightly-state"
 BUILD_PREFIX = "nightly/build-"
 MAX_PRS = 30
 MAX_BUILDS_PER_DAY = 12
+# How long a real build asked for counts toward the day before its branch exists.
+PENDING_SECONDS = 60 * 60
 BOT = ("github-actions[bot]", "41898283+github-actions[bot]@users.noreply.github.com")
 # Git never runs anything of the merged commits; these make sure nothing of the runner's either.
 SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "merge.renormalize=false"]
@@ -367,6 +370,27 @@ def apply(state: dict, cmd: Command, actor: Actor, now: str, lookup: Callable[[i
     return Result(st, describe(st["prs"]), True)
 
 
+def seconds_since(at: str, now: str) -> float:
+    return (dt.datetime.fromisoformat(now) - dt.datetime.fromisoformat(at)).total_seconds()
+
+
+def counted(state: dict, builds: str, now: str) -> list[dict]:
+    """The requests that take a place in the day without a build branch to show for it: the day's dry runs, and the
+    real ones still on their way. One of those is done once builds.jsonl has its request. One that never gets there
+    (it was stopped, or a newer one took its turn) lets its place go after PENDING_SECONDS."""
+    built = {json.loads(line).get("request") for line in builds.splitlines() if line.strip()}
+    return [r for r in state.get("requests", [])
+            if (r["at"][:10] >= now[:10] if r["dry_run"] else
+                r["request"] not in built and seconds_since(r["at"], now) < PENDING_SECONDS)]
+
+
+def reserve(state: dict, builds: str, request: str, dry_run: bool, now: str) -> dict:
+    """The state with this request's place taken; the ones that no longer count go."""
+    st = copy.deepcopy(state)
+    st["requests"] = counted(state, builds, now) + [{"at": now, "request": request, "dry_run": dry_run}]
+    return st
+
+
 def log_command(state: dict, cmd: Command, login: str, now: str, issue: str, url: str) -> dict:
     st = copy.deepcopy(state)
     st["log"] = (st.get("log", []) + [{"at": now, "by": login, "command": cmd.text(), "issue": issue,
@@ -646,27 +670,43 @@ def command() -> None:
         return
     if cmd is None:
         return
-    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    # The command's own run: two of the same second are two requests.
+    request = f"{issue}-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     try:
         actor = actor_from_env()
         login = actor.login
         reviewers = read_reviewers(Path(REVIEWERS).read_text() if Path(REVIEWERS).exists() else "")
         authorize(actor, reviewers)
         patterns = guarded_patterns(Path(CODEOWNERS).read_text() if Path(CODEOWNERS).exists() else "")
+        if cmd.verb == "dry-run" and repo == "horizon-rust/horizon":  # nightly.py pick stops it
+            raise Refused("a Nightly here builds main's commit, the one its SDK is built for, so a dry run of pull "
+                          "requests can't be built. Try it in a fork.")
         capped = ""
-        if cmd.verb != "status" and len(done := builds_today(now[:10])) >= MAX_BUILDS_PER_DAY:
-            capped = f"{len(done)} Nightly builds today already, the most a day takes"
-            # The council can always take something out, or the next build would still ship it.
-            if cmd.verb not in ("clear", "remove") or not is_owner(actor):
-                raise Refused(f"{capped}: the next scheduled one (20:17 UTC) builds the set.")
         results: list[Result] = []
 
         def change(state: dict, builds: str):
+            nonlocal capped
+            # Each try has its own time: one that waited past midnight belongs to the new day.
+            now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+            if cmd.verb != "status":
+                # Counted on the state being changed, so two asked for at once both count.
+                total = len(builds_today(now[:10])) + len(counted(state, builds, now))
+                capped = ""
+                if total >= MAX_BUILDS_PER_DAY:
+                    capped = f"{total} Nightly builds today already, with the dry runs and the ones about to start, the most a day takes"
+                    # The council can always take something out, or the next build would still ship it.
+                    if cmd.verb not in ("clear", "remove") or not is_owner(actor):
+                        raise Refused(f"{capped}: the next scheduled one (20:17 UTC) builds the set.")
             result = apply(state, cmd, actor, now, lookup(repo), patterns)
             results.append(result)
-            if result.state is state:  # status, dry run: nothing to save
+            if result.dry_run is not None:  # the set stays, the run counts
+                return reserve(state, builds, request, True, now), builds, f"{cmd.text()} by {login}"
+            if result.state is state:  # status: nothing to save
                 return None
-            return log_command(result.state, cmd, login, now, issue, url), builds, f"{cmd.text()} by {login}"
+            new = log_command(result.state, cmd, login, now, issue, url)
+            if result.build and not capped:
+                new = reserve(new, builds, request, False, now)
+            return new, builds, f"{cmd.text()} by {login}"
 
         update_state(change, token)
         result = results[-1]
@@ -677,7 +717,19 @@ def command() -> None:
     if result.build and capped:
         text += f"\n\nSaved, but no build started: {capped}."
     elif result.build:
-        run = dispatch(repo, issue, f"{issue}-{int(time.time())}", result.dry_run)
+        try:
+            run = dispatch(repo, issue, request, result.dry_run)
+        except RuntimeError as e:
+            # The set is saved already, so asking for the same change again can be refused: say what starts it.
+            # A dry run keeps its place in the day's count: GitHub may have started it before the error.
+            numbers = " ".join(str(entry["number"]) for entry in result.state.get("prs", []))
+            retry = (f"It counts toward the day's {MAX_BUILDS_PER_DAY} builds all the same; while there is room, "
+                     f"`{cmd.text()}` tries again." if result.dry_run is not None else
+                     "The set is saved and the next scheduled build (20:17 UTC) takes it. To build now, "
+                     f"`/nightly {numbers or 'clear'}` asks for the same set again"
+                     + (", at its newest heads and with every pull request still open." if numbers else "."))
+            answer(repo, issue, f"{text}\n\nThe build didn't start ({plain(str(e))}). {retry}")
+            raise SystemExit(1) from e
         text += f"\n\nBuilding: {run}. I'll answer here when it's {'done' if result.dry_run else 'published'}."
     answer(repo, issue, text)
 
