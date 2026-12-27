@@ -85,7 +85,13 @@ impl CheckFamily {
         match check {
             Check::Timer => Self::Timer,
             Check::Ground | Check::Prediction | Check::Blatant => Self::Movement,
-            Check::Combat | Check::Reach => Self::Combat,
+            Check::Combat
+            | Check::Reach
+            | Check::Rotation
+            | Check::Autoclicker
+            | Check::Criticals => Self::Combat,
+            Check::WorldInteraction => Self::World,
+            Check::Inventory => Self::Inventory,
             Check::Packets => Self::Packets,
         }
     }
@@ -137,10 +143,8 @@ pub enum CheckEvidence {
         expected: f64,
     },
     Autoclicker {
-        mean_ms: f64,
-        variance_ms2: f64,
-        entropy: f64,
-        consistency: f64,
+        clicks_per_second: f64,
+        drift_clicks: f64,
     },
     Rotation {
         mean_dyaw: f64,

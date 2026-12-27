@@ -45,6 +45,24 @@ impl Hub {
                 on_ground: flags & 1 != 0,
             };
             g.anticheat.history.push(sample);
+            let carried = g.vehicle.is_some() || g.fall_flying || g.creative() || g.spectator();
+            if carried || g.awaiting_teleport.is_some() {
+                g.anticheat.hop.forget();
+            } else {
+                let tick = g.anticheat.digs.client_ticks();
+                (g.anticheat.hop).moved(pos.map(|p| p[1]), flags & 1 != 0, tick);
+            }
+            if g.awaiting_teleport.is_none() {
+                let dims = g.dimensions();
+                g.anticheat
+                    .target_history
+                    .push(horizon_anticheat::combat::TargetPosSample {
+                        tick,
+                        pos: p,
+                        half_width: f64::from(dims.width) * 0.5,
+                        height: f64::from(dims.height),
+                    });
+            }
             if record_ticks {
                 g.record.get_or_insert_default().moved(pos, rot, flags);
             }

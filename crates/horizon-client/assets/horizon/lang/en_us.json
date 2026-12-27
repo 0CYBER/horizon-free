@@ -179,7 +179,7 @@
   "horizon.anticheat.evidence.movement": "Measured: %s blocks off, %s allowed",
   "horizon.anticheat.evidence.timer": "Measured: %s ms ahead of the clock, %s allowed",
   "horizon.anticheat.evidence.other": "Measured: %s, %s allowed",
-  "horizon.anticheat.evidence.autoclicker": "Measured: %s ms between clicks, variance %s, entropy %s, consistency %s",
+  "horizon.anticheat.evidence.autoclicker": "Measured: %s clicks a second for 10 s, never more than %s clicks off that rate",
   "horizon.anticheat.evidence.rotation": "Measured: %s degrees a turn, largest snap %s degrees, step anomaly %s",
   "horizon.anticheat.evidence.world": "Measured: %s ticks, at least %s expected, %s actions in the tick",
   "horizon.anticheat.evidence.inventory": "Measured: %s clicks in a second",

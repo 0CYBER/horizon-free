@@ -593,3 +593,164 @@ fn bodies_cost() {
         );
     }
 }
+
+/// `world_interaction` counts what `BlockItem.place` placed: a lever turned over and over changes a
+/// block with each use and places none.
+#[test]
+#[ignore = "daily"]
+fn only_placed_blocks_count_toward_the_placement_cadence() {
+    use horizon_client::items::ItemStack;
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let hub = &mut game.lan.as_mut().unwrap().hub;
+    hub.set_anticheat(horizon_anticheat::Config {
+        log: String::new(),
+        ..Default::default()
+    });
+    let most = usize::from(
+        horizon_anticheat::Config::default()
+            .world_interaction
+            .max_places_per_second,
+    );
+    let click = |game: &mut Game<'_>, pos: [i32; 3]| {
+        game.lan_guest_packet(
+            3,
+            S::UseItemOn(play::UseItemOn {
+                hand: 0,
+                pos,
+                face: 1,
+                cursor: [0.5, 0.5, 0.5],
+                inside: false,
+                world_border: false,
+                sequence: 1,
+            }),
+        );
+    };
+    let level = |game: &Game<'_>| {
+        let hub = &game.lan.as_ref().unwrap().hub;
+        let ac = hub.anticheat.as_deref().unwrap();
+        let check = horizon_anticheat::Check::WorldInteraction;
+        let at = ac.now_ms(hub.ticks);
+        hub.guests[1].anticheat.vl_at(&ac.config, check, at)
+    };
+
+    assert!(game.run_command("setblock 13 100 8 lever[face=floor]"));
+    let mut turned = 0;
+    for _ in 0..most * 2 {
+        let before = game.world.block(13, 100, 8);
+        click(&mut game, [13, 100, 8]);
+        turned += usize::from(game.world.block(13, 100, 8) != before);
+    }
+    assert_eq!(turned, most * 2, "every click turned the lever");
+    assert_eq!(level(&game), 0.0);
+
+    let hub = &mut game.lan.as_mut().unwrap().hub;
+    hub.update_guest(3, |g| {
+        g.inventory[g.selected] = Some(ItemStack::new("minecraft:stone", 64));
+    })
+    .unwrap();
+    let stone = game.world.block(13, 99, 8);
+    let cells = (11..16)
+        .flat_map(|x| (5..12).map(move |z| [x, 99, z]))
+        .filter(|&[x, _, z]| (x, z) != (13, 8) && (x, z) != (14, 8));
+    let mut placed = 0;
+    for [x, y, z] in cells.take(most + 1) {
+        click(&mut game, [x, y, z]);
+        placed += usize::from(game.world.block(x, y + 1, z) == stone);
+    }
+    assert_eq!(placed, most + 1, "every click placed a block");
+    assert!(level(&game) > 0.0);
+}
+
+/// `inventory` counts what the player did, not the packets a large chest's drag or Shift
+/// double-click takes.
+#[test]
+#[ignore = "daily"]
+fn a_drag_over_a_large_chest_counts_as_one_container_click() {
+    use horizon_client::items::ItemStack;
+    use horizon_client::lan::menu::Slots;
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let (left, right) = ((13, 100, 8), (14, 100, 8));
+    assert!(game.run_command("setblock 13 100 8 chest[facing=north,type=left]"));
+    assert!(game.run_command("setblock 14 100 8 chest[facing=north,type=right]"));
+    let clicks = |game: &mut Game<'_>, filled: bool, clicks: &[(i16, i8, i32)]| {
+        let item = |slot: usize| {
+            filled.then(|| ItemStack::new(["minecraft:stone", "minecraft:dirt"][slot / 27], 1))
+        };
+        for (n, at) in [left, right].into_iter().enumerate() {
+            let half = (n * 27..(n + 1) * 27).map(item).collect();
+            game.world
+                .block_entities
+                .insert(at, BlockEntity::Chest(half));
+        }
+        let hub = &mut game.lan.as_mut().unwrap().hub;
+        // Off and on again: every case starts from a level of zero.
+        hub.set_anticheat(horizon_anticheat::Config {
+            log: String::new(),
+            ..Default::default()
+        });
+        hub.update_guest(3, |g| {
+            g.anticheat = Default::default();
+            g.inventory.iter_mut().for_each(|s| *s = None);
+            g.carried = Some(ItemStack::new("minecraft:cobblestone", 64));
+        })
+        .unwrap();
+        let window = hub
+            .open_menu_window(
+                3,
+                "minecraft:generic_9x6",
+                None,
+                horizon_core::nbt::Tag::String("test".into()),
+                Some(left),
+                Slots::Double(left, right),
+                (0..54).map(item).collect(),
+                None,
+            )
+            .unwrap();
+        for &(slot, button, input) in clicks {
+            game.lan_guest_packet(
+                3,
+                S::ContainerClick(play::ContainerClick {
+                    container: window,
+                    state: 0,
+                    slot,
+                    button,
+                    input,
+                    changed: Vec::new(),
+                    carried: None,
+                }),
+            );
+        }
+        let hub = &game.lan.as_ref().unwrap().hub;
+        let ac = hub.anticheat.as_deref().unwrap();
+        let at = ac.now_ms(hub.ticks);
+        let check = horizon_anticheat::Check::Inventory;
+        hub.guests[1].anticheat.vl_at(&ac.config, check, at)
+    };
+
+    let mut drag = vec![(-999, 0, 5)];
+    drag.extend((0..54).map(|slot| (slot, 1, 5)));
+    drag.push((-999, 2, 5));
+    assert_eq!(clicks(&mut game, false, &drag), 0.0);
+    let placed = |game: &Game<'_>| {
+        [left, right].map(|at| match &game.world.block_entities[&at] {
+            BlockEntity::Chest(items) => items.iter().flatten().map(|s| s.count).sum::<u32>(),
+            _ => panic!("expected a chest"),
+        })
+    };
+    assert_eq!(placed(&game), [27, 27], "the drag reached every slot");
+
+    let stone: Vec<_> = (0..27).map(|slot| (slot, 0, 1)).collect();
+    assert_eq!(clicks(&mut game, true, &stone), 0.0);
+    // Stone and dirt in turn: the whole chest emptied at once is no double-click.
+    let all: Vec<_> = (0..27).flat_map(|s| [(s, 0, 1), (s + 27, 0, 1)]).collect();
+    assert!(clicks(&mut game, true, &all) > 0.0);
+    // As are as many plain clicks as the drag had packets.
+    let plain: Vec<_> = (0..54).map(|slot| (slot, 0, 0)).collect();
+    assert!(clicks(&mut game, false, &plain) > 0.0);
+}

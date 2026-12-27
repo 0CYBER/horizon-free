@@ -497,6 +497,16 @@ impl<'a> Bench<'a> {
             match event {
                 HostEvent::TickEnd(conn, known) => self.hub.client_tick_end(conn, known),
                 HostEvent::Warn(line) => self.warns.push(line),
+                // What the game tells the anticheat of the packets it handles.
+                HostEvent::Packet(conn, packet) => match &*packet {
+                    S::ContainerClick(click) => {
+                        self.hub.anticheat_container_click(conn, click);
+                    }
+                    S::UseItemOn(_) => {
+                        self.hub.anticheat_block_place(conn);
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -1246,6 +1256,7 @@ fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
 }
 
 mod over_water;
+mod quiet_play;
 mod recorder_fidelity;
 
 /// One drain of the hub's packets: how many attacks it handed to the game.

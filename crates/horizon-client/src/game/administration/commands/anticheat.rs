@@ -104,18 +104,11 @@ fn evidence(evidence: &CheckEvidence) -> Text {
             &[&n(*observed), &n(*expected)],
         ),
         CheckEvidence::Autoclicker {
-            mean_ms,
-            variance_ms2,
-            entropy,
-            consistency,
+            clicks_per_second,
+            drift_clicks,
         } => line(
             "horizon.anticheat.evidence.autoclicker",
-            &[
-                &n(*mean_ms),
-                &n(*variance_ms2),
-                &n(*entropy),
-                &n(*consistency),
-            ],
+            &[&n(*clicks_per_second), &n(*drift_clicks)],
         ),
         CheckEvidence::Rotation {
             mean_dyaw,

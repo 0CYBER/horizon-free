@@ -1,3 +1,4 @@
+mod anticheat_click_tests;
 mod anticheat_clock_tests;
 mod anticheat_lag_alerts_tests;
 mod anticheat_stream_tests;

@@ -1,0 +1,4 @@
+horizon-client game::lan_actions::tick::building_cache_tests::only_placed_blocks_count_toward_the_placement_cadence lib daily resources
+horizon-client game::lan_actions::crack_feedback_tests::every_block_a_dig_removes_counts_once_toward_the_nuker lib daily resources
+horizon-client game::lan_actions::crack_feedback_tests::an_early_stop_is_flagged_and_an_honest_dig_is_not lib daily resources
+horizon-client game::lan_actions::tick::building_cache_tests::a_drag_over_a_large_chest_counts_as_one_container_click lib daily resources

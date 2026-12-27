@@ -292,6 +292,7 @@ impl Game<'_> {
             play.attack_ticks = play.attack_ticks.wrapping_add(1);
             let delayed = play.destroy_delay > 0 || play.use_delay > 0;
             if digging.is_some() || using || delayed {
+                let before = digging.map(|([x, y, z], _)| self.world.block(x, y, z));
                 let players = if stabbing {
                     self.stab_players_for(conn)
                 } else {
@@ -337,6 +338,9 @@ impl Game<'_> {
                     && play.mining.is_none()
                 {
                     play.digging = None;
+                    if let (Some((pos, _)), Some(before)) = (digging, before) {
+                        self.guest_dug_out(conn, pos, before, true);
+                    }
                 }
             }
             // Player.tick's ItemCooldowns.tick, once a tick for each player

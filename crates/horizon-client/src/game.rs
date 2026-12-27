@@ -1829,6 +1829,9 @@ struct Game<'a> {
     /// Swings of uses whose client predicts them (`SwingSource.PREDICTED`):
     /// a server does not send these back to the player who swung.
     predicted_swings: u32,
+    /// How many blocks `BlockItem.place` has set, for whoever ran a use to tell a placement from
+    /// a block the use changed.
+    blocks_placed: u32,
     /// How the main and off hand swing for a click (`swing_arm`): their stacks'
     /// `interact_animation` during a right click, else the default. None during a
     /// guest's attack, whose Punch swings the arm.
@@ -12592,6 +12595,7 @@ impl<'a> Game<'a> {
             swings_asked: 0,
             host_swings_sent: 0,
             predicted_swings: 0,
+            blocks_placed: 0,
             click_animations: Some(Default::default()),
             heights: Default::default(),
             sway: Default::default(),

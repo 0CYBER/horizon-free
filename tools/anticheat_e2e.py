@@ -30,6 +30,10 @@ Checks:
          twice a second and swinging each time, as vanilla's client does, is never flagged and its hits
          land; one that doesn't swing, and one that attacks two players in the same tick, are flagged,
          their attacks dropped, and kicked.
+- reach-clicks: no server.toml, survival: a bot attacking a player from 6 blocks away is flagged by `reach`
+         and one swinging 13 times a second without a hand's drift by `autoclicker`; both only log by default,
+         so nobody is restricted or kicked. A bot attacking the same standing player from 2 blocks away and one
+         clicking as often with a hand's drift are never flagged.
 - combat-restart: a player's kicks are kept across a restart (`anticheat-strikes.json`): a bot attacking
          without swinging is kicked once (1 of 2 before a ban), the server stops and starts again on the same
          folder, and the same bot, back and cheating again, is banned.
@@ -864,6 +868,54 @@ def check_combat(bins, scratch, out, seconds):
           f'fair bot attacked {fair["attacks"]} times, never flagged; health left: {health}')
 
 
+def check_reach_clicks(bins, scratch, out, seconds):
+    """`reach` and `autoclicker` on a real server, each with a cheating bot beside a fair one that does the same
+    thing the way a player can."""
+    folder = scratch / 'reach-clicks'
+    # The autoclicker judges ten seconds of clicks, after the bots have joined.
+    seconds = max(seconds, 30)
+    server, port = start(bins, folder, None, out, 'reach-clicks', gamemode='survival', difficulty='peaceful')
+    try:
+        with ThreadPoolExecutor(5) as pool:
+            attack = ('--attack', 'RTarget0', '--attack-after', '8')
+            runs = {
+                'RTarget': pool.submit(bots, bins, port, out, 'RTarget', 1, 'stand', seconds + 10),
+                'Near': pool.submit(bots, bins, port, out, 'Near', 1, 'stand', seconds, *attack),
+                'Far': pool.submit(bots, bins, port, out, 'Far', 1, 'stand', seconds, *attack),
+                'Robot': pool.submit(bots, bins, port, out, 'Robot', 1, 'stand', seconds, '--clicks', '13'),
+                'Hand': pool.submit(bots, bins, port, out, 'Hand', 1, 'stand', seconds, '--clicks', '13',
+                                    '--click-jitter', '0.15'),
+            }
+            # The target stands still from here on; each attacker stands on its own side of it.
+            for name, x in (('RTarget0', 0.5), ('Near0', -1.5), ('Far0', 6.5)):
+                server.wait_for(f'{name} joined the game', 120)
+                server.console(f'tp {name} {x} -60 0.5')
+            runs = {k: v.result() for k, v in runs.items()}
+    finally:
+        server.stop()
+    log = folder / 'logs/anticheat.log'
+    log = log.read_text() if log.exists() else ''
+    for name, check in (('Far0', 'reach'), ('Robot0', 'autoclicker')):
+        flags = player_lines(log, name, check)
+        if not flags:
+            raise Failed(f'reach-clicks: {name} was never flagged by {check}:\n{log}')
+        if any('restricted=false' not in l or 'kicked' in l for l in flags):
+            raise Failed(f'reach-clicks: {check} acted on {name}, it only logs by default:\n{log}')
+        print(f'reach-clicks: {len(flags)} {check} flags for {name}, the first: {flags[0].strip()}')
+    for name, check in (('Near0', 'reach'), ('Hand0', 'autoclicker'), ('Near0', 'autoclicker')):
+        if player_lines(log, name, check):
+            raise Failed(f'reach-clicks: fair {name} was flagged by {check}:\n{log}')
+    for run in runs.values():
+        for bot in run['per_bot']:
+            if bot['error']:
+                raise Failed(f'reach-clicks: {bot["name"]} was dropped: {bot["error"]}')
+    fair = runs['Near']['per_bot'][0]['attacks']
+    if fair < 10:
+        raise Failed(f'reach-clicks: the fair bot attacked {fair} times')
+    print(f'reach-clicks: the near bot attacked {fair} times and the hand clicked as fast as the robot, '
+          'neither was flagged; nobody was dropped')
+
+
 def cheat_across_a_restart(bins, folder, out, name, anticheat, prefix, seconds):
     """A survival server in `folder` with `anticheat` (server.toml), run twice: each time a bot attacking a
     standing target without swinging (`<prefix>NoSwing0`, the same player both times) plays until it is sent away.
@@ -948,9 +1000,10 @@ CHECKS = {'off': check_off, 'timer': check_timer, 'ground': check_ground, 'predi
           'prediction-water': check_prediction_water, 'prediction-items': check_prediction_items,
           'log-off': check_log_off,
           'prediction-vanilla': check_prediction_vanilla,
-          'combat': check_combat}
+          'combat': check_combat, 'reach-clicks': check_reach_clicks}
 # Run when no --check is given: the vanilla client needs a screen session, so it runs only when asked.
-DEFAULT = ['combat', 'ground', 'log-off', 'off', 'prediction', 'prediction-items', 'prediction-water', 'timer']
+DEFAULT = ['combat', 'ground', 'log-off', 'off', 'prediction', 'prediction-items', 'prediction-water',
+           'reach-clicks', 'timer']
 
 
 def main():

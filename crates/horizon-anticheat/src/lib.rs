@@ -13,15 +13,19 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod autoclicker;
 pub mod cases;
 pub mod combat;
 pub mod export;
 pub mod fp_guard;
+pub mod inventory;
 pub mod messages;
 pub mod packets;
 pub mod recorder;
+pub mod rotation;
 pub mod shadow;
 pub mod timer;
+pub mod world;
 
 pub use cases::{
     AlertDecision, Case, CaseLabel, CaseStore, CheckEvidence, CheckFamily, FlagReport, HistoryRing,
@@ -422,6 +426,44 @@ checks! {
         /// Maximum latency margin (blocks) granted regardless of ping.
         max_latency_margin: f64 = 0.75,
     }
+
+    /// Rotation: aim statistics (snap-and-return spikes and constant-velocity aimbot sweeps).
+    rotation: Rotation => RotationConfig [CheckMode::LogOnly, 8.0, 10.0, 0.4, 0, 2] {
+        /// Minimum angular delta (degrees) considered a snap spike.
+        snap_deg: f64 = 75.0,
+    }
+
+    /// Autoclicker: clicks at one steady rate for ten seconds, which no hand holds.
+    autoclicker: Autoclicker => AutoclickerConfig [CheckMode::LogOnly, 8.0, 10.0, 0.4, 0, 2] {
+        /// Slower clicking is not judged: a held use key alone swings five times a second.
+        min_clicks_per_second: f64 = 8.0,
+        /// How far, in clicks, the count may stray from one steady rate and still be a machine's.
+        max_drift_clicks: f64 = 1.1,
+    }
+
+    /// Criticals: hits claimed in the air after a hop too low for a jump, made up so that the
+    /// server counts them as critical.
+    criticals: Criticals => CriticalsConfig [CheckMode::LogOnly, 6.0, 8.0, 0.5, 0, 3] {
+        /// A rise of at least this many blocks is taken for a real jump (its first tick rises 0.42).
+        max_hop: f64 = 0.2,
+    }
+
+    /// WorldInteraction: fast-break, nuker, and scaffold/fast-place cadence anomalies.
+    world_interaction: WorldInteraction => WorldInteractionConfig [CheckMode::LogOnly, 8.0, 10.0, 0.5, 0, 2] {
+        /// Minimum fraction of expected dig ticks allowed before flagging fast-break.
+        fast_break_factor: f64 = 0.55,
+        /// Maximum distinct survival block breaks allowed in a single client tick.
+        max_breaks_per_tick: u16 = 2,
+        /// Maximum block placements per second before flagging fast-place/scaffold burst. A held use
+        /// key places five; fast clicking places one for each click.
+        max_places_per_second: u16 = 30,
+    }
+
+    /// Inventory: clicking inside open containers while sprinting on, or at impossible burst rates.
+    inventory: Inventory => InventoryConfig [CheckMode::LogOnly, 6.0, 8.0, 0.5, 0, 2] {
+        /// Maximum container clicks per second before flagging.
+        max_clicks_per_second: u16 = 20,
+    }
 }
 
 /// How many checks there are.
@@ -587,6 +629,24 @@ pub struct Player {
     pub grace: GraceState,
     /// Bounded inline ring buffer of recent tick samples for moderator evidence.
     pub history: HistoryRing,
+    /// Lag-compensated target position history when this player is attacked.
+    pub target_history: combat::TargetHistory,
+    /// Rotation / aim delta tracker.
+    pub rotation: rotation::RotationTracker,
+    /// Its clicks per client tick, for `autoclicker`.
+    pub autoclicker: autoclicker::ClickTracker,
+    /// World interaction tracker (fast-break / nuker / scaffold).
+    pub world_tracker: world::WorldTracker,
+    /// Its dig packets as they arrive, for `autoclicker` and `world_interaction`.
+    pub digs: world::DigPackets,
+    /// Inventory click tracker.
+    pub inventory_tracker: inventory::InventoryTracker,
+    /// Its height since the ground last held it, for `criticals`.
+    pub hop: combat::Hop,
+    /// The client ticks whose packets the game has handled.
+    pub handled_ticks: u64,
+    /// Wall-clock timestamp (ms) of the player's most recent attack (for rotation combat window).
+    pub last_attack_ms: f64,
     pub timer: timer::Balance,
     /// When `timer` was last given the time that passed.
     pub timer_at: Option<std::time::Instant>,
@@ -620,12 +680,27 @@ impl Default for Player {
             packets: packets::Packets::default(),
             shadow: shadow::Shadow::default(),
             history: HistoryRing::default(),
+            target_history: combat::TargetHistory::default(),
+            rotation: rotation::RotationTracker::default(),
+            autoclicker: autoclicker::ClickTracker::default(),
+            world_tracker: world::WorldTracker::default(),
+            digs: world::DigPackets::default(),
+            inventory_tracker: inventory::InventoryTracker::default(),
+            hop: combat::Hop::default(),
+            handled_ticks: 0,
+            last_attack_ms: f64::NEG_INFINITY,
         }
     }
 }
 
 /// What [`Player::vl`] and [`Player::flag`] count a server tick as, in milliseconds.
 const TICK_MS: f64 = 50.0;
+
+/// Whether a second that began at tick `start` is over at `tick`, both by [`Player::action_tick`].
+/// A tick before `start` is: the client's own clock took over from the server's.
+fn second_over(start: u64, tick: u64) -> bool {
+    tick.checked_sub(start).is_none_or(|ticks| ticks >= 20)
+}
 
 /// A second, in milliseconds.
 const SECOND_MS: f64 = 1000.0;
@@ -637,6 +712,16 @@ const OBSERVATION_WINDOW_MS: f64 = 5000.0;
 const MAX_VL: f32 = 200.0;
 
 impl Player {
+    /// The client tick of the packet the game handles now: one server tick may handle many after a
+    /// lag spike. Server ticks for a client that never ended one.
+    pub fn action_tick(&self, server_tick: u64) -> u64 {
+        if self.handled_ticks > 0 {
+            self.handled_ticks
+        } else {
+            server_tick
+        }
+    }
+
     /// The check's violation level at server tick `tick`.
     pub fn vl(&self, config: &Config, check: Check, tick: u64) -> f32 {
         self.vl_at(config, check, tick as f64 * TICK_MS)
@@ -850,9 +935,9 @@ mod tests {
 
     #[test]
     fn player_state_is_bounded_and_compact() {
-        // Keep per-player anticheat state compact (<= 3.5 KiB) and free of heap allocations.
+        // Keep per-player anticheat state compact (<= 6 KiB) and free of heap allocations.
         assert!(
-            std::mem::size_of::<Player>() <= 3584,
+            std::mem::size_of::<Player>() <= 6144,
             "Player size grew to {} bytes",
             std::mem::size_of::<Player>()
         );

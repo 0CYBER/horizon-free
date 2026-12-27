@@ -707,6 +707,7 @@ impl Game<'_> {
             }
             return Ok(true);
         };
+        self.blocks_placed = self.blocks_placed.wrapping_add(1);
         let target = [pos.x, pos.y, pos.z];
         let game_master = self.can_use_game_master_blocks();
         let state = self.lectern_placed(target, state, &stack, game_master)?;

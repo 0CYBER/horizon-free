@@ -34,6 +34,11 @@ impl Game<'_> {
             play.dig_ended();
             stop_dig(play, pos, air, ticks, per_tick)
         };
+        // A STOP too early for a break is judged as well: that is a fast-breaking client's.
+        let ac_events = match decision {
+            StopDig::Break | StopDig::Delay(_) => host.hub.anticheat_dig_stop(conn, pos, per_tick),
+            StopDig::Other | StopDig::Gone => Vec::new(),
+        };
         match decision {
             StopDig::Other => {}
             // Already broken (the guest's own tick dug it out): only the crack goes.
@@ -45,6 +50,9 @@ impl Game<'_> {
                     play.delayed = Some((pos, start));
                 }
             }
+        }
+        for ev in ac_events {
+            self.lan_log_event(ev);
         }
     }
 
@@ -82,6 +90,7 @@ impl Game<'_> {
                     let _ = self.as_guest(conn, |g| {
                         let _ = g.break_block(pos);
                     });
+                    self.guest_dug_out(conn, pos, state, false);
                 }
             }
         }
@@ -91,7 +100,29 @@ impl Game<'_> {
     /// (`destroyBlockProgress(id, pos, -1)`).
     pub(super) fn guest_destroy(&mut self, conn: u32, pos: [i32; 3]) {
         if let Some(gi) = self.guest_index(conn) {
+            let before = self.world.block(pos[0], pos[1], pos[2]);
             let _ = self.guest_destroy_at(gi, conn, pos);
+            self.guest_dug_out(conn, pos, before, false);
+        }
+    }
+
+    /// Tells the anticheat that the digging of `conn` removed the block `before` at `pos`; not
+    /// when a mod or a rule kept it. `at_once`: its START alone broke it.
+    pub(super) fn guest_dug_out(
+        &mut self,
+        conn: u32,
+        pos: [i32; 3],
+        before: crate::game::BlockStateId,
+        at_once: bool,
+    ) {
+        if self.res.facts().is_air(before) || self.world.block(pos[0], pos[1], pos[2]) == before {
+            return;
+        }
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        for event in host.hub.anticheat_block_broken(conn, at_once) {
+            self.lan_log_event(event);
         }
     }
 
@@ -181,8 +212,9 @@ impl Game<'_> {
         let Some(mining) = play.mining.as_ref() else {
             return;
         };
-        let progress =
-            (mining.per_tick * (play.game_ticks - play.dig_start + 1) as f32 * 10.0) as i32;
+        let per_tick = mining.per_tick;
+        let progress = (per_tick * (play.game_ticks - play.dig_start + 1) as f32 * 10.0) as i32;
+        host.hub.anticheat_dig_progress(conn, pos, per_tick);
         self.guest_destroy_stage(conn, pos, progress);
     }
 

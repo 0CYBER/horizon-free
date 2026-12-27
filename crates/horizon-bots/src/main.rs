@@ -112,6 +112,10 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.4.1 server (offline
   --attack-rounds N      stop after N rounds of attacks (each hits every target seen so far once);
                          default no limit
   --no-swing             attack without swinging (a kill aura hiding its swing, for the anticheat's tests)
+  --clicks N             swing at the air N times a second, as steadily as whole client ticks allow
+                         (an autoclicker, for the anticheat's tests); default 0, never
+  --click-jitter F       spread the time between two of those clicks by F of it, as a hand does
+                         (0.15: 15 %); default 0
   --reconnect            join again when the connection is lost (a server restart), until the run ends; prints a
                          JSON line when a bot is back in play (\"ready\": it holds every chunk round it) and when it
                          stops being so (\"lost\"), each with the wall-clock time (unix_ms)
@@ -250,6 +254,9 @@ struct Options {
     attack_after: f64,
     attack_rounds: u32,
     no_swing: bool,
+    /// --clicks and --click-jitter.
+    clicks: f64,
+    click_jitter: f64,
     /// --crits: fight bots alternate jumped critical hits and sweeps at a sword's cooldown.
     crits: bool,
     flood: usize,
@@ -316,6 +323,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         attack_after: 5.0,
         attack_rounds: u32::MAX,
         no_swing: false,
+        clicks: 0.0,
+        click_jitter: 0.0,
         crits: false,
         flood: 100,
         chat_every: 0,
@@ -460,6 +469,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--attack" => o.attack = Some(value),
             "--attack-after" => o.attack_after = value.parse().map_err(|_| number("seconds"))?,
             "--attack-rounds" => o.attack_rounds = value.parse().map_err(|_| number("a number"))?,
+            "--clicks" => o.clicks = value.parse().map_err(|_| number("clicks a second"))?,
+            "--click-jitter" => o.click_jitter = value.parse().map_err(|_| number("a share"))?,
             "--name" => o.name = value,
             "--report" => o.report = Some(value),
             "--capture" => o.capture = Some(value),
@@ -1838,6 +1849,7 @@ fn run_session(
     }
     let mut sequence = 0;
     let mut rounds = 0;
+    let mut clicker = Clicker::new(o.clicks, o.click_jitter);
     let mut random = Random(o.seed ^ (index as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
     let mut survival = o
         .survive_at
@@ -2147,6 +2159,11 @@ fn run_session(
                 bot.attacks.fetch_add(1, Ordering::Relaxed);
             }
         }
+        if !bot.configuring.load(Ordering::SeqCst) {
+            for _ in 0..clicker.tick(&mut random) {
+                send(play::Serverbound::Punch(Empty).encode());
+            }
+        }
         tick += 1;
         if o.far > 0 && joined.elapsed().as_secs_f64() >= o.far_after {
             let dump =
@@ -2205,6 +2222,43 @@ fn run_session(
     // A reader left running would take the next connection's bot offline.
     if (fixture || o.reconnect) && reading.join().is_err() {
         *lock(&bot.error) = Some("fixture reader panicked".into());
+    }
+}
+
+/// Clicks at the air (--clicks): the time between two of them is `period` ticks, spread by `jitter` of it.
+struct Clicker {
+    period: f64,
+    jitter: f64,
+    /// Ticks until the next click.
+    next: f64,
+}
+
+impl Clicker {
+    fn new(per_second: f64, jitter: f64) -> Self {
+        // No rate, no click: the next one never comes.
+        let period = if per_second > 0.0 {
+            20.0 / per_second
+        } else {
+            f64::INFINITY
+        };
+        Self {
+            period,
+            jitter,
+            next: period,
+        }
+    }
+
+    /// The clicks of the next client tick.
+    fn tick(&mut self, random: &mut Random) -> u32 {
+        self.next -= 1.0;
+        let mut clicks = 0;
+        while self.next < 0.0 {
+            // The sum of twelve even draws is close to a normal one, of deviation 1 round 6.
+            let spread = (0..12).map(|_| random.unit()).sum::<f64>() - 6.0;
+            self.next += (self.period * (1.0 + self.jitter * spread)).max(0.1);
+            clicks += 1;
+        }
+        clicks
     }
 }
 
@@ -2986,5 +3040,18 @@ mod tests {
         counters.bytes_out.store(56, Ordering::Relaxed);
         lock(&bot.counters).push(counters);
         assert_eq!((bot.bytes_in(), bot.bytes_out()), (1234, 56));
+    }
+
+    /// --clicks: a steady row keeps its rate to the click, a jittered one keeps it on average, none is none.
+    #[test]
+    fn the_clicker_keeps_its_rate() {
+        let clicks = |rate, jitter| {
+            let mut random = Random(7);
+            let mut clicker = Clicker::new(rate, jitter);
+            (0..2000).map(|_| clicker.tick(&mut random)).sum::<u32>()
+        };
+        assert_eq!(clicks(0.0, 0.0), 0);
+        assert!((1299..=1300).contains(&clicks(13.0, 0.0)));
+        assert!((1260..=1340).contains(&clicks(13.0, 0.15)));
     }
 }
