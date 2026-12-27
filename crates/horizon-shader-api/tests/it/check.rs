@@ -513,6 +513,129 @@ fn texture_reads_have_a_budget() {
     );
 }
 
+const GRADE_OPTIONS: &str = "override saturation: f32 = 1.1;\noverride tonemap: u32 = 1u;\n";
+
+fn grade_warnings(shader: &str) -> Vec<Problem> {
+    let mut files = sample().files;
+    files.insert(GRADE.into(), shader.as_bytes().to_vec());
+    let pack = Pack::from_files(files).unwrap();
+    let (_, warnings) = check::check_with_warnings(&pack).expect("valid shader API 0.2 pack");
+    warnings.into_iter().filter(|p| p.file == GRADE).collect()
+}
+
+fn warning(shader: &str, expected: &str) {
+    let warnings = grade_warnings(shader);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].message.contains(expected), "{warnings:?}");
+}
+
+#[test]
+fn a_loop_without_a_proven_bound_is_advisory() {
+    for body in [
+        "var i = 0u; while i < tonemap { i++; }",
+        "for (var i = 0u; i < tonemap; i++) {}",
+        "for (var i = 0; i < 4; i++) { i += 1; }",
+        "for (var i: i32 = 2147483646; i <= 2147483647; i++) {}",
+    ] {
+        let shader = format!(
+            "{GRADE_OPTIONS}fn post(input: PostInput) -> vec4<f32> {{\n    {body}\n    return input.color;\n}}\n"
+        );
+        warning(&shader, "cannot bound this loop");
+    }
+    // Only Horizon's helper promises the renderer's per-cell limit.
+    let shader = "fn ray_lights_near(p: vec3<f32>) -> vec2<u32> { return vec2<u32>(u32(p.x)); }
+fn post(input: PostInput) -> vec4<f32> {
+    let near = ray_lights_near(input.color.rgb);
+    var color = input.color;
+    for (var i = 0u; i < near.y; i++) { color *= 0.5; }
+    return color;
+}
+";
+    warning(
+        &format!("{GRADE_OPTIONS}{shader}"),
+        "cannot bound this loop",
+    );
+}
+
+#[test]
+fn sampling_cost_follows_the_loops_that_actually_run() {
+    // 7 × 7 reads, then 15 on either branch. The renderer itself also
+    // reads the input color and depth, outside the pack's function.
+    let shader = "const taps: i32 = 7;
+fn tap(x: i32, y: i32) -> vec4<f32> {
+    return textureLoad(previous, vec2<i32>(x, y), 0);
+}
+fn post(input: PostInput) -> vec4<f32> {
+    var color = input.color;
+    for (var x = 0; x < taps; x++) {
+        for (var y = 0; y < taps; y++) { color += tap(x, y); }
+    }
+    if input.uv.x > 0.5 {
+        for (var j = 14; j >= 0; j--) { color += textureLoad(previous, vec2<i32>(0, j), 0); }
+    } else {
+        for (var j = 0; 30 > j; j += 2) { color += tap(j, 0); }
+    }
+    return color / 65.0;
+}
+";
+    let shader = format!("{GRADE_OPTIONS}{shader}");
+    assert!(
+        grade_warnings(&shader).is_empty(),
+        "exactly 64 texture reads"
+    );
+    for init in ["for (var j = 15;", "var j = 14; j = 15; for (;"] {
+        warning(
+            &shader.replace("for (var j = 14;", init),
+            "65 texture reads after expanding calls and loops",
+        );
+    }
+}
+
+#[test]
+fn an_early_return_skips_the_following_texture_read() {
+    let shader = "fn tap(k: i32) -> vec4<f32> {
+    if k > 30 { return textureLoad(previous, vec2<i32>(k, 0), 0); }
+    return textureLoad(previous, vec2<i32>(0, k), 0);
+}
+fn post(input: PostInput) -> vec4<f32> {
+    var color = input.color;
+    for (var i = 0; i < 64; i++) { color += tap(i); }
+    return color / 65.0;
+}
+";
+    let shader = format!("{GRADE_OPTIONS}{shader}");
+    assert!(
+        grade_warnings(&shader).is_empty(),
+        "one texture read per call"
+    );
+    warning(
+        &shader.replace("i < 64", "i < 65"),
+        "65 texture reads after expanding calls and loops",
+    );
+}
+
+#[test]
+fn each_helper_invocation_counts_toward_the_budgets() {
+    let reads = "    color += tap();\n".repeat(65);
+    warning(
+        &format!(
+            "{GRADE_OPTIONS}fn tap() -> vec4<f32> {{ return textureLoad(previous, vec2<i32>(0), 0); }}\n\
+             fn post(input: PostInput) -> vec4<f32> {{\n    var color = input.color;\n{reads}    return color;\n}}\n"
+        ),
+        "65 texture reads after expanding calls and loops",
+    );
+
+    let work = "    value += 1.0;\n".repeat(100);
+    let calls = "    value += grade(input.color.r);\n".repeat(200);
+    warning(
+        &format!(
+            "{GRADE_OPTIONS}fn grade(start: f32) -> f32 {{\n    var value = start;\n{work}    return value;\n}}\n\
+             fn post(input: PostInput) -> vec4<f32> {{\n    var value = 0.0;\n{calls}    return input.color + vec4<f32>(value);\n}}\n"
+        ),
+        "expressions after expanding calls and loops",
+    );
+}
+
 #[test]
 fn reads_follows_the_stage_function_through_its_calls() {
     let material = |text: &str| {

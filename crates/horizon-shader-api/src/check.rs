@@ -23,6 +23,8 @@ use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+mod budget;
+
 /// naga expressions a stage may hold, over all its functions: a traced material stage holds
 /// about 21 000 with the `[ray_tracing]` prelude counted in.
 pub const MAX_EXPRESSIONS: usize = 24_000;
@@ -31,7 +33,7 @@ pub const MAX_TEXTURE_READS: usize = 64;
 
 /// What is wrong, and where: a file of the pack, with the line and column
 /// when known (0 when not).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Problem {
     pub file: String,
     pub line: usize,
@@ -525,6 +527,21 @@ fn decode_png_within(
 /// its type in some stage, or is read by a manifest key that does not require a WGSL override.
 /// Returns every problem found.
 pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
+    check_pack(pack, None)
+}
+
+/// The SDK check also estimates the work done by pack functions. These hints do
+/// not change the stage limits or run when the game, launcher or registry calls [check].
+pub fn check_with_warnings(pack: &Pack) -> Result<(Report, Vec<Problem>), Vec<Problem>> {
+    let mut warnings = Vec::new();
+    let report = check_pack(pack, Some(&mut warnings))?;
+    Ok((report, warnings))
+}
+
+fn check_pack(
+    pack: &Pack,
+    mut warnings: Option<&mut Vec<Problem>>,
+) -> Result<Report, Vec<Problem>> {
     let m = &pack.manifest;
     let stages = m
         .sky
@@ -548,7 +565,7 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
         .chain(m.entity.iter().map(|s| (StageKind::Entity, s, None)));
     let (mut checked, mut problems) = (Vec::new(), Vec::new());
     for (kind, stage, at) in stages {
-        match check_entry(pack, kind, &stage.file, at) {
+        match check_entry(pack, kind, &stage.file, at, warnings.as_deref_mut()) {
             Ok(mut c) => {
                 c.label = stage.name.clone().unwrap_or_else(|| stage.file.clone());
                 checked.push(c);
@@ -664,7 +681,7 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
 
 /// Builds and checks one stage of `pack` from its file.
 pub fn check_stage(pack: &Pack, kind: StageKind, file: &str) -> Result<CheckedStage, Vec<Problem>> {
-    check_entry(pack, kind, file, None)
+    check_entry(pack, kind, file, None, None)
 }
 
 /// `check_stage` of the entry `at` of the stage's list (`stages::entry`): two `[[post]]`
@@ -674,6 +691,7 @@ fn check_entry(
     kind: StageKind,
     file: &str,
     at: Option<usize>,
+    mut warnings: Option<&mut Vec<Problem>>,
 ) -> Result<CheckedStage, Vec<Problem>> {
     // First without the entry points, so a missing or mistyped stage function
     // is reported as such rather than as a call that doesn't resolve.
@@ -749,6 +767,16 @@ fn check_entry(
     let composed = compose_traced(pack, kind, file, at, Build::default());
     let module = parse(&composed)?;
     let info = validate(&module, &composed, Capabilities::default())?;
+    // One hint per stage, even when the same code is built for several devices.
+    let mut advise = |module: &naga::Module, source: &Composed| {
+        if let Some(out) = warnings.as_deref_mut()
+            && let Some(warning) = budget::warning(module, source)
+        {
+            out.push(warning);
+            warnings = None;
+        }
+    };
+    advise(&module, &composed);
     let mut problems = sampled_data(&module, &info, &composed, &pack.manifest);
     if kind == StageKind::Material {
         let what = "a kept resource: it runs in a vertex shader, which reads none, and casts the \
@@ -795,6 +823,7 @@ fn check_entry(
             }
             let capabilities = Capabilities::default() | Capabilities::RAY_QUERY;
             let info = validate(&module, &composed, capabilities)?;
+            advise(&module, &composed);
             if kind == StageKind::Material {
                 // The scene's bindings, the entity layer's last, and the light sources'.
                 let reached = [
@@ -824,7 +853,7 @@ fn check_entry(
         None => None,
     };
     // Only Horizon's functions differ from what is translated below, so it isn't translated again.
-    let float_atomics = |scene: bool| -> Result<Option<naga::Module>, Vec<Problem>> {
+    let mut float_atomics = |scene: bool| -> Result<Option<naga::Module>, Vec<Problem>> {
         let build = Build {
             scene,
             float_atomics: true,
@@ -839,6 +868,7 @@ fn check_entry(
         };
         let capabilities = Capabilities::default() | Capabilities::SHADER_FLOAT32_ATOMIC | rays;
         validate(&module, &composed, capabilities)?;
+        advise(&module, &composed);
         Ok(Some(module))
     };
     let float_atomics = match float_atomics(false)? {
@@ -1733,12 +1763,7 @@ pub fn cost(module: &naga::Module) -> (usize, usize) {
         reads += f
             .expressions
             .iter()
-            .filter(|(_, e)| {
-                matches!(
-                    e,
-                    naga::Expression::ImageSample { .. } | naga::Expression::ImageLoad { .. }
-                )
-            })
+            .filter(|(_, e)| budget::is_read(e))
             .count();
     }
     (expressions, reads)

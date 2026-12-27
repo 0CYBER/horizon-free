@@ -869,7 +869,12 @@ pub fn markdown() -> String {
          16); the game then refuses the pack with the device's error.\n\
          - {} KiB per WGSL file, {} MiB per pack, besides {} MiB of `[[resource]]` files.\n\
          - Per stage: {MAX_EXPRESSIONS} naga expressions over all its functions, {MAX_TEXTURE_READS} texture reads (samples,\n  \
-         gathers and loads, the prelude's included).\n\n\
+         gathers and loads, the prelude's included).\n\
+         - The stage limits count the written shader. `horizon-shader check` also estimates work per pack function after\n  \
+         expanding calls and loops. It warns when that estimate exceeds the same counts or a loop has no proven bound.\n  \
+         Warnings appear separately in `--json` output and do not prevent loading or publishing an API 0.2 pack.\n  \
+         Sequential loops add, nested loops multiply and branches count the more expensive path. The estimate counts\n  \
+         one pass through Horizon's device-dependent ray traversal and atomic retry loops.\n\n\
          ## The check\n\n\
          A pack runs only after it passes `horizon_shader_api::check` (the game when it loads a pack, the launcher before it\n\
          installs one, the registry's CI): each stage is parsed and validated by naga, checked against its signature and\n\

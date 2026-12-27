@@ -3,6 +3,7 @@
 //! - `new <dir> [--template post|sky|material] [--name "Name"]`: a pack from a template.
 //! - `check <pack>... [--json]`: the check the game, the launcher and the registry run.
 //! - `pack <dir> [--out <file.hshader>]`: check, then write the reproducible `.hshader`.
+use horizon_shader_api::check::check_with_warnings;
 use horizon_shader_api::{EXTENSION, MANIFEST, Pack, Problem, check, package::sha256_hex};
 use serde::Serialize;
 use std::{path::Path, process::ExitCode};
@@ -136,14 +137,6 @@ struct StageJson {
 }
 
 #[derive(Serialize)]
-struct ProblemJson {
-    file: String,
-    line: usize,
-    column: usize,
-    message: String,
-}
-
-#[derive(Serialize)]
 struct CheckJson {
     path: String,
     ok: bool,
@@ -153,7 +146,9 @@ struct CheckJson {
     /// The file's own SHA-256 (a `.hshader`), else the reproducible package's.
     sha256: Option<String>,
     stages: Vec<StageJson>,
-    problems: Vec<ProblemJson>,
+    problems: Vec<Problem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<Problem>,
 }
 
 /// Reads and checks the pack at `path`.
@@ -167,8 +162,9 @@ fn check_one(path: &Path) -> CheckJson {
         sha256: None,
         stages: Vec::new(),
         problems: Vec::new(),
+        warnings: Vec::new(),
     };
-    let problem = |message: String| ProblemJson {
+    let problem = |message: String| Problem {
         file: path.display().to_string(),
         line: 0,
         column: 0,
@@ -189,8 +185,9 @@ fn check_one(path: &Path) -> CheckJson {
     } else {
         std::fs::read(path).ok().map(|b| sha256_hex(&b))
     };
-    match check(&pack) {
-        Ok(report) => {
+    match check_with_warnings(&pack) {
+        Ok((report, warnings)) => {
+            out.warnings = warnings;
             out.ok = true;
             out.stages = report
                 .stages
@@ -204,24 +201,7 @@ fn check_one(path: &Path) -> CheckJson {
                 })
                 .collect();
         }
-        Err(problems) => {
-            out.problems = problems
-                .into_iter()
-                .map(
-                    |Problem {
-                         file,
-                         line,
-                         column,
-                         message,
-                     }| ProblemJson {
-                        file,
-                        line,
-                        column,
-                        message,
-                    },
-                )
-                .collect();
-        }
+        Err(problems) => out.problems = problems,
     }
     out
 }
@@ -255,11 +235,7 @@ fn print_result(r: &CheckJson) {
     if !r.ok {
         println!("{what}: FAILED");
         for p in &r.problems {
-            if p.line == 0 {
-                println!("  {}: {}", p.file, p.message);
-            } else {
-                println!("  {}:{}:{}: {}", p.file, p.line, p.column, p.message);
-            }
+            println!("  {p}");
         }
         return;
     }
@@ -269,6 +245,9 @@ fn print_result(r: &CheckJson) {
             "  {:<9} {:<28} {:>6} expressions, {} texture reads",
             s.stage, s.label, s.expressions, s.texture_reads
         );
+    }
+    for warning in &r.warnings {
+        println!("  warning: {warning}");
     }
     if let Some(sha) = &r.sha256 {
         println!("  sha256 {sha}");

@@ -1111,6 +1111,11 @@ Each `[[options]]` entry sets the WGSL `override` of the same name when the pipe
 - 256 KiB per WGSL file, 8 MiB per pack, besides 64 MiB of `[[resource]]` files.
 - Per stage: 24000 naga expressions over all its functions, 64 texture reads (samples,
   gathers and loads, the prelude's included).
+- The stage limits count the written shader. `horizon-shader check` also estimates work per pack function after
+  expanding calls and loops. It warns when that estimate exceeds the same counts or a loop has no proven bound.
+  Warnings appear separately in `--json` output and do not prevent loading or publishing an API 0.2 pack.
+  Sequential loops add, nested loops multiply and branches count the more expensive path. The estimate counts
+  one pass through Horizon's device-dependent ray traversal and atomic retry loops.
 
 ## The check
 

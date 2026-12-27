@@ -142,6 +142,29 @@ fn packs_and_checks_the_package() {
     assert_eq!(report[0]["sha256"], sha.as_str());
     assert_eq!(report[0]["stages"][0]["stage"], "post");
 
+    // A dynamic loop is advisory. The package must still load and check successfully.
+    std::fs::write(
+        dir.join("post.wgsl"),
+        "override saturation: f32 = 1.15;\n\
+         fn post(input: PostInput) -> vec4<f32> {\n\
+             var color = input.color;\n\
+             for (var i = 0; f32(i) < saturation; i++) { color *= 0.95; }\n\
+             return color;\n}\n",
+    )
+    .unwrap();
+    let path = root.join("dynamic.hshader");
+    let package = path.to_str().unwrap();
+    assert!(run(&["pack", dir_s, "--out", package]).0);
+    check(&Pack::read(&path).unwrap()).unwrap();
+    let (ok, text) = run(&["check", package]);
+    assert!(ok && text.contains("warning: post.wgsl:"), "{text}");
+    let (ok, json) = run(&["check", package, "--json"]);
+    assert!(ok, "{json}");
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report[0]["ok"], true);
+    assert_eq!(report[0]["problems"], serde_json::json!([]));
+    assert_eq!(report[0]["warnings"][0]["file"], "post.wgsl");
+
     std::fs::write(
         dir.join("post.wgsl"),
         "fn post(input: PostInput) -> vec4<f32> { return input.color }\n",
