@@ -3136,6 +3136,42 @@ mod tests {
         }
     }
 
+    fn clear_target(
+        view: &wgpu::TextureView,
+        color: wgpu::Color,
+    ) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(color),
+                store: wgpu::StoreOp::Store,
+            },
+        })
+    }
+
+    fn clear_pass<'a>(
+        encoder: &'a mut wgpu::CommandEncoder,
+        label: &str,
+        targets: &[Option<wgpu::RenderPassColorAttachment<'_>>],
+        depth: &wgpu::TextureView,
+    ) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: targets,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        })
+    }
+
     fn read_buffer_u32(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -3447,27 +3483,12 @@ mod tests {
             );
             assert_eq!(calls, Some(2));
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Phase 1 color"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Phase 1 color",
+                    &[clear_target(&color_view, wgpu::Color::BLACK)],
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 terrain.draw_passes(
                     &mut rpass,
@@ -3552,27 +3573,12 @@ mod tests {
         );
         assert_eq!(calls, Some(2));
         {
-            let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Visbuffer ID pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &vis_view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
+            let mut rpass = clear_pass(
+                &mut enc,
+                "Visbuffer ID pass",
+                &[clear_target(&vis_view, wgpu::Color::TRANSPARENT)],
+                &depth_view,
+            );
             rpass.set_bind_group(0, &group0, &[]);
             terrain.draw_passes(
                 &mut rpass,
@@ -4261,27 +4267,12 @@ mod tests {
         let (ref_color, ref_vis) = {
             let mut enc = device.create_command_encoder(&Default::default());
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Ref color"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Ref color",
+                    &[clear_target(&color_view, wgpu::Color::BLACK)],
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
                 for pipe in [&ref_opaque, &ref_cutout] {
@@ -4293,27 +4284,12 @@ mod tests {
                 }
             }
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Ref vis"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &vis_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Ref vis",
+                    &[clear_target(&vis_view, wgpu::Color::TRANSPARENT)],
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
                 for pipe in [&ref_vis_opaque, &ref_vis_cutout] {
@@ -4420,27 +4396,12 @@ mod tests {
                     "both page 0 and page 1 must be active"
                 );
                 {
-                    let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh opaque-only vis"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &vis_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(0.0),
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        ..Default::default()
-                    });
+                    let mut rpass = clear_pass(
+                        &mut enc,
+                        "Mesh opaque-only vis",
+                        &[clear_target(&vis_view, wgpu::Color::TRANSPARENT)],
+                        &depth_view,
+                    );
                     rpass.set_bind_group(0, &group0, &[]);
                     rpass.set_pipeline(&terrain.vis_opaque);
                     for &page in terrain.active_pages() {
@@ -4506,27 +4467,12 @@ mod tests {
             {
                 let mut enc = device.create_command_encoder(&Default::default());
                 {
-                    let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh full color"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &color_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(0.0),
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        ..Default::default()
-                    });
+                    let mut rpass = clear_pass(
+                        &mut enc,
+                        "Mesh full color",
+                        &[clear_target(&color_view, wgpu::Color::BLACK)],
+                        &depth_view,
+                    );
                     rpass.set_bind_group(0, &group0, &[]);
                     terrain.draw_passes(
                         &mut rpass,
@@ -4536,27 +4482,12 @@ mod tests {
                     );
                 }
                 {
-                    let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh full vis"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &vis_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(0.0),
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        ..Default::default()
-                    });
+                    let mut rpass = clear_pass(
+                        &mut enc,
+                        "Mesh full vis",
+                        &[clear_target(&vis_view, wgpu::Color::TRANSPARENT)],
+                        &depth_view,
+                    );
                     rpass.set_bind_group(0, &group0, &[]);
                     terrain.draw_passes(
                         &mut rpass,
@@ -5179,27 +5110,12 @@ mod tests {
             );
             assert_eq!(calls, Some(2));
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Phase 1 cutout order render"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Phase 1 cutout order render",
+                    &[clear_target(&color_view, wgpu::Color::BLACK)],
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 terrain.draw_passes(
                     &mut rpass,
@@ -5294,18 +5210,7 @@ mod tests {
             enc.clear_buffer(&pg.active_slices, 0, None);
             // Clear depth to 0.0 (reversed-Z far plane) so Hi-Z reports all candidates visible.
             {
-                let _rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Clear depth for empty Hi-Z"),
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let _rpass = clear_pass(&mut enc, "Clear depth for empty Hi-Z", &[], &depth_view);
             }
             cull.build_hiz(&mut enc, None);
             let hiz = cull.hiz_read_group().expect("hiz read group");
@@ -5313,27 +5218,12 @@ mod tests {
                 .store
                 .run_phase2_hiz(&mut enc, |p| (p == 0).then_some(&group1), hiz, None);
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Phase 2 cutout order render"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Phase 2 cutout order render",
+                    &[clear_target(&color_view, wgpu::Color::BLACK)],
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 terrain.draw_passes(
                     &mut rpass,
@@ -5844,38 +5734,15 @@ mod tests {
         {
             let mut enc = device.create_command_encoder(&Default::default());
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Pack parity ref"),
-                    color_attachments: &[
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &color_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &surface_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Pack parity ref",
+                    &[
+                        clear_target(&color_view, wgpu::Color::BLACK),
+                        clear_target(&surface_view, wgpu::Color::TRANSPARENT),
                     ],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 rpass.set_bind_group(1, &page0_group, &[]);
                 layers.bind(&mut rpass);
@@ -5930,38 +5797,15 @@ mod tests {
                 .expect("prepare_gpu_cull_frame must succeed");
             assert!(calls > 0, "expected active mesh pages");
             {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Pack parity mesh"),
-                    color_attachments: &[
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &color_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
-                        Some(wgpu::RenderPassColorAttachment {
-                            view: &surface_view,
-                            resolve_target: None,
-                            depth_slice: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        }),
+                let mut rpass = clear_pass(
+                    &mut enc,
+                    "Pack parity mesh",
+                    &[
+                        clear_target(&color_view, wgpu::Color::BLACK),
+                        clear_target(&surface_view, wgpu::Color::TRANSPARENT),
                     ],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
+                    &depth_view,
+                );
                 rpass.set_bind_group(0, &group0, &[]);
                 layers.bind(&mut rpass);
                 let draw_pipe = |pass: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline| {
