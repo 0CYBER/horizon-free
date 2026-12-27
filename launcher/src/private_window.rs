@@ -1,6 +1,6 @@
 //! Add another Microsoft account: the device code page (microsoft.com/link) goes ahead with the
 //! account the browser is signed in to, and the device code flow has no way to ask for a picker.
-//! A private window has no Microsoft session, so the player signs in with the account they choose.
+//! A private window doesn't share the player's ordinary browser session.
 //! This finds the player's default browser and opens a URL in its private window. No Azure app
 //! change is involved (#3786).
 //!
@@ -11,9 +11,6 @@ use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-
-/// Signs the player out of Microsoft in their normal browser, for "Use a different Microsoft account".
-pub const LOGOUT_URL: &str = "https://login.live.com/logout.srf";
 
 /// A browser that has a private-window flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,16 +219,20 @@ pub fn detected() -> Option<&'static Detected> {
     DETECTED.get_or_init(detect).as_ref()
 }
 
-/// Opens `url` (https only) in the default browser's private window.
+/// Requests a private window for `url` (https only). Starting the browser doesn't tell us
+/// whether it actually showed the page, so the link must remain available either way.
 pub fn open(url: &str) -> io::Result<()> {
+    open_with(url, detected)
+}
+
+fn open_with<'a>(url: &str, detect: impl FnOnce() -> Option<&'a Detected>) -> io::Result<()> {
     if !url.starts_with("https://") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not an https link",
         ));
     }
-    let detected =
-        detected().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no browser"))?;
+    let detected = detect().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no browser"))?;
     let launch = launch(detected, url);
     let mut child = Command::new(PathBuf::from(&launch.program))
         .args(&launch.args)
@@ -384,6 +385,22 @@ mod tests {
         // Never chosen: the system default.
         assert_eq!(macos_https_handler(&json!({ "LSHandlers": [] })), None);
         assert_eq!(macos_https_handler(&json!({})), None);
+    }
+
+    #[test]
+    fn unavailable_private_windows_return_errors_for_manual_sign_in() {
+        let uri = "https://example.invalid/verify";
+        let dir = tempfile::tempdir().unwrap();
+        let missing = found(
+            Browser::Firefox,
+            Target::Program(dir.path().join("missing").to_string_lossy().into_owned()),
+        );
+        for browser in [None, Some(&missing)] {
+            assert_eq!(
+                open_with(uri, || browser).unwrap_err().kind(),
+                io::ErrorKind::NotFound
+            );
+        }
     }
 
     #[test]

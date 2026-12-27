@@ -1015,6 +1015,23 @@ fn a_busy_microsoft_does_not_end_the_sign_in() {
 }
 
 #[test]
+fn an_expired_code_never_reaches_the_token_endpoint() {
+    let (m, ep) = mock(|_| {});
+    let mut code = device_code(&ep, "test-client").unwrap();
+    code.expires_at = now();
+    assert_eq!(
+        wait_for_sign_in(&ep, "test-client", &code, &|| false).unwrap_err(),
+        "The sign-in code expired. Start again."
+    );
+    assert!(!m
+        .lock()
+        .unwrap()
+        .log
+        .iter()
+        .any(|(_, path, _)| path == "/ms/token"));
+}
+
+#[test]
 fn cancelling_stops_the_wait() {
     let (_, ep) = mock(|m| m.pending = 100);
     let code = device_code(&ep, "test-client").unwrap();

@@ -79,31 +79,169 @@ pub(super) fn sign_in_button(id: &'static str, t: &Theme) -> Stateful<Div> {
         )
 }
 
-/// How long the logout page gets before the code page opens after it.
-const LOGOUT_WAIT: Duration = Duration::from_millis(2500);
+/// Even a browser that started may not have shown the page. Always offer the manual path.
+pub(super) fn account_hint() -> &'static str {
+    tr("For another account, open this link in a private window, a different browser or on another device.")
+}
 
-/// Whether the player's default browser has a private window to open the code page in. The
-/// first call asks the system (`begin_sign_in` warms it).
 pub(super) fn has_private_window() -> bool {
     horizon_launcher::private_window::detected().is_some()
 }
 
-/// Opens the code page in the default browser's private window, where no Microsoft account is
-/// signed in; in the normal window if the browser can't be started.
-pub(super) fn open_private(uri: &str, cx: &mut App) {
-    if horizon_launcher::private_window::open(uri).is_err() {
-        cx.open_url(uri);
+/// The only parts of a device code that belong in the browser or clipboard.
+#[derive(Clone, Copy)]
+struct Verification<'a> {
+    uri: &'a str,
+    user_code: &'a str,
+    expires_at: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CodeAction {
+    Open,
+    Private,
+    CopyLink,
+    CopyCode,
+}
+
+#[derive(Debug, PartialEq)]
+enum Response<'a> {
+    Open(&'a str),
+    Copy(&'a str),
+    PrivateFailed,
+    None,
+}
+
+impl CodeAction {
+    /// Resolve at click time, not when the panel was drawn. A cancelled, expired or completed
+    /// sign-in must never send a page or code to the desktop.
+    fn apply<'a>(
+        self,
+        page: Option<Verification<'a>>,
+        now: u64,
+        private: impl FnOnce(&str) -> std::io::Result<()>,
+    ) -> Response<'a> {
+        let Some(page) = page.filter(|p| now < p.expires_at) else {
+            return Response::None;
+        };
+        match self {
+            Self::Open => Response::Open(page.uri),
+            Self::Private => match private(page.uri) {
+                Ok(()) => Response::None,
+                Err(_) => Response::PrivateFailed,
+            },
+            Self::CopyLink => Response::Copy(page.uri),
+            Self::CopyCode => Response::Copy(page.user_code),
+        }
+    }
+
+    pub(super) fn click(
+        self,
+        cx: &mut Context<Launcher>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let launcher = cx.entity().downgrade();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = launcher.update(cx, |this, cx| {
+                let current = this.sign_in.as_ref().map(SignIn::state);
+                let page = match &current {
+                    Some(SignInState::Code(code)) if current == this.sign_in_state => {
+                        Some(Verification {
+                            uri: &code.verification_uri,
+                            user_code: &code.user_code,
+                            expires_at: code.expires_at,
+                        })
+                    }
+                    _ => None,
+                };
+                match self.apply(
+                    page,
+                    account::session::now_secs(),
+                    horizon_launcher::private_window::open,
+                ) {
+                    Response::Open(uri) => cx.open_url(uri),
+                    // GPUI doesn't confirm clipboard writes. Don't announce success or echo the code.
+                    Response::Copy(text) => copy_to_clipboard_quietly(
+                        cx,
+                        gpui::ClipboardItem::new_string(text.to_owned()),
+                    ),
+                    Response::PrivateFailed => {
+                        glass_toast::say(tr("Could not open a private window."))
+                    }
+                    Response::None => {}
+                }
+            });
+        }
     }
 }
 
-/// "Use a different Microsoft account": Microsoft's logout page first, then the code page, in
-/// the player's normal browser.
-pub(super) fn use_different_account(uri: &str, cx: &mut App) {
-    cx.open_url(horizon_launcher::private_window::LOGOUT_URL);
-    let uri = uri.to_owned();
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(LOGOUT_WAIT).await;
-        cx.update(|cx| cx.open_url(&uri));
-    })
-    .detach();
+#[cfg(test)]
+mod tests {
+    use super::{CodeAction::*, Response, Verification};
+
+    const PAGE: Verification<'static> = Verification {
+        uri: "https://example.invalid/verify?lang=fr&flow=2",
+        user_code: "Q7ZX-1234",
+        expires_at: 300,
+    };
+
+    #[test]
+    fn only_a_deliberate_normal_open_uses_the_signed_in_browser() {
+        use horizon_launcher::private_window::{launch, Browser, Detected, Target};
+
+        let browser = Detected {
+            browser: Browser::Firefox,
+            target: Target::Program("firefox".into()),
+        };
+        let mut command = None;
+        let result = Private.apply(Some(PAGE), 299, |uri| {
+            command = Some(launch(&browser, uri));
+            Ok(())
+        });
+        assert_eq!(
+            command.unwrap().args,
+            [
+                "--private-window",
+                "https://example.invalid/verify?lang=fr&flow=2"
+            ]
+        );
+        assert_eq!(result, Response::None);
+        assert_eq!(
+            Open.apply(Some(PAGE), 299, |_| panic!("unexpected private browser")),
+            Response::Open(PAGE.uri)
+        );
+    }
+
+    #[test]
+    fn private_failure_leaves_the_current_link_and_code_for_manual_entry() {
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            assert_eq!(
+                Private.apply(Some(PAGE), 299, |_| Err(kind.into())),
+                Response::PrivateFailed
+            );
+        }
+        let no_private = |_: &str| panic!("copy opened a browser");
+        assert_eq!(
+            CopyLink.apply(Some(PAGE), 299, no_private),
+            Response::Copy(PAGE.uri)
+        );
+        assert_eq!(
+            CopyCode.apply(Some(PAGE), 299, no_private),
+            Response::Copy("Q7ZX-1234")
+        );
+    }
+
+    #[test]
+    fn cancellation_and_expiry_revoke_every_code_action() {
+        for action in [Open, Private, CopyLink, CopyCode] {
+            for (page, now) in [(None, 299), (Some(PAGE), 300)] {
+                assert_eq!(
+                    action.apply(page, now, |_| panic!("opened stale page")),
+                    Response::None
+                );
+            }
+        }
+    }
 }

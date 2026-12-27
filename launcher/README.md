@@ -570,8 +570,11 @@ The window, the command line and the MCP server all call the same core, `src/bac
 The launcher starts the game only while a Microsoft account that owns Minecraft: Java Edition is
 signed in, as other launchers do: without one, Play (Home, instances, `horizon-launcher play`, the
 MCP's `play`) says "Sign in with a Microsoft account that owns Minecraft: Java Edition to play"
-and starts nothing. Settings → Accounts signs in: the launcher shows a code, you enter it at
-microsoft.com/link, and the launcher checks that the account owns the game. It asks again at every
+and starts nothing. In Settings → Accounts, enter the code at the link shown. **Open link** uses
+your usual browser. For a different account, choose **Open in private window**. If that's unavailable
+or doesn't work, copy or type the link in a private window, another browser or on another device
+and enter the same code. You don't need to sign out of your browser.
+The launcher checks that the account owns the game. It asks again at every
 Play, with the token renewal; with no network the last answer stands, and a "doesn't own" blocks
 at once. The account that plays must own the game itself, and it plays online-mode servers under
 your own name and skin, LAN and offline-mode servers too. The game binary started directly (`horizon-client`,

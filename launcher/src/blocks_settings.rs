@@ -1076,6 +1076,7 @@ impl Launcher {
         &self,
         cx: &mut Context<Self>,
     ) -> (String, Div, Option<AnyElement>) {
+        use microsoft::CodeAction;
         let t = self.theme;
         let configured = account::client_id().is_some();
         let busy = matches!(
@@ -1095,26 +1096,39 @@ impl Launcher {
                     &[("link", &code.verification_uri)],
                 ))
                 .child(
-                    text(theme::HEADING)
-                        .font_family(theme::MONO)
-                        .text_color(t.ink)
-                        .child(code.user_code.clone()),
-                )
-                .when(!microsoft::has_private_window(), |col| {
-                    col.child(tr("Open this link in a private window to pick another account."))
-                })
-                .child({
-                    let uri = code.verification_uri.clone();
-                    div().flex().child(
-                        button(
-                            "sign-in-other",
-                            "Use a different Microsoft account",
-                            Kind::Ghost,
-                            &t,
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            text(theme::HEADING)
+                                .font_family(theme::MONO)
+                                .text_color(t.ink)
+                                .child(code.user_code.clone()),
                         )
-                        .on_click(move |_, _, cx| microsoft::use_different_account(&uri, cx)),
-                    )
-                }),
+                        .child(
+                            button("sign-in-copy", "Copy code", Kind::Secondary, &t)
+                                .on_click(CodeAction::CopyCode.click(cx)),
+                        ),
+                )
+                .child(microsoft::account_hint())
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(4.))
+                        .when(microsoft::has_private_window(), |row| {
+                            row.child(
+                                button("sign-in-private", "Open in private window", Kind::Secondary, &t)
+                                    .on_click(CodeAction::Private.click(cx)),
+                            )
+                        })
+                        .child(
+                            button("sign-in-copy-link", "Copy link", Kind::Secondary, &t)
+                                .on_click(CodeAction::CopyLink.click(cx)),
+                        ),
+                ),
             Some(SignInState::Done(Ok(a))) => {
                 div().child(trf("Signed in as {name}.", &[("name", &a.name)]))
             }
@@ -1150,43 +1164,15 @@ impl Launcher {
         };
         let action = if !configured {
             None
-        } else if let Some(SignInState::Code(code)) = &self.sign_in_state {
-            let (uri, user_code) = (code.verification_uri.clone(), code.user_code.clone());
-            let (private_uri, link_uri) = (uri.clone(), uri.clone());
-            // A private window picks the account; without one the link is for the player to carry over.
-            let private = if microsoft::has_private_window() {
-                button(
-                    "sign-in-private",
-                    "Open in private window",
-                    Kind::Secondary,
-                    &t,
-                )
-                .on_click(move |_, _, cx| microsoft::open_private(&private_uri, cx))
-            } else {
-                button("sign-in-copy-link", "Copy link", Kind::Secondary, &t).on_click(
-                    move |_, _, cx| {
-                        copy_to_clipboard(cx, gpui::ClipboardItem::new_string(link_uri.clone()))
-                    },
-                )
-            };
+        } else if matches!(self.sign_in_state, Some(SignInState::Code(_))) {
             Some(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(4.))
                     .child(
-                        button("sign-in-copy", "Copy code", Kind::Secondary, &t).on_click(
-                            move |_, _, cx| {
-                                copy_to_clipboard(
-                                    cx,
-                                    gpui::ClipboardItem::new_string(user_code.clone()),
-                                )
-                            },
-                        ),
-                    )
-                    .child(private)
-                    .child(
                         button("sign-in-open", "Open link", Kind::Secondary, &t)
-                            .on_click(move |_, _, cx| cx.open_url(&uri)),
+                            .on_click(CodeAction::Open.click(cx)),
                     )
                     .child(
                         button("sign-in-cancel", "Cancel", Kind::Ghost, &t).on_click(cx.listener(
