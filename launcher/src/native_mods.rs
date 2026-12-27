@@ -7,11 +7,10 @@ use crate::instances::Instance;
 use crate::rust_toolchain::{self, Toolchain};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use horizon_platform::mod_package::dependencies;
 use horizon_platform::mod_package::mod_surface;
@@ -41,6 +40,7 @@ mod mixins_patch;
 mod package;
 mod patch;
 mod picker;
+mod pipe;
 mod prebuilt;
 pub mod prepare_first;
 pub mod sdk_cache;
@@ -1589,7 +1589,7 @@ fn run_verbose(
                 write_verbose_line(kept);
             }
         },
-        None::<fn(std::process::ChildStdout)>,
+        None::<fn(pipe::Reader)>,
     )
     .map_err(|e| e.error)
 }
@@ -1604,7 +1604,7 @@ fn run_checked_streaming(
     what: &str,
     verbose: bool,
     line: impl FnMut(&str),
-    on_stdout: impl FnOnce(std::process::ChildStdout) + Send,
+    on_stdout: impl FnOnce(pipe::Reader) + Send,
 ) -> Result<(), Ran> {
     run_checked_inner(
         cmd,
@@ -1624,7 +1624,7 @@ fn run_checked_inner(
     what: &str,
     mut line: impl FnMut(&str),
     mut mirror: impl FnMut(&str),
-    on_stdout: Option<impl FnOnce(std::process::ChildStdout) + Send>,
+    on_stdout: Option<impl FnOnce(pipe::Reader) + Send>,
 ) -> Result<(), Ran> {
     let ran = |error: String| Ran { error };
     let mut log = fs::OpenOptions::new()
@@ -1643,33 +1643,20 @@ fn run_checked_inner(
     } else {
         cmd.stdout(log.try_clone().map_err(|e| ran(e.to_string()))?);
     }
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let started = std::time::Instant::now();
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
+    cmd.stderr(Stdio::piped());
+    let mut child = backend::prepare_job::ManagedChild::spawn_build(cmd)
         .map_err(|e| ran(app_control(format!("Could not start {what}: {e}"))))?;
-    let finished = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (pid, finished) = (child.id(), finished.clone());
-        std::thread::spawn(move || {
-            while !finished.load(Ordering::Relaxed) {
-                if CANCEL.load(Ordering::Relaxed) {
-                    kill_tree(pid);
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        })
-    };
-    let stdout = on_stdout.map(|handle| (handle, child.stdout.take().expect("piped")));
+    let stdout = on_stdout.map(|handle| {
+        let pipe = child.child_mut().stdout.take().expect("piped");
+        (handle, pipe::Reader::new(pipe))
+    });
     std::thread::scope(|scope| {
         let stdout_reader = stdout.map(|(handle, pipe)| scope.spawn(move || handle(pipe)));
         let mut tail = std::collections::VecDeque::new();
         let mut errors = culprit::Errors::default();
         let mut blocked = false;
-        let stderr = BufReader::new(child.stderr.take().expect("piped"));
+        let stderr = pipe::Reader::new(child.child_mut().stderr.take().expect("piped"));
         let read_result = diagnostics::for_each_lossy_line(stderr, |text| {
             if let Some(kept) = log_text(&text) {
                 let _ = writeln!(log, "{kept}");
@@ -1693,16 +1680,20 @@ fn run_checked_inner(
         if let Some(reader) = stdout_reader {
             let _ = reader.join();
         }
-        let status = child.wait();
-        // Before the watcher's join, which can wait out its 100 ms poll.
+        let status = loop {
+            let finished = child.try_finish();
+            // Stop can arrive while try_finish checks or reaps the child.
+            if CANCEL.load(Ordering::Relaxed) {
+                child.terminate_and_reap();
+                let _ = writeln!(log, "Build cancelled.");
+                return Err(ran(CANCELLED.into()));
+            }
+            if let Some(status) = finished.map_err(|e| ran(e.to_string()))? {
+                break status;
+            }
+            std::thread::sleep(pipe::POLL);
+        };
         let took = started.elapsed();
-        finished.store(true, Ordering::Relaxed);
-        let _ = watcher.join();
-        if CANCEL.load(Ordering::Relaxed) {
-            let _ = writeln!(log, "Build cancelled.");
-            return Err(ran(CANCELLED.into()));
-        }
-        let status = status.map_err(|e| ran(e.to_string()))?;
         if status.success() {
             read_result.map_err(|e| ran(e.to_string()))?;
             // Every command of a native build says how long it took, so the log accounts for
@@ -1766,19 +1757,6 @@ pub fn arm_cancel() {
 /// Stops the build under way: its command is killed and the build ends with [`CANCELLED`].
 pub fn cancel() {
     CANCEL.store(true, Ordering::Relaxed);
-}
-
-/// Ends `pid` and everything it started (cargo's rustc and build scripts).
-fn kill_tree(pid: u32) {
-    #[cfg(unix)]
-    // SAFETY: a negative pid signals the process group `run` made for this command.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGTERM);
-    }
-    #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .status();
 }
 
 /// `error` led by what to do when Windows' Smart App Control refused one of the build's
@@ -8250,6 +8228,37 @@ pub(crate) mod tests {
         assert!(!e.contains("Smart App Control"), "{e}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn stop_releases_build_lease_with_term_ignoring_pipe_holder() {
+        let _guard = scratch_state();
+        clear_log().unwrap();
+        arm_cancel();
+        let lease = crate::native_cache::Cache::acquire(&backend::build_dir()).unwrap();
+        let mut cmd = Command::new("sh");
+        // Both pipes stay open after the shell dies. Bound even the old runner's failure.
+        cmd.args(["-c", "(trap '' TERM; echo ready >&2; exec sleep 6) & wait"]);
+        let started = std::time::Instant::now();
+        let result = run_checked_streaming(
+            cmd,
+            "Compiling demo",
+            false,
+            |line| {
+                if line == "ready" {
+                    cancel();
+                }
+            },
+            |mut stdout| {
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            },
+        );
+        arm_cancel();
+        drop(lease);
+        assert_eq!(result.unwrap_err().error, CANCELLED);
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        let _next = crate::native_cache::Cache::acquire(&backend::build_dir()).unwrap();
+    }
+
     /// A command that succeeds leaves its time in the build log; one that fails leaves none.
     #[cfg(unix)]
     #[test]
@@ -8295,7 +8304,7 @@ pub(crate) mod tests {
             "Compiling demo",
             |_| {},
             |_| {},
-            None::<fn(std::process::ChildStdout)>,
+            None::<fn(pipe::Reader)>,
         )
         .unwrap_err();
         let quiet_log = fs::read_to_string(log_path()).unwrap();
@@ -8309,7 +8318,7 @@ pub(crate) mod tests {
             "Compiling demo",
             |_| {},
             |kept| mirrored.push(kept.to_owned()),
-            None::<fn(std::process::ChildStdout)>,
+            None::<fn(pipe::Reader)>,
         )
         .unwrap_err();
         let verbose_log = fs::read_to_string(log_path()).unwrap();

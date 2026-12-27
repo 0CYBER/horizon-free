@@ -353,17 +353,39 @@ pub(super) fn execute(
     supervise(cmd, output, || stop.requested(), fail)
 }
 
-struct ManagedChild {
+pub(crate) struct ManagedChild {
     child: Option<Child>,
     tree: tree::Tree,
 }
 
 impl ManagedChild {
-    fn child_mut(&mut self) -> &mut Child {
+    fn new((child, tree): (Child, tree::Tree)) -> Self {
+        Self {
+            child: Some(child),
+            tree,
+        }
+    }
+
+    pub(crate) fn spawn_build(cmd: Command) -> io::Result<Self> {
+        #[cfg(unix)]
+        let spawned = tree::spawn(cmd);
+        // Installing the job replaces creation_flags. Retain rust_toolchain::low_priority.
+        #[cfg(windows)]
+        let spawned = crate::launch::hook::tree::spawn_with_flags(
+            cmd,
+            windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS,
+        );
+        spawned.map(Self::new)
+    }
+
+    pub(crate) fn child_mut(&mut self) -> &mut Child {
         self.child.as_mut().expect("child still owned")
     }
 
-    fn finish_exited(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn try_finish(&mut self) -> io::Result<Option<ExitStatus>> {
+        if !tree::exited(self.child_mut())? {
+            return Ok(None);
+        }
         let child = self.child.as_mut().expect("child still owned");
         // A helper can still hold the pipes and locks. On Unix we haven't
         // reaped yet: the group ID cannot have been reused.
@@ -375,7 +397,7 @@ impl ManagedChild {
         Ok(status)
     }
 
-    fn terminate_and_reap(&mut self) -> Option<ExitStatus> {
+    pub(crate) fn terminate_and_reap(&mut self) -> Option<ExitStatus> {
         let mut child = self.child.take()?;
         #[cfg(unix)]
         self.tree.terminate(&child);
@@ -413,11 +435,7 @@ fn supervise(
     stopped: impl Fn() -> bool,
     fail: impl Fn(io::Error) -> String,
 ) -> Result<ExitStatus, String> {
-    let (child, tree) = tree::spawn(cmd).map_err(&fail)?;
-    let mut managed = ManagedChild {
-        child: Some(child),
-        tree,
-    };
+    let mut managed = ManagedChild::new(tree::spawn(cmd).map_err(&fail)?);
     drop(managed.child_mut().stdin.take());
     let (tx, rx) = mpsc::sync_channel(64);
     if let Some(stdout) = managed.child_mut().stdout.take() {
@@ -440,17 +458,10 @@ fn supervise(
                 break;
             }
         } else {
-            match tree::exited(managed.child_mut()) {
-                Ok(false) => {}
-                Ok(true) => {
-                    match managed.finish_exited() {
-                        Ok(Some(exit)) => status = Some(exit),
-                        Ok(None) => break,
-                        Err(e) => {
-                            error = Some(fail(e));
-                            break;
-                        }
-                    }
+            match managed.try_finish() {
+                Ok(None) => {}
+                Ok(Some(exit)) => {
+                    status = Some(exit);
                     drained_by = Some(Instant::now() + GRACE);
                     continue;
                 }

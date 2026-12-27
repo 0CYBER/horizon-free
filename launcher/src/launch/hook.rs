@@ -261,7 +261,11 @@ pub(crate) mod tree {
 
     /// Starts `command` in a new job that ends what is in it when its last handle closes. It
     /// starts suspended and runs once it is in the job, so nothing it starts escapes it.
-    pub(crate) fn spawn(mut command: Command) -> io::Result<(Child, Tree)> {
+    pub(crate) fn spawn(command: Command) -> io::Result<(Child, Tree)> {
+        spawn_with_flags(command, 0)
+    }
+
+    pub(crate) fn spawn_with_flags(mut command: Command, flags: u32) -> io::Result<(Child, Tree)> {
         // SAFETY: no security attributes and no name: a new anonymous job.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
@@ -269,7 +273,7 @@ pub(crate) mod tree {
         }
         let tree = Tree(job);
         limit(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
-        command.creation_flags(crate::process::CREATE_NO_WINDOW | CREATE_SUSPENDED);
+        command.creation_flags(crate::process::CREATE_NO_WINDOW | CREATE_SUSPENDED | flags);
         let mut child = command.spawn()?;
         // SAFETY: both handles are open: the job's and the child's, which `child` owns.
         let joined = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };

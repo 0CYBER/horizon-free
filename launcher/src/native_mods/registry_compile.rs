@@ -729,7 +729,7 @@ pub(super) fn compile(
         },
         |stdout| {
             streamed = Some(super::registry_runtime::Outputs::stream(
-                std::io::BufReader::new(stdout),
+                stdout,
                 &mut messages_file,
                 |rendered| {
                     if verbose {
@@ -741,6 +741,9 @@ pub(super) fn compile(
     );
     if options.diagnostics.timings {
         (options.on_timings)(timing_report_path(target_dir));
+    }
+    if matches!(&result, Err(failure) if failure.error == super::CANCELLED) {
+        return Err(super::CANCELLED.to_string().into());
     }
     let outputs = match (streamed.transpose(), &result) {
         (Ok(Some(outputs)), _) => outputs,
