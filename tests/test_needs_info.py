@@ -107,6 +107,17 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(ni.run(api, True, NOW), expected)
                 self.assertEqual(api.calls, calls)
 
+    def test_the_label_is_found_on_a_later_page(self):
+        pages = [[f"label-{i}" for i in range(100)], ["needs-info"]]
+
+        def gh(*args):
+            return "\n".join(name for page in (pages if "--paginate" in args else pages[:1]) for name in page)
+
+        with mock.patch.object(ni, "gh", side_effect=gh):
+            self.assertTrue(ni.Api("o/r").has_label(5))
+            pages[1] = ["bug"]
+            self.assertFalse(ni.Api("o/r").has_label(5))
+
     def test_close_closes_before_it_comments(self):
         calls = []
         with mock.patch.object(ni, "gh", side_effect=lambda *a: calls.append(a[:2]) or ""):

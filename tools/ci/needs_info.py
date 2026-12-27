@@ -55,7 +55,8 @@ class Api:
                         "--jq", ".[] | {at: .created_at, bot: (.user.type == \"Bot\")}"))
 
     def has_label(self, n: int) -> bool:
-        return LABEL in gh("api", f"repos/{self.repo}/issues/{n}/labels", "--jq", ".[].name").splitlines()
+        return LABEL in gh("api", "--paginate", f"repos/{self.repo}/issues/{n}/labels?per_page=100", "--jq",
+                           ".[].name").splitlines()
 
     def unlabel(self, n: int) -> None:
         gh("api", "-X", "DELETE", f"repos/{self.repo}/issues/{n}/labels/{urllib.parse.quote(LABEL, safe='')}")
