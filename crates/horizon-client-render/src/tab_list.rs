@@ -16,6 +16,7 @@ use std::{
     borrow::Cow,
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    sync::Arc,
 };
 
 /// `GameType.SPECTATOR` id.
@@ -421,7 +422,9 @@ struct LayoutCache {
     latency: (i32, bool),
     flags: Vec<bool>,
     replaced: Option<TabTexts>,
-    draws: Vec<GuiDraw>,
+    /// Shared with the caller: a cache hit hands this out instead of
+    /// deep-cloning every draw (each styled text span allocates) per frame.
+    draws: Arc<[GuiDraw]>,
     insertions: Vec<(usize, Insertion)>,
 }
 impl std::fmt::Debug for LayoutCache {
@@ -473,7 +476,7 @@ impl TabList {
         &self.order.as_ref().unwrap().2
     }
     /// `extractRenderState`: retain text, measurements and geometry, not animated hearts.
-    pub fn layout(&mut self, i: &TabInputs, font: &Font) -> Vec<GuiDraw> {
+    pub fn layout(&mut self, i: &TabInputs, font: &Font) -> Arc<[GuiDraw]> {
         self.layout_with_latency(i, font, LATENCY_WIDTH, None)
     }
 
@@ -485,7 +488,7 @@ impl TabList {
         font: &Font,
         latency_width: i32,
         mut slots: Option<&mut Vec<LatencySlot<'a>>>,
-    ) -> Vec<GuiDraw> {
+    ) -> Arc<[GuiDraw]> {
         let latency = (
             latency_width.clamp(LATENCY_WIDTH, MAX_LATENCY_WIDTH),
             slots.is_some(),
@@ -527,11 +530,20 @@ impl TabList {
                 latency,
                 flags,
                 replaced: i.replaced.cloned(),
-                draws,
+                draws: draws.into(),
                 insertions,
             });
         }
         let cache = self.cache.take().unwrap();
+        if cache.insertions.is_empty() {
+            // The common frame: nothing animated to splice in, so the
+            // cached draws are shared, not cloned. Per-letter gradient
+            // names and styled headers/footers make that clone thousands
+            // of span allocations a frame while Tab is held (#29354).
+            let out = Arc::clone(&cache.draws);
+            self.cache = Some(cache);
+            return out;
+        }
         let mut out = Vec::with_capacity(cache.draws.len());
         let mut start = 0;
         for &(at, insertion) in &cache.insertions {
@@ -558,7 +570,7 @@ impl TabList {
         }
         out.extend_from_slice(&cache.draws[start..]);
         self.cache = Some(cache);
-        out
+        out.into()
     }
     /// The texts [`Self::layout`] draws for `i`.
     pub fn texts(&mut self, i: &TabInputs) -> TabTexts {
@@ -1019,6 +1031,43 @@ mod tests {
                 "frame {frame}"
             );
         }
+    }
+
+    /// A cache hit shares the cached draws instead of cloning them: with
+    /// per-letter styled names that clone is an allocation per span, every
+    /// frame Tab is held.
+    #[test]
+    fn a_cached_layout_is_shared_not_cloned() {
+        let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
+            std::path::PathBuf::from("missing-tab-test-resources"),
+        ));
+        let board = Scoreboard::default();
+        let mut player = TabPlayer::new(1, "Al");
+        player.display_name = Some(serde_json::json!([
+            {"text": "A", "color": "#ff0000"},
+            {"text": "l", "color": "#00ff00"}
+        ]));
+        let players = [player];
+        let mut list = TabList {
+            header: Some(Text::literal("Header")),
+            ..Default::default()
+        };
+        let inputs = TabInputs {
+            replaced: None,
+            players: &players,
+            board: &board,
+            objective: None,
+            screen_width: 400,
+            online_mode: false,
+            gui_ticks: 0,
+            background: 0x20ffffff,
+            upside_down: &|_| false,
+            mark: &|_| None,
+        };
+        let first = list.layout(&inputs, &font);
+        let second = list.layout(&inputs, &font);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first, second);
     }
 
     #[test]
