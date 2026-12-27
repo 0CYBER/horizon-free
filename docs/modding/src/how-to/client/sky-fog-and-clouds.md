@@ -50,6 +50,21 @@ lower to weaken the effect. The lightmap, the fog and the sky use the answer. A 
 is not finite or is outside 0..=1 keeps vanilla's. Darkness keeps night vision out of the
 fog whatever a mod answers, and conduit power's water vision does not ask.
 
+## Darkness
+
+`darkness_scale` sets how strongly darkness dims the view, without changing the player's Darkness
+Pulsing option. It is asked while the local player's darkness is drawn, with `scale` set to that
+option. Set `event.scale` to 0 for no dimming and no pulse, or lower to weaken both. The lightmap
+and shader packs use the answer; the fog that darkness draws stays. A value that is not finite or
+is outside 0..=1 keeps the option's.
+
+```rust,ignore
+fn darkness_scale(&self, _: &dyn ClientHost, event: &mut DarknessScaleEvent) {
+    // At most a quarter of the effect.
+    event.scale = event.scale.min(0.25);
+}
+```
+
 ## Clouds
 
 `compute_cloud_color` is asked with the RGBA colour the clouds are drawn with, after the

@@ -1,0 +1,2 @@
+# Mod API darkness strength (the lighting, not the fog).
+horizon-client game::native_hooks::darkness_scale::tests::darkness_scale_reaches_the_lighting_not_the_fog lib daily resources
