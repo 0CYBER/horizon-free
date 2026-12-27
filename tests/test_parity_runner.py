@@ -1619,6 +1619,35 @@ class OracleReuseTests(unittest.TestCase):
         self.oracle(CLASSPATH="")
         self.assertEqual(self.reasons(), ["no-record"])
 
+    def test_hosted_compiles_replay_only_with_the_same_effective_jvm_options(self):
+        # A compiler whose output depends on its JVM options. GITHUB_WORKFLOW itself is ignored
+        # by the cache, so the two workflows must be distinguished by the command that ran.
+        compiler = self.bin / "javac"
+        compiler.write_text(f"#!{self.python}\nimport sys\nprint(*[a for a in sys.argv if a.startswith('-J')])\n")
+        compiler.chmod(0o755)
+        (self.shim / "javac").symlink_to(Path(parity.__file__).with_name("parity_shim.py"))
+
+        def compile_with(*extra, **variables):
+            env = dict(self.env, JAVA_HOME=str(self.bin.parent), GITHUB_WORKFLOW="parity-hosted")
+            env.update(variables)
+            result = self.subprocess.run(["javac", "--release", "25", "-proc:none", "-d", str(self.input.parent),
+                                          *extra, "Oracle.java"], env=env, stdin=self.subprocess.DEVNULL,
+                                         capture_output=True, text=True, check=True)
+            return result.stdout.strip(), self.last()["reason"]
+
+        tier = "-J-XX:TieredStopAtLevel=1"
+        self.assertEqual(compile_with(GITHUB_WORKFLOW="parity"), ("", "no-record"))
+        self.assertEqual(compile_with(), (tier, "no-record"))
+        self.assertEqual(compile_with(), (tier, "hit"))
+        self.assertEqual(compile_with(GITHUB_WORKFLOW="parity"), ("", "hit"))
+        self.assertEqual(compile_with(tier)[0], tier)
+        self.assertEqual(compile_with("-J-Xmx1g"), ("-J-Xmx1g", "no-record"))
+        self.assertEqual(compile_with("-Xplugin:extra"), ("", "no-record"))
+        self.assertEqual(compile_with("@options"), ("", "no-record"))
+        self.assertEqual(compile_with(JAVA_HOME=str(self.bin)), ("", "environment"))
+        self.assertEqual(compile_with(JDK_JAVAC_OPTIONS="-J-Xmx1g"), ("", "passthrough-jvm-options"))
+        self.assertEqual(compile_with(PARITY_JAVA_CACHE="0"), ("", "passthrough-off"))
+
     def test_the_key_holds_the_runtime_behind_the_launcher(self):
         self.assertEqual(self.oracle(), 1)
         # The JDK updated in place: the launcher is the same file, and prints the same version.

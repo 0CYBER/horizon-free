@@ -71,6 +71,9 @@ CONTENT_VARIABLES = {"HORIZON_ORDER", "HORIZON_DATAPACKS"}
 # bytes the key doesn't hold. While one is set, a call to either goes straight to the real program: a dependency that
 # can't be established is never reused. One list for both, as each may start the other's runtime.
 UNKEYED = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "CLASSPATH")
+# Options used to compile plain oracle sources. Anything else (including -J, plugins or @files)
+# leaves javac's VM settings entirely to the caller.
+ORACLE_JAVAC_OPTIONS = {"--release", "-proc:none", "-d", "-cp", "-sourcepath", "-nowarn"}
 # The JVM's native library, one of these under the JDK home on Linux, macOS or Windows.
 VM_LIBRARIES = ("lib/server/libjvm.so", "lib/server/libjvm.dylib", "bin/server/jvm.dll")
 
@@ -646,6 +649,14 @@ def main():
         variables = environment_digests(environment)
     except OSError:
         return relay("passthrough-unreadable")
+    # Hosted parity's Temurin spends more time on higher JIT tiers than these short compiles save.
+    # Key the actual command so a compile with the default tiers can't be mistaken for this one.
+    home = environment.get("JAVA_HOME")
+    if (name == "javac" and environment.get("GITHUB_WORKFLOW") == "parity-hosted" and home
+            and program == os.path.join(home, "bin", "javac")
+            and arguments[:1] == ["--release"] and "-proc:none" in arguments and "-d" in arguments
+            and all(not arg.startswith(("-", "@")) or arg in ORACLE_JAVAC_OPTIONS for arg in arguments)):
+        arguments = ["-J-XX:TieredStopAtLevel=1", *arguments]
     paths = named_paths(arguments)
     command = {"program": os.path.realpath(program), "arguments": arguments, "cwd": os.getcwd(), "stdin": stdin}
     key = digest({"command": command, "environment": variables, "runtime": runtime})
