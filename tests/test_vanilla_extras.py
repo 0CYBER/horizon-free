@@ -110,6 +110,26 @@ class VanillaExtrasTest(unittest.TestCase):
 
             self.assertFalse((assets / "objects" / ("0" * 2) / ("0" * 40)).exists())
 
+    def test_a_wanted_entry_that_is_not_an_object_fails(self):
+        good = {"hash": digest(b"sound")}
+        for bad in ("not an object", 42, None, [], {}):
+            index = json.dumps({"objects": {
+                "minecraft/sounds.json": good,
+                "minecraft/lang/fr_fr.json": bad,
+            }}).encode()
+            manifest = {"assetIndex": {"id": "34", "sha1": digest(index), "url": "https://example.invalid/index"}}
+            with self.subTest(entry=bad), tempfile.TemporaryDirectory() as directory:
+                version = Path(directory) / "manifest.json"
+                version.write_text(json.dumps(manifest))
+
+                def download(url, destination, checksum):
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(index)
+
+                with mock.patch.object(prepare_vanilla_extras, "download", download):
+                    with self.assertRaisesRegex(RuntimeError, "minecraft/lang/fr_fr.json"):
+                        prepare_vanilla_extras.prepare(version, Path(directory) / "assets")
+
     def test_a_pooled_connection_closed_while_idle_is_retried_once(self):
         """A connection the server closed between downloads must not fail the next one."""
         class FakeResponse:

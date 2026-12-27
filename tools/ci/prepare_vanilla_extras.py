@@ -164,11 +164,11 @@ def prepare(version_json: Path, assets: Path) -> int:
 
     selected = []
     for name, entry in objects.items():
-        if not isinstance(name, str) or not wanted(name) or not isinstance(entry, dict):
+        if not wanted(name):
             continue
-        checksum = entry.get("hash")
-        if not isinstance(name, str) or not isinstance(checksum, str) or not HASH.fullmatch(checksum):
-            raise RuntimeError("asset index contains an invalid selected object")
+        checksum = entry.get("hash") if isinstance(entry, dict) else None
+        if not isinstance(checksum, str) or not HASH.fullmatch(checksum):
+            raise RuntimeError(f"asset index contains an invalid selected object: {name!r}")
         selected.append((name, checksum.lower()))
     if not selected:
         raise RuntimeError("asset index has no sound or language assets")
