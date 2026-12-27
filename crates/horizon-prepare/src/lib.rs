@@ -1274,7 +1274,10 @@ fn steps(
     run.stage();
     worldgen_tables(run)?;
 
-    let entry = |key: &str| entries.iter().find(|(k, _)| *k == key).unwrap().1.clone();
+    let entry = |key: &str| {
+        let (_, value) = entries.iter().find(|(k, _)| *k == key).unwrap();
+        (key.to_owned(), value.clone())
+    };
     let file_hashes = |names: &[&str]| -> Result<Value, String> {
         Ok(Value::Object(
             names
@@ -1299,34 +1302,13 @@ fn steps(
         ("render_exporters_sha256".into(), render_sources),
         ("render_files_sha256".into(), file_hashes(&render_files)?),
         ("model_state_exporters_sha256".into(), binding_sources),
-        (
-            "gameplay_exporters_sha256".into(),
-            entry("gameplay_exporters_sha256"),
-        ),
-        (
-            "entity_model_exporters_sha256".into(),
-            entry("entity_model_exporters_sha256"),
-        ),
-        (
-            "creative_exporters_sha256".into(),
-            entry("creative_exporters_sha256"),
-        ),
-        (
-            "mob_data_exporters_sha256".into(),
-            entry("mob_data_exporters_sha256"),
-        ),
-        (
-            "entity_types_exporters_sha256".into(),
-            entry("entity_types_exporters_sha256"),
-        ),
-        (
-            "behaviour_exporters_sha256".into(),
-            entry("behaviour_exporters_sha256"),
-        ),
-        (
-            "datafix_exporters_sha256".into(),
-            entry("datafix_exporters_sha256"),
-        ),
+        entry("gameplay_exporters_sha256"),
+        entry("entity_model_exporters_sha256"),
+        entry("creative_exporters_sha256"),
+        entry("mob_data_exporters_sha256"),
+        entry("entity_types_exporters_sha256"),
+        entry("behaviour_exporters_sha256"),
+        entry("datafix_exporters_sha256"),
         (
             "command_registries_exporters_sha256".into(),
             command_sources,
@@ -1335,13 +1317,13 @@ fn steps(
             "model_states_sha256".into(),
             run.file_hash("model-states.json")?,
         ),
-        ("data_version".into(), entry("data_version")),
+        entry("data_version"),
         ("facts_sha256".into(), run.file_hash("facts.json")?),
         (
             "block_tags_sha256".into(),
             run.file_hash("block-tags.json")?,
         ),
-        ("resource_files".into(), entry("resource_files")),
+        entry("resource_files"),
     ]);
     write_json(
         &root.join("horizon-resources.json"),
