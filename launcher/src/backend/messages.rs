@@ -77,6 +77,9 @@ pub enum Msg {
     AccountProgress(String, u64, crate::account::session::Phase),
     AccountHead(String, Option<String>, Option<Vec<[u8; 4]>>, bool),
     AccountRemoved(String, u64, Result<bool, String>),
+    /// The storage action's notice and a fresh status for the same sign-in.
+    #[cfg(target_os = "linux")]
+    AccountStorage(String, u64, String, crate::account::session::Status),
     JarConsent {
         jars: Vec<horizon_platform::mod_package::manifest::JarRef>,
         reply: std::sync::mpsc::Sender<bool>,

@@ -1,4 +1,13 @@
 {
+  "Sign-in storage is unavailable in this launcher.": "Dieser Launcher kann Anmeldungen nicht speichern.",
+  "That account isn't signed in.": "Dieses Konto ist nicht angemeldet.",
+  "Unlock the desktop keyring and reopen Horizon to change sign-in storage.": "Entsperre den Schlüsselbund im Desktop-Modus und öffne Horizon erneut, um den Speicherort zu ändern.",
+  "Saved for Game Mode. The keyring was unavailable and may still hold an older copy.": "Für den Gaming-Modus gespeichert. Der Schlüsselbund war nicht verfügbar und enthält eventuell noch eine ältere Kopie.",
+  "Saved for Game Mode.": "Für den Gaming-Modus gespeichert.",
+  "Using the default keyring policy.": "Die Standardeinstellung für den Schlüsselbund ist aktiv.",
+  "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.": "Im Gaming-Modus bleibt der Schlüsselbund eventuell gesperrt. Anmeldung von {name} in einer verschlüsselten Datei auf diesem Gerät speichern? Andere Apps unter deinem Benutzerkonto könnten sie lesen.",
+  "Save for Game Mode": "Für Gaming-Modus speichern",
+  "Use keyring": "Schlüsselbund verwenden",
   "\"I'm playing\" ping": "„Ich spiele“-Ping",
   ", {count} listed by their Modrinth download": ", {count} über ihren Modrinth-Download aufgeführt",
   ".mrpack (Modrinth), .zip (CurseForge), or a Prism, MultiMC or CurseForge instance. Horizon ports what it can on this computer, from your own downloads, and plays the pack as its own profile. Nothing is uploaded or shared.": ".mrpack (Modrinth), .zip (CurseForge) oder eine Prism-, MultiMC- oder CurseForge-Instanz. Horizon portiert, was es auf diesem Computer kann, aus deinen eigenen Downloads, und spielt das Modpack als eigenes Profil. Nichts wird hochgeladen oder geteilt.",

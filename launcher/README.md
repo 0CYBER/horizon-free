@@ -573,6 +573,9 @@ deletes as soon as it has read it.
   unavailable, Microsoft sign-ins stay in the encrypted file until the wallet answers again.
   Without a keychain, Windows sign-ins and the Tailscale token on these systems last only
   until the launcher closes.
+- **Linux** users can choose **Settings → Accounts → Save for Game Mode** to keep the selected
+  sign-in in the encrypted file until sign-out or **Use keyring**. Other apps running as you can
+  read it. See [Steam Deck Game Mode](../docs/microsoft-account.md#steam-deck-game-mode).
 
 Sign-in needs Horizon's own Azure app registration: its client ID is built in from
 `HORIZON_MSA_CLIENT_ID` (and `HORIZON_MSA_CLIENT_ID` at run time overrides it; empty = not

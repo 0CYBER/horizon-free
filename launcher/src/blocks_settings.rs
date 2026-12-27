@@ -965,7 +965,65 @@ impl Launcher {
                 &t,
             ));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(player) = self.accounts.selected() {
+            rows = rows.child(self.sign_in_storage(player, cx));
+        }
         (rows, n)
+    }
+
+    /// Keep a storage change separate from signing in and from adding a shortcut.
+    #[cfg(target_os = "linux")]
+    fn sign_in_storage(&self, player: &account::Account, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let pending = matches!(self.storage_note, Some((_, None)));
+        let action = |id: &'static str, label: &'static str, keep: bool, cx: &mut Context<Self>| {
+            let item = button(id, label, Kind::Secondary, &t);
+            let uuid = player.uuid.clone();
+            if pending || self.auth_busy.contains_key(&uuid) {
+                return disabled(item);
+            }
+            item.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if matches!(this.storage_note, Some((_, None))) {
+                    return;
+                }
+                let Some(generation) = this.begin_auth_job(&uuid) else {
+                    return;
+                };
+                this.storage_note = Some((uuid.clone(), None));
+                let (tx, uuid) = (this.tx.clone(), uuid.clone());
+                std::thread::spawn(move || {
+                    let store = account::store();
+                    let message = match store.keep_for_game_mode(&uuid, keep) {
+                        Err(error) => error,
+                        Ok(()) if keep => tr("Saved for Game Mode.").into(),
+                        Ok(()) => tr("Using the default keyring policy.").into(),
+                    };
+                    // A wallet deletion warning can also mean the file was saved.
+                    let status = account::session::status(store, &uuid);
+                    let _ = tx.send(Msg::AccountStorage(uuid, generation, message, status));
+                });
+                cx.notify();
+            }))
+        };
+        let mut row = div().flex().flex_col().gap(px(8.)).py(px(8.))
+            .child(text(theme::CAPTION).text_color(t.muted).child(trf(
+                "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.",
+                &[("name", &player.name)])))
+            .child(div().flex().flex_wrap().gap(px(4.))
+                .child(action("keep-sign-in", "Save for Game Mode", true, cx))
+                .child(action("restore-sign-in", "Use keyring", false, cx)));
+        if let Some((_, note)) = self
+            .storage_note
+            .as_ref()
+            .filter(|(id, note)| id == &player.uuid || note.is_none())
+        {
+            row = row.child(
+                text(theme::CAPTION)
+                    .child(note.clone().unwrap_or_else(|| tr("Saving sign-in…").into())),
+            );
+        }
+        row
     }
 
     /// Adding a Microsoft account, or signing one in again: what the row is called, what is

@@ -135,6 +135,23 @@ to a day when the services can be reached; the CLI's `play` uses it too. A refus
 refresh token (`invalid_grant`) asks the player to sign in again. Several accounts can be signed in;
 one is selected. "Sign out" removes the account's saved secrets.
 
+## Steam Deck Game Mode
+
+Linux desktops can unlock a keyring that Game Mode cannot reach. In Desktop
+Mode, sign in normally, select the account that plays and open **Settings →
+Accounts → Save for Game Mode**. Do this only on a device you trust. Horizon
+moves that sign-in to its encrypted file (below). Apps running as you can read
+both the file and the local key without unlocking your wallet. No shortcut
+changes this choice. **Use keyring** moves it back with the wallet unlocked.
+
+The preference lives inside that account’s sealed entry. Refresh keeps it even
+when the wallet answers, sign-out clears it and other accounts still use the
+default policy. Older launchers can hand the entry back to the keyring.
+The move holds the account operation and keychain write locks, publishes
+the sealed entry first and then requests deletion of the old keyring copy.
+If deletion fails the file still takes precedence. Restoring to the keyring
+removes the file entry only after a successful keyring write.
+
 ## Token storage
 
 - Windows, Linux and FreeBSD store the Microsoft refresh token, Minecraft access token and expiry,
@@ -171,8 +188,8 @@ one is selected. "Sign out" removes the account's saved secrets.
   launcher (machine identity only) is read once and sealed again under the new key. A file that
   doesn't open (another computer's, or changed) is never written over: remove it and sign in again. The
   launcher never picks one store for a run: every read takes the file's copy first (it was written
-  while the keychain was away, so it is the newer one) and the keychain's otherwise, and every write
-  goes to the keychain and to the file only when it refuses. Each change to the file holds
+  while the keychain was away, so it is the newer one) and the keychain's otherwise, and writes go to the keychain
+  unless it refuses or the account is saved for Game Mode. Each change to the file holds
   `account-secrets.lock` across its read and replace, and each write goes through a temporary file
   of its own, so launcher and CLI processes running at once lose nothing. The lock is never held
   while the keychain is asked (it can wait on an unlock prompt): a file entry the keychain took is
@@ -181,7 +198,7 @@ one is selected. "Sign out" removes the account's saved secrets.
   write read under it, so a hand-over never puts back a token another process renewed or signed out
   meanwhile; only keychain writes wait on a prompt, as they would on the keychain itself. Once the keychain refuses or doesn't answer (a dismissed prompt), the run stops
   asking it and keeps new sign-ins in the file, until it finds that another process handed the
-  keychain a secret it saw in the file (one it put there, read there, or found there at its start). Every start
+  keychain a secret it saw in the file (one it put there, read there, or found there at its start). Except for sign-ins saved for Game Mode, every start
   hands the keychain what the file kept, one secret at a time up to the first it refuses; the rest
   stays in the file, which goes once it is empty. Signing out while the keychain is away leaves an empty entry for the
   account, which hides the keychain's copy until it can be deleted. A broken file is an error naming

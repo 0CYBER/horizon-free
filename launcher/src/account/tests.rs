@@ -1882,6 +1882,134 @@ fn launcher_with(keychain: &Arc<Keychain>, path: &Path) -> Layered {
 }
 
 #[test]
+fn game_mode_cannot_read_a_desktop_only_sign_in() {
+    let path = secrets_file("desktop-only");
+    let wallet = Arc::new(Keychain::default());
+    let mut accounts = signed_in(&wallet.kept, &secrets("desktop", true));
+    wallet.set_away(true);
+    let game = launcher_with(&wallet, &path);
+    let refused = launch(&offline(), Some("test-client"), &game, &mut accounts).unwrap_err();
+    assert!(refused.keyring.unwrap().contains("org.freedesktop.secrets"));
+    assert!(!path.exists());
+    remove_secrets_dir(&path);
+}
+
+#[test]
+fn game_mode_keeps_only_the_chosen_account_across_starts_and_renewals() {
+    let path = secrets_file("game-mode");
+    let list = path.with_file_name("accounts.json");
+    let wallet = Arc::new(Keychain::default());
+    let mut accounts = signed_in(
+        &wallet.kept,
+        &Secrets {
+            minecraft_expires_at: 0,
+            ..secrets("expired", true)
+        },
+    );
+    accounts.save_to(&list).unwrap();
+    wallet.kept.set("other", "desktop-only").unwrap();
+    let desktop = launcher_with(&wallet, &path);
+    desktop.choose(UUID, true, &list).unwrap();
+    assert!(wallet.kept.get(UUID).unwrap().is_none());
+    assert!(desktop.file.entry("other").unwrap().is_none());
+    let (_, ep) = mock(|_| {});
+    for away in [true, false, true, false] {
+        wallet.set_away(away);
+        let store = launcher_with(&wallet, &path);
+        if away {
+            assert!(store.get("other").is_err());
+        }
+        let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
+        assert!(pass.session.is_some());
+        assert_eq!(
+            secrets_in(&store, UUID).unwrap().refresh_token,
+            "ms-refresh-2"
+        );
+    }
+    // A desktop refresh must keep the preference too, even on a handle
+    // created before the choice was made.
+    desktop
+        .set(
+            UUID,
+            &serde_json::to_string(&secrets("rotated", true)).unwrap(),
+        )
+        .unwrap();
+    wallet.set_away(true);
+    let game = launcher_with(&wallet, &path);
+    assert_eq!(secrets_in(&game, UUID).unwrap().minecraft_token, "rotated");
+    assert!(game.choose(UUID, false, &list).is_err());
+    wallet.set_away(false);
+    let back = launcher_with(&wallet, &path);
+    back.choose(UUID, false, &list).unwrap();
+    assert!(!path.exists());
+    assert_eq!(
+        secrets_in(&wallet.kept, UUID).unwrap().minecraft_token,
+        "rotated"
+    );
+    remove_secrets_dir(&path);
+}
+
+#[test]
+fn game_mode_keeps_a_refusal_and_sign_out_clears_the_choice() {
+    let path = secrets_file("game-mode-logout");
+    let list = path.with_file_name("accounts.json");
+    let wallet = Arc::new(Keychain::default());
+    let accounts = signed_in(
+        &wallet.kept,
+        &Secrets {
+            refresh_token: "revoked".into(),
+            ..secrets("expired", true)
+        },
+    );
+    accounts.save_to(&list).unwrap();
+    let desktop = launcher_with(&wallet, &path);
+    desktop.choose(UUID, true, &list).unwrap();
+    let (_, ep) = mock(|_| {});
+    let status = session::refresh_with(&ep, Some("test-client"), &desktop, &notch(), &list);
+    assert_eq!(status.state, session::State::SignInRequired);
+    wallet.set_away(true);
+    let game = launcher_with(&wallet, &path);
+    assert_eq!(
+        session::status(&game, UUID).state,
+        session::State::SignInRequired
+    );
+    Accounts::sign_out_from(&game, UUID, &list).unwrap();
+    assert!(desktop.choose(UUID, true, &list).is_err());
+    wallet.set_away(false);
+    let back = launcher_with(&wallet, &path);
+    assert!(back.get(UUID).unwrap().is_none());
+    back.set(UUID, "new sign-in").unwrap();
+    assert!(!path.exists());
+    remove_secrets_dir(&path);
+}
+
+#[test]
+fn game_mode_skips_only_its_entry_during_a_mixed_wallet_handover() {
+    let path = secrets_file("game-mode-batch");
+    let list = path.with_file_name("accounts.json");
+    let wallet = Arc::new(Keychain::default());
+    let accounts = signed_in(&wallet.kept, &secrets("chosen", true));
+    accounts.save_to(&list).unwrap();
+    let desktop = launcher_with(&wallet, &path);
+    desktop.choose(UUID, true, &list).unwrap();
+    // In the same file, a different account should migrate and a sign-out
+    // should remove its previous keyring item on the next desktop start.
+    wallet.kept.set("signed-out", "old").unwrap();
+    desktop.file.put("other", "parked").unwrap();
+    desktop.file.put("signed-out", SIGNED_OUT).unwrap();
+    let back = launcher_with(&wallet, &path);
+    assert_eq!(wallet.kept.get("other").unwrap().as_deref(), Some("parked"));
+    assert!(wallet.kept.get("signed-out").unwrap().is_none());
+    assert!(wallet.kept.get(UUID).unwrap().is_none());
+    assert!(accounts.has_owner(&back));
+    wallet.set_away(true);
+    let game = launcher_with(&wallet, &path);
+    assert!(accounts.has_owner(&game));
+    assert_eq!(secrets_in(&game, UUID).unwrap().minecraft_token, "chosen");
+    remove_secrets_dir(&path);
+}
+
+#[test]
 fn the_keychain_takes_back_what_the_file_kept_while_it_was_away() {
     let path = secrets_file("recovery");
     let keychain = Arc::new(Keychain::default());

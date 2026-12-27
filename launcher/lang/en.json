@@ -1,4 +1,13 @@
 {
+  "Sign-in storage is unavailable in this launcher.": "Sign-in storage is unavailable in this launcher.",
+  "That account isn't signed in.": "That account isn't signed in.",
+  "Unlock the desktop keyring and reopen Horizon to change sign-in storage.": "Unlock the desktop keyring and reopen Horizon to change sign-in storage.",
+  "Saved for Game Mode. The keyring was unavailable and may still hold an older copy.": "Saved for Game Mode. The keyring was unavailable and may still hold an older copy.",
+  "Saved for Game Mode.": "Saved for Game Mode.",
+  "Using the default keyring policy.": "Using the default keyring policy.",
+  "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.": "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.",
+  "Save for Game Mode": "Save for Game Mode",
+  "Use keyring": "Use keyring",
   "Compiling the mod's own proc macros was not approved": "Compiling the mod's own proc macros was not approved",
   "Native mod runs its own code while compiling": "Native mod runs its own code while compiling",
   "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.": "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.",

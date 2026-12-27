@@ -41,6 +41,13 @@ impl Launcher {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn clear_storage_note(&mut self, uuid: &str) {
+        if self.storage_note.as_ref().is_some_and(|(id, _)| id == uuid) {
+            self.storage_note = None;
+        }
+    }
+
     pub(crate) fn drain(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
         let mut changed = false;
         // A game said which shader API it serves: the packs judged by the launcher's own line
@@ -136,6 +143,18 @@ impl Launcher {
                 Msg::AccountRefreshed(uuid, generation, status) => {
                     self.apply_account_status(uuid, generation, status, true);
                 }
+                #[cfg(target_os = "linux")]
+                Msg::AccountStorage(uuid, generation, message, status) => {
+                    // A new sign-in invalidates older jobs even if it has the same UUID.
+                    if self.auth_busy.get(&uuid) != Some(&generation) {
+                        continue;
+                    }
+                    self.storage_note = self
+                        .accounts
+                        .find(&uuid)
+                        .map(|_| (uuid.clone(), Some(message)));
+                    self.apply_account_status(uuid, generation, status, false);
+                }
                 Msg::AccountRemoved(uuid, generation, result) => {
                     if self.auth_busy.get(&uuid) != Some(&generation) {
                         continue;
@@ -147,6 +166,8 @@ impl Launcher {
                         Ok(owns) => {
                             self.accounts = Accounts::load();
                             self.auth_status.remove(&uuid);
+                            #[cfg(target_os = "linux")]
+                            self.clear_storage_note(&uuid);
                             self.owner = Some(owns);
                             self.keychain = account::no_keychain(&self.accounts.accounts);
                         }
@@ -865,6 +886,8 @@ impl Launcher {
             if let Some(state) = sign_in_change(&mut self.sign_in_state, sign_in.state()) {
                 if let SignInState::Done(Ok(ref account)) = state {
                     self.auth_busy.remove(&account.uuid);
+                    #[cfg(target_os = "linux")]
+                    self.clear_storage_note(&account.uuid);
                     self.sign_in_target = None;
                     self.accounts = Accounts::load();
                     self.load_profile_heads();
@@ -1182,6 +1205,52 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn storage_results_follow_the_current_sign_in(cx: &mut gpui::TestAppContext) {
+        const CHILD: &str = "HORIZON_STORAGE_STATUS";
+        if std::env::var_os(CHILD).is_none() {
+            run_status_test(
+                "launcher_messages::tests::storage_results_follow_the_current_sign_in",
+                CHILD,
+                "Player",
+            );
+            return;
+        }
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        let window = cx.window_handle();
+        launcher.update(cx, |this, cx| {
+            let id = STATUS_TEST_UUID;
+            let mut failed = ready_status();
+            failed.state = account::session::State::Retry;
+            this.auth_status.insert(id.into(), failed);
+            let generation = this.begin_auth_job(id).unwrap();
+            this.storage_note = Some((id.into(), None));
+            let saved =
+                || Msg::AccountStorage(id.into(), generation, "Saved".into(), ready_status());
+            this.tx.send(saved()).unwrap();
+            this.drain(window, cx);
+            assert_eq!(this.auth_status[id].state, account::session::State::Ready);
+            assert_eq!(this.storage_note, Some((id.into(), Some("Saved".into()))));
+            assert!(!this.auth_busy.contains_key(id));
+
+            let remove = this.begin_auth_job(id).unwrap();
+            this.tx
+                .send(Msg::AccountRemoved(id.into(), remove, Ok(false)))
+                .unwrap();
+            this.drain(window, cx);
+            assert!(this.storage_note.is_none());
+            // The UUID is signed in again and has a fresh job. A late reply
+            // from the previous sign-in must not complete it or restore its note.
+            let current = this.begin_auth_job(id).unwrap();
+            this.tx.send(saved()).unwrap();
+            this.drain(window, cx);
+            assert!(this.storage_note.is_none());
+            assert!(!this.auth_status.contains_key(id));
+            assert_eq!(this.auth_busy.get(id), Some(&current));
+        });
     }
 
     #[gpui::test]

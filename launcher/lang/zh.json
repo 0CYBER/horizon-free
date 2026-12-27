@@ -1,4 +1,13 @@
 {
+  "Sign-in storage is unavailable in this launcher.": "此启动器无法保存登录信息。",
+  "That account isn't signed in.": "该账号尚未登录。",
+  "Unlock the desktop keyring and reopen Horizon to change sign-in storage.": "请解锁桌面密钥环并重新打开 Horizon 以更改登录信息的存储位置。",
+  "Saved for Game Mode. The keyring was unavailable and may still hold an older copy.": "已为游戏模式保存。密钥环不可用，可能仍有旧副本。",
+  "Saved for Game Mode.": "已为游戏模式保存。",
+  "Using the default keyring policy.": "正在使用默认的密钥环设置。",
+  "Game Mode may not unlock your keyring. Save {name}’s sign-in in an encrypted file on this device instead? Other apps running as you could read it.": "游戏模式可能无法解锁密钥环。要将 {name} 的登录信息保存到此设备的加密文件中吗？以你的身份运行的其他应用也能读取它。",
+  "Save for Game Mode": "为游戏模式保存",
+  "Use keyring": "使用密钥环",
   "Compiling the mod's own proc macros was not approved": "未批准编译模组自带的过程宏",
   "Native mod runs its own code while compiling": "原生模组会在编译时运行自带的代码",
   "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.": "该模组自带过程宏：它们是原生代码，会在游戏启动前的编译期间在这台电脑上运行。拒绝将停止编译。",

@@ -13,6 +13,7 @@
 //! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
 pub mod session;
+mod storage;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1095,6 +1096,11 @@ pub trait SecretStore: Send + Sync {
     }
     fn set(&self, key: &str, secret: &str) -> Result<(), String>;
     fn delete(&self, key: &str) -> Result<(), String>;
+    /// Only the layered Linux store can move a saved sign-in across sessions.
+    #[cfg(target_os = "linux")]
+    fn keep_for_game_mode(&self, _uuid: &str, _keep: bool) -> Result<(), String> {
+        Err(crate::i18n::tr("Sign-in storage is unavailable in this launcher.").into())
+    }
     /// False for memory: secrets are gone when the launcher closes.
     fn persistent(&self) -> bool;
     /// Whether `error`, from a call here, only says the answer is still to come (an unlock prompt
@@ -1486,7 +1492,14 @@ impl FileStore {
     fn put(&self, key: &str, value: &str) -> Result<(), String> {
         self.locked(|| {
             let mut secrets = (*self.read_snapshot()?).clone();
-            secrets.insert(key.into(), value.into());
+            // Refresh can also come from a run whose wallet is already away.
+            let value = if value != SIGNED_OUT && secrets.get(key).is_some_and(|s| storage::kept(s))
+            {
+                storage::marked(value, true)?
+            } else {
+                value.into()
+            };
+            secrets.insert(key.into(), value);
             self.write(&secrets)
         })
     }
@@ -2096,6 +2109,9 @@ impl Layered {
                 let Some(secret) = entries.get(key) else {
                     continue;
                 };
+                if storage::kept(secret) {
+                    continue;
+                }
                 let outcome = layered.ask(|keychain| match secret.as_str() {
                     SIGNED_OUT => keychain.delete(key),
                     _ => keychain.set(key, secret),
@@ -2265,6 +2281,9 @@ impl SecretStore for Layered {
         }
         self.keychain_writes(|| {
             let before = self.file.entry(key)?;
+            if before.as_deref().is_some_and(storage::kept) {
+                return self.park(key, secret);
+            }
             match self.ask(|keychain| keychain.set(key, secret)) {
                 Ok(()) => self.unpark(key, before),
                 Err(_) => self.park(key, secret),
@@ -2286,6 +2305,10 @@ impl SecretStore for Layered {
     }
     fn persistent(&self) -> bool {
         true
+    }
+    #[cfg(target_os = "linux")]
+    fn keep_for_game_mode(&self, uuid: &str, keep: bool) -> Result<(), String> {
+        self.choose(uuid, keep, &Accounts::path())
     }
     // The keyring's: without it, two launcher processes on Linux both renew one sign-in.
     fn lock_file(&self) -> Option<PathBuf> {
