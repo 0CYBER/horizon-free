@@ -1084,22 +1084,23 @@ pub(super) mod tests {
     use crate::game::Screen;
     use horizon_client::items::ItemStack;
 
+    fn plain(text: &mod_api::Text) -> String {
+        let own = match &text.content {
+            mod_api::text::TextContent::Literal(words) => words.as_str(),
+            _ => "",
+        };
+        text.children
+            .iter()
+            .map(plain)
+            .fold(own.to_owned(), |all, c| all + &c)
+    }
+
     /// A pre-join server dialog reads with its title, body, typed input
     /// kinds and button labels; no logged-in session is involved in the read.
     #[test]
     fn a_server_dialog_reads_with_typed_input_kinds() {
         use horizon_client::dialog::{Body, Button, Control, Dialog, Input, Kind};
         use horizon_client::text::Text as EngineText;
-        fn plain(text: &mod_api::Text) -> String {
-            let own = match &text.content {
-                mod_api::text::TextContent::Literal(words) => words.as_str(),
-                _ => "",
-            };
-            text.children
-                .iter()
-                .map(plain)
-                .fold(own.to_owned(), |all, c| all + &c)
-        }
         let button = |label: &str| Button {
             label: EngineText::literal(label),
             tooltip: None,
@@ -1192,16 +1193,6 @@ pub(super) mod tests {
             ["Zed", "Steve", "Alex", "Bob"],
             "list order, then spectators last"
         );
-        fn plain(text: &mod_api::Text) -> String {
-            let own = match &text.content {
-                mod_api::text::TextContent::Literal(words) => words.as_str(),
-                _ => "",
-            };
-            text.children
-                .iter()
-                .map(plain)
-                .fold(own.to_owned(), |all, c| all + &c)
-        }
         assert_eq!(plain(&list.entries[1].display), "Captain");
         assert_eq!(list.entries[1].latency, 42);
         assert_eq!(list.entries[1].uuid, 1);
@@ -1331,17 +1322,6 @@ pub(super) mod tests {
             Tag::String(text.into())
         }
 
-        fn plain(text: &mod_api::Text) -> String {
-            let own = match &text.content {
-                mod_api::text::TextContent::Literal(words) => words.as_str(),
-                _ => "",
-            };
-            text.children
-                .iter()
-                .map(plain)
-                .fold(own.to_owned(), |all, c| all + &c)
-        }
-
         with_client_game(|game| {
             assert_eq!(game.client_session().client_titles(), None);
             assert_eq!(game.client_session().client_boss_bars(), None);
@@ -1404,16 +1384,6 @@ pub(super) mod tests {
     #[test]
     fn the_sidebar_reads_as_the_hud_draws_it() {
         use horizon_client::scoreboard::{NumberFormat, RenderType, Scoreboard};
-        fn plain(text: &mod_api::Text) -> String {
-            let own = match &text.content {
-                mod_api::text::TextContent::Literal(words) => words.as_str(),
-                _ => "",
-            };
-            text.children
-                .iter()
-                .map(plain)
-                .fold(own.to_owned(), |all, c| all + &c)
-        }
         let mut board = Scoreboard::default();
         board.add_objective(
             "kills",
