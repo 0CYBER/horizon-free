@@ -362,6 +362,7 @@ impl Title {
         self.poll_realms();
         self.poll_onboarding(std::time::Instant::now());
         self.poll_account();
+        self.prefetch_server_pings(crate::auth::current().is_some(), super::account_status());
         self.poll_optimize();
         if !self.backup_shown.get() {
             return;

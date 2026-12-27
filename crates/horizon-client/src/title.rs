@@ -575,6 +575,9 @@ pub struct Title {
     pub last_server: String,
     /// `skipMultiplayerWarning`, synchronized with `options.txt` the same way.
     pub skip_multiplayer_warning: bool,
+    /// The saved servers' latest pings, from the title screen or the last server list.
+    /// None until either has asked.
+    pub(crate) known_pings: Option<crate::multiplayer::Pings>,
     pub saves: PathBuf,
     /// The prepared resource root: the flat preset list and block registry.
     resources: PathBuf,
@@ -1165,6 +1168,14 @@ impl Title {
             }
             self.clear_removed_children();
         }
+        if let Mode::Multiplayer(screen) = &mode {
+            // A list replacing a list is Refresh: it shows its pings from the start.
+            let refresh = matches!(
+                self.mode,
+                Mode::Multiplayer(crate::multiplayer::Screen::List { .. })
+            );
+            screen.keep_pings(&mut self.known_pings, !refresh);
+        }
         self.mode = mode;
     }
     /// The child id of the main title screen's bottom notice (`PlainTextButton`).
@@ -1315,6 +1326,7 @@ impl Title {
             pending_realms_create: None,
             last_server: String::new(),
             skip_multiplayer_warning: false,
+            known_pings: None,
             saves,
             resources: resources.to_owned(),
             additional_data_packs: std::sync::Arc::from([]),
@@ -2132,6 +2144,22 @@ impl Title {
         match &self.mode {
             Mode::Multiplayer(screen) => screen.lan_found_narrations(size),
             _ => Vec::new(),
+        }
+    }
+    /// Asks the saved servers for their status once the main screen shows, ahead of
+    /// Multiplayer. An `online` session waits for an account `status` that allows it:
+    /// `allows_multiplayer` is true until the fetch lands.
+    pub(crate) fn prefetch_server_pings(
+        &mut self,
+        online: bool,
+        status: Option<crate::ban_notice::AccountStatus>,
+    ) {
+        if online && !status.is_some_and(|status| status.allows_multiplayer()) {
+            return;
+        }
+        if self.known_pings.is_none() && self.allows_multiplayer && matches!(self.mode, Mode::Main)
+        {
+            self.known_pings = Some(crate::multiplayer::prefetch_pings(&self.saves));
         }
     }
     /// Whether the system toast holds the `ToastManager`'s first slot.
@@ -4949,6 +4977,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if let Mode::Multiplayer(screen @ crate::multiplayer::Screen::List { .. }) = &mut self.mode
         {
             *screen = crate::multiplayer::Screen::list(&self.saves);
+            screen.keep_pings(&mut self.known_pings, false);
         }
     }
 }
