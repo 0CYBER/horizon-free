@@ -268,6 +268,23 @@ class ConceptPages(unittest.TestCase):
         self.assertEqual(list(pages.headings("# Café guide {#custom-id}\n")),
                          [("Café guide", "custom-id")])
 
+    def test_atx_closing_hashes_and_indentation_match_mdbook(self):
+        for line in ("## Landing", "## Landing ##", "  ## Landing", "   ## Landing   ###   "):
+            with self.subTest(line=line):
+                self.assertEqual(list(pages.headings(line + "\n")), [("Landing", "landing")])
+        # Four spaces is an indented code block, not a heading.
+        self.assertEqual(list(pages.headings("    ## Landing\n")), [])
+        # A hash inside the title is not a closing sequence; one after whitespace is.
+        self.assertEqual(list(pages.headings("## C# notes ##\n## Landing #tag\n## Café ##\n")),
+                         [("C# notes", "c-notes"), ("Landing #tag", "landing-tag"), ("Café", "café")])
+        # Explicit IDs survive a closing sequence on either side of them.
+        self.assertEqual(list(pages.headings("## Landing ## {#custom}\n## Dock {#dock} ##\n")),
+                         [("Landing", "custom"), ("Dock", "dock")])
+        # Duplicates count across the equivalent forms, and fenced examples stay hidden.
+        text = "# Duplicate\n# Duplicate ##\n  # Duplicate\n\n```\n## Fenced ##\n```\n"
+        self.assertEqual([slug for _, slug in pages.headings(text)],
+                         ["duplicate", "duplicate-1", "duplicate-2"])
+
     def test_existing_ascii_slugs_are_byte_identical(self):
         text = "# Hello, World!\n\n## foo_bar-baz 42\n\n# Duplicate\n\n# Duplicate\n"
         self.assertEqual([slug for _, slug in pages.headings(text)],

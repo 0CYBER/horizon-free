@@ -26,6 +26,12 @@ LINK = re.compile(r"""(\!?\[[^\n]*?\]\()([^\s)]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*
 REFERENCE = re.compile(r"^( {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s>]+)(>?)", re.MULTILINE)
 INCLUDE = re.compile(r"(\{\{#(?:rustdoc_)?include )([^ }]+)(\s*\}\})")
 ATX_HEADING = re.compile(r"^#{1,6}(?:[ \t]|$)")
+# A heading line as CommonMark allows it: up to three leading spaces (four is a code block), then
+# the opening hashes and the title without its trailing whitespace.
+HEADING_LINE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*$")
+# The optional closing sequence: hashes preceded by whitespace (or the whole title), so a hash
+# inside the title, as in "C# notes" or "#tag", is not one.
+HEADING_CLOSING = re.compile(r"(?:^|[ \t]+)#+$")
 THEMATIC_BREAK = re.compile(r"^([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 ORDERED_LIST = re.compile(r"^(\d{1,9})([.)])")
 FENCE_OPEN = re.compile(r"^(`{3,}|~{3,})(.*)$")
@@ -269,11 +275,12 @@ def headings(text, *, fenced=None):
         _, fenced = scan_fences(text)
     counts = Counter()
     for line, in_fence in zip(text.splitlines(), fenced):
-        if not in_fence and re.match(r"^#{1,6} ", line):
-            title = line.split(" ", 1)[1]
+        match = None if in_fence else HEADING_LINE.match(line)
+        if match:
+            title = HEADING_CLOSING.sub("", match[1])
             explicit = re.fullmatch(r"(.*?)\s*\{#([\w-]+)\}\s*", title)
             if explicit:
-                yield explicit[1], explicit[2]
+                yield HEADING_CLOSING.sub("", explicit[1]), explicit[2]
                 continue
             # mdBook keeps Unicode letters in heading IDs; it does not transliterate to ASCII.
             slug = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
