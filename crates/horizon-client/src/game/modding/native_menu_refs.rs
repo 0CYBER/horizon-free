@@ -845,7 +845,7 @@ mod tests {
     use horizon_client::motion::PlayerMotion;
     use horizon_core::{geometry::Vec3, nbt::Tag};
     use horizon_protocol::packets::configuration::ClientInformation;
-    use horizon_protocol::packets::play::Clientbound;
+    use horizon_protocol::packets::play::{self, Clientbound};
     use std::sync::{
         Arc,
         atomic::{AtomicI32, AtomicUsize},
@@ -1120,8 +1120,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn container_screen_reports_live_hover_and_capacity_in_menu_order() {
-        use horizon_protocol::packets::play::{self};
-
         with_client_game(|game| {
             let (client, _server) = horizon_protocol::connection::Pipe::pair();
             game.connect_local(client, "ContainerScreenTest").unwrap();
@@ -1479,8 +1477,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn client_menu_kind_reads_inventory_container_and_rejects_stale() {
-        use horizon_protocol::packets::play::{self};
-
         with_client_game(|game| {
             let (client, _server) = horizon_protocol::connection::Pipe::pair();
             game.connect_local(client, "ClientMenuKindTest").unwrap();
@@ -1541,7 +1537,6 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn client_menu_slot_gives_follows_bound_armour_and_stale_menus() {
-        use horizon_protocol::packets::play::{self};
         use mod_api::ClientHost;
 
         with_client_game(|game| {

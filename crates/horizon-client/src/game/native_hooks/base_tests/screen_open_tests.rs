@@ -1,6 +1,6 @@
 use super::*;
 use horizon_client::title::Mode;
-use horizon_protocol::packets::play::{Clientbound as C, Serverbound as S};
+use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 use mod_api::{
     ClientHost, Flow, Hooks, InteractionKeyMappingTriggeredEvent, KeyMappingPreEvent, ModEntry,
     ScreenClosingEvent, ScreenOpeningEvent,
@@ -1475,7 +1475,6 @@ fn drain_sent(
 }
 
 fn connect_logged_in(game: &mut Game<'_>) -> horizon_protocol::connection::ConnReader {
-    use horizon_protocol::packets::play::{self};
     let (mut reader, _writer) = crate::game::remote::tests::connect_menu_test(game);
     game.handle_packet(C::Login(play::Login {
         player_id: 7,
@@ -1528,7 +1527,6 @@ fn menu_type_id(game: &Game<'_>, name: &str) -> i32 {
 }
 
 fn open_remote_menu(game: &mut Game<'_>, container: i32, menu_name: &str, title: &str) {
-    use horizon_protocol::packets::play::{self};
     let menu = menu_type_id(game, menu_name);
     game.handle_packet(C::OpenScreen(play::OpenScreen {
         container,
@@ -1684,7 +1682,6 @@ fn a_mod_screen_over_a_menu_keeps_it_and_escape_returns_to_its_screen() {
 #[test]
 #[ignore = "daily"]
 fn the_menu_closing_or_replacing_ends_a_mod_screen_over_it() {
-    use horizon_protocol::packets::play::{self};
     run(|game, _log, _| {
         let mut reader = connect_logged_in(game);
         game.title = None;
@@ -1741,7 +1738,6 @@ fn the_menu_closing_or_replacing_ends_a_mod_screen_over_it() {
 #[test]
 #[ignore = "daily"]
 fn screen_opening_answer_decides_what_opens_over_a_menu() {
-    use horizon_protocol::packets::play::{self};
     run(|game, log, answer| {
         let mut reader = connect_logged_in(game);
         game.title = None;

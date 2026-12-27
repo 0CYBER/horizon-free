@@ -1,5 +1,5 @@
 use super::*;
-use crate::adapter::{ServerVersion, ids::Way};
+use crate::adapter::{ServerVersion, ids};
 use crate::{
     chunk::BlockEntityInfo,
     item::{Component, component},
@@ -9,7 +9,6 @@ use crate::{
 
 #[test]
 fn a_sound_26_4_dropped_is_written_as_the_silent_location_inline() {
-    use crate::adapter::ids;
     // 1.20.2's registry id 853 is minecraft:intentionally_empty, which 26.4 removed.
     let mut old = Writer::new();
     old.varint(853 + 1);
@@ -118,7 +117,6 @@ fn vec_delta_quantizes_the_base_like_math_round() {
 
 #[test]
 fn an_older_servers_award_stats_are_renumbered() {
-    use crate::adapter::ids::{self};
     // 1.21.11 numbers: crafted emerald 899 (1036 pinned), custom bell_ring 70 (71),
     // killed zombie 150 (156); stat types and mined stone keep their ids there.
     let mut w = Writer::new();
@@ -134,7 +132,7 @@ fn an_older_servers_award_stats_are_renumbered() {
         w.varint(value);
         w.varint(count);
     }
-    let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
+    let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), ids::Way::Up);
     let read = StatList::read(&mut Reader::new(&w.data)).unwrap();
     // The crafted stat for item 99999 has no pinned counterpart and drops out.
     assert_eq!(read, vec![(1, 1036, 3), (8, 71, 5), (6, 156, 2), (0, 1, 7)]);
@@ -210,7 +208,6 @@ fn offer(cost_a: NetCost, result: Stack) -> NetOffer {
 
 #[test]
 fn a_trade_cost_is_written_in_an_older_clients_item_and_component_ids() {
-    use crate::adapter::ids::{self};
     // The 1.21.1 tables map 26.4's item 1036 (emerald in the bug report) to 806, its component type 54
     // (potion_contents) to 31, and item 1 to 1.
     let offers = vec![offer(
@@ -230,7 +227,7 @@ fn a_trade_cost_is_written_in_an_older_clients_item_and_component_ids() {
     )];
     let mut w = Writer::new();
     {
-        let _down = ids::renumbering(ServerVersion::V1_21_1.ids().unwrap(), Way::Down);
+        let _down = ids::renumbering(ServerVersion::V1_21_1.ids().unwrap(), ids::Way::Down);
         Offers::write(&offers, &mut w);
     }
     // One offer; cost_a: 806, 24, one component (31: a present potion 0, no colour, no effects; 1.21.1 has no
@@ -243,7 +240,6 @@ fn a_trade_cost_is_written_in_an_older_clients_item_and_component_ids() {
 
 #[test]
 fn a_trade_item_an_older_client_lacks_is_shown_as_a_barrier() {
-    use crate::adapter::ids::{self};
     // 26.4's item 38 (sulfur) has no id and no stand-in in 1.21.6; the barrier is 473 there.
     let offers = vec![offer(
         NetCost {
@@ -255,7 +251,7 @@ fn a_trade_item_an_older_client_lacks_is_shown_as_a_barrier() {
     )];
     let mut w = Writer::new();
     {
-        let _down = ids::renumbering(ServerVersion::V1_21_6.ids().unwrap(), Way::Down);
+        let _down = ids::renumbering(ServerVersion::V1_21_6.ids().unwrap(), ids::Way::Down);
         Offers::write(&offers, &mut w);
     }
     // One offer; cost_a: 473 (0xD9 0x03), 2, no components; the result: 473 x1 with no patch; no second cost;
