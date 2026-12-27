@@ -146,8 +146,10 @@ class GuardTests(unittest.TestCase):
     def patch(self, path: str, deleted: bool = False) -> str:
         """A patch of one path, as `git -c core.quotePath=false diff --binary --no-renames` writes it."""
         body = f"diff --git a/{path} b/{path}\n"
-        body += "deleted file mode 100644\n" if deleted else "new file mode 100644\n"
-        body += f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-{{}}\n+{{\"a\": \"x\"}}\n"
+        if deleted:
+            body += f"deleted file mode 100644\n--- a/{path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-{{}}\n"
+        else:
+            body += f"new file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+{{\"a\": \"x\"}}\n"
         file = self.root / "l10n.patch"
         file.write_text(body, encoding="utf-8")
         return str(file)
@@ -204,6 +206,43 @@ class GuardTests(unittest.TestCase):
         code, out, _ = run("--patch", self.patch(".github/workflows/l10n-paths.yml"), "--paths-only")
         self.assertEqual(code, 1)
         self.assertIn("not a language file or a review record", out)
+
+    def test_every_path_git_apply_would_touch_is_judged(self):
+        """The guard names the paths git would write or remove, however the patch spells them."""
+        language, workflow = f"{LANG}/xx.json", ".github/workflows/evil.yml"
+        added = "@@ -0,0 +1 @@\n+on: push\n"
+        sections = {
+            "plain diff": f"--- /dev/null\n+++ b/{workflow}\n{added}",
+            "quoted path": f'diff --git "a/{workflow}" "b/{workflow}"\nnew file mode 100644\n'
+                           f'--- /dev/null\n+++ "b/{workflow}"\n{added}',
+            "renamed away": f"diff --git a/{workflow} b/{LANG}/yy.json\nsimilarity index 100%\n"
+                            f"rename from {workflow}\nrename to {LANG}/yy.json\n",
+            "renamed under one name": f"diff --git a/{LANG}/yy.json b/{LANG}/yy.json\nsimilarity index 100%\n"
+                                      f"rename from {workflow}\nrename to {LANG}/yy.json\n",
+        }
+        for spelling, section in sections.items():
+            with self.subTest(spelling=spelling):
+                patch = Path(self.patch(language))
+                patch.write_text(patch.read_text(encoding="utf-8") + section, encoding="utf-8")
+                code, out, err = run("--patch", str(patch), "--paths-only")
+                self.assertEqual(code, 1, out + err)
+                self.assertIn(f"{workflow}: not a language file or a review record", out)
+
+    def test_a_patch_git_writes_for_languages_passes(self):
+        self.write(f"{LANG}/xx.json", '{"a": "Ban\u0101ns"}\n')
+        self.write(f"{LANG}/\u0101\u010d.json", "{}\n")
+        self.git("rm", "-q", f"{REVIEW}/xx.json")
+        self.git("add", "-A")
+        patch = self.root / "l10n.patch"
+        patch.write_text(self.git("diff", "--cached", "--binary", "--no-renames"), encoding="utf-8")
+        code, out, err = run("--patch", str(patch), "--paths-only")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("3 changed file(s)", out)
+
+    def test_a_patch_git_cannot_read_is_no_verdict(self):
+        patch = Path(self.patch(f"{LANG}/xx.json"))
+        patch.write_text(patch.read_text(encoding="utf-8").replace("@@ -0,0 +1 @@", "@@ -0,0 +1,3 @@"), encoding="utf-8")
+        self.assertEqual(run("--patch", str(patch), "--paths-only")[0], 2)
 
     def test_a_patch_may_delete_a_record(self):
         self.assertEqual(run("--patch", self.patch(f"{REVIEW}/xx.json", deleted=True), "--paths-only")[0], 0)

@@ -91,25 +91,19 @@ def changed(base: str, head: str = "HEAD") -> list[tuple[str, str]]:
     return out
 
 
-def in_patch(text: str) -> list[tuple[str, str]]:
-    """`(status, path)` for every path a `git diff --binary --no-renames` patch touches.
+def in_patch(patch: Path) -> list[tuple[str, str]]:
+    """`(status, path)` for every path `git apply` would write or remove with this patch.
 
     The patch is read, never applied here: it arrives as an artifact, and what it would write is the
-    question. The caller writes it only after this answers. `--no-renames` on the side that wrote the
-    patch is what makes the two halves of a `diff --git` line the same path.
+    question. The caller writes it only after this answers. git itself names the paths, so a section in
+    a spelling `git apply` takes (a plain `---`/`+++` diff, a quoted path) can't go unseen. Read in
+    reverse the patch names its old paths, so a rename counts on both sides.
     """
-    files: list[list[str]] = []
-    for line in text.splitlines():
-        if line.startswith("diff --git a/"):
-            left, _, right = line[len("diff --git a/"):].rpartition(" b/")
-            if not left or left != right:
-                raise RuntimeError(f"cannot read the patch's file line: {line}")
-            files.append([" ", right])
-        elif files and line.startswith("new file mode"):
-            files[-1][0] = "A"
-        elif files and line.startswith("deleted file mode"):
-            files[-1][0] = "D"
-    return [(status, path) for status, path in files]
+    paths: set[str] = set()
+    for direction in ((), ("--reverse",)):
+        listed = git("apply", "--numstat", "-z", "--allow-empty", *direction, str(patch.resolve()))
+        paths.update(entry.split("\t", 2)[2] for entry in listed.split("\0") if entry)
+    return [(" ", path) for path in sorted(paths)]
 
 
 def allowed(path: str) -> bool:
@@ -258,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if arguments.patch:
-            files = in_patch(Path(arguments.patch).read_text(encoding="utf-8"))
+            files = in_patch(Path(arguments.patch))
         else:
             files = changed(arguments.base, arguments.head)
         problems = check(files, arguments.base, arguments.head, arguments.paths_only,
