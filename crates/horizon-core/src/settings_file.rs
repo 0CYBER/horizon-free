@@ -9,12 +9,20 @@ static SAVES: AtomicU32 = AtomicU32::new(0);
 /// Stage and sync the complete settings before replacing the destination. Where
 /// replacement would break a shared file, retain the synced copy until the update succeeds.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
-    write_with(path, text, stage, prepare_replacement, |from, to| {
+    write_with::<true>(path, text, stage, prepare_replacement, |from, to| {
         fs::rename(from, to)
     })
 }
 
-fn write_with(
+/// A transaction that restores another file on failure cannot tolerate an
+/// in-place write. Refuse the save when the destination must keep its inode.
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    write_with::<false>(path, text, stage, prepare_replacement, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+fn write_with<const ALLOW_IN_PLACE: bool>(
     path: &Path,
     text: &str,
     stage_local: impl FnOnce(&Path) -> io::Result<(std::path::PathBuf, File)>,
@@ -45,7 +53,8 @@ fn write_with(
         Ok((path, file)) => (path, file, true),
         // A writable file in a directory closed to new files still has to save.
         Err(e)
-            if old.is_some()
+            if ALLOW_IN_PLACE
+                && old.is_some()
                 && matches!(
                     e.kind(),
                     ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
@@ -64,6 +73,11 @@ fn write_with(
             .is_none_or(|(old, metadata)| prepare(old, metadata, &file).unwrap_or(false));
     let existing = old.is_some();
     drop(old);
+    if !replace && !ALLOW_IN_PLACE {
+        drop(file);
+        let _ = fs::remove_file(beside);
+        return Err(io::Error::other("settings require an in-place update"));
+    }
     write_synced(file, text).inspect_err(|_| {
         let _ = fs::remove_file(&beside);
     })?;
@@ -76,6 +90,10 @@ fn write_with(
     if replace {
         match retry_sharing(|| rename(&beside, &target)) {
             Ok(()) => return Ok(()),
+            Err(e) if !ALLOW_IN_PLACE => {
+                let _ = fs::remove_file(beside);
+                return Err(e);
+            }
             Err(e) if !existing => return Err(recovery(e)),
             Err(_) => {}
         }
@@ -446,7 +464,7 @@ mod tests {
         let path = dir.join("options.txt");
         fs::write(&path, "original").unwrap();
         let mut reader = File::open(&path).unwrap();
-        write_with(
+        write_with::<true>(
             &path,
             "new",
             stage,
@@ -462,12 +480,33 @@ mod tests {
     }
 
     #[test]
+    fn an_atomic_save_never_falls_back_to_modifying_the_live_file() {
+        let dir = scratch("atomic");
+        let path = dir.join("horizon-graphics.txt");
+        fs::write(&path, "original").unwrap();
+        let err = write_with::<false>(&path, "new", stage, prepare_replacement, |_, _| {
+            Err(ErrorKind::ResourceBusy.into())
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceBusy);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        let alias = dir.join("shared");
+        fs::hard_link(&path, &alias).unwrap();
+        write_atomic(&path, "other").unwrap_err();
+        assert_eq!(fs::read(&alias).unwrap(), b"original");
+        fs::remove_file(alias).unwrap();
+        write_atomic(&path, "new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_busy_destination_still_saves_an_existing_file() {
         let dir = scratch("busy-target");
         let path = dir.join("options.txt");
         fs::write(&path, "old").unwrap();
         let original = fs::metadata(&path).unwrap();
-        write_with(&path, "new settings", stage, prepare_replacement, |_, _| {
+        write_with::<true>(&path, "new settings", stage, prepare_replacement, |_, _| {
             Err(ErrorKind::ResourceBusy.into())
         })
         .unwrap();
@@ -481,7 +520,7 @@ mod tests {
     fn a_failed_first_save_names_the_complete_recovery_file() {
         let dir = scratch("failed-first");
         let path = dir.join("options.txt");
-        let err = write_with(&path, "first", stage, prepare_replacement, |_, _| {
+        let err = write_with::<true>(&path, "first", stage, prepare_replacement, |_, _| {
             Err(ErrorKind::ResourceBusy.into())
         })
         .unwrap_err();
@@ -499,7 +538,7 @@ mod tests {
         let path = dir.join("options.txt");
         fs::write(&path, "old").unwrap();
         let mut reader = File::open(&path).unwrap();
-        write_with(&path, "last", stage, prepare_replacement, |_, target| {
+        write_with::<true>(&path, "last", stage, prepare_replacement, |_, target| {
             write(target, "other")?;
             Err(ErrorKind::ResourceBusy.into())
         })
@@ -516,7 +555,7 @@ mod tests {
         let dir = scratch("read-only-parent");
         let path = dir.join("options.txt");
         fs::write(&path, "old").unwrap();
-        write_with(
+        write_with::<true>(
             &path,
             "new",
             |_| Err(ErrorKind::ReadOnlyFilesystem.into()),
@@ -533,7 +572,7 @@ mod tests {
         let dir = scratch("full-disk");
         let path = dir.join("options.txt");
         fs::write(&path, "original").unwrap();
-        let err = write_with(
+        let err = write_with::<true>(
             &path,
             "new",
             |_| Err(ErrorKind::StorageFull.into()),
