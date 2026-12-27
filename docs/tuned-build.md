@@ -50,8 +50,9 @@ All of 3,249 chunks from one seed had the same blocks and biomes. Things that th
 the Nether, an explosion of 3,072 TNT, zombies fighting iron golems, flowing water. The frame rate was the same, but the
 test machine draws in software, so a real graphics card may show something else.
 
-The recording costs more than it saves once: step 1 took 14 min 46 s and 16.8 GB (so 16 GB need swap), step 2 about 8
-minutes.
+The recording costs more than it saves once: step 1 takes about 19 minutes and step 2 about 8. Step 1 compiles the game's
+two largest crates one after the other. Both at once took 15 minutes, but 17.4 GB. The whole tool now stays under 10.0 GB
+(commit `5bec7ec909`).
 
 ## What it can cost
 
