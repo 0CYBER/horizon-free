@@ -16,7 +16,7 @@ use serde_json::json;
 use std::{
     fs::File,
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ExitStatus},
     sync::{
         Arc,
@@ -53,28 +53,73 @@ pub fn note(shared: &Shared, level: &str, message: &str) {
     shared.log_line(line);
 }
 
+#[derive(Debug)]
+pub enum LockError {
+    Held {
+        dir: PathBuf,
+    },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Held { dir } => write!(f, "a server is already running in {}", dir.display()),
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for LockError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Held { .. } => None,
+            Self::Io { source, .. } => Some(source),
+        }
+    }
+}
+
 /// The folder's lock: one supervisor per server folder. Released when the process ends, even by a crash.
-pub fn lock(dir: &Path) -> Result<File, String> {
+pub fn lock(dir: &Path) -> Result<File, LockError> {
     let state = dir.join(".horizon");
-    std::fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let file = File::options()
+    if let Err(source) = std::fs::create_dir_all(&state) {
+        return Err(LockError::Io {
+            path: state,
+            source,
+        });
+    }
+    let path = state.join("lock");
+    let file = match File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(state.join("lock"))
-        .map_err(|e| e.to_string())?;
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(source) => return Err(LockError::Io { path, source }),
+    };
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            Err(format!("a server is already running in {}", dir.display()))
-        }
-        Err(std::fs::TryLockError::Error(e)) => Err(e.to_string()),
+        Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held { dir: dir.into() }),
+        Err(std::fs::TryLockError::Error(source)) => Err(LockError::Io { path, source }),
+    }
+}
+
+/// Only contention means there is a supervisor to contact or wait for.
+pub fn lock_if_idle(dir: &Path) -> Result<Option<File>, String> {
+    match lock(dir) {
+        Ok(file) => Ok(Some(file)),
+        Err(LockError::Held { .. }) => Ok(None),
+        Err(e) => Err(e.to_string()),
     }
 }
 
 /// [`lock`] for work on the world: a restore that a crash cut short is undone first.
 pub fn lock_world(dir: &Path) -> Result<File, String> {
-    let lock = lock(dir)?;
+    let lock = lock(dir).map_err(|e| e.to_string())?;
     if let Some(done) = backup::recover(dir)? {
         eprintln!("horizon-server: {done}");
     }
@@ -85,7 +130,7 @@ pub fn lock_world(dir: &Path) -> Result<File, String> {
 /// spawns holds a copy of the lock's descriptor between its fork and exec: the lock comes back once that
 /// child has exec'd.
 #[cfg(test)]
-pub(crate) fn retried<T>(mut attempt: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn retried<T, E>(mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
     let mut result = attempt();
     for _ in 0..50 {
         if result.is_ok() {

@@ -17,7 +17,7 @@ use std::path::Path;
 pub fn run(dir: &Path, command: &str, args: &[String]) -> Result<(), String> {
     let config = config::Config::load(dir)?;
     // Holding the folder's lock keeps the server from starting halfway through.
-    let Ok(_lock) = supervisor::lock(dir) else {
+    let Some(_lock) = supervisor::lock_if_idle(dir)? else {
         // The supervisor is up but the game stopped (an in-game/RCON stop
         // leaves it so): the lists are file-backed now, as the API's stopped
         // edits do them — the console path below would only refuse.

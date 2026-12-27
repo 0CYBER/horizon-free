@@ -128,7 +128,7 @@ pub fn stop(dir: &Path, restart: bool) -> Result<(), String> {
     }
     client.call("POST", "/api/v1/stop", None)?;
     let deadline = Instant::now() + STOP_TIMEOUT;
-    while supervisor::lock(dir).is_err() {
+    while supervisor::lock_if_idle(dir)?.is_none() {
         if Instant::now() > deadline {
             return Err("the server is still stopping".into());
         }

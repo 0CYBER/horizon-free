@@ -1076,8 +1076,26 @@ fn the_restart_exit_code_starts_the_game_again_and_others_do_not() {
 fn one_supervisor_per_folder() {
     let dir = std::env::temp_dir().join(format!("horizon-server-lock-{}", std::process::id()));
     let first = lock(&dir).unwrap();
-    assert!(lock(&dir).unwrap_err().contains("already running"));
+    assert!(matches!(lock(&dir), Err(LockError::Held { .. })));
+    assert!(lock_if_idle(&dir).unwrap().is_none());
     drop(first);
-    retried(|| lock(&dir)).unwrap();
+    let released = retried(|| lock(&dir)).unwrap();
+    drop(released);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_unusable_state_directory_is_not_a_running_server() {
+    let dir = std::env::temp_dir().join(format!("horizon-lock-error-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join(".horizon");
+    std::fs::write(&state, "not a directory").unwrap();
+    let Err(LockError::Io { path, source }) = lock(&dir) else {
+        panic!("a failed probe must report a filesystem error");
+    };
+    assert_eq!(path, state);
+    let expected = format!("{}: {source}", state.display());
+    assert_eq!(lock_if_idle(&dir).unwrap_err(), expected);
+    assert_eq!(api::Client::open(&dir).err().unwrap(), expected);
     std::fs::remove_dir_all(&dir).unwrap();
 }

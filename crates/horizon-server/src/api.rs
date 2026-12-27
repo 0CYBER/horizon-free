@@ -1278,7 +1278,7 @@ pub struct Client {
 impl Client {
     /// The running server's API; `None` when no server runs in `dir`.
     pub fn open(dir: &Path) -> Result<Option<Self>, String> {
-        if crate::supervisor::lock(dir).is_ok() {
+        if crate::supervisor::lock_if_idle(dir)?.is_some() {
             return Ok(None);
         }
         // The supervisor writes the endpoint just after taking the lock: give it a moment.
