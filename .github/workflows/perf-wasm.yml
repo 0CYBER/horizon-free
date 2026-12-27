@@ -44,10 +44,14 @@ jobs:
           targets: wasm32-unknown-unknown
       # Pull requests read main's cache and save none: ten pull requests' caches (~300 MB each) filled the
       # repository's 10 GB and pushed main's own caches out (2026-11-14).
+      # Main saves this cache in one hour of the day: a copy for every dependency change filled the repository's cache
+      # and pushed the parity build and the release caches out (#30207). Other runs restore the newest copy.
+      - id: daily
+        run: echo "save=$([ "$(date -u +%H)" = 04 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: perf-wasm
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
       # The agreement test: the C ABI, called natively, must print the bytes the CLI prints.
       - name: The wasm ABI agrees with the CLI
         run: cargo test -p horizon-perf --features wasm --test wasm

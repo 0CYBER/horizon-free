@@ -1010,6 +1010,7 @@ class VerifyGateTests(unittest.TestCase):
         import yaml
         cls.jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         cls.android_workflow = yaml.safe_load((WORKFLOWS / "android-arm64.yml").read_text())
+        cls.perf_workflow = yaml.safe_load((WORKFLOWS / "perf-wasm.yml").read_text())
         (cls.gate,) = [step for step in cls.jobs["verify"]["steps"] if step.get("id") == "verify-parts"]
         (cls.answers,) = [step for step in cls.jobs["verify-scope"]["steps"] if step.get("id") == "answers"]
 
@@ -1087,19 +1088,30 @@ class VerifyGateTests(unittest.TestCase):
         self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"include": [
             {"leg": "mod-wasm", "cache-key": "windows-mod-wasm-cache"},
             {"leg": "chunk-store", "cache-key": "windows-chunk-store-cache"}]}})
-        checkout, version, toolchain, cache, test, store_test = job["steps"]
+        checkout, version, toolchain, _, cache, test, store_test = job["steps"]
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertIn("tools/ci/rust-version", version["run"])
         self.assertEqual(toolchain["with"]["toolchain"], "${{ steps.rust.outputs.version }}-x86_64-pc-windows-msvc")
         # Each leg restores its own shared-key cache, saved only from main's pushes, as native-clippy's is.
         self.assertTrue(cache["uses"].startswith("Swatinem/rust-cache@"), cache["uses"])
         self.assertEqual(cache["with"], {"shared-key": "${{ matrix.cache-key }}",
-                                         "save-if": "${{ github.ref == 'refs/heads/main' }}"})
+                                         "save-if": "${{ github.ref == 'refs/heads/main' && "
+                                                    "steps.daily.outputs.save == 'true' }}"})
         self.assertEqual(test["if"], "${{ matrix.leg == 'mod-wasm' }}")
         self.assertEqual(test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-mod-wasm --lib module_cache")
         self.assertEqual(store_test["if"], "${{ matrix.leg == 'chunk-store' }}")
         self.assertEqual(store_test["env"]["CARGO_PROFILE_TEST_OPT_LEVEL"], "2")
         self.assertEqual(store_test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support")
+
+    def test_check_caches_are_saved_in_one_hour_of_the_day(self):
+        perf = self.perf_workflow["jobs"]["build"]
+        for job in (self.jobs["native-clippy"], self.jobs[WINDOWS_WASM_JOB],
+                    self.android_workflow["jobs"]["compile"], perf):
+            daily = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "daily")
+            self.assertIn("steps.daily.outputs.save == 'true'", job["steps"][daily + 1]["with"]["save-if"])
+            for hour, save in (("03", "false"), ("04", "true"), ("05", "false")):
+                result = self.bash(f"GITHUB_OUTPUT=/dev/stdout; date() {{ echo {hour}; }}\n" + job["steps"][daily]["run"], {})
+                self.assertEqual(result.stdout, f"save={save}\n", result.stderr)
 
     def test_verify_requires_the_windows_cache_result_only_on_selected_pull_requests(self):
         for event in ("push", "merge_group", "workflow_dispatch"):
@@ -1124,10 +1136,11 @@ class VerifyGateTests(unittest.TestCase):
         self.assertEqual(self.android_workflow["permissions"], {"contents": "read"})
         job = self.android_workflow["jobs"]["compile"]
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        checkout, _, toolchain, cache, check = job["steps"]
+        checkout, _, toolchain, _, cache, check = job["steps"]
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertEqual(toolchain["with"]["targets"], "aarch64-linux-android")
-        self.assertEqual(cache["with"]["save-if"], "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
+        self.assertEqual(cache["with"]["save-if"], "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                                                   "steps.daily.outputs.save == 'true' }}")
         cargo = 'cargo() { printf "%s\\n" "$CC_aarch64_linux_android" "$AR_aarch64_linux_android" "$@"; }\n'
         result = self.bash(cargo + check["run"], {"ANDROID_NDK_HOME": "/ndk home"})
         ndk_bin = "/ndk home/toolchains/llvm/prebuilt/linux-x86_64/bin"

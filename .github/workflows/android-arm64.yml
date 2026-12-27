@@ -25,10 +25,14 @@ jobs:
         with:
           toolchain: ${{ steps.rust.outputs.version }}
           targets: aarch64-linux-android
+      # Main saves this cache in one hour of the day: a copy for every dependency change filled the repository's cache
+      # and pushed the parity build and the release caches out (#30207). Other runs restore the newest copy.
+      - id: daily
+        run: echo "save=$([ "$(date -u +%H)" = 04 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: android-arm64
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
       - name: Check the client and libraries for Android ARM64
         run: |
           ndk_bin="${ANDROID_NDK_HOME:?Android NDK is missing}/toolchains/llvm/prebuilt/linux-x86_64/bin"
