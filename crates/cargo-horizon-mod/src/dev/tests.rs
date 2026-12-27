@@ -140,6 +140,80 @@ fn classifies_api_and_registry_routes_and_validates_constraints() {
 }
 
 #[test]
+fn overlapping_native_stages_publish_only_their_own_library_and_fingerprint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    write_native_project(dir, "", "");
+    let project = NativeProject::read(dir).unwrap();
+    let out = dir.join("target/out");
+    fs::create_dir_all(&out).unwrap();
+    let first = NativeStage::new(&project, &out, "first entry").unwrap();
+    fs::write(dir.join("src/lib.rs"), "// edited\n").unwrap();
+    let second = NativeStage::new(&project, &out, "second entry").unwrap();
+    for (stage, root, entry) in [
+        (&first, "// mod root\n", "first entry"),
+        (&second, "// edited\n", "second entry"),
+    ] {
+        let source = fs::read_to_string(&stage.source).unwrap();
+        assert!(source.starts_with(root));
+        assert_eq!(source.matches("mod __horizon_entry;").count(), 1);
+        assert_eq!(
+            fs::read_to_string(stage.source.with_file_name("__horizon_entry.rs")).unwrap(),
+            entry
+        );
+    }
+
+    let name = dylib_name(&project.crate_name);
+    let library = out.join(&name);
+    let fp = library.with_extension("fingerprint");
+    let lock = native_lock(&out, "build.lock").unwrap();
+    let contender = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(out.join("build.lock"))
+        .unwrap();
+    assert!(matches!(
+        contender.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    fs::write(first.work.path().join(&name), b"first").unwrap();
+    first.publish(&library, Some("first hash")).unwrap();
+    assert_eq!(fs::read(&library).unwrap(), b"first");
+    assert_eq!(fs::read_to_string(&fp).unwrap(), "first hash");
+    drop(first);
+    drop(lock);
+
+    contender.try_lock().unwrap();
+    // A registry build replaces the API library, not just its bytes under a stale key.
+    fs::copy(
+        second.source.with_file_name("__horizon_entry.rs"),
+        second.work.path().join(name),
+    )
+    .unwrap();
+    second.publish(&library, None).unwrap();
+    assert_eq!(fs::read(&library).unwrap(), b"second entry");
+    assert!(!fp.exists());
+    assert_eq!(
+        fs::read_to_string(dir.join("src/lib.rs")).unwrap(),
+        "// edited\n"
+    );
+}
+
+#[test]
+fn native_entry_injection_cannot_modify_an_unstaged_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_native_project(tmp.path(), "", "");
+    let mut project = NativeProject::read(tmp.path()).unwrap();
+    let original = tmp.path().join("src/lib.rs");
+    project.lib_path = original.to_string_lossy().into_owned();
+    let out = tmp.path().join("target");
+    fs::create_dir(&out).unwrap();
+    assert!(NativeStage::new(&project, &out, "entry").is_err());
+    assert_eq!(fs::read_to_string(&original).unwrap(), "// mod root\n");
+    assert!(!original.with_file_name("__horizon_entry.rs").exists());
+}
+
+#[test]
 fn builds_rustc_arguments_with_pinned_sdk_externs() {
     let tmp = tempfile::tempdir().unwrap();
     let mod_dir = tmp.path().join("greeter");
@@ -235,6 +309,7 @@ fn assemble_run_plan_stages_native_mods_json_and_scratch_dirs() {
         log_path: out_dir.join("build.log"),
         runtime_libraries: vec![fake_runtime_lib],
         game_binary: fake_game,
+        _publication: native_lock(&out_dir, "build.lock").unwrap().into(),
     };
 
     let extra = vec!["--offscreen".into()];
