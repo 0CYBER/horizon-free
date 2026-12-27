@@ -447,6 +447,15 @@ impl Server {
     pub fn start(path: &Path) -> io::Result<Self> {
         check_path(path)?;
         private_dir(path, true)?;
+        let occupied = || {
+            io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!(
+                    "a game is already listening on {}; quit it first or pass another --control-socket",
+                    path.display()
+                ),
+            )
+        };
         // An endpoint left by a crashed game refuses connections; replace it.
         // Liveness is probed raw, without the trust check `connect` applies:
         // a live socket must never be unlinked for its mode or owner, only a
@@ -454,27 +463,13 @@ impl Server {
         #[cfg(unix)]
         if !uses_tcp(path) && std::fs::symlink_metadata(path).is_ok() {
             match unix_endpoint_live(path) {
-                Ok(true) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AddrInUse,
-                        format!(
-                            "a game is already listening on {}; quit it first or pass another --control-socket",
-                            path.display()
-                        ),
-                    ));
-                }
+                Ok(true) => return Err(occupied()),
                 Ok(false) => std::fs::remove_file(path)?,
                 Err(e) => return Err(e),
             }
         }
         if uses_tcp(path) && connect(path).is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
-                format!(
-                    "a game is already listening on {}; quit it first or pass another --control-socket",
-                    path.display()
-                ),
-            ));
+            return Err(occupied());
         }
         let (sender, requests) = mpsc::channel();
         let local = sender.clone();
