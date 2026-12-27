@@ -295,9 +295,19 @@ def requested_features(metadata: dict, crate: Crate, manifest: dict,
     return requested
 
 
-def tree(folder: Path, package: str, environment: dict | None = None) -> str:
+def tree(folder: Path, package: str, environment: dict | None = None, target: str | None = None) -> str:
     return run(["cargo", "tree", "--locked", "--offline", "-p", package, "-e", "normal", "--target",
-                prebuilt_game.rustc_host(), "--prefix", "depth", "-f", "{p}|{f}"], cwd=folder, env=environment)
+                target or prebuilt_game.rustc_host(), "--prefix", "depth", "-f", "{p}|{f}"],
+               cwd=folder, env=environment)
+
+
+def game_features(folder: Path) -> dict[str, set[str]]:
+    """The game's resolved features on this host, plus those of the packages only other platforms build
+    (a `[target.'cfg(windows)']` dependency, say), which the API source's manifests name too."""
+    game = target_features(tree(folder, prebuilt_game.GAME))
+    for package, features in target_features(tree(folder, prebuilt_game.GAME, target="all")).items():
+        game.setdefault(package, features)
+    return game
 
 
 def dep_info(path: Path) -> list[str]:
@@ -449,7 +459,7 @@ def build(out: Path) -> dict[str, bytes]:
     manifests = {crate.name: tomllib.loads((workspace_root / crate.directory / "Cargo.toml").read_text())
                  for crate in crates}
     features = kept_features(manifests)
-    game = target_features(tree(workspace_root, prebuilt_game.GAME))
+    game = game_features(workspace_root)
     files = collect(crates, features, workspace_root)
     tracked = set(filter(None, run(["git", "ls-files", "-z"], cwd=workspace_root).split("\0")))
     # The whole source tree, so no file a build on another host or profile reads is left behind: the commit's own

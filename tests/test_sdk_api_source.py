@@ -173,6 +173,12 @@ class FeatureTests(unittest.TestCase):
         "1log v0.4.34|",
     ])
 
+    def test_game_features_add_other_platforms_packages_and_keep_the_hosts_own(self):
+        trees = {None: "0a v1.0.0|host\n", "all": "0a v1.0.0|host,other\n1winapi-util v0.1.11|\n"}
+        with patch.object(api_source, "tree", lambda folder, package, target=None: trees[target]):
+            self.assertEqual(api_source.game_features(Path(".")),
+                             {"a 1.0.0": {"host"}, "winapi-util 0.1.11": set()})
+
     def test_target_features_leave_proc_macros_and_their_trees_out(self):
         self.assertEqual(api_source.target_features(self.TREE), {
             "horizon-mod-host 0.1.0": set(),
