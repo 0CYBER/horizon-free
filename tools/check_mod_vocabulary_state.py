@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import posixpath
 import re
 
 from layering.rust_text import blank, item_end
@@ -52,8 +53,21 @@ def test_only_files(files: dict[str, str]) -> set[str]:
             explicit = re.search(r'#\[path\s*=\s*"([^"\n]+)"\s*\]', original)
             owner = Path(path)
             directory = owner.parent if owner.name in ('lib.rs', 'mod.rs') else owner.with_suffix('')
-            child = owner.parent / explicit[1] if explicit else directory / (match['name'] + '.rs')
-            edges.append((path, child.as_posix(), bool(re.search(r'#\[cfg\(test\)\]', match['attrs']))))
+            if explicit:
+                child = owner.parent / explicit[1]
+            else:
+                # A plain `mod name;` may resolve to `name/mod.rs` instead of
+                # `name.rs`; pick whichever the scan actually found, so a
+                # production directory module cancels a test edge naming it.
+                child = directory / (match['name'] + '.rs')
+                nested = directory / match['name'] / 'mod.rs'
+                if child.as_posix() not in files and nested.as_posix() in files:
+                    child = nested
+            # Normalize `.`/`..` spellings (e.g. `#[path = "sub/../shared.rs"]`)
+            # so a production edge cancels the test edge for the same file
+            # instead of comparing as a different, un-normalized string.
+            edges.append((path, posixpath.normpath(child.as_posix()),
+                          bool(re.search(r'#\[cfg\(test\)\]', match['attrs']))))
     only = set()
     while True:
         testing = {child for parent, child, test in edges if test or parent in only}

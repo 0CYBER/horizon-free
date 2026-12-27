@@ -13,7 +13,7 @@ from unittest import mock
 # Append tools/ to sys.path only for the import (never at sys.path[0]); that is
 # how check_mod_vocabulary_state resolves its `layering.rust_text` helper.
 with mock.patch.object(sys, 'path', [*sys.path, str(Path(__file__).resolve().parents[1] / 'tools')]):
-    from check_mod_vocabulary_state import violations
+    from check_mod_vocabulary_state import test_only_files, violations
 
 STATE = 'static STATE: AtomicBool = AtomicBool::new(false);'
 ALLOWED = {'fixture.rs::STATE': {'type': 'AtomicBool', 'category': 'test-support'}}
@@ -55,6 +55,51 @@ class TestSupportCfgRegression(unittest.TestCase):
     def test_unrelated_attributes_do_not_hide_a_direct_test_cfg(self):
         source = '#[allow(dead_code)]\n#[cfg(feature = "testing")]\n' + STATE
         self.assertEqual(self.errors(source), [])
+
+
+class PathNormalizationRegression(unittest.TestCase):
+    """A production edge naming the same file as a test edge -- a `#[path]`
+    spelled with `..`/`./`, or a plain `mod` resolving to a `mod.rs`
+    directory module -- must cancel the test-only classification instead of
+    letting production state pass uninventoried."""
+
+    SHARED = 'pub static SECRET: AtomicU32 = AtomicU32::new(0);'
+
+    def test_equivalent_production_edge_cancels_test_edge(self):
+        # Every spelling below names the same file as the test edge, whether
+        # the production edge is an explicit `#[path]` with `.`/`..` segments
+        # or a plain `mod shared;` resolving to the `shared/mod.rs` directory
+        # module that the normalized test path names.
+        cases = {
+            spelling: {
+                'lib.rs': '#[cfg(test)] mod shared;\n'
+                          f'#[path = "{spelling}"] mod shared_prod;\n',
+                'shared.rs': self.SHARED,
+            }
+            for spelling in ('sub/../shared.rs', './shared.rs',
+                             'sub/./../shared.rs', 'a/b/../../shared.rs')
+        }
+        cases['shared/mod.rs directory module'] = {
+            'lib.rs': 'mod shared;\n'
+                      '#[cfg(test)]\n'
+                      '#[path = "shared/../shared/mod.rs"]\n'
+                      'mod shared_test;\n',
+            'shared/mod.rs': self.SHARED,
+        }
+        for case, files in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(test_only_files(files), set())
+                errors = violations(files, {})
+                self.assertTrue(
+                    any('unlisted process state SECRET' in e for e in errors), errors)
+
+    def test_genuinely_test_only_module_stays_test_only(self):
+        files = {
+            'lib.rs': '#[cfg(test)] mod shared;\n',
+            'shared.rs': self.SHARED,
+        }
+        self.assertEqual(test_only_files(files), {'shared.rs'})
+        self.assertEqual(violations(files, {}), [])
 
 
 if __name__ == '__main__':
