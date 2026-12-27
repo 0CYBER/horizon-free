@@ -38,6 +38,8 @@ const FULL: u16 = 1;
 /// so its cells take the emitting path: they emit their chunk's stored answer
 /// (`Chunk::dynamic_emission`), or the state's own light without one.
 const DYNAMIC: u32 = 1 << 20;
+/// The most cell configurations the 12 bits of a cell's type hold.
+const MAX_TYPES: usize = 1 << 12;
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -98,10 +100,16 @@ impl LightTables {
         by_config.insert(empty, 0);
         let mut configs: Vec<(bool, [u16; 6])> = vec![empty];
         let mut info = vec![0u32; self.cells.len()];
+        let mut left_out = 0;
         for (id, cell) in self.cells.iter().enumerate() {
             let ty = *by_config
                 .entry((cell.shaped, cell.faces))
                 .or_insert_with(|| {
+                    if configs.len() == MAX_TYPES {
+                        // No number is left for it: its faces hold back no light.
+                        left_out += 1;
+                        return 0;
+                    }
                     configs.push((cell.shaped, cell.faces));
                     (configs.len() - 1) as u16
                 });
@@ -110,10 +118,13 @@ impl LightTables {
             info[id] = dynamic | u32::from(cell.emission.min(15)) << 16 | packed;
         }
         let types = configs.len();
-        debug_assert!(
-            types <= 4096,
-            "light tables: {types} cell configurations exceed the 12-bit type field"
-        );
+        log::info!("light tables: {types} of {MAX_TYPES} cell configurations");
+        if left_out > 0 {
+            log::warn!(
+                "light tables: {left_out} cell configurations past the {MAX_TYPES} there is room \
+                 for; light passes through the faces of their blocks"
+            );
+        }
         // The region `light_chunk` floods over is filled with 0, and every air
         // cell of a section writes `info` of state 0 over it (`states_of`).
         debug_assert_eq!(info[0], 0, "state 0 (air) must hold no light info");
@@ -5661,5 +5672,39 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// More cell configurations than a cell's type has bits for: those past the limit let light
+    /// through, and never spill into the emission beside the type.
+    #[test]
+    fn configurations_past_the_limit_leave_the_emission_alone() {
+        let cells: Vec<Cell> = (0..MAX_TYPES as u16 + 50)
+            .map(|n| Cell {
+                dampening: 3,
+                emission: 0,
+                dynamic: false,
+                shaped: n > 0,
+                faces: [n % 2, n / 2 % 2, n >> 2, 0, 0, 0],
+            })
+            .collect();
+        let faces = cells.iter().map(|c| c.faces[2]).max().unwrap() as usize + 1;
+        let mut tables = LightTables {
+            cells,
+            occludes: vec![true; faces * faces],
+            faces,
+            types: 1,
+            info: Vec::new(),
+            block_masks: Vec::new(),
+            dynamic: false,
+        };
+        tables.cells[0].dampening = 0;
+        tables.rebuild_cache();
+        assert!(
+            tables.info.iter().all(|i| i >> 16 == 0),
+            "no light is given"
+        );
+        assert_eq!(tables.types, MAX_TYPES);
+        assert_eq!(tables.info[MAX_TYPES - 1] >> 4, MAX_TYPES as u32 - 1);
+        assert_eq!(tables.info[MAX_TYPES + 7], 3, "past the limit");
     }
 }
