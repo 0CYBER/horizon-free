@@ -722,6 +722,31 @@ fn wasm_packages_refuse_unknown_native_fields() {
 }
 
 #[test]
+fn large_folder_checks_every_header_and_reports_the_first_refusal_in_walk_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("ok"), b"data").unwrap();
+    std::fs::write(root.join("first"), b"MZ..").unwrap();
+    std::fs::write(root.join("last"), b"\0asm").unwrap();
+    // Supply the walk order directly: directory enumeration order varies by filesystem.
+    let mut files = vec![("ok".to_owned(), 4); 512];
+    files[511].0 = "last".into();
+    files[510].0 = "first".into();
+    let error = check_folder_parallel(root, &files, 4).unwrap_err();
+    assert!(
+        error.starts_with("first: unsupported executable"),
+        "{error}"
+    );
+    std::fs::write(root.join("first"), b"data").unwrap();
+    let error = check_folder_parallel(root, &files, 4).unwrap_err();
+    assert!(error.starts_with("last: unsupported executable"), "{error}");
+    // No spawned workers: the caller must still reach the last file.
+    assert_eq!(check_folder_parallel(root, &files, 1).unwrap_err(), error);
+    std::fs::write(root.join("last"), b"data").unwrap();
+    check_folder_parallel(root, &files, 4).unwrap();
+}
+
+#[test]
 fn content_round_trips_and_executable_files_are_refused() {
     use std::io::Write;
     let root = std::env::temp_dir().join(format!("horizon-mods-{}", std::process::id()));

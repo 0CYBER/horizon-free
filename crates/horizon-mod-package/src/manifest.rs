@@ -1001,9 +1001,7 @@ impl Package {
             }
             check_folder_file(path, MANIFEST)?;
             has_wasm = std::fs::symlink_metadata(path.join(WASM)).is_ok();
-            for (name, _) in crate::content::folder_files(path)? {
-                check_folder_file(path, &name)?;
-            }
+            check_folder_contents(path, &crate::content::folder_files(path)?)?;
             read_manifest_text(
                 std::fs::File::open(path.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?,
             )?
@@ -1532,6 +1530,48 @@ pub(crate) fn check_file<R: Read>(
         return Err(ContentFileError::Executable(name.into()));
     }
     Ok(())
+}
+
+fn check_folder_contents(root: &Path, files: &[(String, u64)]) -> Result<(), String> {
+    // Opening thousands of freshly staged files serially can dominate Play on Windows.
+    if !cfg!(windows) || files.len() < 256 {
+        return files
+            .iter()
+            .try_for_each(|(name, _)| check_folder_file(root, name));
+    }
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    check_folder_parallel(root, files, workers.min(16).min(files.len() / 128))
+}
+
+fn check_folder_parallel(
+    root: &Path,
+    files: &[(String, u64)],
+    readers: usize,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    // Claim files in walk order. Stop issuing work on refusal, but let in-flight
+    // checks finish: an earlier file can still determine the error we report.
+    let next = AtomicUsize::new(0);
+    let check = || loop {
+        let index = next.fetch_add(1, Relaxed);
+        let (name, _) = files.get(index)?;
+        if let Err(error) = check_folder_file(root, name) {
+            next.store(files.len(), Relaxed);
+            return Some((index, error));
+        }
+    };
+    std::thread::scope(|scope| {
+        // The caller drains the same queue even if no worker can start.
+        let jobs: Vec<_> = (1..readers)
+            .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, check).ok())
+            .collect();
+        check()
+            .into_iter()
+            .chain(jobs.into_iter().filter_map(|job| job.join().unwrap()))
+            .min_by_key(|(index, _)| *index)
+            .map_or(Ok(()), |(_, error)| Err(error))
+    })
 }
 
 /// Refuses the project folder's file `name` unless it is a regular file a package may carry.
