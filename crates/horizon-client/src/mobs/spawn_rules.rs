@@ -574,15 +574,7 @@ fn placement_predicate<L: SpawnLevel>(
             }
         }
         S::Slime => slime_rules(s, l, reason, random, x, y, z),
-        S::Stray => {
-            let mut sky = y + 1;
-            while name(l, x, sky, z) == "minecraft:powder_snow" {
-                sky += 1;
-            }
-            monster_rules(s, l, reason, random, x, y, z)
-                && (is_spawner(reason) || can_see_sky(l, x, sky - 1, z))
-        }
-        S::Frostbite => {
+        S::Stray | S::Frostbite => {
             // Monster.checkColdVariantSpawnRules: no sky test in the biomes
             // tagged `spawns_cold_variants_underground`; otherwise the powder
             // snow a surface mob may stand under must still see the sky.
@@ -1352,5 +1344,41 @@ mod mod_spawn_rule_tests {
             1,
             "disallowed type must not evaluate placement hook"
         );
+    }
+
+    #[test]
+    fn cold_variants_skip_sky_check_in_underground_tag() {
+        let mut level = Flat::new(&[]);
+        level.sky = 0;
+        let on_grass = [0, 1, 0];
+        for (entity, species) in [
+            ("minecraft:stray", Species::Stray),
+            ("minecraft:frostbite", Species::Frostbite),
+        ] {
+            level.biome_tags = vec!["minecraft:spawns_cold_variants_underground"];
+            assert!(
+                check_spawn_rules(
+                    entity,
+                    species,
+                    &level,
+                    Reason::Natural,
+                    &mut LegacyRandom::new(7),
+                    on_grass,
+                ),
+                "{entity} should spawn with sky=0 in #spawns_cold_variants_underground"
+            );
+            level.biome_tags.clear();
+            assert!(
+                !check_spawn_rules(
+                    entity,
+                    species,
+                    &level,
+                    Reason::Natural,
+                    &mut LegacyRandom::new(7),
+                    on_grass,
+                ),
+                "{entity} should require sky outside #spawns_cold_variants_underground"
+            );
+        }
     }
 }
