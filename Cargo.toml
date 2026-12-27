@@ -199,6 +199,19 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# The game's largest crates in 16 units each: one unit kept a single core busy for most of a release build.
+# Thin LTO still optimises across the units. horizon-client-lib and horizon-world stay whole: the dedicated server runs
+# them too, and it made chunks 1 to 3% slower with both split. The SDK's game is built without LTO and puts every crate
+# back to one unit (tools/prebuilt_game.py, `one_unit`).
+[profile.release.package.horizon-client]
+codegen-units = 16
+[profile.release.package.horizon-client-render]
+codegen-units = 16
+[profile.release.package.horizon-mod-vocab]
+codegen-units = 16
+[profile.release.package.horizon-mod-wasm]
+codegen-units = 16
+
 # Optimized but quick-to-link builds for iteration: cargo build --profile fast
 [profile.fast]
 inherits = "release"

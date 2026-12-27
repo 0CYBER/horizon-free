@@ -594,6 +594,19 @@ class AllocatorSelectionTests(unittest.TestCase):
         self.assertEqual(prebuilt_game.cargo_features(False, "linux"), [])
         self.assertEqual(prebuilt_game.cargo_features(True, "linux"), ["--no-default-features"])
 
+    def test_the_sdk_builds_split_crates_as_one_unit(self):
+        manifest = """
+            [profile.release]
+            codegen-units = 1
+            [profile.release.package.big-game]
+            codegen-units = 16
+            [profile.release.package.tool]
+            opt-level = 3
+            [profile.fast.package.other]
+            codegen-units = 16
+        """
+        self.assertEqual(prebuilt_game.one_unit(manifest), ["--config", "profile.release.package.big-game.codegen-units=1"])
+
     def test_build_uses_explicit_host_target_and_target_dynamic_flags(self):
         class Captured(Exception):
             pass
@@ -611,9 +624,11 @@ class AllocatorSelectionTests(unittest.TestCase):
             raise Captured
 
         commands, lto = [], []
+        staged = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (staged / "Cargo.toml").write_text("[profile.release.package.only-in-the-staged-copy]\ncodegen-units = 16\n")
         # The timing report only when the workflow asks for one (dry runs): writing it can fail a build that compiled.
         for timings, server in ((None, False), ("1", False), (None, True)):
-            with patch.object(prebuilt_game, "stage", return_value=Path("staged")), \
+            with patch.object(prebuilt_game, "stage", return_value=staged), \
                  patch.object(prebuilt_game, "head", return_value="fixture-commit"), \
                  patch.object(prebuilt_game, "rustc_host", return_value="fixture-host"), \
                  patch.object(prebuilt_game, "run", side_effect=capture), \
@@ -635,6 +650,8 @@ class AllocatorSelectionTests(unittest.TestCase):
         self.assertNotIn(prebuilt_game.OFFICIAL, server)
         for command in (client, server):
             self.assertIn("horizon-mod-wasm/sdk-render", command)
+            # The settings come from the copy Cargo builds, not from uncommitted edits in the checkout.
+            self.assertIn("profile.release.package.only-in-the-staged-copy.codegen-units=1", command)
         # An rlib root would make the parts' own crates bitcode only (`-C linker-plugin-lto`), which rustc refuses with
         # prefer-dynamic on Windows; the server's dylib-only build keeps the profile as it is.
         self.assertEqual(lto, ["false", "false", "fat-sentinel"])

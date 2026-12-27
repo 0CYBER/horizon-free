@@ -84,8 +84,8 @@ set `HORIZON_GAME_BUILD_ID` to the full commit hash of that archive before build
 You still need the prepared game files in step 2.
 
 **On a board with 8 GB or less** (a Raspberry Pi, for example), the second command can run out of memory. The release
-profile builds `horizon-client-lib` and `horizon-client` with thin LTO and one codegen unit, and one `rustc` for them
-took up to about 7 GB. With several jobs and the default 2 GB of swap, the kernel kills it (`signal: 9`,
+profile builds `horizon-client-lib` and `horizon-client` with thin LTO, and one `rustc` for them took up to
+about 7 GB. With several jobs and the default 2 GB of swap, the kernel kills it (`signal: 9`,
 `Out of memory: Killed process ... (rustc)` in `dmesg`). Build the engine with one job and a temporary swap file:
 
 ```sh
