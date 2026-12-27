@@ -430,8 +430,10 @@ def compare(scene, client, rust, states, report, limit):
         return str([(round(x[3], 3), round(x[4], 3), channels(x[5]), light(x[6])) for x in v[rotation:] + v[:rotation]])
     for key, (left, right) in groups.items():
         # Coincident quads (back faces, overlapping elements) pair up by their attributes.
-        left.sort(key=attributes)
-        right.sort(key=attributes)
+        if len(left) > 1:
+            left.sort(key=attributes)
+        if len(right) > 1:
+            right.sort(key=attributes)
         for a, b in zip(left, right):
             report['matched_quads'] += 1
             ca = a[0]['vertices'][a[1]:] + a[0]['vertices'][:a[1]]
@@ -506,23 +508,20 @@ def main():
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1'], cwd=lab.ROOT))
     binary = Path(metadata['target_directory']) / 'fast/examples' / ('client_probe.exe' if os.name=='nt' else 'client_probe')
     java = ['java', '-Xmx2G', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.VanillaSectionMeshOracle']
-    run([binary, 'section_mesh_fixture',resources, inputs, BUILD / 'rust.jsonl'], 'rust')
-    run([*java, inputs, BUILD / 'client.jsonl', resources], 'client')
-    run([*java, 'facts', BUILD / 'client-facts.jsonl', resources], 'client-facts')
-    run([binary, 'section_mesh_fixture',resources, 'facts', BUILD / 'rust-facts.jsonl'], 'rust-facts')
+    run([binary, 'section_mesh_fixture', resources, inputs, BUILD / 'rust.jsonl', BUILD / 'rust-facts.jsonl'], 'rust')
+    run([*java, inputs, BUILD / 'client.jsonl', resources, BUILD / 'client-facts.jsonl'], 'client')
     report = {'schema': 1, 'minecraft': lock['minecraft']['version'], 'platform': platform.platform(),
               'scenes': len(rows), 'client_quads': 0, 'rust_quads': 0, 'matched_quads': 0, 'identical_quads': 0,
               'categories': {}, 'examples': {}, 'per_scene': {}, 'facts': {}}
-    client = [json.loads(line) for line in (BUILD / 'client.jsonl').read_text().splitlines()]
-    rust = [json.loads(line) for line in (BUILD / 'rust.jsonl').read_text().splitlines()]
-    for row, a, b in zip(rows, client, rust):
-        assert row['name'] == a['name'] == b['name']
-        counts = compare(row, a['quads'], b['quads'], states, report, args.examples)
-        report['per_scene'][row['name']] = {'client': len(a['quads']), 'rust': len(b['quads']), **counts}
+    with (BUILD / 'client.jsonl').open('rb') as client, (BUILD / 'rust.jsonl').open('rb') as rust:
+        for row, a, b in zip(rows, map(json.loads, client), map(json.loads, rust), strict=True):
+            assert row['name'] == a['name'] == b['name']
+            counts = compare(row, a['quads'], b['quads'], states, report, args.examples)
+            report['per_scene'][row['name']] = {'client': len(a['quads']), 'rust': len(b['quads']), **counts}
     client_facts = [json.loads(line) for line in (BUILD / 'client-facts.jsonl').read_text().splitlines()]
     rust_facts = [json.loads(line) for line in (BUILD / 'rust-facts.jsonl').read_text().splitlines()]
     fact_mismatches = Counter()
-    for a, b in zip(client_facts, rust_facts):
+    for a, b in zip(client_facts, rust_facts, strict=True):
         for key in a:
             if key == 'offsets':
                 same = len(a[key]) == len(b.get(key, [])) and all(abs(x - y) < 1e-6 for p, q in zip(a[key], b[key]) for x, y in zip(p, q))

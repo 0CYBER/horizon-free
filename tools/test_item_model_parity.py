@@ -392,7 +392,8 @@ THIN = (float_bits(7.49 / 16), float_bits(8.51 / 16))
 def canonical_quads(quads):
     """The extruded sides of generated layers come out of a hash set in vanilla: no order to keep."""
     if quads and all(THIN[0] <= p[2] <= THIN[1] for q in quads for p in q['positions']):
-        return sorted(quads, key=lambda q: json.dumps(q, sort_keys=True))
+        return sorted(quads, key=lambda q: (q['positions'], q['uv'], q['facing'], q['sprite'],
+                                            q['tint'], q['shade'] or '', q['light']))
     return quads
 
 
@@ -400,10 +401,31 @@ def matrix(bits):
     return [0 if b == 0x80000000 else b for b in bits]
 
 
-def rows_of(path):
+def rows_of(path, *, derived_only=False):
     with path.open('rb') as rows:
         for line in rows:
-            yield json.loads(line)
+            # Gson writes this literal key only for cases with an owner. Skip decoding
+            # the other stacks' quads here. The comparison parses every row below.
+            if not derived_only or b'"derived"' in line:
+                yield json.loads(line)
+
+
+def paired_rows(client, rust, unbaked):
+    # Both programs emit sorted file names, then the synthetic definitions and
+    # stacks in input order. Only vanilla reports models it could not bake.
+    def comparable():
+        for row in client:
+            if row['row'] == 'unbaked':
+                unbaked.append(row['name'])
+            else:
+                yield row
+
+    for left, right in zip(comparable(), rust, strict=True):
+        key = (left['row'], left.get('id') or left.get('name'))
+        actual = (right['row'], right.get('id') or right.get('name'))
+        if key != actual:
+            raise AssertionError(f'Expected item model row {key}, got {actual}')
+        yield key, left, right
 
 
 def main():
@@ -441,7 +463,7 @@ def main():
     # The host inputs vanilla derives from the stack (use duration, charge time).
     # Both outputs are gigabytes of quads, so rows are streamed one at a time.
     derived = {}
-    for r in rows_of(build / 'client.jsonl'):
+    for r in rows_of(build / 'client.jsonl', derived_only=True):
         if r.get('row') == 'case' and 'derived' in r:
             derived[r['id']] = r['derived']
     rust_cases = []
@@ -454,29 +476,8 @@ def main():
     (build / 'rust-cases.jsonl.definitions').write_text((build / 'cases.jsonl.definitions').read_text())
     run([binary, resources, prototypes_path, rust_inputs, build / 'rust.jsonl'], 'rust')
     mismatches, mismatch_count, compared, skipped, decoded = [], 0, 0, 0, 0
-    rust_offsets = {}
-    with (build / 'rust.jsonl').open('rb') as rust_file:
-        offset = 0
-        for line in rust_file:
-            r = json.loads(line)
-            rust_offsets[(r['row'], r.get('id') or r.get('name'))] = offset
-            offset += len(line)
-    vanilla_keys, unbaked = set(), []
-    rust_file = (build / 'rust.jsonl').open('rb')
-
-    def rust_row(key):
-        rust_file.seek(rust_offsets[key])
-        return json.loads(rust_file.readline())
-
-    for left in rows_of(build / 'client.jsonl'):
-        if left['row'] == 'unbaked':
-            unbaked.append(left['name'])
-        if left['row'] not in ('case', 'decode', 'components'):
-            continue
-        key = (left['row'], left.get('id') or left.get('name'))
-        vanilla_keys.add(key)
-        assert key in rust_offsets, f'Horizon produced no row for {key}'
-        right = rust_row(key)
+    unbaked = []
+    for key, left, right in paired_rows(rows_of(build / 'client.jsonl'), rows_of(build / 'rust.jsonl'), unbaked):
         if key[0] == 'components':
             assert left['names'] == right['names'], 'Data component registry differs'
             continue
@@ -496,13 +497,16 @@ def main():
             for layer in side['layers']:
                 layer['matrix'] = matrix(layer['matrix'])
                 layer.pop('has_transform', None)
-                if layer.get('quads') is not None: layer['quads'] = canonical_quads(layer['quads'])
+        if left == right:
+            continue
+        for side in (left, right):
+            for layer in side['layers']:
+                if layer.get('quads') is not None:
+                    layer['quads'] = canonical_quads(layer['quads'])
         if left != right:
             mismatch_count += 1
             if len(mismatches) < 5:
                 mismatches.append(('case', key[1], left, right))
-    rust_file.close()
-    assert vanilla_keys == rust_offsets.keys(), 'The two sides produced different rows'
     if mismatch_count:
         for kind, name, left, right in mismatches:
             print(kind, name, '\nvanilla:', json.dumps(left)[:1500], '\nrust:   ', json.dumps(right)[:1500])

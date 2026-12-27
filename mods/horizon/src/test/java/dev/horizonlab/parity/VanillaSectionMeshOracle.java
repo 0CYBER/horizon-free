@@ -320,15 +320,16 @@ public final class VanillaSectionMeshOracle {
         LeavesBlock.setCutoutLeaves(true);
         GrassColor.init(colormap("grass")); FoliageColor.init(colormap("foliage")); DryFoliageColor.init(colormap("dry_foliage"));
         COLORS = BlockColors.createDefault();
-        if (args[0].equals("facts")) {
-            try (var output = Files.newBufferedWriter(Path.of(args[1]))) {
+        boolean factsOnly = args[0].equals("facts");
+        if (factsOnly || args.length == 4) {
+            try (var output = Files.newBufferedWriter(Path.of(factsOnly ? args[1] : args[3]))) {
                 int id = 0;
                 for (var state : Block.BLOCK_STATE_REGISTRY) {
                     if (Block.getId(state) != id) throw new AssertionError("state registry order");
                     output.write(JSON.toJson(facts(state, id++))); output.newLine();
                 }
             }
-            return;
+            if (factsOnly) return;
         }
         var rows = new ArrayList<JsonObject>();
         try (var input = Files.newBufferedReader(Path.of(args[0]))) {
