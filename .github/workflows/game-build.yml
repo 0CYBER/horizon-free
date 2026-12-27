@@ -1,7 +1,7 @@
 name: game build
-# Builds the game for every platform from `ref`: the Java exporters, then Linux and the Linux server on Blacksmith's
-# Ubuntu 22.04 runners, Windows x64 and ARM64, and macOS: Apple Silicon, and Intel cross-built there for
-# x86_64-apple-darwin and checked under Rosetta 2 (#1161), both signed ad hoc. The rest runs on GitHub's runners. Then
+# Builds the game for every platform from `ref`. Blacksmith builds Linux (including the server), Windows x64 and
+# macOS (Apple Silicon and Intel, cross-built and checked under Rosetta 2, both signed ad hoc). GitHub's runners
+# build Windows ARM64 and handle the Java exporters and the private data. Then
 # the Linux build draws a new world offscreen for 1500 frames (smoke-test.json). Called by nightly-build.yml (the
 # Nightly, which release.yml starts), always from main's copy of this file: the caller's commit, never the one being
 # built.
@@ -320,7 +320,7 @@ jobs:
     # Callers wait for it as for `build`: a failed job fails this whole workflow, so `needs: build` holds sign and
     # publish. No cache: a cold build of its own.
     name: polytone windows
-    runs-on: windows-latest
+    runs-on: blacksmith-32vcpu-windows-2025
     timeout-minutes: 90
     env:
       RUSTFLAGS: -C target-feature=+crt-static
@@ -368,7 +368,7 @@ jobs:
             dir: horizon-linux-musl-x86_64
             asset: horizon-linux-musl-x86_64.tar.gz
           - name: windows
-            os: windows-latest
+            os: blacksmith-32vcpu-windows-2025
             dir: horizon-windows-x64
             asset: horizon-windows-x64.zip
             exe: .exe
@@ -385,14 +385,14 @@ jobs:
             # The ARM64 runner builds and runs native ARM64 executables; keep the C runtime in the archive.
             rustflags: -C target-feature=+crt-static
           - name: macos
-            os: macos-15
+            os: blacksmith-12vcpu-macos-15
             mac: true
             dir: horizon-macos-arm64
             asset: horizon-macos-arm64.zip
           # Intel Macs: built on the same Apple Silicon runner for another target, as launcher.yml builds the
           # launcher; its checks run the x86_64 programs under Rosetta 2.
           - name: macos-x64
-            os: macos-15
+            os: blacksmith-12vcpu-macos-15
             mac: true
             target: x86_64-apple-darwin
             dir: horizon-macos-x64
@@ -400,8 +400,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Notarizing the zip can take a few minutes. The hosted Windows and Linux release builds alone took 35–40 min
     # on 2026-11-18 (run 44227464218), past the old 40. Windows x64 took 76-77 min on 2026-11-19/20 with the Polytone
-    # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now. The Mac legs build
-    # cold on GitHub's 3-core Macs: the SDK's macOS leg, a bigger build, took 66 min there (run 45061110667).
+    # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now.
     # The Intel Mac leg took 113 min on 2026-12-24 (run 51635567615), 84-90 on the two Nightlies before.
     timeout-minutes: ${{ matrix.name == 'macos-x64' && 180 || matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
     env: &game-env
@@ -659,7 +658,7 @@ jobs:
   # The release smoke test (smoke-test.json, which the callers' publish job checks before it publishes anything): the
   # Linux build draws a new world offscreen for 1500 frames on the CPU (Xvfb and Mesa's software Vulkan), with
   # resources its own preparer makes from the vanilla data, taken as in `exporters`. No Cargo runs here, and only
-  # the smoke report leaves the runner. The Mac builds no longer draw a world: GitHub's runners have no data of
+  # the smoke report leaves the runner. The Mac builds no longer draw a world: the hosted Macs have no data of
   # their own, and the data's secret steps run on Linux only.
   # On 4 cores the world took 105 s to draw 1500 frames (Detroit, 2026-12-10); game_smoke.sh allows 600.
   smoke:

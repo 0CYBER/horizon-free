@@ -416,11 +416,9 @@ class UntrustedBuildTests(unittest.TestCase):
 
     def test_every_build_job_runs_on_a_named_hosted_runner(self):
         # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
-        # 2026-12): each job, and each build leg, names one of GitHub's hosted images or the one Blacksmith Ubuntu
-        # 22.04 image the Linux legs use (ephemeral, no secret, no cache; the exporters and smoke jobs that hold
-        # secrets stay on GitHub), never a label or variable.
-        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "windows-latest", "windows-11-vs2026-arm",
-                  "macos-15"}
+        # 2026-12): only the named ephemeral images. The data jobs stay on GitHub.
+        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-32vcpu-windows-2025", "windows-11-vs2026-arm",
+                  "blacksmith-12vcpu-macos-15"}
 
         def problems(game):
             found = []
@@ -438,8 +436,10 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertEqual(game["jobs"]["smoke"]["runs-on"], "ubuntu-24.04")
         # Both Mac builds: Apple Silicon, and Intel cross-built on the same runner.
         legs = {entry["name"]: entry for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]}
-        self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("macos-15", None))
-        self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("macos-15", "x86_64-apple-darwin"))
+        self.assertEqual(legs["windows"]["os"], "blacksmith-32vcpu-windows-2025")
+        self.assertEqual(legs["windows-arm64"]["os"], "windows-11-vs2026-arm")
+        self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("blacksmith-12vcpu-macos-15", None))
+        self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("blacksmith-12vcpu-macos-15", "x86_64-apple-darwin"))
         # The Linux legs on Blacksmith's Ubuntu 22.04 image: glibc 2.35 baseline kept.
         linux, = game["jobs"]["linux"]["strategy"]["matrix"]["include"]
         self.assertEqual((linux["os"], legs["linux-musl"]["os"]),
@@ -503,7 +503,7 @@ class UntrustedBuildTests(unittest.TestCase):
         game = yaml.safe_load(self.game)
         nightly_build = yaml.safe_load((WORKFLOWS / "nightly-build.yml").read_text())
         job = game["jobs"]["polytone-windows"]
-        self.assertEqual(job["runs-on"], "windows-latest")
+        self.assertEqual(job["runs-on"], "blacksmith-32vcpu-windows-2025")
         self.assertEqual(job["env"]["RUSTFLAGS"], "-C target-feature=+crt-static")
         self.assertEqual(job["steps"][-1]["run"].strip(),
                          "cargo test --release --locked -p horizon-client-render --lib particles::polytone::tests::")
@@ -1414,15 +1414,16 @@ class PrebuiltGameBaseTests(unittest.TestCase):
 
 class PrebuiltGameCacheTests(unittest.TestCase):
     """Nothing on the prebuilt route saves a cache: a dry run's commit need not be on main, and its build scripts run
-    in jobs whose cache scope is main's when it is dispatched from main. Only these actions, on GitHub's own
-    runners or the Blacksmith Ubuntu 22.04 image (no sticky disks, no machine-wide compiler cache), with no cache
+    in jobs whose cache scope is main's when it is dispatched from main. Only these actions, on GitHub's or
+    Blacksmith's disposable images (no sticky disks, no machine-wide compiler cache), with no cache
     input; no compiler cache wrapper. This reads the workflow files only: a script a step calls
     (tools/prebuilt_game.py, cargo build scripts) could still reach a cache by itself, and nothing here sees that."""
 
     ROUTE = ("prebuilt-game.yml", "prebuilt-game-build.yml", "sdk-publish.yml")
     ACTIONS = {"actions/checkout", "actions/setup-python", "actions/upload-artifact", "actions/download-artifact",
                "dtolnay/rust-toolchain"}
-    HOSTED = {"ubuntu-latest", "windows-latest", "macos-15", "macos-15-intel", "blacksmith-16vcpu-ubuntu-2204"}
+    HOSTED = {"ubuntu-latest", "blacksmith-32vcpu-windows-2025",
+              "blacksmith-12vcpu-macos-15", "blacksmith-16vcpu-ubuntu-2204"}
     WORDS = ("sccache", "RUSTC_WRAPPER", "runner-env.sh", "compiler-cache.sh", "stickydisk", "rust-cache")
 
     def test_intel_mac_sdk_uses_a_matching_compiler_host(self):
@@ -1430,14 +1431,17 @@ class PrebuiltGameCacheTests(unittest.TestCase):
         build, intel = workflow["jobs"]["build"], workflow["jobs"]["intel"]
         legs = build["strategy"]["matrix"]["include"]
         self.assertEqual(len(legs), 4)
+        by_name = {leg["name"]: leg for leg in legs}
+        self.assertEqual(by_name["macos"]["os"], "blacksmith-12vcpu-macos-15")
+        self.assertEqual(by_name["windows"]["os"], "blacksmith-32vcpu-windows-2025")
         server = workflow["jobs"]["windows-server"]
         self.assertEqual(server["strategy"]["matrix"]["include"], [
-            {"name": "windows-server", "os": "windows-latest",
+            {"name": "windows-server", "os": "blacksmith-32vcpu-windows-2025",
              "target": "x86_64-pc-windows-gnu", "server": True}])
         self.assertEqual(server["steps"], build["steps"])
         self.assertEqual(server["if"], build["if"] + " && needs.fresh.outputs.windows_server == 'true'")
         self.assertEqual(intel["strategy"]["matrix"]["include"], [
-            {"name": "macos-x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}])
+            {"name": "macos-x64", "os": "blacksmith-12vcpu-macos-15", "target": "x86_64-apple-darwin", "server": False}])
         self.assertEqual(intel["steps"], build["steps"])
         self.assertEqual((build["timeout-minutes"], intel["timeout-minutes"]), (120, 240))
         self.assertEqual(intel["if"], build["if"] + " && needs.fresh.outputs.intel == 'true'")

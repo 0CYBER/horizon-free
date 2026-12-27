@@ -474,23 +474,22 @@ the notes.
 | `horizon-linux-x86_64.tar.gz` | Blacksmith `blacksmith-16vcpu-ubuntu-2204` (Ubuntu 22.04 image, older glibc, so it runs on any recent distribution) | the standard loader and libraries only (`tools/check_imports.py`) |
 | `horizon-linux-musl-x86_64.tar.gz` | Alpine 3.22 in Docker on the same Blacksmith `blacksmith-16vcpu-ubuntu-2204`, targeting `x86_64-unknown-linux-musl` | musl loader and libraries only (`tools/check_imports.py --musl`), CPU baseline and every program's startup checked inside Alpine |
 | `horizon-server-linux-x86_64.tar.gz` | the same Linux job, after the client archive: `horizon-server`, `horizon-prepare` and the game built with `--no-default-features` as `horizon-engine` (docs/server.md) | as above, and neither `libasound.so.2` nor `libudev.so.1` (`tools/check_imports.py --server`) |
-| `horizon-windows-x64.zip` | GitHub `windows-latest`, C runtime linked in | system DLLs only (`tools/check_imports.py`); PE machine is x64 |
+| `horizon-windows-x64.zip` | Blacksmith `blacksmith-32vcpu-windows-2025`, C runtime linked in | system DLLs only (`tools/check_imports.py`); PE machine is x64 |
 | `horizon-windows-arm64.zip` | GitHub `windows-11-vs2026-arm`, built for `aarch64-pc-windows-msvc`, C runtime linked in | system DLLs only (`tools/check_imports.py`); PE machine is ARM64 and binaries start on the native runner |
-| `horizon-macos-arm64.zip` | GitHub `macos-15` (Apple Silicon), every program signed ad hoc | system libraries only (`otool -L`); signatures verified before the checks and again in the packaged folder |
-| `horizon-macos-x64.zip` | the same GitHub `macos-15`, cross-built for `x86_64-apple-darwin` (#1161), signed ad hoc | as `horizon-macos-arm64.zip`, every program's checks run under Rosetta 2 |
+| `horizon-macos-arm64.zip` | Blacksmith `blacksmith-12vcpu-macos-15` (Apple Silicon), every program signed ad hoc | system libraries only (`otool -L`); signatures verified before the checks and again in the packaged folder |
+| `horizon-macos-x64.zip` | the same Blacksmith Mac, cross-built for `x86_64-apple-darwin` (#1161), signed ad hoc | as `horizon-macos-arm64.zip`, every program's checks run under Rosetta 2 |
 
 Each builds `horizon-client`, `horizon-ctl`, `horizon-prepare` and `horizon-server` in release mode, checks they
 exist, verifies Windows PE architectures, checks the `--help` and `--version` entry points, packages the folder with
-`cargo run -p xtask -- package` and archives it. Linux legs run on Blacksmith's Ubuntu 22.04 image, the rest on
-GitHub's own runners; none saves a Cargo cache for a Nightly (the Rust cache step skips Blacksmith, which reports as
-self-hosted).
+`cargo run -p xtask -- package` and archives it. The Intel SDK runs the x86-64 toolchain under
+Rosetta so its compiler host and its target match. No build saves a Cargo cache for a Nightly.
 
 **The smoke test** (`smoke-test.json`, which `publish` checks before it publishes anything) starts as soon as the
 Linux glibc build finishes. While other platforms build, the Linux archive draws a new world offscreen for 1500 frames
 (about 12 s on a GPU, as 300 frames end before the world has loaded) on hosted `ubuntu-24.04`, on the CPU
 (Xvfb and Mesa's lavapipe), with resources its own
 `horizon-prepare` makes from the vanilla data (`tools/ci/game_smoke.sh`: frames drawn, chunks generated and meshed, a
-player, no error). The Mac builds no longer draw a world before they ship, as the Mac mini's did: GitHub's Macs have
+player, no error). The Mac builds no longer draw a world before they ship, as the Mac mini's did: the hosted Macs have
 no game files of their own, and the data's secret steps run on Linux only. `exporters`, which every leg packages,
 takes the same data the same way. Both follow [hosted parity's rules](ci-runners.md#hosted-parity).
 
@@ -1075,8 +1074,8 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
   hashes the archives with the runner's `sha256sum` and signs with its OpenSSL: it never runs what `build` made.
   `publish` runs main's `horizon-release-sign`, never the archives.
 - **Where it builds.** `release.yml` starts `nightly-build.yml`, which calls `game-build.yml` with `trusted: false`
-  and `developer_id: false`, so releases build as Nightlies do. Every job runs on GitHub's own runners, the macOS
-  builds on `macos-15`, and the Rust cache has its own key and is never saved.
+  and `developer_id: false`, so releases build as Nightlies do. The [builders](#builds) use disposable runners, and
+  no job saves the Rust cache.
 - **Players.** Every launcher and `horizon-server update` install the `nightly` pre-release
   ([Nightly only](#nightly-only)). It is never GitHub's latest: the last `vX.Y.Z` stays that, for launchers,
   servers and `install.sh` from before the switch.
@@ -1109,7 +1108,7 @@ failed or cancelled too (`dry-run-cleanup`, by that exact name).
 What it proves: the candidate's build, smoke test and SDK indexing. It still runs main's `nightly-build.yml`, the
 reusable workflows and `nightly.py pick`, so a fix to those can't be proven this way.
 
-An off-main dry run builds with `trusted: false` on GitHub's own runners, as every Nightly does, and never saves
+An off-main dry run builds with `trusted: false` on the same runners as a Nightly, and never saves
 the Rust cache.
 
 ## Nightly audit

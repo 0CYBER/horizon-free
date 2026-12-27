@@ -74,10 +74,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
             server: true
           - name: windows
-            os: windows-latest
+            os: blacksmith-32vcpu-windows-2025
             target: x86_64-pc-windows-gnu
           - name: macos
-            os: macos-15
+            os: blacksmith-12vcpu-macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -89,6 +89,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
+      - name: Check Rosetta for the Intel toolchain
+        if: matrix.name == 'macos-x64'
+        run: arch -x86_64 /usr/bin/true
       - id: rust
         run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -156,7 +159,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
           overwrite: true
-  # The compiler host must match the target. Older commits' publishers reject this extra leg.
+  # Use the Intel compiler under Rosetta, including the host tools and proc macros consumed by mods.
+  # A cross-build with arm64 rustc would fail the host check. Older commits' publishers reject this extra leg.
   intel:
     needs: fresh
     if: needs.fresh.outputs.needed == 'true' && needs.fresh.outputs.intel == 'true'
@@ -165,8 +169,9 @@ jobs:
       matrix:
         include:
           - name: macos-x64
-            os: macos-15-intel
+            os: blacksmith-12vcpu-macos-15
             target: x86_64-apple-darwin
+            server: false
     runs-on: ${{ matrix.os }}
     # A cold hosted Intel build and pack has taken 170 minutes.
     timeout-minutes: 240
@@ -183,7 +188,7 @@ jobs:
       matrix:
         include:
           - name: windows-server
-            os: windows-latest
+            os: blacksmith-32vcpu-windows-2025
             target: x86_64-pc-windows-gnu
             server: true
     runs-on: ${{ matrix.os }}

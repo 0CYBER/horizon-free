@@ -15,8 +15,8 @@ run-name: nightly build${{ (github.event_name == 'workflow_dispatch' && (inputs.
 #   pushes the merge as nightly/build-<date>-<n> and saves the set on the nightly-state branch.
 # - This file, game-build.yml and every script below run from main's copy: a schedule runs the default branch, and
 #   `uses: ./…` takes the caller's commit. A picked pull request's own .github/ is never read.
-# - `build` (game-build.yml, `trusted: false`): every job runs on GitHub's own runners, macOS included; its Rust
-#   cache has its own key and is never saved.
+# - `build` (game-build.yml, `trusted: false`): disposable Blacksmith and GitHub runners. Jobs with private
+#   data stay on GitHub. No build saves a Rust cache.
 # - `build` (game-build.yml) checks out and compiles the merge with no signing key: its token reads contents only and
 #   isn't kept in the checkout; the macOS programs are signed ad hoc (no Developer ID for nightlies). Its two data
 #   jobs (the exporters and the smoke test) get the vanilla data's two secrets, by hosted parity's rules
