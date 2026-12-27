@@ -312,11 +312,7 @@ impl LevelRef {
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn new(epoch: WorldEpoch, dimension: DimensionKey) -> Self {
-        Self {
-            epoch,
-            dimension,
-            generation: 0,
-        }
+        Self::with_generation(epoch, dimension, 0)
     }
     /// Create a handle for one open of a runtime level.
     // hidden: a game-side helper, not part of the mod surface
