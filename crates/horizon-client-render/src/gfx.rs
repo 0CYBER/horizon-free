@@ -8106,7 +8106,9 @@ impl Renderer {
         if self.device_lost() {
             return Err("the graphics device was lost".into());
         }
-        if !matches!(rendered, Ok(true)) && !frame.hud.patches.is_empty() {
+        let (presented, replay) =
+            frame_targets::finish_frame(rendered, scaled.is_some(), &frame.hud.patches);
+        if !replay.is_empty() {
             let section_copies = self.section_copies.take();
             let has_section_copies = section_copies.is_some();
             let mut encoder = section_copies.unwrap_or_else(|| {
@@ -8116,7 +8118,7 @@ impl Renderer {
                     })
             });
             self.hud
-                .upload_patches(&mut self.uploads, &mut encoder, &frame.hud.patches);
+                .upload_patches(&mut self.uploads, &mut encoder, replay);
             self.uploads.finish(&encoder);
             if has_section_copies {
                 self.section_copy_bytes = 0;
@@ -8126,8 +8128,7 @@ impl Renderer {
         } else if let Some(copies) = self.take_section_copies() {
             self.queue.submit([copies]);
         }
-        // A scaled screenshot's frame never reached the window.
-        rendered.map(|drawn| drawn && scaled.is_none())
+        presented
     }
     /// Why the last frame was not drawn; `None` when it was (#19436).
     pub fn not_drawn(&self) -> Option<NotDrawn> {
@@ -8319,8 +8320,19 @@ impl Renderer {
         // A window frame without the room for a target it draws into is skipped before it takes
         // a swapchain image, and tried again on the next (#13624). A scaled screenshot's frame
         // is under its own scopes (`checks`), which take it again at half the size.
+        frame_targets::begin_frame();
+        if !self
+            .hud
+            .reserve_vertices(&self.device, frame.hud.vertices.len())
+        {
+            if checks.is_some() {
+                self.screenshot_halvings += 1;
+                return self.refuse(NotDrawn::ScreenshotNoMemory);
+            }
+            self.frame_given_up();
+            return self.refuse(NotDrawn::NoRoom);
+        }
         if checks.is_none() {
-            frame_targets::begin_frame();
             if self.depth.is_none() && !self.remake_depth() {
                 // The over-pack depth is window-sized too: let go of it before trying again.
                 if let Some(primitives) = &mut self.pack_primitives {
@@ -14131,7 +14143,9 @@ impl Renderer {
         if screenshot && let Some((_, Some(post))) = &mut self.pack_post {
             post.screenshot_checked(failed.is_some());
         }
-        if failed.is_some() {
+        let accepted = failed.is_none();
+        if !accepted {
+            self.refusal = Some(NotDrawn::ScreenshotNoMemory);
             // A scaled screenshot's encoder hit a GPU error and may have been rejected:
             // invalidate incremental caches and re-upload on the next frame.
             self.frame_lost = true;
@@ -14223,7 +14237,7 @@ impl Renderer {
         self.last_encode = started.elapsed().saturating_sub(self.last_wait);
         let _ = self.started;
         self.restore_drawn_world(world);
-        export_result.map(|()| true)
+        export_result.map(|()| accepted)
     }
 
     fn restore_drawn_world(&mut self, world: Option<DrawnWorld>) {

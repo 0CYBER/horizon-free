@@ -92,7 +92,7 @@ pub(crate) fn screenshot_frame() -> bool {
     SCREENSHOT.get()
 }
 
-/// A window frame begins: no `made` in it has found no room yet.
+/// A frame begins: no checked allocation in it has found no room yet.
 pub(crate) fn begin_frame() {
     OUT_OF_MEMORY.set(false);
 }
@@ -105,6 +105,12 @@ pub(crate) fn made<T>(device: &wgpu::Device, kind: Kind, make: impl FnOnce() -> 
     if SCREENSHOT.get() {
         return Some(make());
     }
+    checked(device, kind, make)
+}
+
+/// Persistent resources that outlive a scaled screenshot must be checked before replacing
+/// the previous resource, even inside the screenshot's own scopes.
+pub(crate) fn checked<T>(device: &wgpu::Device, kind: Kind, make: impl FnOnce() -> T) -> Option<T> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let value = make();
@@ -173,6 +179,18 @@ pub(super) fn frame_lost(memory: Option<wgpu::Error>, validation: Option<wgpu::E
 pub(super) fn warn_frame_lost(error: &wgpu::Error) {
     if !FRAME_WARNED.swap(true, Ordering::Relaxed) {
         log::warn!("Horizon renderer: video memory is full; a frame is skipped ({error})");
+    }
+}
+
+/// The window result and any one-shot atlas writes the frame's commands didn't carry.
+pub(crate) fn finish_frame(
+    accepted: crate::Result<bool>,
+    scaled: bool,
+    patches: &[crate::font::Patch],
+) -> (crate::Result<bool>, &[crate::font::Patch]) {
+    match accepted {
+        Ok(true) => (Ok(!scaled), &[]),
+        other => (other, patches),
     }
 }
 
