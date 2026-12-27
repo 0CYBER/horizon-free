@@ -29,4 +29,4 @@ def cases(cmd, setup):
     ops.append(cmd(f'/{nether} if block {still_copy} {lamp}', expect_result=1))
     clear = f'fill {x0} {y0} {z0} {x0 + 15} {y0} {z0 + 15} air'
     return ops + setup(f'/{over} run {clear}', f'/{nether} run {clear}', f'/{over} run tp @s 8.5 230 8.5 0 0',
-                       f'/{over} run forceload remove {x0} {z0}')
+                       f'/{over} run forceload remove {x0} {z0}') + [{'op': 'settle'}]

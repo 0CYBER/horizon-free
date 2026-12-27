@@ -1780,18 +1780,9 @@ impl Game<'_> {
                                     // The exact acting player stands in the
                                     // mob's own reference too, as
                                     // `remember_mob_player_credit` leaves it.
-                                    self.mobs[i].ai.last_hurt_by_player_ref = Some(uuid);
+                                    self.mobs[i].ai.name_player_hit(uuid);
                                 }
-                                if let Some(host) = self.lan.as_mut() {
-                                    match guest {
-                                        Some(conn) => {
-                                            host.mob_players.insert(victim, conn);
-                                        }
-                                        None => {
-                                            host.mob_players.remove(&victim);
-                                        }
-                                    }
-                                }
+                                self.bind_mob_attacker(victim, guest);
                             }
                             self.resolve_player_responsible(victim, source);
                         }

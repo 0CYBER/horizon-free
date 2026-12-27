@@ -66,14 +66,19 @@ pub(super) fn player_for(
     // Neutral mob anger (`NeutralMob` keeps the angry-at UUID) outlasts the
     // 100 ticks of `getLastHurtByMob`: while it lasts, the mob keeps that
     // player, not whoever is nearest.
-    let angry = m.extra.angry_at == Some(Who::Player)
-        || (m.extra.anger > 0 && m.extra.piglin.angry_at == Some(Who::Player))
-        || (m.species() == Species::Bee
-            && horizon_client::mobs::bee::get(m).and_then(|b| b.angry_at) == Some(Who::Player));
-    let targeting = m.ai.target == Some(Who::Player)
-        || angry
-        || m.ai.last_hurt_by == Some(Who::Player)
-            && (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) <= 100;
+    let fighting = fights_player(m);
+    let hurt = m.ai.last_hurt_by == Some(Who::Player)
+        && (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) <= 100;
+    // The player who hit it last may not be the one it fought until now
+    // (`HurtByTargetGoal` keeps its target): with that one gone, it is theirs.
+    if hurt
+        && !fighting
+        && let Some(uuid) = m.ai.last_hurt_by_uuid
+        && let Some((conn, _)) = guests.iter().find(|(_, v)| v.uuid == uuid)
+    {
+        return (Some(*conn), true);
+    }
+    let targeting = fighting || hurt;
     // Keep an absent guest's slot empty until the goals release it. A new
     // connection can take that slot only for the same UUID. An explicit
     // rebind (e.g. another player hitting the mob) supersedes this memory.
@@ -139,6 +144,15 @@ pub(super) fn player_for(
     let aimed = m.ai.target == Some(Who::Player);
     let held = m.ai.player_hold > m.age as i32;
     choose(m.position, targeting, aimed, held, host, guests, bound)
+}
+
+/// Whether `Who::Player` is in the mob's target or its anger.
+fn fights_player(m: &Mob) -> bool {
+    m.ai.target == Some(Who::Player)
+        || m.extra.angry_at == Some(Who::Player)
+        || (m.extra.anger > 0 && m.extra.piglin.angry_at == Some(Who::Player))
+        || (m.species() == Species::Bee
+            && horizon_client::mobs::bee::get(m).and_then(|b| b.angry_at) == Some(Who::Player))
 }
 
 /// The player a mob's pending vibration names: the source player, or the
@@ -567,6 +581,36 @@ impl Game<'_> {
             .collect();
         for conn in conns {
             self.guest_hit_by(conn, &mut f);
+        }
+    }
+
+    /// The mob now answers to the player who hit it (`None`: the host). One
+    /// whose target goals choose (`HurtByTargetGoal`) keeps the guest it fights:
+    /// that goal turns it to its attacker, or not. A brain reacts to the hit
+    /// itself.
+    pub(super) fn bind_mob_attacker(&mut self, id: u32, conn: Option<u32>) {
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        if let Some(bound) = host.mob_players.get(&id).copied()
+            && Some(bound) != conn
+            && self.mobs.iter().any(|m| {
+                m.id == id
+                    && horizon_client::mobs::ai::brain_target(m).is_none()
+                    && fights_player(m)
+            })
+        {
+            if host.hub.guest(bound).is_some_and(|g| host.hub.here(g)) {
+                return;
+            }
+            // Gone since the last mob pass: the anger is theirs, not the hitter's.
+            self.release_absent_anger();
+        }
+        if let Some(host) = self.lan.as_mut() {
+            match conn {
+                Some(conn) => host.mob_players.insert(id, conn),
+                None => host.mob_players.remove(&id),
+            };
         }
     }
 

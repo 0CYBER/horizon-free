@@ -495,6 +495,9 @@ pub struct Ai {
     pub last_hurt_by_time: i32,
     /// The bare UUID of an unresolved `lastHurtByMob` (see `hurt_by`).
     pub last_hurt_by_ref: Option<[i32; 4]>,
+    /// Who a `last_hurt_by` of `Who::Player` is. Not `last_hurt_by_player_ref`,
+    /// the kill credit: a pet's hit or a save can name another player there.
+    pub last_hurt_by_uuid: Option<[i32; 4]>,
     /// `LivingEntity.lastHurtByPlayerMemoryTime`: ticks left during which
     /// kills count as player kills.
     pub last_hurt_by_player: i32,

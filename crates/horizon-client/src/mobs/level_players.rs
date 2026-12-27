@@ -173,6 +173,45 @@ impl MobWorld<'_> {
         m.ai.player_hold = m.ai.player_hold.max(m.age as i32 + hold);
     }
 
+    /// The player a `lastHurtByMob` of `Who::Player` is: who last hit the mob,
+    /// not the one it targets or is angry at. None once they left the level
+    /// (`EntityReference.getEntity`).
+    pub fn attacking_player(&self, m: &Mob) -> Option<PlayerKey> {
+        let Some(uuid) = m.ai.last_hurt_by_uuid else {
+            return self.selected_key();
+        };
+        self.level_players()
+            .find(|(_, view)| view.uuid == uuid)
+            .map(|(key, _)| key)
+    }
+
+    /// `Entity.getTeam`: `Who::Player`'s is the team of the player selected now,
+    /// not of the one the tick began with.
+    pub fn team_of(&self, who: Who) -> Option<&crate::scoreboard::Team> {
+        match (who, self.player_selection.and_then(|s| s.selected())) {
+            (Who::Player, Some(p)) if p.connection.is_some() => {
+                self.teams.of(Who::Mob(p.entity_id))
+            }
+            _ => self.teams.of(who),
+        }
+    }
+
+    /// `HurtByTargetGoal.start` on a player: the mob turns to who hit it,
+    /// whoever it was bound to ([`Self::see_player`] keeps a bound mob on its
+    /// own).
+    pub fn turn_on_player(&self, m: &mut Mob, key: PlayerKey, events: &mut Vec<MobEvent>) {
+        if self.selected_key() != Some(key)
+            && let (Some(selection), Some(id)) = (self.player_selection, key.0)
+            && selection.select(id)
+        {
+            take_player_sight(m);
+            super::bee::forget_anger_target(m);
+            events.push(MobEvent::SeePlayer {
+                conn: selection.selected().and_then(|p| p.connection),
+            });
+        }
+    }
+
     /// `event`, for `key`'s player rather than the tick's.
     pub fn route_to_player(&self, key: PlayerKey, event: MobEvent) -> MobEvent {
         if event.targets_player()

@@ -12,14 +12,24 @@ impl Ai {
     /// reference read back that was not resolved.
     pub fn hurt_by(&mut self, who: Who, tick: i32) {
         self.last_hurt_by = Some(who);
+        self.last_hurt_by_uuid = None;
         self.last_hurt_by_ref = None;
         self.last_hurt_by_time = tick;
     }
     /// `LivingEntity.setLastHurtByMob(null)`, which also stamps the time.
     pub fn forget_hurt_by(&mut self, tick: i32) {
         self.last_hurt_by = None;
+        self.last_hurt_by_uuid = None;
         self.last_hurt_by_ref = None;
         self.last_hurt_by_time = tick;
+    }
+    /// The player whose hit just landed: the kill credit, and the mob record
+    /// if the hit made one ([`resolve`] knows only `Who::Player`).
+    pub fn name_player_hit(&mut self, uuid: [i32; 4]) {
+        self.last_hurt_by_player_ref = Some(uuid);
+        if self.last_hurt_by == Some(Who::Player) {
+            self.last_hurt_by_uuid.get_or_insert(uuid);
+        }
     }
 }
 /// `LivingEntity.resolveMobResponsibleForDamage` and
@@ -72,9 +82,17 @@ pub(super) fn base_tick(m: &mut Mob, w: &MobWorld) {
     if m.invulnerable > 0 {
         m.invulnerable -= 1;
     }
-    if let Some(who) = m.ai.last_hurt_by
-        && let Some(by) = w.target_info(who)
-        && (!by.alive || (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) > 100)
+    // A player who hit it need not be the one it fights.
+    let attacker_alive = match m.ai.last_hurt_by {
+        Some(Who::Player) => w
+            .attacking_player(m)
+            .and_then(|key| w.player_view(key))
+            .map(|by| by.alive),
+        Some(who) => w.target_info(who).map(|by| by.alive),
+        None => None,
+    };
+    if let Some(alive) = attacker_alive
+        && (!alive || (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) > 100)
     {
         m.ai.forget_hurt_by(m.age as i32);
     }

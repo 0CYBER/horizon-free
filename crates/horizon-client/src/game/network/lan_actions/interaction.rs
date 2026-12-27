@@ -1713,10 +1713,10 @@ impl Game<'_> {
             self.send_guest_motion(conn, sent);
             // The mob now answers to this guest (game/network/lan_mobs.rs).
             if let Ok(id) = u32::try_from(id)
-                && let Some(host) = self.lan.as_mut()
+                && let Some(host) = self.lan.as_ref()
                 && host.hub.guests[gi].participates_in_player_simulation()
             {
-                host.mob_players.insert(id, conn);
+                self.bind_mob_attacker(id, Some(conn));
             }
             return Ok(true);
         }
@@ -1757,14 +1757,15 @@ impl Game<'_> {
             .flatten();
         self.send_guest_motion(conn, sent);
         // The mob now answers to this guest (game/network/lan_mobs.rs).
+        if let Ok(id) = u32::try_from(id)
+            && let Some(host) = self.lan.as_ref()
+            && host.hub.guests[gi].participates_in_player_simulation()
+        {
+            self.bind_mob_attacker(id, Some(conn));
+        }
         let Some(host) = self.lan.as_mut() else {
             return Err(AttackRefused::Stale);
         };
-        if host.hub.guests[gi].participates_in_player_simulation()
-            && let Ok(id) = u32::try_from(id)
-        {
-            host.mob_players.insert(id, conn);
-        }
         {
             let value = old_yaw;
             host.hub.guests.update(gi, |guest| guest.yaw = value);

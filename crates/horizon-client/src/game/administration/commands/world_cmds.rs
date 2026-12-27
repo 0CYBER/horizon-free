@@ -588,8 +588,8 @@ impl Game<'_> {
                             hurt
                         })
                         .unwrap_or(false);
-                    if hurt && let Some(host) = self.lan.as_mut() {
-                        host.mob_players.insert(id, conn);
+                    if hurt {
+                        self.bind_mob_attacker(id, Some(conn));
                     }
                     hurt
                 } else {
@@ -896,16 +896,7 @@ impl Game<'_> {
             self.resolve_player_responsible(id, damage);
             if damage.attacker == Some(Who::Player) {
                 self.remember_mob_player_credit(id);
-                if let Some(host) = self.lan.as_mut() {
-                    match self.lan_acting {
-                        Some(conn) => {
-                            host.mob_players.insert(id, conn);
-                        }
-                        None => {
-                            host.mob_players.remove(&id);
-                        }
-                    }
-                }
+                self.bind_mob_attacker(id, self.lan_acting);
             }
             if health_changed {
                 self.mob_damage_event(id);

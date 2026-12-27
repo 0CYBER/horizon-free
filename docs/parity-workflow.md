@@ -195,6 +195,10 @@ with `GROUP` (its name) and `cases(cmd, setup)` (its ops). The corpus finds it b
 pull requests that each add a group don't touch the same lines (#16833). Most existing groups are
 still functions in `tools/command_exec_corpus.py`.
 
+A group with two survival players near one mob starts with `{'op': 'second_join'}`: Second joins the harness's
+Player on both sides. `tools/command_exec_groups/_two_players.py` has the shared scene and operations (hits,
+steps, `mob_target`), and `two_players_warden.py` is an example.
+
 ### Randoms that repeat
 
 Vanilla seeds every unseeded random (`RandomSource.create()`: each entity's own, the level's, a raid's...) from `RandomSupport.generateUniqueSeed`, a shared uniquifier XORed with `System.nanoTime()`, and numbers entities from `ServerLevel.ENTITY_COUNTER`; Horizon ports both (`random_source::unique_seed`, `Game.next_entity`). A command script can make what they decide comparable exactly: a dropped item's position, primed TNT's kick, a dispensed item's motion, which tick of four a resting item moves on.

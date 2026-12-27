@@ -793,7 +793,7 @@ ALWAYS_RECORDED_OPS = frozenset({
     'server_distances', 'map_state', 'frame_map_state', 'light',
     'player_state', 'player_loop', 'mob_anger', 'mob_repellent', 'projectile_saved_type',
     'raid_state', 'menu_state', 'craft_menu_state', 'map_files', 'block_states',
-    'merchant_state', 'merchant_saved_stats',
+    'merchant_state', 'merchant_saved_stats', 'second_sounds', 'mob_target', 'warden_disturbance',
 })
 
 

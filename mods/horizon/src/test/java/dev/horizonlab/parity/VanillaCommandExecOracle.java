@@ -1447,10 +1447,122 @@ public final class VanillaCommandExecOracle {
                         record.add("results", results);
                         out.append(gson.toJson(record)).append('\n');
                     }
+                    case "second_join" -> secondJoin();
+                    case "second_leave" -> {
+                        second.connection.onDisconnect(new net.minecraft.network.DisconnectionDetails(Component.literal("left")));
+                        second = null;
+                        drain();
+                    }
+                    case "second_respawn" -> {
+                        if (second.isAlive()) throw new IllegalStateException("second player: respawn of a player who lives");
+                        second.connection.handleClientCommand(new net.minecraft.network.protocol.game.ServerboundClientCommandPacket(
+                            net.minecraft.network.protocol.game.ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                        second = second.connection.player;
+                        new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket().handle(second.connection);
+                        drain();
+                    }
+                    case "players_tick" -> {
+                        int n = op.has("n") ? op.get("n").getAsInt() : 1;
+                        for (int i = 0; i < n; i++) playersTick();
+                    }
+                    case "player_click" -> {
+                        // The player's real Attack or Interact packet on a live entity, by UUID.
+                        ServerPlayer clicker = named(op);
+                        var entity = clicker.level().getEntity(UUID.fromString(op.get("uuid").getAsString()));
+                        if (entity == null) throw new IllegalStateException("player click: no such entity");
+                        if (op.get("click").getAsString().equals("attack")) {
+                            clicker.connection.handleAttack(new net.minecraft.network.protocol.game.ServerboundAttackPacket(entity.getId()));
+                        } else {
+                            clicker.connection.handleInteract(new net.minecraft.network.protocol.game.ServerboundInteractPacket(
+                                entity.getId(), net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.phys.Vec3.ZERO, false));
+                        }
+                    }
+                    case "player_step" -> {
+                        ServerPlayer walker = named(op);
+                        walker.level().gameEvent(net.minecraft.world.level.gameevent.GameEvent.STEP, walker.position(),
+                            net.minecraft.world.level.gameevent.GameEvent.Context.of(walker));
+                    }
+                    case "second_sounds" -> {
+                        String filter = op.has("filter") ? op.get("filter").getAsString() : "";
+                        JsonArray names = new JsonArray();
+                        for (Object sent; (sent = secondChannel.readOutbound()) != null; ) {
+                            String name = switch (sent) {
+                                case net.minecraft.network.protocol.game.ClientboundSoundPacket p -> p.getSound().value().location().toString();
+                                case net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p -> p.getSound().value().location().toString();
+                                default -> null;
+                            };
+                            if (name != null && name.contains(filter)) names.add(name);
+                        }
+                        out.append(gson.toJson(stateRecord("second_sounds", op, names))).append('\n');
+                    }
+                    case "mob_target" -> {
+                        String name = "no such mob";
+                        if (player.level().getEntity(UUID.fromString(op.get("uuid").getAsString())) instanceof net.minecraft.world.entity.Mob mob) {
+                            name = switch (mob.getTarget()) {
+                                case null -> "nobody";
+                                case ServerPlayer targeted -> targeted.getGameProfile().name();
+                                default -> "another mob";
+                            };
+                        }
+                        out.append(gson.toJson(stateRecord("mob_target", op, new com.google.gson.JsonPrimitive(name)))).append('\n');
+                    }
+                    case "warden_disturbance" -> {
+                        var warden = (net.minecraft.world.entity.monster.warden.Warden)
+                            player.level().getEntity(UUID.fromString(op.get("uuid").getAsString()));
+                        var at = warden.getBrain().getMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.DISTURBANCE_LOCATION);
+                        out.append(gson.toJson(stateRecord("warden_disturbance", op, at.isEmpty() ? new com.google.gson.JsonPrimitive("none")
+                            : gson.toJsonTree(new int[] {at.get().getX(), at.get().getY(), at.get().getZ()})))).append('\n');
+                    }
                     default -> throw new IllegalArgumentException(line);
                 }
             }
             Files.writeString(output, out.toString(), StandardCharsets.UTF_8);
+        }
+
+        /** The script's second survival player, whose client is the script too. */
+        ServerPlayer second;
+        EmbeddedChannel secondChannel;
+
+        void secondJoin() {
+            GameProfile profile = new GameProfile(UUIDUtil.createOfflinePlayerUUID("Second"), "Second");
+            second = new ServerPlayer(this, this.overworld(), profile, ClientInformation.createDefault());
+            // PrepareSpawnTask.Ready.spawn: a player who comes back has their saved data.
+            this.getPlayerList().loadPlayerData(new net.minecraft.server.players.NameAndId(profile)).ifPresent(saved -> second.load(
+                net.minecraft.world.level.storage.TagValueInput.create(
+                    net.minecraft.util.ProblemReporter.DISCARDING, this.registryAccess(), saved)));
+            Connection connection = new Connection(PacketFlow.SERVERBOUND);
+            secondChannel = new EmbeddedChannel(connection);
+            this.getPlayerList().placeNewPlayer(connection, second, CommonListenerCookie.createInitial(profile, false));
+            for (ServerPlayer joined : List.of(player, second)) {
+                new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket().handle(joined.connection);
+            }
+            drain();
+        }
+
+        /** A server tick, with the tick each player's connection gives it. */
+        void playersTick() {
+            tick();
+            try {
+                var tickPlayer = net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredMethod("tickPlayer");
+                tickPlayer.setAccessible(true);
+                for (ServerPlayer each : List.copyOf(this.getPlayerList().getPlayers())) tickPlayer.invoke(each.connection);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+            drain();
+        }
+
+        ServerPlayer named(JsonObject op) {
+            return op.get("player").getAsString().equals("Second") ? second : player;
+        }
+
+        static JsonObject stateRecord(String name, JsonObject op, com.google.gson.JsonElement state) {
+            JsonObject record = new JsonObject();
+            record.addProperty("cmd", "#" + name + " " + op.get("label").getAsString());
+            record.add("messages", new JsonArray());
+            record.add("results", new JsonArray());
+            record.add("state", state);
+            return record;
         }
 
         static JsonObject merchantOffer(net.minecraft.world.item.trading.MerchantOffer offer) {

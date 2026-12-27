@@ -688,7 +688,7 @@ impl Game<'_> {
                     .as_guest(conn, |g| g.rocket_hurt_mobs(r.id, &hits, owner, at))
                     .is_some();
                 if ran
-                    && let Some(host) = self.lan.as_mut()
+                    && let Some(host) = self.lan.as_ref()
                     && host
                         .hub
                         .guest(conn)
@@ -696,7 +696,7 @@ impl Game<'_> {
                 {
                     for (id, _) in &hits {
                         if self.mobs.iter().any(|m| m.id == *id) {
-                            host.mob_players.insert(*id, conn);
+                            self.bind_mob_attacker(*id, Some(conn));
                         }
                     }
                 }

@@ -940,6 +940,10 @@ impl Game<'_> {
                     let owner = || tame_owners.get(id).copied();
                     Some((*id, self.team_with_owner(*id, owner)?))
                 })
+                .chain(self.command_players().filter_map(|guest| {
+                    let id = u32::try_from(guest.entity_id).ok()?;
+                    Some((id, self.score.board.players_team(&guest.name)?))
+                }))
                 .collect(),
         }
     }

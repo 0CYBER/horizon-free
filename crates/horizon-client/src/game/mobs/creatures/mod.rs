@@ -2591,7 +2591,7 @@ impl Game<'_> {
                 // `setLastHurtByPlayer(player, 100)`: the reference and its
                 // memory time are set as one pair, not left to whichever
                 // hurt resolve happened to run before this credit.
-                m.ai.last_hurt_by_player_ref = Some(uuid);
+                m.ai.name_player_hit(uuid);
                 m.ai.last_hurt_by_player = 100;
             }
             self.last_hurt_by_player.insert(
@@ -6462,9 +6462,8 @@ impl Game<'_> {
                 who: Who::Mob(id), ..
             } = hit
             && self.mobs.iter().any(|m| m.id == id)
-            && let Some(host) = self.lan.as_mut()
         {
-            host.mob_players.insert(id, conn);
+            self.bind_mob_attacker(id, Some(conn));
         }
         match result {
             Some(r) => r,

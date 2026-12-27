@@ -2665,7 +2665,7 @@ impl Game<'_> {
                                     // `remember_mob_player_credit` leaves it,
                                     // so a conversion copies the player, not
                                     // a placeholder.
-                                    m.ai.last_hurt_by_player_ref = Some(uuid);
+                                    m.ai.name_player_hit(uuid);
                                 }
                                 self.settle_creaking_hurt(mob);
                                 if hurt
@@ -3276,7 +3276,7 @@ impl Game<'_> {
                         // leaves it, so a conversion copies the player, not
                         // a placeholder.
                         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
-                            m.ai.last_hurt_by_player_ref = Some(uuid);
+                            m.ai.name_player_hit(uuid);
                         }
                     }
                     // What the mob's Resistance and absorption took goes to the thrower.

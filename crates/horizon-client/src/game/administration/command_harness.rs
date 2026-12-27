@@ -14,7 +14,9 @@
 //! seed); `falling` counts physical falling blocks by dimension, block and
 //! gravity; `entity_interact` clicks any entity and `menu_click` a slot of
 //! the open menu, through the player's packets; `block_states` records the
-//! states in a box.
+//! states in a box. `second_join` lets a second survival player in
+//! (`second_player.rs`), who the `player_*`, `players_*` and `second_*`
+//! operations act for.
 use super::Game;
 use horizon_client::{Result, text::Text};
 use serde_json::{Value, json};
@@ -22,6 +24,9 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+
+#[path = "command_harness/second_player.rs"]
+mod second_player;
 
 /// A message as `[text, style]` runs with adjacent equal styles merged; the
 /// style lists colour, bold, italic, underlined, strikethrough, obfuscated
@@ -288,6 +293,7 @@ impl Game<'_> {
             std::fs::write(path, serde_json::to_vec(&rows)?)?;
         }
         let mut out = String::new();
+        let mut second = None;
         for line in std::fs::read_to_string(script)?.lines() {
             if line.trim().is_empty() {
                 continue;
@@ -1425,6 +1431,30 @@ impl Game<'_> {
                         "messages": [],
                         "results": [[true, count]],
                     });
+                    out.push_str(&record.to_string());
+                    out.push('\n');
+                }
+                "second_join" => second = Some(self.second_join(deadline)?),
+                "second_leave" => {
+                    self.second_leave()?;
+                    second = None;
+                }
+                "second_respawn" => self.second_respawn(deadline)?,
+                "players_tick" => self.players_tick(op["n"].as_u64().unwrap_or(1), deadline)?,
+                "player_click" => self.player_click(&op, deadline)?,
+                "player_step" => self.player_step(&op, deadline)?,
+                "second_sounds" => {
+                    let second = second.as_ref().ok_or("second sounds: nobody joined")?;
+                    let record = self.second_sounds(second, &op)?;
+                    out.push_str(&record.to_string());
+                    out.push('\n');
+                }
+                "mob_target" | "warden_disturbance" => {
+                    let record = if op["op"] == "mob_target" {
+                        self.mob_target_name(&op)?
+                    } else {
+                        self.warden_disturbance(&op)?
+                    };
                     out.push_str(&record.to_string());
                     out.push('\n');
                 }

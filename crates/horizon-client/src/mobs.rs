@@ -4424,7 +4424,8 @@ pub trait ForeignSeen {
 pub trait WhoLookup {
     fn who_by_uuid(&self, uuid: [i32; 4]) -> Option<Who>;
 }
-/// `Entity.getTeam` of the player and of the mobs on a team.
+/// `Entity.getTeam` of the player and of the mobs on a team. `mobs` holds the
+/// guests too, by entity id (`MobWorld::team_of`).
 #[derive(Clone, Debug, Default)]
 pub struct Teams<'a> {
     pub player: Option<&'a crate::scoreboard::Team>,
