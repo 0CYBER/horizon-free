@@ -4095,17 +4095,16 @@ impl Mesher<'_> {
             None => ao,
         };
         let shade_face = q.shade_direction_override.unwrap_or(q.facing);
-        let directional = if !q.shade {
-            1.0
-        } else if self.shader_pack_lighting {
-            lighting::pack_flat(self.nether_shading)
-        } else {
-            lighting::cardinal(self.nether_shading, shade_face)
-        };
+        let shade = lighting::Shade::of(
+            self.nether_shading,
+            shade_face,
+            q.shade,
+            self.shader_pack_lighting,
+        );
         let shape = &face.shape;
         // Grey level per vertex before tinting, vanilla light coords, and ambient occlusion factor.
         let (gray, coords, ao_factor) = if ao {
-            let (brightness, coords) = if self.tables.ao_info.len() == self.tables.info.len() {
+            let lit = if self.tables.ao_info.len() == self.tables.info.len() {
                 lighting::ambient_occlusion(
                     pad,
                     &self.tables.ao_info,
@@ -4114,6 +4113,7 @@ impl Mesher<'_> {
                     shape,
                     q.facing,
                     state.full,
+                    shade,
                 )
             } else {
                 lighting::ambient_occlusion_full(
@@ -4123,20 +4123,21 @@ impl Mesher<'_> {
                     pos,
                     shape,
                     q.facing,
+                    shade,
                 )
             };
             let gray = if self.separate_ao {
-                [lighting::gray(directional); 4]
+                [shade.gray; 4]
             } else {
-                brightness.map(|b| lighting::scale(lighting::gray(b), directional))
+                lit.gray
             };
-            (gray, coords, brightness)
+            (gray, lit.coords, lit.brightness)
         } else {
             let coords = match q.cull {
                 Some(d) => lighting::coords(pad, state, lighting::step(pos, d)),
                 None => lighting::flat_shaped(pad, state, pos, q.facing, shape),
             };
-            ([lighting::gray(directional); 4], [coords; 4], [1.0f32; 4])
+            ([shade.gray; 4], [coords; 4], [1.0f32; 4])
         };
         let tint_index = better_grass.map_or(q.tint_index, |side| side.tint);
         let tint = if tint_index < 0 {
@@ -4167,7 +4168,7 @@ impl Mesher<'_> {
         let look = match self.looks {
             true => QuadLook::new(
                 tint.unwrap_or(packed::WHITE),
-                directional,
+                shade.by,
                 q.facing as u32,
                 ao_factor,
             ),
@@ -4265,20 +4266,18 @@ impl Mesher<'_> {
         let light: [u16; 4] =
             std::array::from_fn(|i| pack_coords(lighting::with_min(coords[i], q.light)));
         let colors = |tint: Option<u32>| -> [u32; 4] {
+            // White leaves a grey level as it is (`g * 255 / 255`).
+            let tint = tint.unwrap_or(packed::WHITE);
             std::array::from_fn(|i| {
-                let g = gray[i] as u32;
-                let rgb = match tint {
-                    Some(t) => [16, 8, 0].map(|shift| g * (t >> shift & 255) / 255),
-                    None => [g; 3],
-                };
+                let color = lighting::tinted(gray[i] as u32, tint);
                 if self.separate_ao {
                     let ao_byte =
                         u32::from(crate::fast_round::round_f32_to_u8(ao_factor[i] * 255.0));
-                    ao_byte << 24 | (pack_rgb(rgb) & 0x00FF_FFFF)
+                    ao_byte << 24 | (color & 0x00FF_FFFF)
                 } else if self.shader_pack {
-                    for_shaders_format(emitting(pack_rgb(rgb), tier), None)
+                    for_shaders_format(emitting(color, tier), None)
                 } else {
-                    giving_off(emitting(pack_rgb(rgb), tier), state.emission)
+                    giving_off(emitting(color, tier), state.emission)
                 }
             })
         };
