@@ -345,28 +345,27 @@ fn add(
 /// cache may hold the links the game made in that cache, so it takes that cache's rule: a link is
 /// counted as nothing and never followed (#18166). Every other leftover stays strict.
 fn leftovers(entries: &[Entry], extra: &[PathBuf]) -> Result<Vec<Entry>, Error> {
-    let parents: HashSet<_> = entries
-        .iter()
-        .filter_map(|entry| entry.path.parent().map(Path::to_owned))
-        .chain(extra.iter().cloned())
-        .collect();
-    let game_made: HashSet<_> = entries
-        .iter()
-        .filter(|entry| entry.links == Links::GameMade)
-        .filter_map(|entry| entry.path.parent().map(Path::to_owned))
-        .collect();
+    let mut parents = std::collections::HashMap::new();
+    for entry in entries {
+        if let Some(parent) = entry.path.parent() {
+            *parents.entry(parent).or_insert(false) |= entry.links == Links::GameMade;
+        }
+    }
+    for path in extra {
+        parents.entry(path.as_path()).or_insert(false);
+    }
     let mut found = Vec::new();
-    for parent in parents {
-        let root = Root::open(&parent)?;
+    for (parent, game_made) in parents {
+        let root = Root::open(parent)?;
         if root.directory.is_none() {
             continue;
         }
-        for entry in fs::read_dir(&parent)? {
+        for entry in fs::read_dir(parent)? {
             let entry = entry?;
             if entry.file_name().to_string_lossy().starts_with(".trash-") {
                 let relative = PathBuf::from(entry.file_name());
                 let mut leftover = Entry::fixed(&root, &relative, Category::OtherCaches)?;
-                if game_made.contains(&parent) {
+                if game_made {
                     leftover.links = Links::GameMade;
                 }
                 found.push(leftover);
@@ -711,14 +710,14 @@ impl Storage {
                 // Only a unit that was cleared is measured again, with every listing of the
                 // same files (an expired `.trash-*` is listed under two categories).
                 match result {
-                    Ok(()) => resurvey(&entries, &mut surveyed, index)?,
+                    Ok(()) => resurvey_all(&entries, &mut surveyed, &[index])?,
                     Err(
                         error @ (Error::Busy
                         | Error::UnprovenExclusion
                         | Error::IncompleteUnit
                         | Error::InstanceVersion(_)),
                     ) => {
-                        resurvey(&entries, &mut surveyed, index)?;
+                        resurvey_all(&entries, &mut surveyed, &[index])?;
                         row.kept.push(Kept {
                             bytes: sum_new(&surveyed[index], &mut HashSet::new()),
                             reason: native_mods::cache_error(error),
@@ -947,19 +946,7 @@ fn allocated_of(entries: &[Entry], surveyed: &[Allocated], category: Category) -
         })
 }
 
-/// Walks again every entry that shares files with the cleared `entries[index]`: the same path,
-/// or one inside or around it.
-fn resurvey(entries: &[Entry], surveyed: &mut [Allocated], index: usize) -> Result<(), Error> {
-    let cleared = &entries[index].path;
-    for (entry, items) in entries.iter().zip(surveyed.iter_mut()) {
-        if entry.path.starts_with(cleared) || cleared.starts_with(&entry.path) {
-            *items = entry.survey()?;
-        }
-    }
-    Ok(())
-}
-
-/// [`resurvey`] for every index in `cleared`, walking each affected entry once.
+/// Resurvey each entry that overlaps a cleared path once, including ancestors and descendants.
 fn resurvey_all(
     entries: &[Entry],
     surveyed: &mut [Allocated],

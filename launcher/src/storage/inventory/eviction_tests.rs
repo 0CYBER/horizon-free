@@ -278,7 +278,7 @@ fn a_cleared_unit_leaves_no_bytes_in_its_other_listings() {
     assert!(allocated_of(&entries, &surveyed, Category::OtherCaches) > 0);
     fs::remove_dir_all(&entries[2].path).unwrap();
     crate::storage::SURVEYS.with(|s| s.borrow_mut().clear());
-    resurvey(&entries, &mut surveyed, 2).unwrap();
+    resurvey_all(&entries, &mut surveyed, &[2]).unwrap();
     let walked = crate::storage::SURVEYS.with(|s| s.borrow().clone());
     assert_eq!(walked, [entries[0].path.clone(), entries[2].path.clone()]);
     assert_eq!(allocated_of(&entries, &surveyed, Category::OtherCaches), 0);
