@@ -462,34 +462,83 @@ impl SectionScratch {
 }
 
 /// Lighting scratch (about 3 MiB at 384 blocks) shared by every thread that lights: a job takes one
-/// (or makes one) and gives it back, and at most [`kept_scratch`] stay allocated between jobs. One per
-/// thread kept that much on every generation worker for good.
-static SCRATCH_POOL: std::sync::Mutex<Vec<LightScratch>> = std::sync::Mutex::new(Vec::new());
+/// (or makes one) and gives it back. One per thread kept that much on every generation worker for
+/// good, though light is a small part of what they do and rarely two of them light at once.
+struct ScratchPool {
+    kept: Vec<LightScratch>,
+    /// The fewest that lay unused at any time since the last trim.
+    unused: usize,
+    /// Jobs left until the next trim.
+    until_trim: u32,
+}
 
-/// How many scratches the pool keeps: one per worker thread (at least 4), so a chunk-load burst
-/// that lights on every streaming worker at once reuses them instead of building and freeing a
-/// scratch per job. `worker_count` is read once and cached.
+static SCRATCH_POOL: std::sync::Mutex<ScratchPool> = std::sync::Mutex::new(ScratchPool::new());
+
+/// After this many jobs the pool frees the scratches that none of them needed: a burst that lights
+/// on every worker at once keeps reusing one for each, and the pool shrinks again after it.
+const SCRATCH_TRIM_JOBS: u32 = 32;
+
+/// How many scratches the pool keeps at most: one per worker thread (at least 4). `worker_count` is
+/// read once and cached.
 fn kept_scratch() -> usize {
     horizon_threads::worker_count().max(4)
 }
 
-/// A scratch from the pool, or a new one.
-fn take_scratch() -> LightScratch {
-    let taken = SCRATCH_POOL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .pop();
-    taken.unwrap_or_else(LightScratch::new)
+impl ScratchPool {
+    const fn new() -> Self {
+        Self {
+            kept: Vec::new(),
+            unused: 0,
+            until_trim: SCRATCH_TRIM_JOBS,
+        }
+    }
+
+    /// Empties the pool and starts its trim count again: the count is of the scratches taken out
+    /// here. Returns them, for the caller to drop once the pool is unlocked.
+    fn release(&mut self) -> Self {
+        std::mem::replace(self, Self::new())
+    }
+
+    /// The scratch given back last, whose memory is the likeliest to be in the CPU's cache.
+    fn take(&mut self) -> Option<LightScratch> {
+        let taken = self.kept.pop();
+        self.unused = self.unused.min(self.kept.len());
+        taken
+    }
+
+    /// Takes a scratch back, unless the pool already keeps [`kept_scratch`]. Returns the ones to
+    /// free, for the caller to drop once the pool is unlocked.
+    fn give(&mut self, scratch: LightScratch) -> Vec<LightScratch> {
+        if self.kept.len() >= kept_scratch() {
+            return vec![scratch];
+        }
+        self.kept.push(scratch);
+        self.until_trim -= 1;
+        if self.until_trim > 0 {
+            return Vec::new();
+        }
+        // The oldest are at the front: `take` never reached them.
+        let spare = self.kept.drain(..self.unused).collect();
+        self.unused = self.kept.len();
+        self.until_trim = SCRATCH_TRIM_JOBS;
+        spare
+    }
 }
 
-/// Gives a scratch back to the pool, unless it already keeps [`kept_scratch`].
-fn give_scratch(scratch: LightScratch) {
-    let mut pool = SCRATCH_POOL
+fn scratch_pool() -> std::sync::MutexGuard<'static, ScratchPool> {
+    SCRATCH_POOL
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if pool.len() < kept_scratch() {
-        pool.push(scratch);
-    }
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Runs `light` with a scratch from the pool, or a new one.
+pub(crate) fn with_scratch<T>(light: impl FnOnce(&mut LightScratch) -> T) -> T {
+    let taken = scratch_pool().take();
+    let mut scratch = taken.unwrap_or_else(LightScratch::new);
+    let lit = light(&mut scratch);
+    let spare = scratch_pool().give(scratch);
+    drop(spare);
+    lit
 }
 
 /// Frees the pooled scratch, once the streaming workers have had nothing to
@@ -497,11 +546,7 @@ fn give_scratch(scratch: LightScratch) {
 /// twelve threads, and a loaded view lights nothing new until the player
 /// moves on. The next job builds one again.
 pub fn release_scratch() {
-    let pool = std::mem::take(
-        &mut *SCRATCH_POOL
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    );
+    let pool = scratch_pool().release();
     drop(pool);
     let _ = RELIGHT_SCRATCH.try_with(|cell| {
         if let Ok(mut scratch) = cell.try_borrow_mut() {
@@ -866,16 +911,15 @@ pub fn light_chunk(
     tables: &LightTables,
     sky_light: bool,
 ) -> Vec<Light> {
-    let mut scratch = take_scratch();
-    let lit = light_chunk_with_scratch(
-        region,
-        tables,
-        sky_light,
-        &mut scratch,
-        horizon_simd::Isa::detect(),
-    );
-    give_scratch(scratch);
-    lit
+    with_scratch(|scratch| {
+        light_chunk_with_scratch(
+            region,
+            tables,
+            sky_light,
+            scratch,
+            horizon_simd::Isa::detect(),
+        )
+    })
 }
 
 pub(crate) fn light_chunk_with_scratch(
@@ -4427,7 +4471,47 @@ pub(crate) mod tests {
                 });
             }
         });
-        assert!(SCRATCH_POOL.lock().unwrap().len() <= kept_scratch());
+        assert!(scratch_pool().kept.len() <= kept_scratch());
+    }
+
+    /// Lighting on several threads at once keeps a scratch for each, and once fewer light at a time
+    /// the ones none of them takes are freed.
+    #[test]
+    fn the_scratch_pool_shrinks_to_what_is_lit_at_once() {
+        let mut pool = ScratchPool::new();
+        let light_at_once = |pool: &mut ScratchPool, threads: usize, rounds: u32| {
+            for _ in 0..rounds {
+                let held: Vec<_> = (0..threads)
+                    .map(|_| pool.take().unwrap_or_else(LightScratch::new))
+                    .collect();
+                for scratch in held {
+                    pool.give(scratch);
+                }
+            }
+        };
+        light_at_once(&mut pool, 4, 40);
+        assert_eq!(pool.kept.len(), 4);
+        light_at_once(&mut pool, 1, 2 * SCRATCH_TRIM_JOBS);
+        assert_eq!(pool.kept.len(), 1);
+        light_at_once(&mut pool, 2, 2 * SCRATCH_TRIM_JOBS);
+        assert_eq!(pool.kept.len(), 2);
+    }
+
+    /// One level's streamer releases the pool while another's job is lighting: the job gives its
+    /// scratch back to the emptied pool as the old count of jobs runs out.
+    #[test]
+    fn a_scratch_comes_back_to_a_released_pool() {
+        let mut pool = ScratchPool::new();
+        let held: Vec<_> = (0..4).map(|_| LightScratch::new()).collect();
+        for scratch in held {
+            pool.give(scratch);
+        }
+        pool.unused = 3;
+        pool.until_trim = 1;
+        let lighting = pool.take().unwrap();
+        assert_eq!(pool.release().kept.len(), 3);
+        assert!(pool.give(lighting).is_empty());
+        assert_eq!(pool.kept.len(), 1);
     }
 
     #[test]
@@ -5322,7 +5406,7 @@ pub(crate) mod tests {
         });
 
         release_scratch();
-        assert!(SCRATCH_POOL.lock().unwrap().len() <= kept_scratch());
+        assert!(scratch_pool().kept.len() <= kept_scratch());
         RELIGHT_SCRATCH.with_borrow(|scratch| {
             assert_eq!(scratch.region.slots.capacity(), 0);
             assert_eq!(scratch.region.index.capacity(), 0);

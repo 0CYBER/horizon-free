@@ -57,6 +57,9 @@ impl Host for PregenHost<'_, '_> {
                     .get(&(x, z))
                     .is_some_and(|c| c.postprocess.is_empty())
         });
+        if moved && let Some(passed) = self.plan.passed() {
+            streaming.forget_samples_of(&passed);
+        }
         // An aliased level's starts also reach the chunks across its edges. While regions hold part
         // of the level, their chunks are not seen here: a later pass names these starts again.
         if moved

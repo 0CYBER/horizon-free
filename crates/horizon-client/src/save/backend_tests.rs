@@ -514,7 +514,7 @@ pub(super) fn streaming(save: Arc<SaveDir>) -> crate::streaming::Streaming {
 
 /// The chunks a pregeneration is past reach the generator of a saved world.
 #[test]
-fn a_saved_world_forgets_the_starts_its_generator_keeps() {
+fn a_saved_world_forgets_what_its_generator_keeps() {
     struct Starts(Mutex<HashSet<(i32, i32)>>);
     impl ChunkGenerator for Starts {
         type Worker = ();
@@ -527,6 +527,9 @@ fn a_saved_world_forgets_the_starts_its_generator_keeps() {
         }
         fn forget_starts_of(&self, which: &dyn Fn(i32, i32) -> bool) {
             self.0.lock().unwrap().retain(|&(x, z)| !which(x, z));
+        }
+        fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+            self.forget_starts_of(which);
         }
     }
     let root = tempfile::tempdir().unwrap();
@@ -546,6 +549,8 @@ fn a_saved_world_forgets_the_starts_its_generator_keeps() {
     };
     generator.forget_starts_of(&|x, _| x == 1);
     assert_eq!(*generator.inner.0.lock().unwrap(), HashSet::from([(3, 4)]));
+    generator.forget_samples_of(&|x, _| x == 3);
+    assert!(generator.inner.0.lock().unwrap().is_empty());
 }
 
 #[test]

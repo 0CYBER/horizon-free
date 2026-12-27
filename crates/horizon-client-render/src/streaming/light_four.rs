@@ -2,7 +2,7 @@
 //! around those it lights, sixteen chunks for a two by two square but nine for one alone.
 use super::{AFTER_PLAYERS, Job, Queued, Streaming};
 use crate::{
-    light::{LightScratch, LightTables, light_chunks_with_scratch},
+    light::{LightTables, light_chunks_with_scratch, with_scratch},
     mesher::borrow,
     world::World,
 };
@@ -108,17 +108,14 @@ impl Streaming {
     }
 }
 
-pub(super) fn light_four(
-    region: &Square,
-    tables: &LightTables,
-    sky_light: bool,
-    scratch: &mut LightScratch,
-) -> Box<LitFour> {
-    Box::new(light_chunks_with_scratch(
-        &borrow(region),
-        tables,
-        sky_light,
-        scratch,
-        horizon_simd::Isa::detect(),
-    ))
+pub(super) fn light_four(region: &Square, tables: &LightTables, sky_light: bool) -> Box<LitFour> {
+    Box::new(with_scratch(|scratch| {
+        light_chunks_with_scratch(
+            &borrow(region),
+            tables,
+            sky_light,
+            scratch,
+            horizon_simd::Isa::detect(),
+        )
+    }))
 }

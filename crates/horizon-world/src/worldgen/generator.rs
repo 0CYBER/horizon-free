@@ -726,6 +726,12 @@ impl BiomeCache {
             .unwrap()
             .insert(key, chunk);
     }
+    fn forget(&self, which: &dyn Fn(i32, i32) -> bool) {
+        for shard in &self.0 {
+            let gone = shard.write().unwrap().forget(which);
+            drop(gone);
+        }
+    }
     fn clear(&self) {
         let mut dropped = Vec::with_capacity(CACHE_SHARDS);
         for shard in &self.0 {
@@ -782,6 +788,15 @@ impl<V: Clone, const LIMIT: usize> PositionCache<V, LIMIT> {
         let replaced = shard.insert(key, value);
         drop(shard);
         drop((evicted, replaced));
+    }
+    fn forget(&self, which: &dyn Fn(i32, i32) -> bool) {
+        for shard in &self.0 {
+            let gone: Vec<_> = {
+                let mut shard = shard.write().unwrap();
+                shard.extract_if(|&(x, z), _| which(x, z)).collect()
+            };
+            drop(gone);
+        }
     }
     fn clear(&self) {
         let mut dropped = Vec::with_capacity(CACHE_SHARDS);
@@ -2157,7 +2172,7 @@ where
             return id;
         }
         let id = self.noise_biomes(&[quart])[0];
-        if self.worker.structure_biomes.len() >= 1 << 16 {
+        if self.worker.structure_biomes.len() >= 1 << 13 {
             self.worker.structure_biomes.clear();
         }
         self.worker.structure_biomes.insert(quart, id);
@@ -2670,6 +2685,7 @@ trait SeededPipeline: Send + Sync {
     ) -> Result<(), String>;
     fn forget_structure_starts(&self);
     fn forget_structure_starts_of(&self, which: &dyn Fn(i32, i32) -> bool);
+    fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool);
     fn ring_positions(
         &self,
         worker: &mut WorkerState,
@@ -2986,6 +3002,10 @@ where
         if let Some(structures) = &self.structures {
             structures.forget_starts_of(which);
         }
+    }
+    fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.biome_cache.forget(which);
+        self.carver_cache.forget(which);
     }
     #[cfg(test)]
     fn may_start_answers(&self, worker: &mut WorkerState, chunk: ChunkPos) -> Vec<(String, bool)> {
@@ -3820,6 +3840,11 @@ impl OverworldGenerator {
     /// [`Self::forget_structure_starts`] for the chunks `which` names.
     pub fn forget_structure_starts_of(&self, which: &dyn Fn(i32, i32) -> bool) {
         self.pipeline.forget_structure_starts_of(which);
+    }
+    /// Drop the biomes kept for the chunks `which` names. A chunk that needs one after all only
+    /// samples it again.
+    pub fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.pipeline.forget_samples_of(which);
     }
     /// The chunks an older version generated, which new chunks blend with
     /// (`Blender.of`); set once, before chunks are generated.

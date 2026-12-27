@@ -1090,6 +1090,7 @@ impl RegionFile {
         if !region.header_staged {
             (region, synced) = sync_data(region);
             synced?;
+            region.sectors_written = false;
             region.sync_folder()?;
             return region.remove_unused_externals();
         }
@@ -1176,6 +1177,17 @@ impl RegionFile {
     /// put in the file yet, a failed one included.
     pub fn has_staged_changes(&self) -> bool {
         self.header_staged
+    }
+
+    /// Whether anything is left for the next `sync`, after one that failed: a
+    /// header, sectors or `.mcc` names not on the disk yet, or old `.mcc`
+    /// files to remove. Another handle on the file would not know.
+    pub fn needs_sync(&self) -> bool {
+        self.header_staged
+            || self.sectors_written
+            || self.externals_written
+            || self.commit_unfinished.is_some()
+            || !self.pending_removals.is_empty()
     }
 
     /// A header commit that failed partway finished the way it started,

@@ -48,6 +48,19 @@ impl BiomeChunks {
         }
         self.now.insert(key, chunk);
     }
+    /// Drops the chunks `which` names, and the room they took. Returns them, for the caller to free
+    /// once the cache is unlocked.
+    pub(crate) fn forget(
+        &mut self,
+        which: &dyn Fn(i32, i32) -> bool,
+    ) -> Vec<Arc<BiomeChunk<BiomeId>>> {
+        let mut gone = Vec::new();
+        for chunks in [&mut self.now, &mut self.old] {
+            gone.extend(chunks.extract_if(|&(x, z), _| which(x, z)).map(|(_, c)| c));
+            chunks.shrink_to(chunks.len() * 2);
+        }
+        gone
+    }
     pub(crate) fn len(&self) -> usize {
         self.now.len() + self.old.len()
     }
@@ -89,5 +102,20 @@ mod tests {
             chunk(last).section(0)
         );
         assert!(cache.get(&(0, 0)).is_none());
+    }
+
+    /// Forgotten chunks leave both generations, and the others stay.
+    #[test]
+    fn forgets_the_named_chunks_of_both_generations() {
+        let mut cache = BiomeChunks::with_limit(8);
+        for x in 0..6 {
+            let chunk = BiomeChunk::new(ChunkPos::new(x, 0), 0, 16, BiomeId(x as u32)).unwrap();
+            cache.insert((x, 0), Arc::new(chunk));
+        }
+        assert!(cache.has_old(&(0, 0)) && cache.get_now(&(5, 0)).is_some());
+        assert_eq!(cache.forget(&|x, _| x % 2 == 0).len(), 3);
+        for x in 0..6 {
+            assert_eq!(cache.get(&(x, 0)).is_some(), x % 2 == 1, "{x}");
+        }
     }
 }

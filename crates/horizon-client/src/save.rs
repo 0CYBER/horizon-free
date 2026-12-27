@@ -2928,6 +2928,8 @@ struct RegionFiles {
     /// before the cache's lock, never under it or a region's.
     opening: Arc<Mutex<()>>,
     clock: u64,
+    /// `clock` when [`Self::close_unused`] last ran.
+    closed_at: u64,
     /// Each region's write stamp (`far_regions::writing`).
     written: HashMap<(i32, i32), u64>,
     /// The second a test has the writer stamp records with.
@@ -2969,25 +2971,46 @@ impl RegionFiles {
         file.as_ref()
             .is_none_or(|file| !file.is_poisoned() && !held.holds(chunk))
     }
+    /// Whether a region can leave the cache. One a reader or the writer still
+    /// holds stays: closing it under them would let a second handle read a
+    /// header older than its sectors. So does one with changes a failed sync
+    /// left staged: opened again, it would take the header in the file, maybe
+    /// not the one on the disk, and reuse sectors that header on the disk
+    /// still names.
+    fn closable((region, ..): &CachedRegion) -> bool {
+        region.as_ref().is_none_or(|r| {
+            Arc::strong_count(r) == 1 && r.try_lock().is_ok_and(|r| !r.has_staged_changes())
+        })
+    }
+    /// Whether a failed sync left the region something to finish, which only
+    /// its own handle knows.
+    fn unfinished((region, ..): &CachedRegion) -> bool {
+        region
+            .as_ref()
+            .is_some_and(|r| r.try_lock().is_ok_and(|r| r.needs_sync()))
+    }
+    /// Close the regions with a chunk in their last row that `which` names and
+    /// that were not asked for since the last call. One with a sync to finish
+    /// stays, for its next write to try again.
+    fn close_unused(&mut self, which: &dyn Fn(i32, i32) -> bool) {
+        let before = std::mem::replace(&mut self.closed_at, self.clock);
+        self.regions.retain(|&(x, z), region| {
+            let used = region.1;
+            let (x0, last_row) = (x << 5, (z << 5) + 31);
+            let named = || (x0..x0 + 32).any(|x| which(x, last_row));
+            used > before || !named() || !Self::closable(region) || Self::unfinished(region)
+        });
+    }
     /// Close the least recently used regions until there is room for one
-    /// more, as `RegionFileStorage.getRegionFile` does. A region a reader or
-    /// the writer still holds stays: closing it under them would let a
-    /// second handle read a header older than its sectors. So does one with
-    /// changes a failed sync left staged: opened again, it would take the
-    /// header in the file, maybe not the one on the disk, and reuse sectors
-    /// that header on the disk still names.
+    /// more, as `RegionFileStorage.getRegionFile` does, and those with a sync
+    /// to finish last.
     fn make_room(&mut self) {
         while self.regions.len() >= MAX_OPEN_REGIONS {
             let oldest = self
                 .regions
                 .iter()
-                .filter(|(_, (r, ..))| {
-                    r.as_ref().is_none_or(|r| {
-                        Arc::strong_count(r) == 1
-                            && r.try_lock().is_ok_and(|r| !r.has_staged_changes())
-                    })
-                })
-                .min_by_key(|(_, (_, used, _))| *used)
+                .filter(|(_, region)| Self::closable(region))
+                .min_by_key(|(_, region)| (Self::unfinished(region), region.1))
                 .map(|(key, _)| *key);
             let Some(key) = oldest else {
                 return;
@@ -4109,6 +4132,17 @@ fn is_portal_ticket(ticket: &Tag) -> bool {
     matches!(ticket.get("type"), Some(Tag::String(t)) if *t == JavaString::from("minecraft:portal"))
 }
 impl SaveDir {
+    /// Close the region files `/pregen` is past: those with a chunk in their
+    /// last row that `which` names, and that nothing asked for since the last
+    /// call. Each open one keeps its header in memory, and opens again when
+    /// asked for.
+    pub fn close_unused_regions(&self, which: &dyn Fn(i32, i32) -> bool) {
+        for cache in [&self.regions, &self.entity_regions, &self.poi_regions] {
+            if let Ok(mut cache) = cache.lock() {
+                cache.close_unused(which);
+            }
+        }
+    }
     /// This dimension's server-owned mod attachments: `data/horizon/attachments.dat`, Horizon's
     /// own namespace. A broken file is moved aside under an unused `.dat.corrupt` name before
     /// the level starts over without its attachments. If that fails, protect the original.
@@ -8996,6 +9030,10 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
     }
     fn forget_starts_of(&self, which: &dyn Fn(i32, i32) -> bool) {
         self.inner.forget_starts_of(which);
+    }
+    fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.inner.forget_samples_of(which);
+        self.save.close_unused_regions(which);
     }
     fn all_idle(&self) {
         self.inner.all_idle();

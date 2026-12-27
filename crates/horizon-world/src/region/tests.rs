@@ -1306,6 +1306,21 @@ fn a_sibling_region_syncs_the_folders_another_handle_made() {
     assert_eq!(unsynced_under(&dir), [first]);
 }
 
+/// A flush puts the header in the file and leaves the disk to the next sync, which finishes it.
+#[test]
+fn a_flushed_region_needs_a_sync_until_it_is_synced() {
+    let folder = scratch_folder();
+    let (mut region, _drive) = sim_region(&folder);
+    let chunk = position(region.position, 0);
+    region
+        .write(chunk, &slot_0(Compression::None, 1, false))
+        .unwrap();
+    region.flush().unwrap();
+    assert!(!region.has_staged_changes() && region.needs_sync());
+    region.sync().unwrap();
+    assert!(!region.needs_sync());
+}
+
 /// A clear whose sync failed is still staged: retried, the clear finds
 /// nothing to change, and the region says it has changes to sync.
 #[test]

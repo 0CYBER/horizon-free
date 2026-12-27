@@ -203,6 +203,16 @@ impl Pregen {
         })
     }
 
+    /// The chunks around the strip whose every neighbour within [`START_REACH`] the sweep is past,
+    /// as a test for a chunk: no chunk of the strip samples anything there again.
+    pub fn passed(&self) -> Option<impl Fn(i32, i32) -> bool + use<>> {
+        let &(x0, x1) = self.strips.get(self.strip)?;
+        let row = self.row;
+        Some(move |x, z| {
+            z + START_REACH < row && (x0 - 2 * START_REACH..=x1 + 2 * START_REACH).contains(&x)
+        })
+    }
+
     /// Whether every chunk that reads a chunk's structure starts is in the area.
     fn reaches_only_the_area(&self, x: i32, z: i32) -> bool {
         // Both shapes hold a square when they hold its corners.
@@ -376,6 +386,23 @@ mod tests {
             assert!(forgotten[&at] >= GONE, "{at:?} forgotten too early");
         }
         assert!(forgotten[&(9, 0)] < GONE);
+    }
+
+    /// What the sweep is past is only what no chunk still to come reads within its reach, and little
+    /// more than that is kept behind it.
+    #[test]
+    fn passed_chunks_are_out_of_reach_of_every_chunk_left() {
+        let mut p = Pregen::new((0, 0), 300, Shape::Square);
+        while !p.finished() {
+            let z = p.row;
+            p.advance(|_, at| at == z);
+            let Some(passed) = p.passed() else { break };
+            let (x0, x1) = p.strips[p.strip];
+            for x in [x0 - START_REACH, x0, x1, x1 + START_REACH] {
+                assert!(!passed(x, p.row - START_REACH), "{x} is still read");
+                assert!(passed(x, p.row - START_REACH - 1), "{x} is kept");
+            }
+        }
     }
 
     #[test]

@@ -1258,6 +1258,9 @@ impl ChunkGenerator for VanillaTerrain {
     fn forget_starts_of(&self, which: &dyn Fn(i32, i32) -> bool) {
         self.generator.forget_structure_starts_of(which);
     }
+    fn forget_samples_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.generator.forget_samples_of(which);
+    }
     fn lod_surface(
         &self,
         worker: &mut GeneratorWorker,
