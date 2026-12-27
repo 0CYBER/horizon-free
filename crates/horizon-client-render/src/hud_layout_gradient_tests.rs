@@ -2,14 +2,9 @@
 //! kept per corner, and the current pose and clip applied. Zero area and one-axis inversion
 //! draw nothing; both axes inverted swaps the visual top and bottom colours.
 use super::{GuiDraw, PoseOp, abgr, paint};
-use crate::hud::{HudAtlas, HudBatch};
+use crate::hud::HudBatch;
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 fn gradient(x0: i32, y0: i32, x1: i32, y1: i32, top: u32, bottom: u32) -> GuiDraw {
     GuiDraw::FillGradient {

@@ -667,7 +667,7 @@ mod tests {
     use super::*;
     use crate::{
         gamepad::Button,
-        hud::{HudAtlas, HudBatch},
+        hud::HudBatch,
         settings_shell::{Columns, Hosted, Shell, Target},
     };
     use winit::keyboard::KeyCode as K;
@@ -690,12 +690,7 @@ mod tests {
     fn key(ui: &mut Ui, s: &mut Settings, key: K) -> Vec<Output> {
         ui.key(s, key, None, false, SIZE)
     }
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
     /// Draw a frame, as the options screen does with what it waits on, and the frame's widgets.
     fn draw(ui: &mut Ui, s: &Settings, waiting: Option<Capture>) -> HudBatch {
         let atlas = atlas();

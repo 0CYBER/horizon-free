@@ -680,12 +680,7 @@ mod tests {
         assert!(!valid_name("seventeen_chars_x"));
     }
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     fn page() -> SplitProfiles {
         SplitProfiles {

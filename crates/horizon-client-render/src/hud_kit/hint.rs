@@ -208,12 +208,7 @@ mod tests {
     use crate::gamepad::{GlyphStyle, MenuJob, PadSettings};
     use crate::pad_glyph::Glyphs;
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     fn glyph(job: MenuJob) -> Glyph {
         Glyph::menu(job, Glyphs::of(&PadSettings::default(), GlyphStyle::Xbox))

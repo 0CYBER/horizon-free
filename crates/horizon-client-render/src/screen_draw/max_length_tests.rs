@@ -1,11 +1,6 @@
 use super::*;
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 /// `EditBox.maxLength` counts Java `String.length()` (UTF-16 code units),
 /// and the chat box is this field: ChatScreen's 256 takes 128 emoji, not

@@ -157,12 +157,7 @@ pub fn fit_in_circle<'a>(
 mod tests {
     use super::*;
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     /// Vanilla's `clipText`: the longest start that leaves room for "...", trailing space kept;
     /// text that fits stays whole.

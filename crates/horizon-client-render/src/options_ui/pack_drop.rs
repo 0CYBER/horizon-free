@@ -76,10 +76,7 @@ mod tests {
 
     #[test]
     fn pack_screens_receive_drops_and_yes_emits_the_import_request() {
-        let atlas = HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let size = (480.0, 270.0);
         let mut ui = OptionsUi::default();
         let mut settings = Settings::default();

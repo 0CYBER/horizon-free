@@ -274,12 +274,7 @@ mod tests {
     use crate::hud::{Blend, rgba};
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     fn batch() -> HudBatch {
         HudBatch::scratch([854, 480])

@@ -109,12 +109,7 @@ fn middle_of(shell: &mut Shell<Probe>, row: u32, size: (f32, f32)) -> (f32, f32)
     shell.point_at(&Settings::default(), size, row)
 }
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 /// What one frame asks of a screen: a draw, then the stick's scroll, an arrow key and the wheel
 /// away from any row, at the size it was drawn at.

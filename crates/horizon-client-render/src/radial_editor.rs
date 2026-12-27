@@ -799,10 +799,7 @@ mod tests {
 
     #[test]
     fn every_string_has_a_horizon_key() {
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let english = lang::Language::load(&[], "en_us");
         let ((), missed) = lang::scoped(english, || {
             let mut s = Settings::default();

@@ -2190,7 +2190,6 @@ impl EditBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn notes_after_a_sprites_metadata_keep_its_nine_slice() {
@@ -2281,12 +2280,7 @@ mod tests {
         }
     }
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     /// `defaultScrollingHelper` draws an overflowing label from `left` less the
     /// integer part of the slide, so it shows its end first and its start half
@@ -2776,10 +2770,7 @@ mod tests {
     #[test]
     fn append_fields_highlight_the_whole_value_and_blink_their_cursor() {
         use crate::hud::Blend;
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let end = 10.0 + HudBatch::text_width(&atlas, "abc") + 1.0;
         let span = |b: &HudBatch, r: &std::ops::Range<u32>| {
             let v = &b.vertices[r.start as usize..r.end as usize];
@@ -2861,10 +2852,7 @@ mod tests {
     #[test]
     fn a_hovered_field_requests_its_cursor_and_an_unhovered_one_none() {
         use crate::widgets::{Cursor, take_cursor};
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let mut edit = EditBox::new(10.0, 10.0, 100.0, 20.0);
         edit.set_value("abc");
         // Hover is the bounds, or the frame where the box is drawn in one.
@@ -2915,10 +2903,7 @@ mod tests {
     }
     #[test]
     fn formatted_edit_box_narrates_formatted_value() {
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let mut edit = EditBox::new(10.0, 10.0, 100.0, 20.0);
         edit.message = "Password".into();
         edit.focused = true;
@@ -2968,10 +2953,7 @@ mod tests {
     }
     #[test]
     fn edit_box_clicks_place_the_cursor_and_select() {
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let mut e = EditBox::new(10.0, 0.0, 200.0, 20.0);
         e.set_value("hello world");
         let at = |e: &EditBox, s: &str| e.text_x() + atlas.font.width(s);
@@ -2994,10 +2976,7 @@ mod tests {
     /// shown start pages back.
     #[test]
     fn edit_box_steps_back_when_the_cursor_reaches_the_first_shown_character() {
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let mut e = EditBox::new(0.0, 0.0, 60.0, 20.0);
         e.set_value("the quick brown fox jumps over");
         e.layout(&atlas);

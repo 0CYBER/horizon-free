@@ -124,12 +124,7 @@ mod tests {
     use crate::pad_glyph::Glyphs;
     use std::cell::RefCell;
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     /// A painter that fills the area it is given and records what it was asked for.
     #[derive(Default)]

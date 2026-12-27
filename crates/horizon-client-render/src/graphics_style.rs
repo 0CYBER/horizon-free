@@ -521,12 +521,7 @@ pub fn cost_color(cost: Cost) -> u32 {
 mod tests {
     use super::*;
 
-    fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap()
-    }
+    use crate::hud::test_atlas as atlas;
 
     fn x_span(batch: &HudBatch, plain: &HudBatch) -> (f32, f32) {
         let label = |v: &&crate::hud::HudVertex| !plain.vertices.iter().any(|p| p.pos == v.pos);

@@ -769,12 +769,9 @@ mod tests {
 
     #[test]
     fn a_hovered_box_requests_the_i_beam_except_for_its_placeholder() {
-        use crate::hud::{HudAtlas, HudBatch};
+        use crate::hud::HudBatch;
         use crate::widgets::{Cursor, take_cursor};
-        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let font = font();
         let draw = |edit: &MultiLineEdit, hovered: bool| {
             let _ = take_cursor();

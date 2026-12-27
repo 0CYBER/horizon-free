@@ -1626,10 +1626,7 @@ mod tests {
 
     #[test]
     fn mod_bars_draw_under_the_stage_bar_at_most_four() {
-        let atlas = HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let drawn = |bars: usize, lines: &[String]| {
             let mut batch = HudBatch::scratch([854, 4000]);
             let bars: Vec<_> = (0..bars).map(|i| (format!("bar {i}"), 0.5)).collect();
@@ -1689,10 +1686,7 @@ mod tests {
 
     #[test]
     fn level_loading_style_colours_the_background_and_bar() {
-        let atlas = HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap();
+        let atlas = crate::hud::test_atlas();
         let mut batch = HudBatch::scratch([320, 240]);
         let mut style = LevelLoadingStyle::new();
         style.background = Some(0xFF11_2233);

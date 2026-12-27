@@ -1,15 +1,10 @@
 use super::test_hash::{fold_hash, hash_lines};
 use super::*;
 use crate::font::Font;
-use crate::hud::HudAtlas;
 use crate::text::{Span, format_translation};
 
 fn font() -> Font {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-    .font
+    crate::hud::test_atlas().font
 }
 
 fn desc_text(len: usize) -> Text {

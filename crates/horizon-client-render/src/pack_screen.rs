@@ -1865,12 +1865,7 @@ impl PackScreen {
 }
 
 #[cfg(test)]
-fn test_atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas;
 
 #[cfg(test)]
 mod icon_tests {

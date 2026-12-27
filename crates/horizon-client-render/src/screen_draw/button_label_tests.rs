@@ -1,11 +1,6 @@
 use super::*;
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 /// A label made of `n` copies of one letter.
 fn label(n: usize) -> Text {
     Text::literal("W".repeat(n))

@@ -1,12 +1,7 @@
 use super::*;
-use crate::hud::{HudAtlas, HudBatch, HudVertex};
+use crate::hud::{HudBatch, HudVertex};
 
-fn test_atlas() -> HudAtlas {
-    HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas;
 
 #[test]
 fn into_helpers_match_vec_constructors_and_reuse_capacity() {

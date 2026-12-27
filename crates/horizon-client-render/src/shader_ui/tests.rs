@@ -1,5 +1,5 @@
 use super::*;
-use crate::hud::{HudAtlas, HudBatch};
+use crate::hud::HudBatch;
 use crate::settings_shell::{Hosted, Part, Screen as _, Shell, Target};
 use crate::shader_options::ShaderOptions;
 use crate::shader_pack_list::Entry;
@@ -10,12 +10,7 @@ const SIZE: (f32, f32) = (854.0, 480.0);
 const CLICK: Output = Output::Event(Event::ButtonClick);
 const CHANGED: Output = Output::Event(Event::Changed);
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 fn entry(file: &str, kind: Kind) -> Entry {
     Entry {

@@ -1,11 +1,6 @@
 use super::*;
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        std::path::PathBuf::from("/nonexistent/horizon-test-assets"),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 /// The bounds of every quad's six vertices, in draw order.
 fn quads(batch: &HudBatch) -> Vec<[f32; 4]> {

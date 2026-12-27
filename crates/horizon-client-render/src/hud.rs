@@ -5202,6 +5202,14 @@ fn hud_pass_runs(runs: &[(std::ops::Range<u32>, Blend)]) -> (Option<[u32; 4]>, u
 }
 
 #[cfg(test)]
+pub(crate) fn test_atlas() -> HudAtlas {
+    HudAtlas::build(&ResourceSource::directory(
+        "/nonexistent/horizon-test-assets".into(),
+    ))
+    .unwrap()
+}
+
+#[cfg(test)]
 #[path = "hud/coverage_tests.rs"]
 mod coverage_tests;
 
@@ -5285,10 +5293,7 @@ mod tests {
     }
     #[test]
     fn scaled_text_grows_from_its_top_left_and_a_bad_scale_draws_nothing() {
-        let atlas = HudAtlas::build(&ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap();
+        let atlas = test_atlas();
         let text = crate::text::Text::literal("FPS: 60");
         let bounds = |batch: &HudBatch| {
             batch.vertices.iter().fold(

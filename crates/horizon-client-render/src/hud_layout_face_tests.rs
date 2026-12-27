@@ -8,10 +8,7 @@ const UNKNOWN_UUID: u128 = 0x9999_aaaa_bbbb_cccc_dddd_eeee_ffff_0000;
 const LISTED_SKIN: &str = "skins/listed_player_skin";
 
 fn atlas_with_skins() -> HudAtlas {
-    let mut atlas = HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap();
+    let mut atlas = crate::hud::test_atlas();
     let unit = Rect {
         u0: 0.0,
         v0: 0.0,

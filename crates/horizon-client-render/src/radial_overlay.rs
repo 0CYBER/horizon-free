@@ -1187,12 +1187,7 @@ mod tests {
     ];
     pub(super) const ALL: [bool; SLOTS] = [true; SLOTS];
 
-    pub(super) fn atlas() -> HudAtlas {
-        HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-            "/nonexistent/horizon-test-assets".into(),
-        ))
-        .unwrap()
-    }
+    pub(super) use crate::hud::test_atlas as atlas;
 
     pub(super) fn rooms(w: f32, h: f32) -> Vec<Room> {
         let bar = |n: usize| {

@@ -32,12 +32,7 @@ fn built_in_links_come_from_the_product_and_keep_the_first_registration() {
     assert_eq!(entry.issues.as_deref(), first.issues);
 }
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
-        std::path::PathBuf::from("/nonexistent/horizon-test-assets"),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 fn installed(id: &str, name: &str, native: Option<NativePage>) -> (Installed, ModInfo) {
     (
         Installed {

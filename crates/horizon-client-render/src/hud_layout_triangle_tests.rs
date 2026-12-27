@@ -1,14 +1,9 @@
 //! `GuiDraw::Triangles` through [`paint`]: per-corner ARGB colours, current pose and clip,
 //! and whole-call refusal of non-finite corners (before or after the pose).
 use super::{GuiDraw, GuiVertex, PoseOp, paint};
-use crate::hud::{HudAtlas, HudBatch};
+use crate::hud::HudBatch;
 
-fn atlas() -> HudAtlas {
-    HudAtlas::build(&crate::resource_source::ResourceSource::directory(
-        "/nonexistent/horizon-test-assets".into(),
-    ))
-    .unwrap()
-}
+use crate::hud::test_atlas as atlas;
 
 fn vertex(x: f32, y: f32, argb: u32) -> GuiVertex {
     GuiVertex { pos: [x, y], argb }
