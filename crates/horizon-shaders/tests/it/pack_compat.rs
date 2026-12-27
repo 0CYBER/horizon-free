@@ -113,6 +113,19 @@ fn a_parameter_may_have_a_precision_qualifier() {
 }
 
 #[test]
+fn a_structure_member_may_have_a_precision_qualifier() {
+    // All three GLSL precision qualifiers are legal on structure members.
+    // Keep an unqualified case in the same asset-free translation path.
+    for qualifier in ["", "highp ", "mediump ", "lowp "] {
+        let source = format!(
+            "#version 330\nstruct Sample {{ {qualifier}float value; float plain; }};\n\
+             void main() {{ Sample s = Sample(0.25, 0.5); gl_FragData[0] = vec4(s.value, s.plain, 0.0, 1.0); }}\n"
+        );
+        assert_terrain_translates(&source);
+    }
+}
+
+#[test]
 fn a_local_constant_that_divides_by_a_zero_constant_runs_at_run_time() {
     // Epoch's tonemap at its defaults: `const float tm = toeY * pow(1.0 / toeX, toePower)` with
     // `toeX` 0. GL drivers give the infinity and NaN; a literal can hold neither.

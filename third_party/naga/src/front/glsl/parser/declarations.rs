@@ -644,8 +644,15 @@ impl ParsingContext<'_> {
         let mut last_meta: Span;
 
         loop {
-            // TODO: type_qualifier
-
+            // Precision qualifiers are allowed on structure members, but Naga uses
+            // full precision. Accept one qualifier as in a declaration, without
+            // changing the member type or layout. Other qualifiers remain errors.
+            if self
+                .peek(frontend)
+                .is_some_and(|t| matches!(t.value, TokenValue::PrecisionQualifier(_)))
+            {
+                self.bump(frontend)?;
+            }
             let (base_ty, mut meta) = self.parse_type_non_void(frontend, ctx)?;
 
             loop {
