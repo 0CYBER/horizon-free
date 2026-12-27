@@ -826,6 +826,41 @@ mod birth_tests {
 mod pickup_reach_tests {
     use horizon_client::items::ItemStack;
 
+    /// `Mob.aiStep` skips item pickup when the villager's saved
+    /// `CanPickUpLoot` flag is false.
+    #[test]
+    #[ignore = "daily"]
+    fn a_villager_without_can_pick_up_loot_leaves_bread() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                game.build_registries();
+                game.set_allow_commands(true);
+                game.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                );
+                assert!(game.run_command(
+                    r#"summon villager 5.5 100 5.5 {CanPickUpLoot:0b,Gossips:[{Type:"major_positive",Value:20,Target:[I;1,2,3,4]}]}"#
+                ));
+                assert!(!game.mobs[0].extra.pick_up_loot);
+                let villager = horizon_client::mobs::villager::ext(&game.mobs[0]).unwrap();
+                assert!(villager.gossips.entries().any(|(_, kind, value)| {
+                    kind == horizon_client::gossip::GossipType::MajorPositive && value == 20
+                }));
+                let id = game.mobs[0].id;
+                game.creatures.ticked.insert(id);
+                game.spawn_item(
+                    ItemStack::new("minecraft:bread", 1),
+                    [6.5, 100.0, 5.5],
+                    [0.0; 3],
+                    0,
+                );
+                game.villager_pickups();
+                assert_eq!(game.dropped.len(), 1);
+            })
+        });
+    }
+
     /// #20559, measured in vanilla: a villager takes bread whose centre is 1.35 blocks away,
     /// as the boxes overlap. Without an overlap it doesn't: `AABB.intersects` is strict, and the
     /// reach has no height, so an item under its feet or over its head is out.

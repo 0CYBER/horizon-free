@@ -499,6 +499,25 @@ fn drop_saved_ticks(chunk: &mut horizon_client::chunk::Chunk) {
     }
 }
 
+/// Older builds saved cured villagers with pickup disabled. Only repair
+/// saved trees, before the vehicle loaders split off their passengers.
+pub(super) fn repair_legacy_villager_pickup(tag: &mut Tag) {
+    use horizon_client::gossip::{GossipType, Gossips};
+
+    entity_nbt::for_each_rider(tag, repair_legacy_villager_pickup);
+    if matches!(tag.get("CanPickUpLoot"), Some(Tag::Byte(0)))
+        && tag.get("horizon:pickup_off").is_none()
+        && entity_nbt::kind(tag).as_deref() == Some("minecraft:villager")
+        && let Some(gossips) = tag.get("Gossips")
+        && Gossips::from_nbt(gossips)
+            .entries()
+            .any(|(_, kind, value)| kind == GossipType::MajorPositive && value > 0)
+        && let Some(flag) = tag.get_mut("CanPickUpLoot")
+    {
+        *flag = Tag::Byte(1);
+    }
+}
+
 /// Queue `tag` with the chunk loads as a fresh add.
 pub(super) fn mark_fresh(tag: &mut Tag) {
     if let Tag::Compound(c) = tag {

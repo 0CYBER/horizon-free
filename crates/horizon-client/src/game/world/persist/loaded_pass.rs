@@ -57,8 +57,12 @@ impl Game<'_> {
             // What a player's file or the game itself brings is in no record yet.
             let mut stored = Some(batch) != restored;
             for pending in tags {
-                let (tag, reason) = pending.into_parts();
-                stored &= !is_fresh(&tag);
+                let (mut tag, reason) = pending.into_parts();
+                let fresh = is_fresh(&tag);
+                stored &= !fresh;
+                if !fresh && reason == horizon_client::world::EntityLoadReason::Ordinary {
+                    repair_legacy_villager_pickup(&mut tag);
+                }
                 self.spawn_loaded_entity_inner(key, tag, None, reason, provenance);
             }
             if provenance

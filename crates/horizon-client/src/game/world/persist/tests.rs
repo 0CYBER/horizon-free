@@ -646,6 +646,132 @@ fn only_mobs_and_boats_keep_a_leash_tag() {
 fn entity(kind: &str) -> Tag {
     Tag::compound([("id", Tag::String(kind.into()))])
 }
+
+#[test]
+#[ignore = "daily"]
+fn saved_villagers_keep_explicit_pickup_flags_with_cure_gossip() {
+    for ledger in [false, true] {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let dir = tempfile::tempdir().unwrap();
+            if ledger {
+                let horizon_core::provenance::Loaded::Active(sink) =
+                    horizon_antidupe::load_from_server_toml(
+                        "[antidupe]\nenabled=true\ntrack='all'\nlog=''",
+                        dir.path(),
+                    )
+                else {
+                    panic!("ledger did not open")
+                };
+                game.lan.as_mut().unwrap().hub.set_provenance(Some(sink));
+                game.save.set_provenance(true);
+            }
+            assert_eq!(game.provenance_on(), ledger);
+            game.build_registries();
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            for (cured, pickup, marked, expected) in [
+                (true, false, false, true),
+                (true, false, true, false),
+                (true, true, false, true),
+                (false, false, false, false),
+            ] {
+                let gossips = if cured {
+                    Tag::List(vec![Tag::compound([
+                        ("Type", Tag::String("major_positive".into())),
+                        ("Value", Tag::Int(20)),
+                        ("Target", Tag::IntArray(vec![1, 2, 3, 4])),
+                    ])])
+                } else {
+                    Tag::List(Vec::new())
+                };
+                let flag = Tag::Byte(i8::from(pickup));
+                let mut tag = Tag::compound([
+                    ("id", Tag::String("minecraft:villager".into())),
+                    ("UUID", Tag::IntArray(vec![1, 2, 3, 5])),
+                    ("CanPickUpLoot", flag.clone()),
+                    (
+                        "Pos",
+                        Tag::List(vec![
+                            Tag::Double(5.5f64.to_bits()),
+                            Tag::Double(100.0f64.to_bits()),
+                            Tag::Double(5.5f64.to_bits()),
+                        ]),
+                    ),
+                    ("Gossips", gossips.clone()),
+                ]);
+                if marked && let Tag::Compound(fields) = &mut tag {
+                    fields.insert("horizon:pickup_off".into(), Tag::Byte(1));
+                }
+                if cured && !pickup && !marked {
+                    let mut boat = Tag::compound([
+                        ("id", Tag::String("minecraft:oak_boat".into())),
+                        ("Pos", tag.get("Pos").unwrap().clone()),
+                    ]);
+                    add_passengers(&mut boat, vec![tag.clone()]);
+                    game.world.queue_entity_nbt((0, 0), vec![boat]);
+                    game.spawn_loaded_entities();
+                    let mount = game.mobs[0].extra.mount.expect("villager boarded");
+                    assert!(
+                        game.mobs[0].extra.pick_up_loot,
+                        "passenger, ledger={ledger}"
+                    );
+                    game.remove_vehicle_tree(mount);
+                }
+                game.world.queue_entity_nbt((0, 0), vec![tag]);
+                game.spawn_loaded_entities();
+                assert_eq!(game.mobs.len(), 1);
+                let index = 0;
+                let id = game.mobs[index].id;
+                if cured && !pickup && !marked {
+                    game.creatures.ticked.insert(id);
+                    game.spawn_item(
+                        horizon_client::items::ItemStack::new("minecraft:bread", 1),
+                        [6.5, 100.0, 5.5],
+                        [0.0; 3],
+                        0,
+                    );
+                    game.villager_pickups();
+                    assert!(game.dropped.is_empty(), "the repaired villager takes bread");
+                    let villager = horizon_client::mobs::villager::ext(&game.mobs[index]).unwrap();
+                    assert_eq!(villager.count_item("minecraft:bread"), 1);
+                }
+                assert_eq!(game.mobs[index].extra.pick_up_loot, expected);
+                let saved = game.mob_object_nbt(MobObject::Resident(index));
+                assert_eq!(
+                    saved.get("CanPickUpLoot"),
+                    Some(&Tag::Byte(i8::from(expected)))
+                );
+                assert_eq!(
+                    saved.get("horizon:pickup_off"),
+                    (!expected).then_some(&Tag::Byte(1))
+                );
+                assert_eq!(saved.get("Gossips"), Some(&gossips));
+                game.remove_vehicle_tree(id);
+
+                game.world.queue_entity_nbt((0, 0), vec![saved]);
+                game.spawn_loaded_entities();
+                assert_eq!(game.mobs.len(), 1);
+                let index = 0;
+                let id = game.mobs[index].id;
+                assert_eq!(game.mobs[index].extra.pick_up_loot, expected);
+                let restored = game.mob_object_nbt(MobObject::Resident(index));
+                assert_eq!(
+                    restored.get("CanPickUpLoot"),
+                    Some(&Tag::Byte(i8::from(expected)))
+                );
+                assert_eq!(
+                    restored.get("horizon:pickup_off"),
+                    (!expected).then_some(&Tag::Byte(1))
+                );
+                assert_eq!(restored.get("Gossips"), Some(&gossips));
+                game.remove_vehicle_tree(id);
+            }
+        });
+    }
+}
+
 fn passengers(tag: &Tag) -> Vec<String> {
     match tag.get("Passengers") {
         Some(Tag::List(l)) => l.iter().filter_map(entity_nbt::kind).collect(),

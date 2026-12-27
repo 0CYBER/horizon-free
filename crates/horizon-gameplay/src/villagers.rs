@@ -388,7 +388,11 @@ pub fn villager_pickups<L: VillagerLevel + ?Sized>(l: &mut L) {
     for i in 0..l.mobs().len() {
         let p = l.parts();
         let m = &p.mobs[i];
-        if m.species() != Species::Villager || !m.alive() || !p.ticked.contains(&m.id) {
+        if m.species() != Species::Villager
+            || !m.alive()
+            || !m.can_pick_up_loot()
+            || !p.ticked.contains(&m.id)
+        {
             continue;
         }
         // `Mob.aiStep`: the item's box against the villager's grown by

@@ -935,6 +935,15 @@ pub fn mob_to_nbt(
         fall_distance: m.fall_distance,
     };
     let mut tag = base.tag(raw);
+    if m.species() == S::Villager {
+        if m.can_pick_up_loot() {
+            if let Tag::Compound(map) = &mut tag {
+                map.remove(&"horizon:pickup_off".into());
+            }
+        } else {
+            put_tag(&mut tag, "horizon:pickup_off", Tag::Byte(1));
+        }
+    }
     for (key, value) in [
         (
             "Fire",

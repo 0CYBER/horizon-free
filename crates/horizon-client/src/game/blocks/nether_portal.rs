@@ -2699,7 +2699,10 @@ impl Game<'_> {
     /// those only stay on the list.
     fn place_saved_arrivals(&mut self, list: Vec<Tag>) -> usize {
         let (mut known, mut arrivals, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
-        for saved in list {
+        for mut saved in list {
+            if let Some(tag) = saved.get_mut("entity") {
+                super::persist::repair_legacy_villager_pickup(tag);
+            }
             match arrival_from_tag(&saved) {
                 Some(arrival) => {
                     known.push(saved);

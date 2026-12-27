@@ -4,6 +4,7 @@ use horizon_core::nbt::Tag;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntityLoadReason {
     Ordinary,
+    Generated,
     TeleportedTnt,
 }
 
@@ -23,6 +24,13 @@ impl From<Tag> for PendingEntity {
 }
 
 impl PendingEntity {
+    pub(crate) fn generated(tag: Tag) -> Self {
+        Self {
+            tag,
+            reason: EntityLoadReason::Generated,
+        }
+    }
+
     /// Only an in-memory TNT transfer supplies this context, never saved NBT.
     pub fn after_tnt_portal(tag: Tag) -> Self {
         Self {
