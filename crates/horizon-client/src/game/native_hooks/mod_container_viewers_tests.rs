@@ -327,6 +327,29 @@ capabilities = ["registries"]
                 Some("minecraft:container_close")
             );
 
+            // A container nothing was put in yet (a declared block entity starts empty) opens
+            // with all its menu's slots.
+            game.guest_close_all(12);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.game_mode = 0)
+                .unwrap();
+            game.world.block_entities.insert(
+                CONTAINER_POS,
+                BlockEntity::Mod(Box::new(ModBlockEntity::new(
+                    BLOCK.into(),
+                    ModBlockEntityFields::default(),
+                ))),
+            );
+            assert!(game.lan_open_container(12, CONTAINER_POS));
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert_eq!(guest.menu.as_ref().unwrap().slot_count(), 9 + 36);
+            game.guest_close_all(12);
+            heard.lock().unwrap().clear();
+            reset_sensor(game);
+
             // Host player open and close also fire immediately with game events.
             heard.lock().unwrap().clear();
             reset_sensor(game);

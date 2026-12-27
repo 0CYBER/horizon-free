@@ -64,6 +64,9 @@ impl Game<'_> {
         pos: (i32, i32, i32),
         spectator: bool,
     ) -> MenuOpen {
+        // A mod container nothing was put in yet keeps no slots: they are grown to its menu's,
+        // as for the host's own open, or the menu would show the player's inventory in them.
+        self.open_mod_menu(pos);
         let generation = self.world.block_entities.generation(&pos);
         let name = &self
             .res
