@@ -15,6 +15,7 @@ horizon-addresses = { path = "../crates/horizon-addresses" }
 horizon-core = { path = "../crates/horizon-core" }
 horizon-mod-package = { path = "../crates/horizon-mod-package", default-features = false }
 horizon-theme = { path = "../crates/horizon-theme" }
+serde_json = "1"
 
 [lints]
 workspace = true

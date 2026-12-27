@@ -9019,6 +9019,7 @@ dependencies = [
  "horizon-mod-api-gen",
  "horizon-mod-package",
  "horizon-theme",
+ "serde_json",
 ]
 
 [[package]]

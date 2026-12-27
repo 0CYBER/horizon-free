@@ -1,0 +1,1 @@
+xtask tests::perf_wasm_resolves_relative_and_configured_targets_from_a_subdirectory bin:xtask daily child-process

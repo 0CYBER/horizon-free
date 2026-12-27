@@ -52,6 +52,8 @@ jobs:
       - name: The wasm ABI agrees with the CLI
         run: cargo test -p horizon-perf --features wasm --test wasm
       - name: Build the wasm the page loads
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: cargo run -p xtask -- perf-wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

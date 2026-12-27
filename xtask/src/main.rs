@@ -135,14 +135,41 @@ fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
+/// Ask Cargo from the caller's directory so relative overrides and .cargo/config.toml
+/// follow the same rules as the outer `cargo run`.
+fn cargo_target_dir(cargo: &mut Command, manifest: &Path) -> Result<PathBuf, String> {
+    let output = cargo
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version=1",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .output()
+        .map_err(|e| format!("cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| "cargo metadata did not report an absolute target directory".into())
+}
+
 /// Builds the web UI's wasm and puts it and its JS wrapper in `target/perf-wasm/`.
 fn perf_wasm() -> Result<(), String> {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("xtask has no parent folder")?;
+    let repo = repo_root()?;
+    let manifest = repo.join("Cargo.toml");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let target = cargo_target_dir(&mut Command::new(&cargo), &manifest)?;
     let status = Command::new(&cargo)
-        .current_dir(repo)
         .args([
             "rustc",
             "--release",
@@ -155,7 +182,11 @@ fn perf_wasm() -> Result<(), String> {
             "wasm32-unknown-unknown",
             "--crate-type",
             "cdylib",
+            "--manifest-path",
         ])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(&target)
         .status()
         .map_err(|e| format!("{cargo} rustc: {e}"))?;
     if !status.success() {
@@ -164,8 +195,6 @@ fn perf_wasm() -> Result<(), String> {
                 .to_string(),
         );
     }
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo.join("target"), PathBuf::from);
     let wasm = target.join("wasm32-unknown-unknown/release/horizon_perf.wasm");
     let script = repo.join("crates/horizon-perf/web/horizon_perf.js");
     let out = target.join("perf-wasm");
@@ -632,6 +661,44 @@ mod tests {
         tar.extend(header(name, mode, data.len(), kind));
         tar.extend(data);
         tar.resize(tar.len().div_ceil(512) * 512, 0);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn perf_wasm_resolves_relative_and_configured_targets_from_a_subdirectory() {
+        let base = std::env::temp_dir().join(format!("xtask-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join(".cargo")).unwrap();
+        fs::create_dir(base.join("sub")).unwrap();
+        let manifest = base.join("Cargo.toml");
+        fs::write(
+            &manifest,
+            "[workspace]\n[package]\nname = 'target-path'\nversion = '0.1.0'\nedition = '2024'\n[lib]\npath = 'lib.rs'\n",
+        )
+        .unwrap();
+        fs::write(base.join("lib.rs"), "").unwrap();
+        fs::write(
+            base.join(".cargo/config.toml"),
+            "[build]\ntarget-dir = 'configured'\n",
+        )
+        .unwrap();
+        for (override_dir, expected) in [(None, "configured"), (Some("local"), "sub/local")] {
+            let mut cargo = Command::new(env!("CARGO"));
+            cargo
+                .current_dir(base.join("sub"))
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env_remove("CARGO_TARGET_DIR");
+            if let Some(dir) = override_dir {
+                cargo.env("CARGO_TARGET_DIR", dir);
+            }
+            let target = cargo_target_dir(&mut cargo, &manifest).unwrap();
+            fs::create_dir_all(base.join(expected)).unwrap();
+            assert_eq!(
+                target.canonicalize().unwrap(),
+                base.join(expected).canonicalize().unwrap()
+            );
+        }
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
