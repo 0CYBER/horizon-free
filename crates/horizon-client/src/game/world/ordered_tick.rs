@@ -31,7 +31,7 @@ pub(super) struct OrderedTicks {
     suffix_min: [JoinSeq; Batch::COUNT],
     /// The earliest waiting armor stand's join this tick, or [`JoinSeq::MAX`]
     /// when none waits. Projectiles at or after it tick after those stands.
-    late_stand_cut: JoinSeq,
+    late_stand_cut: Option<JoinSeq>,
     /// The orbs' lava random, made on first use.
     lava_random: Option<horizon_core::random::LegacyRandom>,
     unsimulated: Option<super::native_ticks::TickRound>,
@@ -80,7 +80,7 @@ impl OrderedTicks {
         joins: &std::collections::HashSet<JoinSeq>,
     ) {
         if let Some(join) = joins.iter().copied().min() {
-            self.late_stand_cut = join;
+            self.late_stand_cut = Some(join);
             let slot = &mut self.suffix_min[Batch::Projectiles as usize];
             *slot = (*slot).min(join);
         }
@@ -88,7 +88,7 @@ impl OrderedTicks {
 
     /// The earliest waiting armor stand's join this tick, or [`JoinSeq::MAX`].
     pub(in crate::game) fn late_stand_cut(&self) -> JoinSeq {
-        self.late_stand_cut
+        self.late_stand_cut.unwrap_or(JoinSeq::MAX)
     }
 
     /// The earliest general row's join, or [`JoinSeq::MAX`] when none is due.
@@ -238,7 +238,7 @@ impl Game<'_> {
             born: JoinSeq::upcoming(),
             done: None,
             suffix_min,
-            late_stand_cut: JoinSeq::MAX,
+            late_stand_cut: None,
             lava_random: None,
             unsimulated: None,
             pending_buf,
