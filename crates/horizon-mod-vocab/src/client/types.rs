@@ -1773,7 +1773,8 @@ mod panel_event_wire_tests {
             slot: 7,
             fluid: sample_fluid(),
         };
-        let now = bytes(&event, REVISION).expect("revision 6 writes KeyOverFluid");
+        let now = bytes(&event, 6).expect("revision 6 writes KeyOverFluid");
+        assert_eq!(read::<PanelEvent>(&now, 6).unwrap(), event);
         assert_eq!(read::<PanelEvent>(&now, REVISION).unwrap(), event);
 
         assert_eq!(

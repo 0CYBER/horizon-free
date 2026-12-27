@@ -171,8 +171,7 @@ impl SpecialModelRenderersHooks {
     }
 }
 
-/// A mod built with the last SDK before quads (revision 5) writes and reads a part as that SDK had
-/// it: the four fields, with no quads.
+/// Both published SDKs (revisions 5 and 6) end a part at its item transform.
 #[test]
 fn a_mod_built_before_quads_still_answers_its_parts() {
     let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
@@ -185,16 +184,20 @@ fn a_mod_built_before_quads_still_answers_its_parts() {
         SpecialModelPart::stack(stack, ItemDisplayContext::Fixed),
     ];
     for part in parts {
-        let mut published = Writer::for_revision(5);
-        published.put(&part.content);
-        published.put(&part.transform);
-        published.put(&part.tints);
-        published.put(&part.item_transform);
-        let mut now = Writer::for_revision(5);
-        now.put(&part);
-        assert_eq!(now.bytes(), published.bytes());
-        let read: SpecialModelPart = Reader::for_revision(published.bytes(), 5).take().unwrap();
-        assert_eq!(read, part);
-        assert_eq!(read.quads, None);
+        for revision in [5, 6] {
+            let mut published = Writer::for_revision(revision);
+            published.put(&part.content);
+            published.put(&part.transform);
+            published.put(&part.tints);
+            published.put(&part.item_transform);
+            let mut now = Writer::for_revision(revision);
+            now.put(&part);
+            assert_eq!(now.bytes(), published.bytes());
+            let mut reader = Reader::for_revision(published.bytes(), revision);
+            let read: SpecialModelPart = reader.take().unwrap();
+            assert!(reader.rest().is_empty());
+            assert_eq!(read, part);
+            assert_eq!(read.quads, None);
+        }
     }
 }

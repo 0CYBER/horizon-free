@@ -131,7 +131,7 @@ pub struct SpecialModelPart {
     pub item_transform: Option<ItemModelTransform>,
     /// Geometry the renderer made itself, drawn instead of `content`: for an item whose shape or
     /// textures come from its stack ([`Self::from_quads`]).
-    #[wire(since = 6, absent = None)]
+    #[wire(since = 7, absent = None)]
     pub quads: Option<Vec<SpecialModelQuad>>,
 }
 
