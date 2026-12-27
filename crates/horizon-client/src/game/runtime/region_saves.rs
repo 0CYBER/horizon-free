@@ -46,6 +46,45 @@ pub(super) enum RegionSaveStep {
     Failed(String),
 }
 
+/// Maximum window over which routine region autosaves are spread when the provenance writer's
+/// last checkpoint write cost is known.
+const MAX_ROUTINE_SAVE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Bounded stagger window derived from the provenance writer's last checkpoint write duration.
+fn routine_save_window(checkpoint_write: Option<std::time::Duration>) -> std::time::Duration {
+    checkpoint_write.map_or(std::time::Duration::ZERO, |took| {
+        took.min(MAX_ROUTINE_SAVE_WINDOW)
+    })
+}
+
+/// Start delay for the `rank`-th region out of `count` in a routine save round spread over `window`.
+fn routine_save_delay(
+    rank: usize,
+    count: usize,
+    window: std::time::Duration,
+) -> std::time::Duration {
+    if count <= 1 || window.is_zero() {
+        return std::time::Duration::ZERO;
+    }
+    let nanos = (window.as_nanos() * (rank.min(count - 1) as u128)) / (count as u128);
+    std::time::Duration::from_nanos(nanos as u64)
+}
+
+fn merge_due_at(
+    left_due: Option<(u64, bool)>,
+    left_at: Option<std::time::Instant>,
+    right_due: Option<(u64, bool)>,
+    right_at: Option<std::time::Instant>,
+) -> Option<std::time::Instant> {
+    match (left_due, right_due) {
+        (Some((_, true)), _) | (_, Some((_, true))) => None,
+        (Some(_), Some(_)) => left_at.zip(right_at).map(|(a, b)| a.min(b)),
+        (Some(_), None) => left_at,
+        (None, Some(_)) => right_at,
+        (None, None) => None,
+    }
+}
+
 /// The saves the server asked of its regions, and where a region stands with them.
 #[derive(Default)]
 pub(super) struct SaveRounds {
@@ -59,6 +98,9 @@ pub(super) struct SaveRounds {
     /// A region's game: the save it was asked for and has not run yet (with whether it waits for the disk), and
     /// the last one it ran.
     pub(super) due: Option<(u64, bool)>,
+    /// Earliest time a routine (non-flushing) `due` save should run, so resident regions do not all
+    /// hit the writer together while a provenance checkpoint is publishing. `None` runs immediately.
+    due_at: Option<std::time::Instant>,
     pub(super) saved: u64,
     /// A region's game: whether the last round it ran waited for the disk.
     saved_flush: bool,
@@ -71,6 +113,46 @@ pub(super) struct SaveRounds {
 }
 
 impl SaveRounds {
+    /// Records an incoming save ask with an optional earliest start time for routine rounds.
+    /// Explicit (`not_before == None`), flushing, and already-immediate pending saves stay immediate.
+    /// A pending routine save keeps the earlier deadline when the same round or a newer one arrives,
+    /// matching [`Self::absorb`], so repeated asks cannot push the write past the original bound.
+    fn apply_ask(&mut self, (asked, flush): (u64, u64), not_before: Option<std::time::Instant>) {
+        if asked <= self.saved {
+            return;
+        }
+        let flush = flush > self.saved || self.due.is_some_and(|(_, f)| f);
+        let due_at = if flush || not_before.is_none() {
+            None
+        } else if self.due.is_some() {
+            // Same round or a newer one: earlier deadline wins; an immediate pending save stays
+            // immediate (`due_at == None`).
+            self.due_at
+                .zip(not_before)
+                .map(|(existing, incoming)| existing.min(incoming))
+        } else {
+            not_before
+        };
+        self.due = Some((asked, flush));
+        self.due_at = due_at;
+    }
+
+    /// Whether a due non-flushing save should wait until its stagger deadline at `now`.
+    fn is_deferred(&self, now: std::time::Instant) -> bool {
+        matches!(self.due, Some((_, false))) && self.due_at.is_some_and(|due_at| now < due_at)
+    }
+
+    /// Whether `save` still needs to be applied to this region without clobbering an inherited
+    /// staggered deadline for the same routine round.
+    pub(super) fn needs_ask(&self, (asked, flush): (u64, u64)) -> bool {
+        if asked <= self.saved {
+            return false;
+        }
+        let current_round = self.due.map_or(0, |(r, _)| r);
+        let current_flush = self.due.is_some_and(|(_, f)| f);
+        asked > current_round || (flush > self.saved && !current_flush)
+    }
+
     /// Merges another region game's save state into this game's when absorbing or landing it.
     pub(super) fn absorb(&mut self, other: &mut SaveRounds, into_worker: bool) {
         if into_worker {
@@ -82,23 +164,36 @@ impl SaveRounds {
             let max_saved = self_saved.max(other_saved);
             self.saved = min_saved;
             self.saved_flush = self_saved_flush && other_saved_flush;
+            let merged_due_at = merge_due_at(self.due, self.due_at, other.due, other.due_at);
             self.due = match (self.due, other.due) {
                 (Some((r1, f1)), Some((r2, f2))) => Some((r1.max(r2), f1 || f2)),
                 (Some(d), None) | (None, Some(d)) => Some(d),
                 (None, None) => None,
             };
+            self.due_at = merged_due_at;
             if max_saved > min_saved {
                 let due_round = self.due.map_or(max_saved, |(r, _)| r.max(max_saved));
                 let due_flush =
                     self.due.is_some_and(|(_, f)| f) || self_saved_flush || other_saved_flush;
                 self.due = Some((due_round, due_flush));
+                if due_flush {
+                    self.due_at = None;
+                }
             }
             self.resave |= other.resave;
             self.last_save_error = None;
         } else {
-            // Landing back into the server game: keep any pending resave without clobbering the
-            // server's own `asked`/`completed` counters.
+            // Landing back into the server game: keep any pending resave and preserve any
+            // unfinished/failed region save obligation (chunks, entities, players, flush) in
+            // `self.due` without clobbering the server's `asked`/`completed` counters.
             self.resave |= other.resave;
+            if let Some((round, flush)) = other.due {
+                self.due = Some(match self.due {
+                    Some((r, f)) => (r.max(round), f || flush),
+                    None => (round, flush),
+                });
+                self.due_at = None;
+            }
         }
         *other = SaveRounds::default();
     }
@@ -110,6 +205,7 @@ impl SaveRounds {
             self.saved = parent.saved;
             self.saved_flush = parent.saved_flush;
             self.due = parent.due;
+            self.due_at = parent.due_at;
         } else {
             self.saved = parent.completed;
             self.saved_flush = parent.completed > 0 && parent.flush == parent.completed;
@@ -147,33 +243,64 @@ impl Game<'_> {
         (self.regions.saves.asked, self.regions.saves.flush)
     }
 
-    /// A region's game: the server's [`Game::save_ask`] taken in, run at the end of its next tick.
-    pub(super) fn take_save_ask(&mut self, (asked, flush): (u64, u64)) {
-        let mine = &mut self.regions.saves;
-        if asked > mine.saved {
-            let flush = flush > mine.saved || mine.due.is_some_and(|(_, f)| f);
-            mine.due = Some((asked, flush));
-        }
+    /// A region's game: the server's [`Game::save_ask`] taken in immediately (explicit saves and
+    /// durable flushes clear any pending stagger deadline).
+    pub(super) fn take_save_ask(&mut self, save: (u64, u64)) {
+        self.take_save_ask_at(save, None);
+    }
+
+    /// A region's game: the server's [`Game::save_ask`] taken in, run at the end of its first tick
+    /// at or after `not_before` unless a flush or immediate ask clears the deadline.
+    pub(super) fn take_save_ask_at(
+        &mut self,
+        save: (u64, u64),
+        not_before: Option<std::time::Instant>,
+    ) {
+        self.regions.saves.apply_ask(save, not_before);
     }
 
     /// Posts the current save ask to every non-stopped resident region across all levels. When
     /// `wait` is true (`save-all flush`), waits boundedly until every active region finishes that
-    /// save round (or fails / is abandoned / times out). Periodic autosaves (`wait == false`)
-    /// stay fire-and-forget.
-    pub(super) fn dispatch_region_save_ask(&mut self, wait: bool) {
+    /// save round (or fails / is abandoned / times out). Routine non-durable asks with `stagger`
+    /// spread across a bounded window sized from the last provenance checkpoint write cost.
+    pub(super) fn dispatch_region_save_ask(&mut self, wait: bool, stagger: bool) {
         let save = self.save_ask();
         if save.0 == 0 {
             return;
         }
-        for set in self.regions.resident.values_mut() {
-            for slot in &mut set.games {
-                if slot.stopped {
-                    continue;
+        let durable_round = save.1 >= save.0;
+        let window = if stagger && !durable_round {
+            let last_checkpoint = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.provenance())
+                .and_then(|sink| sink.last_checkpoint_write());
+            routine_save_window(last_checkpoint)
+        } else {
+            std::time::Duration::ZERO
+        };
+        let mut targets: Vec<(Dim, super::region_map::RegionId, usize)> = Vec::new();
+        for (&dim, set) in &self.regions.resident {
+            for (idx, slot) in set.games.iter().enumerate() {
+                if !slot.stopped && save.0 > slot.save_sent {
+                    targets.push((dim, slot.uid, idx));
                 }
-                if save.0 > slot.save_sent {
-                    slot.save_sent = save.0;
-                    slot.post(move |w| w.take_save_ask(save));
-                }
+            }
+        }
+        targets.sort_by_key(|(dim, uid, _)| (dim.id(), *uid));
+        let count = targets.len();
+        let now = std::time::Instant::now();
+        for (rank, (dim, _, idx)) in targets.into_iter().enumerate() {
+            let delay = routine_save_delay(rank, count, window);
+            let not_before = (!delay.is_zero()).then(|| now + delay);
+            if let Some(slot) = self
+                .regions
+                .resident
+                .get_mut(&dim)
+                .and_then(|set| set.games.get_mut(idx))
+            {
+                slot.save_sent = save.0;
+                slot.post(move |w| w.take_save_ask_at(save, not_before));
             }
         }
         if wait {
@@ -349,7 +476,26 @@ impl Game<'_> {
         }
     }
 
-    /// Attempts the region's due save and reports whether it succeeded, was abandoned, or failed.
+    /// Retries any unfinished landed region save (`due`) or crossed-entity resave (`resave`) on the
+    /// server game, including during frozen ticks when `tick_world_regions` is skipped.
+    pub(super) fn retry_pending_landed_saves(&mut self) {
+        if self.regions.worker {
+            return;
+        }
+        self.save_region_if_due();
+        self.write_crossed_entities();
+    }
+
+    /// Completes any deferred routine save before this region lands back into the server game.
+    pub(super) fn flush_pending_save_for_landing(&mut self) {
+        if self.regions.saves.due.is_some() {
+            self.regions.saves.due_at = None;
+            self.save_region_if_due();
+        }
+    }
+
+    /// Attempts the region's due save (or a failed landed region save on the server game) and
+    /// reports whether it succeeded, was abandoned, or failed.
     pub(super) fn try_save_region_if_due(&mut self) -> RegionSaveStep {
         if !self.region_write_allowed() {
             return RegionSaveStep::Abandoned;
@@ -357,17 +503,46 @@ impl Game<'_> {
         let Some((round, flush)) = self.regions.saves.due else {
             return RegionSaveStep::Ok;
         };
-        match self.save_region(flush) {
+        // A crossing parcel stays held until this region writes the sender's round, so the entity
+        // is in neither live list. Waiting out a stagger deadline would leave it gone for that
+        // window; a held parcel runs the due save at the next opportunity instead.
+        if self.regions.saves.is_deferred(std::time::Instant::now())
+            && self.regions.crossing.held_entities_in_dim(self.dim) == 0
+        {
+            return RegionSaveStep::Ok;
+        }
+        let saved = if self.regions.worker {
+            self.save_region(flush)
+        } else {
+            // Retry a landed region's unfinished save without advancing `asked` or re-notifying
+            // other resident regions.
+            self.save_level_pass_inner(false, flush, true, false, false)
+                .and_then(|()| {
+                    if !self.region_write_allowed() {
+                        return Err(RegionAbandoned.into());
+                    }
+                    self.save_region_level_data();
+                    if !self.region_write_allowed() {
+                        return Err(RegionAbandoned.into());
+                    }
+                    self.save_region_players()
+                })
+        };
+        match saved {
             Ok(()) => {
                 if !self.region_write_allowed() {
                     return RegionSaveStep::Abandoned;
                 }
-                if round > self.regions.saves.saved {
-                    self.regions.tasks.arrivals.written(self.queue_id());
+                if self.regions.worker {
+                    if round > self.regions.saves.saved {
+                        self.regions.tasks.arrivals.written(self.queue_id());
+                    }
+                    self.regions.saves.saved = round;
+                    self.regions.saves.saved_flush = flush;
                 }
-                self.regions.saves.saved = round;
-                self.regions.saves.saved_flush = flush;
                 self.regions.saves.due = None;
+                self.regions.saves.due_at = None;
+                self.regions.saves.resave = false;
                 self.regions.saves.last_save_error = None;
                 // The parcels held for this round are taken in now that it is written without them.
                 self.release_held_parcels();
@@ -401,14 +576,22 @@ impl Game<'_> {
         if !std::mem::take(&mut self.regions.saves.resave) || !self.region_write_allowed() {
             return;
         }
-        let saves = &self.regions.saves;
         let flush = if self.regions.worker {
+            let saves = &self.regions.saves;
             if saves.due.is_some() {
                 return;
             }
             saves.saved_flush
         } else {
-            saves.completed > 0 && saves.flush == saves.completed
+            let flush = {
+                let saves = &self.regions.saves;
+                saves.completed > 0 && saves.flush == saves.completed
+            };
+            if let Some((round, due_flush)) = self.regions.saves.due {
+                self.regions.saves.due = Some((round, due_flush || flush));
+                return;
+            }
+            flush
         };
         let written = self.save_entities(false).and_then(|()| {
             if !self.region_write_allowed() {
@@ -428,9 +611,11 @@ impl Game<'_> {
                 "regions: the entities {} took in during a save were not written: {e}",
                 self.dim.id()
             );
+            let saves = &mut self.regions.saves;
             if self.regions.worker {
-                let saves = &mut self.regions.saves;
                 saves.due = Some((saves.saved, flush));
+            } else {
+                saves.resave = true;
             }
         }
     }
@@ -724,5 +909,282 @@ mod tests {
             vec![replacement],
             "replacement region's newer entities must survive an abandoned write attempt"
         );
+    }
+
+    #[test]
+    fn routine_save_stagger_uses_bounded_checkpoint_window() {
+        use crate::game::region_saves::{routine_save_delay, routine_save_window};
+        use std::time::Duration;
+        assert_eq!(routine_save_window(None), Duration::ZERO);
+        assert_eq!(routine_save_window(Some(Duration::ZERO)), Duration::ZERO);
+        assert_eq!(
+            routine_save_window(Some(Duration::from_millis(200))),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            routine_save_window(Some(Duration::from_secs(30))),
+            Duration::from_secs(2)
+        );
+
+        let window = Duration::from_millis(200);
+        assert_eq!(routine_save_delay(0, 1, window), Duration::ZERO);
+        assert_eq!(routine_save_delay(0, 4, Duration::ZERO), Duration::ZERO);
+        let delays: Vec<Duration> = (0..4).map(|r| routine_save_delay(r, 4, window)).collect();
+        assert_eq!(
+            delays,
+            vec![
+                Duration::ZERO,
+                Duration::from_millis(50),
+                Duration::from_millis(100),
+                Duration::from_millis(150),
+            ]
+        );
+    }
+
+    #[test]
+    fn save_rounds_preserve_earlier_delay_and_clear_on_flush() {
+        use crate::game::region_saves::merge_due_at;
+        let now = std::time::Instant::now();
+        let early = now + std::time::Duration::from_millis(50);
+        let late = now + std::time::Duration::from_millis(200);
+
+        let mut parent = SaveRounds {
+            due: Some((3, false)),
+            due_at: Some(late),
+            saved: 2,
+            ..SaveRounds::default()
+        };
+        assert!(!parent.needs_ask((3, 2)));
+        assert!(parent.needs_ask((3, 3)));
+        assert!(parent.needs_ask((4, 2)));
+
+        let mut child = SaveRounds::default();
+        child.inherit_from(&parent, true);
+        assert_eq!(child.due, Some((3, false)));
+        assert_eq!(child.due_at, Some(late));
+
+        let mut other = SaveRounds {
+            due: Some((3, false)),
+            due_at: Some(early),
+            saved: 2,
+            ..SaveRounds::default()
+        };
+        parent.absorb(&mut other, true);
+        assert_eq!(parent.due, Some((3, false)));
+        assert_eq!(parent.due_at, Some(early));
+
+        let mut flushing = SaveRounds {
+            due: Some((3, true)),
+            due_at: None,
+            saved: 2,
+            ..SaveRounds::default()
+        };
+        parent.absorb(&mut flushing, true);
+        assert_eq!(parent.due, Some((3, true)));
+        assert_eq!(parent.due_at, None);
+
+        // `merge_due_at` forces `None` even when only one side carries a flush.
+        assert_eq!(merge_due_at(Some((3, true)), Some(late), None, None), None);
+
+        // Catch-up flush forced by `max_saved > min_saved` clears `due_at`.
+        let mut behind = SaveRounds {
+            saved: 1,
+            saved_flush: true,
+            due: Some((3, false)),
+            due_at: Some(late),
+            ..SaveRounds::default()
+        };
+        let mut ahead = SaveRounds {
+            saved: 2,
+            ..SaveRounds::default()
+        };
+        behind.absorb(&mut ahead, true);
+        assert_eq!(behind.due, Some((3, true)));
+        assert_eq!(behind.due_at, None);
+
+        // `apply_ask` keeps earlier/immediate deadlines and clears on explicit or flush asks.
+        let mut rounds = SaveRounds {
+            saved: 1,
+            ..SaveRounds::default()
+        };
+        rounds.apply_ask((2, 1), Some(late));
+        assert_eq!(rounds.due, Some((2, false)));
+        assert_eq!(rounds.due_at, Some(late));
+        assert!(rounds.is_deferred(now));
+        assert!(!rounds.is_deferred(late));
+
+        rounds.apply_ask((2, 1), Some(early));
+        assert_eq!(rounds.due_at, Some(early));
+
+        // Explicit immediate ask clears `due_at`, and later staggered asks never re-defer it.
+        rounds.apply_ask((2, 1), None);
+        assert_eq!(rounds.due_at, None);
+        assert!(!rounds.is_deferred(now));
+        rounds.apply_ask((2, 1), Some(late));
+        assert_eq!(rounds.due_at, None);
+        rounds.apply_ask((3, 1), Some(late));
+        assert_eq!(rounds.due_at, None);
+
+        // Flush upgrades clear a pending routine stagger immediately.
+        let mut deferred = SaveRounds {
+            saved: 1,
+            due: Some((2, false)),
+            due_at: Some(late),
+            ..SaveRounds::default()
+        };
+        deferred.apply_ask((2, 2), Some(late));
+        assert_eq!(deferred.due, Some((2, true)));
+        assert_eq!(deferred.due_at, None);
+        assert!(!deferred.is_deferred(now));
+
+        // Landing a region with a still-pending save (e.g. after a failed flush) preserves the full
+        // `due` obligation (round + flush, immediate) without touching server `asked`/`completed`.
+        let mut server = SaveRounds {
+            asked: 5,
+            completed: 5,
+            ..SaveRounds::default()
+        };
+        let mut failed_worker = SaveRounds {
+            saved: 1,
+            due: Some((2, true)),
+            due_at: Some(late),
+            resave: true,
+            ..SaveRounds::default()
+        };
+        server.absorb(&mut failed_worker, false);
+        assert_eq!(server.due, Some((2, true)));
+        assert_eq!(server.due_at, None);
+        assert!(server.resave);
+        assert_eq!((server.asked, server.completed), (5, 5));
+        assert_eq!(failed_worker.due, None);
+    }
+
+    #[test]
+    fn apply_ask_keeps_earlier_deadline_across_newer_routine_rounds() {
+        let start = std::time::Instant::now();
+        let first_deadline = start + std::time::Duration::from_millis(50);
+        let later_deadline = start + std::time::Duration::from_millis(1500);
+        let even_later = start + std::time::Duration::from_millis(1900);
+
+        let mut rounds = SaveRounds {
+            saved: 1,
+            ..SaveRounds::default()
+        };
+        rounds.apply_ask((2, 1), Some(first_deadline));
+        assert_eq!(rounds.due, Some((2, false)));
+        assert_eq!(rounds.due_at, Some(first_deadline));
+        assert!(rounds.is_deferred(start));
+
+        // A newer routine round must not replace the earlier deadline with a later one.
+        rounds.apply_ask((3, 1), Some(later_deadline));
+        assert_eq!(rounds.due, Some((3, false)));
+        assert_eq!(rounds.due_at, Some(first_deadline));
+        assert!(rounds.is_deferred(start));
+        assert!(!rounds.is_deferred(first_deadline));
+
+        // Repeated newer asks still cannot push the write past the original 50 ms bound.
+        rounds.apply_ask((4, 1), Some(even_later));
+        assert_eq!(rounds.due, Some((4, false)));
+        assert_eq!(rounds.due_at, Some(first_deadline));
+        assert!(!rounds.is_deferred(first_deadline));
+
+        // A newer ask with an earlier deadline may bring the write forward.
+        let sooner = start + std::time::Duration::from_millis(10);
+        rounds.apply_ask((5, 1), Some(sooner));
+        assert_eq!(rounds.due, Some((5, false)));
+        assert_eq!(rounds.due_at, Some(sooner));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn landed_pending_save_and_server_resave_survive_retry_failure() {
+        use horizon_client::join_seq::visibility::PassLease;
+        let root = tempfile::tempdir().unwrap();
+        crate::game::visibility_unwind_tests::with_save_game(root.path(), |game| {
+            // Simulate a failed landed region save (`due` carried from `absorb(..., false)`).
+            let mut failed_worker = SaveRounds {
+                saved: 1,
+                due: Some((2, true)),
+                due_at: Some(std::time::Instant::now() + std::time::Duration::from_secs(5)),
+                ..SaveRounds::default()
+            };
+            game.regions.saves.asked = 2;
+            game.regions.saves.completed = 2;
+            game.regions.saves.flush = 2;
+            game.regions.saves.absorb(&mut failed_worker, false);
+            assert_eq!(game.regions.saves.due, Some((2, true)));
+            assert_eq!(game.regions.saves.due_at, None);
+
+            // While an entity pass is lifted, `try_save_region_if_due` fails and must keep `due`
+            // until a later retry succeeds.
+            {
+                let _pass = PassLease::enter();
+                assert!(matches!(
+                    game.try_save_region_if_due(),
+                    super::RegionSaveStep::Failed(_)
+                ));
+                assert_eq!(game.regions.saves.due, Some((2, true)));
+                // Standalone `write_crossed_entities` also defers into the pending `due` save.
+                game.regions.saves.resave = true;
+                game.write_crossed_entities();
+                assert_eq!(game.regions.saves.due, Some((2, true)));
+            }
+            assert!(matches!(
+                game.try_save_region_if_due(),
+                super::RegionSaveStep::Ok
+            ));
+            assert_eq!(game.regions.saves.due, None);
+            assert!(!game.regions.saves.resave);
+
+            // A standalone server-game `write_crossed_entities` failure keeps `resave = true`
+            // and succeeds once the write obstruction is removed.
+            let entities_path = root.path().join("entities");
+            std::fs::write(&entities_path, b"not-a-directory").unwrap();
+            let item = horizon_client::entities::ItemEntity {
+                attachment_lifetime: Default::default(),
+                fall_distance: 0.0,
+                random: horizon_core::random::EntityRandom::own(
+                    horizon_core::random::LegacyRandom::new(0),
+                ),
+                rotation: [0.0, 0.0],
+                join: Default::default(),
+                section_order: 0,
+                no_gravity: true,
+                id: 12345,
+                thrower: None,
+                target: None,
+                stack: horizon_client::items::ItemStack::new("minecraft:diamond", 1),
+                health: 5,
+                fire_ticks: 0,
+                position: crate::game::Vec3::new(2.0, 64.0, 2.0),
+                previous: crate::game::Vec3::new(2.0, 64.0, 2.0),
+                velocity: crate::game::Vec3::ZERO,
+                on_ground: false,
+                vertical_collision: false,
+                horizontal_collision: false,
+                age: 0,
+                pickup_delay: 40,
+                bob_offset: 0.0,
+                ticks: 0,
+                needs_sync: false,
+                stuck: crate::game::Vec3::ZERO,
+                was_touching_water: false,
+                support: Default::default(),
+                size_answer: None,
+            };
+            game.dropped.push(item);
+            game.regions.saves.resave = true;
+            game.write_crossed_entities();
+            assert!(game.regions.saves.resave);
+
+            std::fs::remove_file(&entities_path).unwrap();
+            game.write_crossed_entities();
+            assert!(!game.regions.saves.resave);
+            game.save.flush_durable().unwrap();
+            assert!(
+                !game.save.load_entities(0, 0).is_empty(),
+                "retried crossed-entity save must persist entity to disk"
+            );
+        });
     }
 }

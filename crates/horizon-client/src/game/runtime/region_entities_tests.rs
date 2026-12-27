@@ -715,6 +715,69 @@ fn an_entity_crossing_regions_during_a_save_round_is_saved_exactly_once() {
     });
 }
 
+/// A cow that crosses after its sender saved, while the destination still owes that routine round,
+/// is held out of both live lists. A crash in that window recovers exactly one copy from the
+/// sender's last write. The destination then writes without waiting out the stagger, takes the cow
+/// in, and the reopened folder still holds exactly one copy.
+#[test]
+#[ignore = "daily"]
+fn crash_before_destination_staggered_save_recovers_crossing_entity_once() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+            b.regions.worker = true;
+            b.save = std::sync::Arc::clone(&a.save);
+            b.world_root = a.world_root.clone();
+            let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let uuid = [7, 3, 3, 3];
+            a.mobs
+                .push(Mob::new(803, cow, Vec3::new(4.5, 64.0, 4.5), 0.0));
+            a.persist.uuids.insert(803, uuid);
+
+            // Round 1: A writes the cow. B takes a staggered routine ask and has not written yet.
+            a.take_save_ask((1, 1));
+            a.save_region_if_due();
+            let deferred_until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            b.take_save_ask_at((1, 0), Some(deferred_until));
+            b.save_region_if_due();
+            assert_eq!(
+                b.regions.saves.saved, 0,
+                "precondition: B's routine save is still deferred"
+            );
+
+            cross(a, &mut b, FAR, &[803]);
+            assert!(
+                !mob_ids(a).contains(&803),
+                "the cow has left A after A's save"
+            );
+            assert!(
+                !mob_ids(&b).contains(&803),
+                "B holds the parcel until it writes round 1"
+            );
+            // Crash window: destination has not written. Recovery reads the sender's copy once.
+            assert_eq!(
+                saved_copies(a, uuid),
+                1,
+                "crash before B's deferred save recovers the cow from A's write"
+            );
+
+            // A held parcel must not wait out the stagger: B writes, adopts the cow, still unique.
+            b.save_region_if_due();
+            assert_eq!(b.regions.saves.saved, 1, "held parcel unblocks B's save");
+            assert!(
+                mob_ids(&b).contains(&803),
+                "B holds the cow once its save has run"
+            );
+            assert_eq!(
+                saved_copies(a, uuid),
+                1,
+                "after B writes, the cow is still saved exactly once"
+            );
+        });
+    });
+}
+
 /// B1 + B5: a new entity (never written by its sender) in a held parcel survives the receiver's
 /// `stop_region` write, survives `take_region_back` landing + save, prevents `region_is_spent`
 /// from recycling the region prematurely, and `Spares::give` resets both `crossing` and `saves`.

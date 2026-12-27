@@ -28,6 +28,7 @@ horizon-client game::region_teleport_tests::a_sidebar_sent_as_its_player_changes
 horizon-client game::region_teleport_tests::commands_reach_players_in_other_regions_and_levels_and_the_teleport_table_passes_with_no_landing lib daily resources
 # Saves while regions tick: an autosave that fails is tried again and never ends the server's tick.
 horizon-client game::autosave::autosave_retry_tests::an_autosave_that_finds_a_pass_lifted_is_tried_again_and_ends_no_tick lib daily resources
+horizon-client game::region_saves::tests::landed_pending_save_and_server_resave_survive_retry_failure lib daily resources
 horizon-client game::region_teleport_tests::an_autosave_brings_no_region_home_and_each_region_writes_its_own_chunks_and_entities lib daily resources
 horizon-client game::region_teleport_tests::two_players_walk_together_until_their_regions_merge_and_apart_until_they_split_and_the_world_reopens_whole lib daily resources
 # Each region on its own schedule: a slow region falls behind alone; one that panics or hangs is let go alone.

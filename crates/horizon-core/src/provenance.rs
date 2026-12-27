@@ -413,6 +413,11 @@ pub trait Sink: Send + Sync {
     /// Drain changes to the held-ID set. The first call supplies saved holds.
     fn standing(&self, _out: &mut Vec<(StackId, bool)>) {}
     fn flush(&self, why: Flush);
+
+    /// How long the last provenance checkpoint took to write on disk, if measured.
+    fn last_checkpoint_write(&self) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 #[non_exhaustive]

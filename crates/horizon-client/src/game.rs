@@ -5641,6 +5641,8 @@ impl Game<'_> {
         // ChunkMap still ticks while /tick freeze holds block/entity ticks.
         if !running {
             self.land_frozen_level();
+            // Retry any landed region save obligation or crossed-entity resave that failed earlier.
+            self.retry_pending_landed_saves();
             span("save_chunks_eagerly", || self.save_chunks_eagerly());
         }
         self.begin_ordered_ticks();

@@ -2614,6 +2614,11 @@ impl Sink for Ledger {
             _ => {}
         }
     }
+
+    fn last_checkpoint_write(&self) -> Option<std::time::Duration> {
+        let inner = self.inner.lock().unwrap();
+        inner.writer.save_costs().1.map(|cost| cost.write)
+    }
 }
 
 impl Ledger {

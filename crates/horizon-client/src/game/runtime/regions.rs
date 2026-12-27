@@ -1849,6 +1849,11 @@ impl Game<'_> {
         w: &mut Game<'_>,
         chunks: &[ChunkPos],
     ) -> horizon_client::random_sequences::RandomSequences {
+        // Complete a deferred routine save while the region still owns all of its chunks,
+        // entities, players, and pending portal arrivals (before landing resets its save state).
+        if !self.regions.worker {
+            w.flush_pending_save_for_landing();
+        }
         // What the region remembers of entities that died there dies with them, before it is handed back: a
         // stale record would outlive its id and be inherited by whichever entity reuses it.
         w.prune_entity_memory();
@@ -2070,6 +2075,8 @@ impl Game<'_> {
         self.take_in_level_owned();
         // Entities regions handed to this level while another was in place, and its mobs' far references.
         self.adopt_waiting_parcels();
+        // Retry any landed region save obligation or crossed-entity resave that failed earlier.
+        self.retry_pending_landed_saves();
         self.resolve_far_refs();
         // The global tick: what the regions sent since, applied to the level before it ticks.
         if region_threads_on() {
@@ -2438,7 +2445,11 @@ impl Game<'_> {
             }
             if save.0 > slot.save_sent {
                 slot.save_sent = save.0;
-                slot.post(move |w| w.take_save_ask(save));
+                slot.post(move |w| {
+                    if w.regions.saves.needs_ask(save) {
+                        w.take_save_ask(save);
+                    }
+                });
             }
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut away_out)
                 .into_iter()
@@ -2470,8 +2481,10 @@ impl Game<'_> {
             if first || std::mem::take(&mut slot.fresh) {
                 w.copy_tick_settings_from(self);
             }
-            w.take_save_ask(save);
-            slot.save_sent = save.0;
+            if save.0 > slot.save_sent {
+                w.take_save_ask(save);
+                slot.save_sent = save.0;
+            }
             w.refill_entity_ids(&pool);
             // The chunks kept loaded whatever the distance (`/forceload`, a mod's ticket) in the sections this
             // region owns are its streamer's to keep.
@@ -2498,7 +2511,9 @@ impl Game<'_> {
         for slot in set.games.iter_mut().filter(|s| s.fresh && s.game.is_some()) {
             if let Some(w) = slot.game.as_deref_mut() {
                 w.copy_tick_settings_from(self);
-                w.take_save_ask(save);
+                if w.regions.saves.needs_ask(save) {
+                    w.take_save_ask(save);
+                }
                 sync_region_forced(&self.streaming, &set.shared, slot.uid, w);
                 // What split off with it may be ground a join waits on.
                 self.serve_waiting_joins(w, slot.uid, &set.shared, &joins);

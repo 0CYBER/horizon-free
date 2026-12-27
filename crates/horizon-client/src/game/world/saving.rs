@@ -983,7 +983,7 @@ impl Game<'_> {
         // regions (waiting boundedly when `durable` is set).
         if notify_regions && !region && self.has_active_resident_regions() {
             self.ask_regions_to_save(durable);
-            self.dispatch_region_save_ask(durable);
+            self.dispatch_region_save_ask(durable, !durable && !terminal_shutdown);
         }
         if let Some(error) = partial_error {
             return Err(error);
