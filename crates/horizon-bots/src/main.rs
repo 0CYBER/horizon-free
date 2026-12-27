@@ -2644,20 +2644,19 @@ mod tests {
         }
     }
 
-    /// Exercise the production reader over framed connections. Pings are barriers
-    /// so extra ACKs are observable without sleeps or timing guesses.
-    fn check_chunk_acks(ack_rate: Option<f32>, brand: Option<&str>) {
-        let brand = brand.map(str::to_owned);
-        let as_game = brand.as_deref() == Some("horizon");
+    fn local_reader(
+        bot: Arc<Bot>,
+        ack_rate: Option<f32>,
+        brand: Option<String>,
+    ) -> (Connection, thread::JoinHandle<()>) {
         use horizon_protocol::connection::Pipe;
         let (client, server) = Pipe::pair();
         let (reader, writer) = Connection::local(client).split();
-        let mut server = Connection::local(server);
+        let server = Connection::local(server);
         server
             .reader
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let bot = Arc::new(Bot::default());
         bot.online.store(true, Ordering::SeqCst);
         let handle = thread::spawn(move || {
             read(
@@ -2670,6 +2669,15 @@ mod tests {
                 brand,
             )
         });
+        (server, handle)
+    }
+
+    /// Exercise the production reader over framed connections. Pings are barriers
+    /// so extra ACKs are observable without sleeps or timing guesses.
+    fn check_chunk_acks(ack_rate: Option<f32>, brand: Option<&str>) {
+        let brand = brand.map(str::to_owned);
+        let as_game = brand.as_deref() == Some("horizon");
+        let (mut server, handle) = local_reader(Arc::new(Bot::default()), ack_rate, brand);
         for (nonce, size) in [0, 1, 5].into_iter().enumerate() {
             server
                 .send(&raw(ids::play::clientbound::CHUNK_BATCH_START, |_| {}))
@@ -2741,28 +2749,8 @@ mod tests {
     /// A death (SetHealth 0) is answered with a respawn request (ClientCommand action 0); health above 0 is not.
     #[test]
     fn a_bot_respawns_when_its_health_reaches_zero() {
-        use horizon_protocol::connection::Pipe;
-        let (client, server) = Pipe::pair();
-        let (reader, writer) = Connection::local(client).split();
-        let mut server = Connection::local(server);
-        server
-            .reader
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let bot = Arc::new(Bot::default());
-        bot.online.store(true, Ordering::SeqCst);
-        let watched = bot.clone();
-        let handle = thread::spawn(move || {
-            read(
-                reader,
-                Arc::new(Mutex::new(writer)),
-                bot,
-                false,
-                None,
-                None,
-                None,
-            )
-        });
+        let watched = Arc::new(Bot::default());
+        let (mut server, handle) = local_reader(Arc::clone(&watched), None, None);
         let set_health = |health: f32| {
             play::Clientbound::SetHealth(play::SetHealth {
                 health,
