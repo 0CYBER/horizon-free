@@ -18,7 +18,7 @@ use super::{
 use crate::registry::BlockStateId;
 use horizon_core::{
     geometry::Direction,
-    noise::{Noise, NormalNoise},
+    noise::{DensityVolume, Noise, NormalNoise},
     random::{LegacyRandom, RandomSource},
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -289,27 +289,35 @@ impl MonsterRoomFeature {
         let (min_x, max_x) = (-xr - 1, xr + 1);
         let zr = random.next_int_bound(2)? + 2;
         let (min_z, max_z) = (-zr - 1, zr + 1);
+        // Vanilla counts the ways in while it checks the floor and the ceiling. Nothing is
+        // written or drawn before both pass, and most rooms are buried in stone: count first.
         let mut holes = 0;
         for dx in min_x..=max_x {
-            for dy in -1..=4 {
-                for dz in min_z..=max_z {
-                    let p = tb::offset(origin, dx, dy, dz);
-                    let solid = self.solid(world, p)?;
-                    if (dy == -1 || dy == 4) && !solid {
-                        return Ok(false);
-                    }
-                    if (dx == min_x || dx == max_x || dz == min_z || dz == max_z)
-                        && dy == 0
-                        && blocks.is_air(read(world, p)?)
-                        && blocks.is_air(read(world, tb::offset(p, 0, 1, 0))?)
-                    {
-                        holes += 1;
-                    }
+            let step = if dx == min_x || dx == max_x {
+                1
+            } else {
+                (max_z - min_z) as usize
+            };
+            for dz in (min_z..=max_z).step_by(step) {
+                let p = tb::offset(origin, dx, 0, dz);
+                if blocks.is_air(read(world, p)?)
+                    && blocks.is_air(read(world, tb::offset(p, 0, 1, 0))?)
+                {
+                    holes += 1;
                 }
             }
         }
         if !(1..=5).contains(&holes) {
             return Ok(false);
+        }
+        for dx in min_x..=max_x {
+            for dy in [-1, 4] {
+                for dz in min_z..=max_z {
+                    if !self.solid(world, tb::offset(origin, dx, dy, dz))? {
+                        return Ok(false);
+                    }
+                }
+            }
         }
         let cave_air = state(blocks, "minecraft:cave_air")?;
         let cobble = state(blocks, "minecraft:cobblestone")?;
@@ -634,18 +642,60 @@ impl GeodeFeature {
             .default_state("minecraft:air")
             .ok_or(FeatureExecutionError::InvalidState)?;
         let (lo, hi) = (self.min_gen_offset, self.max_gen_offset);
+        let side = hi.saturating_sub(lo).saturating_add(1);
+        if side > 4096 {
+            return Err(FeatureExecutionError::WorkLimit);
+        }
+        let mut noise_layer = vec![0f32; (side.max(0) as usize).pow(2)];
+        // How near a row's blocks are to each point, block by block for one point after another.
+        let mut nearness = vec![0f64; side.max(0) as usize * points.len()];
+        let mut total = vec![0f64; side.max(0) as usize];
         // BlockPos.betweenClosed iterates x fastest, then y, then z.
         for dz in lo..=hi {
+            let layer = DensityVolume::new([side, side, 1], tb::offset(origin, lo, lo, dz), [1; 3])
+                .map_err(|_| FeatureExecutionError::WorkLimit)?;
+            noise_layer.fill(0.0);
+            noise
+                .add_to_volume(&mut noise_layer, layer, 1.0, 1.0, 1.0)
+                .map_err(|_| FeatureExecutionError::WorkLimit)?;
+            // Most of the layer is too far from every point to be in the crust, however the
+            // noise goes.
+            let loudest = noise_layer.iter().fold(0f32, |max, v| max.max(*v));
+            let loudest = f64::from(loudest) * self.noise_multiplier * points.len() as f64 + 1e-6;
+            let outside = |nearness: f64| nearness + loudest < outer_crust;
             for dy in lo..=hi {
+                // As if every point were in this row's X.
+                let row = tb::offset(origin, 0, dy, dz);
+                let nearest = points.iter().map(|(point, offset)| {
+                    let point = [row[0], point[1], point[2]];
+                    1.0 / (dist_sqr(row, point) + f64::from(*offset)).sqrt()
+                });
+                if outside(nearest.sum()) {
+                    continue;
+                }
+                total.fill(0.0);
+                for (near, (point, offset)) in nearness.chunks_exact_mut(total.len()).zip(&points) {
+                    let [y, z] = [1, 2].map(|i| {
+                        let d = f64::from(row[i]) - f64::from(point[i]);
+                        d * d
+                    });
+                    for ((dx, near), total) in (lo..).zip(near).zip(&mut total) {
+                        let x = f64::from(origin[0].wrapping_add(dx)) - f64::from(point[0]);
+                        *near = 1.0 / (x * x + y + z + f64::from(*offset)).sqrt();
+                        *total += *near;
+                    }
+                }
                 for dx in lo..=hi {
+                    let column = (dx - lo) as usize;
+                    if outside(total[column]) {
+                        continue;
+                    }
                     let p = tb::offset(origin, dx, dy, dz);
-                    let noise_offset =
-                        f64::from(noise.get3(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
-                            * self.noise_multiplier;
+                    let sample = noise_layer[column * total.len() + (dy - lo) as usize];
+                    let noise_offset = f64::from(sample) * self.noise_multiplier;
                     let mut shell = 0.0;
-                    for (point, offset) in &points {
-                        shell +=
-                            1.0 / (dist_sqr(p, *point) + f64::from(*offset)).sqrt() + noise_offset;
+                    for near in nearness[column..].iter().step_by(total.len()) {
+                        shell += near + noise_offset;
                     }
                     if shell < outer_crust {
                         continue;

@@ -141,6 +141,28 @@ struct FluidBand {
     grid: [i32; 3],
     uniform: Option<FluidStatus>,
     highest: i32,
+    /// Every block of the band from here up that isn't rock is air.
+    air_from: i32,
+}
+
+/// The band a block is in, by its lowest candidate cell's grid position.
+#[inline]
+fn band_grid([x, y, z]: [i32; 3]) -> [i32; 3] {
+    [
+        x.wrapping_sub(5) >> 4,
+        y.wrapping_add(1).div_euclid(12),
+        z.wrapping_sub(5) >> 4,
+    ]
+}
+/// The lowest and highest block of a band.
+fn band_rows(grid: [i32; 3]) -> [i32; 2] {
+    let low = grid[1].wrapping_mul(12).wrapping_sub(1);
+    [low, low.wrapping_add(11)]
+}
+/// Where `fluid_bands` keeps a band.
+#[inline]
+fn band_slot(grid: [i32; 3]) -> usize {
+    ((grid[1] as usize & 31) << 2) | ((grid[0] as usize & 1) << 1) | (grid[2] as usize & 1)
 }
 
 pub struct NoiseBasedAquifer<P, F, B> {
@@ -159,7 +181,7 @@ pub struct NoiseBasedAquifer<P, F, B> {
     surface_size: [i32; 2],
     surfaces: Vec<i32>,
     surface_extra: FxHashMap<i64, i32>,
-    /// `surface_extra` across chunks: see [`Self::share_surfaces`].
+    /// `surface_extra` across chunks: see [`Self::sharing`].
     shared_surfaces: Option<std::sync::Arc<SurfaceLevels>>,
     /// The anchor `cells` holds, once all 12 of its cells are in the grid.
     anchor: Option<[i32; 3]>,
@@ -184,6 +206,19 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         blocks: B,
         volume: DensityVolume,
         context: &mut SamplerContext,
+    ) -> Result<Self, AquiferError> {
+        Self::sharing(samplers, picker, random, blocks, volume, context, None)
+    }
+    /// [`Self::new`], which takes the surface levels and the fluids of its cells from `shared` and
+    /// leaves the ones it computes there. Only for a chunk whose context has no world fields.
+    pub fn sharing(
+        samplers: AquiferSamplers,
+        picker: P,
+        random: F,
+        blocks: B,
+        volume: DensityVolume,
+        context: &mut SamplerContext,
+        shared: Option<std::sync::Arc<SurfaceLevels>>,
     ) -> Result<Self, AquiferError> {
         let low = volume.minimum();
         let high = volume.maximum();
@@ -240,7 +275,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             surface_size: [0; 2],
             surfaces: Vec::new(),
             surface_extra: FxHashMap::default(),
-            shared_surfaces: None,
+            shared_surfaces: shared,
             // The common sea-to-lava sweep spans about ten 12-block bands.
             // A single-column query has no adjacent columns to reuse them.
             bands: if volume.sizes()[0] == 1 && volume.sizes()[2] == 1 {
@@ -275,12 +310,6 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         let skip_grid = max_surface.wrapping_add(12).div_euclid(12).wrapping_add(1);
         result.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
         Ok(result)
-    }
-    /// Takes the levels of columns outside this aquifer's own grid from `levels` and leaves the
-    /// ones it computes there. Only for a chunk whose context has no world fields.
-    pub fn share_surfaces(mut self, levels: Option<std::sync::Arc<SurfaceLevels>>) -> Self {
-        self.shared_surfaces = levels;
-        self
     }
     /// Read-only diagnostic state; enumeration never populates a cache.
     pub fn cached_cells(&self) -> impl Iterator<Item = (i64, Option<FluidStatus>)> + '_ {
@@ -319,6 +348,15 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
     /// fluid update, so the caller reproduces that side effect.
     pub fn note_skipped(&mut self) {
         self.schedule = false;
+    }
+    /// The rows around `position` in its column where every non-positive density
+    /// is air, when it is air there for sure: found with the band the last
+    /// [`Self::compute_substance`] asked. Only for a picker whose fluid depends
+    /// on y alone ([`Self::air_above_y`]).
+    pub fn air_rows(&self, [x, y, z]: [i32; 3]) -> Option<[i32; 2]> {
+        let grid = band_grid([x, y, z]);
+        let band = (*self.fluid_bands.get(band_slot(grid))?)?;
+        (band.grid == grid && y >= band.air_from).then(|| [band.air_from, band_rows(grid)[1]])
     }
     /// The y above which a non-positive density is the global fluid's air. The
     /// vanilla fluid rules depend only on y; a picker that varies with x/z keeps
@@ -392,6 +430,67 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         if volume.size() > 2_097_152 {
             return Err(AquiferError::InvalidGrid);
         }
+        self.surfaces.clear();
+        self.surfaces
+            .try_reserve_exact(volume.size())
+            .map_err(|_| AquiferError::Allocation)?;
+        self.surface_low = low;
+        self.surface_size = sizes;
+        let Some(shared) = self.shared_surfaces.clone() else {
+            self.surfaces.resize(volume.size(), 0);
+            self.sample_surfaces(context, [0, sizes[0]], [0, sizes[1]])?;
+            return Ok(self.surfaces.iter().copied().max().unwrap_or(i32::MIN));
+        };
+        // The neighbours that were here first left most of the columns. The others are sampled
+        // together, in blocks of rows that miss the same ones.
+        let mut missing: Option<([i32; 2], [i32; 2])> = None;
+        let mut blocks = Vec::new();
+        for x in 0..sizes[0] {
+            let mut span: Option<[i32; 2]> = None;
+            for z in 0..sizes[1] {
+                let level = shared.get(low[0].wrapping_add(x), low[1].wrapping_add(z));
+                self.surfaces.push(level.unwrap_or(0));
+                if level.is_none() {
+                    span = Some([span.map_or(z, |[from, _]| from), z + 1]);
+                }
+            }
+            match (&mut missing, span) {
+                (Some((rows, columns)), Some(span)) if *columns == span => rows[1] = x + 1,
+                _ => blocks.extend(std::mem::replace(
+                    &mut missing,
+                    span.map(|span| ([x, x + 1], span)),
+                )),
+            }
+        }
+        blocks.extend(missing);
+        for (rows, columns) in blocks {
+            self.sample_surfaces(context, rows, columns)?;
+            for x in rows[0]..rows[1] {
+                for z in columns[0]..columns[1] {
+                    let level = self.surfaces[(x * sizes[1] + z) as usize];
+                    shared.insert(low[0].wrapping_add(x), low[1].wrapping_add(z), level);
+                }
+            }
+        }
+        Ok(self.surfaces.iter().copied().max().unwrap_or(i32::MIN))
+    }
+    /// Samples the surface levels of a block of this aquifer's own columns, `rows` along X and
+    /// `columns` along Z.
+    fn sample_surfaces(
+        &mut self,
+        context: &mut SamplerContext,
+        rows: [i32; 2],
+        columns: [i32; 2],
+    ) -> Result<(), AquiferError> {
+        let quart = [
+            self.surface_low[0].wrapping_add(rows[0]),
+            self.surface_low[1].wrapping_add(columns[0]),
+        ];
+        let volume = DensityVolume::new(
+            [rows[1] - rows[0], 1, columns[1] - columns[0]],
+            [quart[0].wrapping_shl(2), 0, quart[1].wrapping_shl(2)],
+            [4, 1, 4],
+        )?;
         let mut buffer = Vec::new();
         buffer
             .try_reserve_exact(volume.size())
@@ -400,25 +499,18 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         self.samplers
             .get(AquiferField::SurfaceLevel)
             .sample_volume(context, &mut buffer, volume)?;
-        self.surfaces.clear();
-        self.surfaces
-            .try_reserve_exact(volume.size())
-            .map_err(|_| AquiferError::Allocation)?;
-        self.surface_low = low;
-        self.surface_size = sizes;
-        let mut maximum = i32::MIN;
         // Vanilla reads the buffer at `indexUnchecked(x, 0, z)` in x-outer
         // order; 26.4's flat layout is x-major, so a z-outer sequential read
         // transposes the x/z surface values.
-        for x in 0..sizes[0] {
-            for z in 0..sizes[1] {
-                let index = volume.index([x as usize, 0, z as usize]).expect("in range");
-                let value = (buffer[index] as f64).floor() as i32;
-                self.surfaces.push(value);
-                maximum = maximum.max(value);
+        for x in rows[0]..rows[1] {
+            for z in columns[0]..columns[1] {
+                let at = [(x - rows[0]) as usize, 0, (z - columns[0]) as usize];
+                let index = volume.index(at).expect("in range");
+                self.surfaces[(x * self.surface_size[1] + z) as usize] =
+                    (buffer[index] as f64).floor() as i32;
             }
         }
-        Ok(maximum)
+        Ok(())
     }
     fn grid_index(&self, position: [i32; 3]) -> Result<usize, AquiferError> {
         let relative: [i32; 3] = std::array::from_fn(|i| position[i].wrapping_sub(self.minimum[i]));
@@ -560,7 +652,19 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         index: usize,
     ) -> Result<FluidStatus, AquiferError> {
         let [x, y, z] = self.points[index];
-        let status = self.compute_fluid(context, [x, y, z])?;
+        // The cell is drawn within its grid square, so the location tells which one.
+        let grid = [x >> 4, y.div_euclid(12), z >> 4];
+        let shared = self.shared_surfaces.clone();
+        let status = match shared.as_ref().and_then(|shared| shared.fluid(grid)) {
+            Some(status) => status,
+            None => {
+                let status = self.compute_fluid(context, [x, y, z])?;
+                if let Some(shared) = shared {
+                    shared.insert_fluid(grid, status);
+                }
+                status
+            }
+        };
         self.statuses[index] = Some(status);
         Ok(status)
     }
@@ -726,17 +830,11 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             self.schedule = false;
             return Ok(Some(self.blocks.lava()));
         }
-        let grid = [
-            x.wrapping_sub(5) >> 4,
-            y.wrapping_add(1).div_euclid(12),
-            z.wrapping_sub(5) >> 4,
-        ];
+        let grid = band_grid([x, y, z]);
         if !self.fluid_bands.is_empty() {
             // A chunk spans two anchors on each horizontal axis. Check the
             // full key as tall chunks can revisit a slot at a different Y.
-            let slot = ((grid[1] as usize & 31) << 2)
-                | ((grid[0] as usize & 1) << 1)
-                | (grid[2] as usize & 1);
+            let slot = band_slot(grid);
             let band = match self.fluid_bands[slot] {
                 Some(band) if band.grid == grid => band,
                 _ => {
@@ -795,6 +893,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
                     grid,
                     uniform: None,
                     highest: i32::MAX,
+                    air_from: i32::MAX,
                 };
             };
             if !(i32::MIN / 2..=i32::MAX / 2).contains(&status.level) {
@@ -802,6 +901,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
                     grid,
                     uniform: None,
                     highest: i32::MAX,
+                    air_from: i32::MAX,
                 };
             }
             highest = highest.max(status.level);
@@ -811,10 +911,26 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
                 uniform = None;
             }
         }
+        let [low, high] = band_rows(grid);
+        let air = |y: i32| {
+            // The global fluid, as `compute_substance` asks it before the band.
+            let global = (self.picker)
+                .compute([grid[0].wrapping_shl(4), y, grid[2].wrapping_shl(4)])
+                .at(y, self.blocks.air());
+            if y > self.skip_above_y {
+                return self.blocks.is_air(global);
+            }
+            !self.blocks.is_lava(global)
+                && (y.saturating_sub(5) >= highest
+                    || uniform
+                        .is_some_and(|fluid| fluid.at(y, self.blocks.air()) == self.blocks.air()))
+        };
+        let air_from = (low..=high).rev().take_while(|&y| air(y)).last();
         FluidBand {
             grid,
             uniform,
             highest,
+            air_from: air_from.unwrap_or(i32::MAX),
         }
     }
 
@@ -1080,90 +1196,6 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 100, "{seen}");
-    }
-
-    #[test]
-    fn water_lava_pressure_and_flow_boundaries() {
-        let registry = registry(&STATES);
-        let air = registry.default_state("minecraft:air").unwrap();
-        let water = registry.default_state("minecraft:water").unwrap();
-        let lava = registry.default_state("minecraft:lava").unwrap();
-        let mut context = SamplerContext::cached();
-        let mut aquifer = NoiseBasedAquifer::new(
-            samplers(),
-            GlobalFluidPicker::new(63, water, lava, air),
-            LegacyPositionalRandom::new(7),
-            RegistryAquiferBlockStates::new(&registry).unwrap(),
-            DensityVolume::new([16, 384, 16], [0, -64, 0], [1; 3]).unwrap(),
-            &mut context,
-        )
-        .unwrap();
-        let wet = Some(FluidStatus {
-            level: 63,
-            state: water,
-        });
-        let hot = Some(FluidStatus {
-            level: 63,
-            state: lava,
-        });
-        // At y=0 both fluids are present. Their pressure of 2 still forms
-        // stone at gap 24 (2/25 > 0.05), but vanishes at 25.
-        for (gap, block, update) in [
-            (24, None, false),
-            (25, Some(water), true),
-            (44, Some(water), true),
-            (45, Some(water), false),
-        ] {
-            aquifer.statuses[..4].copy_from_slice(&[wet, hot, wet, wet]);
-            let result = aquifer
-                .resolve(&mut context, [0; 3], -0.05, [0, gap, 50, 60], [0, 1, 2, 3])
-                .unwrap();
-            assert_eq!(
-                (result, aquifer.should_schedule_fluid_update()),
-                (block, update)
-            );
-        }
-        // Three identical cells still need the fourth for flow updates.
-        aquifer.statuses[..4].copy_from_slice(&[wet, wet, wet, hot]);
-        for (gap, update) in [(44, true), (45, false)] {
-            let result = aquifer
-                .resolve(&mut context, [0; 3], -0.05, [0, 1, 2, gap], [0, 1, 2, 3])
-                .unwrap();
-            assert_eq!(
-                (result, aquifer.should_schedule_fluid_update()),
-                (Some(water), update)
-            );
-        }
-        // A differing third candidate, asserted directly (not via Previous,
-        // which shares this resolver). Air at the same level exerts no
-        // pressure against either fluid, so only the (a, c) water-lava
-        // pressure of 2 can form stone here: at gap02 24 it adds
-        // 2 * (1 - 24/25) = 0.08, and at 25 the check is skipped entirely.
-        let dry = Some(FluidStatus {
-            level: 63,
-            state: air,
-        });
-        aquifer.statuses[..4].copy_from_slice(&[wet, dry, hot, wet]);
-        for (gap02, density, block, update) in [
-            (24, -0.05, None, false),
-            (24, -0.1, Some(water), true),
-            (25, -0.05, Some(water), true),
-        ] {
-            let result = aquifer
-                .resolve(
-                    &mut context,
-                    [0; 3],
-                    density,
-                    [0, 0, gap02, gap02],
-                    [0, 1, 2, 3],
-                )
-                .unwrap();
-            assert_eq!(
-                (result, aquifer.should_schedule_fluid_update()),
-                (block, update),
-                "gap02 {gap02} density {density}"
-            );
-        }
     }
 
     /// The closest-cell search before the cell arrays, kept verbatim: a

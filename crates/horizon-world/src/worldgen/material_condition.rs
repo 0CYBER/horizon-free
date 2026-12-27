@@ -56,6 +56,19 @@ pub trait MaterialSurfaceQueries {
     ) -> Result<usize, DecodeError> {
         self.bind_density(sampler, eager)
     }
+    /// `bind_density_rows` for a density an ore vein only reads in `rows`, its
+    /// lowest and highest y. `eager` is false for one few chunks read at all: a
+    /// provider may then sample it when it is first read.
+    fn bind_vein_density(
+        &mut self,
+        sampler: Arc<dyn horizon_core::density::DensitySampler>,
+        _eager: bool,
+        two_d: bool,
+        revision: i64,
+        _rows: [i32; 2],
+    ) -> Result<usize, DecodeError> {
+        self.bind_density_rows(sampler, true, two_d, revision)
+    }
     /// `revision` is the caller's column (2D roots) or block (3D roots)
     /// update counter, keying the scalar cache like vanilla's
     /// `PrefillableDensityGetter.lastUpdate`.
@@ -133,6 +146,16 @@ impl<T: MaterialSurfaceQueries + ?Sized> MaterialSurfaceQueries for &mut T {
         revision: i64,
     ) -> Result<usize, DecodeError> {
         (**self).bind_density_rows(sampler, eager, two_d, revision)
+    }
+    fn bind_vein_density(
+        &mut self,
+        sampler: Arc<dyn horizon_core::density::DensitySampler>,
+        eager: bool,
+        two_d: bool,
+        revision: i64,
+        rows: [i32; 2],
+    ) -> Result<usize, DecodeError> {
+        (**self).bind_vein_density(sampler, eager, two_d, revision, rows)
     }
     fn density(
         &mut self,

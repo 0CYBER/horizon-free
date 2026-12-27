@@ -300,7 +300,8 @@ impl FeaturePlacer {
         }
         self.pending.push((origin, 0));
         let mut any = false;
-        while let Some((position, index)) = self.pending.pop() {
+        let mut only = None;
+        while let Some((position, index)) = only.take().or_else(|| self.pending.pop()) {
             if remaining.get() == 0 {
                 return Err(FeaturePlacementError::WorkLimit);
             }
@@ -336,8 +337,13 @@ impl FeaturePlacer {
                 if self.pending.len() + self.modified.len() > LIMIT {
                     return Err(FeaturePlacementError::WorkLimit);
                 }
-                self.pending
-                    .extend(self.modified.iter().rev().map(|p| (*p, next)));
+                // One position is next anyway, and most modifiers answer one or none.
+                if let [position] = self.modified[..] {
+                    only = Some((position, next));
+                } else {
+                    self.pending
+                        .extend(self.modified.iter().rev().map(|p| (*p, next)));
+                }
             } else {
                 for p in &self.modified {
                     if remaining.get() == 0 {

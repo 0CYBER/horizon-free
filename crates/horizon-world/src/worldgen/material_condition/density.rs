@@ -2,7 +2,7 @@
 use super::{MaterialRuleError, MaterialSurfaceQueries};
 use crate::{registry::BlockStateId, worldgen::DecodeError};
 use horizon_core::{
-    density::{DensitySampler, SamplerContext},
+    density::{DensitySampler, SampleError, SamplerContext},
     noise::{DensityVolume, Noise},
     position::BlockPos,
 };
@@ -99,6 +99,8 @@ enum ScalarCache {
 struct BoundDensity {
     sampler: Arc<dyn DensitySampler>,
     buffer: Option<usize>,
+    /// The volume to sample into a buffer when the density is first read.
+    pending: Option<DensityVolume>,
     /// Vanilla `PrefillableDensityGetter.is2d`: the root does not use Y, so
     /// it prefills over the 2D plane and scalar reads cache per XZ column.
     two_d: bool,
@@ -211,7 +213,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
             .position(|bound| Arc::ptr_eq(&bound.sampler, &sampler) && bound.two_d == two_d)
         {
             if eager && self.densities[index].buffer.is_none() {
-                if volume.size() > 1 << 20 || self.retained_samples + volume.size() > 1 << 24 {
+                if !self.has_room(volume) {
                     return Err(DecodeError::Field("material density storage bound"));
                 }
                 let mut values = take_buffer(volume.size());
@@ -226,10 +228,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
             }
             return Ok(index);
         }
-        if self.densities.len() >= 32768
-            || (eager
-                && (volume.size() > 1 << 20 || self.retained_samples + volume.size() > 1 << 24))
-        {
+        if self.densities.len() >= 32768 || (eager && !self.has_room(volume)) {
             return Err(DecodeError::Field("material density storage bound"));
         }
         let mut buffer = None;
@@ -250,6 +249,7 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
         self.densities.push(BoundDensity {
             sampler,
             buffer,
+            pending: None,
             two_d,
             scalar_cache: Some(ScalarCache::Initial(revision)),
         });
@@ -260,6 +260,78 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
     }
 }
 impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
+    /// Vanilla prefills a vein's densities over the whole chunk. The vein reads
+    /// its own `rows` alone, and there the values are the same: only they are
+    /// sampled, and not before the first read when `eager` is false. The first
+    /// row is moved down to a multiple of 8, where the terrain's cells start.
+    fn bind_rows(
+        &mut self,
+        sampler: Arc<dyn DensitySampler>,
+        eager: bool,
+        revision: i64,
+        rows: [i32; 2],
+    ) -> Result<usize, DecodeError> {
+        let [sx, _, sz] = self.expected.sizes();
+        let [x, y, z] = self.expected.minimum();
+        let low = rows[0].div_euclid(8).wrapping_mul(8).max(y);
+        let high = rows[1].min(self.expected.maximum()[1]);
+        if low > high {
+            return self.bind(sampler, false, false, revision);
+        }
+        let volume =
+            DensityVolume::new([sx as i32, high - low + 1, sz as i32], [x, low, z], [1; 3])
+                .map_err(|_| DecodeError::Field("material density volume"))?;
+        if let Some(index) = self.densities.iter().position(|bound| {
+            Arc::ptr_eq(&bound.sampler, &sampler)
+                && (bound.pending == Some(volume)
+                    || (bound.buffer).is_some_and(|buffer| self.buffers[buffer].volume == volume))
+        }) {
+            if eager {
+                self.fill_rows(index)?;
+            }
+            return Ok(index);
+        }
+        if self.densities.len() >= 32768 || (eager && !self.has_room(volume)) {
+            return Err(DecodeError::Field("material density storage bound"));
+        }
+        let index = self.densities.len();
+        self.densities.push(BoundDensity {
+            sampler,
+            buffer: None,
+            pending: Some(volume),
+            two_d: false,
+            scalar_cache: Some(ScalarCache::Initial(revision)),
+        });
+        if eager {
+            self.fill_rows(index)?;
+        }
+        Ok(index)
+    }
+    /// Whether `volume` fits in what one chunk's densities may hold.
+    fn has_room(&self, volume: DensityVolume) -> bool {
+        volume.size() <= 1 << 20 && self.retained_samples + volume.size() <= 1 << 24
+    }
+    /// [`Self::fill_pending`] for a density that must be prefilled.
+    fn fill_rows(&mut self, index: usize) -> Result<(), DecodeError> {
+        if (self.densities[index].pending).is_some_and(|volume| !self.has_room(volume)) {
+            return Err(DecodeError::Field("material density storage bound"));
+        }
+        Ok(self.fill_pending(index)?)
+    }
+    /// Samples the volume a density still waits for, if any. As in `bind`, a
+    /// failed one stays registered.
+    fn fill_pending(&mut self, index: usize) -> Result<(), SampleError> {
+        let Some(volume) = self.densities[index].pending.take() else {
+            return Ok(());
+        };
+        let mut values = take_buffer(volume.size());
+        let sampler = self.densities[index].sampler.clone();
+        let sampled = sampler.sample_volume(&mut self.context, &mut values, volume);
+        self.retained_samples += volume.size();
+        self.buffers.push(DensityBuffer::new(values, volume));
+        self.densities[index].buffer = Some(self.buffers.len() - 1);
+        sampled
+    }
     /// `density` where the block is not among the prefilled values: sampled
     /// alone, cached like vanilla's scalar getter (per XZ column for 2D
     /// roots, per block for 3D roots).
@@ -271,6 +343,13 @@ impl<S: MaterialSurfaceQueries> MaterialDensitySources<S> {
         position: BlockPos,
         revision: i64,
     ) -> Result<f32, MaterialRuleError> {
+        if (self.densities[index].pending).is_some_and(|volume| {
+            block_index(volume, [position.x, position.y, position.z]).is_some()
+                && self.has_room(volume)
+        }) {
+            self.fill_pending(index)?;
+            return self.density(index, position, revision);
+        }
         let source = &self.densities[index];
         let key = if source.two_d {
             [position.x, 0, position.z]
@@ -313,6 +392,21 @@ impl<S: MaterialSurfaceQueries> MaterialSurfaceQueries for MaterialDensitySource
         revision: i64,
     ) -> Result<usize, DecodeError> {
         self.bind(sampler, eager, two_d, revision)
+    }
+    fn bind_vein_density(
+        &mut self,
+        sampler: Arc<dyn DensitySampler>,
+        eager: bool,
+        two_d: bool,
+        revision: i64,
+        rows: [i32; 2],
+    ) -> Result<usize, DecodeError> {
+        // Over a single block (a carver's restored dirt) the volume follows the
+        // block (`retarget`): it is kept whole.
+        if two_d || self.expected.size() == 1 || self.expected.steps() != [1; 3] {
+            return self.bind(sampler, true, two_d, revision);
+        }
+        self.bind_rows(sampler, eager, revision, rows)
     }
     #[inline]
     fn density(
@@ -466,7 +560,6 @@ impl<R: horizon_core::random::RandomSource, S: MaterialSurfaceQueries>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_core::density::SampleError;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Surface;

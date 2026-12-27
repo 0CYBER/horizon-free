@@ -178,6 +178,39 @@ impl<T: Clone> BiomeChunk<T> {
     pub fn section(&self, index: usize) -> Option<&[T; 64]> {
         Some(&self.values[usize::from(*self.slots.get(index)?)])
     }
+    /// The sections that differ: every biome of the chunk is in one of them.
+    pub(crate) fn distinct_sections(&self) -> &[[T; 64]] {
+        &self.values
+    }
+    /// Append the biomes of quarts `bottom..bottom + count` of one column, clamped to the
+    /// chunk like [`Self::noise_biome`].
+    pub(crate) fn extend_column(
+        &self,
+        [x, z]: [i32; 2],
+        bottom: i32,
+        count: i32,
+        out: &mut Vec<T>,
+    ) {
+        let corner = index(x, 0, z);
+        let layer = index(0, 1, 0);
+        let last = self.quart_top - self.quart_bottom;
+        let mut y = bottom - self.quart_bottom;
+        let end = y + count;
+        while y < end {
+            let row = y.clamp(0, last);
+            let values = &self.values[usize::from(self.slots[(row >> 2) as usize])];
+            // A clamped quart stands alone; the others take what is left of their section.
+            let run = if row == y {
+                (4 - (y & 3)).min(end - y).min(last + 1 - y)
+            } else {
+                1
+            };
+            for step in 0..run {
+                out.push(values[corner + ((row & 3) + step) as usize * layer].clone());
+            }
+            y += run;
+        }
+    }
     pub fn set_section(&mut self, index: usize, values: [T; 64]) -> bool
     where
         T: PartialEq,
@@ -397,6 +430,25 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
     seed: i64,
     mut noise_biome: impl FnMut([i32; 3]) -> T,
 ) -> Result<BlockBiomeChunk<T>, HeightmapError> {
+    bake_biome_columns(
+        position,
+        min_y,
+        height,
+        seed,
+        |[x, z], bottom, count, out| {
+            out.extend((0..count).map(|y| noise_biome([x, bottom.wrapping_add(y), z])));
+        },
+    )
+}
+/// [`bake_block_biomes`] from a closure that appends a whole column: the quart X and Z, the
+/// lowest quart Y and how many to append.
+pub(crate) fn bake_biome_columns<T: Clone + PartialEq>(
+    position: ChunkPos,
+    min_y: i32,
+    height: i32,
+    seed: i64,
+    mut column: impl FnMut([i32; 2], i32, i32, &mut Vec<T>),
+) -> Result<BlockBiomeChunk<T>, HeightmapError> {
     Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, height)?;
     let min_quart = [
         position.x.wrapping_mul(4).wrapping_sub(1),
@@ -404,18 +456,11 @@ pub fn bake_block_biomes<T: Clone + PartialEq>(
         position.z.wrapping_mul(4).wrapping_sub(1),
     ];
     let y_size = (height / 4 + 2) as usize;
-    let total_cells = 6 * 6 * y_size;
-    let mut noise = Vec::with_capacity(total_cells);
+    let mut noise = Vec::with_capacity(6 * 6 * y_size);
     for x in 0..6 {
         for z in 0..6 {
-            for y in 0..y_size {
-                let quart = [
-                    min_quart[0].wrapping_add(x),
-                    min_quart[1].wrapping_add(y as i32),
-                    min_quart[2].wrapping_add(z),
-                ];
-                noise.push(noise_biome(quart));
-            }
+            let quart = [min_quart[0].wrapping_add(x), min_quart[2].wrapping_add(z)];
+            column(quart, min_quart[1], y_size as i32, &mut noise);
         }
     }
     let idx = |x: usize, y: usize, z: usize| -> usize { (x * 6 + z) * y_size + y };

@@ -72,6 +72,11 @@ pub trait TerrainAquifer {
     fn air_above_y(&self) -> Option<i32> {
         None
     }
+    /// The rows around a position this aquifer just called air, in its column,
+    /// where every non-positive density gives air too; `None` when it can't say.
+    fn air_rows(&self, _position: [i32; 3]) -> Option<[i32; 2]> {
+        None
+    }
     /// The fill decided this block without the aquifer (positive density or air
     /// above its skip height). Both old paths cleared the pending fluid update.
     fn note_skipped(&mut self) {}
@@ -108,6 +113,9 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> TerrainAquifer
     }
     fn air_above_y(&self) -> Option<i32> {
         NoiseBasedAquifer::air_above_y(self)
+    }
+    fn air_rows(&self, position: [i32; 3]) -> Option<[i32; 2]> {
+        NoiseBasedAquifer::air_rows(self, position)
     }
     fn note_skipped(&mut self) {
         NoiseBasedAquifer::note_skipped(self);

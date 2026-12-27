@@ -4,10 +4,8 @@ use super::super::{
 };
 use super::*;
 
-/// Structure placement's biome checks (`couldStructureExistInColumn` and the start's
-/// noise biome) read the region that owns their own column, on both sides of a border.
-#[test]
-fn structure_biome_checks_read_the_region_at_their_own_quart() {
+/// An Overworld of two one-biome regions. None without a worldgen bundle.
+fn two_region_pipeline() -> Option<Arc<Pipeline<XoroshiroRandom>>> {
     let root = std::env::var_os("HORIZON_TEST_RESOURCES")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -15,7 +13,7 @@ fn structure_biome_checks_read_the_region_at_their_own_quart() {
         });
     if !root.join("worldgen/world_presets.json").exists() {
         eprintln!("skipping: no worldgen bundle at {}", root.display());
-        return;
+        return None;
     }
     let registry = Box::leak(Box::new(
         crate::level::data::load_registry(&root).expect("registry"),
@@ -46,7 +44,7 @@ fn structure_biome_checks_read_the_region_at_their_own_quart() {
     let generator_json = &preset["dimensions"]["minecraft:overworld"]["generator"];
     let settings: Value =
         serde_json::from_str(&data.settings[generator_json["settings"].as_str().unwrap()]).unwrap();
-    let pipeline = Arc::new(
+    Some(Arc::new(
         Pipeline::new(
             data,
             12345,
@@ -58,13 +56,42 @@ fn structure_biome_checks_read_the_region_at_their_own_quart() {
             Some(&layout),
         )
         .expect("pipeline"),
-    );
-    let generator = OverworldGenerator {
-        pipeline: pipeline.clone(),
+    ))
+}
+fn generator(pipeline: Arc<Pipeline<XoroshiroRandom>>) -> OverworldGenerator {
+    OverworldGenerator {
+        pipeline,
         noise_clamped: None,
         chunk_shaper: None,
+    }
+}
+
+/// A chunk that stands in for an alias of itself reads its biomes through the zoom at the
+/// alias, not the ones baked where it was generated. Moved back, it has the baked ones again.
+#[test]
+fn a_shifted_chunk_does_not_answer_with_the_biomes_baked_at_its_own_place() {
+    let Some(pipeline) = two_region_pipeline() else {
+        return;
     };
-    let mut worker = generator.worker();
+    let mut chunk = (generator(pipeline)
+        .worker()
+        .generate_proto(ChunkPos::new(1, 0)))
+    .expect("chunk");
+    assert!(chunk.current_block_biomes().is_some());
+    chunk.shift_chunks([64, 0]);
+    assert!(chunk.current_block_biomes().is_none());
+    chunk.shift_chunks([-64, 0]);
+    assert!(chunk.current_block_biomes().is_some());
+}
+
+/// Structure placement's biome checks (`couldStructureExistInColumn` and the start's
+/// noise biome) read the region that owns their own column, on both sides of a border.
+#[test]
+fn structure_biome_checks_read_the_region_at_their_own_quart() {
+    let Some(pipeline) = two_region_pipeline() else {
+        return;
+    };
+    let mut worker = generator(pipeline.clone()).worker();
     assert!(matches!(pipeline.source, ResolvedBiomeSource::Regions(_)));
     let id = |biome| pipeline.data.biome_id(biome).expect("vanilla biome");
     // Seed 12345, cell 4, weights [0, 1, 1]: independently calculated border quarts.

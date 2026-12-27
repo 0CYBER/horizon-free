@@ -574,7 +574,8 @@ impl<'a, T> ClimateSearch<'a, T> {
             return self.find(target);
         };
         let known = self.columns[column].filter(|known| {
-            known.values[1..] == values[1..]
+            // A block-sized comparison would be a call to memcmp.
+            (1..6).all(|axis| known.values[axis] == values[axis])
                 && index.stays_nearest(
                     index.spaces[known.leaf].coordinates[0],
                     known.values[0],

@@ -70,7 +70,7 @@ CaveWorldCarver.carve	port	crates/horizon-world/src/worldgen/carver.rs::CaveCarv
 CaveWorldCarver.createRoom	inline	crates/horizon-world/src/worldgen/carver.rs::CaveCarver::carve	the room branch of carve, which calls CaveRun::ellipsoid
 CaveWorldCarver.createTunnel	port	crates/horizon-world/src/worldgen/carver.rs::CaveRun::tunnel
 CaveWorldCarver.getThickness	inline	crates/horizon-world/src/worldgen/carver.rs::CaveCarver::carve	thickness sample and the weird thickness bias
-CaveWorldCarver.shouldSkip	inline	crates/horizon-world/src/worldgen/carver.rs::CaveRun::ellipsoid	the floor and unit sphere test in the skip closure
+CaveWorldCarver.shouldSkip	inline	crates/horizon-world/src/worldgen/carver/path.rs::Direct::ellipsoid	the floor and unit sphere test in the skip closure
 WorldCarverTypes.bootstrap	skip:data		registry bootstrap; carvers are read from JSON (carver.rs, canyon.rs)
 DensityBuffer.copyFrom	skip:java		buffers are plain slices; the samplers copy slices directly
 DensityBufferPool	skip:java		buffer pool; Horizon's scratch Vecs in SamplerContext (density/mod.rs) play that role

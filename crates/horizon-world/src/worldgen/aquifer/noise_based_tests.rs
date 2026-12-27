@@ -132,3 +132,132 @@ fn closest_tie_breaking_and_overflow_matches_vanilla_across_all_isas() {
         }
     }
 }
+
+#[test]
+fn neighbours_that_share_get_the_levels_and_fluids_of_their_own() {
+    let registry = registry(&STATES);
+    let air = registry.default_state("minecraft:air").unwrap();
+    let water = registry.default_state("minecraft:water").unwrap();
+    let lava = registry.default_state("minecraft:lava").unwrap();
+    let shared = std::sync::Arc::new(SurfaceLevels::default());
+    // Corners first, so that later chunks miss columns between ones they are given.
+    for [x, z] in [[0, 0], [2, 2], [0, 2], [2, 0], [1, 1], [1, 0], [0, 1]] {
+        let answers = [None, Some(shared.clone())].map(|shared| {
+            let mut context = SamplerContext::cached();
+            let mut aquifer = NoiseBasedAquifer::sharing(
+                samplers(),
+                GlobalFluidPicker::new(63, water, lava, air),
+                LegacyPositionalRandom::new(7),
+                RegistryAquiferBlockStates::new(&registry).unwrap(),
+                DensityVolume::new([16, 384, 16], [x * 16, -64, z * 16], [1; 3]).unwrap(),
+                &mut context,
+                shared,
+            )
+            .unwrap();
+            let mut blocks = Vec::new();
+            for step in 0..16 * 16 * 24 {
+                let at = [
+                    x * 16 + step % 16,
+                    step / 256 * 16 - 60,
+                    z * 16 + step / 16 % 16,
+                ];
+                blocks.push(aquifer.compute_substance(&mut context, at, -0.1).unwrap());
+            }
+            let surfaces: std::collections::BTreeMap<_, _> = aquifer.cached_surfaces().collect();
+            let cells: Vec<_> = aquifer.cached_cells().collect();
+            (surfaces, cells, blocks)
+        });
+        let [own, sharing] = answers;
+        assert!(sharing.0.len() > 100);
+        // One that is given a cell's fluid needs no surfaces around it.
+        for (column, level) in &sharing.0 {
+            assert_eq!(own.0.get(column), Some(level), "chunk {x} {z}: {column}");
+        }
+        assert!(own.1 == sharing.1, "the cells of chunk {x} {z}");
+        assert!(own.2 == sharing.2, "the blocks of chunk {x} {z}");
+    }
+}
+
+#[test]
+fn water_lava_pressure_and_flow_boundaries() {
+    let registry = registry(&STATES);
+    let air = registry.default_state("minecraft:air").unwrap();
+    let water = registry.default_state("minecraft:water").unwrap();
+    let lava = registry.default_state("minecraft:lava").unwrap();
+    let mut context = SamplerContext::cached();
+    let mut aquifer = NoiseBasedAquifer::new(
+        samplers(),
+        GlobalFluidPicker::new(63, water, lava, air),
+        LegacyPositionalRandom::new(7),
+        RegistryAquiferBlockStates::new(&registry).unwrap(),
+        DensityVolume::new([16, 384, 16], [0, -64, 0], [1; 3]).unwrap(),
+        &mut context,
+    )
+    .unwrap();
+    let wet = Some(FluidStatus {
+        level: 63,
+        state: water,
+    });
+    let hot = Some(FluidStatus {
+        level: 63,
+        state: lava,
+    });
+    // At y=0 both fluids are present. Their pressure of 2 still forms
+    // stone at gap 24 (2/25 > 0.05), but vanishes at 25.
+    for (gap, block, update) in [
+        (24, None, false),
+        (25, Some(water), true),
+        (44, Some(water), true),
+        (45, Some(water), false),
+    ] {
+        aquifer.statuses[..4].copy_from_slice(&[wet, hot, wet, wet]);
+        let result = aquifer
+            .resolve(&mut context, [0; 3], -0.05, [0, gap, 50, 60], [0, 1, 2, 3])
+            .unwrap();
+        assert_eq!(
+            (result, aquifer.should_schedule_fluid_update()),
+            (block, update)
+        );
+    }
+    // Three identical cells still need the fourth for flow updates.
+    aquifer.statuses[..4].copy_from_slice(&[wet, wet, wet, hot]);
+    for (gap, update) in [(44, true), (45, false)] {
+        let result = aquifer
+            .resolve(&mut context, [0; 3], -0.05, [0, 1, 2, gap], [0, 1, 2, 3])
+            .unwrap();
+        assert_eq!(
+            (result, aquifer.should_schedule_fluid_update()),
+            (Some(water), update)
+        );
+    }
+    // A differing third candidate, asserted directly (not via Previous,
+    // which shares this resolver). Air at the same level exerts no
+    // pressure against either fluid, so only the (a, c) water-lava
+    // pressure of 2 can form stone here: at gap02 24 it adds
+    // 2 * (1 - 24/25) = 0.08, and at 25 the check is skipped entirely.
+    let dry = Some(FluidStatus {
+        level: 63,
+        state: air,
+    });
+    aquifer.statuses[..4].copy_from_slice(&[wet, dry, hot, wet]);
+    for (gap02, density, block, update) in [
+        (24, -0.05, None, false),
+        (24, -0.1, Some(water), true),
+        (25, -0.05, Some(water), true),
+    ] {
+        let result = aquifer
+            .resolve(
+                &mut context,
+                [0; 3],
+                density,
+                [0, 0, gap02, gap02],
+                [0, 1, 2, 3],
+            )
+            .unwrap();
+        assert_eq!(
+            (result, aquifer.should_schedule_fluid_update()),
+            (block, update),
+            "gap02 {gap02} density {density}"
+        );
+    }
+}

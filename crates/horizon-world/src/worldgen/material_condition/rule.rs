@@ -134,14 +134,20 @@ impl<R: RandomSource> CompiledRule<R> {
                         context.block_revision
                     }
                 };
-                let density =
-                    context
-                        .surface
-                        .bind_density_rows(density, true, two_d[0], revision(0))?;
-                let richness =
-                    context
-                        .surface
-                        .bind_density_rows(richness, true, two_d[1], revision(1))?;
+                let density = context.surface.bind_vein_density(
+                    density,
+                    true,
+                    two_d[0],
+                    revision(0),
+                    positive_y,
+                )?;
+                let richness = context.surface.bind_vein_density(
+                    richness,
+                    false,
+                    two_d[1],
+                    revision(1),
+                    positive_y,
+                )?;
                 let gap =
                     context
                         .surface
@@ -637,6 +643,7 @@ impl SurfaceVariants {
         &self.fills[index]
     }
     /// The inclusive y bounds of `band`.
+    #[inline]
     pub fn band_bounds(&self, band: usize) -> [i32; 2] {
         let low = if band == 0 {
             i32::MIN
@@ -831,12 +838,12 @@ impl<R: RandomSource> CompiledSurfaceRule<R> {
     /// Whether binding this compiled rule to a worker samples any density
     /// eagerly.
     pub(crate) fn has_eager_density_bindings(&self) -> bool {
-        self.densities.iter().any(|(_, eager, _)| *eager)
+        self.densities.iter().any(|(_, eager, ..)| *eager)
     }
 }
 /// A density a rule binds: its root, whether it is sampled over the volume,
-/// and whether it ignores Y.
-type DensityBinding = (Arc<dyn DensitySampler>, bool, bool);
+/// whether it ignores Y, and the rows its vein reads when it is sampled so.
+type DensityBinding = (Arc<dyn DensitySampler>, bool, bool, Option<[i32; 2]>);
 /// The densities `CompiledRule::compile` binds for `rule`, in its order,
 /// with whether it samples each over the volume and whether it ignores Y.
 fn density_bindings(rule: &MaterialRule, out: &mut Vec<DensityBinding>) {
@@ -847,11 +854,12 @@ fn density_bindings(rule: &MaterialRule, out: &mut Vec<DensityBinding>) {
             richness,
             filler_gap,
             two_d,
+            positive_y,
             ..
         } => out.extend([
-            (Arc::clone(density), true, two_d[0]),
-            (Arc::clone(richness), true, two_d[1]),
-            (Arc::clone(filler_gap), false, two_d[2]),
+            (Arc::clone(density), true, two_d[0], Some(*positive_y)),
+            (Arc::clone(richness), false, two_d[1], Some(*positive_y)),
+            (Arc::clone(filler_gap), false, two_d[2], None),
         ]),
         MaterialRule::Condition { then_run, .. } => density_bindings(then_run, out),
         MaterialRule::Sequence(children) => {
@@ -924,18 +932,17 @@ where
             });
         }
         self.context.noises_indexed = false;
-        for (sampler, eager, two_d) in &cached.densities {
+        for (sampler, eager, two_d, rows) in &cached.densities {
             let revision = if *two_d {
                 self.context.column_revision
             } else {
                 self.context.block_revision
             };
-            self.context.surface.bind_density_rows(
-                Arc::clone(sampler),
-                *eager,
-                *two_d,
-                revision,
-            )?;
+            let (sampler, surface) = (Arc::clone(sampler), &mut self.context.surface);
+            match rows {
+                Some(rows) => surface.bind_vein_density(sampler, *eager, *two_d, revision, *rows),
+                None => surface.bind_density_rows(sampler, *eager, *two_d, revision),
+            }?;
         }
         Ok(())
     }

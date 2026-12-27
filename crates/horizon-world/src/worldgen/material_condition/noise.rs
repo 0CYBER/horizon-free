@@ -68,6 +68,17 @@ impl<P: PositionalRandom, S: MaterialSurfaceQueries> MaterialSurfaceQueries
         self.surface
             .bind_density_rows(sampler, eager, two_d, revision)
     }
+    fn bind_vein_density(
+        &mut self,
+        sampler: Arc<dyn horizon_core::density::DensitySampler>,
+        eager: bool,
+        two_d: bool,
+        revision: i64,
+        rows: [i32; 2],
+    ) -> Result<usize, DecodeError> {
+        self.surface
+            .bind_vein_density(sampler, eager, two_d, revision, rows)
+    }
     fn density(
         &mut self,
         index: usize,
