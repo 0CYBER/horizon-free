@@ -124,7 +124,12 @@ static REFRESHED: Mutex<Option<Instant>> = Mutex::new(None);
 /// The registry list for an operation on `home`: the records are refreshed from the network when the last refresh
 /// is ten minutes old, and the local snapshot is read every time.
 pub fn current(home: &Path) -> Result<Verified, String> {
-    current_in(&crate::dist::refresh, &now, home, super::FRESH)
+    current_in(
+        &|| crate::dist::refresh().map(drop),
+        &now,
+        home,
+        super::FRESH,
+    )
 }
 
 /// [`current`] by these `refresh` and `now`, refreshing when the last refresh is `fresh` old. Offline or refused,

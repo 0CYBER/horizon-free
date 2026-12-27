@@ -1994,8 +1994,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 serve now, even ones older than those it had."
             );
             horizon_launcher::dist::reset()?;
-            horizon_launcher::dist::refresh()?;
-            horizon_launcher::dist::snapshot()?.releases()?;
+            horizon_launcher::dist::refresh()?.snapshot.releases()?;
             println!("Horizon's update lists were fetched again.");
         }
         Cmd::BugReport { text, log } => {

@@ -335,8 +335,10 @@ struct Launcher {
     /// The Stable build Home's Update is installing (`nightly::install_stable`).
     stable_install: Option<Release>,
     /// A Stable build whose download failed: not offered again until the release list is read
-    /// from the network (`Msg::ReleasesFromNetwork`).
+    /// from the network (`backend::ReleaseSource::Network`).
     stable_failed: Option<Release>,
+    /// Incremented on each Stable failure. An earlier list request cannot clear it.
+    stable_generation: u64,
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,

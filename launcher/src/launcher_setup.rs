@@ -167,6 +167,7 @@ impl Launcher {
             install_queue: VecDeque::new(),
             stable_install: None,
             stable_failed: None,
+            stable_generation: 0,
             bar: (0., 0.),
             releases: Load::Loading,
             stale_list: None,
@@ -652,17 +653,11 @@ impl Launcher {
         let tx = self.tx.clone();
         // A failed Stable download is offered again only after a list read from the network.
         let failed = self.stable_failed.is_some();
+        let generation = self.stable_generation;
         std::thread::spawn(move || {
-            if let Some(list) = failed
-                .then(backend::releases_from_network)
-                .and_then(Result::ok)
-            {
-                let _ = tx.send(Msg::ReleasesFromNetwork(list));
-            }
-            // A failed Stable's read above was already the network's.
-            let updates = backend::releases_and_updates(fresh && !failed, |releases| {
+            let updates = backend::releases_and_updates(fresh || failed, |releases| {
                 if releases.is_ok() {
-                    let _ = tx.send(Msg::Releases(releases));
+                    let _ = tx.send(Msg::Releases(generation, releases));
                 }
             });
             let _ = tx.send(Msg::Updates(updates.map(Box::new)));
@@ -817,8 +812,9 @@ impl Launcher {
         self.releases = Load::Loading;
         self.notes.clear();
         let tx = self.tx.clone();
+        let generation = self.stable_generation;
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Releases(backend::releases()));
+            let _ = tx.send(Msg::Releases(generation, backend::release_catalog()));
         });
     }
 
@@ -829,9 +825,10 @@ impl Launcher {
         self.checked = Some(Instant::now());
         self.checking_updates = true;
         let tx = self.tx.clone();
+        let generation = self.stable_generation;
         std::thread::spawn(move || {
             let updates = backend::releases_and_updates(false, |releases| {
-                let _ = tx.send(Msg::Releases(releases));
+                let _ = tx.send(Msg::Releases(generation, releases));
             });
             let _ = tx.send(Msg::Updates(updates.map(Box::new)));
         });

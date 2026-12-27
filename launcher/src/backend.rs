@@ -5,6 +5,7 @@ use crate::download_retry::Failure as DownloadFailure;
 use crate::i18n::trf;
 use crate::{account, mojang, sources};
 use horizon_platform::{prepare, prepared_files};
+pub use horizon_release_sign::dist_store::ReleaseSource;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -729,33 +730,70 @@ const FRESH: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The signed lists for one operation ([`crate::dist::snapshot`]), refreshed first when the last
 /// refresh is older than [`FRESH`] (`fresh`: always). A refresh that fails keeps the record, so
 /// offline still works; without a record its error is said.
-fn release_list_with(fresh: bool) -> Result<crate::dist::Snapshot, String> {
+fn release_list_with(fresh: bool) -> Result<(crate::dist::Snapshot, ReleaseSource), String> {
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let due = fresh || {
         let last = *LAST.lock().unwrap_or_else(|e| e.into_inner());
         last.is_none_or(|t| t.elapsed() >= FRESH)
     };
-    let refreshed = if due {
-        let refreshed = crate::dist::refresh();
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-        refreshed
-    } else {
-        Ok(())
-    };
-    // An invalid `HORIZON_DIST` fails both the same way: said once.
-    crate::dist::snapshot().map_err(|e| match refreshed {
-        Err(why) if why != e => format!("{e} ({why})"),
-        _ => e,
-    })
+    if !due {
+        return crate::dist::snapshot().map(|s| (s, ReleaseSource::Stored));
+    }
+    let mut confirmed = horizon_release_sign::dist_store::ReleaseConfirmation::default();
+    let refreshed = crate::dist::refresh_with_confirmation(&mut confirmed);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    match refreshed {
+        // Keep the snapshot that was checked, not a later read of a possibly different record.
+        Ok(r) => Ok((r.snapshot, r.release_source)),
+        // An invalid `HORIZON_DIST` fails both the same way: said once.
+        Err(why) => {
+            crate::launcher_log::outcome("Refresh signed lists", false);
+            let snapshot = crate::dist::snapshot().map_err(|e| {
+                if why == e {
+                    e
+                } else {
+                    format!("{e} ({why})")
+                }
+            })?;
+            let source = confirmed.source(&snapshot);
+            Ok((snapshot, source))
+        }
+    }
 }
 
 pub(crate) fn release_list() -> Result<crate::dist::Snapshot, String> {
-    release_list_with(false)
+    release_list_with(false).map(|(snapshot, _)| snapshot)
+}
+
+/// A window may display a stored list, but only a confirmed one clears a failed Stable offer.
+pub struct ReleaseCatalog {
+    pub builds: Vec<Release>,
+    pub source: ReleaseSource,
+}
+
+impl ReleaseCatalog {
+    /// Only a network read started after the most recent failure permits another offer.
+    pub fn clears_stable_failure(&self, requested: u64, current: u64) -> bool {
+        self.source == ReleaseSource::Network && requested == current
+    }
+}
+
+pub fn release_catalog() -> Result<ReleaseCatalog, String> {
+    let (snapshot, source) = release_list_with(false)?;
+    Ok(ReleaseCatalog {
+        builds: game_releases(snapshot.releases()?),
+        source,
+    })
 }
 
 /// The game's builds as the bases list them now, never only the record.
 pub fn releases_from_network() -> Result<Vec<Release>, String> {
-    Ok(game_releases(release_list_with(true)?.releases()?))
+    let (snapshot, source) = release_list_with(true)?;
+    let list = snapshot.releases()?;
+    if source == ReleaseSource::Stored {
+        return Err("No host confirmed the saved releases list.".into());
+    }
+    Ok(game_releases(list))
 }
 
 /// The tags in `list` that pass `keep`, newest first, with the file named `asset`.
@@ -804,7 +842,7 @@ fn is_launcher_tag(tag: &str) -> bool {
 /// The newest Nightly with a build for this platform is current. Launcher, SDK and tool tags
 /// are left out.
 pub fn releases() -> Result<Vec<Release>, String> {
-    Ok(game_releases(release_list()?.releases()?))
+    Ok(release_catalog()?.builds)
 }
 
 /// The game's builds in `list`, newest first. A Nightly is listed under the version it installs as
@@ -4466,7 +4504,7 @@ fn launcher_update_from(releases: &[Release], own: &str) -> Option<Release> {
 /// page's Refresh).
 pub fn releases_and_updates(
     fresh: bool,
-    on_releases: impl FnOnce(Result<Vec<Release>, String>),
+    on_releases: impl FnOnce(Result<ReleaseCatalog, String>),
 ) -> Result<Updates, String> {
     releases_and_updates_with(
         || release_list_with(fresh),
@@ -4477,18 +4515,18 @@ pub fn releases_and_updates(
 }
 
 fn releases_and_updates_with(
-    load: impl FnOnce() -> Result<crate::dist::Snapshot, String>,
+    load: impl FnOnce() -> Result<(crate::dist::Snapshot, ReleaseSource), String>,
     installed: impl FnOnce() -> Vec<String>,
     launchers: impl FnOnce(&horizon_release_sign::dist::Releases) -> Vec<Release>,
-    on_releases: impl FnOnce(Result<Vec<Release>, String>),
+    on_releases: impl FnOnce(Result<ReleaseCatalog, String>),
 ) -> Result<Updates, String> {
     let snapshot = load();
-    let list = match snapshot
+    let (list, source) = match snapshot
         .as_ref()
         .map_err(String::clone)
-        .and_then(|s| s.releases())
+        .and_then(|(s, source)| s.releases().map(|list| (list, *source)))
     {
-        Ok(list) => list,
+        Ok(found) => found,
         Err(e) => {
             on_releases(Err(e.clone()));
             return Err(e);
@@ -4498,7 +4536,10 @@ fn releases_and_updates_with(
     let installed_versions = installed();
     let horizon = horizon_update(&releases, &installed_versions)
         .or_else(|| architecture_update(&releases, &installed_versions));
-    on_releases(Ok(releases));
+    on_releases(Ok(ReleaseCatalog {
+        builds: releases,
+        source,
+    }));
     Ok(Updates {
         horizon,
         launcher: launcher_update(&launchers(list)),
@@ -5770,6 +5811,54 @@ mod tests {
             "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ]);
         assert_eq!(get_bytes(&local).unwrap(), b"body");
+    }
+
+    #[test]
+    fn offline_releases_stay_visible_but_only_a_host_can_confirm_the_same_build_again() {
+        use horizon_release_sign::dist_store::{refresh, Anchor};
+        let keys = crate::dist::tests::Keys::new();
+        let roles = keys.roles(1);
+        let anchor = Anchor {
+            root: keys.root(),
+            chain: &[&roles],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let bases = ["https://dl.example/{tag}/{file}".to_owned()];
+        let bytes = keys.releases_at(
+            1,
+            1,
+            serde_json::json!([{
+                "tag": "v0.3.0", "title": "Stable", "sums": "0".repeat(64), "files": []
+            }]),
+        );
+        let check = |online: bool| {
+            let result = refresh(dir.path(), &anchor, &bases, |url, _| {
+                if online && url.ends_with("/releases.json") {
+                    Ok(bytes.clone())
+                } else {
+                    Err("offline".into())
+                }
+            })
+            .unwrap();
+            let mut shown = None;
+            releases_and_updates_with(
+                || Ok((result.snapshot, result.release_source)),
+                Vec::new,
+                launcher_releases_in,
+                |catalog| shown = Some(catalog.unwrap()),
+            )
+            .unwrap();
+            let catalog = shown.unwrap();
+            assert_eq!(catalog.builds[0].tag, "v0.3.0");
+            catalog
+        };
+        let early = check(true);
+        assert!(early.clears_stable_failure(0, 0));
+        // A failure arrives while the first result is queued. A cached read
+        // can't clear it either, even when requested after that failure.
+        assert!(!early.clears_stable_failure(0, 1));
+        assert!(!check(false).clears_stable_failure(1, 1));
+        assert!(check(true).clears_stable_failure(1, 1));
     }
 
     /// A launcher installs only when its `SHA256SUMS` is the one the list pins and is signed for

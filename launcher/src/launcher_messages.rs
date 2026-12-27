@@ -86,29 +86,25 @@ impl Launcher {
         while let Ok(msg) = self.rx.try_recv() {
             changed = true;
             match msg {
-                Msg::Releases(r) => {
+                Msg::Releases(generation, r) => {
                     horizon_launcher::launcher_log::outcome("Load releases", r.is_ok());
                     if let (Ok(_), Some(checked)) = (&r, self.checked) {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
                     let ok = r.is_ok();
-                    if let Ok(list) = &r {
-                        horizon_launcher::nightly::note_published(list);
+                    if let Ok(catalog) = &r {
+                        horizon_launcher::nightly::note_published(&catalog.builds);
+                        if catalog.clears_stable_failure(generation, self.stable_generation) {
+                            self.stable_failed = None;
+                        }
                     }
-                    self.releases = r.map_or_else(Load::Failed, Load::Ready);
+                    self.releases =
+                        r.map_or_else(Load::Failed, |catalog| Load::Ready(catalog.builds));
                     if ok {
                         // Nightlies of one day are ordered by when they came out, known now, and
                         // installed builds name their Minecraft version where the list doesn't.
                         self.refresh_installed();
                     }
-                    self.notes.clear();
-                    self.stale_list = stale_list();
-                }
-                Msg::ReleasesFromNetwork(list) => {
-                    horizon_launcher::nightly::note_published(&list);
-                    self.stable_failed = None;
-                    self.releases = Load::Ready(list);
-                    self.refresh_installed();
                     self.notes.clear();
                     self.stale_list = stale_list();
                 }
@@ -382,7 +378,10 @@ impl Launcher {
                             // Home's Stable update already read the list again and retried
                             // once: this build isn't offered again until the list is read
                             // from the network, not from a kept copy.
-                            self.stable_failed = stable.or(self.stable_failed.take());
+                            if let Some(failed) = stable {
+                                self.stable_generation += 1;
+                                self.stable_failed = Some(failed);
+                            }
                             self.record_install_error(tag, e);
                         }
                     }

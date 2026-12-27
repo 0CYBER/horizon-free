@@ -189,6 +189,53 @@ fn a_refresh_follows_the_roles_and_stores_the_newest_list() {
     assert_eq!((later.roles.epoch, title(&later).as_str()), (2, "five"));
 }
 
+#[test]
+fn a_late_refresh_error_confirms_only_the_accepted_releases_record() {
+    let chain = Chain::new();
+    let anchor = chain.anchor(&[chain.roles(1, 0)]);
+    let dir = folder("late-error");
+    let bases = built_in(&[PRIMARY]);
+    let mut hosts = Hosts::default();
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        chain.releases(1, 1, "old", &[PRIMARY]),
+    );
+    let before = refresh(&dir, &anchor, &bases, hosts.fetch())
+        .unwrap()
+        .snapshot;
+
+    // Make the registry unreadable between the initial read and the commit. The
+    // releases record is already in place when the registry read fails.
+    hosts.put(
+        PRIMARY,
+        "releases.json",
+        chain.releases(1, 2, "new", &[PRIMARY]),
+    );
+    let registry = before.dir.join("registry.json");
+    let mut confirmed = ReleaseConfirmation::default();
+    let mut fetch = hosts.fetch();
+    let error = refresh_with_confirmation(
+        &dir,
+        &anchor,
+        &bases,
+        |url, cap| {
+            if url.ends_with("/registry.json") {
+                fs::create_dir_all(&registry).unwrap();
+            }
+            fetch(url, cap)
+        },
+        &mut confirmed,
+    )
+    .unwrap_err();
+    assert!(error.contains("registry.json"), "{error}");
+    fs::remove_dir(registry).unwrap();
+    let after = snapshot(&dir, &anchor).unwrap();
+    assert_eq!(title(&after), "new");
+    assert_eq!(confirmed.source(&after), ReleaseSource::Network);
+    assert_eq!(confirmed.source(&before), ReleaseSource::Stored);
+}
+
 /// A list that arrived and was refused says so, and why; only when no host answered does the
 /// error say they haven't.
 #[test]
@@ -286,6 +333,7 @@ fn the_same_seq_with_other_bytes_is_refused_and_the_record_kept() {
     );
     let done = refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
     assert_eq!(title(&done.snapshot), "first");
+    assert_eq!(done.release_source, ReleaseSource::Stored);
     assert_eq!(
         done.snapshot.refused.len(),
         1,
