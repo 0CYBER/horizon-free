@@ -2368,9 +2368,8 @@ struct Game<'a> {
     debug_paint: RefCell<horizon_client::debug_overlay::PaintCache>,
     /// The F3 overlay's last reading of the refresh rate, and when it was taken.
     debug_refresh: std::cell::Cell<Option<(Instant, Option<u32>)>>,
-    /// `Minecraft.gpuUtilization`: the last timed frame's GPU time over its
-    /// CPU time, in percent.
-    gpu_utilization: f64,
+    /// `Minecraft.gpuUtilization`, for the F3 line.
+    gpu_utilization: horizon_client::perf_overlay::GpuUtilization,
     /// GPU Culling's Auto mode: what it has decided from the frames' CPU and GPU times.
     gpu_culling_auto: horizon_client::autotune::GpuCullingAuto,
     /// Dynamic Resolution: the scale it has the world at (`frame_autotune`).
@@ -11931,10 +11930,6 @@ impl Game<'_> {
                                     ms(r.last_wait),
                                 );
                             }
-                            if let Some(&gpu) = r.gpu_times.last() {
-                                self.gpu_utilization =
-                                    f64::from(gpu) * 100.0 / f64::from(ms(cpu).max(0.001));
-                            }
                             let settled =
                                 self.screen == Screen::Playing && !self.streaming.terrain_loading();
                             if !exporting && let Some(presented) = presented_elapsed {
@@ -11988,6 +11983,9 @@ impl Game<'_> {
                             }
                         }
                         self.frame_stats.record_gpu(&r.gpu_times);
+                        // An export's interval is the video's step, not the time the frame took.
+                        self.gpu_utilization
+                            .frame(&r.gpu_times, presented_elapsed.filter(|_| !exporting));
                         r.gpu_times.clear();
                     }
                     if !exporting {
@@ -12894,7 +12892,7 @@ impl<'a> Game<'a> {
             debug_columns: Default::default(),
             debug_paint: Default::default(),
             debug_refresh: Default::default(),
-            gpu_utilization: 0.0,
+            gpu_utilization: Default::default(),
             gpu_culling_auto: horizon_client::autotune::GpuCullingAuto::with_integrated(
                 horizon_client::gfx::adapter().is_some_and(|a| a.kind == "integrated"),
             ),

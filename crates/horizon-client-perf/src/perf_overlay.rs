@@ -101,6 +101,37 @@ impl PresentedClock {
     }
 }
 
+/// `Minecraft.gpuUtilization`: the share of a frame in which the GPU worked, in percent.
+#[derive(Default)]
+pub struct GpuUtilization {
+    /// `TimerQuery.results`: the last three GPU times, in milliseconds.
+    gpu_ms: [f32; 3],
+    next: usize,
+    percent: f64,
+}
+impl GpuUtilization {
+    /// `TimerQuery.get` over the frame's duration. One pass: the GPU times that arrived in it,
+    /// oldest first, and the time since the last presented frame, waits for the frame limit and
+    /// the display included. With no GPU time, or no interval (nothing presented, or the first
+    /// frame after a minimized window), the last answer stays.
+    pub fn frame(&mut self, gpu_ms: &[f32], presented: Option<Duration>) {
+        for &ms in gpu_ms {
+            self.gpu_ms[self.next] = ms;
+            self.next = (self.next + 1) % self.gpu_ms.len();
+        }
+        if let Some(presented) = presented
+            && !gpu_ms.is_empty()
+        {
+            let sum: f64 = self.gpu_ms.iter().map(|&ms| f64::from(ms)).sum();
+            let average = sum / self.gpu_ms.len() as f64;
+            self.percent = average * 100.0 / (presented.as_secs_f64() * 1000.0);
+        }
+    }
+    pub fn percent(&self) -> f64 {
+        self.percent
+    }
+}
+
 #[derive(Default)]
 pub struct FrameGraph {
     /// Frame, CPU, GPU and wait milliseconds of recent frames, oldest first.
@@ -300,6 +331,36 @@ mod tests {
             Some(Duration::from_millis(33))
         );
         assert_eq!(shown(&mut clock, 80), Some(Duration::from_millis(16)));
+    }
+
+    #[test]
+    fn gpu_utilization_is_the_gpus_share_of_the_whole_frame() {
+        let mut gpu = GpuUtilization::default();
+        let frame = |ms: u64| Some(Duration::from_millis(ms));
+        // The average is over three times, the ones not measured yet as 0.
+        gpu.frame(&[6.0], frame(20));
+        assert_eq!(gpu.percent(), 10.0);
+        // A limit of 50 frames a second.
+        gpu.frame(&[6.0, 6.0], frame(20));
+        assert_eq!(gpu.percent(), 30.0);
+        // VSync on a slower display: the same work in a longer frame.
+        gpu.frame(&[6.0], frame(40));
+        assert_eq!(gpu.percent(), 15.0);
+        // One slow frame counts for a third, until three newer ones replaced it.
+        gpu.frame(&[18.0], frame(20));
+        assert_eq!(gpu.percent(), 50.0);
+        gpu.frame(&[6.0, 6.0], frame(20));
+        assert_eq!(gpu.percent(), 50.0);
+        gpu.frame(&[6.0], frame(20));
+        assert_eq!(gpu.percent(), 30.0);
+        // No GPU time arrived.
+        gpu.frame(&[], frame(10));
+        assert_eq!(gpu.percent(), 30.0);
+        // The first frame after a minimized window has no interval, but its GPU time counts.
+        gpu.frame(&[12.0], None);
+        assert_eq!(gpu.percent(), 30.0);
+        gpu.frame(&[6.0], frame(20));
+        assert_eq!(gpu.percent(), 40.0);
     }
 
     #[test]

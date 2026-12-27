@@ -112,7 +112,7 @@ impl Game<'_> {
                     "Minecraft {v} ({v}/horizon)",
                     v = horizon_client::save::VERSION_NAME
                 )),
-                "gpu_utilization" => overlay::gpu_utilization(d, self.gpu_utilization),
+                "gpu_utilization" => overlay::gpu_utilization(d, self.gpu_utilization.percent()),
                 "heightmap" => self.debug_heightmap_lines(d, server.as_ref()),
                 "light_levels" => {
                     if let Some(feet) = self.debug_feet() {
