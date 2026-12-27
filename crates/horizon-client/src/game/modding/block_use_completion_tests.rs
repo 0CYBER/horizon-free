@@ -949,3 +949,95 @@ fn flint_and_steel_fire_placement_fires_placed_block_but_a_fire_charge_does_not(
         }
     });
 }
+
+/// A placement a mod cancels after the client predicted it resends the guest's
+/// inventory; an allowed one sends none.
+#[test]
+#[ignore = "daily"]
+fn a_cancelled_placement_resends_the_guests_inventory() {
+    use horizon_client::lan::{Out, PlayerSender};
+    use horizon_protocol::{buf::Reader, packets::play::Clientbound as C};
+    struct Listener(Arc<AtomicUsize>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Listener {
+        fn entity_place(
+            &self,
+            _host: &mut dyn mod_api::ServerHost,
+            _event: &mut mod_api::EntityPlaceEvent,
+        ) -> mod_api::Flow {
+            if self.0.load(Ordering::SeqCst) == 0 {
+                mod_api::Flow::Continue
+            } else {
+                mod_api::Flow::Cancel
+            }
+        }
+    }
+    let cancel = Arc::new(AtomicUsize::new(0));
+    mod_platform::__private::install(Arc::from([mod_api::ModEntry::new(
+        "cancel-place",
+        Box::new(Listener(cancel.clone())),
+    )]));
+    crate::game::native_guest_turn_tests::with_guests(|g| {
+        g.build_registries();
+        g.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        let stone = g
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        g.world.set(3, 63, 2, stone).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        g.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(12, |guest| {
+                guest.sender = PlayerSender::new(tx, Arc::default())
+            })
+            .unwrap();
+        let hit = Hit {
+            pos: [3, 63, 2],
+            face: [0, 1, 0],
+            point: [3.5, 64.0, 2.5],
+            inside: false,
+        };
+        for (answer, resends) in [(1, 1), (0, 0)] {
+            cancel.store(answer, Ordering::SeqCst);
+            g.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| {
+                    guest.selected = 0;
+                    guest.inventory[0] = Some(ItemStack::new("minecraft:stone", 2));
+                    guest.offhand = None;
+                })
+                .unwrap();
+            let gi = g.guest_index(12).unwrap();
+            let _ = rx.try_iter().count();
+            assert!(g.guest_use_item_on(12, gi, hit, Hand::Main).is_ok());
+            let sent = rx
+                .try_iter()
+                .flat_map(|out| match out {
+                    Out::Packet(body) => vec![body],
+                    Out::Packets(bodies) => bodies,
+                    _ => Vec::new(),
+                })
+                .filter(|body| {
+                    let mut reader = Reader::new(body);
+                    let id = reader.varint().unwrap();
+                    matches!(C::decode(id, reader.rest()), Ok(C::ContainerSetContent(_)))
+                })
+                .count();
+            assert_eq!(sent, resends, "cancel={answer}");
+            assert_eq!(
+                g.world.block(3, 64, 2) == stone,
+                answer == 0,
+                "cancel={answer}"
+            );
+        }
+    });
+}

@@ -1,0 +1,3 @@
+# A cancelled placement resends the guest's inventory: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::block_use_completion_tests::a_cancelled_placement_resends_the_guests_inventory lib daily resources

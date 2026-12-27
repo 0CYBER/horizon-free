@@ -1218,6 +1218,7 @@ impl Game<'_> {
             return Err(ActionRefused::Protected);
         }
         let mut refused = None;
+        let mut resync = false;
         if self.under_spawn_protection(gi, hit.pos) {
             self.spawn_protection_message(conn, hit.pos);
             refused = Some(ActionRefused::Protected);
@@ -1239,22 +1240,28 @@ impl Game<'_> {
                     g.guest_use = Some(GuestUse::OnBlock(hand));
                     let swings = g.swings_started;
                     let predicted = g.predicted_swings;
-                    let consumed = g.with_block_use_original(hand, |g| {
+                    // A route that never reaches `use_hand` leaves this as it was.
+                    let failed_before = std::mem::replace(&mut g.use_failed, false);
+                    let (consumed, failed) = g.with_block_use_original(hand, |g| {
                         let consumed = matches!(g.use_item(), Ok(Some(_)));
                         if consumed && !g.use_failed {
                             g.finish_block_use(hit.pos, hand);
                         }
-                        consumed
+                        (consumed, g.use_failed)
                     });
+                    g.use_failed |= failed_before;
                     (g.forced_hit, g.guest_use) = saved;
                     reset_use_attack_strength(&mut g.attack_ticks, swings, g.swings_started);
                     (
                         g.swings_started != swings && g.predicted_swings == predicted,
                         consumed,
                         attempt,
+                        failed,
                     )
                 })
                 .ok();
+            resync =
+                used.is_some_and(|(_, consumed, attempt, failed)| attempt && (!consumed || failed));
             consumed = used.is_some_and(|u| u.1);
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
@@ -1263,7 +1270,7 @@ impl Game<'_> {
             // world says why. Vanilla asks twice for the top (once
             // before the swing, once in the check that also has the
             // bottom), so a player there is told twice.
-            if let Some((_, false, true)) = used {
+            if let Some((_, false, true, _)) = used {
                 if face == [0, 1, 0] && hit.pos[1] >= max_y {
                     self.build_limit_message(conn, true, max_y);
                     self.build_limit_message(conn, true, max_y);
@@ -1281,6 +1288,13 @@ impl Game<'_> {
         };
         for pos in [hit.pos, hit.beside()] {
             host.hub.send_block_correction(conn, &self.world, pos);
+        }
+        // The client may have shrunk its stack for a placement that didn't happen.
+        if (resync || refused.is_some())
+            && let Some(gi) = self.guest_index(conn)
+            && let Some(host) = self.lan.as_mut()
+        {
+            host.hub.send_inventory(gi);
         }
         refused.map_or(Ok(consumed), Err)
     }
