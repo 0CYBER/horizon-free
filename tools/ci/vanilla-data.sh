@@ -49,9 +49,17 @@ else
 fi
 # A persistent cache keeps $prepared between jobs, so a job must never change it: it is only ever read here,
 # against the digest of its files written when its preparation finished, and the job gets a private copy.
-# Each file's digest, then one digest of the list; .manifest* themselves are left out.
+# Each file's digest, each link's target and each file's mode, then one digest of the list; the two manifest files at
+# the root are left out. Every line is 64 characters, two spaces and the path, as sha256sum writes them.
 file_digests() {
-  (cd "$1" && find . -type f ! -name '.manifest*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum)
+  (
+    cd "$1"
+    find . -type f ! -path ./.manifest ! -path ./.manifest-files -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+    find . -type f ! -path ./.manifest ! -path ./.manifest-files -printf 'mode %-59m  %p\n' | LC_ALL=C sort -k 3
+    find . -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' link; do
+      printf '%s  %s\n' "$(readlink "$link" | sha256sum | cut -c1-64)" "$link"
+    done
+  )
 }
 digest() { file_digests "$1" | sha256 | cut -c1-16; }
 extra_resources_ready() {
@@ -84,11 +92,11 @@ if [ "$persistent" = true ] && [ -f "$prepared/.entries" ] && grep -qx horizon-c
   echo "prepared key $key: kept tree does not match its manifest (expected $expected, found $found): preparing again"
   if [ -f "$prepared/.manifest-files" ]; then
     file_digests "$prepared" > "$RUNNER_TEMP/prepared-files-now"
-    old_paths=$(cut -c67- "$prepared/.manifest-files" | LC_ALL=C sort)
-    new_paths=$(cut -c67- "$RUNNER_TEMP/prepared-files-now" | LC_ALL=C sort)
+    old_paths=$(cut -c67- "$prepared/.manifest-files" | LC_ALL=C sort -u)
+    new_paths=$(cut -c67- "$RUNNER_TEMP/prepared-files-now" | LC_ALL=C sort -u)
     added=$(LC_ALL=C comm -13 <(echo "$old_paths") <(echo "$new_paths") | grep -c . || true)
     removed=$(LC_ALL=C comm -23 <(echo "$old_paths") <(echo "$new_paths") | grep -c . || true)
-    changed=$(LC_ALL=C comm -13 <(LC_ALL=C sort "$prepared/.manifest-files") <(LC_ALL=C sort "$RUNNER_TEMP/prepared-files-now") | cut -c67- | LC_ALL=C sort | LC_ALL=C comm -12 - <(echo "$old_paths") | grep -c . || true)
+    changed=$(LC_ALL=C comm -13 <(LC_ALL=C sort "$prepared/.manifest-files") <(LC_ALL=C sort "$RUNNER_TEMP/prepared-files-now") | cut -c67- | LC_ALL=C sort -u | LC_ALL=C comm -12 - <(echo "$old_paths") | grep -c . || true)
     echo "prepared key $key: files added $added, removed $removed, changed $changed since its preparation"
   fi
   rm -rf "$prepared"

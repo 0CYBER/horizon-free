@@ -240,10 +240,24 @@ class PreparationStepTests(unittest.TestCase):
             self.assertIn("files added 1, removed 0, changed 0", again)
             self.assertEqual((root / "runs").read_text().count("prepared"), 2)
             self.assertFalse((kept / "horizon-client/26.3/extra").exists())
+            # So is one with another link target, file mode, or file named like a manifest below the root.
+            link = kept / "minecraft"
+            target = os.readlink(link)
+            link.unlink()
+            link.symlink_to(root / "bin")
+            again = run()
+            self.assertIn("files added 0, removed 0, changed 1", again)
+            self.assertEqual(os.readlink(link), target)
+            (kept / "horizon-client/26.3/a").chmod(0o755)
+            self.assertIn("files added 0, removed 0, changed 1", run())
+            (kept / "horizon-client/26.3/.manifest-other").write_text("x")
+            self.assertIn("files added 1, removed 0, changed 0", run())
+            self.assertIn("fresh", run())
+            self.assertEqual((root / "runs").read_text().count("prepared"), 5)
             (kept / ".manifest").unlink()
             (kept / ".manifest-files").unlink()
             self.assertIn("expected none", run())
-            self.assertEqual((root / "runs").read_text().count("prepared"), 3)
+            self.assertEqual((root / "runs").read_text().count("prepared"), 6)
 
     def test_bounded_log_does_not_hide_exit(self):
         with tempfile.TemporaryDirectory() as folder:
