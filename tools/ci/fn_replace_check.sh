@@ -280,13 +280,16 @@ fill 0 100 0 9 100 9 minecraft:hopper[facing=east]{Items:[{Slot:0b,id:"minecraft
     grep -F 'fnr: native_server_started dedicated=true' "$scratch/server.log"
   fi
   test "$(sha256sum "$scratch/engine/horizon-engine" | cut -d' ' -f1)" = "$executable_hash"
-  corrupt_mod=$(python3 - "$scratch/engine" <<'PYLIB'
-import json, pathlib, sys
+  corrupt_error=$(python3 - "$scratch/engine" <<'PYLIB'
+import hashlib, json, pathlib, sys
 folder = pathlib.Path(sys.argv[1])
 row = next(r for r in json.loads((folder / "native-mods.json").read_text())["libraries"] if r["kind"] == "mod")
-with (folder / row["file"]).open("ab") as stream:
+library = (folder / row["file"]).resolve()
+with library.open("ab") as stream:
     stream.write(b"corrupted-library")
-print(row["mod"])
+with library.open("rb") as stream:
+    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+print(f'mod {row["mod"]}: {library}: hash mismatch (expected {row["sha256"]}, found {actual})')
 PYLIB
 )
   corrupt_status=0
@@ -294,7 +297,7 @@ PYLIB
   if (( corrupt_status == 0 || corrupt_status >= 124 )); then
     echo "corrupted native library was accepted"; exit 1
   fi
-  grep -E "^Horizon: refusing native startup: mod ${corrupt_mod}: library [^/]+ hash mismatch " "$scratch/corrupt.log"
+  grep -Fx "Horizon: refusing native startup: $corrupt_error" "$scratch/corrupt.log"
   if grep -F 'fnr:' "$scratch/corrupt.log"; then
     echo "mod code ran before library hashes passed"; exit 1
   fi
