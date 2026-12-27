@@ -29,22 +29,26 @@ _FIELD_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)=((?:\[[^\]]*\]|\([^)]*\)|[^\s]
 
 
 def read(path):
-    """Read running tick records (with any indented detail lines) and count frozen random moves."""
-    running, frozen_moves, last_random = [], 0, None
+    """Read running tick records (with any indented detail lines) and count frozen random moves.
+
+    Every level has its own random, so a move is counted against the same level's last record.
+    """
+    running, frozen_moves, last_random = [], 0, {}
     current = None
     with open(path) as handle:
         for raw in handle:
             line = raw.rstrip('\n')
             if line.startswith('tick='):
                 fields = dict(part.split('=', 1) for part in line.split())
+                dim, level_random = fields.get('dim'), fields.get('level_random')
                 if fields.get('run') == '1':
                     current = {'fields': fields, 'details': {}}
                     running.append(current)
                 else:
                     current = None
-                    if last_random is not None and fields.get('level_random') != last_random:
+                    if dim in last_random and level_random != last_random[dim]:
                         frozen_moves += 1
-                last_random = fields.get('level_random')
+                last_random[dim] = level_random
             elif current is not None and line.startswith('  '):
                 stripped = line.strip()
                 if not stripped or stripped.startswith('cost_total_ns='):

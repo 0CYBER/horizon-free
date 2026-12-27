@@ -129,6 +129,28 @@ class StateDigestCompareTests(unittest.TestCase):
         self.assertFalse(same)
         self.assertTrue(missing)
 
+    def test_frozen_random_moves_are_counted_per_level(self):
+        def records(*rows):
+            return ''.join(
+                _digest_line(1, dim=f'minecraft:{dim}', level_random=random, run=run)
+                for dim, random, run in rows
+            )
+
+        still = records(
+            ('overworld', '111', '1'), ('the_nether', '222', '1'),
+            ('overworld', '111', '0'), ('the_nether', '222', '0'),
+            ('overworld', '111', '0'), ('the_nether', '222', '0'),
+        )
+        moved = records(
+            ('overworld', '111', '1'), ('the_nether', '222', '1'),
+            ('overworld', '112', '0'), ('the_nether', '222', '0'),
+            ('overworld', '112', '0'), ('the_nether', '223', '0'),
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            compare.main(list(self._write_pair(still, moved)))
+        self.assertIn('frozen ticks that moved the level random: 0 vs 2', buf.getvalue())
+
     def test_one_sided_details_are_not_reported_as_only_in(self):
         text_a = (
             _digest_line(1)
