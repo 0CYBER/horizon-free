@@ -49,6 +49,8 @@ LOCK = '.horizon-prepare.lock'
 DATA_FILE = 'horizon-data.bin'
 LAUNCHER_FILES = ('assets/minecraft/sounds.json', 'assets/pack.mcmeta', 'asset-index.json')
 FROM_ELSEWHERE = ('horizon-sprites.cache', DATA_FILE, STAMP, LOCK)
+# What the exporters are compiled into: emptied or not, nothing of it is a resource.
+COMPILED = ('classes', 'client-classes')
 LAMBDA = re.compile(r'\$\$Lambda/0x[0-9a-fA-F]+')
 CONSTANT = re.compile(r'^pub const OUTPUT_VERSION: u32 = (\d+);', re.M)
 
@@ -97,23 +99,43 @@ def skipped(rel: str) -> bool:
 
 
 def digest(resources: Path) -> tuple[str, int]:
-    """The digest of a preparation, and how many files it covers."""
+    """The digest of a preparation, and how many files (links and empty folders included) it covers.
+
+    A link counts as its name and target, an empty folder as its name; neither is followed or read."""
     if not (resources / MANIFEST).is_file():
         raise SystemExit(f'{resources} is not a preparation: no {MANIFEST}')
-    files = []
-    for dirpath, dirs, names in os.walk(resources):
-        dirs.sort()
+    entries = []
+    # Children first: a folder is empty when nothing in it counts, whatever ignored files it holds.
+    filled = set()
+    for dirpath, dirs, names in os.walk(resources, topdown=False):
+        folder = Path(dirpath)
+        found = []
         for name in names:
-            path = Path(dirpath) / name
-            rel = path.relative_to(resources).as_posix()
-            if path.is_symlink() or skipped(rel):
+            found.append((name, 'link' if (folder / name).is_symlink() else 'file'))
+        for name in dirs:
+            path = folder / name
+            if path.is_symlink():
+                found.append((name, 'link'))
+            elif path in filled:
+                filled.add(folder)
+            else:
+                found.append((name, 'folder'))
+        for name, kind in found:
+            rel = (folder / name).relative_to(resources).as_posix()
+            if skipped(rel) or kind == 'folder' and rel.split('/')[0] in COMPILED:
                 continue
-            files.append(rel)
+            entries.append((rel, kind))
+            filled.add(folder)
     total = hashlib.sha256()
-    for rel in sorted(files):
-        data = hashlib.sha256(canonical(rel, (resources / rel).read_bytes())).hexdigest()
+    for rel, kind in sorted(entries):
+        if kind == 'file':
+            data = hashlib.sha256(canonical(rel, (resources / rel).read_bytes())).hexdigest()
+        elif kind == 'link':
+            data = f'link {os.readlink(resources / rel)}'
+        else:
+            data = kind
         total.update(f'{rel}\0{data}\n'.encode())
-    return total.hexdigest(), len(files)
+    return total.hexdigest(), len(entries)
 
 
 def parse_versions(text: str) -> list[tuple[int, str]]:

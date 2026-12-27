@@ -67,6 +67,36 @@ class PrepareOutputTests(unittest.TestCase):
             (Path(tmp) / 'b/assets/minecraft/lang/en_us.json').write_bytes(b'{}')
             self.assertNotEqual(first, prepare_output.digest(Path(tmp) / 'b'))
 
+    def test_links_and_empty_folders_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.preparation(Path(tmp) / 'a', {
+                prepare_output.MANIFEST: b'{"schema": 7}', 'a.txt': b'a', 'assets/minecraft/b.txt': b'b'})
+            seen = [prepare_output.digest(root)]
+            # The exporters' emptied compile folders, and the launcher's own, stay out.
+            for name in ('classes/dev/horizonlab', 'client-classes/dev', 'assets/minecraft/sounds/empty'):
+                (root / name).mkdir(parents=True)
+            self.assertEqual(seen[0], prepare_output.digest(root))
+            (root / 'data').mkdir()
+            seen.append(prepare_output.digest(root))
+            self.assertNotEqual(seen[0], seen[1])
+            # A file that doesn't count leaves its folder empty.
+            (root / 'data/export.log').write_bytes(b'log')
+            self.assertEqual(seen[1], prepare_output.digest(root))
+            try:
+                (root / 'link').symlink_to('a.txt')
+            except OSError as error:
+                self.skipTest(f'no links here: {error}')
+            seen.append(prepare_output.digest(root))
+            (root / 'link').unlink()
+            (root / 'link').symlink_to('b.txt')
+            seen.append(prepare_output.digest(root))
+            (root / 'link').unlink()
+            (root / 'link').symlink_to('assets', target_is_directory=True)
+            seen.append(prepare_output.digest(root))
+            self.assertEqual(len({value for value, _ in seen}), len(seen))
+            # The manifest, two files, the empty folder and the link, but nothing behind it.
+            self.assertEqual(seen[-1][1], 5)
+
     def test_the_versions_file_ends_at_the_constant(self):
         versions = prepare_output.parse_versions('# comment\n1 aa\n2 bb\n')
         self.assertEqual(versions, [(1, 'aa'), (2, 'bb')])
