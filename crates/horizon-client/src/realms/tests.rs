@@ -50,16 +50,29 @@ fn cancelling_removal_returns_to_the_original_players_page() {
     }
 }
 
+fn failed_request_start<T>() -> Job<Result<T, RealmsError>> {
+    request_job(Err(std::io::Error::other("worker unavailable")))
+}
+
 #[test]
 fn invite_code_list_failure_restores_the_saved_players_page() {
     for escape in [false, true] {
+        for failure in [
+            failed_request_start(),
+            Arc::new(Mutex::new(Some(Err(RealmsError::Timeout)))),
+        ] {
+            check_list_failure(failure, escape);
+        }
+    }
+
+    fn check_list_failure(failure: Job<Result<Vec<InviteCode>, RealmsError>>, escape: bool) {
         let mut screen = loaded_players_screen();
         let parent = std::mem::replace(&mut screen.subscreen, SubScreen::Main);
         screen.players_parent = Some(Box::new(parent));
         screen.subscreen = SubScreen::InviteCodes {
             server: server(7, None),
             codes: None,
-            list_job: Some(Arc::new(Mutex::new(Some(Err(RealmsError::Timeout))))),
+            list_job: Some(failure),
             job: None,
             error: None,
             selected: None,
@@ -78,6 +91,63 @@ fn invite_code_list_failure_restores_the_saved_players_page() {
             detail_job: None, subscription_job: None, tier_job: None, regions_job: None, ..
         } if detail.players.len() == 2 && players_scroll.amount == 18.0));
     }
+}
+
+#[test]
+fn invite_code_action_start_failure_releases_navigation_and_preserves_selection() {
+    for escape in [false, true] {
+        let mut screen = loaded_players_screen();
+        let parent = std::mem::replace(&mut screen.subscreen, SubScreen::Main);
+        screen.players_parent = Some(Box::new(parent));
+        screen.subscreen = SubScreen::InviteCodes {
+            server: server(7, None),
+            codes: Some(Ok(vec![InviteCode {
+                code: "keep".into(),
+                ..Default::default()
+            }])),
+            list_job: None,
+            job: Some(failed_request_start()),
+            error: None,
+            selected: Some(0),
+        };
+        let _ = screen.poll();
+        assert!(matches!(screen.subscreen, SubScreen::Error { .. }));
+        assert!(!screen.escape());
+        assert!(matches!(&screen.subscreen, SubScreen::InviteCodes {
+            codes: Some(Ok(codes)), selected: Some(0), job: None, ..
+        } if codes[0].code == "keep"));
+        if escape {
+            assert!(!screen.escape());
+        } else {
+            let _ = screen.click(Some(161), 0.0, 0.0, (800.0, 300.0));
+        }
+        assert!(screen.players_ready());
+    }
+}
+
+#[test]
+fn invite_code_edit_start_failure_restores_unsaved_changes() {
+    let mut screen = loaded_players_screen();
+    screen.subscreen = SubScreen::EditCode {
+        server: server(7, None),
+        code: InviteCode::default(),
+        active: true,
+        expiration: 2,
+        job: Some(failed_request_start()),
+        error: None,
+    };
+    let _ = screen.poll();
+    assert!(matches!(screen.subscreen, SubScreen::Error { .. }));
+    assert!(!screen.escape());
+    assert!(matches!(
+        screen.subscreen,
+        SubScreen::EditCode {
+            active: true,
+            expiration: 2,
+            job: None,
+            ..
+        }
+    ));
 }
 
 #[test]

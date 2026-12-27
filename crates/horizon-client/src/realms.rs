@@ -115,7 +115,9 @@ const REALMS_CONTENT_CREATION: &str = "https://aka.ms/MinecraftRealmsContentCrea
 /// What a worker thread hands back.
 type Job<T> = Arc<Mutex<Option<T>>>;
 
-fn spawn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Job<T> {
+fn try_spawn<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<Job<T>> {
     let job = Arc::new(Mutex::new(None));
     let out = Arc::clone(&job);
     let started = thread::Builder::new().name("Realms".into()).spawn(move || {
@@ -124,10 +126,29 @@ fn spawn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Job<T>
             *slot = Some(result);
         }
     });
-    if let Err(e) = started {
-        log::warn!("Horizon: could not start a Realms worker: {e}");
-    }
-    job
+    started.inspect_err(|e| log::warn!("Horizon: could not start a Realms worker: {e}"))?;
+    Ok(job)
+}
+
+fn spawn<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Job<T> {
+    try_spawn(work).unwrap_or_default()
+}
+
+fn spawn_request<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, RealmsError> + Send + 'static,
+) -> Job<Result<T, RealmsError>> {
+    request_job(try_spawn(work))
+}
+
+// Screens that block navigation until poll consumes a result need one even when
+// the OS refused to start the worker.
+fn request_job<T>(
+    started: std::io::Result<Job<Result<T, RealmsError>>>,
+) -> Job<Result<T, RealmsError>> {
+    started.unwrap_or_else(|e| {
+        let error = RealmsError::Connectivity(e.to_string());
+        Arc::new(Mutex::new(Some(Err(error))))
+    })
 }
 
 fn take<T>(job: &Job<T>) -> Option<T> {
@@ -4120,7 +4141,7 @@ impl Screen {
         *selected = None;
         if let Some(client) = client() {
             let id = server.id;
-            *list_job = Some(spawn(move || client.invite_codes(id)));
+            *list_job = Some(spawn_request(move || client.invite_codes(id)));
         }
     }
 
@@ -4987,7 +5008,7 @@ impl Screen {
                         Some(client) => {
                             let code = code.trim().to_owned();
                             *error = None;
-                            *job = Some(spawn(move || client.redeem_invite_code(&code)));
+                            *job = Some(spawn_request(move || client.redeem_invite_code(&code)));
                         }
                         None => *error = Some(crate::lang::get("horizon.realms.not_signed_in")),
                     }
@@ -5712,17 +5733,17 @@ impl Screen {
                 if self.players_ready()
                     && let SubScreen::Configure { server, .. } = &self.subscreen
                 {
-                    let id = server.id;
                     let codes = SubScreen::InviteCodes {
                         server: server.clone(),
                         codes: None,
-                        list_job: client().map(|client| spawn(move || client.invite_codes(id))),
+                        list_job: None,
                         job: None,
                         error: None,
                         selected: None,
                     };
                     self.players_parent =
                         Some(Box::new(std::mem::replace(&mut self.subscreen, codes)));
+                    self.start_invite_codes();
                 }
                 Outcome::None
             }
@@ -5733,7 +5754,9 @@ impl Screen {
                     && let Some(client) = client()
                 {
                     let id = server.id;
-                    *job = Some(spawn(move || client.create_invite_code(id, true, None)));
+                    *job = Some(spawn_request(move || {
+                        client.create_invite_code(id, true, None)
+                    }));
                 }
                 Outcome::None
             }
@@ -5761,7 +5784,7 @@ impl Screen {
                     && let Some(client) = client()
                 {
                     let code = code.code.clone();
-                    *job = Some(spawn(move || client.delete_invite_code(&code)));
+                    *job = Some(spawn_request(move || client.delete_invite_code(&code)));
                 }
                 Outcome::None
             }
@@ -5805,7 +5828,7 @@ impl Screen {
                         != stored
                             .map(closest_expiration)
                             .unwrap_or(EXPIRATIONS.len() - 1);
-                    *job = Some(spawn(move || {
+                    *job = Some(spawn_request(move || {
                         // `resolveExpirationDate`: a changed choice becomes now + its
                         // duration (epoch millis, `Instant.toEpochMilli`); otherwise the
                         // code keeps the date it had.
@@ -5941,7 +5964,7 @@ impl Screen {
                     && let Some(client) = client()
                 {
                     let code = code.code.clone();
-                    *job = Some(spawn(move || client.delete_invite_code(&code)));
+                    *job = Some(spawn_request(move || client.delete_invite_code(&code)));
                 }
                 Outcome::None
             }
@@ -6050,7 +6073,7 @@ impl Screen {
                             && job.is_none()
                             && let Some(client) = client()
                         {
-                            *job = Some(spawn(move || client.delete_invite_code(&code)));
+                            *job = Some(spawn_request(move || client.delete_invite_code(&code)));
                         }
                     }
                 }
