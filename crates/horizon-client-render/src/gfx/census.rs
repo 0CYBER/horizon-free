@@ -25,6 +25,16 @@ pub struct GpuBlock {
 }
 
 impl Renderer {
+    /// Terrain buffers still in host-visible fallback memory, including sorted indices.
+    pub fn host_terrain_bytes(&self) -> u64 {
+        self.arena.host_bytes()
+            + self
+                .translucent_arena
+                .as_ref()
+                .map_or(0, arena::Arena::host_bytes)
+            + self.sorted_indices.host_bytes()
+    }
+
     /// Sections with GPU buffers, for soak tests watching residency.
     pub fn resident_sections(&self) -> usize {
         self.sections.len()

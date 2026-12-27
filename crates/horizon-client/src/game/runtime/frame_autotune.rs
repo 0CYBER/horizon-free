@@ -2,11 +2,13 @@
 //! (`autotune`) and Dynamic Resolution (`dynamic_resolution`). `SlowdownWatch` only watches: it
 //! logs a frame rate that fell far at unchanged settings.
 
+use super::options::FrameLimit;
 use horizon_client::autotune::GpuCullingAuto;
 use horizon_client::dynamic_resolution::{DynamicResolution, Pace};
 use horizon_client::gfx::Renderer;
 use horizon_client::graphics::{GpuCullingMode, Graphics};
 use horizon_client::perf_overlay::FrameGraph;
+use horizon_client::window::FrameContext;
 use std::collections::VecDeque;
 
 /// One rendered frame of `r`, its CPU and whole time in milliseconds. `settled`: the player is
@@ -83,6 +85,43 @@ pub(super) fn apply_world_post(r: &mut Renderer, g: &Graphics, scale: u32) {
     );
 }
 
+/// Automatic settings need a settled scene. The slowdown watch counts frames that
+/// load terrain too: in flight some terrain is always loading.
+pub(super) fn frame_activity(
+    context: Option<FrameContext>,
+    screen: super::Screen,
+    terrain_loading: impl FnOnce() -> bool,
+    loading_or_overlay: bool,
+) -> (bool, bool) {
+    let in_game = screen == super::Screen::Playing;
+    let settled = in_game && !terrain_loading();
+    let active = in_game && context.is_some_and(|c| playing(c, loading_or_overlay));
+    (settled, active)
+}
+
+/// Background windows, idle players and screens can all change the frame rate.
+fn playing(c: FrameContext, loading_or_overlay: bool) -> bool {
+    c.has_level
+        && !c.has_screen
+        && !loading_or_overlay
+        && c.focused
+        && !c.iconified
+        && c.now_ms - c.latest_input_ms < 60_000
+}
+
+/// Only query the monitor when presentation can wait for it, including a FIFO fallback.
+pub(super) fn synced_refresh(
+    mode: wgpu::PresentMode,
+    refresh: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    match mode {
+        wgpu::PresentMode::Fifo | wgpu::PresentMode::FifoRelaxed | wgpu::PresentMode::AutoVsync => {
+            refresh()
+        }
+        _ => None,
+    }
+}
+
 /// The frame time one verdict covers, in milliseconds.
 const WINDOW_MS: f32 = 10_000.0;
 /// Verdicts kept: ten minutes.
@@ -108,21 +147,23 @@ type Setup = (Graphics, i32, &'static str, [u32; 2], u32, bool);
 #[derive(Default)]
 pub(super) struct SlowdownWatch {
     setup: Option<Setup>,
-    /// The CPU, GPU and waiting times since the last verdict, and the frame time they cover.
-    window: [Vec<f32>; 3],
+    /// Effective frame limit and synchronized display rate in millihertz.
+    pacing: (i32, Option<u32>),
+    /// CPU, GPU, wait and presentation interval since the last verdict.
+    window: [Vec<f32>; 4],
     window_ms: f32,
     /// Each verdict's medians, oldest first.
-    history: VecDeque<[f32; 3]>,
+    history: VecDeque<[f32; 4]>,
     /// The slowdown found, and for how long the passes are timed yet.
     found: Option<(Slowdown, f32)>,
     done: bool,
 }
 
-/// The usual and the present medians of a frame's CPU, GPU and waiting time, in milliseconds.
+/// Usual and current medians of CPU, GPU, wait and presentation interval in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Slowdown {
-    usual: [f32; 3],
-    now: [f32; 3],
+    usual: [f32; 4],
+    now: [f32; 4],
 }
 
 impl SlowdownWatch {
@@ -145,6 +186,9 @@ impl SlowdownWatch {
         &mut self,
         (g, render_distance, dimension, vsync): (&Graphics, i32, &'static str, bool),
         r: &Renderer,
+        auto: &GpuCullingAuto,
+        limit: FrameLimit,
+        refresh: Option<u32>,
         times: Option<(f32, f32)>,
     ) {
         if self.done {
@@ -166,10 +210,31 @@ impl SlowdownWatch {
                 ..Self::default()
             };
         }
+        self.set_pacing(limit.value, refresh);
         let wait_ms = r.last_wait.as_secs_f32() * 1000.0;
         let times = [Some(cpu_ms), r.gpu_times.last().copied(), Some(wait_ms)];
         if let Some(slowdown) = self.observe(times, frame_ms) {
-            log::warn!("Horizon: {}", slowdown_line(slowdown, r));
+            log::warn!(
+                "Horizon: {}",
+                slowdown_line(slowdown, r, limit, g.gpu_culling, auto)
+            );
+        }
+    }
+
+    /// A mod's zero cap skips presentation, so the watch never sees it in `frame`.
+    pub(super) fn mod_skipped(&mut self) {
+        self.set_pacing(0, None);
+    }
+
+    /// A cap can change without a graphics setting changing (a mod or another monitor).
+    /// Keep the sample buffers, but never compare across different pacing.
+    fn set_pacing(&mut self, limit: i32, refresh: Option<u32>) {
+        if self.pacing != (limit, refresh) {
+            self.pacing = (limit, refresh);
+            self.window.iter_mut().for_each(Vec::clear);
+            self.window_ms = 0.0;
+            self.history.clear();
+            self.found = None;
         }
     }
 
@@ -183,11 +248,11 @@ impl SlowdownWatch {
 
     /// One frame's CPU, GPU (where it was read) and waiting time; a slowdown once its passes were
     /// timed.
-    fn observe(&mut self, times: [Option<f32>; 3], frame_ms: f32) -> Option<Slowdown> {
+    fn observe(&mut self, [cpu, gpu, wait]: [Option<f32>; 3], frame_ms: f32) -> Option<Slowdown> {
         if self.done {
             return None;
         }
-        for (window, time) in self.window.iter_mut().zip(times) {
+        for (window, time) in self.window.iter_mut().zip([cpu, gpu, wait, Some(frame_ms)]) {
             window.extend(time);
         }
         if let Some((slowdown, left_ms)) = &mut self.found {
@@ -198,7 +263,7 @@ impl SlowdownWatch {
             // A burst can straddle the three windows and end before capture starts.
             // Keep the one report for a capture that actually measured the slowdown.
             let captured = self.window.each_mut().map(|w| median(w));
-            if !(0..3)
+            if !(0..4)
                 .any(|i| slowdown.is_slow(i, slowdown.now[i]) && slowdown.is_slow(i, captured[i]))
             {
                 self.interrupt();
@@ -228,7 +293,7 @@ impl SlowdownWatch {
         None
     }
 
-    /// The last verdicts against the ones before them, if any of the three times is far slower.
+    /// The last verdicts against the ones before them, if any time is far slower.
     fn slowdown(&self) -> Option<Slowdown> {
         let before = self.history.len().checked_sub(SLOW_WINDOWS)?;
         if before < USUAL_WINDOWS {
@@ -237,15 +302,15 @@ impl SlowdownWatch {
         let of = |range: std::ops::Range<usize>, i: usize| -> Vec<f32> {
             self.history.range(range).map(|m| m[i]).collect()
         };
-        let usual = [0, 1, 2].map(|i| median(&mut of(0..before, i)));
+        let usual = [0, 1, 2, 3].map(|i| median(&mut of(0..before, i)));
         // The quickest of them: every one has to be slow.
-        let now = [0, 1, 2].map(|i| {
+        let now = [0, 1, 2, 3].map(|i| {
             let recent = of(before..self.history.len(), i);
             recent.into_iter().fold(f32::INFINITY, f32::min)
         });
         // A usual time of 0 was never measured.
         let slowdown = Slowdown { usual, now };
-        (0..3)
+        (0..4)
             .any(|i| slowdown.is_slow(i, now[i]))
             .then_some(slowdown)
     }
@@ -267,7 +332,18 @@ fn median(values: &mut [f32]) -> f32 {
 }
 
 /// The log's line: the times, then the slowest passes and what holds memory.
-fn slowdown_line(Slowdown { usual, now }: Slowdown, r: &Renderer) -> String {
+fn slowdown_line(
+    Slowdown { usual, now }: Slowdown,
+    r: &Renderer,
+    limit: FrameLimit,
+    mode: GpuCullingMode,
+    auto: &GpuCullingAuto,
+) -> String {
+    let phase = if mode == GpuCullingMode::Auto {
+        auto.state()
+    } else {
+        "manual"
+    };
     let mb = |bytes: u64| bytes / (1024 * 1024);
     let mut passes = r.own_pass_times();
     passes.extend(r.shader_pass_times());
@@ -295,7 +371,9 @@ fn slowdown_line(Slowdown { usual, now }: Slowdown, r: &Renderer) -> String {
         .map_or("unknown".to_owned(), |b| format!("{} MB", mb(b)));
     format!(
         "the game got much slower at the same settings. Milliseconds a frame, usual -> now: \
-         CPU {:.1} -> {:.1}, GPU {:.1} -> {:.1}, waiting {:.1} -> {:.1}. Slowest GPU passes: {}. \
+         CPU {:.1} -> {:.1}, GPU {:.1} -> {:.1}, waiting {:.1} -> {:.1}, presented {:.1} -> {:.1}. \
+         FPS cap {limit}, present {:?}, GPU culling {mode:?} (enabled {}, phase {phase}, trial {}), \
+         host terrain {} MiB. Slowest GPU passes: {}. \
          Video memory: {video}. Process memory: {resident}",
         usual[0],
         now[0],
@@ -303,6 +381,12 @@ fn slowdown_line(Slowdown { usual, now }: Slowdown, r: &Renderer) -> String {
         now[1],
         usual[2],
         now[2],
+        usual[3],
+        now[3],
+        r.config.present_mode,
+        r.gpu_culling(),
+        phase == "trial",
+        mb(r.host_terrain_bytes()),
         if passes.is_empty() {
             "not timed".to_owned()
         } else {
@@ -313,7 +397,144 @@ fn slowdown_line(Slowdown { usual, now }: Slowdown, r: &Renderer) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::SlowdownWatch;
+    use super::{FrameContext, SlowdownWatch, playing};
+    use horizon_client::window::InactivityFpsLimit;
+
+    const ACTIVE: FrameContext = FrameContext {
+        inactivity: InactivityFpsLimit::Afk,
+        iconified: false,
+        focused: true,
+        exclusive_fullscreen: false,
+        now_ms: 0,
+        latest_input_ms: 0,
+        has_level: true,
+        has_screen: false,
+        has_overlay: false,
+    };
+
+    #[test]
+    fn minimized_window_is_excluded() {
+        let c = FrameContext {
+            iconified: true,
+            ..ACTIVE
+        };
+        assert!(!playing(c, false));
+    }
+
+    #[test]
+    fn unfocused_window_is_excluded() {
+        let c = FrameContext {
+            focused: false,
+            ..ACTIVE
+        };
+        assert!(!playing(c, false));
+    }
+
+    #[test]
+    fn inactivity_limit_is_excluded() {
+        let c = FrameContext {
+            now_ms: 61_000,
+            ..ACTIVE
+        };
+        assert!(!playing(c, false));
+    }
+
+    #[test]
+    fn pause_menu_is_excluded() {
+        let c = FrameContext {
+            has_screen: true,
+            ..ACTIVE
+        };
+        assert!(!playing(c, false));
+    }
+
+    #[test]
+    fn loading_over_play_is_excluded() {
+        assert!(!playing(ACTIVE, true));
+    }
+
+    #[test]
+    fn menu_only_limit_is_excluded() {
+        let c = FrameContext {
+            has_level: false,
+            ..ACTIVE
+        };
+        assert!(!playing(c, false));
+    }
+
+    fn vsync(millihertz: u32) -> Option<u32> {
+        super::synced_refresh(wgpu::PresentMode::Fifo, || Some(millihertz))
+    }
+
+    fn baseline() -> SlowdownWatch {
+        let mut watch = SlowdownWatch::default();
+        watch.set_pacing(260, vsync(240_000));
+        assert_eq!(play(&mut watch, 60, 3.0), 0);
+        watch
+    }
+
+    #[test]
+    fn streaming_terrain_during_flight_allows_confirmation() {
+        let mut watch = baseline();
+        let mut reports = 0;
+        for frame in 0..800 {
+            let streaming = frame % 40 == 0;
+            let (_, active) = super::frame_activity(
+                Some(ACTIVE),
+                crate::game::Screen::Playing,
+                || streaming,
+                false,
+            );
+            if active {
+                reports += usize::from(watch.observe([None; 3], 50.0).is_some());
+            } else {
+                watch.interrupt();
+            }
+        }
+        assert_eq!(reports, 1);
+    }
+
+    #[test]
+    fn mod_skips_between_presentations_preserve_the_warning() {
+        let mut watch = baseline();
+        for _ in 0..400 {
+            watch.mod_skipped();
+            watch.set_pacing(260, vsync(240_000));
+            assert_eq!(watch.observe([None; 3], 104.0), None);
+        }
+        assert_eq!(play(&mut watch, 60, 3.0), 0);
+        assert_eq!(presentations(&mut watch, 56.0), 1);
+    }
+
+    #[test]
+    fn intended_fps_cap_starts_a_new_baseline() {
+        let mut watch = baseline();
+        watch.set_pacing(20, vsync(240_000));
+        assert_eq!(presentations(&mut watch, 50.0), 0);
+    }
+
+    #[test]
+    fn vsync_on_a_slower_monitor_starts_a_new_baseline() {
+        let mut watch = baseline();
+        watch.set_pacing(260, vsync(24_000));
+        assert_eq!(presentations(&mut watch, 1000.0 / 24.0), 0);
+    }
+
+    fn presentations(watch: &mut SlowdownWatch, ms: f32) -> usize {
+        (0..1800)
+            .filter(|_| {
+                watch
+                    .observe([Some(2.0), Some(2.0), Some(1.0)], ms)
+                    .is_some()
+            })
+            .count()
+    }
+
+    #[test]
+    fn slow_presentations_warn_once_even_with_fast_components() {
+        assert!(playing(ACTIVE, false));
+        assert_eq!(presentations(&mut baseline(), 56.0), 1);
+    }
 
     /// `seconds` of frames whose GPU time is `gpu_ms`; how many slowdowns were reported.
     fn play(watch: &mut SlowdownWatch, seconds: u32, gpu_ms: f32) -> usize {
@@ -332,11 +553,14 @@ mod tests {
     fn recovery_before_capture_preserves_the_report_for_a_later_slowdown() {
         let mut watch = SlowdownWatch::default();
         assert_eq!(play(&mut watch, 60, 3.0), 0);
-        for (frames, gpu) in [(49, 3.0), (202, 60.0), (99, 3.0)] {
+        for (frames, gpu) in [(49, 3.0), (202, 60.0), (49, 3.0)] {
             for _ in 0..frames {
                 assert_eq!(watch.observe([None, Some(gpu), None], 100.0), None);
             }
         }
+        assert!(watch.times_passes());
+        // Both the GPU time and the presentation interval recover during capture.
+        assert_eq!(play(&mut watch, 5, 3.0), 0);
         assert!(!watch.times_passes());
         assert_eq!(play(&mut watch, 60, 60.0), 1);
     }

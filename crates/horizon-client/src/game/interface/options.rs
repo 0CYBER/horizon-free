@@ -979,8 +979,8 @@ impl Game<'_> {
     }
     /// `FramerateLimitTracker.getFramerateLimit`: the Max Framerate option,
     /// throttled when minimised, idle, or in a menu without a world.
-    pub(super) fn framerate_limit_and_cap(&self) -> FrameLimit {
-        let context = FrameContext {
+    pub(super) fn frame_context(&self) -> FrameContext {
+        FrameContext {
             inactivity: if self.settings.inactivity_fps_limit == "minimized" {
                 InactivityFpsLimit::Minimized
             } else {
@@ -1001,7 +1001,10 @@ impl Game<'_> {
             has_level: self.title.is_none(),
             has_screen: self.title.is_some() || self.screen != super::Screen::Playing,
             has_overlay: false,
-        };
+        }
+    }
+
+    pub(super) fn framerate_limit_and_cap(&self, context: FrameContext) -> FrameLimit {
         resolve_framerate_limit(
             framerate_limit(self.settings.max_fps as i32, context),
             |limit| {
@@ -1024,14 +1027,14 @@ impl Game<'_> {
     /// throttled when minimised, idle, or in a menu without a world.
     #[allow(dead_code)]
     pub(super) fn framerate_limit(&self) -> i32 {
-        self.framerate_limit_and_cap().value
+        self.framerate_limit_and_cap(self.frame_context()).value
     }
     /// The limit and cap source this frame's draw was answered with, asking only when no draw has
     /// answered yet: splitscreen pacing and the debug overlay reuse the draw's answer, so a
     /// stateful listener is asked once per frame and its chosen answer (even `0`) is the one paced.
     pub(super) fn frame_limit_and_cap_answer(&self) -> FrameLimit {
         self.framerate_limit_answer
-            .unwrap_or_else(|| self.framerate_limit_and_cap())
+            .unwrap_or_else(|| self.framerate_limit_and_cap(self.frame_context()))
     }
     /// The limit this frame's draw was answered with (see `frame_limit_and_cap_answer`).
     pub(super) fn frame_limit_answer(&self) -> i32 {

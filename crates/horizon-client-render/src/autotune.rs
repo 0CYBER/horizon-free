@@ -142,16 +142,15 @@ impl GpuCullingAuto {
             return None;
         }
         let cpu = median(&mut self.cpu);
-        // A GPU that can't be timed leaves nothing to compare with: Auto stays as it is.
         let gpu = (self.gpu.len() >= WINDOW / 4).then(|| median(&mut self.gpu));
         let frame = median(&mut self.frame);
         self.cpu.clear();
         self.gpu.clear();
         self.frame.clear();
-        self.verdict(cpu, gpu?, frame)
+        self.verdict(cpu, gpu, frame)
     }
 
-    fn verdict(&mut self, cpu: f32, gpu: f32, frame: f32) -> Option<bool> {
+    fn verdict(&mut self, cpu: f32, gpu: Option<f32>, frame: f32) -> Option<bool> {
         if self.settling > 0 {
             self.settling -= 1;
             return None;
@@ -159,6 +158,7 @@ impl GpuCullingAuto {
         match self.state {
             State::Kept => None,
             State::Watching => {
+                let gpu = gpu?;
                 if self.clock_ms < self.retry_at_ms {
                     return None;
                 }
@@ -181,8 +181,10 @@ impl GpuCullingAuto {
                 Some(true)
             }
             State::Trial => {
-                if cpu.max(gpu) < self.before * KEEP_BELOW
-                    && frame <= self.before_frame * FRAME_HOLDS
+                // A slower whole frame rules the trial out even if GPU readbacks
+                // stopped after the switch. Otherwise wait for a measured comparison.
+                if frame <= self.before_frame * FRAME_HOLDS
+                    && cpu.max(gpu?) < self.before * KEEP_BELOW
                 {
                     self.state = State::Kept;
                     return None;
@@ -384,6 +386,21 @@ mod tests {
         assert_eq!(window(&mut auto, 1.4, 1.8), None);
         assert_eq!(auto.state(), "kept");
         assert!(auto.on());
+    }
+
+    #[test]
+    fn slow_trial_without_gpu_timestamps_returns_to_cpu_culling() {
+        let mut auto = GpuCullingAuto::with_integrated(true);
+        timed(&mut auto, 3.0, 2.8, 3.33);
+        assert_eq!(timed(&mut auto, 3.0, 2.8, 3.33), Some(true));
+        // Readbacks stop after the switch. The whole frame still shows the regression.
+        for _ in 0..12_000 {
+            if auto.observe(2.0, None, 56.0) == Some(false) {
+                assert!(!auto.on());
+                return;
+            }
+        }
+        panic!("still running an unmeasured, slower trial after eleven minutes");
     }
 
     #[test]

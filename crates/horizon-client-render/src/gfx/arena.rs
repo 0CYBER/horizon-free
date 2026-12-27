@@ -374,6 +374,15 @@ impl Arena {
             })
             .sum()
     }
+    /// Current spill buffers only. Sources and looks are allocated separately.
+    pub fn host_bytes(&self) -> u64 {
+        self.pages
+            .iter()
+            .flatten()
+            .filter(|p| p.host)
+            .map(|p| p.buffer.size())
+            .sum()
+    }
     /// The most vertices a page holds.
     pub fn page_vertices(&self) -> u64 {
         self.page_limit
@@ -2307,6 +2316,7 @@ mod tests {
         let (page, start) = alloc(&mut arena, &device, &queue, GRAIN).unwrap();
         queue.write_buffer(arena.buffer(page), start * 4, &7u32.to_le_bytes());
         arena.video_memory_full = true;
+        assert_eq!(arena.host_bytes(), 0);
         // The full page can't grow in video memory: it moves to system
         // memory with its contents, and new ranges come from there.
         let (grown, next) = alloc(&mut arena, &device, &queue, GRAIN).unwrap();
@@ -2324,6 +2334,9 @@ mod tests {
         // Compaction never moves terrain into a page in system memory.
         assert!(arena.pages[page as usize].as_ref().unwrap().host);
         assert_eq!(arena.alloc_moved(GRAIN), None);
+        assert_eq!(arena.host_bytes(), arena.buffer(page).size());
+        arena.clear();
+        assert_eq!(arena.host_bytes(), 0);
     }
 
     /// When video memory is full and the arena spills, a closing host page

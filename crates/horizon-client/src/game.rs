@@ -11873,16 +11873,18 @@ impl Game<'_> {
                     }
                     let ticked = Instant::now();
                     self.flush_immediate_meshes();
-                    let framerate_limit = if exporting {
-                        options::FrameLimit::UNLIMITED
+                    let context = (!exporting).then(|| self.frame_context());
+                    let framerate_limit = if let Some(context) = context {
+                        self.framerate_limit_and_cap(context)
                     } else {
-                        self.framerate_limit_and_cap()
+                        options::FrameLimit::UNLIMITED
                     };
                     self.framerate_limit_answer = Some(framerate_limit);
                     let rendered = if exporting {
                         self.shader_overlay_frame = false;
                         self.export.is_some() && self.export_draw()
                     } else if self.skips_render(framerate_limit.value) {
+                        self.slowdown.mod_skipped();
                         false
                     } else {
                         self.render_and_flip(elapsed)?
@@ -11918,7 +11920,21 @@ impl Game<'_> {
                         .profiler
                         .frame(self.debug, now.elapsed(), &frame_spans);
                     let mut perf_times = None;
-                    let overlay = self.screen_over_playing();
+                    let (settled, playing) = frame_autotune::frame_activity(
+                        context,
+                        self.screen,
+                        || self.streaming.terrain_loading(),
+                        self.screen_over_playing()
+                            || self.remote_screen_up()
+                            || self.integrated_starting.is_some()
+                            || self.pending_entry.is_some()
+                            || self.pack_reload.is_some(),
+                    );
+                    let refresh = self.renderer.as_ref().filter(|_| playing).and_then(|r| {
+                        frame_autotune::synced_refresh(r.config.present_mode, || {
+                            self.debug_refresh_rate()
+                        })
+                    });
                     if let Some(r) = self.renderer.as_mut() {
                         let cpu = now.elapsed().saturating_sub(r.last_wait);
                         horizon_threads::work::tick_end(cpu.as_nanos() as u64);
@@ -11933,8 +11949,6 @@ impl Game<'_> {
                                     ms(r.last_wait),
                                 );
                             }
-                            let settled =
-                                self.screen == Screen::Playing && !self.streaming.terrain_loading();
                             if !exporting && let Some(presented) = presented_elapsed {
                                 frame_autotune::observe(
                                     &self.settings.horizon,
@@ -11948,15 +11962,6 @@ impl Game<'_> {
                             if self.title.is_some() {
                                 self.slowdown.leave_world();
                             }
-                            // Idle or in the background the frame limit is lower, and a GPU that
-                            // rests lowers its clocks. Frames that load terrain count: in flight
-                            // some always loads.
-                            let counts = !exporting
-                                && self.title.is_none()
-                                && !overlay
-                                && self.screen == Screen::Playing
-                                && self.focused
-                                && self.last_input.elapsed() < Duration::from_secs(60);
                             self.slowdown.frame(
                                 (
                                     &self.settings.horizon,
@@ -11965,8 +11970,11 @@ impl Game<'_> {
                                     self.settings.vsync,
                                 ),
                                 r,
+                                &self.gpu_culling_auto,
+                                framerate_limit,
+                                refresh,
                                 presented_elapsed
-                                    .filter(|_| counts)
+                                    .filter(|_| playing)
                                     .map(|presented| (ms(cpu), ms(presented))),
                             );
                             // The frame's CPU, phase and block-entity series align with its
