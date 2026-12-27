@@ -63,6 +63,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(answers), 1)
         self.assertEqual(answers, ["The set is empty: the Nightly is main alone."])
 
+    def test_past_the_days_builds_the_council_can_still_empty_the_set(self):
+        held = {"prs": [ns.entry(pr(1), "kacpherek", NOW), ns.entry(pr(2), "kacpherek", NOW)], "blocked": []}
+        for body, author, left in (("/nightly clear", "ludovic111", []), ("/nightly remove 1", "ludovic111", [2]),
+                                   ("/nightly clear", "kacpherek", None), ("/nightly add 3", "ludovic111", None),
+                                   ("/nightly dry-run 1", "ludovic111", None)):
+            with self.subTest(body=body, author=author), \
+                    mock.patch.object(ns, "read_reviewers", return_value=listing("kacpherek")), \
+                    mock.patch.object(ns, "builds_today", return_value=["b"] * ns.MAX_BUILDS_PER_DAY), \
+                    mock.patch.object(ns, "dispatch", side_effect=AssertionError("built")), \
+                    mock.patch.object(ns, "update_state") as update:
+                saved = []
+                update.side_effect = lambda change, token: saved.append(change(held, "")[0])
+                answers = self.run_command(body, author)
+                self.assertEqual([[e["number"] for e in state["prs"]] for state in saved], [] if left is None else [left])
+                self.assertEqual(len(answers), 1)
+                self.assertIn("12 Nightly builds today already", answers[0])
+                self.assertEqual(left is not None, "Saved, but no build started" in answers[0])
+
 
 class NoReviewNeededTests(unittest.TestCase):
     """Ludovic, 2026-10-30, at the Team's request: a Nightly takes any open pull request to main, reviewed or not."""
@@ -225,6 +243,16 @@ class RefusalTests(unittest.TestCase):
                      "crates/horizon-server/src/main.rs"):
             self.assertFalse(ns.guarded(path, PATTERNS), path)
         self.assertTrue(ns.guarded("tools/ci/x.py", ns.guarded_patterns("")))  # even without CODEOWNERS
+
+    def test_another_case_of_a_guarded_path_is_guarded(self):
+        for path in ("tools/CI/nightly_set.py", ".GITHUB/workflows/ci.yml", "crates/Horizon-Release-Sign/src/lib.rs",
+                     "launcher/SRC/backend.rs"):
+            self.assertTrue(ns.guarded(path, PATTERNS), path)
+            self.assertTrue(ns.guarded(path, ns.guarded_patterns("")), path)
+        for path, rule in (("PACKAGES/a/x.rs", "/packages/**/*.RS"), ("nested/Logs/today.txt", "**/logs"),
+                           ("docs/Notes/a.md", "docs/notes")):
+            self.assertTrue(ns.guarded(path, ns.guarded_patterns(f"{rule} @council\n")), path)
+        self.assertFalse(ns.guarded("Tools/CI.py", PATTERNS))
 
     def test_the_sdk_and_self_update_code_and_the_build_setup_are_guarded(self):
         # Siblings of the single files CODEOWNERS named first: they verify SDKs, install the launcher's own

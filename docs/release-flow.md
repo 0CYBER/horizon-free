@@ -1046,13 +1046,13 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
   2026-10-27), and lists each in its summary. It never deletes the newest build, a build a published `nightly` or
   `nightly-<date>` release points to, or any other branch (`nightly.py prune-builds`).
 - **Refused.** A pull request that changes a path CODEOWNERS gives to the council (`.github/`, `tools/ci/`, the
-  signing and update code, `launcher/src/backend.rs`, `launcher/links.json`…), more than 30 in a set, and more than
+  signing and update code, `launcher/src/backend.rs`, `launcher/links.json`…), in any upper or lower case, more than 30 in a set, and more than
   12 builds a day (the scheduled one always runs; 6 until 2026-10-28).
 - **No repository role.** Reviewers need no permission on the repository: the list file and the workflow are the
   whole of it.
 - **The council stays in charge.**
-  - A council member's `/nightly clear` or `/nightly remove` always applies. A pull request the council removed can
-    only come back when a council member adds it.
+  - A council member's `/nightly clear` or `/nightly remove` always applies. Past the day's 12 builds it saves the
+    set and starts no build. A pull request the council removed can only come back when a council member adds it.
   - A one-line pull request removing a login from `.github/trusted-reviewers.txt` revokes it as soon as it merges
     (the council reviews the file under CODEOWNERS).
   - A line `paused` in that file stops every reviewer's `/nightly` (and triage commands); the council's still work.
