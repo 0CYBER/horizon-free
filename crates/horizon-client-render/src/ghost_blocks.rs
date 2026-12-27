@@ -48,6 +48,9 @@ struct Ghost {
     /// stored light is that of the inside of the server's block (none, in stone), so a mesh job
     /// gives the cell the light that comes in from around it.
     opened: Option<u8>,
+    /// Whether the local player's crosshair reads this ghost in place of the world's block
+    /// ([`World::set_ghost_targeting`]).
+    targeted: bool,
 }
 
 /// The ghosts of one section, by cell.
@@ -112,6 +115,8 @@ struct ColumnGhosts {
     /// The sections with opened ghosts.
     opened: SectionMask,
     count: usize,
+    /// How many of them the local player's crosshair reads.
+    targeted: usize,
 }
 
 impl ColumnGhosts {
@@ -144,6 +149,8 @@ pub struct GhostBlocks {
     /// The sections where the light in opened ghosts may have changed, since
     /// [`World::remesh_opened_ghosts`].
     relit: FxHashMap<(i32, i32), SectionMask>,
+    /// How many ghosts the local player's crosshair reads.
+    targeted: usize,
 }
 
 impl GhostBlocks {
@@ -187,6 +194,10 @@ impl GhostBlocks {
             column.sections.remove(&(index as u8));
         }
         column.count = column.count + usize::from(ghost.is_some()) - usize::from(old.is_some());
+        let targeted =
+            |ghost: Option<Ghost>| usize::from(ghost.is_some_and(|ghost| ghost.targeted));
+        column.targeted = column.targeted + targeted(ghost) - targeted(old);
+        self.targeted = self.targeted + targeted(ghost) - targeted(old);
         if column.count == 0 {
             self.columns.remove(&key);
         }
@@ -517,11 +528,12 @@ impl World {
             return true;
         }
         let through = dampening(state);
+        let (x, z) = self.stored_column(x, z);
         let ghost = Ghost {
             state,
             opened: (through < dampening(server)).then_some(through),
+            targeted: self.ghosts.ghost([x, y, z]).is_some_and(|g| g.targeted),
         };
-        let (x, z) = self.stored_column(x, z);
         self.put_ghost([x, y, z], Some(ghost));
         true
     }
@@ -533,6 +545,40 @@ impl World {
         }
         let (x, z) = self.stored_column(x, z);
         self.put_ghost([x, y, z], None)
+    }
+
+    /// Has the local player's crosshair read the ghost at `pos` in place of the world's block,
+    /// or not. Drawing is unchanged. False when no ghost is there.
+    pub fn set_ghost_targeting(&mut self, [x, y, z]: [i32; 3], targeted: bool) -> bool {
+        if self.ghosts.is_empty() {
+            return false;
+        }
+        let (x, z) = self.stored_column(x, z);
+        let Some(mut ghost) = self.ghosts.ghost([x, y, z]) else {
+            return false;
+        };
+        if ghost.targeted != targeted {
+            ghost.targeted = targeted;
+            Arc::make_mut(&mut self.ghosts).put([x, y, z], Some(ghost));
+        }
+        true
+    }
+
+    /// Whether any ghost is one the local player's crosshair reads.
+    #[inline]
+    pub fn has_targeted_ghosts(&self) -> bool {
+        self.ghosts.targeted != 0
+    }
+
+    /// The state of the ghost at `pos` that the local player's crosshair reads.
+    #[inline]
+    pub fn targeted_ghost_at(&self, [x, y, z]: [i32; 3]) -> Option<BlockStateId> {
+        if self.ghosts.targeted == 0 {
+            return None;
+        }
+        let (x, z) = self.stored_column(x, z);
+        let ghost = self.ghosts.ghost([x, y, z])?;
+        ghost.targeted.then_some(ghost.state)
     }
 
     /// Whether the ghost at a stored position changed; what draws it is queued to be meshed again.
@@ -566,6 +612,7 @@ impl World {
             return;
         };
         ghosts.revision += 1;
+        ghosts.targeted -= ended.targeted;
         for section in ended.opened.iter() {
             ghosts.relight(column, section);
             if self.shape.sky_light {

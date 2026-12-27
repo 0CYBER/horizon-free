@@ -130,7 +130,7 @@ impl Game<'_> {
             return;
         };
         let [x, y, z] = hit.pos;
-        let state = self.world.block(x, y, z);
+        let state = self.crosshair_state(hit.pos);
         let facts = self.res.facts().get(state);
         let offset = match facts.outline_offset {
             true => self.pack.context.tables.offset(state, x, z),

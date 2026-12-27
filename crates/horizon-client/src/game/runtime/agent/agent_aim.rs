@@ -10,7 +10,10 @@ impl Game<'_> {
     ) -> Result<[i32; 3]> {
         let eye = self.eye_position().ok_or("no player")?;
         let centre = pos.map(|v| f64::from(v) + 0.5);
-        let boxes = self.outline_boxes(pos);
+        let state = self.crosshair_state(pos);
+        let boxes: Vec<_> = self
+            .outline_boxes_iter(&self.world, state, &self.be_anims, pos, true)
+            .collect();
         let mut targets: Vec<([f64; 6], [i32; 3])> = Vec::with_capacity(boxes.len() * 6);
         for b in &boxes {
             if let Some(f) = face {
@@ -33,7 +36,7 @@ impl Game<'_> {
                 let point = aim_face_point(&b, f, frac);
                 let (yaw, pitch) = yaw_pitch(eye, point);
                 let dir = crate::game::view_vector(yaw, pitch);
-                let hit = self.clip_ray(eye, dir, self.reach());
+                let hit = self.clip_crosshair_ray(eye, dir, self.reach());
                 if let Some(hit) = &hit
                     && hit.pos == pos
                     && (face.is_none() || hit.face == f)
@@ -58,11 +61,7 @@ impl Game<'_> {
             .into());
         }
         if let Some(p) = in_the_way {
-            let name = &self
-                .res
-                .facts()
-                .get(self.world.block(p[0], p[1], p[2]))
-                .name;
+            let name = &self.res.facts().get(self.crosshair_state(p)).name;
             return Err(format!(
                 "no face of block {pos:?} is visible from here: {name} at {p:?} is in the way"
             )
@@ -99,5 +98,23 @@ mod tests {
         let west = aim_face_point(&top_slab, [-1, 0, 0], 0.99);
         let t_west = 0.3 / (west[0] - (-0.3));
         assert!(2.62 + t_west * (west[1] - 2.62) < 1.0);
+    }
+
+    /// `horizon-ctl` aims at what the crosshair reads: a marked ghost over the server's air.
+    #[test]
+    #[ignore = "daily"]
+    fn a_marked_ghost_over_air_is_a_target_for_aim_block() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            (game.world.chunks).insert((0, 0), std::sync::Arc::new(chunk));
+            let at = horizon_core::geometry::Vec3::new(8.5, 64.0, 8.5);
+            game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
+            let pos = [10, 65, 8];
+            let stone = game.pack.assets.registry.default_state("minecraft:stone");
+            assert!(game.world.set_ghost(pos, stone.unwrap(), |_| 0));
+            assert!(game.aim_block_impl(pos, None).is_err(), "a picture");
+            assert!(game.world.set_ghost_targeting(pos, true));
+            assert_eq!(game.aim_block_impl(pos, None).unwrap(), [-1, 0, 0]);
+        });
     }
 }

@@ -428,6 +428,12 @@ impl Game<'_> {
     /// spear's 4.5 blocks), with the item the keys select (attribute
     /// swapping a spear's reach onto a mace).
     pub(super) fn pick_tick_targets(&mut self) {
+        self.tick_selected = self.selected;
+        self.cache_tick_targets();
+        self.select_queued_hotbar();
+    }
+    /// The block and mob the tick's clicks act on, with the selected item.
+    pub(in crate::game) fn cache_tick_targets(&mut self) {
         let hit = self.pick();
         self.tick_hit.set(Some(hit));
         self.tick_mob = None;
@@ -449,12 +455,16 @@ impl Game<'_> {
                 self.tick_hit.set(Some(None));
             }
         }
+        self.tick_mob = Some(self.tick_mob_pick());
+    }
+    /// The mob the tick's clicks act on: within the held item's `attack_range`, else the
+    /// entity reach. Read while no tick's mob is cached.
+    pub(in crate::game) fn tick_mob_pick(&self) -> Option<(usize, f64, [f64; 3])> {
         let mob = match self.active_attack_range() {
             Some(range) => self.attack_range_pick(&range),
             None => None,
         };
-        self.tick_mob = Some(mob.unwrap_or_else(|| self.mob_hit()));
-        self.select_queued_hotbar();
+        mob.unwrap_or_else(|| self.mob_hit())
     }
     /// `handleKeybinds`' number keys (`keyHotbarSlots[i].consumeClick`).
     ///
@@ -561,7 +571,7 @@ impl Game<'_> {
             let length = from.distance_squared(to).sqrt();
             let d = to.subtract(from).scale(1.0 / length);
             (length > 0.0)
-                .then(|| self.clip_ray([from.x, from.y, from.z], [d.x, d.y, d.z], length))
+                .then(|| self.clip_crosshair_ray([from.x, from.y, from.z], [d.x, d.y, d.z], length))
                 .flatten()
                 .map(|hit| Vec3::new(hit.point[0], hit.point[1], hit.point[2]))
         };
@@ -1222,7 +1232,9 @@ impl Game<'_> {
                 let length = from.distance_squared(to).sqrt();
                 let d = to.subtract(from).scale(1.0 / length);
                 (length > 0.0)
-                    .then(|| self.clip_ray([from.x, from.y, from.z], [d.x, d.y, d.z], length))
+                    .then(|| {
+                        self.clip_crosshair_ray([from.x, from.y, from.z], [d.x, d.y, d.z], length)
+                    })
                     .flatten()
                     .map(|hit| Vec3::new(hit.point[0], hit.point[1], hit.point[2]))
             };

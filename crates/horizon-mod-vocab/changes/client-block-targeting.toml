@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::ClientBlocksClientHost::client_set_block_targeting",
+]
+why = "Additive client host method client_set_block_targeting(pos, targeting) -> bool has the local player's crosshair read a ghost block (#29324)."
+migrate = "Additive method. Ghost blocks stay pictures unless a mod asks."

@@ -260,7 +260,7 @@ stay, and a nether portal still spins the view as strongly as the portal is.
 
 `ClientHost::client_set_block(pos, state)` draws `state` where the server has another block, for this
 client only (a ghost block), and `client_reset_block(pos)` draws the server's block again. Only the
-picture changes:
+picture changes, unless the mod also asks for [targeting](#clicking-through-ghost-blocks):
 
 | Shows the ghost | Keeps the server's block |
 | --- | --- |
@@ -280,6 +280,39 @@ login, respawn or change of level. Set it again from `client_block_changed` or `
 keep it. Both calls return `false` when nothing was done: `client_set_block` without a server
 connection, for a position that is not loaded or a state the client does not know, `client_reset_block`
 where there is no ghost.
+
+### Clicking through ghost blocks
+
+`ClientHost::client_set_block_targeting(pos, true)` has the local player's crosshair read the ghost at
+`pos` in place of the server's block, so a mod can hide a block and let the player click what is behind
+it. `false` goes back. It is asked per ghost: a new ghost starts without it, and the mark ends with the
+ghost. Setting another state where a marked ghost is changes that ghost, which stays marked. An air
+ghost lets the look pass through; another state is picked by its own outline shape.
+
+| Reads a marked ghost | Reads the server's block |
+| --- | --- |
+| The crosshair and the block outline, so what attacking, using and pick block aim at | Movement and collision |
+| Which entities are in view: one behind a marked air ghost can be picked, attacked and used | Block reads and clips by mods, and the state the mod crosshair target reports |
+| | Buckets, bottles, boats, spawn eggs and a brush's strokes (they trace their own ray), the F3 targeted block |
+
+Only the pick changes. The click goes to the server's block at the picked position, with the usual
+packet and prediction, and the server checks reach as always. A marked ghost of another state (a button
+drawn over air) is picked, but the click acts on what the server has there; where that is air or a
+fluid, attacking it is a miss.
+
+A server answers a use of a block by sending that block and the one against the face used again. When a
+ghost stands against the face you clicked, that ends it, even if the server's block there has not
+changed (so `client_block_changed` stays silent). Set the ghost and the mark again to keep it; doing
+both every tick is enough:
+
+```rust,ignore
+// In `client_tick_post`, for each block the mod hides.
+if let Some(air) = host.block_state_id("minecraft:air")
+    && host.client_set_block(pos, air)
+{
+    host.client_set_block_targeting(pos, true);
+}
+```
 
 ## Skipping or changing the totem animation
 

@@ -2436,6 +2436,8 @@ struct Game<'a> {
     /// (`LocalPlayer.raycastHitResult`: a spear's `attack_range`), before the
     /// tick's number keys change it.
     tick_mob: Option<Option<(usize, f64, [f64; 3])>>,
+    /// The hotbar slot the tick's pick read, before its number keys selected another.
+    tick_selected: usize,
     /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
     hotbar_presses: horizon_client::input_queue::InputQueue<(u64, usize)>,
     /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
@@ -2872,7 +2874,12 @@ impl Game<'_> {
         if !self.res.behaviours().is_shulker_box(state) {
             return None;
         }
-        let progress = anims.shulkers.get(&pos).map_or(0.0, |s| s.progress);
+        // A ghost marked for targeting is drawn at rest, whatever lid the block it covers has.
+        let progress = if self.world.targeted_ghost_at(pos) == Some(state) {
+            0.0
+        } else {
+            anims.shulkers.get(&pos).map_or(0.0, |s| s.progress)
+        };
         let facing = self
             .pack
             .assets
@@ -9565,13 +9572,13 @@ impl Game<'_> {
                 .as_ref()
                 .filter(|h| self.block_outline_allowed(h))
                 .filter(|h| {
-                    let state = self.world.block(h.pos[0], h.pos[1], h.pos[2]);
+                    let state = self.crosshair_state(h.pos);
                     let mut canceled = false;
                     self.native_block_highlight(h.pos, state, alpha as f32, &mut canceled);
                     !canceled
                 })
                 .map(|h| {
-                    let state = self.world.block(h.pos[0], h.pos[1], h.pos[2]);
+                    let state = self.crosshair_state(h.pos);
                     let f = self.res.facts().get(state);
                     outline_after_terrain = self
                         .pack
@@ -9859,8 +9866,7 @@ impl Game<'_> {
                 spectator_hit.or_else(|| self.pick())
             };
             pack_inputs.selected_block = selected_hit.map(|hit| {
-                let [x, y, z] = hit.pos;
-                let state = self.world.block(x, y, z);
+                let state = self.crosshair_state(hit.pos);
                 (hit.pos, Self::block_particle_layer(&self.pack, state))
             });
         }
@@ -12918,6 +12924,7 @@ impl<'a> Game<'a> {
             forced_hit: None,
             tick_hit: Default::default(),
             tick_mob: None,
+            tick_selected: 0,
             hotbar_presses: horizon_client::input_queue::InputQueue::new(hand::HOTBAR_PRESSES),
             physical_hotbar_presses: horizon_client::input_queue::HotbarQueue::new(
                 hand::PHYSICAL_HOTBAR_PRESSES,

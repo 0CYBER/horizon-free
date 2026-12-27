@@ -31,7 +31,7 @@ impl Game<'_> {
             return Some(hit);
         }
         let (origin, dir) = self.aim()?;
-        self.clip_ray(
+        self.clip_crosshair_ray(
             origin,
             dir,
             self.block_interaction_range()
@@ -72,13 +72,27 @@ impl Game<'_> {
         dir: [f64; 3],
         reach: f64,
     ) -> Option<Hit> {
+        self.clip_targeting_ray_over(origin, dir, reach, true)
+    }
+    /// [`Self::clip_targeting_ray`], reading marked ghosts only where `ghosts`.
+    pub(super) fn clip_targeting_ray_over(
+        &self,
+        origin: [f64; 3],
+        dir: [f64; 3],
+        reach: f64,
+        ghosts: bool,
+    ) -> Option<Hit> {
         if !self.native_window() || !self.targeting().pick_liquids {
-            return self.clip_ray(origin, dir, reach);
+            return if ghosts {
+                self.clip_crosshair_ray(origin, dir, reach)
+            } else {
+                self.clip_ray(origin, dir, reach)
+            };
         }
         use horizon_core::geometry::Vec3;
         use horizon_world::world_ray::{RayBlockMode, RayFluidMode, clip_world};
         // Boat placement already supplies the block outlines and real fluid shapes.
-        let mut rays = super::boats::OutlineFluidRay(self);
+        let mut rays = super::boats::OutlineFluidRay(self, ghosts);
         let start = Vec3::new(origin[0], origin[1], origin[2]);
         let end = Vec3::new(
             origin[0] + dir[0] * reach,
@@ -150,7 +164,7 @@ impl Game<'_> {
         }
         if distance > 0.0 && !self.targeting().hit_through_walls {
             let dir = std::array::from_fn(|i| (point[i] - eye[i]) / distance);
-            if self.clip_ray(eye, dir, distance).is_some() {
+            if self.clip_crosshair_ray(eye, dir, distance).is_some() {
                 return None;
             }
         }

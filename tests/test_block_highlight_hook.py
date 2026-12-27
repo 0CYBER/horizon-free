@@ -57,6 +57,7 @@ impl Game {
         self.calls.set(self.calls.get()+1); *canceled = self.cancel;
     }
     fn pick(&self) -> Option<Hit> { self.hit }
+    fn crosshair_state(&self, [x, y, z]: [i32; 3]) -> BlockStateId { self.world.block(x, y, z) }
     fn spectator(&self) -> bool { self.spectator }
     fn may_build(&self) -> bool { false }
     fn entity_targeted(&self) -> bool { self.entity }

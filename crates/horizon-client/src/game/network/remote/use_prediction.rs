@@ -356,7 +356,7 @@ impl Game<'_> {
             let aim = if &*stack.item == "minecraft:bucket" {
                 self.bucket_hit()
             } else {
-                self.pick()
+                self.pick_without_ghosts()
             };
             if !aim.is_some_and(|hit| self.can_place_on_in_adventure(hit.pos)) {
                 return (false, None, Vec::new());
@@ -389,7 +389,7 @@ impl Game<'_> {
         let Some((content, sound, _)) = self.predicted_bucket_contents(stack) else {
             return (false, None, Vec::new());
         };
-        let Some(hit) = self.pick() else {
+        let Some(hit) = self.pick_without_ghosts() else {
             return (false, None, Vec::new());
         };
         let target = self.bucket_target(content, &hit);
@@ -462,7 +462,7 @@ impl Game<'_> {
             let fluid_hit = self.pick_fluid();
             // pick_fluid steps through waterlogged blocks, but their water is
             // a source the SOURCE_ONLY ray stops at (and a BucketPickup).
-            if let Some(hit) = self.pick()
+            if let Some(hit) = self.pick_without_ghosts()
                 && facts(hit.pos).waterlogged
             {
                 let eye = self.aim().map_or(hit.point, |(eye, _)| eye);
@@ -491,7 +491,7 @@ impl Game<'_> {
             return !self.may_build() || !source(None);
         }
         if horizon_client::items::bucket_contents(id).is_some() {
-            return !self.may_build() || self.pick().is_none();
+            return !self.may_build() || self.pick_without_ghosts().is_none();
         }
         if id == "minecraft:glass_bottle" {
             // A dragon's breath cloud never counts here: its owner is not
@@ -749,7 +749,7 @@ impl Game<'_> {
             .is_some_and(|s| &*s.item == "minecraft:brush")
         {
             let elapsed = ticks + 1;
-            let hit = self.pick().filter(|_| in_hand);
+            let hit = self.pick_without_ghosts().filter(|_| in_hand);
             if let Some(hit) = &hit
                 && elapsed % 10 == 5
             {

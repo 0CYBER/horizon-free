@@ -10,6 +10,7 @@ pub trait ClientBlocksClientHost {
     /// reads by the game and by mods, predicted changes, block entities, light and the terrain
     /// kept for later all go on with the server's block, and nothing is sent. The player walks
     /// through a ghost where the server has air and is stopped by the block an air ghost hides.
+    /// [`Self::client_set_block_targeting`] has the crosshair and outline read a ghost instead.
     ///
     /// The ghost is lit by the light the world has at `pos`, and changes none of it (a shader pack
     /// or ray tracing that finds its own light sources finds a ghost torch too). Where it lets
@@ -40,4 +41,33 @@ pub trait ClientBlocksClientHost {
     /// has none (it was never set, or has ended since).
     #[access(WorldOnly)]
     fn client_reset_block(&mut self, _pos: [i32; 3]) -> bool;
+    /// Side: client.
+    /// For a client mod: has the local player's crosshair read the ghost block at `pos`
+    /// ([`Self::client_set_block`]) in place of the server's block, or, with `false`, the
+    /// server's block again. Through an air ghost the look passes on, so a click reaches the
+    /// block behind; another state is picked by its own outline shape. A new ghost starts
+    /// without it, so a preview stays a picture.
+    ///
+    /// The block outline is drawn for what the crosshair picks, and attacking, using and pick
+    /// block act on it: on the server's block at that position, as always. So a click on a
+    /// marked ghost of another state acts on the server's block in that place; where the
+    /// server has air or a fluid, attacking it is a miss.
+    /// The mod crosshair target gives the picked position with the server's state. An entity
+    /// behind a marked air ghost can be picked, attacked and used like one behind air. The
+    /// server checks reach, as always; no packet says anything about the ghost.
+    ///
+    /// Movement, collision, block reads and clips by mods, the items that trace their own ray
+    /// (buckets, bottles, boats, spawn eggs, a brush's strokes) and the F3 targeted block use
+    /// the server's block.
+    ///
+    /// The mark ends with the ghost, and not before: [`Self::client_set_block`] with another
+    /// state where a marked ghost is changes that ghost, which stays marked. A server answers a use of a block by sending that block
+    /// and the one against the face used again, which is often the ghost in front of it, and
+    /// that ends the ghost (`client_block_changed` does not hear the same state sent again).
+    /// To keep it, set the ghost and the mark again: calling both every client tick does.
+    ///
+    /// True when `pos` has a ghost that now does as asked. False, with nothing changed, when
+    /// `pos` has no ghost.
+    #[access(WorldOnly)]
+    fn client_set_block_targeting(&mut self, _pos: [i32; 3], _targeting: bool) -> bool;
 }

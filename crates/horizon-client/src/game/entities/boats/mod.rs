@@ -36,6 +36,7 @@ use horizon_core::{
     random::RandomSource,
 };
 use horizon_world::collision_context::CollisionContext;
+use horizon_world::registry::BlockStateId;
 use std::{f32::consts::PI, sync::Arc};
 
 /// The push the paddles give along the boat's yaw (`tick_boat`'s
@@ -163,14 +164,20 @@ impl Game<'_> {
         z: i32,
         fluid: Option<Fluid>,
     ) -> Option<(f32, bool)> {
-        let f = self.res.facts().get(self.world.block(x, y, z));
+        self.fluid_height_in([x, y, z], fluid, |[x, y, z]| self.world.block(x, y, z))
+    }
+    /// [`Self::fluid_height_of`] over the blocks `block` reads.
+    pub(super) fn fluid_height_in(
+        &self,
+        [x, y, z]: [i32; 3],
+        fluid: Option<Fluid>,
+        block: impl Fn([i32; 3]) -> BlockStateId,
+    ) -> Option<(f32, bool)> {
+        let f = self.res.facts().get(block([x, y, z]));
         if f.fluid == Fluid::None || fluid.is_some_and(|want| f.fluid != want) {
             return None;
         }
-        let above = self
-            .res
-            .facts()
-            .get(self.world.block(x, y.wrapping_add(1), z));
+        let above = self.res.facts().get(block([x, y.wrapping_add(1), z]));
         // FluidState.getHeight: 1 under the same fluid, else amount / 9.
         let height = if above.fluid == f.fluid {
             1.0

@@ -858,7 +858,7 @@ impl Game<'_> {
                 context,
                 clip_data: None,
             },
-            fluids: super::boats::OutlineFluidRay(self),
+            fluids: super::boats::OutlineFluidRay(self, false),
         };
         let hit = clip_world(
             &mut rays,

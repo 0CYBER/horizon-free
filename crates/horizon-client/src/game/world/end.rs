@@ -873,7 +873,7 @@ impl Game<'_> {
     /// EnderEyeItem.use's `getPlayerPOVHitResult`: whether the block aimed
     /// at is an End portal frame (the use passes there).
     pub(super) fn aims_at_end_portal_frame(&self) -> bool {
-        self.pick()
+        self.pick_without_ghosts()
             .is_some_and(|hit| &*self.block_name(hit.pos) == "minecraft:end_portal_frame")
     }
 

@@ -140,7 +140,10 @@ impl Game<'_> {
         state: BlockStateId,
         [x, y, z]: [i32; 3],
     ) -> Option<&'w horizon_client::containers::PublishedShapes> {
-        if !self.collision.has_block_entity_shapes(state) {
+        // A ghost has no block entity: the one at its position is the server's block's.
+        if !self.collision.has_block_entity_shapes(state)
+            || world.targeted_ghost_at([x, y, z]) == Some(state)
+        {
             return None;
         }
         match world.block_entities.get(&(x, y, z))? {

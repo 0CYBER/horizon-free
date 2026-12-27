@@ -129,6 +129,7 @@ impl Game<'_> {
             self.remote_attack_entity(pick.id, pick.distance);
         } else if !self.entity_targeted()
             && let Some(hit) = self.pick()
+            && !self.ghost_over_nothing(hit.pos)
         {
             // A block hit on air falls through to MISS. `instant` below reads the
             // block again after the dig, which may have broken it.
@@ -182,6 +183,7 @@ impl Game<'_> {
         if down
             && !entity
             && let Some(hit) = self.pick()
+            && !self.ghost_over_nothing(hit.pos)
         {
             let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
             // Minecraft.continueAttack: the tick's block hit may already be

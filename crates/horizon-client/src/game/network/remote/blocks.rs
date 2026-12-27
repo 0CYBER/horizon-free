@@ -177,14 +177,53 @@ impl Game<'_> {
         {
             return false;
         }
+        let marked = self.world.targeted_ghost_at(pos);
         let light = &self.pack.context.light;
-        self.world
-            .set_ghost(pos, state, |state| light.dampening(state.0))
+        let done = self
+            .world
+            .set_ghost(pos, state, |state| light.dampening(state.0));
+        if marked != self.world.targeted_ghost_at(pos) {
+            self.pick_again();
+        }
+        done
     }
 
     /// `ClientHost::client_reset_block`: the server's block drawn again at a ghost block.
     pub(in crate::game) fn client_reset_block(&mut self, pos: [i32; 3]) -> bool {
-        self.world.end_ghost(pos)
+        let marked = self.world.targeted_ghost_at(pos).is_some();
+        let done = self.world.end_ghost(pos);
+        if marked {
+            self.pick_again();
+        }
+        done
+    }
+
+    /// A mod changed what the crosshair reads: a click later this tick picks again, the mob in
+    /// view too, which a block may hide.
+    fn pick_again(&mut self) {
+        self.tick_hit.set(None);
+        if self.tick_mob.take().is_none() {
+            return;
+        }
+        // As the tick picked: with the item held before its number keys.
+        let selected = std::mem::replace(&mut self.selected, self.tick_selected);
+        self.cache_tick_targets();
+        self.selected = selected;
+    }
+
+    /// `ClientHost::client_set_block_targeting`: has the local player's crosshair read the
+    /// ghost block at `pos`, or no longer.
+    pub(in crate::game) fn client_set_block_targeting(
+        &mut self,
+        pos: [i32; 3],
+        targeting: bool,
+    ) -> bool {
+        let was = self.world.targeted_ghost_at(pos).is_some();
+        let done = self.world.set_ghost_targeting(pos, targeting);
+        if done && was != targeting {
+            self.pick_again();
+        }
+        done
     }
 
     pub(super) fn set_block_body(&mut self, pos: [i32; 3], state: i32, predicted: bool) {
