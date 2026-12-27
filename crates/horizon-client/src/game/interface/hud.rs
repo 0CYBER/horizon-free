@@ -84,6 +84,8 @@ impl Game<'_> {
         self.frame_graph
             .draw(self.settings.horizon.overlay, batch, &self.gui.atlas);
         self.draw_pad_over_hud(batch);
+        #[cfg(target_os = "ios")]
+        self.draw_touch_over_hud(batch);
     }
     #[cfg(test)]
     pub(super) fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {

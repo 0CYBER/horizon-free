@@ -411,8 +411,11 @@ pub fn raw_key_code(physical: winit::keyboard::PhysicalKey) -> u32 {
             physical.to_scancode().unwrap_or(0)
         }
         // Android and iOS do not expose winit's platform scancode extension.
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(target_os = "android")]
         PhysicalKey::Code(_) => 0,
+        // winit's own number for the key tells them apart.
+        #[cfg(target_os = "ios")]
+        PhysicalKey::Code(code) => code as u32 + 1,
     }
 }
 

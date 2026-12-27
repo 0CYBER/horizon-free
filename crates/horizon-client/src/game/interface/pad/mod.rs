@@ -100,6 +100,8 @@ pub(super) struct Pads {
     pub(super) style: GlyphStyle,
     /// The controller driving this player, or else the first one its own reader sees.
     pub(super) device: Option<Device>,
+    /// `device` is the platform's controller (`gamepad::platform`), not the game's own reader's.
+    platform_device: bool,
     /// Controllers that came and went at this game's own reader since the last poll.
     connections: Vec<Connection>,
     /// The right stick's turn still easing out under the cinematic camera.
@@ -333,6 +335,44 @@ mod hardware {
 }
 
 impl Pads {
+    /// The game's own reader, with the platform's controller on top: on iOS, the pad Apple's
+    /// GameController framework reads (`gamepad::platform`), which gilrs can't reach there.
+    fn read_with_platform(&mut self) -> PadState {
+        let own = self.read();
+        for change in gamepad::platform::take_changes() {
+            self.connections.push(match change {
+                gamepad::platform::Change::Connected { style, .. } => Connection::Connected(style),
+                gamepad::platform::Change::Disconnected => {
+                    // What it held ends without acting, and its name goes.
+                    self.menu.drop_held();
+                    self.radial.cancel();
+                    self.seen = gamepad::Seen::broken();
+                    if std::mem::take(&mut self.platform_device) {
+                        self.device = None;
+                    }
+                    Connection::Disconnected { active: true }
+                }
+            });
+        }
+        let Some((pad, seen)) = gamepad::platform::poll() else {
+            return own;
+        };
+        // No pad of the game's own reader playing: the platform's shows its glyphs.
+        if self.device.is_none() || own == PadState::default() {
+            self.style = pad.style;
+            self.seen = seen;
+            self.platform_device = true;
+            self.device = Some(Device {
+                name: pad.name,
+                vendor: None,
+                product: None,
+            });
+        } else {
+            self.platform_device = false;
+        }
+        own.merge(&pad.state)
+    }
+
     /// The digital buttons the person's pad changed since the last poll.
     pub(super) fn hardware_edges(&mut self, hardware: PadState) -> Vec<(Button, bool)> {
         let edges = Button::ALL
@@ -484,7 +524,7 @@ impl Game<'_> {
             // held again after it.
             _ if self.scripted_run() => None,
             Some(state) => Some(state),
-            None => Some(self.pad.read()),
+            None => Some(self.pad.read_with_platform()),
         };
         // With a tap that began and ended since the last poll. One from a time the pad wasn't
         // read is none.
@@ -695,6 +735,11 @@ impl Game<'_> {
         // A short tap may already be up in Edges but still await its simulation tick.
         for button in Button::ALL {
             for action in std::mem::take(&mut self.pad.actions[button as usize]) {
+                // A finger on the same touch button still holds it.
+                #[cfg(target_os = "ios")]
+                if self.touch_holds(action) {
+                    continue;
+                }
                 if let Err(e) = self.pad_action(action, false) {
                     log::warn!("Horizon: releasing controller action {action}: {e}");
                 }
@@ -796,6 +841,11 @@ impl Game<'_> {
             std::mem::take(&mut self.pad.actions[button as usize])
         };
         for action in actions {
+            // A finger on the same touch button still holds it.
+            #[cfg(target_os = "ios")]
+            if !down && self.touch_holds(action) {
+                continue;
+            }
             self.pad_action(action, down)?;
         }
         Ok(())
@@ -803,7 +853,7 @@ impl Game<'_> {
 
     /// A bound action: a vanilla mapping acts as its default key or mouse
     /// button, like a rebound keyboard key.
-    fn pad_action(&mut self, action: &str, down: bool) -> Result<()> {
+    pub(super) fn pad_action(&mut self, action: &str, down: bool) -> Result<()> {
         let Some(route) = gamepad::route(action) else {
             log::warn!("Horizon: controller action {action} has no handler");
             return Ok(());
@@ -970,12 +1020,18 @@ impl Game<'_> {
     }
 
     fn pad_move_axes(&self) -> Option<[f32; 2]> {
-        let settings = &self.settings.controller;
-        if !settings.enabled
-            || self.pad_in_menu()
+        if self.pad_in_menu()
             || !self.pad_focused()
             || (self.pad_radial_captures() && self.pad_radial_selects(0))
         {
+            return None;
+        }
+        // The touch joystick is a stick too, whether or not controllers are on.
+        #[cfg(target_os = "ios")]
+        if let Some(axes) = self.touch_axes() {
+            return Some(axes);
+        }
+        if !self.settings.controller.enabled {
             return None;
         }
         Some(self.pad.state.left)

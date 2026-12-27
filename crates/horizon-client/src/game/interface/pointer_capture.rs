@@ -627,6 +627,8 @@ impl Game<'_> {
     pub(super) fn apply_cursor_icon(&mut self) {
         use horizon_client::widgets::Cursor;
         let wanted = horizon_client::widgets::take_cursor();
+        #[cfg(target_os = "ios")]
+        self.touch_cursor(wanted);
         // The widgets under the keyboard's hidden pointer aren't under the
         // mouse (`handleCursor` asks only for a hovered widget).
         let effective = if self.settings.allow_cursor_changes && !self.key_focus_driving() {

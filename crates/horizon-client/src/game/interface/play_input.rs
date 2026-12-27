@@ -818,12 +818,17 @@ impl Game<'_> {
             // A scripted run holds only what its script does.
             Some(_) if self.input_source_muted() => false,
             Some(source) => source.holds(mapping),
+            #[cfg(target_os = "ios")]
+            None => self.pad.holds_action(mapping) || self.touch_holds(mapping),
+            #[cfg(not(target_os = "ios"))]
             None => self.pad.holds_action(mapping),
         }
     }
 
     /// Turns the view by what the devices give this frame (`Entity.turn`).
     pub(super) fn input_look(&mut self, seconds: f32) {
+        #[cfg(target_os = "ios")]
+        self.touch_frame();
         // A scripted run turns the view only as its script says.
         if self.input_source_muted() {
             return;

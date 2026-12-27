@@ -77,30 +77,12 @@ impl TouchControls {
         })
     }
 
-    /// The label a control's button shows, in the player's language. Key
-    /// names and symbols ("F3", "II") read the same in every language.
     fn label(&self, control: Control) -> String {
-        let vertical = self.swimming || self.vertical_movement;
-        let key = match control {
-            Control::Move => return String::new(),
-            Control::Pause => return "II".to_owned(),
-            Control::Inventory => return "...".to_owned(),
-            Control::Debug => return "F3".to_owned(),
-            Control::Perspective => return "F5".to_owned(),
-            Control::Sprint => "horizon.touch.sprint",
-            Control::Jump if vertical => "horizon.touch.up",
-            Control::Jump => "horizon.touch.jump",
-            Control::Sneak if vertical => "horizon.touch.down",
-            Control::Sneak if self.mounted => "horizon.touch.dismount",
-            Control::Sneak => "horizon.touch.sneak",
-            Control::Attack => "horizon.touch.attack",
-            Control::Use => "horizon.touch.use",
-            Control::Chat => "horizon.touch.chat",
-            Control::Settings => "horizon.touch.settings",
-            Control::Offhand => "horizon.touch.swap",
-            Control::Shield => "horizon.touch.shield",
-        };
-        lang::get(key)
+        label(
+            control,
+            self.swimming || self.vertical_movement,
+            self.mounted,
+        )
     }
 
     /// The joystick (a rim and a knob) or the D-pad (four arrow buttons).
@@ -139,6 +121,32 @@ impl TouchControls {
         disc(b, a, knob, size * 0.17, rgba(r, g, blue, opacity / 2));
         ring(b, a, knob, size * 0.17, color);
     }
+}
+
+/// The label a control's button shows, in the player's language: `vertical`
+/// while Jump and Sneak move up and down, `mounted` while riding. Key names
+/// and symbols ("F3", "II") read the same in every language.
+pub fn label(control: Control, vertical: bool, mounted: bool) -> String {
+    let key = match control {
+        Control::Move => return String::new(),
+        Control::Pause => return "II".to_owned(),
+        Control::Inventory => return "...".to_owned(),
+        Control::Debug => return "F3".to_owned(),
+        Control::Perspective => return "F5".to_owned(),
+        Control::Sprint => "horizon.touch.sprint",
+        Control::Jump if vertical => "horizon.touch.up",
+        Control::Jump => "horizon.touch.jump",
+        Control::Sneak if vertical => "horizon.touch.down",
+        Control::Sneak if mounted => "horizon.touch.dismount",
+        Control::Sneak => "horizon.touch.sneak",
+        Control::Attack => "horizon.touch.attack",
+        Control::Use => "horizon.touch.use",
+        Control::Chat => "horizon.touch.chat",
+        Control::Settings => "horizon.touch.settings",
+        Control::Offhand => "horizon.touch.swap",
+        Control::Shield => "horizon.touch.shield",
+    };
+    lang::get(key)
 }
 
 /// The D-pad's arrows: each one's cell in a 3x3 grid, its label and whether

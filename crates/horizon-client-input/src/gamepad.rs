@@ -398,6 +398,7 @@ pub const HOTBAR_NEXT: &str = "pad.hotbarNext";
 pub const RADIAL: &str = "pad.radial";
 
 pub mod fallback;
+pub mod platform;
 mod radial_file;
 pub mod store;
 pub use radial_file::{RadialMode, RadialStick, opener_refused};

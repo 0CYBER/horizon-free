@@ -341,6 +341,17 @@ impl Settings {
     }
 }
 
+/// Whether a finger at `point` starts the joystick resting at `home`: on it, or within `width` of
+/// the screen's edge on its side.
+pub fn starts_joystick(home: Placement, aspect: f32, width: f32, point: [f32; 2]) -> bool {
+    let on_its_side = if home.center[0] < 0.5 {
+        point[0] < width
+    } else {
+        point[0] > 1.0 - width
+    };
+    on_its_side || contains(home.rect(aspect), point)
+}
+
 /// Whether `p` lies in the rectangle `[x, y, w, h]` (edges included).
 pub fn contains([x, y, w, h]: [f32; 4], p: [f32; 2]) -> bool {
     (x..=x + w).contains(&p[0]) && (y..=y + h).contains(&p[1])
@@ -353,6 +364,24 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_touch_on_the_drawn_joystick_moves_on_either_side() {
+        let aspect = 16.0 / 9.0;
+        let starts =
+            |s: &Settings, point| starts_joystick(s.placement(Control::Move), aspect, 0.4, point);
+        let mut s = Settings::default();
+        assert!(starts(&s, [0.13, 0.76]));
+        assert!(!starts(&s, [0.87, 0.76]));
+        s.left_handed = true;
+        assert!(starts(&s, [0.87, 0.76]));
+        assert!(!starts(&s, [0.13, 0.76]));
+        // Moved to the middle, past the strip along the edge.
+        s.left_handed = false;
+        let slot = s.slot(Control::Move);
+        s.layouts[s.mode.index()][slot].center = [0.48, 0.76];
+        assert!(starts(&s, [0.48, 0.76]));
+    }
 
     fn temp_file(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("horizon-touch-{name}-{}.json", std::process::id()))

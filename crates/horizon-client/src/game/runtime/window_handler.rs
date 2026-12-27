@@ -726,6 +726,21 @@ impl ApplicationHandler for Game<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // ios: fingers drive the touch controls (game/interface/touch_input.rs).
+        #[cfg(target_os = "ios")]
+        if let WindowEvent::Touch(touch) = event {
+            // A scripted run takes no input from a person, and lets go of any finger already down
+            // (`touch_frame`).
+            if self.scripted_run() {
+                return;
+            }
+            // A window an agent started is a person's from their first touch, as from a click.
+            if self.unclaimed_window && touch.phase == winit::event::TouchPhase::Started {
+                self.claim_window(event_loop);
+            }
+            self.touch_event(event_loop, touch);
+            return;
+        }
         let key = if self.window.as_ref().is_some_and(|w| w.id() == id)
             && !self.scripted_run()
             && !self.unclaimed_window
