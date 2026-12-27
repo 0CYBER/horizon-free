@@ -368,6 +368,156 @@ fn a_session_that_needs_a_larger_ring_than_the_threads_first_gets_one() {
     });
 }
 
+fn on_registered_thread(name: &'static str, body: impl FnOnce() + Send + 'static) {
+    thread::spawn(move || {
+        assert!(sampled_thread(name));
+        body();
+    })
+    .join()
+    .unwrap();
+}
+
+fn check_restart(name: &'static str) {
+    let next = start_session(HZ_1K, name);
+    tick_end(42);
+    let mut ticks = Vec::new();
+    next.stop(|_, record| {
+        if record.kind == Kind::Tick {
+            ticks.push(record.value);
+        }
+    });
+    assert_eq!(ticks, [42]);
+}
+
+#[test]
+fn final_drain_includes_a_producer_admitted_before_disarm() {
+    const NAME: &str = "t-late-publish";
+    on_registered_thread(NAME, || {
+        let session = start_session(HZ_1K, NAME);
+        let state = Arc::clone(&session.threads[0]);
+        let producer = state.producer().unwrap();
+        let stop = thread::spawn(move || {
+            let mut ticks = Vec::new();
+            session.stop(|_, record| {
+                if record.kind == Kind::Tick {
+                    ticks.push(record.value);
+                }
+            });
+            ticks
+        });
+        while state.producers.load(Acquire) & 1 != 0 {
+            thread::yield_now();
+        }
+        let ring = state.ring().unwrap();
+        let slot = ring.reserve(0).unwrap();
+        slot.write(TAG_TICK, 0, 17, Regs::default());
+        ring.publish(&slot);
+        drop(producer);
+        assert_eq!(stop.join().unwrap(), [17]);
+        check_restart(NAME);
+    });
+}
+
+#[test]
+fn final_drain_excludes_restart_until_return_or_unwind() {
+    const NAME: &str = "t-final-drain";
+    on_registered_thread(NAME, || {
+        for unwind in [false, true] {
+            let outcome = std::panic::catch_unwind(|| {
+                let session = start_session(HZ_1K, NAME);
+                tick_end(17);
+                let mut saw_tick = false;
+                session.stop(|_, record| {
+                    if record.kind == Kind::Tick {
+                        saw_tick = true;
+                        assert_eq!(
+                            start(HZ_1K, |n| n == NAME).err().map(|e| e.kind()),
+                            Some(io::ErrorKind::NotFound)
+                        );
+                        if unwind {
+                            panic!("drain interrupted");
+                        }
+                    }
+                });
+                assert!(saw_tick);
+            });
+            if unwind {
+                assert_eq!(
+                    outcome.unwrap_err().downcast_ref::<&str>(),
+                    Some(&"drain interrupted")
+                );
+            } else {
+                outcome.unwrap();
+            }
+            check_restart(NAME);
+        }
+    });
+}
+
+#[test]
+fn failed_ring_setup_releases_the_claim() {
+    const NAME: &str = "t-setup-error";
+    on_registered_thread(NAME, || {
+        // A representable size just above Layout's limit, not a real allocation.
+        let stride = align8(HDR + MAX_FRAMES * 8);
+        let config = at_1khz(Unwind::FramePointer, isize::MAX as usize / stride + 1);
+        assert_eq!(
+            start(config, |n| n == NAME).err().map(|e| e.kind()),
+            Some(io::ErrorKind::Other)
+        );
+        check_restart(NAME);
+    });
+}
+
+#[test]
+fn selector_panic_allows_tls_cleanup_and_restart() {
+    const NAME: &str = "t-selector-panic";
+    on_registered_thread(NAME, || {
+        assert!(
+            std::panic::catch_unwind(|| {
+                start(HZ_1K, |n| {
+                    assert_ne!(n, NAME, "selector interrupted");
+                    false
+                })
+            })
+            .is_err()
+        );
+    });
+    on_registered_thread(NAME, || check_restart(NAME));
+}
+
+#[test]
+fn selector_can_unregister_a_candidate_before_timer_setup() {
+    const NAME: &str = "t-selector-exit";
+    thread::spawn(|| {
+        let (ready, wait) = mpsc::channel();
+        let (exit, quit) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            assert!(sampled_thread(NAME));
+            ready.send(()).unwrap();
+            quit.recv().unwrap();
+        });
+        wait.recv().unwrap();
+        let worker = Cell::new(Some(worker));
+        let result = start(HZ_1K, |n| {
+            if n != NAME {
+                return false;
+            }
+            exit.send(()).unwrap();
+            worker.take().unwrap().join().unwrap();
+            assert!(sampled_thread(NAME));
+            true
+        });
+        assert_eq!(
+            result.err().map(|e| e.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
+        check_restart(NAME);
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn a_stopped_session_leaves_no_timer_and_a_missing_thread_is_an_error() {
     let (ready, wait) = mpsc::channel();
