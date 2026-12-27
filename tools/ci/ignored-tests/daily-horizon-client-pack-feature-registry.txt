@@ -1,0 +1,3 @@
+# A world's commands and functions name its data packs' features: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::functions::tests::commands_name_only_the_open_worlds_pack_features lib daily resources
