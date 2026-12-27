@@ -329,10 +329,12 @@ pub struct Pool {
 }
 
 /// A source's place in the pool; dropping it takes the source out and waits
-/// for the jobs of it that are running (so never drop it in one of its own jobs).
+/// for the jobs of it that are running (so never drop it in one of its own jobs),
+/// unless [`Self::leave_running`] was called.
 pub struct Registration {
     inner: Owner,
     id: u64,
+    leaves_running: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -595,6 +597,7 @@ impl Pool {
         Registration {
             inner: self.inner.clone(),
             id,
+            leaves_running: false,
         }
     }
 
@@ -858,6 +861,11 @@ impl Registration {
     pub fn notify_all(&self) {
         self.inner.notify(true);
     }
+    /// Dropping it no longer waits for a running job, for a process about to end
+    /// whose job may never return. The job keeps its source until it does.
+    pub fn leave_running(&mut self) {
+        self.leaves_running = true;
+    }
 }
 
 impl Drop for Registration {
@@ -876,6 +884,9 @@ impl Drop for Registration {
         // No worker takes a job of it now (a worker counts itself running
         // while it holds the sources' read lock); wait for those that did.
         entry.retired.store(true, Ordering::SeqCst);
+        if self.leaves_running {
+            return;
+        }
         let mut done = lock(&self.inner.done);
         while entry.running.load(Ordering::SeqCst) > 0 {
             done = self

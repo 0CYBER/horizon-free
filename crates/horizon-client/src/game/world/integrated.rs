@@ -1209,6 +1209,14 @@ impl Game<'_> {
         self.integrated_tick_loop(&flags)
     }
 
+    /// Whether the window asked this server to stop: the player quit, or a crash wants the world
+    /// saved. The startup wait ends and the tick loop's ordinary teardown follows.
+    pub(super) fn integrated_stop_requested(&self) -> bool {
+        self.serving
+            .as_ref()
+            .is_some_and(|serving| serving.flags.stop.load(Ordering::Acquire))
+    }
+
     fn integrated_tick_loop(&mut self, flags: &Flags) -> Result<()> {
         let mut next = Instant::now();
         let mut was_paused = false;
@@ -2723,6 +2731,49 @@ pub(super) mod tests {
             assert_eq!(flags.published.load(Ordering::Relaxed), 0);
             assert!(game.session_lock.is_none());
             std::fs::remove_dir_all(&root).ok();
+        });
+    }
+
+    /// A spawn area that never loads (this fixture streams no terrain) holds the open until the
+    /// player quits or a crash asks for the last save; either ends the wait.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stop_ends_the_wait_for_the_spawn_area() {
+        type Stop = fn(&Flags);
+        let stops: [(&str, Stop); 2] = [
+            ("the player quits", Flags::request_stop),
+            ("a worker crashes", |flags| {
+                let server = std::thread::spawn(|| {});
+                let id = server.thread().id();
+                server.join().unwrap();
+                flags.emergency_save(id, Duration::ZERO);
+            }),
+        ];
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            for (why, stop) in stops {
+                let flags = Arc::new(Flags::default());
+                let (_sender, tasks) = channel();
+                game.serving = Some(Serving {
+                    flags: flags.clone(),
+                    tasks,
+                    owner: 1,
+                    pending: None,
+                    load: LoadPhase::default(),
+                });
+                game.player = None;
+                let asked = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let asked = Instant::now();
+                    stop(&flags);
+                    asked
+                });
+                game.settle_spawn().unwrap();
+                let returned = Instant::now();
+                let asked = asked.join().unwrap();
+                assert!(returned >= asked, "{why}: the wait ended on its own");
+                assert!(returned - asked < Duration::from_secs(5), "{why}");
+                game.serving = None;
+            }
         });
     }
 

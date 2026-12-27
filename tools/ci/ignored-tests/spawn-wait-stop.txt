@@ -1,0 +1,2 @@
+horizon-client game::dedicated::tests::a_stop_signal_ends_the_search_for_the_world_spawn lib daily child-process
+horizon-client game::integrated::tests::a_stop_ends_the_wait_for_the_spawn_area lib daily resources
