@@ -98,7 +98,7 @@ pub fn poll() -> Option<(GamepadProfile, Option<String>)> {
             // No isAttachedToDevice() check: it reports closeness to the host device,
             // not connection, and controllers() already lists connected controllers.
             if let Some(ext) = controller.extendedGamepad() {
-                return Some((read_extended(&ext), describe_at(index)));
+                return Some((read_extended(&ext), describe(&controller)));
             }
         }
     }
@@ -174,18 +174,11 @@ pub fn log_adopted(name: Option<&str>) {
 }
 
 #[cfg(target_os = "macos")]
-/// One attached controller's vendor name and product category ("Vendor (Category)"),
-/// or `None` if that controller reports no name.
-///
-/// `index` addresses a controller in the same list `poll()` walks, past the
-/// `isAttachedToDevice()` check.
-fn describe_at(index: usize) -> Option<String> {
-    // SAFETY: the object is retained through the getter that returned it; the name
-    // strings are only read inside the pool they were made in, and the closure below
-    // borrows nothing from outside the unsafe block.
+/// Use the controller we polled. A fresh list may have a different pad at this index or none.
+fn describe(controller: &objc2_game_controller::GCController) -> Option<String> {
+    // SAFETY: poll retains the controller, and the name strings are read inside the pool.
     unsafe {
         use objc2_game_controller::GCDevice;
-        let controller = objc2_game_controller::GCController::controllers().objectAtIndex(index);
         let vendor = controller.vendorName();
         let category = controller.productCategory();
         Some(autoreleasepool(|pool| {
