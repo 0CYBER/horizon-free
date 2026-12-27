@@ -60,7 +60,7 @@ static GAME: std::sync::LazyLock<Calls> =
 pub(crate) enum Hashing {
     /// With the hand-written codecs each reaches.
     WithCodecs,
-    /// A mod of one of `WASM_COMPATIBLE_CORES`: without.
+    /// A mod of one of the compatible cores from before codecs in call hashes: without.
     BeforeCodecs,
 }
 
@@ -210,7 +210,12 @@ pub(crate) fn of_core(layout: u64) -> Option<Hashing> {
     if layout == *mod_api::wire::LAYOUT {
         return Some(Hashing::WithCodecs);
     }
-    (COMPATIBLE_CORES.iter().any(|core| core.compiled == layout)).then_some(Hashing::BeforeCodecs)
+    (COMPATIBLE_CORES.iter())
+        .find(|core| core.compiled == layout)
+        .map(|core| match core.with_codecs {
+            true => Hashing::WithCodecs,
+            false => Hashing::BeforeCodecs,
+        })
 }
 
 /// What the game answers differently for a mod built against an earlier version of the API.

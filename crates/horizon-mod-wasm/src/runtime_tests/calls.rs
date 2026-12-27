@@ -373,6 +373,32 @@ fn a_mod_of_a_compatible_sdk_answers_calls_without_their_codecs() {
     });
 }
 
+/// The core of the SDKs published 23 to 25 December 2026 (0342a42b the latest) changed only
+/// because a shared codec changed: its mods hash their calls with codecs, as this build's do, and
+/// without them they are refused.
+#[test]
+fn a_mod_of_a_previous_sdk_answers_calls_with_their_codecs() {
+    crate::test_stack::on_guest_stack(|| {
+        let name = import(("Host", "item_key"));
+        let now = entry(crate::calls::key(name));
+        let before = mod_api::call_layouts_before_codecs()
+            .into_iter()
+            .find(|(key, ..)| *key == now.0)
+            .map(|(key, hash, export)| (key.to_owned(), hash, export))
+            .unwrap();
+        assert_ne!(now, before, "`Identifier` crosses by a codec");
+        let previous = 0xcf60_854d_a4c8_4b29;
+        for (call, loads) in [(&now, true), (&before, false)] {
+            let module = member_of(previous, &[name], std::slice::from_ref(call), "unreachable");
+            assert_eq!(
+                load(&[("test", &module)]).is_ok(),
+                loads,
+                "{previous:x} {call:x?}"
+            );
+        }
+    });
+}
+
 /// `COMPATIBLE_CORES` holds only while the transport is what those SDKs were built with, and the
 /// core hash covers all of it: its values, its payloads, the file roots and the codecs every call
 /// shares. When this fails, the transport changed: clear the list, then put the new value here.
@@ -380,7 +406,7 @@ fn a_mod_of_a_compatible_sdk_answers_calls_without_their_codecs() {
 fn compatible_cores_end_with_the_transport() {
     use crate::calls::of_core;
     let core = *mod_api::wire::LAYOUT;
-    assert_eq!(core, 0xcf60_854d_a4c8_4b29, "{core:#x}");
+    assert_eq!(core, 0x1ec9_ef69_2f04_e811, "{core:#x}");
     assert!(of_core(core).is_some());
     assert!(of_core(core ^ 1).is_none());
 }

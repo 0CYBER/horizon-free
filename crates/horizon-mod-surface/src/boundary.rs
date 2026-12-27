@@ -29,17 +29,23 @@ pub const SCHEMA: u32 = 1;
 
 /// Published SDKs whose core hash differs from this build's although their transport is the same.
 ///
-/// These SDKs' core hash covers every hand-written codec, so a codec added for a new type changed
-/// it, and their mods' call hashes leave the codecs out (`mod_api::call_layouts_before_codecs`).
-/// Since then each call's hash covers the codecs it reaches and the core only what all share, so
-/// a later SDK needs no entry. `compatible-codecs.txt` holds these mods' codecs as they are
-/// compiled; a test refuses a change to one. Drop every entry when the transport itself changes:
-/// `PROTOCOL`, a shared helper of `wire`, the NBT limits or a prepared hook's ABI.
+/// The older entries' core hash covered every hand-written codec, so a codec added for a new type
+/// changed it, and their mods' call hashes leave the codecs out
+/// (`mod_api::call_layouts_before_codecs`). The recent entry's core changed only because a shared
+/// codec changed, while the bytes and per-call hashes stayed the same, so its mods hash each call
+/// with the codecs it reaches (`with_codecs`). Since then each call's hash covers the codecs it
+/// reaches and the core only what all share, so a later SDK needs no entry.
+/// `compatible-codecs.txt` holds these mods' codecs as they are compiled; a test refuses a change
+/// to one. Drop every entry when the transport itself changes: `PROTOCOL`, a shared helper of
+/// `wire`, the NBT limits or a prepared hook's ABI.
 pub struct CompatibleCore {
     /// The builds (`sdk-<commit>`) that compiled it, oldest first.
     pub sdks: &'static [&'static str],
     /// The core their mods answer (`mod_api::wire::LAYOUT`).
     pub compiled: u64,
+    /// Whether their mods hash each call with the hand-written codecs it reaches, as this
+    /// build's do, rather than without them as the SDKs before codecs in call hashes did.
+    pub with_codecs: bool,
 }
 
 /// The published SDKs whose mods this build reads and writes as its own.
@@ -57,10 +63,22 @@ pub const COMPATIBLE_CORES: &[CompatibleCore] = &[
             "7ec3f5b46c2cd06bff377e8080bffef3e7edff19",
         ],
         compiled: 0xffd4_4b2f_4c3e_f9db,
+        with_codecs: false,
     },
     CompatibleCore {
         sdks: &["c666da0ce8ba97d5542e9d321d40f9df10455e29"],
         compiled: 0x9703_7840_f6fc_704f,
+        with_codecs: false,
+    },
+    CompatibleCore {
+        sdks: &[
+            "fe2aeab55844548807f4d4569ef6d4eae54906b1",
+            "4d72ee15124290ff73153c4e6ae696e730b69484",
+            "ee172b7b26ebc080a62d0914363e5e3c4de68c84",
+            "0342a42bd8279d6d5ba4b06ef6f3271b797f5667",
+        ],
+        compiled: 0xcf60_854d_a4c8_4b29,
+        with_codecs: true,
     },
 ];
 

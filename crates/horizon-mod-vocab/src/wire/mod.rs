@@ -287,6 +287,9 @@ impl Writer {
     /// would have.
     #[cold]
     fn put_known<T>(&mut self, items: impl ExactSizeIterator<Item = T>, put: fn(T, &mut Self)) {
+        if self.error.is_some() {
+            return;
+        }
         let count = self.bytes.len();
         self.put_len(items.len());
         let mut kept = 0u32;
@@ -1244,10 +1247,7 @@ impl<T: Wire> Wire for Arc<[T]> {
     }
     const MIN: usize = 4;
     fn put(&self, out: &mut Writer) {
-        out.put_len(self.len());
-        for item in self.iter() {
-            out.put(item);
-        }
+        T::put_list(self, out);
     }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
         Vec::<T>::take(input).map(Into::into)
@@ -1261,10 +1261,10 @@ impl<T: Wire> Wire for Box<[T]> {
     }
     const MIN: usize = 4;
     fn put(&self, out: &mut Writer) {
-        out.put_len(self.len());
-        for item in self.iter() {
-            out.put(item);
-        }
+        T::put_list(self, out);
+    }
+    fn put_owned(self, out: &mut Writer) {
+        T::put_owned_list(self.into_vec(), out);
     }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
         Vec::<T>::take(input).map(Into::into)
@@ -1297,6 +1297,12 @@ impl<T: Wire> Wire for Arc<T> {
     fn put(&self, out: &mut Writer) {
         out.nested(|out| (**self).put(out));
     }
+    fn put_owned(self, out: &mut Writer) {
+        match Arc::try_unwrap(self) {
+            Ok(value) => out.nested(|out| out.put_owned(value)),
+            Err(shared) => shared.put(out),
+        }
+    }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
         input.nested(T::take).map(Arc::new)
     }
@@ -1326,12 +1332,18 @@ impl<T: Wire> Wire for VecDeque<T> {
     }
     const MIN: usize = 4;
     fn put(&self, out: &mut Writer) {
+        if !out.knows(REVISION) {
+            return out.put_known(self.iter(), |item, out| out.put(item));
+        }
         out.put_len(self.len());
         for item in self {
             item.put(out);
         }
     }
     fn put_owned(self, out: &mut Writer) {
+        if !out.knows(REVISION) {
+            return out.put_known(self.into_iter(), |item, out| out.put_owned(item));
+        }
         out.put_len(self.len());
         for item in self {
             out.put_owned(item);
@@ -1377,12 +1389,23 @@ macro_rules! sets {
     fn layout(visiting: &mut Vec<&'static str>) -> u64 { layout_mix(Self::LAYOUT_SEED, T::layout(visiting)) }
     const MIN: usize = 4;
             fn put(&self, out: &mut Writer) {
+                if !out.knows(REVISION) {
+                    return out.put_known(self.iter(), |item, out| out.put(item));
+                }
                 out.put_len(self.len());
                 for item in self {
                     item.put(out);
                 }
             }
-            fn put_owned(self,out:&mut Writer) { out.put_len(self.len()); for item in self { out.put_owned(item); } }
+            fn put_owned(self, out: &mut Writer) {
+                if !out.knows(REVISION) {
+                    return out.put_known(self.into_iter(), |item, out| out.put_owned(item));
+                }
+                out.put_len(self.len());
+                for item in self {
+                    out.put_owned(item);
+                }
+            }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
                 let len = input.take_len(T::MIN)?;
                 let mut set = Self::default();
@@ -1403,13 +1426,31 @@ macro_rules! maps {
     fn layout(visiting: &mut Vec<&'static str>) -> u64 { layout_mix(layout_mix(Self::LAYOUT_SEED, K::layout(visiting)), V::layout(visiting)) }
     const MIN: usize = 4;
             fn put(&self, out: &mut Writer) {
+                if !out.knows(REVISION) {
+                    return out.put_known(self.iter(), |(key, value), out| {
+                        out.put(key);
+                        out.put(value);
+                    });
+                }
                 out.put_len(self.len());
                 for (key, value) in self {
                     key.put(out);
                     value.put(out);
                 }
             }
-            fn put_owned(self,out:&mut Writer) { out.put_len(self.len()); for (key,value) in self { out.put_owned(key); out.put_owned(value); } }
+            fn put_owned(self, out: &mut Writer) {
+                if !out.knows(REVISION) {
+                    return out.put_known(self.into_iter(), |(key, value), out| {
+                        out.put_owned(key);
+                        out.put_owned(value);
+                    });
+                }
+                out.put_len(self.len());
+                for (key, value) in self {
+                    out.put_owned(key);
+                    out.put_owned(value);
+                }
+            }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
                 let len = input.take_len(K::MIN + V::MIN)?;
                 let mut map = Self::default();
