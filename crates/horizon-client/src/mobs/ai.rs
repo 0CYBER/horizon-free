@@ -1716,7 +1716,7 @@ pub(crate) fn effects_from_blocks(
     // these.
     let (tick_from, tick_to) = (m.previous, m.position);
     // Block.stepOn for the block under a mob on the ground (`getOnPosLegacy`):
-    // MagmaBlock.stepOn's hot floor, 1 damage (a mob never sneaks).
+    // MagmaBlock.stepOn's hot floor, 1 damage, unless it steps carefully.
     if m.on_ground && m.alive() {
         // 0.2 below the feet, or the supporting block when the centre is over
         // its edge.
@@ -1732,7 +1732,7 @@ pub(crate) fn effects_from_blocks(
                 position: horizon_core::position::BlockPos::new(x, y, z),
             },
         );
-        if name == "minecraft:magma_block" {
+        if name == "minecraft:magma_block" && !m.stepping_carefully() {
             m.damage(level, 1.0, Damage::of(DamageKind::HotFloor));
             // Enderman.hurtServer finishes before stepOn returns; the scan
             // below still uses the movements captured before that hurt.
@@ -1740,6 +1740,7 @@ pub(crate) fn effects_from_blocks(
         }
         // SlimeBlock.stepOn: a slow walk on slime drags the horizontal speed.
         if name == "minecraft:slime_block"
+            && !m.stepping_carefully()
             && let Some(scale) = crate::entities::slime_step_on_scale(m.velocity.y)
         {
             m.velocity.x *= scale;
@@ -1753,11 +1754,12 @@ pub(crate) fn effects_from_blocks(
         {
             events.push(MobEvent::StepBrittleIce { pos: [x, y, z] });
         }
-        // TurtleEggBlock.stepOn: a mob never steps carefully, so an egg under
-        // it breaks one time in a hundred (`destroyEgg`), unless it is a turtle
-        // or a bat or mob griefing is off (`canDestroyEgg`); the roll is the
-        // level's and comes only after those checks.
+        // TurtleEggBlock.stepOn: an egg under a mob breaks one time in a hundred
+        // (`destroyEgg`), unless the mob steps carefully, is a turtle or a bat,
+        // or mob griefing is off (`canDestroyEgg`); the roll is the level's and
+        // comes only after those checks.
         if name == "minecraft:turtle_egg"
+            && !m.stepping_carefully()
             && !matches!(m.species(), Species::Turtle | Species::Bat)
             && w.can_grief(m.id)
             && level.random().next_int_bound(100).unwrap_or(1) == 0
@@ -10153,6 +10155,10 @@ mod hurt_teleport_contact_tests;
 #[cfg(test)]
 #[path = "slime_step_tests.rs"]
 mod slime_step_tests;
+
+#[cfg(test)]
+#[path = "careful_step_tests.rs"]
+mod careful_step_tests;
 
 #[cfg(test)]
 #[path = "contact_scan_tests.rs"]

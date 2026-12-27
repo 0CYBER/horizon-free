@@ -2034,6 +2034,13 @@ pub fn feline_server_ai_step(m: &mut Mob) {
     };
     m.extra.sprinting = speed == Some(1.33);
 }
+impl Mob {
+    /// `Entity.isSteppingCarefully`: a mob never sneaks, but a cat or an ocelot
+    /// steps carefully while it crouches (`Cat` and `Ocelot.isSteppingCarefully`).
+    pub fn stepping_carefully(&self) -> bool {
+        matches!(self.species(), Species::Cat | Species::Ocelot) && self.is_crouching()
+    }
+}
 /// `AdultFelineModel` / `BabyFelineModel.setupAnim` for cats and ocelots.
 pub fn cat_anim(m: &Mob, s: &State, p: &mut Poses) {
     // FelineRenderState: Entity.isCrouching (the pose) and isSprinting.

@@ -1,0 +1,4 @@
+# A crouching cat or ocelot steps carefully: the test worlds read the prepared vanilla data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::sculk::tests::a_crouching_cat_steps_carefully lib daily resources
+horizon-client-lib mobs::ai::careful_step_tests::a_crouching_cat_or_ocelot_steps_carefully lib daily resources
