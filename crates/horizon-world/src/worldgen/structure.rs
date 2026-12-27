@@ -38,7 +38,7 @@ use std::{
 };
 pub mod block_entity_transform;
 
-use crate::registry::{BlockRegistry, BlockStateId};
+use crate::registry::{BlockRegistry, BlockStateId, StateSet};
 pub use template::{BlockInfo, BlockRef, EntityInfo, JigsawInfo, StructureTemplate, save_nbt};
 use template_file::TemplateFile;
 
@@ -128,7 +128,7 @@ pub struct StateTransforms {
     rotate: Vec<[u32; 3]>,
     mirror: Vec<[u32; 2]>,
     full: Vec<bool>,
-    loot: BTreeSet<BlockStateId>,
+    loot: StateSet,
     /// Block entity type of every state that has one (`BlockState.hasBlockEntity`).
     entity_types: HashMap<BlockStateId, Arc<str>>,
 }
@@ -355,7 +355,7 @@ pub struct StructureResources {
     pub processor_lists: BTreeMap<String, String>,
     jigsaw_states: BTreeMap<BlockStateId, bool>,
     pub(crate) waterlogged: HashMap<BlockStateId, BlockStateId>,
-    sources: BTreeSet<BlockStateId>,
+    sources: StateSet,
     /// Block names in each block tag, for processors matching tags by block.
     pub block_tags: BTreeMap<String, BTreeSet<String>>,
     /// The pool elements of saved jigsaw pieces, by their saved JSON ([`Self::saved_element`]).
@@ -374,7 +374,7 @@ impl StructureResources {
         processor_lists: BTreeMap<String, String>,
         block_tags: &BTreeMap<String, Vec<String>>,
     ) -> Self {
-        let mut sources = BTreeSet::new();
+        let mut sources = StateSet::new();
         let fluids = crate::fluid::FluidStateTable::new(registry).ok();
         let mut jigsaw_states = BTreeMap::new();
         let mut waterlogged = HashMap::new();

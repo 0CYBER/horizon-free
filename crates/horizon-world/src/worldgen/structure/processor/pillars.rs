@@ -20,7 +20,7 @@ use super::{PlaceSettings, ProcessResult, ProcessorList, ProcessorRandom, proces
 use crate::{
     block_properties::{BoundBlockProperty, BoundOcclusionFaces},
     fluid::{FluidKind, FluidStateTable},
-    registry::BlockStateId,
+    registry::{BlockStateId, StateSet},
     worldgen::{
         DecodeError,
         block_feature::FeatureBlockBindings,
@@ -30,7 +30,7 @@ use crate::{
 };
 use horizon_core::geometry::Direction;
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 /// Blocks whose `defaultDestroyTime` is negative in 26.3 (unbreakable):
 /// forced pillars go through every block but these.
@@ -62,21 +62,20 @@ pub struct Blocks {
     /// BlockState.isSolid (legacy solidity), for blocksMotion.
     solid: BoundBlockProperty,
     occlusion: BoundOcclusionFaces,
-    replaceable_by_trees: Arc<BTreeSet<BlockStateId>>,
-    unbreakable: BTreeSet<BlockStateId>,
+    replaceable_by_trees: Arc<StateSet>,
+    unbreakable: StateSet,
     /// Cobweb and bamboo sapling, which never block motion.
-    no_motion: BTreeSet<BlockStateId>,
-    structure_void: BTreeSet<BlockStateId>,
+    no_motion: StateSet,
+    structure_void: StateSet,
     /// Water and lava blocks (LiquidBlock), at every level.
-    liquid_blocks: BTreeSet<BlockStateId>,
+    liquid_blocks: StateSet,
 }
 impl Blocks {
     fn decode(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
-        let block_set = |names: &[&str]| -> BTreeSet<BlockStateId> {
+        let block_set = |names: &[&str]| -> StateSet {
             names
                 .iter()
                 .flat_map(|n| bindings.blocks.get(*n).into_iter().flat_map(|s| s.iter()))
-                .copied()
                 .collect()
         };
         let missing = || DecodeError::Field("pillar processor block properties");

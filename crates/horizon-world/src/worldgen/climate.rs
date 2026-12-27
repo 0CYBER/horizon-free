@@ -132,12 +132,15 @@ impl ClimateVolume {
     /// API rejects invalid coordinates instead of Java's unchecked buffer alias.
     #[inline]
     pub fn target(&self, quart: [i32; 3]) -> Option<TargetPoint> {
+        self.values(quart).map(TargetPoint::from_values)
+    }
+    /// The climate at `quart` before it is quantized, in field order.
+    #[inline]
+    pub(crate) fn values(&self, quart: [i32; 3]) -> Option<[f32; 6]> {
         let relative =
             std::array::from_fn(|i| quart[i].wrapping_sub(self.quart_minimum[i]) as usize);
         let index = self.volume.index(relative)?;
-        Some(TargetPoint::from_values(std::array::from_fn(|i| {
-            self.fields[i][index]
-        })))
+        Some(std::array::from_fn(|i| self.fields[i][index]))
     }
 }
 

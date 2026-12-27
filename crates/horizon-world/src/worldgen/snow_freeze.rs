@@ -49,14 +49,14 @@ impl SnowAndFreezeFeature {
                 .iter()
             {
                 let mut descriptor = registry
-                    .state(*state)
+                    .state(state)
                     .ok_or(DecodeError::Field("snowy state"))?
                     .clone();
                 descriptor
                     .properties
                     .insert("snowy".to_owned(), "true".to_owned());
                 snowy.insert(
-                    *state,
+                    state,
                     registry
                         .id(&descriptor)
                         .ok_or(DecodeError::Field("snowy true state"))?,

@@ -7,12 +7,12 @@ use super::{
     required,
     value_provider::IntProvider,
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::random::{InvalidBound, RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct ReplaceBlobsFeature {
-    targets: Arc<BTreeSet<BlockStateId>>,
+    targets: Arc<StateSet>,
     state: BlockStateId,
     radius: IntProvider,
 }

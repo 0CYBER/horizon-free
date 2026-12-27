@@ -23,6 +23,9 @@ use horizon_core::{
 };
 use std::{cell::RefCell, sync::Arc};
 
+mod marks;
+use marks::{Marked, Marks};
+
 thread_local! {
     /// Reusable per-column block cache avoiding a 1.5 KiB Vec allocation per chunk.
     static COLUMN_CACHE: RefCell<ColumnCache> = RefCell::new(ColumnCache::default());
@@ -816,6 +819,8 @@ thread_local! {
 /// post-processing.
 struct FrozenColumn<'a, 'r, B: TerrainBlockStates, F: FnMut([i32; 3]) -> bool> {
     chunk: &'a mut TerrainChunk<'r, B>,
+    /// The walk's blocks, over the chunk's.
+    marks: &'a mut Marks,
     x: i32,
     z: i32,
     lx: i32,
@@ -830,7 +835,8 @@ impl<B: TerrainBlockStates, F: FnMut([i32; 3]) -> bool> MaterialColumn
 {
     type Error = SurfaceError;
     fn block(&mut self, y: i32) -> Result<BlockStateId, SurfaceError> {
-        Ok(self.chunk.block(self.x, y, self.z))
+        let marked = self.marks.get([self.x, y, self.z]);
+        Ok(marked.unwrap_or_else(|| self.chunk.block(self.x, y, self.z)))
     }
     fn set_block(&mut self, y: i32, state: BlockStateId) -> Result<(), SurfaceError> {
         if y < self.gen_min_y || y > self.gen_max_y {
@@ -841,7 +847,7 @@ impl<B: TerrainBlockStates, F: FnMut([i32; 3]) -> bool> MaterialColumn
         if carved {
             return Ok(());
         }
-        self.chunk.set_block_raw(self.x, y, self.z, state)?;
+        self.marks.replace([self.x, y, self.z], state);
         if self.chunk.block_properties(state).has_fluid() {
             self.chunk.mark_postprocessing(self.x, y, self.z);
         }
@@ -1033,7 +1039,9 @@ where
         // Material-rule worker over the noise volume up to the highest y an
         // ore vein can place a block at, sharing the pipeline sampler context
         // as `build_surface_shared` does.
-        let vein_top = rule.ore_vein_top().clamp(by0, by0 + sy as i32 - 1);
+        let vein_top = (shared.as_ref())
+            .map_or_else(|| rule.ore_vein_top(), |compiled| compiled.ore_vein_top)
+            .clamp(by0, by0 + sy as i32 - 1);
         let vein_volume = DensityVolume::new([16, vein_top - by0 + 1, 16], [bx0, by0, bz0], [1; 3])
             .map_err(|_| SurfaceError::InvalidVolume)?;
         let mut sources = MaterialDensitySources::new(
@@ -1058,21 +1066,14 @@ where
             }
         }
         let check_extensions = extensions_possible(&worker);
-        // fill_solid_run counts replacements of the default air state. On
-        // existing terrain (including other air states), keep raw writes.
-        let fresh = (0..chunk.height() as usize / 16)
-            .all(|i| chunk.section(i).and_then(|s| s.uniform_state()) == Some(air));
         let mut cells = vec![NoiseCellView::Air; sy];
         // Read only for fluid cells, and written with each of them.
         let mut fluid_updates = vec![false; sy];
         // `cells` from here up are air.
         let mut air_from = 0usize;
-        // Rows from here up reach over a column's top, where the walk writes nothing.
-        let walked = (column_tops.iter().min()).map_or(0, |&top| (top + 1).max(0));
-        // The block each section from `by0` up was filled with, if any: there the walk
-        // writes air, but not that block.
-        let mut based: Vec<Option<BlockStateId>> = vec![None; sy.div_ceil(16)];
-        let result = (|| -> Result<(), SurfaceError> {
+        let mut marks = Marks::new(gen_min_y, chunk.height());
+        let entries = chunk.postprocessing_lens();
+        let walked = (|| -> Result<(), SurfaceError> {
             for xi in 0..sx {
                 let bx = bx0.wrapping_add(xi as i32);
                 for zi in 0..sz {
@@ -1177,9 +1178,6 @@ where
                                 above = 0;
                                 water = i32::MIN;
                                 found_surface &= carved_at(y, &mut filter);
-                                if based[iu >> 4].is_some() {
-                                    chunk.set_block_raw(bx, y, bz, air)?;
-                                }
                             }
                             NoiseCellView::Fluid(state) => {
                                 if water == i32::MIN {
@@ -1187,16 +1185,14 @@ where
                                 }
                                 // Where nothing is carved, the rest of a run of one
                                 // fluid only needs its blocks and update marks.
-                                if fresh
-                                    && column_runs.is_empty()
-                                    && !chunk.block_properties(state).is_air()
+                                if column_runs.is_empty() && !chunk.block_properties(state).is_air()
                                 {
                                     let low = cells[..iu]
                                         .iter()
                                         .rposition(|&cell| cell != NoiseCellView::Fluid(state))
                                         .map_or(0, |below| below + 1);
                                     let len = (iu - low + 1) as i32;
-                                    chunk.fill_run_over([bx, y, bz], len, state, by0, &based)?;
+                                    marks.run([bx, y, bz], len, Marked::Block(state));
                                     for marked in (low..=iu).rev() {
                                         if fluid_updates[marked] {
                                             let y = by0.wrapping_add(marked as i32);
@@ -1207,7 +1203,7 @@ where
                                     continue;
                                 }
                                 if in_bounds {
-                                    chunk.set_block_raw(bx, y, bz, state)?;
+                                    marks.run([bx, y, bz], 1, Marked::Block(state));
                                     if fluid_updates[iu] {
                                         chunk.mark_postprocessing(bx, y, bz);
                                     }
@@ -1249,9 +1245,10 @@ where
                                 // ore veins. Stay inside this solid span and stop
                                 // before any mask entry, even if the filter might
                                 // reject it: calling the filter can have effects.
-                                if fresh
-                                    && !found_surface
-                                    && let Some(BandRule::Fill(_, id)) = band_rule
+                                if !found_surface
+                                    && let Some(
+                                        rule @ (BandRule::Fill(_, id) | BandRule::Edge(_, id)),
+                                    ) = band_rule
                                 {
                                     let fill = variants.fill(id);
                                     let mut low = band_low.max(by0.wrapping_add(ceiling.max(0)));
@@ -1269,14 +1266,22 @@ where
                                         if len > 1 {
                                             blocks.is_uncarvable(fill.block)?;
                                             let props = chunk.block_properties(fill.block);
-                                            if !props.is_air() && !props.has_fluid() {
-                                                chunk.fill_run_over(
-                                                    [bx, y, bz],
-                                                    len as i32,
-                                                    fill.block,
-                                                    by0,
-                                                    &based,
-                                                )?;
+                                            let mut whole = !props.is_air() && !props.has_fluid();
+                                            // Bedrock and deepslate begin over a few rows.
+                                            let block = match rule {
+                                                BandRule::Edge(rule, _) => {
+                                                    for state in worker.edge_states(rule) {
+                                                        blocks.is_uncarvable(state)?;
+                                                        let props = chunk.block_properties(state);
+                                                        whole &=
+                                                            !props.is_air() && !props.has_fluid();
+                                                    }
+                                                    Marked::Edge(rule, fill.block)
+                                                }
+                                                _ => Marked::Block(fill.block),
+                                            };
+                                            if whole {
+                                                marks.run([bx, y, bz], len as i32, block);
                                                 let more = len as i32 - 1;
                                                 above = above.wrapping_add(more);
                                                 next -= more;
@@ -1319,14 +1324,11 @@ where
                                     match substance {
                                         Some(state) if state == air => {
                                             found_surface |= above == 1;
-                                            if based[iu >> 4].is_some() {
-                                                chunk.set_block_raw(bx, y, bz, air)?;
-                                            }
                                             continue;
                                         }
                                         Some(state) => {
                                             found_surface |= above == 1;
-                                            chunk.set_block_raw(bx, y, bz, state)?;
+                                            marks.run([bx, y, bz], 1, Marked::Block(state));
                                             if aquifer.should_schedule_fluid_update() {
                                                 chunk.mark_postprocessing(bx, y, bz);
                                             }
@@ -1348,22 +1350,12 @@ where
                                     found_surface = false;
                                 }
                                 if let Some(state) = rule_result {
-                                    if based[iu >> 4] != Some(state) {
-                                        chunk.set_block_raw(bx, y, bz, state)?;
-                                    }
+                                    marks.run([bx, y, bz], 1, Marked::Block(state));
                                     if chunk.block_properties(state).has_fluid() {
                                         chunk.mark_postprocessing(bx, y, bz);
                                     }
-                                } else if based[iu >> 4].is_some() {
-                                    chunk.set_block_raw(bx, y, bz, air)?;
                                 }
                             }
-                        }
-                    }
-                    if fresh && (xi, zi) == (0, 0) && by0 & 15 == 0 {
-                        for section in 0..walked >> 4 {
-                            let y = by0.wrapping_add(section << 4);
-                            based[section as usize] = chunk.base_section(bx, y, bz)?;
                         }
                     }
                     if let Some(biome) = biome.as_deref()
@@ -1375,6 +1367,7 @@ where
                         let minimum = worker.minimum_surface_level()?;
                         let mut column = FrozenColumn {
                             chunk,
+                            marks: &mut marks,
                             x: bx,
                             z: bz,
                             lx: xi as i32,
@@ -1400,6 +1393,15 @@ where
             }
             Ok(())
         })();
+        let result = walked.and_then(|()| marks.check(&worker, chunk));
+        let result = match result {
+            Ok(()) => marks.write(&worker, chunk),
+            Err(error) => {
+                // No block is written, so no fluid needs an update.
+                chunk.truncate_postprocessing(&entries);
+                Err(error)
+            }
+        };
         worker.finish_shared_surface(shared, variants, cached_slot);
         let (_, mut context) = worker.into_surface().into_parts();
         std::mem::swap(&mut context, density_context);
@@ -1869,7 +1871,15 @@ mod tests {
                 Ok((self.0)(p[1]))
             }
         }
-        struct Pockets;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Fault {
+            None,
+            /// An error at the last column's pocket.
+            Error,
+            /// A block the registry doesn't have, where a carver was.
+            Unknown,
+        }
+        struct Pockets(Fault);
         impl TerrainAquifer for Pockets {
             fn air_above_y(&self) -> Option<i32> {
                 Some(0)
@@ -1880,6 +1890,12 @@ mod tests {
                 p: [i32; 3],
                 _: f64,
             ) -> Result<Option<BlockStateId>, AquiferError> {
+                if self.0 == Fault::Error && p == [15, -42, 15] {
+                    return Err(SampleError::ZeroGradientPeriod.into());
+                }
+                if self.0 == Fault::Unknown && p == [2, -26, 3] {
+                    return Ok(Some(BlockStateId(9999)));
+                }
                 Ok(Some(if p[1] < -35 { WATER } else { AIR }))
             }
             fn should_schedule_fluid_update(&self) -> bool {
@@ -1921,10 +1937,15 @@ mod tests {
             MaterialRule::Block(STONE),
         ]);
         let mut shared = None;
-        for level in [0, 4] {
+        for (level, fault) in [
+            (0, Fault::None),
+            (4, Fault::None),
+            (4, Fault::Error),
+            (4, Fault::Unknown),
+        ] {
             let mut actual = chunk(&registry, -65);
             let mut expected = chunk(&registry, -65);
-            build_terrain_fused::<LegacyRandom, _, _>(
+            let result = build_terrain_fused::<LegacyRandom, _, _>(
                 &mut actual,
                 &rule,
                 &mut shared,
@@ -1950,12 +1971,17 @@ mod tests {
                         1.
                     }
                 }),
-                &mut Pockets,
+                &mut Pockets(fault),
                 &mask,
                 &blocks,
                 |p| p[1] != -25,
-            )
-            .unwrap();
+            );
+            assert_eq!(result.is_err(), fault != Fault::None);
+            if result.is_err() {
+                // Neither blocks nor the updates of blocks that were never written.
+                assert_same(&actual, &expected);
+                continue;
+            }
             for x in 0..16 {
                 for z in 0..16 {
                     for y in (-64..=22).rev() {

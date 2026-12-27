@@ -39,7 +39,7 @@ use crate::{
     dynamic_support::DynamicSupportWorld,
     fluid::{FluidKind, FluidState},
     heightmap::{HeightmapState, HeightmapType},
-    registry::BlockStateId,
+    registry::{BlockStateId, StateSet},
 };
 use horizon_core::random::{WorldgenRandom, XoroshiroRandom};
 use horizon_core::{
@@ -529,7 +529,7 @@ impl Decoration {
             // WorldGenRegion.isOutsideBuildHeight: the level's range, not the noise's.
             build: (min_y, min_y + height),
             shape_ticks: std::cell::RefCell::new(crate::level::Ticks::new(0)),
-            last_tag: None,
+            seen_tags: Vec::new(),
             floor_bounds: [None; 9],
             shape_capture: std::cell::RefCell::new(Vec::new()),
             full,
@@ -783,8 +783,8 @@ struct World<'a> {
     build: (i32, i32),
     /// The tick capture `shape_update` passes to `updateShape`.
     shape_ticks: std::cell::RefCell<crate::level::Ticks>,
-    /// `block_matches_tag`'s last tag and its states.
-    last_tag: Option<(Box<str>, Option<Arc<BTreeSet<BlockStateId>>>)>,
+    /// The tags `block_matches_tag` was asked for, and their states: a chunk asks for a few.
+    seen_tags: Vec<(Box<str>, Option<Arc<StateSet>>)>,
     /// Per region chunk (`chunk_slot`): a bound no
     /// OCEAN_FLOOR_WG first-available height in it exceeds, once asked.
     /// Heightmaps change only through this world's writes, which raise it.
@@ -913,10 +913,7 @@ impl World<'_> {
         direction: Direction,
         (neighbor, neighbor_pos): (BlockStateId, [i32; 3]),
     ) -> Result<BlockStateId, PlacementQueryError> {
-        if behaviours.keeps_shape(state) {
-            return Ok(state);
-        }
-        if let Some(ticks) = behaviours.leaves_ask_tick(state, neighbor) {
+        if let Some(ticks) = behaviours.quiet_shape_update(state, neighbor) {
             if ticks {
                 self.schedule_block_tick(pos, state, 1)?;
             }
@@ -1594,6 +1591,18 @@ impl PlacementContext for World<'_> {
             .replace_run([x, y, z], len, old, state)
             .map_err(|e| query(format!("{e:?}")))
     }
+    fn replace_section_rows(
+        &mut self,
+        low: [i32; 3],
+        rows: &[[u32; 32]],
+        choose: &mut dyn FnMut(BlockStateId) -> Option<BlockStateId>,
+    ) -> Result<Option<bool>, PlacementQueryError> {
+        let zone = self.zone;
+        (self.region)
+            .replace_rows(low, rows, |chunk| zone.contains_chunk(chunk), choose)
+            .map(Some)
+            .map_err(|e| query(format!("{e:?}")))
+    }
     /// Generation regions contain no entities.
     fn unobstructed_block(&mut self, _: [i32; 3]) -> Result<bool, PlacementQueryError> {
         Ok(true)
@@ -1752,19 +1761,16 @@ impl PlacementContext for World<'_> {
         tag: &str,
     ) -> Result<bool, PlacementQueryError> {
         let state = self.region.block(position)?;
-        if self
-            .last_tag
-            .as_ref()
-            .is_none_or(|(name, _)| **name != *tag)
-        {
+        let seen = self.seen_tags.iter().position(|(name, _)| **name == *tag);
+        let slot = seen.unwrap_or_else(|| {
             let states = self.decoration.bindings.tags.get(tag).cloned();
-            self.last_tag = Some((tag.into(), states));
-        }
-        let states = self
-            .last_tag
+            self.seen_tags.push((tag.into(), states));
+            self.seen_tags.len() - 1
+        });
+        let states = &self.seen_tags[slot].1;
+        Ok(states
             .as_ref()
-            .and_then(|(_, states)| states.as_ref());
-        Ok(states.is_some_and(|states| states.contains(&state)))
+            .is_some_and(|states| states.contains(&state)))
     }
     fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
         self.region.max_y()

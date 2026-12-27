@@ -13,7 +13,7 @@ use {
     crate::{
         fluid::FluidKind,
         heightmap::HeightmapType,
-        registry::BlockStateId,
+        registry::{BlockStateId, StateSet},
         worldgen::{
             DecodeError,
             block_feature::FeatureBlockBindings,
@@ -294,7 +294,7 @@ pub enum Processor {
     Nop,
     BlockIgnore(BTreeSet<String>),
     BlockRot {
-        rottable: Option<Arc<BTreeSet<BlockStateId>>>,
+        rottable: Option<Arc<StateSet>>,
         integrity: f32,
     },
     Gravity {
@@ -302,7 +302,7 @@ pub enum Processor {
         offset: i32,
     },
     Rule(Vec<Rule>),
-    Protected(Arc<BTreeSet<BlockStateId>>),
+    Protected(Arc<StateSet>),
     Capped {
         delegate: Box<Processor>,
         limit: IntProvider,
@@ -681,7 +681,7 @@ impl SpawnerMobs {
 fn holder_set(
     value: &Value,
     bindings: &FeatureBlockBindings<'_>,
-) -> Result<Arc<BTreeSet<BlockStateId>>, DecodeError> {
+) -> Result<Arc<StateSet>, DecodeError> {
     let lookup = super::super::block_feature::BlockSetLookup {
         bindings,
         unknown_tags_empty: true,
@@ -1877,7 +1877,7 @@ mod tests {
         let bindings = FeatureBlockBindings::with_tags(&registry, BTreeSet::new(), &tags).unwrap();
         assert_eq!(
             *holder_set(&json!(["#minecraft:logs", 19, false, {}]), &bindings).unwrap(),
-            BTreeSet::from([BlockStateId(3)])
+            StateSet::from([BlockStateId(3)])
         );
         assert!(
             holder_set(&json!(["#minecraft:missing", null]), &bindings)

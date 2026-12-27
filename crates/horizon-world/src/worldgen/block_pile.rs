@@ -8,18 +8,18 @@ use super::{
     required,
     state_provider::{BlockStateProvider, StateProviderError},
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{
     geometry::Direction,
     random::{InvalidBound, RandomSource},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct BlockPileFeature {
     provider: BlockStateProvider,
     air: [BlockStateId; 3],
-    paths: Arc<BTreeSet<BlockStateId>>,
+    paths: Arc<StateSet>,
 }
 #[derive(Debug)]
 pub enum BlockPileError<E> {

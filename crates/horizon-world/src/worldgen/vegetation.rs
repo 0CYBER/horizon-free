@@ -14,9 +14,9 @@ use super::{
     tree_blocks::{self as tb, PosSet, TreeBlocks},
     value_provider::IntProvider,
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{geometry::Direction, random::RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 /// Places a nested placed feature with the caller's run budget.
 pub(crate) type PlacedPlacer<'a, W, R> = dyn FnMut(
@@ -35,7 +35,7 @@ fn query<E>(error: super::placement::PlacementQueryError) -> FeatureExecutionErr
 
 #[derive(Clone, Debug)]
 pub struct VegetationPatchFeature {
-    replaceable: Arc<BTreeSet<BlockStateId>>,
+    replaceable: Arc<StateSet>,
     ground: BlockStateProvider,
     vegetation: Box<PlacedFeatureDefinition>,
     /// CaveSurface direction: DOWN for floor, UP for ceiling.
@@ -605,7 +605,7 @@ pub struct MultifaceGrowthFeature {
     search_range: i32,
     directions: Vec<Direction>,
     chance_of_spreading: f32,
-    can_be_placed_on: Arc<BTreeSet<BlockStateId>>,
+    can_be_placed_on: Arc<StateSet>,
     blocks: Arc<TreeBlocks>,
 }
 #[derive(Clone, Copy)]

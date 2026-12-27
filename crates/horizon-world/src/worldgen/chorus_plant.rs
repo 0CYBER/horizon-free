@@ -1,8 +1,8 @@
 //! Bounded recursive chorus generation with native connection-state refreshes.
 use super::{DecodeError, block_feature::FeatureBlockBindings, feature::FeatureWorld};
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::random::{InvalidBound, RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 const HORIZONTAL: [[i32; 3]; 4] = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
 const NEIGHBORS: [[i32; 3]; 6] = [
     [0, -1, 0],
@@ -18,8 +18,8 @@ fn offset(p: [i32; 3], d: [i32; 3]) -> [i32; 3] {
 #[derive(Clone, Debug)]
 pub struct ChorusPlantFeature {
     air: [BlockStateId; 3],
-    support: Arc<BTreeSet<BlockStateId>>,
-    connectors: BTreeSet<BlockStateId>,
+    support: Arc<StateSet>,
+    connectors: StateSet,
     plant: [BlockStateId; 64],
     flower: BlockStateId,
 }
@@ -69,15 +69,14 @@ impl ChorusPlantFeature {
         let flower = registry
             .id(&flower)
             .ok_or(DecodeError::Field("chorus flower age"))?;
-        let mut connectors = BTreeSet::new();
+        let mut connectors = StateSet::new();
         for name in ["minecraft:chorus_plant", "minecraft:chorus_flower"] {
             connectors.extend(
                 bindings
                     .blocks
                     .get(name)
                     .ok_or(DecodeError::Field("chorus identity"))?
-                    .iter()
-                    .copied(),
+                    .iter(),
             );
         }
         Ok(Self {

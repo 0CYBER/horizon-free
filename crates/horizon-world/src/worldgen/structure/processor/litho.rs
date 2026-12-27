@@ -255,7 +255,7 @@ fn blocks(
             Some(tag) => {
                 let tag = crate::worldgen::tags::identifier(tag)?;
                 let states = bindings.tags.get(&tag).into_iter().flat_map(|s| s.iter());
-                out.extend(states.filter_map(|s| Some(registry.state(*s)?.name.clone())));
+                out.extend(states.filter_map(|s| Some(registry.state(s)?.name.clone())));
             }
             None => {
                 out.insert(crate::worldgen::tags::identifier(name)?.to_string());

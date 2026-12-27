@@ -6,18 +6,18 @@ use super::{
     feature::FeatureWorld,
     placement::{PlacementContext, PlacementQueryError},
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{
     geometry::Direction,
     random::{InvalidBound, RandomSource},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct BlueIceFeature {
-    water: Arc<BTreeSet<BlockStateId>>,
-    packed: Arc<BTreeSet<BlockStateId>>,
-    blue: Arc<BTreeSet<BlockStateId>>,
-    replaceable: BTreeSet<BlockStateId>,
+    water: Arc<StateSet>,
+    packed: Arc<StateSet>,
+    blue: Arc<StateSet>,
+    replaceable: StateSet,
     output: BlockStateId,
 }
 #[derive(Debug)]
@@ -41,15 +41,10 @@ impl BlueIceFeature {
         let water = bindings.predicate_block_set(r#""minecraft:water""#)?;
         let packed = bindings.predicate_block_set(r#""minecraft:packed_ice""#)?;
         let blue = bindings.predicate_block_set(r#""minecraft:blue_ice""#)?;
-        let mut replaceable: BTreeSet<_> = bindings.air.into_iter().collect();
-        replaceable.extend(water.iter().copied());
-        replaceable.extend(packed.iter().copied());
-        replaceable.extend(
-            bindings
-                .predicate_block_set(r#""minecraft:ice""#)?
-                .iter()
-                .copied(),
-        );
+        let mut replaceable: StateSet = bindings.air.into_iter().collect();
+        replaceable.extend(water.iter());
+        replaceable.extend(packed.iter());
+        replaceable.extend(bindings.predicate_block_set(r#""minecraft:ice""#)?.iter());
         Ok(Self {
             water,
             packed,

@@ -5,7 +5,7 @@ use super::{DecodeError, Object, density::identifier, integer, optional, require
 use crate::{
     block_properties::{BlockProperty, BoundBlockProperty},
     heightmap::HeightmapType,
-    registry::BlockStateId,
+    registry::{BlockStateId, StateSet},
 };
 use horizon_core::geometry::Direction;
 use serde_json::value::RawValue;
@@ -51,7 +51,7 @@ pub trait PredicateBlockResolver {
     ) -> Result<super::fluid_predicate::BoundFluidSet, DecodeError> {
         Err(DecodeError::Field("predicate fluid registry"))
     }
-    fn predicate_block_set(&self, json: &str) -> Result<Arc<BTreeSet<BlockStateId>>, DecodeError>;
+    fn predicate_block_set(&self, json: &str) -> Result<Arc<StateSet>, DecodeError>;
 }
 
 #[derive(Clone, Debug)]
@@ -76,7 +76,7 @@ pub enum BlockPredicate {
         offset: [i32; 3],
     },
     MatchingBlocks {
-        states: Arc<BTreeSet<BlockStateId>>,
+        states: Arc<StateSet>,
         offset: [i32; 3],
     },
     MatchingBlockTag {

@@ -10,9 +10,9 @@ use super::{
 };
 use crate::{
     fluid::{FluidBlockBindings, FluidKind, FluidState},
-    registry::BlockStateId,
+    registry::{BlockStateId, StateSet},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct SpringFeature {
     state: BlockStateId,
@@ -20,7 +20,7 @@ pub struct SpringFeature {
     requires_below: bool,
     rocks: i32,
     holes: i32,
-    valid: Arc<BTreeSet<BlockStateId>>,
+    valid: Arc<StateSet>,
     air: [BlockStateId; 3],
 }
 impl SpringFeature {

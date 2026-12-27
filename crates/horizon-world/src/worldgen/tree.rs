@@ -20,14 +20,14 @@ use super::{
     tree_blocks::{self as tb, PosSet, TreeBlocks},
     value_provider::IntProvider,
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use decorator::TreeDecorator;
 pub(crate) use decorator::{GROUND_FEATURE_KEY, beehive_occupants};
 pub use fallen::FallenTreeFeature;
 use foliage::{FoliageAttachment, FoliagePlacer};
 use horizon_core::{geometry::Direction, random::RandomSource};
 use serde_json::value::RawValue;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 use trunk::TrunkPlacer;
 
 pub(crate) type TreeResult<T, E> = Result<T, FeatureExecutionError<E>>;
@@ -106,7 +106,7 @@ impl TreeDecoder<'_, '_> {
         }
         Ok(value)
     }
-    pub fn block_set(&self, raw: &RawValue) -> Result<Arc<BTreeSet<BlockStateId>>, DecodeError> {
+    pub fn block_set(&self, raw: &RawValue) -> Result<Arc<StateSet>, DecodeError> {
         super::block_predicate::PredicateBlockResolver::predicate_block_set(
             self.bindings,
             raw.get(),
@@ -212,8 +212,8 @@ impl FeatureSize {
 
 #[derive(Clone, Debug)]
 struct MangroveRoots {
-    can_grow_through: Arc<BTreeSet<BlockStateId>>,
-    muddy_roots_in: Arc<BTreeSet<BlockStateId>>,
+    can_grow_through: Arc<StateSet>,
+    muddy_roots_in: Arc<StateSet>,
     muddy_roots_provider: BlockStateProvider,
     max_root_width: i32,
     max_root_length: i32,
@@ -714,6 +714,20 @@ impl Shape {
     fn index(&self, [x, y, z]: [i32; 3]) -> usize {
         ((x * self.size[1] + y) * self.size[2] + z) as usize
     }
+    /// The index next to `index`, of `p` in the box, unless that is outside.
+    #[inline]
+    fn beside(&self, [x, y, z]: [i32; 3], index: usize, direction: Direction) -> Option<usize> {
+        let row = self.size[2] as usize;
+        let slab = self.size[1] as usize * row;
+        match direction {
+            Direction::Down => (y > 0).then(|| index - row),
+            Direction::Up => (y + 1 < self.size[1]).then_some(index + row),
+            Direction::North => (z > 0).then(|| index - 1),
+            Direction::South => (z + 1 < self.size[2]).then_some(index + 1),
+            Direction::West => (x > 0).then(|| index - slab),
+            Direction::East => (x + 1 < self.size[0]).then_some(index + slab),
+        }
+    }
     fn fill(&mut self, p: [i32; 3]) {
         let i = self.index(p);
         self.bits[i] = 1;
@@ -766,11 +780,17 @@ fn update_leaves<W: FeatureWorld, R>(
             return Err(FeatureExecutionError::InvalidState);
         };
         let distance = depth + 1;
+        let at = local(pos);
+        let index = shape.index(at);
         for direction in Direction::ALL {
-            let neighbor = tb::relative(pos, direction, 1);
-            if !inside(low, high, neighbor) || shape.bits[shape.index(local(neighbor))] != 0 {
+            // Every position in the lists is inside the box, so one step leaves it along one axis.
+            let Some(beside) = shape.beside(at, index, direction) else {
+                continue;
+            };
+            if shape.bits[beside] != 0 {
                 continue;
             }
+            let neighbor = tb::relative(pos, direction, 1);
             let state = read(run.world, neighbor)?;
             if let Some(current_distance) = blocks.leaf_distance(state) {
                 if (current_distance as usize) < distance {
@@ -780,7 +800,7 @@ fn update_leaves<W: FeatureWorld, R>(
                     .with_distance(state, distance)
                     .ok_or(FeatureExecutionError::InvalidState)?;
                 write(run.world, neighbor, updated, 19)?;
-                shape.fill(local(neighbor));
+                shape.bits[beside] = 1;
                 if distance + 1 < 7 {
                     next.push(neighbor);
                 }

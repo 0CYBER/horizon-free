@@ -96,6 +96,20 @@ pub trait PlacementContext {
     ) -> Result<(), PlacementQueryError> {
         (y..y + len).try_for_each(|y| self.set_section_block([x, y, z], state))
     }
+    /// Gives each block marked in `rows[y][z]`, bit `x` from `low`, the block `choose` answers
+    /// for its state, as `set_section_block` where `ensure_can_write` allows it. Returns whether
+    /// it answered for any; `None`, with nothing written, when the world can't. `choose` must
+    /// not answer for air, nor with it.
+    fn replace_section_rows(
+        &mut self,
+        _low: [i32; 3],
+        _rows: &[[u32; 32]],
+        _choose: &mut dyn FnMut(
+            crate::registry::BlockStateId,
+        ) -> Option<crate::registry::BlockStateId>,
+    ) -> Result<Option<bool>, PlacementQueryError> {
+        Ok(None)
+    }
     /// ChunkAccess.setBlockState(pos, state, false) in generation (a
     /// ProtoChunk write with its heightmaps, no neighbour or block-entity
     /// effects), as mods' structure processors write past their template.

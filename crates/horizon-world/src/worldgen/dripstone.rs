@@ -12,9 +12,12 @@ use super::{
     tree_blocks::{self as tb, TreeBlocks},
     value_provider::{FloatProvider, IntProvider},
 };
-use crate::{heightmap::HeightmapType, registry::BlockStateId};
+use crate::{
+    heightmap::HeightmapType,
+    registry::{BlockStateId, StateSet},
+};
 use horizon_core::{geometry::trig, random::RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 /// `SharedConstants.DEBUG_LARGE_SPELEOTHEM`: a debug-worldgen switch, off in
 /// release builds. On, a large speleothem is drawn as glass.
@@ -43,7 +46,7 @@ impl Column {
 struct Speleothem {
     base: BlockStateId,
     pointed: BlockStateId,
-    replaceable: Arc<BTreeSet<BlockStateId>>,
+    replaceable: Arc<StateSet>,
     lava: BlockStateId,
     blocks: Arc<TreeBlocks>,
 }
@@ -52,7 +55,7 @@ impl Speleothem {
         bindings: &FeatureBlockBindings<'_>,
         base: BlockStateId,
         pointed: BlockStateId,
-        replaceable: Arc<BTreeSet<BlockStateId>>,
+        replaceable: Arc<StateSet>,
     ) -> Result<Self, DecodeError> {
         let registry = bindings.registry();
         let default = |state: BlockStateId| {

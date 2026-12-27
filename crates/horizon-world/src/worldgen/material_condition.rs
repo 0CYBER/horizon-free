@@ -860,22 +860,27 @@ impl<R: RandomSource> Compiled<R> {
                 stone <= range.limit(context)
             }
             Kind::Gradient { low, high, random } => {
-                let y = context.position.y;
-                if y <= *low {
-                    true
-                } else if y >= *high {
-                    false
-                } else {
-                    let probability = 1.0
-                        + ((f64::from(y) - f64::from(*low)) / (f64::from(*high) - f64::from(*low)))
-                            * (0.0 - 1.0);
-                    f64::from(random.at(context.position).next_float()) < probability
-                }
+                gradient([*low, *high], random, context.position)
             }
             _ => unreachable!("all recursive and gradient definitions are compiled"),
         };
         self.result = Some(result);
         Ok(result)
+    }
+}
+
+/// `VerticalGradientConditionSource`'s test at `position`.
+#[inline]
+fn gradient<P: PositionalRandom>([low, high]: [i32; 2], random: &P, position: BlockPos) -> bool {
+    let y = position.y;
+    if y <= low {
+        true
+    } else if y >= high {
+        false
+    } else {
+        let probability = 1.0
+            + ((f64::from(y) - f64::from(low)) / (f64::from(high) - f64::from(low))) * (0.0 - 1.0);
+        f64::from(random.at(position).next_float()) < probability
     }
 }
 

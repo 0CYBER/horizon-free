@@ -11,11 +11,11 @@ use crate::{
     dynamic_support::DynamicSupportWorld,
     fluid::FluidState,
     native_worldgen_hooks::{self, NativeWorldgenHooks},
-    registry::{BlockRegistry, BlockStateId},
+    registry::{BlockRegistry, BlockStateId, StateSet},
 };
 use horizon_core::{geometry::VoxelShape, nbt::Tag};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io,
     sync::{
         Mutex, OnceLock, PoisonError,
@@ -185,8 +185,8 @@ fn definitions() -> SurvivalDefinitions {
 /// The states whose own templates ask the ground they stand on, as the behaviours'
 /// class chains name them: the plants of this table, the mod plant among them, and not
 /// soul fire's block nor the mod lantern, whose templates ask no ground.
-fn asks_their_ground() -> BTreeSet<BlockStateId> {
-    BTreeSet::from([WHEAT, SHORT_GRASS, CRYSTAL, MUSHROOM, SEA_PICKLE])
+fn asks_their_ground() -> StateSet {
+    StateSet::from([WHEAT, SHORT_GRASS, CRYSTAL, MUSHROOM, SEA_PICKLE])
 }
 
 /// The survival table of `registry` over the empty tables these rules never read
@@ -196,7 +196,7 @@ fn table(
     names: &[&str],
     definitions: &SurvivalDefinitions,
     tags: &BTreeMap<String, Vec<String>>,
-    asks_their_ground: BTreeSet<BlockStateId>,
+    asks_their_ground: StateSet,
 ) -> BlockSurvivalRegistry<'static> {
     let collisions = CachedCollisionRegistry::from_nbt(&shapes_tag(registry, None), registry)
         .expect("collision table");
@@ -321,7 +321,7 @@ fn halves() -> BlockSurvivalRegistry<'static> {
         &HALF_NAMES,
         &definitions,
         &tags,
-        BTreeSet::new(),
+        StateSet::new(),
     )
 }
 

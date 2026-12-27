@@ -2,7 +2,7 @@ use crate::support::common::tag;
 use horizon_core::random::{LegacyRandom, RandomSource, WorldgenRandom, XoroshiroRandom};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::Path,
@@ -17,7 +17,7 @@ use {
         block_survival::{BlockSurvivalRegistry, SurvivalDefinitions, SurvivalRule, SurvivalWorld},
         fluid::{FluidKind, FluidStateTable},
         heightmap::HeightmapType,
-        registry::{BlockRegistry, BlockStateId},
+        registry::{BlockRegistry, BlockStateId, StateSet},
         worldgen::{
             anchor::WorldGenerationContext,
             biome::BiomeId,
@@ -37,7 +37,7 @@ struct World<'a, W> {
     biome: BiomeId,
     unobstructed: bool,
     brightness: i32,
-    tags: &'a BTreeMap<String, BTreeSet<BlockStateId>>,
+    tags: &'a BTreeMap<String, StateSet>,
     calls: i32,
     fail: i32,
     queries: i32,
@@ -215,7 +215,7 @@ fn fixture(
     f: &Value,
     bindings: &StateProviderBindings<'_>,
     catalog: &StateProviderCatalog,
-    tags: &BTreeMap<String, BTreeSet<BlockStateId>>,
+    tags: &BTreeMap<String, StateSet>,
     support: (&BlockSupportRegistry<'_>, &BlockSurvivalRegistry<'_>),
     mut random: impl RandomSource,
     out: &mut impl Write,
@@ -323,7 +323,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let built =
         definitions.build(|name, _| registry.default_state(name).map(|_| name.to_owned()))?;
     assert!(built.missing.is_empty());
-    let tag_states: BTreeMap<String, BTreeSet<BlockStateId>> = built
+    let tag_states: BTreeMap<String, StateSet> = built
         .tags
         .iter()
         .map(|(tag, names)| {
@@ -467,7 +467,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         &fluid_tags.tags,
         // These probes run with no worldgen hooks installed, so no state's parts answer
         // and the ground question changes nothing here.
-        BTreeSet::new(),
+        horizon_world::registry::StateSet::new(),
     )?;
     let bindings = StateProviderBindings::new(&registry, integers, &built.tags)?
         .with_block_properties(&properties)?

@@ -9,13 +9,14 @@ use super::{
     terrain::{TerrainBlockStates, TerrainChunk, TerrainError},
 };
 use crate::{
+    chunk::replace::SectionRows,
     fluid::FluidKind,
     heightmap::{HeightmapState, HeightmapType},
     registry::BlockStateId,
     tick_data::TickKind,
 };
 use horizon_core::{
-    position::BlockPos,
+    position::{BlockPos, ChunkPos},
     ticks::{
         ProtoChunkTicks, ScheduledTick, TickPriority, TickTypeId, WorldGenTickAccess,
         WorldGenTickContainers,
@@ -277,6 +278,56 @@ impl<'r, B: TerrainBlockStates> TerrainRegion<'r, B> {
     #[inline]
     pub fn block(&self, [x, y, z]: [i32; 3]) -> Result<BlockStateId, RegionError> {
         Ok(self.chunk(x >> 4, z >> 4)?.block(x, y, z))
+    }
+    /// `PlacementContext::replace_section_rows` in the chunks that may be written.
+    pub(crate) fn replace_rows(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        rows: &[[u32; 32]],
+        can_write: impl Fn(ChunkPos) -> bool,
+        choose: &mut dyn FnMut(BlockStateId) -> Option<BlockStateId>,
+    ) -> Result<bool, RegionError> {
+        // The columns of `rows` any block is marked in, along X and Z.
+        let (mut along_x, mut along_z) = (0u32, 0u32);
+        for layer in rows {
+            for (z, &row) in layer.iter().enumerate() {
+                along_x |= row;
+                along_z |= u32::from(row != 0) << z;
+            }
+        }
+        let chunks = |from: i32, marked: u32| {
+            (from >> 4..=from.wrapping_add(31) >> 4)
+                .filter(move |chunk| shifted(marked, from - (chunk << 4)) != 0)
+        };
+        let mut replaced = false;
+        for chunk_x in chunks(x, along_x) {
+            for chunk_z in chunks(z, along_z) {
+                if !can_write(ChunkPos::new(chunk_x, chunk_z)) {
+                    continue;
+                }
+                let chunk = self.chunk_mut(chunk_x, chunk_z)?;
+                let mut left = rows;
+                let mut y = y;
+                while !left.is_empty() {
+                    let (here, above) = left.split_at(left.len().min((16 - (y & 15)) as usize));
+                    let mut section: SectionRows = [[0; 16]; 16];
+                    for (layer, into) in here.iter().zip(&mut section[(y & 15) as usize..]) {
+                        for (local_z, into) in into.iter_mut().enumerate() {
+                            let at = (chunk_z << 4) + local_z as i32 - z;
+                            if let Some(&row) = layer.get(at as usize) {
+                                *into = shifted(row, x - (chunk_x << 4));
+                            }
+                        }
+                    }
+                    if section != [[0; 16]; 16] {
+                        replaced |= chunk.replace_rows(y, &section, &mut *choose)?;
+                    }
+                    y += here.len() as i32;
+                    left = above;
+                }
+            }
+        }
+        Ok(replaced)
     }
     /// `FeatureWorld::scan_column` within one chunk's column.
     pub fn scan_column(
@@ -722,5 +773,12 @@ where
         flags: i32,
     ) -> Result<bool, Self::Error> {
         self.write_block(position, state, flags)
+    }
+}
+/// The bits of `row`, whose bit 0 is block `from` of a chunk, that lie in that chunk.
+fn shifted(row: u32, from: i32) -> u16 {
+    match from {
+        0.. => (u64::from(row) << from) as u16,
+        _ => (u64::from(row) >> -from) as u16,
     }
 }

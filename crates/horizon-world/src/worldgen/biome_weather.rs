@@ -5,19 +5,22 @@ use super::{
     block_feature::FeatureBlockBindings,
     placement::{PlacementContext, PlacementQueryError},
 };
-use crate::{fluid::FluidKind, registry::BlockStateId};
+use crate::{
+    fluid::FluidKind,
+    registry::{BlockStateId, StateSet},
+};
 use horizon_core::position::BlockPos;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct BiomeWeatherBindings {
-    liquid_blocks: Arc<BTreeSet<BlockStateId>>,
-    snow_states: Arc<BTreeSet<BlockStateId>>,
+    liquid_blocks: Arc<StateSet>,
+    snow_states: Arc<StateSet>,
     snow: BlockStateId,
     air: [BlockStateId; 3],
 }
 impl BiomeWeatherBindings {
     pub fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
-        let mut liquids = BTreeSet::new();
+        let mut liquids = StateSet::new();
         // WATER and LAVA are the pinned vanilla registry's LiquidBlock instances.
         for name in ["minecraft:water", "minecraft:lava"] {
             liquids.extend(
@@ -25,8 +28,7 @@ impl BiomeWeatherBindings {
                     .blocks
                     .get(name)
                     .ok_or(DecodeError::Field("weather liquid blocks"))?
-                    .iter()
-                    .copied(),
+                    .iter(),
             );
         }
         Ok(Self {

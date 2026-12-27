@@ -4,7 +4,7 @@ use super::{
     DecodeError,
     climate::{
         ClimateIndex, ClimateSampler, ClimateSearch, ClimateVolume, IndexError, Parameter,
-        ParameterPoint,
+        ParameterPoint, TargetPoint, quantize,
     },
     density::identifier,
 };
@@ -192,6 +192,7 @@ impl MultiNoiseBiomeSource {
         BiomeResolver {
             climate,
             search: self.parameters.searcher(),
+            quantized: [([0.0; 6], TargetPoint::from_values([0.0; 6])); 16],
         }
     }
 }
@@ -199,6 +200,9 @@ impl MultiNoiseBiomeSource {
 pub struct BiomeResolver<'a> {
     climate: &'a ClimateSampler,
     search: ClimateSearch<'a, String>,
+    /// The climate last asked in each of a chunk's columns, and quantized: only the depth
+    /// changes along most columns.
+    quantized: [([f32; 6], TargetPoint); 16],
 }
 impl<'a> BiomeResolver<'a> {
     pub fn sample(
@@ -236,12 +240,17 @@ impl<'a> BiomeResolver<'a> {
         volume: &ClimateVolume,
         quart: [i32; 3],
     ) -> Result<&'a str, BiomeError> {
-        let target = volume.target(quart).ok_or(BiomeError::OutsideVolume)?;
-        let column = (quart[0] & 3) << 2 | (quart[2] & 3);
-        Ok(self
-            .search
-            .find_in_column(target, column as usize)?
-            .as_str())
+        let values = volume.values(quart).ok_or(BiomeError::OutsideVolume)?;
+        let column = ((quart[0] & 3) << 2 | (quart[2] & 3)) as usize;
+        let (known, target) = &mut self.quantized[column];
+        // Equal floats quantize to equal numbers: the two zeros as well.
+        if [0, 1, 2, 3, 5].iter().all(|&i| known[i] == values[i]) {
+            target.depth = quantize(values[4]);
+        } else {
+            (*known, *target) = (values, TargetPoint::from_values(values));
+        }
+        let target = *target;
+        Ok(self.search.find_in_column(target, column)?.as_str())
     }
 }
 

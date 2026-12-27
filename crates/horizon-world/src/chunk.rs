@@ -1353,5 +1353,6 @@ impl<'r> BlockSection<'r> {
     }
 }
 
+pub(crate) mod replace;
 #[cfg(test)]
 mod tests;

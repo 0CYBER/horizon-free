@@ -14,7 +14,7 @@ use crate::registry::BlockStateId;
 use horizon_core::{
     geometry::Direction,
     jmath::{ceil_i32, floor_i32, floor_i32_in_range, floor_i64},
-    random::RandomSource,
+    random::{LegacyRandom, RandomSource},
 };
 
 #[derive(Clone, Debug)]
@@ -124,6 +124,9 @@ pub struct OreFeature {
     /// most 32 targets): every Y range the rules test. Which targets match
     /// is then a function of the state and the ranges holding Y.
     heights: Option<Vec<(i32, i32)>>,
+    /// Whether a block's state alone decides what it becomes, and air neither changes nor is
+    /// placed: whole rows are then replaced at once.
+    by_state: bool,
 }
 impl OreFeature {
     pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
@@ -156,13 +159,21 @@ impl OreFeature {
             .try_for_each(|(rule, _)| rule.pure_heights(&mut heights));
         let heights =
             (pure.is_some() && targets.len() <= 32 && heights.len() <= 64).then_some(heights);
-        Ok(Self {
+        let mut ore = Self {
             targets,
             size,
             discard,
             air: bindings.air,
             heights,
-        })
+            by_state: false,
+        };
+        // The rules draw nothing then.
+        let random = &mut LegacyRandom::new(0);
+        ore.by_state = ore.discard <= 0.0
+            && ore.heights.as_ref().is_some_and(Vec::is_empty)
+            && (ore.air.iter()).all(|&air| ore.matching(air, [0; 3], random) == 0)
+            && ore.targets.iter().all(|(_, to)| !ore.air.contains(to));
+        Ok(ore)
     }
     pub fn place<W: FeatureWorld + PlacementContext>(
         &self,
@@ -337,6 +348,21 @@ impl OreFeature {
         .ok_or(FeatureExecutionError::InvalidState)?;
         let mut placed = 0;
         let mut matches = TargetMemo::default();
+        if self.by_state
+            && let Some((low, rows, height)) = marked_rows(tested, size_xz)
+        {
+            let mut choose = |state| {
+                let matched = matches.get(state, 0, || self.matching(state, [0; 3], random));
+                let (_, target) = self.targets.get(matched.trailing_zeros() as usize)?;
+                Some(*target)
+            };
+            if let Some(replaced) = world
+                .replace_section_rows([x_start, low, z_start], &rows[..height], &mut choose)
+                .map_err(FeatureExecutionError::Query)?
+            {
+                return Ok(replaced);
+            }
+        }
         let mut column = [BlockStateId(0); MAX_COLUMN];
         for x_off in overall[0]..=overall[1] {
             let x = x_start.wrapping_add(x_off);
@@ -467,6 +493,26 @@ impl OreFeature {
                 m | u32::from(rule.test(state, position, random)) << i
             })
     }
+}
+/// The cells of `tested`, `size_xz` columns a side: the lowest Y, a row of X bits per Y from
+/// there and Z, and how many Y they span. None when there are none or they don't fit.
+fn marked_rows(tested: &[(i32, i32)], size_xz: i32) -> Option<(i32, [[u32; 32]; 16], usize)> {
+    let low = tested.iter().map(|&(lo, _)| lo).min()?;
+    let high = tested.iter().map(|&(_, hi)| hi).max()?;
+    if low > high || high.wrapping_sub(low) as u32 >= 16 || size_xz > 32 {
+        return None;
+    }
+    let mut rows = [[0u32; 32]; 16];
+    for (x, column) in tested.chunks_exact(size_xz as usize).enumerate() {
+        for (z, &(lo, hi)) in column.iter().enumerate() {
+            if lo <= hi {
+                for layer in &mut rows[(lo - low) as usize..=(hi - low) as usize] {
+                    layer[z] |= 1 << x;
+                }
+            }
+        }
+    }
+    Some((low, rows, (high - low + 1) as usize))
 }
 /// Columns up to this height are read at once (`section_column`). A blob of
 /// the greatest size, 64, is lower: its ends lie at most two blocks apart in Y

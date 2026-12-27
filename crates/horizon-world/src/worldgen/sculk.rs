@@ -11,9 +11,9 @@ use super::{
     tree::{TreeResult, kind, read, write},
     tree_blocks::{self as tb, TreeBlocks},
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{geometry::Direction, random::RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 fn query<E>(error: PlacementQueryError) -> FeatureExecutionError<E> {
     FeatureExecutionError::Query(error)
@@ -88,9 +88,9 @@ pub struct SculkPatchFeature {
     sensor: BlockStateId,
     water: BlockStateId,
     air: BlockStateId,
-    replaceable_world_gen: Arc<BTreeSet<BlockStateId>>,
-    replaceable: Arc<BTreeSet<BlockStateId>>,
-    inhibitors: Arc<BTreeSet<BlockStateId>>,
+    replaceable_world_gen: Arc<StateSet>,
+    replaceable: Arc<StateSet>,
+    inhibitors: Arc<StateSet>,
     blocks: Arc<TreeBlocks>,
     /// The faces of each `sculk_vein` state from the first one's ID on, one bit a [`Direction`].
     vein_faces: (u32, Arc<[u8]>),
@@ -113,9 +113,8 @@ impl SculkPatchFeature {
                 .default_state(name)
                 .ok_or_else(|| DecodeError::Registry(format!("missing sculk block {name}")))
         };
-        let tag = |name: &str| -> Arc<BTreeSet<BlockStateId>> {
-            bindings.tags.get(name).cloned().unwrap_or_default()
-        };
+        let tag =
+            |name: &str| -> Arc<StateSet> { bindings.tags.get(name).cloned().unwrap_or_default() };
         let blocks = bindings.tree_blocks()?;
         let shrieker = blocks
             .with(default("minecraft:sculk_shrieker")?, "can_summon", "true")

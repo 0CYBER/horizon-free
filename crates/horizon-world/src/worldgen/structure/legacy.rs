@@ -551,6 +551,11 @@ impl PieceFrame {
             < c.world
                 .height(HeightmapType::OceanFloorWg, pos[0], pos[2])?)
     }
+    /// Whether the piece writes at a position now: reading elsewhere gives air, and writing
+    /// there does nothing.
+    pub(super) fn is_placing(&self, c: &PieceContext<'_>, x: i32, y: i32, z: i32) -> bool {
+        c.chunk_box.is_inside(self.world_pos(x, y, z))
+    }
     pub fn generate_box(
         &self,
         c: &mut PieceContext<'_>,
@@ -563,6 +568,9 @@ impl PieceFrame {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
+                    if !self.is_placing(c, x, y, z) {
+                        continue;
+                    }
                     if skip_air {
                         let s = self.get(c, x, y, z)?;
                         if c.is_air(s) {

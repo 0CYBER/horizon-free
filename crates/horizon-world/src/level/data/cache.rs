@@ -841,6 +841,7 @@ impl Snapshot {
             dynamic,
             occlusion_cache: Default::default(),
             growth: Default::default(),
+            quiet_shapes: Default::default(),
             block_maps: Default::default(),
         })
     }

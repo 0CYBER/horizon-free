@@ -8,35 +8,26 @@ use super::{
     required,
 };
 use crate::block_properties::{BlockPropertiesRegistry, BlockProperty, BoundBlockProperty};
-use crate::registry::{BlockRegistry, BlockStateId, BlockStateJsonCodec};
+use crate::registry::{BlockRegistry, BlockStateId, BlockStateJsonCodec, StateSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
 /// Block states by block name and by tag name ([`FeatureBlockBindings::bind_tags`]).
-pub type BoundBlockTags = (
-    Arc<BTreeMap<String, Arc<BTreeSet<BlockStateId>>>>,
-    Arc<BoundTags>,
-);
+pub type BoundBlockTags = (Arc<BTreeMap<String, Arc<StateSet>>>, Arc<BoundTags>);
 
 /// Block tags' states by tag name, each bound the first time it is read: of
 /// vanilla's 300 block tags (406,779 states in all), world generation reads a
 /// few dozen. A tag's blocks are checked when it is made, so binding it later
 /// cannot fail; once bound, reading it takes no lock.
 pub struct BoundTags {
-    blocks: Arc<BTreeMap<String, Arc<BTreeSet<BlockStateId>>>>,
-    tags: BTreeMap<
-        String,
-        (
-            Vec<String>,
-            std::sync::OnceLock<Arc<BTreeSet<BlockStateId>>>,
-        ),
-    >,
+    blocks: Arc<BTreeMap<String, Arc<StateSet>>>,
+    tags: BTreeMap<String, (Vec<String>, std::sync::OnceLock<Arc<StateSet>>)>,
 }
 impl BoundTags {
     /// The states of the tag `name`, bound on first use.
-    pub fn get<Q: Ord + ?Sized>(&self, name: &Q) -> Option<&Arc<BTreeSet<BlockStateId>>>
+    pub fn get<Q: Ord + ?Sized>(&self, name: &Q) -> Option<&Arc<StateSet>>
     where
         String: std::borrow::Borrow<Q>,
     {
@@ -49,7 +40,7 @@ impl BoundTags {
                         self.blocks
                             .get::<str>(block)
                             .into_iter()
-                            .flat_map(|states| states.iter().copied())
+                            .flat_map(|states| states.iter())
                     })
                     .collect(),
             )
@@ -155,7 +146,7 @@ pub struct FeatureBlockBindings<'r> {
     biomes: Option<Arc<super::biome_predicate::BiomePredicateBindings>>,
     pub(crate) fluids: super::fluid_predicate::FluidPredicateBindings,
     pub(crate) codec: BlockStateJsonCodec<'r>,
-    pub(crate) blocks: Arc<BTreeMap<String, Arc<BTreeSet<BlockStateId>>>>,
+    pub(crate) blocks: Arc<BTreeMap<String, Arc<StateSet>>>,
     pub(crate) tags: Arc<BoundTags>,
     pub(crate) air: [BlockStateId; 3],
     tree_blocks: std::sync::OnceLock<Arc<super::tree_blocks::TreeBlocks>>,
@@ -270,7 +261,7 @@ impl<'r> FeatureBlockBindings<'r> {
         registry: &BlockRegistry,
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<BoundBlockTags, DecodeError> {
-        let mut blocks = BTreeMap::<String, BTreeSet<BlockStateId>>::new();
+        let mut blocks = BTreeMap::<String, StateSet>::new();
         for id in 0..registry.len() {
             let id = BlockStateId(id as u32);
             blocks
@@ -376,7 +367,7 @@ impl super::block_predicate::PredicateBlockResolver for FeatureBlockBindings<'_>
     ) -> Result<super::fluid_predicate::BoundFluidSet, DecodeError> {
         self.fluids.resolve(json)
     }
-    fn predicate_block_set(&self, json: &str) -> Result<Arc<BTreeSet<BlockStateId>>, DecodeError> {
+    fn predicate_block_set(&self, json: &str) -> Result<Arc<StateSet>, DecodeError> {
         let set: serde_json::Value = serde_json::from_str(json)?;
         // A plain id or tag shares the bound set; other forms resolve anew.
         if let Some(name) = set.as_str() {
@@ -424,13 +415,13 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
         self.bindings
             .blocks
             .get(&name)
-            .map(|states| states.iter().copied().collect())
+            .map(|states| states.iter().collect())
             .ok_or_else(|| format!("unknown block {id}"))
     }
     fn tag(&self, tag: &str) -> Result<Vec<BlockStateId>, String> {
         let name = super::tags::identifier(tag).map_err(|e| e.to_string())?;
         match self.bindings.tags.get(&name) {
-            Some(states) => Ok(states.iter().copied().collect()),
+            Some(states) => Ok(states.iter().collect()),
             None if self.unknown_tags_empty => Ok(Vec::new()),
             None => Err(format!("unknown block tag {tag}")),
         }
@@ -440,7 +431,7 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
             .bindings
             .blocks
             .values()
-            .flat_map(|states| states.iter().copied())
+            .flat_map(|states| states.iter())
             .collect())
     }
     fn all_keys(&self) -> Result<Vec<String>, String> {
@@ -694,7 +685,7 @@ mod bound_tag_tests {
             ]),
         )
         .unwrap();
-        let ids = |set: &BTreeSet<BlockStateId>| set.iter().map(|s| s.0).collect::<Vec<_>>();
+        let ids = |set: &StateSet| set.iter().map(|s| s.0).collect::<Vec<_>>();
         assert_eq!(ids(&blocks["minecraft:oak_log"]), [2, 3]);
         assert_eq!(ids(bound.get("minecraft:base").unwrap()), [1, 2, 3, 4]);
         assert_eq!(ids(bound.get("minecraft:logs").unwrap()), [2, 3]);

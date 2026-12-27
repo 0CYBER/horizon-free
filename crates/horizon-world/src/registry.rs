@@ -1,6 +1,8 @@
 //! Runtime block-state IDs imported from a version-pinned registry data export.
 //! This supplies identities and default properties, not block behavior.
 mod data;
+mod state_set;
+pub use state_set::StateSet;
 mod facts;
 mod intern;
 mod json;

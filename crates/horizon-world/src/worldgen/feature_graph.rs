@@ -31,7 +31,7 @@ pub enum FeatureDefinition {
     Basic(BasicFeature),
     NeighborSpread {
         provider: super::state_provider::BlockStateProvider,
-        neighbors: std::sync::Arc<std::collections::BTreeSet<crate::registry::BlockStateId>>,
+        neighbors: std::sync::Arc<crate::registry::StateSet>,
         can_replace: super::block_predicate::BlockPredicate,
         attempts: super::value_provider::IntProvider,
         xz_offset: super::value_provider::IntProvider,

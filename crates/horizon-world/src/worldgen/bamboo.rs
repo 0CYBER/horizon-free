@@ -7,9 +7,12 @@ use super::{
     placement::{PlacementContext, PlacementQueryError},
     required,
 };
-use crate::{heightmap::HeightmapType, registry::BlockStateId};
+use crate::{
+    heightmap::HeightmapType,
+    registry::{BlockStateId, StateSet},
+};
 use horizon_core::random::{InvalidBound, RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct BambooFeature {
     probability: f32,
@@ -18,7 +21,7 @@ pub struct BambooFeature {
     trunk: BlockStateId,
     caps: [BlockStateId; 3],
     podzol: BlockStateId,
-    replaceable: Arc<BTreeSet<BlockStateId>>,
+    replaceable: Arc<StateSet>,
 }
 #[derive(Debug)]
 pub enum BambooError<E> {

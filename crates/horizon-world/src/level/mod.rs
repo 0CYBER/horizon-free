@@ -103,6 +103,7 @@
 //! // Falling-block entity landed:
 //! behaviours.falling_block_landed(&mut level, &mut ticks, landing_pos, carried_state, false, false);
 //! ```
+use crate::registry::StateSet;
 use crate::{
     dimension_type::DimensionFacts,
     fluid::{FluidBlockBindings, FluidKind, FluidState},
@@ -118,7 +119,7 @@ use horizon_core::{
     connection_kind::ConnectionKind, dimension::Dimension, neighbour_update::NeighbourUpdate,
 };
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     io,
     path::Path,
     sync::Arc,
@@ -1605,6 +1606,8 @@ pub struct Behaviours {
     dynamic: HashMap<BlockStateId, crate::dynamic_support::DynamicSupport>,
     occlusion_cache: RwLock<HashMap<(i32, i32, u8), bool>>,
     growth: growth::Growth,
+    /// `quiet_shape_update`'s rows, made when world generation first asks.
+    quiet_shapes: std::sync::OnceLock<Box<[shapes::QuietShape]>>,
     /// The open world's NeoForge block data maps.
     block_maps: block_maps::Slot,
 }
@@ -1693,7 +1696,7 @@ impl Behaviours {
     /// then the plant's. A block whose chain holds no such class never asks, whatever
     /// stands under it, so only these states reach a survival table's ground hooks
     /// (#17943).
-    pub fn states_asking_their_ground(&self) -> BTreeSet<BlockStateId> {
+    pub fn states_asking_their_ground(&self) -> StateSet {
         (0..self.table.state_count())
             .map(|id| BlockStateId(id as u32))
             .filter(|state| self.data(*state).is(classes::Class::Vegetation))

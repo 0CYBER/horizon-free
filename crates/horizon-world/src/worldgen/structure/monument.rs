@@ -425,6 +425,9 @@ impl W<'_, '_> {
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
+                    if !self.f.is_placing(self.c, x, y, z) {
+                        continue;
+                    }
                     let s = self.f.get(self.c, x, y, z)?;
                     if matches!(
                         self.c.name(s),

@@ -4,15 +4,18 @@ use super::{
     block_predicate::PredicateBlockResolver, feature::FeatureWorld, int_range, number_text,
     required,
 };
-use crate::{block_properties::BoundOcclusionFaces, registry::BlockStateId};
+use crate::{
+    block_properties::BoundOcclusionFaces,
+    registry::{BlockStateId, StateSet},
+};
 use horizon_core::{geometry::Direction, random::RandomSource};
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct UnderwaterMagmaFeature {
     search: i32,
     radius: i32,
     probability: f32,
-    water: Arc<BTreeSet<BlockStateId>>,
+    water: Arc<StateSet>,
     air: [BlockStateId; 3],
     magma: BlockStateId,
     faces: BoundOcclusionFaces,

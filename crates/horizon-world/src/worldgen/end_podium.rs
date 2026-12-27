@@ -6,8 +6,8 @@ use super::{
     optional,
     placement::{PlacementContext, PlacementQueryError},
 };
-use crate::registry::BlockStateId;
-use std::{collections::BTreeSet, sync::Arc};
+use crate::registry::{BlockStateId, StateSet};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct EndPodiumFeature {
     active: bool,
@@ -16,7 +16,7 @@ pub struct EndPodiumFeature {
     end_stone: BlockStateId,
     portal: BlockStateId,
     torches: [BlockStateId; 4],
-    same_blocks: [Arc<BTreeSet<BlockStateId>>; 3],
+    same_blocks: [Arc<StateSet>; 3],
 }
 #[derive(Debug)]
 pub enum EndPodiumError<E> {

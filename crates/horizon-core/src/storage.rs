@@ -212,6 +212,11 @@ impl PackedStorage {
         &self.words
     }
 
+    /// The words, when each holds sixteen 4-bit values.
+    pub fn words_u4_mut(&mut self) -> Option<&mut [u64]> {
+        (self.bits == 4).then_some(&mut self.words[..])
+    }
+
     /// The word and bit shift of an in-range index.
     #[inline]
     fn slot(&self, index: usize) -> (usize, u32) {

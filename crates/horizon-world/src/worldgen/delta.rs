@@ -3,19 +3,19 @@ use super::{
     DecodeError, Object, block_feature::FeatureBlockBindings, feature::FeatureWorld, required,
     value_provider::IntProvider,
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{
     geometry::Direction,
     random::{InvalidBound, RandomSource},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct DeltaFeature {
     contents: BlockStateId,
     rim: BlockStateId,
     size: IntProvider,
     rim_size: IntProvider,
-    blocked: Arc<BTreeSet<BlockStateId>>,
+    blocked: Arc<StateSet>,
     air: [BlockStateId; 3],
 }
 #[derive(Debug)]
@@ -72,7 +72,7 @@ impl DeltaFeature {
             .state(contents)
             .ok_or(DecodeError::Field("delta contents"))?
             .name;
-        let mut blocked = BTreeSet::new();
+        let mut blocked = StateSet::new();
         for name in [
             "minecraft:bedrock",
             "minecraft:nether_bricks",
@@ -88,8 +88,7 @@ impl DeltaFeature {
                     .blocks
                     .get(name)
                     .ok_or_else(|| DecodeError::Registry(format!("unknown delta block {name}")))?
-                    .iter()
-                    .copied(),
+                    .iter(),
             );
         }
         Ok(Self {

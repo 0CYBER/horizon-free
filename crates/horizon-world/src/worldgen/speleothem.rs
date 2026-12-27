@@ -8,18 +8,18 @@ use super::{
     placement::{PlacementContext, PlacementQueryError},
     required,
 };
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use horizon_core::{
     geometry::Direction,
     random::{InvalidBound, RandomSource},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct SpeleothemFeature {
     base: BlockStateId,
-    base_states: Arc<BTreeSet<BlockStateId>>,
-    replace: Arc<BTreeSet<BlockStateId>>,
-    empty_or_water: BTreeSet<BlockStateId>,
+    base_states: Arc<StateSet>,
+    replace: Arc<StateSet>,
+    empty_or_water: StateSet,
     // Direction (up/down), thickness (tip/frustum), waterlogged. Unsupported
     // properties remain deferred placement failures, as in the native codec.
     pointed: [[Option<[Option<BlockStateId>; 2]>; 2]; 2],
@@ -98,14 +98,13 @@ impl SpeleothemFeature {
                 }
             }
         }
-        let mut empty_or_water = BTreeSet::from(bindings.air);
+        let mut empty_or_water = StateSet::from(bindings.air);
         empty_or_water.extend(
             bindings
                 .blocks
                 .get("minecraft:water")
                 .ok_or(DecodeError::Field("water bindings"))?
-                .iter()
-                .copied(),
+                .iter(),
         );
         Ok(Self {
             base,

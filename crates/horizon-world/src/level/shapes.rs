@@ -25,6 +25,17 @@ const GEYSER_ERUPTION_START: &str = "minecraft:block.potent_sulfur.geyser_erupti
 /// `SoundEvents.GEYSER_CONTINUOUS_START`.
 const GEYSER_CONTINUOUS_START: &str = "minecraft:block.potent_sulfur.geyser_continuous_eruption";
 
+/// Per state: the distance of dry leaves, [`Self::KEEPS`] or [`Self::LOUD`]; and
+/// `LeavesBlock.getDistanceAt`.
+#[derive(Clone, Copy)]
+pub(super) struct QuietShape(i8, i8);
+impl QuietShape {
+    /// A shape update answers this state and does nothing else.
+    const KEEPS: i8 = -1;
+    /// Ask the block's own `updateShape`.
+    const LOUD: i8 = -2;
+}
+
 impl Behaviours {
     /// `JukeboxBlockEntity.isInPlaylistMode`: the block above is a
     /// `JUKEBOX_CONTAINERS` tag member holding a container block entity,
@@ -44,24 +55,43 @@ impl Behaviours {
 }
 
 impl Behaviours {
-    /// Whether a shape update answers this state and does nothing else, outside a mod's hooks:
-    /// air, stone and logs have no `updateShape` of their own. False says nothing.
-    pub fn keeps_shape(&self, state: BlockStateId) -> bool {
+    /// What a shape update of `state` next to `neighbour` does when it changes no block, outside
+    /// a mod's hooks: `Some(false)` nothing, `Some(true)` the dry leaves `state` schedule their
+    /// tick. None says nothing.
+    #[inline]
+    pub fn quiet_shape_update(&self, state: BlockStateId, neighbour: BlockStateId) -> Option<bool> {
+        let quiet = &self.quiet_shapes;
+        let quiet = quiet.get_or_init(|| {
+            let states = 0..self.table.state_count() as u32;
+            let row = |state| self.quiet_shape(BlockStateId(state));
+            states.map(row).collect()
+        });
+        match quiet[state.0 as usize].0 {
+            QuietShape::KEEPS => Some(false),
+            QuietShape::LOUD => None,
+            distance => Some(i32::from(distance) != i32::from(quiet[neighbour.0 as usize].1) + 1),
+        }
+    }
+    fn quiet_shape(&self, state: BlockStateId) -> QuietShape {
         let data = self.data(state);
+        // Air, stone and logs have no `updateShape` of their own.
         let plain =
             |class: &Class| matches!(class, Class::Block | Class::Air | Class::RotatedPillar);
-        data.chain.iter().all(plain) && !data.declared_waterlogged
-    }
-    /// Whether a shape update of the dry leaves `state` next to `neighbour` schedules their tick,
-    /// all it does outside a mod's hooks. None for another block, or leaves with water.
-    pub fn leaves_ask_tick(&self, state: BlockStateId, neighbour: BlockStateId) -> Option<bool> {
-        let data = self.data(state);
-        let leaves = data.chain.first() == Some(&Class::Leaves)
-            && !data.declared_waterlogged
-            && !self.is_waterlogged(state);
-        leaves.then(|| {
-            self.table.int(state, self.props.distance) != self.leaf_distance_at(neighbour) + 1
-        })
+        let distance = |distance: i32| i8::try_from(distance).ok().filter(|&d| d >= 0);
+        let own = if data.declared_waterlogged {
+            None
+        } else if data.chain.iter().all(plain) {
+            Some(QuietShape::KEEPS)
+        } else if data.chain.first() == Some(&Class::Leaves) && !self.is_waterlogged(state) {
+            distance(self.table.int(state, self.props.distance))
+        } else {
+            None
+        };
+        QuietShape(
+            own.unwrap_or(QuietShape::LOUD),
+            // Every leaf asks for its tick next to a distance no leaf can follow.
+            distance(self.leaf_distance_at(state)).unwrap_or(i8::MAX),
+        )
     }
     /// `LeavesBlock.getDistanceAt`.
     fn leaf_distance_at(&self, state: BlockStateId) -> i32 {

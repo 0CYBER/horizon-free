@@ -4,7 +4,7 @@ use super::{
     sample_optional, sample_state, unit_float,
 };
 use crate::native_worldgen_hooks::{self, TreeGrowAccess, WorldgenRandom};
-use crate::registry::BlockStateId;
+use crate::registry::{BlockStateId, StateSet};
 use crate::worldgen::{
     DecodeError, Object,
     feature::FeatureWorld,
@@ -18,7 +18,7 @@ use crate::worldgen::{
 };
 use horizon_core::{geometry::Direction, random::RandomSource};
 use serde_json::value::RawValue;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 enum Kind {
@@ -36,7 +36,7 @@ enum Kind {
         extra_branch_steps: IntProvider,
         branch_probability: f32,
         extra_branch_length: IntProvider,
-        can_grow_through: Arc<BTreeSet<BlockStateId>>,
+        can_grow_through: Arc<StateSet>,
     },
     Cherry {
         branch_count: IntProvider,
