@@ -125,3 +125,40 @@ class ChunkCacheSummaryTests(unittest.TestCase):
                     )
                     cache_columns = result.stdout.splitlines()[1].split('|', 1)[1].split()
                     self.assertEqual(cache_columns, columns)
+
+    def test_dotted_side_labels_stay_separate_and_rounds_group(self):
+        def report(mspt):
+            return {
+                'runs': [{
+                    'mspt': {'average': mspt, 'p95': mspt, 'p99': mspt},
+                    'rss_mb': {'mean': 100, 'max': 200},
+                    'cpu_percent': 50,
+                    'chunks_per_second': 10,
+                }],
+            }
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / 'solo.cache.1.r1.json').write_text(json.dumps(report(10)), encoding='utf-8')
+            (folder / 'solo.cache.2.r1.json').write_text(json.dumps(report(40)), encoding='utf-8')
+            (folder / 'solo.cache.1.r2.json').write_text(json.dumps(report(30)), encoding='utf-8')
+            (folder / 'solo.base.r1.json').write_text(json.dumps(report(5)), encoding='utf-8')
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), directory],
+                check=True, capture_output=True, text=True,
+            )
+        rows = {line.split()[1]: line.split() for line in result.stdout.splitlines()[1:]}
+        self.assertEqual(set(rows), {'cache.1', 'cache.2', 'base'})
+        self.assertEqual(rows['cache.1'][0], 'solo')
+        self.assertEqual(rows['cache.1'][2], '2')
+        self.assertEqual(rows['cache.1'][3], '20.0')
+        self.assertEqual(rows['cache.2'][2], '1')
+        self.assertEqual(rows['cache.2'][3], '40.0')
+        self.assertEqual(rows['base'][2], '1')
+        self.assertEqual(rows['base'][3], '5.0')
+
+    def test_round_like_side_labels_keep_their_side(self):
+        from tools.chunk_cache_summary import split_report_name
+
+        self.assertEqual(split_report_name('solo.r1.json'), ('solo', 'r1'))
+        self.assertEqual(split_report_name('solo.r1.r2.json'), ('solo', 'r1'))
+        self.assertEqual(split_report_name('solo.cache.1.r2.json'), ('solo', 'cache.1'))

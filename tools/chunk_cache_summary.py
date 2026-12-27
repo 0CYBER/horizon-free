@@ -33,11 +33,20 @@ def mean(values):
     return round(statistics.fmean(values), 2) if values else None
 
 
+def split_report_name(name):
+    """The (scenario, side) of `scenario.side.rN.json`, keeping dots inside the side label."""
+    stem = name.removesuffix('.json')
+    prefix, suffix = stem.rsplit('.', 1)
+    if suffix.startswith('r') and suffix[1:].isdigit() and '.' in prefix:
+        stem = prefix
+    return tuple(stem.split('.', 1))
+
+
 def main():
     rows = {}
     for directory in sys.argv[1:]:
         for path in sorted(Path(directory).glob('*.json')):
-            scenario, side, _ = path.name.split('.', 2)
+            scenario, side = split_report_name(path.name)
             report = json.loads(path.read_text())
             for run in report['runs']:
                 if 'error' not in run:
