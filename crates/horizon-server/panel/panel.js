@@ -32,6 +32,7 @@ function takeSession() {
 }
 
 function dropSession() {
+  clearReview();
   session = null;
   try {
     sessionStorage.removeItem(SESSION_KEY);
@@ -203,6 +204,7 @@ const PAGES = {
   players: ["Players", "Who is online, who may join and who is banned."],
   console: ["Console", "The server's log as it happens. Commands run as if typed in the server's console."],
   backups: ["Backups", "Zips of the world and the settings in the backups folder. Restoring keeps the current world as a backup."],
+  permissions: ["Mod access", "Decide which services mods may contact through the server’s web API."],
   reports: ["Crash reports", "The game writes one each time it stops unexpectedly."],
 };
 let page = "overview";
@@ -210,6 +212,7 @@ let page = "overview";
 function route() {
   const wanted = location.hash.slice(1);
   page = PAGES[wanted] ? wanted : "overview";
+  if (page !== "permissions") clearReview();
   for (const section of document.querySelectorAll(".page")) section.hidden = section.dataset.page !== page;
   for (const link of document.querySelectorAll(".nav a")) {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
@@ -224,9 +227,66 @@ function route() {
 }
 
 function show(view) {
+  if (view !== "app") clearReview();
   $("app").hidden = view !== "app";
   $("signed-out").hidden = view !== "signed-out";
   $("gone").hidden = view !== "gone";
+}
+
+// Review keys stay in memory only while this page is open. The supervisor checks
+// the key against the current delegation on every decision.
+let reviewKey = "";
+let reviewSequence = 0;
+const localReview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+function clearReview() {
+  reviewSequence++;
+  reviewKey = "";
+  $("review-key").value = "";
+  $("web-request").hidden = true;
+  $("web-request").replaceChildren();
+}
+
+async function reviewRequest(action, id) {
+  if (!localReview || !reviewKey) return;
+  const sequence = ++reviewSequence;
+  const key = reviewKey;
+  const current = () => sequence === reviewSequence && key === reviewKey;
+  const box = $("web-request");
+  // Keep Close available while a decision is in flight.
+  for (const button of box.querySelectorAll(".inline-form button:not(:last-child)")) button.disabled = true;
+  try {
+    const result = await api("POST", "/api/v1/panel/mod-permissions", { key, action, id });
+    if (!current()) return;
+    const { service, status, group, scope, warning } = result;
+    const decide = async (choice) => {
+      if (choice === "allow" && !(await ask({
+        title: "Allow GET requests to " + service.host + "?",
+        text: "This authorizes " + service.requester + " for this server build, " + scope + ".",
+        ok: "Allow",
+      }))) return;
+      if (current()) await reviewRequest(choice, service.id);
+    };
+    box.replaceChildren(
+      h("header", { class: "card-head" }, h("h2", {}, "GET " + service.host), h("span", { class: "state" }, status)),
+      h("p", {}, service.requester + " · " + scope + " · " + service.max_body_kib + " KiB per response · " + service.timeout_seconds + " s"),
+      h("p", {}, "Native mods sharing this engine: " + group.join(", ")),
+      h("p", { class: "note" }, warning),
+      h("div", { class: "inline-form" },
+        status !== "denied" && button("Deny", () => decide("deny")),
+        status !== "allowed" && button("Allow", () => decide("allow"), { kind: "primary" }),
+        status === "allowed" && button("Revoke", () => decide("revoke"), { kind: "destructive" }),
+        button("Close", clearReview, { kind: "ghost" }),
+      ),
+      h("p", { class: "note faint" }, "Changes apply on the next engine start. Previous requests will not be replayed."),
+    );
+    box.hidden = false;
+  } catch (e) {
+    if (!current()) return;
+    clearReview();
+    if (e instanceof SignedOut) show("signed-out");
+    toast(e.message, true);
+  }
 }
 
 // --- State ----------------------------------------------------------------------------------------------
@@ -639,6 +699,16 @@ function setUp() {
   takeSession();
   window.addEventListener("hashchange", route);
   window.addEventListener("resize", renderCharts);
+  $("review-form").hidden = !localReview;
+  $("review-key").disabled = !localReview;
+  $("review-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!localReview) return;
+    const input = $("review-key").value.trim();
+    clearReview();
+    reviewKey = input;
+    reviewRequest("review");
+  });
 
   $("start").addEventListener("click", () => act("POST", "/api/v1/start", undefined, "Starting…"));
   $("restart").addEventListener("click", async () => {

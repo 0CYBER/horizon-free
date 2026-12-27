@@ -54,6 +54,22 @@ Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
               it; goes back by itself if the game isn't up within the timeout (300 s).
               --archive FILE --version NAME installs an archive you have, unverified
   rollback    Back to the release used before the update
+  permissions review
+              List mod web destinations, inactive decisions and the selected engine fingerprint.
+              With no [mod_http] requests, startup and review need no owner profile.
+              If HOME is the server folder, set HORIZON_SERVER_PERMISSIONS_HOME to a private
+              directory outside it for the supervisor and owner commands.
+  permissions allow|deny REQUEST
+              Decide one mod HTTP request. Restart a running engine to apply changes.
+  permissions revoke REQUEST
+              Remove the saved decision and review keys for this request, even for an older
+              engine. Restart a running engine to apply changes.
+  permissions delegate NAME REQUEST
+              Issue a private review key for this request in the local panel. A new key for
+              that name replaces the old one. Keep keys private and out of server logs.
+              Exclude /api/v1/panel/mod-permissions from any reverse proxy.
+  permissions withdraw NAME
+              Revoke the named panel key immediately. This leaves its past decisions in place.
   config [--json]
               The settings in server.toml
   config set KEY=VALUE... [--json]
@@ -226,5 +242,5 @@ HTTP (or HTTPS with `[api] tls = true`) and JSON on 127.0.0.1 by default. A runn
 | `POST` | `/api/v1/whitelist/add` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Whitelist a player |
 | `POST` | `/api/v1/whitelist/remove` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Take a player off the whitelist (kicked if enforce-whitelist) |
 | `GET` | `/api/v1/config` | nothing | `{"config": {...}}`: server.toml's settings by section (`api.token` and `api.tls_keystore_password` hidden) | The settings |
-| `PATCH` | `/api/v1/config` | `{"changes": {"world.difficulty": "hard", ...}}` | `saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running` | Change settings as `config set` does; not `engine.*`, `panel.*`, `api.*`, nor RCON, query or management keys |
+| `PATCH` | `/api/v1/config` | `{"changes": {"world.difficulty": "hard", ...}}` | `saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running` | Change settings as `config set` does. Only the host can change `engine.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys |
 | `POST` | `/api/v1/panel/login` | nothing | `{"url": "..."}` | A one-time login link for the web panel (with the token only, not from the panel) |

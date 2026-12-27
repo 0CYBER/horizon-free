@@ -306,6 +306,10 @@ select option { background: var(--base); color: #fff; }
 
 .inline-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .inline-form input { flex: 1 1 180px; }
+#web-request, [data-page="permissions"] code { overflow-wrap: anywhere; }
+#web-request .card-head { flex-wrap: wrap; }
+#web-request h2 { min-width: 0; }
+#web-request p:not(.note) { margin: 0; }
 
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r-menu); }
 .banner.failed { color: var(--danger); }

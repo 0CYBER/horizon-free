@@ -19,6 +19,7 @@ mod management_schema;
 mod management_tls;
 mod mcp;
 mod panel;
+mod permissions;
 mod process;
 mod proxy;
 mod prune;
@@ -91,6 +92,22 @@ Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
               it; goes back by itself if the game isn't up within the timeout (300 s).
               --archive FILE --version NAME installs an archive you have, unverified
   rollback    Back to the release used before the update
+  permissions review
+              List mod web destinations, inactive decisions and the selected engine fingerprint.
+              With no [mod_http] requests, startup and review need no owner profile.
+              If HOME is the server folder, set HORIZON_SERVER_PERMISSIONS_HOME to a private
+              directory outside it for the supervisor and owner commands.
+  permissions allow|deny REQUEST
+              Decide one mod HTTP request. Restart a running engine to apply changes.
+  permissions revoke REQUEST
+              Remove the saved decision and review keys for this request, even for an older
+              engine. Restart a running engine to apply changes.
+  permissions delegate NAME REQUEST
+              Issue a private review key for this request in the local panel. A new key for
+              that name replaces the old one. Keep keys private and out of server logs.
+              Exclude /api/v1/panel/mod-permissions from any reverse proxy.
+  permissions withdraw NAME
+              Revoke the named panel key immediately. This leaves its past decisions in place.
   config [--json]
               The settings in server.toml
   config set KEY=VALUE... [--json]
@@ -168,6 +185,7 @@ pub fn main() -> ExitCode {
         Some("console") => console::run(&dir),
         Some("mcp") => mcp::serve(&dir),
         Some("panel") => cli::panel(&dir),
+        Some("permissions") => permissions::command(&dir, &args[1..]),
         Some("backup") => cli::backup(&dir, args.get(1).map(String::as_str)),
         Some("backups") => cli::backups(&dir, args[1..].iter().any(|a| a == "--json")),
         Some("service") => service::command(&dir, &args[1..]),

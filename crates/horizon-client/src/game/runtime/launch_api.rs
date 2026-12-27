@@ -3,7 +3,7 @@
 //! Update it with: `HORIZON_WRITE_DOCS=1 cargo test -p horizon-client --lib launch_api`.
 
 /// The Launch API's version (docs/api/stability.md): an addition makes the next patch.
-pub const VERSION: &str = "0.1.1";
+pub const VERSION: &str = "0.1.2";
 
 /// One option of the contract: its name, its value's placeholder (none for a flag), what it does.
 pub struct LaunchOption {
@@ -191,6 +191,7 @@ fn reply_value(horizon: &str) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "launch_api": VERSION,
+        "server_mod_http": 1,
         "horizon": horizon,
         "minecraft": horizon_core::VANILLA_VERSION,
         "options": options,

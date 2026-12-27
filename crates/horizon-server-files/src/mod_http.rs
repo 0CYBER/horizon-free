@@ -120,6 +120,16 @@ struct HostEntry {
     port: Option<u16>,
 }
 
+/// One spelling per host and port for permission decisions. Keep an omitted
+/// port distinct: it follows the scheme, while an explicit port is fixed.
+pub fn canonical_host_entry(text: &str) -> Result<String, &'static str> {
+    let HostEntry { host, port } = text.parse()?;
+    Ok(match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
+}
+
 impl std::str::FromStr for HostEntry {
     type Err = &'static str;
     fn from_str(text: &str) -> Result<Self, Self::Err> {

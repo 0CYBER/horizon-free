@@ -22,15 +22,36 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 /// system can't load the program, as on a Linux without the ALSA and udev libraries the full game links
 /// (the server build doesn't). The reason, with what to install.
 pub fn check_starts(program: &Path) -> Result<(), String> {
+    probe(program, false)
+}
+
+fn supports_web_policy(reply: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(reply)
+        .is_ok_and(|value| value["server_mod_http"].as_u64() == Some(1))
+}
+
+fn probe(program: &Path, web_policy: bool) -> Result<(), String> {
     let mut command = crate::process::command(program);
+    command
+        .env_remove("HORIZON_APPROVED_MOD_HTTP")
+        .env_remove("HORIZON_SUPERVISED")
+        .env_remove("HORIZON_CLIENT_WEB_GRANTS")
+        .env_remove("HORIZON_CLIENT_WEB_REVIEW");
     let output = command
-        .arg("--help")
+        .arg(if web_policy { "--launch-api" } else { "--help" })
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(if web_policy {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("the game ({}) can't start: {e}", program.display()))?;
     if output.status.success() {
+        if web_policy && !supports_web_policy(&output.stdout) {
+            return Err("This engine does not support supervised mod HTTP decisions. Update the engine or remove [mod_http] before starting.".into());
+        }
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -144,6 +165,75 @@ fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Resolve a release switch just once for engines that need a capability
+/// probe. Keep the executable open until spawn. The runtime leases continue
+/// to refer to its release directory, not the descriptor path.
+struct WebReader {
+    release: std::path::PathBuf,
+    executable: std::path::PathBuf,
+    file: std::fs::File,
+    initial: std::fs::Metadata,
+}
+
+impl WebReader {
+    fn open(program: &Path) -> std::io::Result<Self> {
+        let release = program.canonicalize()?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Deny writes and replacement between checking and starting.
+            options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+        }
+        let file = options.open(&release)?;
+        let executable = release.clone();
+        #[cfg(target_os = "linux")]
+        let executable = {
+            use std::os::{fd::AsRawFd, unix::fs::FileExt};
+            let mut magic = [0; 4];
+            if file.read_at(&mut magic, 0)? == 4 && magic == *b"\x7fELF" {
+                // The kernel opens this same file at both execs. A script
+                // interpreter, unlike ELF, would need the descriptor after exec.
+                format!("/proc/self/fd/{}", file.as_raw_fd()).into()
+            } else {
+                executable
+            }
+        };
+        let initial = file.metadata()?;
+        Ok(Self {
+            release,
+            executable,
+            file,
+            initial,
+        })
+    }
+
+    fn confirm(&self) -> std::io::Result<()> {
+        let held = self.file.metadata()?;
+        let selected = self.release.metadata()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if (held.dev(), held.ino()) != (selected.dev(), selected.ino()) {
+                return Err(std::io::Error::other(
+                    "The server engine changed during startup",
+                ));
+            }
+        }
+        if held.len() != self.initial.len()
+            || held.modified()? != self.initial.modified()?
+            || held.len() != selected.len()
+            || held.modified()? != selected.modified()?
+        {
+            return Err(std::io::Error::other(
+                "The server engine changed during startup",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Starts the engine in the server folder, with its console and log piped to the supervisor and its status
 /// on the control endpoint. The returned claims on the folders the game leases must live as long as it
 /// does (empty for a game the launcher does not manage).
@@ -157,8 +247,15 @@ pub fn spawn(
     regions: &Regions,
     transfers: Option<&str>,
 ) -> Result<(Child, Vec<Claim>), String> {
+    let config = horizon_server_launch::config::Config::load(dir)?;
+    let reader = (!config.mod_http.is_default())
+        .then(|| WebReader::open(program))
+        .transpose()
+        .map_err(|e| format!("{}: {e}", program.display()))?;
+    let executable = reader.as_ref().map_or(program, |r| r.executable.as_path());
+    let release = reader.as_ref().map_or(program, |r| r.release.as_path());
     let mut command = command(
-        program,
+        executable,
         resources,
         dir,
         low_memory,
@@ -168,7 +265,16 @@ pub fn spawn(
         transfers,
     )
     .map_err(|e| format!("{}: {e}", program.display()))?;
-    let claims = lease(program, &command, dir)?;
+    let claims = lease(release, &command, dir)?;
+    if let Some(reader) = &reader {
+        reader.confirm().map_err(|e| e.to_string())?;
+        probe(executable, true)?;
+    }
+    // Inspect the engine and all its libraries *after* the capability probe.
+    crate::permissions::prepare(dir, release, &config, &mut command);
+    if let Some(reader) = &reader {
+        reader.confirm().map_err(|e| e.to_string())?;
+    }
     let child = command
         .spawn()
         .map_err(|e| format!("{}: {e}", program.display()))?;
@@ -727,6 +833,38 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let status = status.unwrap();
         assert!(status.success(), "{status}");
+    }
+
+    #[test]
+    fn a_legacy_engine_cannot_consume_the_supervised_policy() {
+        assert!(!supports_web_policy(br#"{"launch_api":1}"#));
+        assert!(!supports_web_policy(b"usage: horizon-client"));
+        assert!(!supports_web_policy(br#"{"server_mod_http":2}"#));
+        assert!(supports_web_policy(br#"{"server_mod_http":1}"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_release_at_the_same_path_requires_a_fresh_probe() {
+        let dir = prepared_folder("web-reader");
+        let path = dir.join("engine");
+        std::fs::write(&path, b"first").unwrap();
+        let reader = WebReader::open(&path).unwrap();
+        reader.confirm().unwrap();
+        std::fs::write(dir.join("updated"), b"other").unwrap();
+        std::fs::rename(dir.join("updated"), &path).unwrap();
+        assert!(reader.confirm().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "daily"]
+    fn a_linux_reader_can_start_from_its_held_executable() {
+        let reader = WebReader::open(&std::env::current_exe().unwrap()).unwrap();
+        reader.confirm().unwrap();
+        check_starts(&reader.executable).unwrap();
+        reader.confirm().unwrap();
     }
 
     /// `check_starts` on a script this test process just wrote. Another test's spawn can fork while the

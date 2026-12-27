@@ -268,7 +268,7 @@ pub const ROUTES: [Route; 32] = [
         path: "/api/v1/config",
         takes: "`{\"changes\": {\"world.difficulty\": \"hard\", ...}}`",
         answers: "`saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running`",
-        what: "Change settings as `config set` does; not `engine.*`, `panel.*`, `api.*`, nor RCON, query or management keys",
+        what: "Change settings as `config set` does. Only the host can change `engine.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys",
     },
     Route {
         method: "POST",

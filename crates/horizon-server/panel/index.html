@@ -62,6 +62,7 @@
       <a href="#players" data-page="players"><svg><use href="#i-user-multiple-02"/></svg>Players<span class="count" id="nav-players"></span></a>
       <a href="#console" data-page="console"><svg><use href="#i-computer-terminal-01"/></svg>Console</a>
       <a href="#backups" data-page="backups"><svg><use href="#i-folder-01"/></svg>Backups</a>
+      <a href="#permissions" data-page="permissions"><svg><use href="#i-information-circle"/></svg>Mod access</a>
       <a href="#reports" data-page="reports"><svg><use href="#i-information-circle"/></svg>Crash reports<span class="count warn" id="nav-reports"></span></a>
     </nav>
 
@@ -161,6 +162,19 @@
         <ul class="rows" id="backups"></ul>
         <p class="empty" id="no-backups">No backups yet.</p>
       </article>
+    </section>
+
+    <section class="page" data-page="permissions" hidden>
+      <article class="plate card">
+        <header class="card-head"><h2>Review a web request</h2></header>
+        <p class="note">The server owner issues a separate key for each reviewer and destination. Use this panel on the host or through a secure loopback tunnel.</p>
+        <form id="review-form" class="inline-form" autocomplete="off" hidden>
+          <input id="review-key" type="password" autocomplete="off" placeholder="Private review key" aria-label="Private review key" required maxlength="64" minlength="64">
+          <button type="submit" class="primary">Review</button>
+        </form>
+        <p class="note faint">At the host terminal, run <code>horizon-server permissions review</code> to see requests. Use <code>permissions delegate NAME REQUEST</code> to issue a key.</p>
+      </article>
+      <article class="plate card" id="web-request" aria-live="polite" hidden></article>
     </section>
 
     <!-- Crash reports -->

@@ -373,7 +373,7 @@ pub fn changeable_remotely(key: &str) -> bool {
         return false;
     }
     let (section, field) = key.split_once('.').unwrap_or((key, ""));
-    !matches!(section, "engine" | "panel" | "api" | "discord")
+    !matches!(section, "engine" | "panel" | "api" | "discord" | "mod_http")
         // Selecting a backup directory is local server administration, not a remote API setting.
         && !(section == "backups" && field == "path")
         // Files the game writes to.
@@ -411,6 +411,8 @@ mod tests {
     fn keys_the_api_may_not_change_stay_refused_however_spaced() {
         for key in [
             "engine.path",
+            "mod_http.audit.hosts",
+            "mod_http.audit.local_hosts",
             " engine.path",
             "\tapi.allow_public",
             "discord.webhook ",

@@ -22,8 +22,11 @@ name that resolves to a local address, fails without connecting. Redirects are n
 unless the mod asks for another with `http_get_with_limit` (at most 8 MiB), the deadline is 10 seconds, and answers arrive at the start of a later client tick through `client_http_response` with the
 same `HttpTicket`, token and `HttpOutcome` fields. A client mod cannot reach a local service.
 
-On a **server**, the admin lists the hosts in `server.toml`, one table per mod id. A mod with no table, or with both
-`hosts` and `local_hosts` empty, reaches nothing; either list alone grants what it names.
+On a **server**, list the requested hosts in `server.toml`, one table per mod id. A mod with no table or two empty
+lists reaches nothing. When starting through `horizon-server`, the owner runs `horizon-server permissions review`
+and `horizon-server permissions allow REQUEST` for each destination they trust. The owner can also delegate a
+request to an administrator in the local panel. Restart the engine to apply decisions. Review again after an
+engine or mod code change. These controls apply to the HTTP API and do not restrict a native library's own sockets.
 
 ```toml
 [mod_http.my_mod]
@@ -46,7 +49,7 @@ means IPv4 outside the special-purpose ranges, and IPv6 in global unicast space 
 blocks that are not globally reachable (documentation, benchmarking, ORCHID, Teredo and the like). To let a mod reach a
 local service, list its literal address in `hosts` (`127.0.0.1:8080`, `[::1]:8080`), or its name in `local_hosts`.
 
-`local_hosts` is a grant of its own, written like `hosts`: a name there is reached, at the port its entry names, at
+`local_hosts` is a separate request, written like `hosts`. An approved name there is reached at the port its entry names, at
 whatever addresses its DNS returns, local or public. Listing a name there trusts that name's DNS to choose where the
 request goes.
 

@@ -8,7 +8,7 @@ reference implementation. Proposed in horizon-rust/horizon#3545.
 
 | | |
 | --- | --- |
-| Version | 0.1.1, printed by `horizon-client --launch-api` and `horizon-prepare --launch-api` |
+| Version | 0.1.2, printed by `horizon-client --launch-api` and `horizon-prepare --launch-api` |
 | Level | experimental ([stability.md](stability.md)): preview once preparing and the guide are covered too |
 | Covers | starting `horizon-client`: its options, the session JSON, the exit codes, the crash report's path; preparing with `horizon-prepare`: `--launch-api`, `--output`, `--check`, `--complete`, `--progress json` |
 | Not yet | finding a build (see Not there yet) |
@@ -120,6 +120,10 @@ test keeps the contract and the code together.
 
 ## Changelog
 
+- 0.1.2 adds `server_mod_http` to the game's reply. A value of 1 means the dedicated engine
+  uses only the supervisor's approved HTTP destinations. When `[mod_http]` is configured,
+  the supervisor requires this capability even if every request was denied. Update both
+  programs together. Older supervisors cannot pass approvals to a newer engine.
 - 0.1.1: `horizon-client` advertises `--developer-single-player` and the
   `developer_single_player` capability for unsigned developer launches; the shared preparer
   version moves with the game's Launch API.
