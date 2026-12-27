@@ -53,6 +53,8 @@ glam = "0.30"
 log = "0.4"
 miniz_oxide = "0.8"
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-in", "hlsl-out"] }
+# The preprocessor of naga's GLSL frontend.
+pp-rs = "0.2.1"
 half = "2"
 png = "0.18"
 # Project icons served by Modrinth are often WebP or JPEG rather than PNG, and

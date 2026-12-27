@@ -228,13 +228,16 @@ fn a_text_background_reaches_the_packs_text_in_vanillas_corner_order() {
     let shaders = dir.path().join("assets/minecraft/shaders/core");
     std::fs::write(
         shaders.join("gui.vsh"),
-        "#version 330\nin vec3 Position;\nin vec4 Color;\nout vec4 vertexColor;\n\
+        "#version 330\n#extension GL_ARB_separate_shader_objects : require\n\
+         layout(location = 0) in vec3 Position;\nlayout(location = 1) in vec4 Color;\n\
+         layout(location = 0) out vec4 vertexColor;\n\
          void main() { gl_Position = vec4(Position, 1.0); vertexColor = Color; }\n",
     )
     .unwrap();
     std::fs::write(
         shaders.join("gui.fsh"),
-        "#version 330\nin vec4 vertexColor;\nout vec4 fragColor;\n\
+        "#version 330\n#extension GL_ARB_separate_shader_objects : require\n\
+         layout(location = 0) in vec4 vertexColor;\nlayout(location = 0) out vec4 fragColor;\n\
          void main() { fragColor = vertexColor; }\n",
     )
     .unwrap();

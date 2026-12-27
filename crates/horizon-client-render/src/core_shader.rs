@@ -19,6 +19,8 @@ use std::fmt::Write;
 use naga::ShaderStage;
 use naga::front::glsl::Options;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
+use pp_rs::pp::Preprocessor;
+use pp_rs::token::{Punct, TokenValue};
 
 mod glsl_fixups;
 
@@ -470,6 +472,150 @@ fn strip_comments(text: &str) -> String {
 
 fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The first line of a pair of stages that vanilla's compiler refuses (`GlslCompiler.compileToSpv`:
+/// shaderc, for Vulkan) for what packs made for older versions do, or None:
+/// - a stage input or output without `layout(location = ...)`, used or not;
+/// - a uniform outside a block, unless it is a sampler or the like;
+/// - `#moj_import`, `gl_VertexID` and `gl_InstanceID`.
+///
+/// [`translate_core`] repairs most of these. What vanilla refuses for another reason passes.
+pub(crate) fn vanilla_refusal(
+    vertex: &str,
+    fragment: &str,
+    defines: &[&str],
+    include: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    // `expand` inlines an import, so a name marks it before.
+    let mark_imports = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        for line in strip_comments(text).lines() {
+            let import = (line.trim_start().strip_prefix('#'))
+                .is_some_and(|d| d.trim_start().starts_with("moj_import"));
+            out.push_str(if import { MOJ_IMPORT } else { line });
+            out.push('\n');
+        }
+        out
+    };
+    let include = |id: &str| include(id).map(|text| mark_imports(&text));
+    let stage = |name: &str, text: &str| {
+        let expanded = expand(&mark_imports(text), "minecraft:shaders/core/", &include).ok()?;
+        let expanded = strip_null_directives(&expanded);
+        let version = version(&strip_comments(text));
+        // The preprocessor recurses: on the stack sized for it.
+        let line = horizon_shaders::on_glsl_stack(|| first_refused(&expanded, version, defines))
+            .ok()??;
+        Some(format!("{name} shader: vanilla refuses `{line}`"))
+    };
+    stage("vertex", vertex).or_else(|| stage("fragment", fragment))
+}
+
+/// What stands for a `#moj_import` in [`vanilla_refusal`].
+const MOJ_IMPORT: &str = "hz_moj_import;";
+
+/// The number of a shader's `#version` line, which [`expand`] drops.
+fn version(text: &str) -> u32 {
+    text.lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix('#')?
+                .trim_start()
+                .strip_prefix("version")
+        })
+        .find_map(|rest| rest.split_whitespace().next()?.parse().ok())
+        .unwrap_or(110)
+}
+
+/// The line of the first declaration or name in `text` that vanilla refuses. It reads what the
+/// preprocessor leaves, so only active code counts and macros are resolved.
+fn first_refused(text: &str, version: u32, defines: &[&str]) -> Option<String> {
+    let mut tokens = Preprocessor::new(text);
+    // The compiler's own. It has a macro for most `GL_ARB_` extensions: here for each one named.
+    let version = version.to_string();
+    let own = [
+        ("__VERSION__", version.as_str()),
+        ("VULKAN", "100"),
+        ("GL_core_profile", "1"),
+        ("GL_GOOGLE_include_directive", "1"),
+        (ZERO_TO_ONE_DEPTH, ""),
+    ];
+    let extensions: HashSet<&str> = (text.split(|c| !is_ident(c)))
+        .filter(|name| name.starts_with("GL_ARB_"))
+        .collect();
+    let defines = (defines.iter()).map(|d| d.split_once(' ').unwrap_or((d, "")));
+    for (name, value) in (own.into_iter())
+        .chain(extensions.into_iter().map(|name| (name, "1")))
+        .chain(defines)
+    {
+        tokens.add_define(name, value).ok()?;
+    }
+    let mut statement = Vec::new();
+    // An error ends the reading: the translation reports it.
+    for token in tokens.map_while(Result::ok) {
+        let refused = match &token.value {
+            TokenValue::Ident(name) => {
+                matches!(
+                    name.as_str(),
+                    "hz_moj_import" | "gl_VertexID" | "gl_InstanceID"
+                )
+            }
+            TokenValue::Punct(Punct::Semicolon) => refused_declaration(&statement),
+            _ => false,
+        };
+        if refused {
+            // A token of a macro defined above has no place in `text`.
+            let at = token.location.start as usize;
+            let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+            let line = text[start..].lines().next().unwrap_or_default().trim();
+            return Some(line.replace(MOJ_IMPORT, "#moj_import"));
+        }
+        if let TokenValue::Punct(Punct::Semicolon | Punct::LeftBrace | Punct::RightBrace) =
+            token.value
+        {
+            statement.clear();
+        } else {
+            statement.push(token.value);
+        }
+    }
+    None
+}
+
+/// Whether a statement declares an input or output without a location, or a uniform that must be
+/// in a block.
+fn refused_declaration(statement: &[TokenValue]) -> bool {
+    let mut tokens = statement.iter();
+    let (mut storage, mut location) = (None, false);
+    let ty = loop {
+        let Some(TokenValue::Ident(word)) = tokens.next() else {
+            return false;
+        };
+        match word.as_str() {
+            "layout" => {
+                // Up to the closing parenthesis.
+                let layout = (tokens.by_ref())
+                    .take_while(|t| **t != TokenValue::Punct(Punct::RightParen))
+                    .filter(|t| matches!(t, TokenValue::Ident(q) if q == "location"));
+                location |= layout.count() > 0;
+            }
+            "in" | "out" | "uniform" => storage = Some(word.as_str()),
+            "flat" | "smooth" | "noperspective" | "centroid" | "sample" | "invariant"
+            | "precise" | "highp" | "mediump" | "lowp" => {}
+            ty => break ty,
+        }
+    };
+    let (Some(storage), Some(TokenValue::Ident(name))) = (storage, tokens.next()) else {
+        return false;
+    };
+    if storage == "uniform" {
+        // `isampler2D` and `usampler2D` too.
+        let of = ty.strip_prefix(['i', 'u']).unwrap_or(ty);
+        !["sampler", "texture", "image", "subpassInput"]
+            .iter()
+            .any(|opaque| ty.starts_with(opaque) || of.starts_with(opaque))
+    } else {
+        !location && !name.starts_with("gl_")
+    }
 }
 
 /// `text` with each whole identifier `from` written as `to`.
@@ -1130,6 +1276,94 @@ mod tests {
             })
         }
         assert!(calls(&pack_main.body, vertex_id));
+    }
+
+    /// Each answer is that of vanilla 26.4.1's shaderc with `GlslCompiler`'s options, for the line
+    /// in a shader that is complete otherwise.
+    #[test]
+    fn vanilla_refusal_answers_as_vanillas_compiler() {
+        let include = |id: &str| {
+            (id == "minecraft:shaders/include/old.glsl").then(|| "in vec4 old;\n".to_owned())
+        };
+        let refused = |vertex: &str, fragment: &str| {
+            let stage = |code: &str| {
+                format!(
+                    "#version 330\n#extension GL_ARB_separate_shader_objects : require\n#\n\
+                     {code}\nvoid main() {{}}\n"
+                )
+            };
+            vanilla_refusal(&stage(vertex), &stage(fragment), &[], &include)
+        };
+        for code in [
+            "in vec4 c;",
+            "out vec4 c;",
+            "flat in int c;",
+            "layout(location = 0) in vec4 a; in vec4 c;",
+            "in\nvec4 c;",
+            "/* layout(location = 0) */ in vec4 c;",
+            "#ifdef VULKAN\nin vec4 c;\n#endif",
+            "#ifndef IS_GUI\nin vec4 c;\n#endif",
+            "#define VARY in\nVARY vec4 c;",
+            "#ifndef VULKAN\n#moj_import <old.glsl>\n#endif\nin vec4 c;",
+            "#include <old.glsl>",
+            "#moj_import <old.glsl>",
+            "uniform vec4 ColorModulator;",
+            "int id() { return gl_VertexID; }",
+            "int id() { return gl_InstanceID; }",
+        ] {
+            assert!(refused(code, "").is_some(), "vertex: {code}");
+            assert!(refused("", code).is_some(), "fragment: {code}");
+        }
+        for code in [
+            "",
+            "layout(location = 0) in vec4 c;",
+            "layout(location = 0x1) in vec4 c;",
+            "layout(location = 0)\nin\nvec4 c;",
+            "#define AT(n) layout(location = n)\nAT(0) in vec4 c;",
+            "#define FIRST layout(location = 0)\nFIRST in vec4 c;",
+            "#define POSITION location = 0\nlayout(POSITION) in vec4 c;",
+            "#define FIRST layout(location = 0)\nin FIRST vec4 c;",
+            "layout(location = 0)\n#ifdef IS_GUI\nin vec3 c;\n#else\nin vec4 c;\n#endif",
+            "#define ID gl_VertexID",
+            "#if __VERSION__ < 330\nin vec4 c;\n#endif",
+            "#ifndef GL_ARB_separate_shader_objects\nin vec4 c;\n#endif",
+            "#ifndef GL_ARB_explicit_attrib_location\nin vec4 c;\n#endif",
+            "#ifndef GL_core_profile\nin vec4 c;\n#endif",
+            "#ifndef GL_GOOGLE_include_directive\n#moj_import <old.glsl>\n#endif",
+            "// in vec4 c;\n/* in vec4 d;\n#moj_import <old.glsl>\n*/",
+            "#ifdef IS_GUI\nin vec4 c;\n#moj_import <old.glsl>\n#endif",
+            "#ifndef VULKAN\nin vec4 c;\n#endif",
+            "#if 0\nint id() { return gl_VertexID; }\nuniform vec4 ColorModulator;\n#endif",
+            "uniform sampler2D Sampler0;\nuniform isampler2D Sampler1;",
+            "layout(std140) uniform Projection { mat4 ProjMat; };",
+            "void f(in vec4 a,\nout vec4 b) { b = a; }",
+        ] {
+            assert_eq!(refused(code, code), None, "{code}");
+        }
+        // The number is the shader's own, not a comment's.
+        for (header, vanilla_takes) in [
+            ("#version 450", true),
+            ("/*\n#version 120\n*/\n#version 450", true),
+            ("#version 330", false),
+        ] {
+            let code =
+                format!("{header}\n#if __VERSION__ < 450\nin vec4 c;\n#endif\nvoid main() {{}}\n");
+            let refusal = vanilla_refusal(&code, "", &[], &include);
+            assert_eq!(refusal.is_none(), vanilla_takes, "{header}");
+        }
+        // Only a number: a name in its place would be found outside the text.
+        let hostile = format!("#version {}gl_VertexID\n__VERSION__;\n", "+".repeat(500));
+        assert_eq!(vanilla_refusal(&hostile, "", &[], &include), None);
+        let renamed = "#define gl_VertexID gl_VertexIndex\nint id() { return gl_VertexID; }";
+        assert_eq!(refused(renamed, ""), None);
+        assert_eq!(
+            refused("#moj_import <old.glsl>", "").unwrap(),
+            "vertex shader: vanilla refuses `#moj_import`"
+        );
+        assert_eq!(
+            refused("", "in vec4 c;").unwrap(),
+            "fragment shader: vanilla refuses `in vec4 c;`"
+        );
     }
 
     /// A 26.2-style pack shader as a HUD pack writes it: `#moj_import`, no locations, a flat
