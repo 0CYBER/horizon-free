@@ -429,9 +429,17 @@ impl Game<'_> {
             .combat
             .blast_owner
             .as_ref()
-            .map_or(0, |(id, _)| *id as i32);
-        let mut attack = self.attack_of(id);
-        attack.player_uuid = self.player_uuid_of(self.combat.blast_guest);
+            .map_or(0, |(id, _)| *id);
+        self.player_blast_attack(id, self.combat.blast_guest)
+    }
+    /// The attack of a blast the player `id` caused: the one on `guest`, else the host.
+    pub(super) fn player_blast_attack(
+        &self,
+        id: u32,
+        guest: Option<u32>,
+    ) -> horizon_client::health::Attack {
+        let mut attack = self.attack_of(id as i32);
+        attack.player_uuid = self.player_uuid_of(guest);
         attack
     }
     /// `PrimedTnt.getOwner` for TNT loaded with an `owner`: looked up when

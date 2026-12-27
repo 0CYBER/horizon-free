@@ -1,0 +1,4 @@
+# A hit's causing player on the real paths that ran without their attack (#29307).
+horizon-client game::native_hit_causing_tests::a_players_cloud_lends_them_to_a_hit_in_the_mob_loop lib daily resources
+horizon-client game::native_hit_causing_tests::a_potion_that_hits_a_guest_lends_the_player_who_threw_it lib daily resources
+horizon-client game::native_hit_causing_tests::a_tnt_minecart_lends_the_player_who_lit_it_to_a_hit_on_a_guest lib daily resources

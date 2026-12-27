@@ -2249,7 +2249,17 @@ impl Game<'_> {
                     io::Error::other("an explicit explosion cause needs its direct entity")
                 })?;
                 let direct = (id, self.explosion_entity_name(id, kind));
-                self.with_explosion_cause(cause, direct, blast)
+                // A player's (who lit the cart or hit the crystal): its hits land as theirs,
+                // also when nothing of theirs is going on, as a fuse runs out.
+                let attack = cause
+                    .as_ref()
+                    .filter(|c| c.player)
+                    .map(|c| self.player_blast_attack(c.entity.0, c.guest));
+                let run = |g: &mut Self| g.with_explosion_cause(cause, direct, blast);
+                match attack {
+                    Some(attack) => self.with_attack(attack, run),
+                    None => run(self),
+                }
             }
         }
     }

@@ -16,14 +16,7 @@ impl Game<'_> {
     pub(in crate::game) fn projectile_attack(&self, shot: &Projectile) -> Attack {
         let mut attack = match shot.owner {
             Some(Who::Player) => self
-                .player_entity_id_by_connection(shot.guest)
-                // The host's shot landing in a guest's turn: the host is set aside.
-                .or_else(|| {
-                    let host = self.lan_outer_players.iter().find(|o| o.uuid.is_none())?;
-                    shot.guest
-                        .is_none()
-                        .then(|| host.player.as_ref().map(|p| p.entity_id))?
-                })
+                .thrower_entity_id(shot.guest)
                 .map_or_else(Attack::default, |entity| self.attack_of(entity)),
             Some(Who::Mob(entity)) => self.attack_of(entity as i32),
             None => Attack::default(),

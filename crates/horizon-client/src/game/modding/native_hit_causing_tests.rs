@@ -286,3 +286,114 @@ fn a_mods_hit_on_a_guest_lends_its_causing_player_also_from_their_turn() {
         [Some((GUEST, 13.0))]
     );
 }
+
+/// The causing entities of the hits on `victim` while `hit` runs.
+fn seen_on(victim: u32, hit: impl FnOnce(&mut Game<'_>)) -> Vec<Option<u32>> {
+    heard_by(hit)
+        .into_iter()
+        .filter(|heard| heard.entity == victim as i32)
+        .map(|heard| heard.causing.map(|(id, _)| id))
+        .collect()
+}
+
+/// A thrown potion that hits a guest itself lands in that guest's turn, with the host set aside.
+#[test]
+#[ignore = "daily"]
+fn a_potion_that_hits_a_guest_lends_the_player_who_threw_it() {
+    use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+    for (guest, thrower) in [(None, HOST.0), (Some(GUEST), GUEST)] {
+        let seen = seen_on(OTHER, |game| {
+            game.mobs.clear();
+            let mut stack = ItemStack::new("minecraft:splash_potion", 1);
+            stack.data_mut().potion = Some("minecraft:harming".into());
+            let [x, y, z] = AT;
+            let at = Vec3::new(x, y, z);
+            let kind = ProjectileKind::Potion(Box::new(stack), false);
+            let mut potion = Projectile::new(kind, at, Some(Who::Player));
+            potion.id = 55;
+            potion.guest = guest;
+            let who = Who::Mob(OTHER);
+            let victim = super::lan_pvp::Victim::Guest(OTHER);
+            game.projectile_hits_player(&potion, Hit::Entity { who, at }, victim)
+                .unwrap();
+        });
+        assert_eq!(seen, [Some(thrower)], "thrown by {guest:?}");
+    }
+}
+
+/// A cloud doses the mobs before the turn of the first that joined after it, in the mob loop
+/// (`run_cloud_doses`).
+#[test]
+#[ignore = "daily"]
+fn a_players_cloud_lends_them_to_a_hit_in_the_mob_loop() {
+    for owner in [HOST.0, GUEST] {
+        let seen = seen_on(VICTIM, |game| {
+            floor(game);
+            let uuid = horizon_client::lan::playerdata::uuid_ints(u128::from(owner));
+            if owner == HOST.0 {
+                game.level.player_uuid = Some(uuid);
+            }
+            // Away from the players, whom the cloud would hurt too.
+            let at = Vec3::new(12.5, 64.0, 12.5);
+            game.mobs[0].position = at;
+            game.mobs[0].no_ai = true;
+            let [a, b, c, d] = uuid;
+            let summon = format!(
+                "summon minecraft:area_effect_cloud 12.5 64 12.5 {{Radius:1.5f,WaitTime:0,\
+                 Duration:200,Owner:[I;{a},{b},{c},{d}],\
+                 potion_contents:{{custom_effects:[{{id:\"minecraft:instant_damage\"}}]}}}}"
+            );
+            assert!(game.run_command(&summon), "{summon}");
+            let kind = game.mobs[0].kind.clone();
+            let later = Vec3::new(4.5, 64.0, 12.5);
+            game.mobs.push(Mob::new(VICTIM + 100, kind, later, 0.0));
+            assert!(game.breath_clouds[0].join < game.mobs[1].join);
+            for _ in 0..6 {
+                game.tick_world(true).unwrap();
+            }
+        });
+        assert_eq!(seen, [Some(owner)]);
+    }
+}
+
+/// A TNT minecart a player lit goes off when its fuse runs out, in nobody's attack.
+#[test]
+#[ignore = "daily"]
+fn a_tnt_minecart_lends_the_player_who_lit_it_to_a_hit_on_a_guest() {
+    use super::minecarts::{CartHit, CartKind, Minecart};
+    for lighter in [HOST.0, GUEST] {
+        let seen = seen_on(OTHER, |game| {
+            floor(game);
+            game.mobs.clear();
+            let at = Vec3::new(AT[0] + 2.0, AT[1], AT[2]);
+            game.carts.push(Minecart::new(42, CartKind::Tnt, at));
+            let light = |game: &mut Game<'_>| {
+                assert!(game.hurt_cart_result(0, 100.0, false, true, CartHit::player()));
+            };
+            if lighter == HOST.0 {
+                light(game);
+            } else {
+                game.for_player(super::commands::Target::Guest(lighter), light);
+            }
+            assert!(game.carts[0].fuse >= 0, "the hit primed the cart");
+            game.carts.update(0, |c| c.fuse = 0);
+            game.tick_carts();
+            assert!(game.carts.is_empty(), "the cart went off");
+        });
+        assert_eq!(seen, [Some(lighter)]);
+    }
+}
+
+/// Chunks that tick, with a stone floor under y 64.
+fn floor(game: &mut Game<'_>) {
+    game.set_allow_commands(true);
+    for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        let chunk = Arc::new(horizon_client::chunk::Chunk::empty(x, z));
+        game.world.chunks.insert((x, z), chunk);
+        game.block_ticks
+            .add_empty_chunk(horizon_core::position::ChunkPos::new(x, z))
+            .unwrap();
+    }
+    assert!(game.run_command("forceload add 0 0"));
+    assert!(game.run_command("fill 0 63 0 15 63 15 stone"));
+}

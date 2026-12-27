@@ -2295,6 +2295,15 @@ impl Game<'_> {
             None => None,
         }
     }
+    /// [`Self::player_entity_id_by_connection`] for the player who threw or shot something that
+    /// lands in a guest's turn, where the host is set aside.
+    pub(super) fn thrower_entity_id(&self, conn: Option<u32>) -> Option<i32> {
+        self.player_entity_id_by_connection(conn).or_else(|| {
+            let host = self.lan_outer_players.iter().find(|o| o.uuid.is_none())?;
+            conn.is_none()
+                .then(|| host.player.as_ref().map(|p| p.entity_id))?
+        })
+    }
     fn killer_uuid(&mut self, conn: Option<u32>) -> Option<u128> {
         match conn {
             // During that guest's own turn, the player in place has their UUID.

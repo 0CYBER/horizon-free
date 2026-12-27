@@ -2982,7 +2982,7 @@ impl Game<'_> {
                     attacker: None,
                     player: true,
                     guest,
-                    entity: self.player_entity_id_by_connection(guest).unwrap_or(0),
+                    entity: self.thrower_entity_id(guest).unwrap_or(0),
                 }
             }
             Some(Who::Mob(id)) => PotionOwner {

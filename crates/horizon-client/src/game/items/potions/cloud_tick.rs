@@ -16,7 +16,7 @@ use super::super::dragon::Breath;
 use super::{Victim, mob_can_be_affected, mob_effect_id};
 use crate::game::Game;
 use crate::game::combat::PlayerCredit;
-use horizon_client::health::DamageLevel;
+use horizon_client::health::{Attack, DamageLevel};
 use horizon_client::join_seq::{JoinList, JoinSeq, ResidentList, RestoreOrder};
 use horizon_client::lan::playerdata::ints_uuid;
 use horizon_client::mobs::{Damage, Mob, Seen, Who, seen_grid::SeenGrid};
@@ -213,6 +213,22 @@ impl Game<'_> {
         }
         doses
     }
+    /// The attack a cloud's doses land in, its owner's (`indirectMagic(cloud, owner)`), while
+    /// the mob loop holds `mobs`.
+    fn cloud_attack(&self, owner: Option<Who>, guest: Option<u32>, mobs: &[Mob]) -> Attack {
+        match owner {
+            Some(Who::Player) => self.attack_of(self.thrower_entity_id(guest).unwrap_or(0)),
+            Some(Who::Mob(id)) => {
+                let mut attack = self.attack_of(id as i32);
+                if !mod_api::__private::mods().is_empty() {
+                    let mob = mobs.iter().find(|m| m.id == id);
+                    attack.held[0] = mob.and_then(|m| m.extra.main_hand_stack().cloned());
+                }
+                attack
+            }
+            None => Attack::default(),
+        }
+    }
     /// Before mob `at`'s turn in the mob loop: the doses of the clouds that
     /// joined before it. The loop holds `Game`'s mobs, so the dose works on the
     /// loop's own list: it reads the mobs as they are at that point, as
@@ -284,6 +300,9 @@ impl Game<'_> {
                     let looks = (&p.hidden[..], &p.ambient[..], p.settings.duration_scale);
                     let (owner, guest, cloud_at) = (p.owner, p.guest, c.at);
                     let flip = inverted(tags, &mobs[j]);
+                    let attack = self.cloud_attack(owner, guest, mobs);
+                    let causing = crate::game::entity::player_body_of!(self, attack.attacker);
+                    let level = &mut level.reborrow().attacked_by(&attack).with_causing(causing);
                     for effect in &effects {
                         let m = &mut mobs[j];
                         let (hurt, told) = affect_mob(
