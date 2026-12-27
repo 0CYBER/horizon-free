@@ -74,6 +74,15 @@ class FunctionTests(unittest.TestCase):
         # `impl Dragon` and `use` headers name no function; a hunk that only adds a new function after
         # `last_existing` doesn't count; probes, tests and deleted files don't either.
 
+    def test_only_adding_an_extern_function_does_not_count(self):
+        # `extern "C" fn` is a function declaration too: adding one inside an existing function is not a change
+        # to that function, as with any other new function.
+        diff = ('diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n'
+                '@@ -1,0 +2,2 @@ fn existing() {\n'
+                '+    extern "C" fn callback() {\n'
+                '+    }\n')
+        self.assertEqual(ov.functions(diff), set())
+
     def test_empty(self):
         self.assertEqual(ov.functions(""), set())
 

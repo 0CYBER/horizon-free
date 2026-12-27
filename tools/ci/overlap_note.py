@@ -46,7 +46,7 @@ IGNORED = re.compile(r"(?:^|/)(?:Cargo\.lock|Cargo\.toml|lib\.rs|mod\.rs|main\.r
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,\d+)? @@ ?(.*)$")
 # A hunk that only adds lines whose first real one (past blanks, comments and attributes) declares an item: new code.
 SKIP_LINE = re.compile(r"^\+\s*(?:$|//|#\[|#(?!\[)|@)")
-NEW_ITEM = re.compile(r"^\+\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern)\s+)*"
+NEW_ITEM = re.compile(r"^\+\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern(?:\s+\"[^\"]*\")?)\s+)*"
                       r"(?:fn|def|class|impl|struct|enum|trait|mod|macro_rules!)\b")
 # Functions only: an `impl`, `class` or `mod` header would make every change in a big block the same "function".
 NAME = re.compile(r"\b(?:fn|def)\s+([^\s(<{:]+)")
