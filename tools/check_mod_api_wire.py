@@ -13,7 +13,13 @@ API_TEMPLATE_FILES = (
 )
 # Strings/comments are tokens so doc examples and quoted test programs never
 # become declarations. Raw Rust strings and nested block comments are supported.
-TOKEN = re.compile(r'r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|//[^\n]*|/\*|\*/|\b\w+\b|[^\s]', re.S)
+# Char/byte-char literals are single tokens too, so '{' or '}' in a test item
+# cannot skew brace counting; lifetimes ('a, 'static) have no closing quote
+# after one character and stay separate tokens.
+TOKEN = re.compile(
+    r'r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"'
+    r"|b?'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\])'"
+    r'|//[^\n]*|/\*|\*/|\b\w+\b|[^\s]', re.S)
 
 
 def tokens(source):
@@ -61,7 +67,11 @@ def cfg_requires_test(values):
 
 def code_tokens(source):
     """Remove examples and test-only modules/functions, retaining attributes."""
-    ts = [(v, p) for v, p in tokens(source) if not v.startswith(('//', '"', 'r"', 'r#'))]
+    # A lone "'" is a lifetime's apostrophe, not a char literal: keep it so
+    # consumers still see e.g. &'a self as a receiver. Only complete char /
+    # byte-char literals (longer tokens starting with "'" or "b'") are dropped.
+    ts = [(v, p) for v, p in tokens(source)
+          if v == "'" or not v.startswith(('//', '"', 'r"', 'r#', "'", "b'"))]
     out, i = [], 0
     while i < len(ts):
         end = i + 2

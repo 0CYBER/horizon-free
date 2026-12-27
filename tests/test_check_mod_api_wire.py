@@ -135,6 +135,19 @@ pub struct Real;
 '''
         self.assertEqual([n for _, n in violations(source)], ['Real'])
 
+    def test_brace_char_literals_in_test_items_do_not_uncheck_the_file(self):
+        for source in (
+            "#[cfg(test)] mod tests { fn f() { let c = '{'; } }\npub struct Evil;",
+            "#[cfg(test)] mod tests { fn f() { let c = '}'; } }\npub struct Evil;",
+            "#[cfg(test)] const C: char = '{';\npub struct Evil;",
+            "#[cfg(test)] const C: u8 = b'}';\npub struct Evil;",
+            "#[cfg(test)] mod tests { fn f() { let c = '\\u{7b}'; let d = '\\''; } }\n"
+            "pub struct Evil;",
+            # Lifetimes are not char literals and must not swallow code.
+            "pub struct Evil<'a>(&'a str);",
+        ):
+            self.assertEqual([n for _, n in violations(source)], ['Evil'], source)
+
     def test_conditional_test_modules_are_not_production(self):
         source = '''#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests { #[derive(Debug)] pub struct LootDrops; }
