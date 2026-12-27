@@ -290,6 +290,149 @@ fn literal(fields: &[&str]) -> Surface {
     )
 }
 
+fn actuallyadditions_transition_surface(
+    use_animation_host: &str,
+    slots_type: &str,
+    container_facing: bool,
+    has_screen_slot: bool,
+) -> Surface {
+    let field = |type_name: &str, name: &str, ty: &str| {
+        Field::new(
+            format!("type:{type_name}.{name}"),
+            "",
+            FieldContract {
+                ty: ty.into(),
+                refs: vec![],
+            },
+        )
+    };
+    let type_contract = || TypeContract {
+        kind: TypeKind::Struct,
+        generics: String::new(),
+        wire: false,
+        wire_form: None,
+        constructible: true,
+        non_exhaustive: false,
+        target: None,
+        members: vec![],
+        refs: vec![],
+    };
+    let record = |name: &str, fields: Vec<Field>| {
+        Type::new(
+            format!("type:{name}"),
+            "",
+            None,
+            type_contract(),
+            fields,
+            vec![],
+        )
+    };
+    let mut types = vec![
+        record(
+            "ModContainer",
+            if container_facing {
+                vec![field("ModContainer", "facing", "Option<String>")]
+            } else {
+                vec![]
+            },
+        ),
+        record(
+            "ModEnergyBuffer",
+            if container_facing {
+                vec![field("ModEnergyBuffer", "facing", "Option<String>")]
+            } else {
+                vec![]
+            },
+        ),
+        record("Screen", vec![field("Screen", "slots", slots_type)]),
+    ];
+    if has_screen_slot {
+        types.push(record(
+            "ScreenSlot",
+            vec![field("ScreenSlot", "position", "[f32; 2]")],
+        ));
+    }
+    let item_part = Trait::new(
+        "trait:ItemPart",
+        "",
+        TraitContract {
+            role: Role::Implement,
+            side: Side::Both,
+            generics: String::new(),
+            bounds: vec![],
+            required: vec![],
+            refs: vec![],
+        },
+        vec![Method::new(
+            "method:ItemPart::use_animation",
+            "",
+            MethodContract {
+                signature: format!(
+                    "fn use_animation(&self, _: &dyn {use_animation_host}, _: &mut UseAnimationEvent<'_>)"
+                ),
+                required: false,
+                wasm: true,
+                refs: vec![],
+            },
+        )],
+        vec![],
+    );
+    Surface::new(
+        vec![],
+        vec![item_part],
+        vec![],
+        vec![],
+        vec![],
+        types,
+        vec![],
+        vec![],
+    )
+}
+
+#[test]
+#[ignore = "daily"]
+fn published_sdk_breaks_are_caught_for_actuallyadditions_transitions() {
+    let dir = tempfile::tempdir().unwrap();
+    let published =
+        actuallyadditions_transition_surface("Host", "Vec<Option<ScreenSlot>>", true, true);
+    let current =
+        actuallyadditions_transition_surface("ClientHost", "Vec<Option<[f32; 2]>>", false, false);
+    for (file, surface) in [
+        ("published.json", &published),
+        ("old.json", &published),
+        ("new.json", &current),
+    ] {
+        std::fs::write(dir.path().join(file), surface.to_json()).unwrap();
+    }
+    note(
+        dir.path(),
+        "changes",
+        "actuallyadditions.toml",
+        "ids = [\"method:ItemPart::use_animation\", \"type:ModContainer.facing\", \"type:ModEnergyBuffer.facing\", \"type:Screen.slots\", \"type:ScreenSlot\"]\nwhy = \"The compatibility transition restores the older source forms.\"\nmigrate = \"Use the restored source forms or the new compatibility names.\"\n",
+    );
+    let without_published = ["--gate", "--notes", "changes", "--base-notes", "base"];
+    let (code, out, err) = run(dir.path(), &without_published);
+    assert_eq!(code, 0, "{out}\n{err}");
+
+    let with_published = [
+        &without_published[..],
+        &["--published", "sdk-c666", "published.json"][..],
+    ]
+    .concat();
+    let (code, _, err) = run(dir.path(), &with_published);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("Published mods use the items above"), "{err}");
+    for id in [
+        "method:ItemPart::use_animation",
+        "type:ModContainer.facing",
+        "type:ModEnergyBuffer.facing",
+        "type:Screen.slots",
+        "type:ScreenSlot",
+    ] {
+        assert!(err.contains(id), "{id} missing from {err}");
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_field_added_to_a_published_literal_fails_the_gate_unless_allowed() {

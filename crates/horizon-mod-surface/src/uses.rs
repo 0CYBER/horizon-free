@@ -1450,6 +1450,8 @@ struct Resolver<'a, 's, 't> {
     /// Per file: whether a variant of its own enum may be told from an API struct
     /// ([`Self::own_enum_in`]).
     variant_files: Vec<bool>,
+    /// Top-level enum variants with one definition in the mod, for imports from another source.
+    own_enum_variants: BTreeMap<(&'t str, &'t str), usize>,
     /// Per file: the `type` aliases of an API item, which define no type of the mod's own.
     api_aliases: Vec<BTreeSet<&'t str>>,
     /// The API modules some file imports with a glob, `mod_api::` left out.
@@ -1539,10 +1541,19 @@ impl<'a, 's, 't> Resolver<'a, 's, 't> {
             certain,
             opaque,
             variant_files,
+            own_enum_variants: BTreeMap::new(),
             api_aliases: Vec::new(),
             mod_globs,
             memo: BTreeMap::new(),
         };
+        for file in files {
+            for &(owner, variant) in &file.syntax.top_enums {
+                *resolver
+                    .own_enum_variants
+                    .entry((owner, variant))
+                    .or_default() += 1;
+            }
+        }
         resolver.api_aliases = files
             .iter()
             .map(|file| {
@@ -1616,7 +1627,36 @@ impl<'a, 's, 't> Resolver<'a, 's, 't> {
             [owner, variant] | ["self", owner, variant] => (*owner, *variant),
             _ => return false,
         };
-        !rooted && self.own_enum_in(index, owner, variant)
+        !rooted
+            && (self.own_enum_in(index, owner, variant)
+                || self.imported_own_enum_in(index, owner, variant))
+    }
+
+    /// Whether a path names a uniquely defined top-level enum imported from the mod's own crate.
+    /// This covers a common cross-file variant without pretending to resolve arbitrary module
+    /// paths. Ambiguous definitions and imports remain API uses for safety.
+    fn imported_own_enum_in(&self, index: usize, owner: &'t str, variant: &'t str) -> bool {
+        let file = &self.files[index];
+        self.variant_files[index]
+            && self.own_enum_variants.get(&(owner, variant)) == Some(&1)
+            && !file.syntax.bound.contains(&owner)
+            && !file.macro_types.contains(owner)
+            && !file
+                .type_aliases
+                .iter()
+                .any(|(alias, _, _)| *alias == owner)
+            && api_names_of(owner, self.module, &self.index.by_name).is_empty()
+            && matches!(
+                file.imports
+                    .iter()
+                    .filter(|(path, local)| {
+                        *local == owner
+                            && matches!(path.first().copied(), Some("crate" | "self" | "super"))
+                            && path.last() == Some(&owner)
+                    })
+                    .count(),
+                1
+            )
     }
 
     /// Whether an unqualified `name` in file `index` is a variant of that file's own enum that

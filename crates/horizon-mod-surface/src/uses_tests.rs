@@ -1276,6 +1276,30 @@ fn full_builds_by_another_name_are_full() {
 }
 
 #[test]
+fn an_imported_variant_of_another_source_file_is_not_an_api_literal() {
+    let mut pieces = wider();
+    pieces.replace_type(api_type(
+        "type:Item",
+        "",
+        true,
+        vec![field("type:Item.value", "u8", &[])],
+    ));
+    let uses = uses(
+        [
+            (
+                "src/laser.rs",
+                "use crate::runtime::{RelayKind};\nfn f() { let _ = RelayKind::Item { advanced: true }; }",
+            ),
+            ("src/runtime.rs", "enum RelayKind { Item { advanced: bool } }"),
+        ],
+        &ManifestFacts::default(),
+        &pieces.build(),
+    )
+    .unwrap();
+    assert_eq!(entry(&uses, "type:Item").built, Some(Built::None));
+}
+
+#[test]
 fn a_union_literal_is_not_a_full_build() {
     let mut pieces = wider();
     let mut union = api_type(
