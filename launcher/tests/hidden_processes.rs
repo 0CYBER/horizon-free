@@ -21,7 +21,7 @@ fn logged_child(fail: bool) -> (Vec<String>, Result<(), String>) {
     loop {
         match receiver.recv_timeout(Duration::from_secs(10)).unwrap() {
             Msg::Line(Job::Prepare, line) => lines.push(line),
-            Msg::Exit(Job::Prepare, result) => return (lines, result),
+            Msg::Exit(Job::Prepare, result) => return (lines, result.map_err(Into::into)),
             _ => panic!("unexpected job message"),
         }
     }
