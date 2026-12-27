@@ -855,20 +855,25 @@ def run(package, skip, number=None, count=None, only=None):
     last_summary = None
     crashed = cargo_failure = False
     ended_by = None
+    unread, target_failed = 0, set()
 
     def stop(reason):
         return stopped(reason, started, kills_before, process, results, expected, ended_by)
 
     def finish_target():
-        nonlocal incomplete, target_count, last_summary
+        nonlocal incomplete, target_count, last_summary, unread
         if target_count is None:
             return
         if last_summary is None or sum(map(int, SUMMARY.match(last_summary).groups())) != target_count:
             incomplete = True
         else:
+            # A failure whose line another output runs into names no test. Beside a known failure that did parse, only
+            # the target's own count tells of it. A leg's run knows its tests' names and misses the one itself.
+            unread += 0 if expected else max(0, int(SUMMARY.match(last_summary)[2]) - len(target_failed))
             summaries.append(last_summary)
             print(f"{package}: {last_summary}")
         target_count = last_summary = None
+        target_failed.clear()
 
     for line in process.stdout.splitlines():
         if TARGET.match(line):
@@ -883,6 +888,8 @@ def run(package, skip, number=None, count=None, only=None):
         if found := RESULT.match(line):
             # A test may report more than once (below); it passes only if every record passed.
             results[found[1]] = results.get(found[1], True) and found[2] == "ok"
+            if found[2] != "ok":
+                target_failed.add(found[1])
         elif line.startswith("screen-effect event loop error: "):
             print(line)
         elif SUMMARY.match(line):
@@ -945,6 +952,9 @@ def run(package, skip, number=None, count=None, only=None):
     if process.returncode and all(results.values()):
         print(f"{package}: cargo exited {process.returncode} without a parsed test failure")
         return stop("cargo failed without a test failure (a build failure, or a process that ended early)")
+    if unread:
+        print(f"{package}: {unread} failed tests without a result line that names them")
+        return stop("failed tests whose result lines could not be read")
     if missing := sorted(expected - results.keys()):
         print(f"{package}: {len(missing)} listed tests of this leg never reported a result:")
         remaining = _active_budget if _active_budget is not None else [FAILURE_TOTAL_BYTES]

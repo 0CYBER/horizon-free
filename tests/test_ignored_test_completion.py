@@ -68,6 +68,19 @@ class IgnoredTests(unittest.TestCase):
         with patch.object(ignored_tests, "known_failures", return_value={("example", "bad"): None}), patch.object(ignored_tests, "run", return_value=result), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ignored_tests.main(["example"]), 0)
 
+    def test_a_failure_whose_line_cannot_be_read_fails_the_run_beside_a_known_one(self):
+        known = "test known ... FAILED\n"
+        for line in ("child: test new ... FAILED\n", "test new ... child output\nFAILED\n", ""):
+            with self.subTest(line=line):
+                result, log = self.run_output(target(2, known + line, summary(failed=2)), 101)
+                self.assertIsNone(result)
+                self.assertIn("1 failed tests without a result line", log)
+        # In a later target too: each one's failures are counted apart.
+        output = target(1, known, summary(failed=1)) + target(1, "x test new ... FAILED\n", summary(failed=1))
+        self.assertIsNone(self.run_output(output, 101)[0])
+        # A test that reports twice, as one that reruns its own executable, is one failure.
+        self.assertEqual(self.run_output(target(1, known + known, summary(failed=1)), 101)[0], {"known": False})
+
     def test_plain_known_failure_that_passes_requires_removal(self):
         result, _ = self.run_output(target(1, "test repaired ... ok\n", summary(passed=1)))
         with patch.object(ignored_tests, "known_failures", return_value={("example", "repaired"): None}), patch.object(ignored_tests, "run", return_value=result), contextlib.redirect_stdout(io.StringIO()) as log:
