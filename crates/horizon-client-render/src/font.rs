@@ -1698,6 +1698,22 @@ impl Font {
         self.pages.borrow().as_ref().is_some_and(|p| p.world_text)
     }
 
+    /// The texture page of the map in atlas slot `slot` while a pack's `core/text` draws world
+    /// text, which vanilla's maps in frames are (`RenderTypes.text`); `rgba` gives its 128×128
+    /// pixels the first time. `None` where text draws natively.
+    pub fn map_page(&self, slot: usize, rgba: impl FnOnce() -> Vec<u8>) -> Option<u32> {
+        let pages = self.pages.borrow();
+        let pages = pages.as_ref().filter(|p| p.world_text)?;
+        Some(pages.textures.map(slot, rgba))
+    }
+
+    /// The map in atlas slot `slot` shows new pixels: its page, where it has one, gets them.
+    pub fn map_changed(&self, slot: usize, rgba: &[u8]) {
+        if let Some(pages) = self.pages.borrow().as_ref() {
+            pages.textures.map_changed(slot, rgba);
+        }
+    }
+
     pub(crate) fn enable_pages(&self, gui_metrics: bool, world_text: bool) -> FontPages {
         let textures = FontPages::default();
         *self.pages.borrow_mut() = Some(Box::new(PageFonts {

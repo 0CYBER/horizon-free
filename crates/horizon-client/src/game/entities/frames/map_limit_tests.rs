@@ -71,3 +71,26 @@ fn a_map_tracking_more_than_256_markers_stays_in_the_hand() {
         assert_eq!(framed.and_then(|s| s.data()?.map_id), Some(8));
     });
 }
+
+/// The atlas has 256 slots: maps behind a wall, which a pack's `core/text` may still draw, must
+/// not keep one in view out of it.
+#[test]
+fn maps_in_view_take_the_atlas_slots_before_those_behind_blocks() {
+    let mut maps: Vec<_> = [(1.0, true), (9.0, false), (4.0, false), (0.5, true)]
+        .into_iter()
+        .enumerate()
+        .map(|(order, (distance, behind))| FramedMap {
+            id: order as i32,
+            pose: glam::Mat4::IDENTITY,
+            light: 0,
+            owner: order as u32,
+            culling: super::super::entity_culling::EntityCullDecision::Bypass,
+            vertices: 0..0,
+            distance,
+            behind,
+            order,
+        })
+        .collect();
+    sort_for_slots(&mut maps);
+    assert_eq!(maps.iter().map(|m| m.id).collect::<Vec<_>>(), [2, 1, 3, 0]);
+}

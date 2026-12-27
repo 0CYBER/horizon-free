@@ -547,7 +547,7 @@ fn is_frag_depth(binding: Option<&naga::Binding>) -> bool {
 /// Drops `@builtin(frag_depth)` from a fragment entry point's struct return so pipelines
 /// without a depth attachment pass validation. Returns `None` when the shader does not
 /// write depth or when depth is its only output (no remaining color output).
-fn strip_frag_depth(source: &naga::Module, entry_name: &str) -> Option<naga::Module> {
+pub(crate) fn strip_frag_depth(source: &naga::Module, entry_name: &str) -> Option<naga::Module> {
     let ep_idx = source
         .entry_points
         .iter()
@@ -579,7 +579,7 @@ fn strip_frag_depth(source: &naga::Module, entry_name: &str) -> Option<naga::Mod
         arg.binding = None;
     }
     original.result.as_mut()?.binding = None;
-    original.name = Some("model_color_with_depth".into());
+    original.name = Some("color_with_depth".into());
     let helper = module.functions.append(original, ir_span);
     let (new_result, ret_expr) = {
         let f = &mut module.entry_points[ep_idx].function;

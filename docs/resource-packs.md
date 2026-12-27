@@ -132,6 +132,11 @@ are the font's white glyph, drawn by the same program with vanilla's corner orde
 draw before any background or translucent line, so a background spread over the screen doesn't
 hide them. A see-through display draws its background and its lines together.
 
+A map in an item frame is world text too, as in vanilla: each map binds a 128×128 texture of its
+own, with UVs from 0 to 1, and its markers bind the GUI atlas. Packs move these quads anywhere on
+the screen, so occlusion culling leaves framed maps alone while a pack replaces `core/text`. Maps
+in the hand still draw natively.
+
 Sign outlines use the ordinary text program and the letters use polygon offset. When a
 shader pack draws the sign with `gbuffers_block`, it also draws the lettering.
 

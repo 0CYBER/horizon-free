@@ -2344,10 +2344,11 @@ const NATIVE_HUD_TEXT: u32 = 1;
 /// The font page of a GUI-atlas sprite glyph in world text (an atlas `ObjectInfo`): a pack's
 /// `core/text` draws it over the atlas (`gfx::core_text`), as vanilla's
 /// `RenderTypes.text(atlas)` does. No font page reaches this number.
-pub(crate) const ATLAS_PAGE: u32 = u32::MAX - NATIVE_HUD_TEXT;
+pub const ATLAS_PAGE: u32 = u32::MAX - NATIVE_HUD_TEXT;
 
 impl HudVertex {
-    pub(crate) fn set_font_page(&mut self, page: u32) {
+    /// Draw from texture page `page` (at `glint_uv`) where a pack's `core/text` runs.
+    pub fn set_font_page(&mut self, page: u32) {
         self.text = page + NATIVE_HUD_TEXT;
     }
 

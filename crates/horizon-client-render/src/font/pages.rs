@@ -4,6 +4,8 @@ use super::*;
 use std::sync::Mutex;
 
 const SIZE: u32 = 256;
+/// `MapTextureManager.MapInstance`'s texture.
+const MAP_SIZE: u32 = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageKind {
@@ -108,12 +110,51 @@ struct Textures {
     generation: u64,
     pages: Vec<Texture>,
     dirty: Vec<usize>,
+    /// The page of the map in each atlas slot that was drawn as world text.
+    maps: HashMap<usize, u32>,
 }
 
 struct Texture {
     kind: PageKind,
+    size: u32,
     pending: Vec<Patch>,
     gpu: Option<(wgpu::Texture, wgpu::TextureView)>,
+}
+
+impl Textures {
+    fn create(&mut self, kind: PageKind, size: u32) -> u32 {
+        self.pages.push(Texture {
+            kind,
+            size,
+            pending: Vec::new(),
+            gpu: None,
+        });
+        self.pages.len() as u32
+    }
+
+    fn write(&mut self, id: u32, patch: Patch) {
+        let index = id as usize - 1;
+        let page = &mut self.pages[index];
+        if page.pending.is_empty() {
+            self.dirty.push(index);
+        }
+        if patch.width == page.size && patch.height == page.size {
+            // A whole new picture: what waited under it never shows.
+            page.pending.clear();
+        }
+        page.pending.push(patch);
+    }
+
+    fn write_map(&mut self, id: u32, rgba: Vec<u8>) {
+        let patch = Patch {
+            x: 0,
+            y: 0,
+            width: MAP_SIZE,
+            height: MAP_SIZE,
+            rgba,
+        };
+        self.write(id, patch);
+    }
 }
 
 /// One resource generation's pages, shared by GUI and world pipelines. Pixel buffers
@@ -123,22 +164,32 @@ pub(crate) struct FontPages(Arc<Mutex<Textures>>);
 
 impl FontPages {
     fn create(&self, kind: PageKind) -> u32 {
-        let mut textures = self.0.lock().unwrap();
-        textures.pages.push(Texture {
-            kind,
-            pending: Vec::new(),
-            gpu: None,
-        });
-        textures.pages.len() as u32
+        self.0.lock().unwrap().create(kind, SIZE)
     }
 
     fn write(&self, id: u32, patch: Patch) {
+        self.0.lock().unwrap().write(id, patch);
+    }
+
+    /// The page of the map in atlas slot `slot`: a 128×128 texture of its own, as vanilla draws
+    /// every map from. `rgba` gives its pixels where it has no page yet.
+    pub(super) fn map(&self, slot: usize, rgba: impl FnOnce() -> Vec<u8>) -> u32 {
         let mut textures = self.0.lock().unwrap();
-        let index = id as usize - 1;
-        if textures.pages[index].pending.is_empty() {
-            textures.dirty.push(index);
+        if let Some(&id) = textures.maps.get(&slot) {
+            return id;
         }
-        textures.pages[index].pending.push(patch);
+        let id = textures.create(PageKind::Color, MAP_SIZE);
+        textures.maps.insert(slot, id);
+        textures.write_map(id, rgba());
+        id
+    }
+
+    /// New pixels for the map in atlas slot `slot`, where it has a page.
+    pub(super) fn map_changed(&self, slot: usize, rgba: &[u8]) {
+        let mut textures = self.0.lock().unwrap();
+        if let Some(&id) = textures.maps.get(&slot) {
+            textures.write_map(id, rgba.to_vec());
+        }
     }
 
     pub(crate) fn needs_upload(&self) -> bool {
@@ -166,11 +217,13 @@ impl FontPages {
         let mut textures = self.0.lock().unwrap();
         textures.pages.clear();
         textures.dirty.clear();
+        textures.maps.clear();
         textures.generation += 1;
     }
 
     /// `FontTexture.add`: the glyph uploads its original texels into a 256×256
-    /// RGBA8 or R8 UNORM image, not an sRGB texture or a shared HUD sheet.
+    /// RGBA8 or R8 UNORM image, not an sRGB texture or a shared HUD sheet. A map's page is
+    /// 128×128.
     pub(crate) fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let mut textures = self.0.lock().unwrap();
         let Textures { pages, dirty, .. } = &mut *textures;
@@ -180,8 +233,8 @@ impl FontPages {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Resource pack font page"),
                     size: wgpu::Extent3d {
-                        width: SIZE,
-                        height: SIZE,
+                        width: page.size,
+                        height: page.size,
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
@@ -658,5 +711,30 @@ mod tests {
         assert_eq!(place(PageKind::Color, 3, 8), (1, (0, 18)));
         assert_eq!(place(PageKind::Color, 3, 8), (1, (0, 27)));
         assert_eq!(place(PageKind::Grayscale, 1, 1), (4, (0, 0)));
+    }
+
+    /// `MapTextureManager`: a texture for each map, never one glyphs go into.
+    #[test]
+    fn a_map_keeps_one_page_of_its_own_until_the_pages_reset() {
+        let pages = FontPages::default();
+        let glyphs = pages.create(PageKind::Color);
+        // No page yet: nothing to change.
+        pages.map_changed(7, &[9; 4]);
+        let map = pages.map(7, || vec![1; 4]);
+        assert_ne!(map, glyphs);
+        assert_ne!(pages.map(8, || vec![2; 4]), map);
+        assert_eq!(pages.map(7, || unreachable!("it has its pixels")), map);
+        pages.map_changed(7, &[3; 4]);
+        {
+            let textures = pages.0.lock().unwrap();
+            let page = &textures.pages[map as usize - 1];
+            assert_eq!((page.kind, page.size), (PageKind::Color, 128));
+            // Only the newest picture waits for the next upload.
+            let pending: Vec<_> = page.pending.iter().map(|p| &p.rgba[..]).collect();
+            assert_eq!(pending, [[3; 4]]);
+            assert_eq!(textures.dirty, [1, 2]);
+        }
+        pages.reset();
+        assert_eq!(pages.map(7, || vec![4; 4]), 1);
     }
 }

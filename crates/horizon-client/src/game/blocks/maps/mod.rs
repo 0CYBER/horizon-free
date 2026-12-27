@@ -7,7 +7,8 @@
 use super::Game;
 use horizon_client::{
     blocks::Fluid,
-    hud::{HudBatch, MAP_SLOTS, Rect, map_slot_sprite},
+    gfx::WORLD_TEXT_OVERLAY,
+    hud::{ATLAS_PAGE, HudBatch, HudVertex, MAP_SLOTS, Rect, map_slot_sprite},
     items::ItemStack,
     mesher::Vertex,
 };
@@ -848,6 +849,9 @@ const MOST_REMOTE_MAPS: usize = 4096;
 /// `MapColor.getColorFromPackedId` as RGBA bytes (NONE is transparent).
 fn packed_rgba(packed: u8) -> [u8; 4] {
     horizon_client::blocks::map_color_rgba(packed)
+}
+fn map_rgba(colors: &[u8]) -> Vec<u8> {
+    colors.iter().flat_map(|&c| packed_rgba(c)).collect()
 }
 /// `get(DataComponents.MAP_ID)`: the map id any stack carries. Filled maps
 /// (explorer maps included) carry one; a command can give it to any item.
@@ -2084,7 +2088,8 @@ impl Game<'_> {
         let mut m = self.maps.data.get_mut(id)?;
         if m.texture_dirty {
             m.texture_dirty = false;
-            let rgba: Vec<u8> = m.colors.iter().flat_map(|&c| packed_rgba(c)).collect();
+            let rgba = map_rgba(&m.colors);
+            self.gui.atlas.font.map_changed(slot, &rgba);
             let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
             self.map_patches.push(horizon_client::font::Patch {
                 x: (rect.u0 * w).round() as u32,
@@ -2099,7 +2104,8 @@ impl Game<'_> {
     /// `MapRenderer.render`: the map texture and its decorations under `m`
     /// (map pixels 0..128, y down), drawn at depth offsets toward the viewer.
     /// `show_only_frame` (a map in an item frame) leaves out the decorations that
-    /// do not show on frames.
+    /// do not show on frames. Where a pack replaces `core/text` a framed map is world
+    /// text, as in vanilla (`RenderTypes.text`), each map from a texture of its own.
     pub(super) fn map_vertices(
         &mut self,
         id: i32,
@@ -2111,7 +2117,36 @@ impl Game<'_> {
         let Some(rect) = self.map_texture(id) else {
             return;
         };
-        let quad = |corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], out: &mut Vec<Vertex>| {
+        let page = show_only_frame
+            .then(|| {
+                let slot = self.maps.slots.show(&id)?;
+                let map = self.maps.data.get(id)?;
+                (self.gui.atlas.font).map_page(slot, || map_rgba(&map.colors))
+            })
+            .flatten();
+        // `page`: the texture page world text draws the quad from, and its UV there.
+        let quad = |corners: [[f32; 3]; 4],
+                    uv: [[f32; 2]; 4],
+                    page: Option<(u32, [[f32; 2]; 4])>,
+                    out: &mut Vec<Vertex>| {
+            if let Some((page, page_uv)) = page {
+                // The pack's program numbers world text's corners from the second one.
+                for i in [1, 2, 3, 0] {
+                    let mut v = HudVertex {
+                        pos: [0.0; 2],
+                        uv: uv[i],
+                        color: u32::MAX,
+                        depth: 0.0,
+                        glint_uv: page_uv[i],
+                        cit_tint: u32::MAX,
+                        text: 0,
+                    };
+                    v.set_font_page(page);
+                    let pos = m.transform_point3(glam::Vec3::from_array(corners[i]));
+                    out.push(v.world_text_vertex(pos.to_array(), WORLD_TEXT_OVERLAY, light));
+                }
+                return;
+            }
             for (c, uv) in corners.into_iter().zip(uv) {
                 out.push(Vertex {
                     normal: [0; 4],
@@ -2138,57 +2173,64 @@ impl Game<'_> {
                 [rect.u1, rect.v0],
                 [rect.u0, rect.v0],
             ],
+            page.map(|page| (page, [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])),
             out,
         );
         let icon = |dm: glam::Mat4, s: Rect, out: &mut Vec<Vertex>| {
             let p = |x: f32, y: f32| dm.transform_point3(glam::Vec3::new(x, y, 0.0)).to_array();
+            let uv = [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]];
             quad(
                 [p(-1.0, 1.0), p(1.0, 1.0), p(1.0, -1.0), p(-1.0, -1.0)],
-                [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]],
+                uv,
+                page.map(|_| (ATLAS_PAGE, uv)),
                 out,
             );
         };
         // `MapRenderer` draws the component with its own style.
-        let label =
-            |game: &mut Self,
-             x: i8,
-             y: i8,
-             text: &horizon_client::text::Text,
-             out: &mut Vec<Vertex>| {
-                let f = game.gui.atlas.font.width_text(text);
-                if f > 0.0 {
-                    let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
-                    let mut text_batch = HudBatch::scratch([1, 1]);
-                    let behind =
-                        text_batch.name_tag(&game.gui.atlas, text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
-                    game.map_patches.append(&mut text_batch.patches);
-                    let tm = glam::Mat4::from_translation(glam::Vec3::new(
-                        f32::from(x) / 2.0 + 64.0,
-                        f32::from(y) / 2.0 + 64.0 + 4.0,
-                        // MapRenderer translates by -0.025, then flips Z and
-                        // translates by 0.1 in text space: -0.025 - 0.1.
-                        -0.125,
-                    )) * glam::Mat4::from_scale(glam::Vec3::new(f1, f1, 1.0));
-                    for (i, quad) in text_batch.vertices.as_chunks::<6>().0.iter().enumerate() {
-                        let z_shift = if i * 6 < behind { 0.0005 } else { -0.0005 };
-                        for v in [quad[5], quad[2], quad[1], quad[0]] {
-                            out.push(Vertex {
-                                normal: [0; 4],
-                                pos: m
-                                    .transform_point3(tm.transform_point3(glam::Vec3::new(
-                                        v.pos[0], v.pos[1], z_shift,
-                                    )))
-                                    .to_array(),
-                                uv: v.uv,
-                                layer: 0,
-                                color: v.color,
-                                light,
-                                glint_uv: [0.0, 0.0],
-                            });
+        let label = |game: &mut Self,
+                     x: i8,
+                     y: i8,
+                     text: &horizon_client::text::Text,
+                     out: &mut Vec<Vertex>| {
+            let f = game.gui.atlas.font.width_text(text);
+            if f > 0.0 {
+                let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
+                let mut text_batch = HudBatch::scratch([1, 1]);
+                let behind =
+                    text_batch.name_tag(&game.gui.atlas, text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
+                game.map_patches.append(&mut text_batch.patches);
+                let tm = glam::Mat4::from_translation(glam::Vec3::new(
+                    f32::from(x) / 2.0 + 64.0,
+                    f32::from(y) / 2.0 + 64.0 + 4.0,
+                    // MapRenderer translates by -0.025, then flips Z and
+                    // translates by 0.1 in text space: -0.025 - 0.1.
+                    -0.125,
+                )) * glam::Mat4::from_scale(glam::Vec3::new(f1, f1, 1.0));
+                for (i, quad) in text_batch.vertices.as_chunks::<6>().0.iter().enumerate() {
+                    let z_shift = if i * 6 < behind { 0.0005 } else { -0.0005 };
+                    for v in [quad[5], quad[2], quad[1], quad[0]] {
+                        let pos = m
+                            .transform_point3(
+                                tm.transform_point3(glam::Vec3::new(v.pos[0], v.pos[1], z_shift)),
+                            )
+                            .to_array();
+                        if page.is_some() {
+                            out.push(v.world_text_vertex(pos, WORLD_TEXT_OVERLAY, light));
+                            continue;
                         }
+                        out.push(Vertex {
+                            normal: [0; 4],
+                            pos,
+                            uv: v.uv,
+                            layer: 0,
+                            color: v.color,
+                            light,
+                            glint_uv: [0.0, 0.0],
+                        });
                     }
                 }
-            };
+            }
+        };
         let decorations = self
             .maps
             .data
@@ -2458,6 +2500,72 @@ mod tests {
                 });
             }
             assert_eq!(game.maps.data.len(), super::MOST_REMOTE_MAPS);
+        });
+    }
+
+    /// `MapRenderer.render` in a frame: `RenderTypes.text` over the map's own texture, so a
+    /// pack's `core/text` sees each map whole, from corner to corner (#29238).
+    #[test]
+    #[ignore = "daily"]
+    fn a_framed_map_is_world_text_where_a_pack_replaces_the_text_shader() {
+        use horizon_assets::resource_source::{Resource, ResourceSource};
+        const VSH: &str = "#version 330\nin vec3 Position;\nin vec4 Color;\nin vec2 UV0;\n\
+            out vec4 tint;\nout vec2 uv;\n\
+            void main() { gl_Position = vec4(Position, 1.0); tint = Color; uv = UV0; }\n";
+        const FSH: &str = "#version 330\nuniform sampler2D Sampler0;\nin vec4 tint;\nin vec2 uv;\n\
+            out vec4 fragColor;\nvoid main() { fragColor = texture(Sampler0, uv) * tint; }\n";
+        with_client_game(|game| {
+            for id in [1, 2] {
+                let mut map = MapData::fresh(0.0, 0.0, 0, "minecraft:overworld");
+                map.decorations.push(Decoration {
+                    sprite: "map/decorations/target_x",
+                    x: 0,
+                    y: 0,
+                    rot: 0,
+                    name: None,
+                    key: Key::Frame(id),
+                });
+                game.maps.data.insert(id, map);
+            }
+            let draw = |game: &mut Game<'_>, id, framed| {
+                let mut out = Vec::new();
+                game.map_vertices(id, framed, glam::Mat4::IDENTITY, 0x00F0, &mut out);
+                assert_eq!(out.len(), 8, "the map and its marker");
+                out
+            };
+            assert!(draw(game, 1, true).iter().all(|v| v.layer == 0));
+
+            let resources = std::env::var_os("HORIZON_TEST_RESOURCES").unwrap();
+            let vanilla = ResourceSource::directory(resources.into());
+            let marker = "assets/minecraft/textures/map/decorations/target_x.png";
+            let pack = ResourceSource::indexed(
+                [
+                    ("assets/minecraft/shaders/core/text.vsh", VSH.into()),
+                    ("assets/minecraft/shaders/core/text.fsh", FSH.into()),
+                    (marker, vanilla.read(marker).unwrap()),
+                ]
+                .map(|(name, bytes)| (name.to_owned(), Resource::bytes(bytes)))
+                .into(),
+            );
+            game.gui.atlas = horizon_client::hud::HudAtlas::build_over(&pack, &vanilla).unwrap();
+            assert!(game.gui.atlas.text_shaders.has_normal());
+
+            let page = |v: &Vertex| (v.light >> 16, v.normal);
+            let (first, second) = (draw(game, 1, true), draw(game, 2, true));
+            for v in first.iter().chain(&second) {
+                assert_eq!((v.layer, v.light & 0xffff), (WORLD_TEXT_OVERLAY, 0x00F0));
+            }
+            // The program numbers the corners from the second one: vanilla's order is
+            // bottom left, bottom right, top right, top left.
+            let corners: Vec<_> = first[..4].iter().map(|v| v.glint_uv).collect();
+            assert_eq!(corners, [[1.0, 1.0], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0]]);
+            assert_eq!(first[0].pos, [128.0, 128.0, -0.01]);
+            assert_ne!(page(&first[0]), page(&second[0]), "a texture each");
+            // The markers are all in one atlas.
+            assert_eq!(page(&first[4]), page(&second[4]));
+            assert_eq!(first[4].glint_uv, first[4].uv);
+            // In the hand Horizon still draws it.
+            assert!(draw(game, 1, false).iter().all(|v| v.layer == 0));
         });
     }
 

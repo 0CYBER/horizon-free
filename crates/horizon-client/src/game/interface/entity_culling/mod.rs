@@ -216,7 +216,7 @@ impl Game<'_> {
             .terrain_sections_occlude(section_scene!(self), bounds)
     }
 
-    fn occlusion_hidden(
+    pub(super) fn occlusion_hidden(
         &self,
         vertices: Option<&[Vertex]>,
         start: usize,
