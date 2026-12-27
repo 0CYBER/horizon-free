@@ -3294,22 +3294,16 @@ pub(super) mod credits_respawn_tests {
     use horizon_protocol::packets::configuration::ClientInformation;
     use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
-    /// `ServerGamePacketListenerImpl.handleClientCommand(PERFORM_RESPAWN)` for a
-    /// player who won the game: `restartClientLoadTimerAfterRespawn`, so the
-    /// respawned player is not loaded (its actions wait, `isInvulnerableTo`
-    /// spares it) until the client says so or 60 ticks pass.
-    #[test]
-    #[ignore = "daily"]
-    fn the_credits_respawn_waits_for_the_client_to_load() {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let mut resources = None;
-        let mut game = crate::game::game_tests::tests::loaded_game(
-            &mut resources,
-            root,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-        );
+    fn credits_guest(
+        game: &mut Game<'_>,
+        case: &str,
+    ) -> (
+        std::path::PathBuf,
+        Guest,
+        mpsc::Receiver<horizon_client::lan::Out>,
+    ) {
         let scratch = std::env::temp_dir().join(format!(
-            "horizon-credits-respawn-{}-{}",
+            "horizon-credits-{case}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3318,6 +3312,7 @@ pub(super) mod credits_respawn_tests {
         ));
         std::fs::create_dir_all(&scratch).unwrap();
         game.world_root = scratch.clone();
+        // The world spawn a player without a point of its own comes back to.
         game.level.world_spawn = Some([0, 100, 0]);
         game.lan_host(
             super::super::lan::LanSettings {
@@ -3327,7 +3322,7 @@ pub(super) mod credits_respawn_tests {
             },
             NetConfig {
                 announce: false,
-                ..NetConfig::loopback(0, "credits-respawn-test".into(), 2)
+                ..NetConfig::loopback(0, format!("credits-{case}-test"), 2)
             },
             HubConfig {
                 default_game_mode: 0,
@@ -3346,7 +3341,7 @@ pub(super) mod credits_respawn_tests {
             },
         )
         .unwrap();
-        let (tx, _rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         let mut guest = Guest::new(
             Joined {
                 conn: 2,
@@ -3365,6 +3360,24 @@ pub(super) mod credits_respawn_tests {
             2,
         );
         guest.dimension = "minecraft:overworld".into();
+        (scratch, guest, rx)
+    }
+
+    /// `ServerGamePacketListenerImpl.handleClientCommand(PERFORM_RESPAWN)` for a
+    /// player who won the game: `restartClientLoadTimerAfterRespawn`, so the
+    /// respawned player is not loaded (its actions wait, `isInvulnerableTo`
+    /// spares it) until the client says so or 60 ticks pass.
+    #[test]
+    #[ignore = "daily"]
+    fn the_credits_respawn_waits_for_the_client_to_load() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::loaded_game(
+            &mut resources,
+            root,
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
+        );
+        let (scratch, mut guest, _rx) = credits_guest(&mut game, "respawn");
         guest.saved = Some(horizon_core::nbt::Tag::compound([
             (
                 "raid_omen_position",
@@ -3438,64 +3451,7 @@ pub(super) mod credits_respawn_tests {
         resources: &'a mut Option<Arc<crate::game::Resources>>,
     ) -> (Game<'a>, std::path::PathBuf) {
         let mut game = crate::game::game_tests::tests::server_game(resources);
-        let scratch = std::env::temp_dir().join(format!(
-            "horizon-credits-anchor-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&scratch).unwrap();
-        game.world_root = scratch.clone();
-        // The world spawn a player without a point of its own comes back to.
-        game.level.world_spawn = Some([0, 100, 0]);
-        game.lan_host(
-            super::super::lan::LanSettings {
-                port: 0,
-                guest_commands: true,
-                force_game_mode: false,
-            },
-            NetConfig {
-                announce: false,
-                ..NetConfig::loopback(0, "credits-anchor-test".into(), 2)
-            },
-            HubConfig {
-                default_game_mode: 0,
-                guest_commands: true,
-                force_game_mode: false,
-                hardcore: false,
-                view_distance: 2,
-                simulation_distance: 2,
-                dimension: "minecraft:overworld".into(),
-                allow_flight: false,
-                seed: 0,
-                max_players: 2,
-                integrated: false,
-                levels: Default::default(),
-                level_seeds: Default::default(),
-            },
-        )
-        .unwrap();
-        let (tx, _rx) = mpsc::channel();
-        let mut guest = Guest::new(
-            Joined {
-                conn: 2,
-                uuid: 330,
-                name: "CreditsGuest".into(),
-                properties: Vec::new(),
-                info: ClientInformation::new(2),
-                brand: "test".into(),
-                sender: PlayerSender::new(tx, Arc::default()),
-                latency: Arc::new(AtomicI32::new(0)),
-                address: "127.0.0.1:25565".parse().unwrap(),
-                expected: false,
-            },
-            2,
-            [0.5, 100.0, 0.5],
-            2,
-        );
-        guest.dimension = "minecraft:overworld".into();
+        let (scratch, mut guest, _rx) = credits_guest(&mut game, "anchor");
         guest.placed = true;
         guest.loaded = true;
         guest.loading = false;
