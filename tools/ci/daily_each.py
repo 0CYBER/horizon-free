@@ -42,6 +42,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_BYTES = 8_000_000
 # Libtest's final summary can lie far beyond the retained diagnostic prefix.
 SUMMARY_BYTES = 4096
+# The log names this many of a leg's slowest tests.
+SLOWEST = 15
 PASSED = re.compile(rb"test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; "
                     rb"[0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s")
 # The reasons of rows whose tests can't run here, and why.
@@ -210,12 +212,15 @@ def run(shard, program, report_path, jobs, timeout, minutes):
     policy.write_report(report_path, {"shard": shard, "tests": len(marks), "complete": False})
     print(f"{shard}: {len(tests)} tests, {jobs} at a time", flush=True)
     started = time.monotonic()
-    results, unsteady = {}, []
+    results, unsteady, seconds = {}, [], {}
 
     def attempt(test):
         if time.monotonic() - started > minutes * 60:
             return test, None
-        return test, run_one(program, test, folder, timeout)
+        began = time.monotonic()
+        result = run_one(program, test, folder, timeout)
+        seconds[test] = seconds.get(test, 0) + time.monotonic() - began
+        return test, result
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         for done, future in enumerate(concurrent.futures.as_completed([pool.submit(attempt, test) for test in tests]), 1):
@@ -243,6 +248,8 @@ def run(shard, program, report_path, jobs, timeout, minutes):
             print(f"::error::{package} {item['test']}: {text}" + (f" {item['policy']}" if "policy" in item else ""))
     print(f"{shard}: {report['passed']} passed, {len(report['failed'])} failed, {report['known']} known failures, "
           f"{len(unsteady)} passed on the second try, {report['not_run']} not run, {report['minutes']} min")
+    for test in sorted(seconds, key=seconds.get, reverse=True)[:SLOWEST]:
+        print(f"slowest: {seconds[test]:.0f} s {test}")
     print(*skip_lines({test: skips[test] for test in report["skipped"]}), sep="\n")
     return 1 if red(report) else 0
 

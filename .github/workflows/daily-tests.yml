@@ -101,10 +101,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # One leg: the data, the resources prepared from it, then an eighth of the tests, each in its own process. Before the
+  # One leg: the data, the resources prepared from it, then a twelfth of the tests, each in its own process. Before the
   # one step with a secret the runner has only pinned actions' work (the JDK) and no file of the build job.
   test:
-    name: daily tests ${{ matrix.leg }}/8
+    name: daily tests ${{ matrix.leg }}/12
     needs: [plan, build]
     if: needs.plan.outputs.go == 'true' && github.ref == 'refs/heads/main' && github.repository == 'horizon-rust/horizon'
     runs-on: ubuntu-24.04
@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [1, 2, 3, 4, 5, 6, 7, 8]
+        leg: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       # No compiler cache, should a tool of the runner offer one (tools/ci/runner-env.sh): this job compiles nothing.
       HORIZON_NO_SCCACHE: "1"
@@ -236,7 +236,7 @@ jobs:
           LEG: ${{ matrix.leg }}
         run: |
           export HORIZON_TEST_RESOURCES="$PWD/.local/horizon-client/${DATASET%-linux-x64}"
-          python3 tools/ci/daily_each.py run "horizon-client#${LEG}of8" "$RUNNER_TEMP/built/horizon-client-tests" \
+          python3 tools/ci/daily_each.py run "horizon-client#${LEG}of12" "$RUNNER_TEMP/built/horizon-client-tests" \
             "$RUNNER_TEMP/report/horizon-client-$LEG.json"
       # Names, panic locations and numbers only; the summary checks each value's shape again.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,4 +275,4 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/reports"
           python3 tools/ci/daily_summary.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run-url "$RUN_URL" \
-            --package horizon-client --legs 8 "$RUNNER_TEMP/reports" | tee -a "$GITHUB_STEP_SUMMARY"
+            --package horizon-client --legs 12 "$RUNNER_TEMP/reports" | tee -a "$GITHUB_STEP_SUMMARY"

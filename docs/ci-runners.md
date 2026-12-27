@@ -431,14 +431,15 @@ shrunk). It takes the data by the rules above and adds none:
 ### The daily tests
 
 `.github/workflows/daily-tests.yml` runs horizon-client's tests marked `daily` (tools/ci/ignored-tests/README.md) every
-night when `main` moved, on eight of GitHub's own runners, which are free for a public repository. It is no check of a
+night when `main` moved, on twelve of GitHub's own runners, which are free for a public repository. It is no check of a
 pull request, the merge queue or a Nightly. It takes the data by the fuzzer's rules above, with these differences:
 
 - **Main only.** It starts on its schedule or by hand (`gh workflow run daily-tests.yml`), and the plan job fails unless
   the run is on `refs/heads/main` of this repository. The jobs with the data and with the issue check that again. As
   above, write access is the guard against a branch that edits the workflow file itself.
 - **One process per test.** `tools/ci/daily_each.py` runs the program the build job made: a test that crashes, hangs or
-  fills the memory costs its own result only. One that fails runs once more, alone, before it counts.
+  fills the memory costs its own result only. One that fails runs once more, alone, before it counts. Each job's log
+  ends with its slowest tests and their seconds.
 - **Built here only.** `verify` and `tools/pr_ready.py` (except its Parity step) set `HORIZON_SKIP_DAILY_TESTS=1`:
   horizon-client's daily tests are then type-checked but not built (`crates/horizon-test-macros`), and one run from such
   a build fails and names the variable. Everything else builds them, a plain `cargo test` too.
