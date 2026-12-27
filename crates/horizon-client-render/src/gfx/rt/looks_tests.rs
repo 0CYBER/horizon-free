@@ -22,8 +22,8 @@ const NEAR: f32 = 2e-3;
 /// overlay), an inner corner of stone (ambient occlusion), stained glass and water
 /// (translucent), and lava, whose quads have no record (their tint unknown), in a section that
 /// has records for the others; then a torch (shade-less), a comparator (shaded and shade-less
-/// elements), and one and four lit candles (emission 3/15 and 12/15), too many quads without a
-/// record for that.
+/// elements), and one and four lit candles (emission 3/15 and 12/15), whose small elements have
+/// box records.
 type Blocks = &'static [(
     &'static str,
     &'static [(&'static str, &'static str)],
@@ -377,14 +377,15 @@ fn tally(mesh: &SectionMesh, looks: &[QuadLook], rays: &[Ray], got: &[[[f32; 4];
 fn a_terrain_hit_has_the_material_s_looks_at_its_point() {
     let _gpu = crate::gfx::test_gpu::lock();
     let meshes = [false, true].map(|nether| (nether, SECTIONS.map(|s| meshed(s, true, nether))));
-    // The first section's solid quads have records, some not (lava); the second has none.
-    for (_, [(cubes, records), (_, none)]) in &meshes {
+    // The first section's solid quads have records, some not (lava); the second has box records.
+    for (_, [(cubes, records), (small, boxes)]) in &meshes {
         let solid = cubes.solid.len() / 4;
         let packed = packed::packed_quads(records, solid);
-        assert!(
-            packed > 0 && packed < solid && none.is_empty(),
-            "{packed} of {solid}"
-        );
+        assert!(packed > 0 && packed < solid, "{packed} of {solid}");
+        let boxed = (boxes.iter().take(small.solid.len() / 4))
+            .filter(|w| w[5] & (packed::FULL | packed::BOX) == packed::FULL | packed::BOX)
+            .count();
+        assert!(boxed > 0, "no box record");
     }
     let mut traced = 0;
     for (adapter, name) in crate::gfx::test_gpu::each_adapter() {
