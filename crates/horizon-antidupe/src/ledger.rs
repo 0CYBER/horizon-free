@@ -1096,12 +1096,12 @@ impl Inner {
     fn recovery_ambiguous(&self, id: u64) -> bool {
         self.before_crash(id)
             && !self.compacted(id)
-            && (self.restoring
-                || self.in_restored_place(id)
-                || (!self.carried_only
-                    && (self.unrecorded(id)
-                        || self.recovered.contains(&id)
-                        || self.unsure.contains(&id))))
+            && (self.restoring || self.restored_ids.contains_key(&id) || self.other_doubt(id))
+    }
+
+    fn other_doubt(&self, id: u64) -> bool {
+        !self.carried_only
+            && (self.unrecorded(id) || self.recovered.contains(&id) || self.unsure.contains(&id))
     }
 
     /// Whether a place the crash's disk gave back in this process showed `id` at that load, and
@@ -1115,12 +1115,7 @@ impl Inner {
     /// Whether `id`'s crash doubt is only that a restored place showed it (see
     /// [`Self::recovery_ambiguous`]): that place's save ends it.
     fn only_in_restored_place(&self, id: u64) -> bool {
-        self.in_restored_place(id)
-            && !self.restoring
-            && (self.carried_only
-                || !(self.unrecorded(id)
-                    || self.recovered.contains(&id)
-                    || self.unsure.contains(&id)))
+        self.in_restored_place(id) && !self.restoring && !self.other_doubt(id)
     }
 
     /// Whether `id` was issued before the crash this process opened after.
