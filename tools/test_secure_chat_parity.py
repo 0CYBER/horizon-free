@@ -25,7 +25,7 @@ Two servers, each run on vanilla then on Horizon:
 Compared: every player's transcript, the status' `enforcesSecureChat`, and
 the servers' log lines about chat.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -36,8 +36,8 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -161,10 +161,16 @@ def status(port):
     def packet(body):
         return lab.varint(len(body)) + body
 
+    def receive(s, size):
+        part = s.recv(size)
+        if not part:
+            raise ConnectionError('server closed during status response')
+        return part
+
     def read_varint(s):
         value = 0
         for i in range(5):
-            b = s.recv(1)[0]
+            b = receive(s, 1)[0]
             value |= (b & 0x7F) << (7 * i)
             if not b & 0x80:
                 return value
@@ -175,7 +181,7 @@ def status(port):
         length = read_varint(s)
         data = b''
         while len(data) < length:
-            data += s.recv(length - len(data))
+            data += receive(s, length - len(data))
     text = data[1:]
     n, shift, i = 0, 0, 0
     while True:
@@ -231,7 +237,77 @@ def install_chat_types(directory):
             'narration': {'translation_key': 'chat.type.text.narrate', 'parameters': ['sender', 'content']}}))
 
 
-def run_side(label, scenario, command, directory, client):
+class CapturePair:
+    """Remember the first failure before killing either side or waiting for cleanup."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.children = []
+        self.stopped = threading.Event()
+        self.failure = None
+
+    def track(self, process):
+        with self.lock:
+            if self.stopped.is_set():
+                process.kill()
+            else:
+                self.children.append(process)
+
+    def cancel(self, error):
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            self.failure = error
+            self.stopped.set()
+            for process in self.children:
+                if process.poll() is None:
+                    process.kill()
+
+
+def play_pair(play, sides):
+    pair = CapturePair()
+    # On Windows free_port cannot hold a claim between picking the port and binding it.
+    if os.name == 'nt':
+        try:
+            return {key: play(*key, pair) for key in sides}
+        except BaseException as error:
+            pair.cancel(error)
+            raise pair.failure from None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            tasks = {pool.submit(play, *key, pair): key for key in sides}
+            return {tasks[task]: task.result() for task in as_completed(tasks)}
+        except BaseException as error:
+            pair.cancel(error)
+            raise pair.failure from None
+
+
+def require_running(server):
+    code = server.process.poll()
+    if code is not None:
+        raise AssertionError(f'{server.log_path}: server exited before shutdown ({code})')
+
+
+def stop_server(server):
+    # Server.stop also returns after killing a server whose graceful stop timed out.
+    server.stop()
+    if server.process.returncode:
+        raise AssertionError(f'{server.log_path}: server shutdown failed ({server.process.returncode})')
+
+
+def capture_client(label, scenario, directory, port, client, pair, server):
+    out = directory.parent / f'{label}-{scenario}.txt'
+    out.unlink(missing_ok=True)
+    client(port, scenario, out, pair, server)
+    # SecureChatClient exits successfully even when a scenario threw before Carol joined.
+    lines = out.read_text(encoding='utf-8').splitlines()
+    errors = [line for line in lines if line.startswith('error')]
+    if errors:
+        raise AssertionError(f'{label}-{scenario}: the client failed: {errors}')
+    return lines
+
+
+def run_side(label, scenario, command, directory, client, pair):
     port = lab.free_port()
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
@@ -251,6 +327,7 @@ def run_side(label, scenario, command, directory, client):
         install_chat_types(directory)
     server = Server(command, directory, f'{label}-{scenario}')
     try:
+        pair.track(server.process)
         server.wait_for(r'Done \(', timeout=600)
         if scenario == 'offline':
             server.console('team add red')
@@ -263,16 +340,19 @@ def run_side(label, scenario, command, directory, client):
                 enforces = status(port).get('enforcesSecureChat', False)
                 break
             except (OSError, IndexError):
-                if attempt == 4:
+                if attempt == 4 or pair.stopped.wait(2):
                     raise
-                time.sleep(2)
-        out = directory.parent / f'{label}-{scenario}.txt'
-        client(port, scenario, out)
+        lines = capture_client(label, scenario, directory, port, client, pair, server)
         # Carol leaves last: stopping before the server saw her go would log another reason.
         server.wait_for(r'Carol lost connection', timeout=30)
-        transcript = [f'status enforcesSecureChat {enforces}'] + out.read_text(encoding='utf-8').splitlines()
-    finally:
+        transcript = [f'status enforcesSecureChat {enforces}'] + lines
+        require_running(server)
+    except BaseException as error:
+        pair.cancel(error)
         server.stop()
+        raise
+    else:
+        stop_server(server)
     # A player the server disconnects (the transcript has the reason it sent, compared there) is logged as
     # "lost connection: <that reason>", or as "Disconnected" when vanilla's network thread closed the connection
     # before its disconnect(reason) ran: a race in vanilla, so the log's reason is left out for them.
@@ -283,11 +363,14 @@ def run_side(label, scenario, command, directory, client):
 
 
 def main():
-    lock, jars, libraries = base.verify_artifacts()
     build = lab.LOCAL / NAME
     build.mkdir(parents=True, exist_ok=True)
     report = build / 'report.json'
     report.unlink(missing_ok=True)
+    for scenario in SCENARIOS:
+        for label in ('vanilla', 'horizon'):
+            (build / f'{label}-{scenario}-all.txt').unlink(missing_ok=True)
+    lock, jars, libraries = base.verify_artifacts()
     classes = build / 'classes'
     shutil.rmtree(classes, ignore_errors=True)
     classes.mkdir()
@@ -313,24 +396,41 @@ def main():
         'horizon': [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui'],
     }
 
-    def client(port, scenario, out):
-        oh.run_logged([*java, '127.0.0.1', port, build / 'services-private.der', out, scenario, services.url],
-                      build, out.stem + '-client', timeout=300)
+    def client(port, scenario, out, pair, server):
+        command = list(map(str, [*java, '127.0.0.1', port, build / 'services-private.der', out, scenario, services.url]))
+        # A live client must run directly. Killing a recording shim would orphan its JVM.
+        env = dict(os.environ, PARITY_JAVA_CACHE='0')
+        with (build / f'{out.stem}-client.log').open('w') as log, subprocess.Popen(
+                command, cwd=lab.ROOT, env=env, stdout=log, stderr=subprocess.STDOUT) as process:
+            pair.track(process)
+            try:
+                deadline = time.monotonic() + 300
+                while True:
+                    require_running(server)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, 300)
+                    try:
+                        code = process.wait(timeout=min(1, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            except BaseException as error:
+                pair.cancel(error)
+                raise
+            if code:
+                raise subprocess.CalledProcessError(code, command)
 
-    def play(label, scenario):
-        return run_side(label, scenario, servers[label], build / f'{label}-{scenario}', client)
+    def play(label, scenario, pair):
+        return run_side(label, scenario, servers[label], build / f'{label}-{scenario}', client, pair)
 
     differences = []
     try:
         # Only one online server may use the mock's join records at a time. Pair it
         # with the other engine's offline run, keeping one server per engine.
         runs = {}
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for vanilla, horizon in [('offline', 'online'), ('online', 'offline')]:
-                first = pool.submit(play, 'vanilla', vanilla)
-                second = pool.submit(play, 'horizon', horizon)
-                runs['vanilla', vanilla] = first.result()
-                runs['horizon', horizon] = second.result()
+        for vanilla, horizon in [('offline', 'online'), ('online', 'offline')]:
+            runs.update(play_pair(play, [('vanilla', vanilla), ('horizon', horizon)]))
         for scenario in SCENARIOS:
             results = {}
             for label in servers:
@@ -345,9 +445,6 @@ def main():
                         if l[:1] in '+-' and l[:3] not in ('+++', '---')]
                 if diff:
                     differences.append(f'{scenario} {part}:\n  ' + '\n  '.join(diff[:60]))
-            errors = [l for l in results['vanilla'][0] if l.startswith('error')]
-            if errors:
-                differences.append(f'{scenario}: the vanilla run failed: {errors}')
     finally:
         services.stop()
     if differences:
