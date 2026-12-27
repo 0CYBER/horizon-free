@@ -116,18 +116,18 @@ impl DynamicResolution {
             return None;
         }
         self.window_ms = 0.0;
-        let timed = if has_gpu {
-            self.frame_times.clear();
-            std::mem::take(&mut self.gpu)
-        } else {
-            self.gpu.clear();
-            std::mem::take(&mut self.frame_times)
-        };
         // At or above 100% there is nothing to vary; a change still settling isn't judged yet.
-        if floor >= 100 || self.since_change_ms < active_pace.settle_ms() {
-            return None;
-        }
-        let sample = median(timed);
+        let sample = (floor < 100 && self.since_change_ms >= active_pace.settle_ms()).then(|| {
+            median(if has_gpu {
+                &mut self.gpu
+            } else {
+                &mut self.frame_times
+            })
+        });
+        // Both sources expire with the window, even when it didn't count.
+        self.gpu.clear();
+        self.frame_times.clear();
+        let sample = sample?;
         let target = 1000.0 / target_fps.max(1) as f32;
         let now = self.scale(floor);
         let next = if sample > target * DOWN_ABOVE && now > floor {
@@ -152,9 +152,9 @@ impl DynamicResolution {
     }
 }
 
-fn median(mut values: Vec<f32>) -> f32 {
-    values.sort_by(f32::total_cmp);
-    values[values.len() / 2]
+fn median(values: &mut [f32]) -> f32 {
+    let (_, middle, _) = values.select_nth_unstable_by(values.len() / 2, f32::total_cmp);
+    *middle
 }
 
 #[cfg(test)]
@@ -243,6 +243,18 @@ mod tests {
             assert_eq!(d.observe(None, 8.0, 70, 60, Pace::Quick), None);
         }
         assert_eq!(d.scale(70), 70);
+    }
+
+    #[test]
+    fn a_settling_window_does_not_skew_the_next_upper_median() {
+        let mut d = DynamicResolution::new();
+        // Eight cheap frames complete the first 500 ms window while settling.
+        assert_eq!(run(&mut d, 500.0, 5.0, 62.5, 70, Pace::Quick), None);
+        // Exactly half the next window is slow: its upper median forbids a step up.
+        for gpu in [5.0, 25.0, 5.0, 25.0, 25.0, 5.0, 25.0, 5.0] {
+            assert_eq!(d.observe(Some(gpu), 62.5, 70, 60, Pace::Quick), None);
+        }
+        assert_eq!(run(&mut d, 500.0, 5.0, 62.5, 70, Pace::Quick), Some(75));
     }
 
     #[test]
