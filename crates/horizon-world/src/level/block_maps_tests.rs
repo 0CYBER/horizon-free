@@ -214,3 +214,126 @@ fn lightning_cleans_a_chain_that_only_the_oxidizables_map_names() {
     b.set_block_maps(None);
     assert_eq!(strike(&mut w, end), end);
 }
+
+/// A waxable whose entry says `generate_block_transform` false still waxes
+/// forward and still counts as waxed, but the axe has no mapped wax-off.
+#[test]
+#[ignore = "daily"]
+fn a_waxable_without_a_generated_transform_is_still_waxed_on_the_installed_maps() {
+    let f = fixture();
+    let w = World::new(f);
+    let b = w.b();
+    let _uninstall = Uninstall::new(b);
+    let stair_props = [
+        ("facing", "east"),
+        ("half", "top"),
+        ("shape", "straight"),
+        ("waterlogged", "false"),
+    ];
+    let stairs = w.id("stone_brick_stairs", &stair_props);
+    let mossy = w.id("mossy_stone_brick_stairs", &stair_props);
+    let one_way = json!({
+        "waxed": "minecraft:mossy_stone_brick_stairs",
+        "generate_block_transform": false
+    });
+    let rank = |name: &str| {
+        b.table
+            .block_by_name(name)
+            .map_or(u32::MAX, |id| u32::from(id.0))
+    };
+    b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        [("minecraft:stone_brick_stairs", &one_way)],
+        rank,
+    ))));
+    assert_eq!(b.mapped_waxed(stairs), Some(mossy));
+    assert_eq!(b.mapped_unwaxed(mossy), None);
+    assert!(b.is_waxed(mossy));
+}
+
+/// A `generate_block_transform` false entry stops the axe only: the full inverse
+/// still records the step, so lightning steps back through it.
+#[test]
+#[ignore = "daily"]
+fn lightning_steps_back_past_a_false_entry() {
+    let f = fixture();
+    let mut w = World::new(f);
+    let b = w.b();
+    let _uninstall = Uninstall::new(b);
+    let at = BlockPos::new(4, 8, 4);
+    let rank = |name: &str| {
+        b.table
+            .block_by_name(name)
+            .map_or(u32::MAX, |id| u32::from(id.0))
+    };
+    // The false entry still fills the full inverse: weathered steps back to exposed.
+    let one_way = json!({
+        "next_oxidation_stage": "minecraft:weathered_copper",
+        "generate_block_transform": false
+    });
+    b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        [("minecraft:exposed_copper", &one_way)],
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        rank,
+    ))));
+    let copper = w.id("copper_block", &[]);
+    let exposed = w.id("exposed_copper", &[]);
+    let weathered = w.id("weathered_copper", &[]);
+    let oxidized = w.id("oxidized_copper", &[]);
+    {
+        let sim = b.sim(&mut w.level, &mut w.ticks);
+        assert_eq!(sim.copper_stepped(weathered, false), Some(exposed));
+        // Oxidized names back to weathered, the inverse reaches exposed, then
+        // registry naming reaches copper_block.
+        assert_eq!(sim.copper_stepped(weathered, true), Some(copper));
+        assert_eq!(sim.copper_stepped(oxidized, true), Some(copper));
+    }
+    // The axe reads only generating entries: no mapped scrape from weathered.
+    assert_eq!(b.mapped_scraped(weathered), None);
+    w.put(at, oxidized);
+    b.sim(&mut w.level, &mut w.ticks).lightning_clear_copper(at);
+    assert_eq!(w.get(at), copper);
+
+    // A custom chain whose last step is a false entry: lightning still walks
+    // the whole chain back, while the axe leaves the end as it is.
+    let start = w.id("stone_bricks", &[]);
+    let middle = w.id("cracked_stone_bricks", &[]);
+    let end = w.id("mossy_stone_bricks", &[]);
+    let to_middle = json!({ "next_oxidation_stage": "minecraft:cracked_stone_bricks" });
+    let to_end = json!({
+        "next_oxidation_stage": "minecraft:mossy_stone_bricks",
+        "generate_block_transform": false
+    });
+    b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        [
+            ("minecraft:stone_bricks", &to_middle),
+            ("minecraft:cracked_stone_bricks", &to_end),
+        ],
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        rank,
+    ))));
+    assert_eq!(b.mapped_scraped(end), None);
+    assert_eq!(b.mapped_scraped(middle), Some(start));
+    let mut neighbors = Vec::new();
+    for x in -1..=1 {
+        for y in -1..=1 {
+            for z in -1..=1 {
+                if (x, y, z) != (0, 0, 0) {
+                    let pos = at.offset(x, y, z);
+                    w.put(pos, middle);
+                    neighbors.push(pos);
+                }
+            }
+        }
+    }
+    w.put(at, end);
+    b.sim(&mut w.level, &mut w.ticks).lightning_clear_copper(at);
+    assert_eq!(w.get(at), start);
+    assert!(
+        neighbors.iter().any(|pos| w.get(*pos) == start),
+        "the walks cleaned no neighbor"
+    );
+}

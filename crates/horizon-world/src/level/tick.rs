@@ -1903,11 +1903,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     fn copper_stepped(&self, state: BlockStateId, all_the_way: bool) -> Option<BlockStateId> {
         let b = self.b;
         let previous = |name: &str| -> Option<String> {
-            b.read_block_maps(|maps| maps.previous_oxidation(name).map(str::to_owned))
-                .or_else(|| {
-                    let path = Self::copper_previous_name(name.strip_prefix("minecraft:")?)?;
-                    Some(format!("minecraft:{path}"))
-                })
+            if let Some(previous) =
+                b.read_block_maps(|maps| maps.previous_oxidation(name).map(str::to_owned))
+            {
+                return Some(previous);
+            }
+            let path = Self::copper_previous_name(name.strip_prefix("minecraft:")?)?;
+            Some(format!("minecraft:{path}"))
         };
         let start: &str = &b.table.info(b.block(state)).name;
         let name = if all_the_way {
