@@ -814,9 +814,15 @@ impl Arena {
             .min()
             .map(|(_, _, i)| i)
     }
+    /// The free room a page that holds `vertices` gets when it grows or shrinks: a
+    /// quarter of them, at most `PAGE_BYTES`. Half left a loaded view at render
+    /// distance 8 with 127 MiB of pages for 85 MiB of vertices (#29450).
+    fn headroom(&self, vertices: u64) -> u64 {
+        (vertices / 4).max(1).min(PAGE_BYTES / self.stride)
+    }
     /// A page far larger than its ranges in use, and the capacity a page of them
-    /// gets (`1.5x`: half as much again as they use, or `PAGE_BYTES` more; at least
-    /// the first page's): one of `SHRINK_MIN_BYTES` or more, with ranges in use
+    /// gets (those and their `headroom`, at least the first page's): one of
+    /// `SHRINK_MIN_BYTES` or more, with ranges in use
     /// (an empty one is `trim`'s), that this halves or makes `SHRINK_MIN_BYTES`
     /// smaller. In system memory too (`open_page` makes the new one in video
     /// memory). None while a page is closing; the page it leads to is not
@@ -825,13 +831,11 @@ impl Arena {
         if self.closing.is_some() {
             return None;
         }
-        let step = PAGE_BYTES / self.stride;
         let saving = SHRINK_MIN_BYTES / self.stride;
         self.pages.iter().enumerate().find_map(|(i, p)| {
             let p = p.as_ref()?;
             let used = p.capacity - p.free_vertices();
-            // Half as much again as its ranges use, bounded by `PAGE_BYTES` as growth is.
-            let capacity = (used + (used / 2).min(step))
+            let capacity = (used + self.headroom(used))
                 .max(self.initial_capacity)
                 .next_multiple_of(GRAIN)
                 .min(self.page_limit);
@@ -841,8 +845,8 @@ impl Arena {
         })
     }
     /// A section page that travel grew far past what the settled view keeps in it
-    /// (#24131), and the capacity a page of its ranges gets: half as much again as
-    /// they use (`grown`'s step), at least the first page's. A page grows in place
+    /// (#24131), and the capacity a page of its ranges gets: those and their
+    /// `headroom`, at least the first page's. A page grows in place
     /// up to `page_limit`, so after a trip one page can hold the whole view with
     /// nowhere to compact into (`sparsest_after_settle`). Only a page at most half
     /// in use, that this makes `SHRINK_MIN_BYTES` smaller; none while a page is
@@ -855,7 +859,7 @@ impl Arena {
         self.pages.iter().enumerate().find_map(|(i, p)| {
             let p = p.as_ref()?;
             let used = p.capacity - p.free_vertices();
-            let capacity = (used + used / 2)
+            let capacity = (used + self.headroom(used))
                 .max(self.initial_capacity)
                 .next_multiple_of(GRAIN)
                 .min(self.page_limit);
@@ -988,14 +992,11 @@ impl Arena {
             }
         }
     }
-    /// The capacity the newest page grows to for a range of `len`: half as
-    /// large again, but by at most `PAGE_BYTES` past that size, so a large page
-    /// is never left half empty (nor held twice during the copy) by hundreds of
-    /// MiB. Doubling left the section arena of a loaded view at render distance
-    /// 12 at 192 MiB for some 95 MiB of vertices.
+    /// The capacity the newest page grows to for a range of `len`: its `headroom`
+    /// larger, so a large page is never left half empty (nor held twice during the
+    /// copy) by hundreds of MiB.
     fn grown(&self, current: u64, len: u64) -> u64 {
-        let step = (current / 2).max(1).min(PAGE_BYTES / self.stride);
-        (current + step).max(current + len).min(self.page_limit)
+        (current + self.headroom(current).max(len)).min(self.page_limit)
     }
     /// Moves a page into a larger buffer; false (the page unchanged) when
     /// there is no memory for it. A page past `PAGE_BYTES` grows in video
@@ -1699,18 +1700,19 @@ mod tests {
             return;
         };
         let mut arena = Arena::translucent(&device, 24, GRAIN);
-        let ranges: Vec<_> = (0..4)
+        let ranges: Vec<_> = (0..6)
             .map(|_| alloc(&mut arena, &device, &queue, GRAIN).unwrap())
             .collect();
-        // The fourth grain grew the page from three to five (half again, in grains).
-        assert_eq!(arena.buffer(0).size(), 5 * GRAIN * 24);
-        assert_eq!(arena.binding(0).size(), 4 * GRAIN * 24);
+        // The sixth grain grew the page from five to seven (a quarter more, in grains).
+        assert_eq!(arena.buffer(0).size(), 7 * GRAIN * 24);
+        assert_eq!(arena.binding(0).size(), 6 * GRAIN * 24);
         // A free range before the last in use stays bound, none after it; an empty
         // page binds a grain (wgpu refuses an empty slice).
-        arena.release(0, ranges[1].1, GRAIN);
-        arena.release(0, ranges[2].1, GRAIN);
-        assert_eq!(arena.binding(0).size(), 4 * GRAIN * 24);
-        arena.release(0, ranges[3].1, GRAIN);
+        for range in &ranges[1..5] {
+            arena.release(0, range.1, GRAIN);
+        }
+        assert_eq!(arena.binding(0).size(), 6 * GRAIN * 24);
+        arena.release(0, ranges[5].1, GRAIN);
         assert_eq!(arena.binding(0).size(), GRAIN * 24);
         arena.release(0, ranges[0].1, GRAIN);
         assert_eq!(arena.binding(0).size(), GRAIN * 24);
@@ -1837,7 +1839,7 @@ mod tests {
         }
     }
 
-    /// Large pages grow by half again up to `PAGE_BYTES` per step so they never
+    /// Large pages grow by a quarter, up to `PAGE_BYTES` per step so they never
     /// over-allocate by hundreds of MiB.
     #[test]
     fn large_pages_grow_by_bounded_steps() {
@@ -1850,11 +1852,11 @@ mod tests {
         // Exercise the policy past the test device's own buffer limit.
         arena.page_limit = LARGE_PAGE_BYTES / 24 / GRAIN * GRAIN;
         let step = PAGE_BYTES / 24;
-        assert_eq!(arena.grown(1 << 18, GRAIN), 3 << 17);
+        assert_eq!(arena.grown(1 << 18, GRAIN), 5 << 16);
         assert_eq!(arena.grown(1 << 18, 1 << 18), 1 << 19);
-        assert_eq!(arena.grown(step, GRAIN), step + step / 2);
-        assert_eq!(arena.grown(3 * step, GRAIN), 4 * step);
-        assert_eq!(arena.grown(3 * step, step + GRAIN), 4 * step + GRAIN);
+        assert_eq!(arena.grown(step, GRAIN), step + step / 4);
+        assert_eq!(arena.grown(5 * step, GRAIN), 6 * step);
+        assert_eq!(arena.grown(5 * step, step + GRAIN), 6 * step + GRAIN);
         assert_eq!(
             arena.grown(arena.page_limit - GRAIN, GRAIN),
             arena.page_limit
@@ -1952,9 +1954,9 @@ mod tests {
                 Some(true)
             );
             assert_eq!(arena.closing(), Some(0));
-            // Half as much again as the ranges in use, rounded up to `GRAIN`.
+            // A quarter more than the ranges in use, rounded up to `GRAIN`.
             let used = 5 * span + extra;
-            let target = (used + used / 2).next_multiple_of(GRAIN);
+            let target = (used + used / 4).next_multiple_of(GRAIN);
             if let Some((page, start)) = loose {
                 arena.release(page, start, len);
             }
@@ -2018,7 +2020,7 @@ mod tests {
         }
     }
 
-    /// Large pages shrink when a page of their ranges in use (`1.5x` up to
+    /// Large pages shrink when a page of their ranges in use (`1.25x` up to
     /// `PAGE_BYTES` more, at least the first page's size) halves them or is
     /// `SHRINK_MIN_BYTES` smaller: at the smallest page that shrinks and at the
     /// largest.
@@ -2048,10 +2050,10 @@ mod tests {
             arena.oversized().map(|(_, to)| to)
         };
         let least = (64u64 << 20).div_ceil(24).next_multiple_of(GRAIN);
-        let third = least / 3 / GRAIN * GRAIN;
-        let third_target = (third + third / 2).next_multiple_of(GRAIN);
-        assert_eq!(shrinks(least, third, false), Some(third_target));
-        assert_eq!(shrinks(least, third + GRAIN, false), None);
+        let most = least * 2 / 5 / GRAIN * GRAIN;
+        let most_target = (most + most / 4).next_multiple_of(GRAIN);
+        assert_eq!(shrinks(least, most, false), Some(most_target));
+        assert_eq!(shrinks(least, most + GRAIN, false), None);
         let used = (limit - step - saving) / GRAIN * GRAIN;
         let target = (used + step).next_multiple_of(GRAIN);
         assert_eq!(shrinks(limit, used, false), Some(target));
@@ -2063,13 +2065,13 @@ mod tests {
         assert_eq!(shrinks(least - GRAIN, GRAIN, false), None);
         assert_eq!(shrinks(least, 0, false), None);
         // One in system memory goes back to video memory; none while one closes.
-        assert_eq!(shrinks(least, third, true), Some(third_target));
+        assert_eq!(shrinks(least, most, true), Some(most_target));
         arena.closing = Some(0);
         assert_eq!(arena.oversized(), None);
     }
 
     /// A section page that travel grew to the limit, holding what a settled view keeps,
-    /// moves into a page half as large again as its ranges (#24131); a page more than
+    /// moves into a page a quarter larger than its ranges (#24131); a page more than
     /// half in use, one that would save less than `SHRINK_MIN_BYTES`, the page it
     /// leads to and an empty one stay.
     #[test]
@@ -2099,7 +2101,7 @@ mod tests {
         };
         // As measured after a flight at render distance 12: 256 MiB for about 105 MiB.
         let used = 105 * mib;
-        let target = (used + used / 2).next_multiple_of(GRAIN);
+        let target = (used + used / 4).next_multiple_of(GRAIN);
         assert_eq!(shrinks(limit, used), Some(target));
         // The page it leads to, holding the same, is not oversized.
         assert_eq!(shrinks(target, used), None);
