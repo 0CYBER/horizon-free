@@ -11,9 +11,36 @@ fn unorm8x4(c: u32) -> vec4<f32> {
         * (1.0 / 255.0);
 }
 
+// Each beam section has four rotating core faces followed by four glow faces.
+// The two share a sprite and the same vertex order. The light bytes carry v wrapping.
+fn beacon_vertex(corner: u32, origin: vec3<f32>, mesh: u32, data: vec3<u32>) -> Out {
+    let at = (mesh * 24u + (corner & 15u)) * 2u;
+    let dirs = bitcast<vec4<f32>>(block_meshes[at]);
+    let tex = block_meshes[at + 1u];
+    let glow = corner >= 16u;
+    let top = (corner & 3u) == 0u || (corner & 3u) == 3u;
+    let low = data.x & 65535u;
+    let high = data.x >> 16u;
+    let scale = bitcast<f32>(data.y);
+    let r = 0.2 * scale;
+    let offset = select(dirs.xy * r, dirs.zw * (0.25 * scale), glow);
+    let position = origin + vec3(0.5 + offset.x, f32(select(low, high, top)), 0.5 + offset.y);
+    let span = f32(high - low) * select(0.5 / r, 1.0, glow);
+    let uv = vec2(bitcast<f32>(tex.x), bitcast<f32>(tex.y) + select(0.0, span, top));
+    let color = unorm8x4(data.z | (select(255u, 32u, glow) << 24u));
+    let light = vec4(tex.z & 255u, (tex.z >> 8u) & 255u, (tex.z >> 16u) & 255u, tex.z >> 24u);
+    // CULL_BACK and the same HDR tier as the entity stream.
+    var out = entity_vertex(position, uv, 6u, color, light, vec4(0.0, 0.0, 0.0, 1.0 / 127.0));
+    out.flat_data.x |= tex.w << 17u;
+    return out;
+}
+
 @vertex fn vs_block_instance(@builtin(vertex_index) corner: u32,
     @location(0) origin: vec3<f32>, @location(1) mesh: u32,
     @location(2) lights: vec3<u32>) -> Out {
+    if (mesh & 0x80000000u) != 0u {
+        return beacon_vertex(corner, origin, mesh & 0x7fffffffu, lights);
+    }
     let at = (mesh * 24u + corner) * 2u;
     let a = block_meshes[at];
     let b = block_meshes[at + 1u];

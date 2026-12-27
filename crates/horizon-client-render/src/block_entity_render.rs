@@ -4406,6 +4406,32 @@ pub struct BeamShape {
 /// rotating solid beam and its translucent glow. The sprite's v range rides
 /// in the light bytes (the entity shader wraps v for layer 6).
 pub fn beam(base: Mat4, b: BeamShape, s: Rect, out: &mut Vec<Vertex>) {
+    beam_at(base, Vec3::new(0.5, 0.0, 0.5), b, s, out);
+}
+
+/// One frame's directions, face order and scrolling UVs for the instanced beam.
+/// Keep the centre at zero so scaling a direction never has to undo a translation.
+pub(crate) fn unit_beam(time: f32, sprite: Rect) -> Vec<Vertex> {
+    let mut vertices = Vec::with_capacity(32);
+    beam_at(
+        Mat4::IDENTITY,
+        Vec3::ZERO,
+        BeamShape {
+            scale: 1.0,
+            time,
+            start: 0,
+            height: 1,
+            color: 0xffffff,
+            solid_radius: 1.0,
+            glow_radius: 1.0,
+        },
+        sprite,
+        &mut vertices,
+    );
+    vertices
+}
+
+fn beam_at(base: Mat4, center: Vec3, b: BeamShape, s: Rect, out: &mut Vec<Vertex>) {
     let q = |v: f32| (v * 65535.0).round().clamp(0.0, 65535.0) as u32;
     let wrap = q(s.v0) | q(s.v1 - s.v0) << 16;
     let color = b.color;
@@ -4427,6 +4453,7 @@ pub fn beam(base: Mat4, b: BeamShape, s: Rect, out: &mut Vec<Vertex>) {
     let v1 = b.height as f32 * b.scale * (0.5 / r) + v2;
     let part = BeamPart {
         base,
+        center,
         start: b.start,
         end,
         s,
@@ -4448,6 +4475,7 @@ pub fn beam(base: Mat4, b: BeamShape, s: Rect, out: &mut Vec<Vertex>) {
 }
 struct BeamPart {
     base: Mat4,
+    center: Vec3,
     start: i32,
     end: i32,
     s: Rect,
@@ -4467,7 +4495,7 @@ impl BeamPart {
         for (a, b) in [(wn, en), (es, ws), (en, es), (ws, wn)] {
             let at = |c: Vec3, y: i32| {
                 self.base
-                    .transform_point3(Vec3::new(0.5, 0.0, 0.5) + c + Vec3::new(0.0, y as f32, 0.0))
+                    .transform_point3(self.center + c + Vec3::new(0.0, y as f32, 0.0))
             };
             for (p, uv) in [
                 (at(a, self.end), [s.u1, v1]),

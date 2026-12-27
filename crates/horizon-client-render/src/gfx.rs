@@ -3595,14 +3595,14 @@ impl Renderer {
         self.prepared_draws.extend_from_slice(draws);
     }
 
-    /// Whether blocks staged as instances are drawn like their vertices in the entity stream:
-    /// not while something reads that stream's vertices for motion (frame generation, the
-    /// motion guide), a resource pack's own entity shaders draw it, or
-    /// [`BlockInstances::usable`] says no.
+    /// Block instances bypass the entity stream. Keep its vertices when motion
+    /// tracking, a native hook or a resource pack's entity shaders need them.
     pub fn instances_blocks(&self) -> bool {
         self.core_models.is_none()
             && !self.frame_gen.on
             && !self.draws_motion_guide()
+            && !native_render::needs().entity_spans
+            && !native_render::world_drawn_hooked()
             && BlockInstances::usable(&self.device.limits())
     }
 
