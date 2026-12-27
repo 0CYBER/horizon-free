@@ -1608,6 +1608,13 @@ impl Resolve<'_> {
             || (self.stack.item == "minecraft:compass"
                 && self.component("minecraft:lodestone_tracker").is_some())
     }
+    fn standard_foil(&self) -> FoilType {
+        if self.has_foil() {
+            FoilType::Standard
+        } else {
+            FoilType::None
+        }
+    }
     fn damageable(&self) -> bool {
         self.component("minecraft:max_damage").is_some()
             && self.component("minecraft:unbreakable").is_none()
@@ -1702,10 +1709,9 @@ impl Resolve<'_> {
                         .find(|c| c.values.contains(&v))
                         .map(|c| &c.model)
                 });
-                match (chosen, fallback) {
-                    (Some(m), _) => self.node(out, m, &child),
-                    (None, Some(f)) => self.node(out, f, &child),
-                    (None, None) => self.missing(out, &child),
+                match chosen.or(fallback.as_deref()) {
+                    Some(m) => self.node(out, m, &child),
+                    None => self.missing(out, &child),
                 }
             }
             ItemModelNode::RangeDispatch {
@@ -1722,10 +1728,9 @@ impl Resolve<'_> {
                 } else {
                     last_index_less_or_equal(entries, value).map(|i| &entries[i].1)
                 };
-                match (chosen, fallback) {
-                    (Some(m), _) => self.node(out, m, &child),
-                    (None, Some(f)) => self.node(out, f, &child),
-                    (None, None) => self.missing(out, &child),
+                match chosen.or(fallback.as_deref()) {
+                    Some(m) => self.node(out, m, &child),
+                    None => self.missing(out, &child),
                 }
             }
             ItemModelNode::Special {
@@ -1741,11 +1746,7 @@ impl Resolve<'_> {
                         argument: model.argument(&|k| self.component(k).cloned()),
                     },
                     tints: Vec::new(),
-                    foil: if self.has_foil() {
-                        FoilType::Standard
-                    } else {
-                        FoilType::None
-                    },
+                    foil: self.standard_foil(),
                     transform,
                 });
             }
@@ -1765,11 +1766,7 @@ impl Resolve<'_> {
                 out.layers.push(Layer {
                     content,
                     tints: Vec::new(),
-                    foil: if self.has_foil() {
-                        FoilType::Standard
-                    } else {
-                        FoilType::None
-                    },
+                    foil: self.standard_foil(),
                     transform: compose(parent, transformation),
                 });
             }
@@ -1861,11 +1858,7 @@ impl Resolve<'_> {
                 mask: mask.map(str::to_owned),
             },
             tints,
-            foil: if self.has_foil() {
-                FoilType::Standard
-            } else {
-                FoilType::None
-            },
+            foil: self.standard_foil(),
             transform: *parent,
         });
     }
