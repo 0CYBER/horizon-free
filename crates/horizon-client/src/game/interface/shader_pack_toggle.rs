@@ -146,6 +146,19 @@ impl Game<'_> {
         if changed {
             self.settings.save(&Self::options_path());
         }
+        if changed && self.renderer.is_some() && self.pack_reload.is_none() {
+            self.shader_toggle_pending = true;
+            if self
+                .shader_reload_overlay
+                .as_ref()
+                .is_none_or(|o| o.is_finished())
+            {
+                let spec = self.reload_transition_spec().for_shader_compile();
+                self.shader_reload_overlay = Some(
+                    horizon_client::level_loading::ReloadOverlay::with_spec(spec),
+                );
+            }
+        }
         if let Some(message) = message {
             self.system_message(message);
         }

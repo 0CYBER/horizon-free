@@ -225,6 +225,9 @@ pub struct Extras {
     /// cursor and/or weathers with rust (`titleBannerMode`). Off by default: vanilla's title
     /// banner stays static clean stone.
     pub title_banner_mode: TitleBannerMode,
+    /// Animate the resource and shader reload overlay (`reloadAnimation`).
+    /// Off by default, keeping vanilla's calm static fade.
+    pub reload_animation: bool,
     /// The built-in music tracks the Music page turned off (sound ids): they
     /// leave every pool they play in (`musicOff`, empty by default: vanilla's
     /// random selection).
@@ -292,6 +295,7 @@ impl Default for Extras {
             splitscreen_names: true,
             wheel_cycles_settings: false,
             title_banner_mode: TitleBannerMode::Off,
+            reload_animation: false,
             music_off: Vec::new(),
             music_page: false,
             three_d_skin_layers: false,
@@ -469,6 +473,7 @@ impl Extras {
                         e.title_banner_mode = mode;
                     }
                 }
+                "reloadAnimation" => e.reload_animation = flag(e.reload_animation),
                 "titleBannerParallax" => {
                     e.title_banner_mode = if flag(e.title_banner_mode.tilt()) {
                         TitleBannerMode::Tilt
@@ -555,6 +560,10 @@ impl Extras {
             bool_text(self.macos_shift_hotbar_scroll_fix),
             self.title_banner_mode.key(),
         );
+        text.push_str(&format!(
+            "reloadAnimation:{}\n",
+            bool_text(self.reload_animation)
+        ));
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
         text.push_str(&format!("{FULLBRIGHT_KEY}:{}\n", self.fullbright_key));
         text.push_str(&format!("shaderPackKey:{}\n", self.shader_pack_key));
@@ -773,6 +782,8 @@ pub enum Item {
     PackBrowser,
     /// Idle behaviour for the 3D title banner (`Off`, `Tilt`, `Rust`, `Both`).
     TitleBannerMode,
+    /// Animate the resource and shader reload overlay (`reloadAnimation`).
+    ReloadAnimation,
     /// On the PvP & HUD page (`pvp::rows`).
     Pvp(crate::pvp::Opt),
 }
@@ -812,6 +823,7 @@ pub(crate) fn rows_for(pack_browser_available: bool) -> Vec<Result<Item, &'stati
         out.push(Ok(PackBrowser));
     }
     out.push(Ok(TitleBannerMode));
+    out.push(Ok(ReloadAnimation));
     out
 }
 impl Item {
@@ -836,6 +848,7 @@ impl Item {
             Item::WheelCyclesSettings => "horizon.extras.wheel_cycles_settings",
             Item::PackBrowser => "horizon.extras.pack_browser",
             Item::TitleBannerMode => "horizon.extras.title_banner_mode",
+            Item::ReloadAnimation => "horizon.extras.reload_animation",
             Item::Pvp(o) => o.caption_key(),
         }
     }
@@ -860,6 +873,7 @@ impl Item {
             Item::WheelCyclesSettings => "horizon.extras.wheel_cycles_list_settings.tooltip",
             Item::PackBrowser => "horizon.extras.pack_browser.tooltip",
             Item::TitleBannerMode => "horizon.extras.title_banner_mode.tooltip",
+            Item::ReloadAnimation => "horizon.extras.reload_animation.tooltip",
             Item::Pvp(o) => o.description_key(),
         }
     }
@@ -893,6 +907,7 @@ impl Item {
             Item::WheelCyclesSettings => "Scroll wheel changes settings",
             Item::PackBrowser => "Resource pack browser",
             Item::TitleBannerMode => "3D title banner",
+            Item::ReloadAnimation => "Reload animation",
             Item::Pvp(o) => o.caption(),
         }
     }
@@ -905,7 +920,7 @@ impl Item {
             Pvp(o) => return o.parent().map(Pvp),
             Fullbright | DynamicLights | HideBlockParticles | ShaderPackKey | AutoReconnect
             | NoAi | AgentControl | ReproKeys | Splitscreen | ChatAnimation
-            | WheelCyclesSettings | MusicPage | PackBrowser | TitleBannerMode
+            | WheelCyclesSettings | MusicPage | PackBrowser | TitleBannerMode | ReloadAnimation
             | SpyglassPolarLook | LodZoomDetail => {
                 return None;
             }
@@ -965,6 +980,9 @@ impl Item {
             Item::TitleBannerMode => {
                 "Leave the title screen idle for a minute and see how a Rust Edition does things. Off, the banner stays static."
             }
+            Item::ReloadAnimation => {
+                "Animate the resource and shader reload screen instead of a static fade. Off keeps vanilla's calm fade."
+            }
         }
     }
     /// The frame-time cost the main switch of an extra shows.
@@ -983,7 +1001,8 @@ impl Item {
             | Item::WheelCyclesSettings
             | Item::SpyglassPolarLook
             | Item::PackBrowser
-            | Item::TitleBannerMode => Some(Cost::None),
+            | Item::TitleBannerMode
+            | Item::ReloadAnimation => Some(Cost::None),
             _ => None,
         }
     }
@@ -1006,6 +1025,7 @@ impl Item {
             Item::Splitscreen => e.splitscreen,
             Item::WheelCyclesSettings => e.wheel_cycles_settings,
             Item::PackBrowser => e.pack_browser,
+            Item::ReloadAnimation => e.reload_animation,
             Item::Pvp(o) => return o.switch(&e.pvp),
             Item::ShaderPackKey | Item::TitleBannerMode => return None,
         })
@@ -1043,6 +1063,7 @@ impl Item {
             Item::WheelCyclesSettings => e.wheel_cycles_settings = !e.wheel_cycles_settings,
             Item::PackBrowser => e.pack_browser = !e.pack_browser,
             Item::TitleBannerMode => e.title_banner_mode = e.title_banner_mode.step(back),
+            Item::ReloadAnimation => e.reload_animation = !e.reload_animation,
             Item::Pvp(o) => o.cycle(&mut e.pvp, back),
             Item::ShaderPackKey => {}
         }
@@ -1211,6 +1232,17 @@ mod tests {
         );
         Item::TitleBannerMode.cycle(&mut e, true);
         assert_eq!(e.title_banner_mode, TitleBannerMode::Rust);
+        assert!(!d.reload_animation);
+        assert_eq!(Item::ReloadAnimation.switch(&e), Some(false));
+        Item::ReloadAnimation.cycle(&mut e, false);
+        assert!(e.reload_animation);
+        assert_eq!(Item::ReloadAnimation.switch(&e), Some(true));
+        let serialized = e.serialize();
+        assert!(serialized.contains("reloadAnimation:true\n"));
+        assert!(Extras::parse(&serialized).reload_animation);
+        assert!(Extras::parse("reloadAnimation:true\n").reload_animation);
+        Item::ReloadAnimation.cycle(&mut e, true);
+        assert!(!e.reload_animation);
         e.macos_shift_hotbar_scroll_fix = true;
         assert_eq!(Extras::parse(&e.serialize()), e);
     }

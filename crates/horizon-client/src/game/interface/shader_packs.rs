@@ -1106,7 +1106,7 @@ impl Game<'_> {
         partial: f32,
         sky: &horizon_client::environment::Sky,
     ) -> PackInputs {
-        if !self.tick_shader_pack() {
+        if !self.shader_toggle_pending && !self.tick_shader_pack() {
             return PackInputs::default();
         }
         let lerp = |(old, new): (f32, f32)| old + (new - old) * partial;

@@ -1557,6 +1557,13 @@ struct Game<'a> {
     /// The last frame `render_with` presented was the startup loading overlay shown while a
     /// shader pack compiles, not the world: it doesn't count as a world frame.
     shader_overlay_frame: bool,
+    /// Shared reload overlay used for standalone shader-pack compiles (`K` toggle or
+    /// world entry finishing before shader pipelines build).
+    shader_reload_overlay: Option<horizon_client::level_loading::ReloadOverlay>,
+    /// `K` toggled `settings.horizon.shader_pack`; defer `tick_shader_pack_loading()`
+    /// until `shader_reload_overlay` hides the world so shaders/meshes don't blip out
+    /// during `Enter`.
+    shader_toggle_pending: bool,
     fps: f32,
     fps_frames: u64,
     fps_at: Instant,
@@ -8968,7 +8975,7 @@ impl Game<'_> {
         // Begin compiling the selected shader pack while the world-opening screen is still
         // covering the frame. Otherwise the first gameplay frame can be shown without the pack
         // while its pipelines compile in the background.
-        if self.title.is_none() && self.player.is_some() {
+        if self.title.is_none() && self.player.is_some() && !self.shader_toggle_pending {
             self.tick_shader_pack_loading();
         }
         self.observe_screen();
@@ -9092,6 +9099,8 @@ impl Game<'_> {
         // during both transitions. Skip preparing the world only when fully covered.
         let reload_checkpoint = self.pack_reload.as_ref().map(packs::PackReload::checkpoint);
         let reload_frame = if let Some((line, progress, stage)) = reload_checkpoint {
+            self.shader_reload_overlay = None;
+            self.shader_toggle_pending = false;
             let mut canceled = false;
             let mut draw = None;
             if mod_api::__private::listened(mod_api::HookId::ReloadOverlay) {
@@ -9126,12 +9135,71 @@ impl Game<'_> {
                 );
                 (frame, style, logo)
             })
-        } else {
+        } else if self.title.is_some() || self.screen != Screen::Playing || self.player.is_none() {
+            // The title and disconnect screens never run the shader build, so drop any
+            // shader overlay rather than letting it stick.
+            self.shader_reload_overlay = None;
+            self.shader_toggle_pending = false;
             None
+        } else {
+            let shaders_loading = self.shader_toggle_pending
+                || self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.shader_pack_loading());
+            if shaders_loading
+                && self
+                    .shader_reload_overlay
+                    .as_ref()
+                    .is_none_or(|o| o.is_finished())
+            {
+                let spec = self.reload_transition_spec().for_shader_compile();
+                self.shader_reload_overlay = Some(
+                    horizon_client::level_loading::ReloadOverlay::with_spec(spec),
+                );
+            }
+            let now = Instant::now();
+            let mut active = None;
+            if let Some(overlay) = &mut self.shader_reload_overlay {
+                if !shaders_loading && !overlay.is_finished() && overlay.ready_to_finish(now) {
+                    overlay.finish(now);
+                }
+                if overlay.complete(now) {
+                    self.shader_reload_overlay = None;
+                } else {
+                    let actual = if shaders_loading { 0.75 } else { 1.0 };
+                    let frame = overlay.frame(now, actual, self.frame_ticks);
+                    self.shader_overlay_frame = shaders_loading;
+                    active = Some(frame);
+                }
+            }
+            active.map(|frame| {
+                let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+                let (style, logo) = Self::native_loading_overlay_brand(
+                    self.settings.file.bool("darkMojangStudiosBackground"),
+                    gui.width,
+                    gui.height,
+                    mod_api::LoadingOverlayPhase::Startup,
+                    frame.progress,
+                );
+                (frame, style, logo)
+            })
         };
+        if self.shader_toggle_pending
+            && let Some((frame, style, _)) = &reload_frame
+            && (frame.is_opaque(style)
+                || !matches!(
+                    frame.phase,
+                    horizon_client::level_loading::OverlayPhase::Enter { .. }
+                ))
+        {
+            self.shader_toggle_pending = false;
+            if self.title.is_none() && self.player.is_some() {
+                self.tick_shader_pack_loading();
+            }
+        }
         if let Some((frame, style, logo)) = &reload_frame
-            && frame.background_alpha == 255
-            && style.background >> 24 == 255
+            && frame.is_opaque(style)
         {
             let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
             frame.draw(&mut hud, &self.gui.atlas, style, logo);
@@ -9724,14 +9792,21 @@ impl Game<'_> {
         if !title
             && self.screen == Screen::Playing
             && self.player.is_some()
-            && let Some(renderer) = &mut self.renderer
-            && renderer.shader_pack_loading()
+            && self.pack_reload.is_none()
+            && self.shader_reload_overlay.is_none()
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.shader_pack_loading())
         {
-            // The pack was started from the level-loading screen but the server may finish
-            // first. Keep showing a loading frame instead of presenting the world without its
-            // shader for one or more redraws. The title and disconnect screens never show it:
-            // their own frames leave the pack's build alone, so the overlay would never lift.
+            // Building `pack_inputs` above can kick off a shader-pack compile mid-frame.
+            // Show the covered opaque fallback immediately so no unshaded frame flashes,
+            // and arm the shared overlay for subsequent frames.
             self.shader_overlay_frame = true;
+            let spec = self.reload_transition_spec().for_shader_compile();
+            self.shader_reload_overlay = Some(
+                horizon_client::level_loading::ReloadOverlay::with_spec(spec),
+            );
             Self::draw_native_loading_overlay(
                 &mut hud,
                 &self.gui.atlas,
@@ -9742,7 +9817,7 @@ impl Game<'_> {
             );
             pr.lap("pr_loading");
             drop(prepare);
-            return renderer.render(&loading_frame(&hud));
+            return self.renderer.as_mut().unwrap().render(&loading_frame(&hud));
         }
         // Building the frame inputs can install a native pack on this frame.
         if !entity_targeted
@@ -12361,6 +12436,8 @@ impl<'a> Game<'a> {
             item_level_cache: Default::default(),
             world_frames: 0,
             shader_overlay_frame: false,
+            shader_reload_overlay: None,
+            shader_toggle_pending: false,
             fps: 0.0,
             fps_frames: 0,
             fps_at: now,

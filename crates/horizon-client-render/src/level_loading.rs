@@ -512,12 +512,314 @@ pub fn draw_loading_overlay_with_style(
     draw_bar(batch, atlas, half_width, progress, style, 255, line);
 }
 
-/// `LoadingOverlay` with fade-in enabled, for an in-game resource reload.
-#[derive(Default)]
+const PORTAL_LINE_FALLBACK: u32 = 0xFF9A_86FF;
+
+fn span(t: f32, start: f32, end: f32) -> f32 {
+    if end <= start {
+        return if t >= end { 1.0 } else { 0.0 };
+    }
+    ((t - start) / (end - start)).clamp(0.0, 1.0)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn portal_z_clear(w: f32, h: f32, unit: f32) -> f32 {
+    let cy = ((h as i32) / 2) as f32;
+    let line_top = ((h as i32) / 2 - (unit as i32) / 2) as f32;
+    let line_bottom = line_top + unit;
+    let top_dist = (cy - line_top).max(1.0);
+    let bot_dist = (line_bottom - cy).max(1.0);
+    (cy / top_dist)
+        .max((h - cy) / bot_dist)
+        .max((w * 0.5) / (2.0 * unit))
+        * 1.02
+}
+
+fn aperture_zoom(w: f32, h: f32, unit: f32, t: f32, start: f32, ease: Easing) -> f32 {
+    let u = span(t, start, 1.0);
+    if u <= 0.0 {
+        1.0
+    } else {
+        portal_z_clear(w, h, unit).powf(ease.apply(u))
+    }
+}
+
+/// Safe, bounded easing curves shared by built-in and future pack/mod transition specs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Easing {
+    Linear,
+    OutCubic,
+    InOutQuad,
+    InOutCubic,
+}
+
+impl Easing {
+    pub fn apply(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => x,
+            Self::OutCubic => 1.0 - (1.0 - x).powi(3),
+            Self::InOutQuad => {
+                if x < 0.5 {
+                    2.0 * x * x
+                } else {
+                    1.0 - (-2.0 * x + 2.0).powi(2) / 2.0
+                }
+            }
+            Self::InOutCubic => {
+                if x < 0.5 {
+                    4.0 * x * x * x
+                } else {
+                    1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+                }
+            }
+        }
+    }
+}
+
+/// Phase timing bounds for a [`TransitionSpec`], in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimingSpec {
+    pub enter_ms: u32,
+    pub min_total_ms: u32,
+    pub wait_for_full_bar: bool,
+    pub full_hold_ms: u32,
+    pub bar_clear_ms: u32,
+    pub exit_ms: u32,
+}
+
+impl TimingSpec {
+    /// Clamp durations so no pack or mod spec can stall the loading overlay indefinitely.
+    pub const fn validated(self) -> Self {
+        const fn clamp_u32(v: u32, hi: u32) -> u32 {
+            if v > hi { hi } else { v }
+        }
+        Self {
+            enter_ms: clamp_u32(self.enter_ms, 1500),
+            min_total_ms: clamp_u32(self.min_total_ms, 2000),
+            wait_for_full_bar: self.wait_for_full_bar,
+            full_hold_ms: clamp_u32(self.full_hold_ms, 500),
+            bar_clear_ms: clamp_u32(self.bar_clear_ms, 1500),
+            exit_ms: clamp_u32(self.exit_ms, 2000),
+        }
+    }
+}
+
+/// How the overlay backdrop enters and exits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackdropSpec {
+    /// Flat opacity fade with an optional starting floor (vanilla uses `0.15`).
+    Fade {
+        enter_start_ms: f32,
+        enter_end_ms: f32,
+        enter_floor: f32,
+        enter_ease: Easing,
+        exit_ease: Easing,
+    },
+    /// Full-screen fade-in with a horizon line; exits by fading the horizon line
+    /// directly to see-through over the live world and parting the dark curtains
+    /// above and below it at the same zoom factor as [`MarkSpec::VanishingZoom`].
+    ApertureZoom {
+        fade_in_ms: f32,
+        enter_ease: Easing,
+        horizon_fade_in_ms: f32,
+        horizon_dissolve_end: f32,
+        zoom_start: f32,
+        exit_ease: Easing,
+    },
+}
+
+/// How the overlay mark (logo / horizon pillars) enters and exits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MarkSpec {
+    /// Standard opacity fade in and out.
+    Fade {
+        enter_start_ms: f32,
+        enter_end_ms: f32,
+        enter_ease: Easing,
+        exit_ease: Easing,
+    },
+    /// Approaches from the center vanishing point on enter, then zooms past the viewport
+    /// edges glued to the horizon aperture on exit.
+    VanishingZoom {
+        approach_from: f32,
+        approach_start_ms: f32,
+        approach_end_ms: f32,
+        alpha_start_ms: f32,
+        alpha_end_ms: f32,
+        approach_ease: Easing,
+        exit_start: f32,
+        exit_ease: Easing,
+    },
+}
+
+/// How the progress bar fades in during enter and clears before exit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarSpec {
+    pub enter_start_ms: f32,
+    pub enter_end_ms: f32,
+    pub enter_ease: Easing,
+    pub clear_ease: Easing,
+}
+
+/// Declarative, bounded specification driving [`ReloadOverlay`] and [`ReloadFrame`].
+/// Both vanilla's static fade and Horizon's kinetic transitions are expressed as data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TransitionSpec {
+    pub timing: TimingSpec,
+    pub backdrop: BackdropSpec,
+    pub mark: MarkSpec,
+    pub bar: BarSpec,
+}
+
+impl TransitionSpec {
+    /// Vanilla 26.4.1 `LoadingOverlay`: 500 ms linear enter with 15% backdrop floor,
+    /// 1000 ms min hold, 1000 ms linear bar clear, 1000 ms linear exit.
+    pub const fn static_vanilla() -> Self {
+        Self {
+            timing: TimingSpec {
+                enter_ms: 500,
+                min_total_ms: 1000,
+                wait_for_full_bar: false,
+                full_hold_ms: 0,
+                bar_clear_ms: 1000,
+                exit_ms: 1000,
+            },
+            backdrop: BackdropSpec::Fade {
+                enter_start_ms: 0.0,
+                enter_end_ms: 500.0,
+                enter_floor: 0.15,
+                enter_ease: Easing::Linear,
+                exit_ease: Easing::Linear,
+            },
+            mark: MarkSpec::Fade {
+                enter_start_ms: 0.0,
+                enter_end_ms: 500.0,
+                enter_ease: Easing::Linear,
+                exit_ease: Easing::Linear,
+            },
+            bar: BarSpec {
+                enter_start_ms: 0.0,
+                enter_end_ms: 0.0,
+                enter_ease: Easing::Linear,
+                clear_ease: Easing::Linear,
+            },
+        }
+    }
+
+    /// Portal passthrough: unified full-screen fade-in, bar settle, and exit where
+    /// the horizon line fades directly to see-through over the live world while
+    /// curtains and pillars zoom outward locked together.
+    pub const fn portal_passthrough() -> Self {
+        Self {
+            timing: TimingSpec {
+                enter_ms: 350,
+                min_total_ms: 680,
+                wait_for_full_bar: true,
+                full_hold_ms: 120,
+                bar_clear_ms: 500,
+                exit_ms: 1000,
+            },
+            backdrop: BackdropSpec::ApertureZoom {
+                fade_in_ms: 350.0,
+                enter_ease: Easing::OutCubic,
+                horizon_fade_in_ms: 350.0,
+                horizon_dissolve_end: 0.35,
+                zoom_start: 0.15,
+                exit_ease: Easing::InOutQuad,
+            },
+            mark: MarkSpec::VanishingZoom {
+                approach_from: 1.0,
+                approach_start_ms: 0.0,
+                approach_end_ms: 350.0,
+                alpha_start_ms: 0.0,
+                alpha_end_ms: 350.0,
+                approach_ease: Easing::OutCubic,
+                exit_start: 0.15,
+                exit_ease: Easing::InOutQuad,
+            },
+            bar: BarSpec {
+                enter_start_ms: 0.0,
+                enter_end_ms: 350.0,
+                enter_ease: Easing::OutCubic,
+                clear_ease: Easing::OutCubic,
+            },
+        }
+    }
+
+    /// Horizon's built-in default animated transition when `reloadAnimation` is enabled.
+    pub const fn default_animated() -> Self {
+        Self::portal_passthrough()
+    }
+
+    /// Variant tuned for standalone shader-pack compiles so fast toggles never stall
+    /// on the resource-pack minimum hold floor.
+    pub fn for_shader_compile(mut self) -> Self {
+        self.timing.min_total_ms = self.timing.min_total_ms.min(self.timing.enter_ms);
+        self.timing.full_hold_ms = 0;
+        self.timing.wait_for_full_bar = false;
+        self.timing.bar_clear_ms = self.timing.bar_clear_ms.min(350);
+        self
+    }
+
+    /// Clamp timing and normalized float fields into safe bounds.
+    pub fn validated(mut self) -> Self {
+        self.timing = self.timing.validated();
+        match &mut self.backdrop {
+            BackdropSpec::Fade { enter_floor, .. } => {
+                *enter_floor = enter_floor.clamp(0.0, 1.0);
+            }
+            BackdropSpec::ApertureZoom {
+                fade_in_ms,
+                horizon_fade_in_ms,
+                horizon_dissolve_end,
+                zoom_start,
+                ..
+            } => {
+                *fade_in_ms = fade_in_ms.clamp(0.0, 1500.0);
+                *horizon_fade_in_ms = horizon_fade_in_ms.clamp(0.0, 1500.0);
+                *horizon_dissolve_end = horizon_dissolve_end.clamp(0.01, 1.0);
+                *zoom_start = zoom_start.clamp(0.0, 0.90);
+            }
+        }
+        if let MarkSpec::VanishingZoom {
+            approach_from,
+            exit_start,
+            ..
+        } = &mut self.mark
+        {
+            *approach_from = approach_from.clamp(0.05, 1.0);
+            *exit_start = exit_start.clamp(0.0, 0.90);
+        }
+        self
+    }
+}
+
+/// Lifecycle phase evaluated uniformly for every [`TransitionSpec`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OverlayPhase {
+    Enter { elapsed_ms: f32 },
+    Hold,
+    BarClear { t: f32 },
+    Exit { t: f32 },
+}
+
+/// `LoadingOverlay` with fade-in enabled, driven by a data-defined [`TransitionSpec`].
 pub struct ReloadOverlay {
+    spec: TransitionSpec,
     started: Option<Instant>,
+    full_at: Option<Instant>,
     finished: Option<Instant>,
     progress: f32,
+    progress_floor: f32,
+}
+
+impl Default for ReloadOverlay {
+    fn default() -> Self {
+        Self::with_spec(TransitionSpec::static_vanilla())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -526,58 +828,227 @@ pub struct ReloadFrame {
     pub background_alpha: u8,
     pub logo_alpha: u8,
     pub bar_alpha: Option<u8>,
+    pub phase: OverlayPhase,
+    spec: TransitionSpec,
 }
 
 impl ReloadOverlay {
-    /// `LoadingOverlay.isReadyToFadeOut`: measured from the first draw, not worker launch.
-    pub fn ready_to_finish(&self, now: Instant) -> bool {
-        self.finished.is_none()
-            && self
-                .started
-                .is_some_and(|start| now.duration_since(start) >= Duration::from_secs(1))
+    pub fn with_spec(spec: TransitionSpec) -> Self {
+        Self {
+            spec: spec.validated(),
+            started: None,
+            full_at: None,
+            finished: None,
+            progress: 0.0,
+            progress_floor: 0.0,
+        }
     }
 
-    /// `LoadingOverlay.tick`: the completion callback runs before the fade starts.
+    /// Continues an already-active overlay under a new [`TransitionSpec`] without
+    /// replaying its enter phase or letting the progress bar move backwards.
+    pub fn continue_with_spec(&mut self, spec: TransitionSpec) {
+        self.spec = spec.validated();
+        self.finished = None;
+        self.full_at = None;
+        self.progress_floor = self.progress.clamp(0.0, 0.95);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.is_some()
+    }
+
+    /// `LoadingOverlay.isReadyToFadeOut`: measured from the first draw, not worker launch.
+    pub fn ready_to_finish(&self, now: Instant) -> bool {
+        if !self.ready_to_finish_partial(now) {
+            return false;
+        }
+        let timing = self.spec.timing;
+        if timing.wait_for_full_bar {
+            return self.full_at.is_some_and(|full| {
+                now.duration_since(full) >= Duration::from_millis(u64::from(timing.full_hold_ms))
+            });
+        }
+        true
+    }
+
+    /// Readiness check that ignores `wait_for_full_bar`, used when a worker fails early
+    /// so recovery never stalls waiting for 100% progress.
+    pub fn ready_to_finish_partial(&self, now: Instant) -> bool {
+        if self.finished.is_some() {
+            return false;
+        }
+        let Some(start) = self.started else {
+            return false;
+        };
+        now.duration_since(start) >= Duration::from_millis(u64::from(self.spec.timing.min_total_ms))
+    }
+
+    /// `LoadingOverlay.tick`: the completion callback runs before the exit sequence starts.
     pub fn finish(&mut self, now: Instant) {
         self.finished = Some(now);
     }
 
     pub fn complete(&self, now: Instant) -> bool {
+        let total = u64::from(self.spec.timing.bar_clear_ms) + u64::from(self.spec.timing.exit_ms);
         self.finished
-            .is_some_and(|end| now.duration_since(end) >= Duration::from_secs(2))
+            .is_some_and(|end| now.duration_since(end) >= Duration::from_millis(total))
     }
 
     /// `LoadingOverlay.update` and `extractRenderState`, once per draw. The bar eases by
     /// `1 - 0.85^delta_ticks` of the way to the actual progress, `delta_ticks` being the
     /// real time since the previous frame in 50 ms ticks (`DeltaTracker.getRealtimeDeltaTicks`).
-    /// After completion the bar fades for one second, then the background and logo for another.
     pub fn frame(&mut self, now: Instant, actual: f32, delta_ticks: f32) -> ReloadFrame {
         let start = *self.started.get_or_insert(now);
         let elapsed = |at| now.duration_since(at).as_millis() as f32;
-        let fade_out = self.finished.map_or(0.0, |end| elapsed(end) / 1000.0);
-        let (background_alpha, logo) = if fade_out >= 1.0 {
-            let alpha = 1.0 - (fade_out - 1.0).min(1.0);
-            ((alpha * 255.0).ceil() as u8, alpha)
-        } else {
-            let alpha = (elapsed(start) / 500.0).min(1.0);
-            ((f64::from(alpha).max(0.15) * 255.0).ceil() as u8, alpha)
-        };
         // `DeltaTracker.Timer.getRealtimeDeltaTicks` reads a gap over 7 ticks (a hitch) as half a tick.
         let delta_ticks = if delta_ticks > 7.0 { 0.5 } else { delta_ticks };
         // The float 0.85F, widened as the double `Math.pow` takes.
         let ease =
             1.0 - horizon_core::jmath::pow(f64::from(0.85_f32), f64::from(delta_ticks)) as f32;
-        self.progress = (self.progress + ease * (actual - self.progress)).clamp(0.0, 1.0);
+        let mapped_actual = lerp(self.progress_floor, 1.0, actual.clamp(0.0, 1.0));
+        self.progress = (self.progress + ease * (mapped_actual - self.progress)).clamp(0.0, 1.0);
+        if self.spec.timing.wait_for_full_bar && actual >= 1.0 && self.progress >= 0.988 {
+            self.progress = 1.0;
+            self.full_at.get_or_insert(now);
+        }
+
+        let spec = self.spec;
+        let phase = match self.finished {
+            None => {
+                let enter_ms = elapsed(start);
+                if enter_ms < spec.timing.enter_ms as f32 {
+                    OverlayPhase::Enter {
+                        elapsed_ms: enter_ms,
+                    }
+                } else {
+                    OverlayPhase::Hold
+                }
+            }
+            Some(end) => {
+                let ms = elapsed(end);
+                let clear_ms = spec.timing.bar_clear_ms as f32;
+                let exit_ms = spec.timing.exit_ms as f32;
+                if ms < clear_ms {
+                    OverlayPhase::BarClear {
+                        t: span(ms, 0.0, clear_ms),
+                    }
+                } else {
+                    OverlayPhase::Exit {
+                        t: span(ms - clear_ms, 0.0, exit_ms),
+                    }
+                }
+            }
+        };
+
+        let background_alpha = eval_backdrop_alpha(&spec.backdrop, phase);
+        let logo_alpha = eval_mark_alpha(&spec.mark, phase);
+        let bar_alpha = eval_bar_alpha(&spec.bar, phase);
+
         ReloadFrame {
             progress: self.progress,
             background_alpha,
-            logo_alpha: (logo * 255.0) as u8,
-            bar_alpha: (fade_out < 1.0).then(|| ((1.0 - fade_out) * 255.0).round() as u8),
+            logo_alpha,
+            bar_alpha,
+            phase,
+            spec,
         }
     }
 }
 
+fn eval_backdrop_alpha(backdrop: &BackdropSpec, phase: OverlayPhase) -> u8 {
+    match (*backdrop, phase) {
+        (
+            BackdropSpec::Fade {
+                enter_start_ms,
+                enter_end_ms,
+                enter_floor,
+                enter_ease,
+                ..
+            },
+            OverlayPhase::Enter { elapsed_ms },
+        ) => {
+            let t = enter_ease.apply(span(elapsed_ms, enter_start_ms, enter_end_ms));
+            (f64::from(t).max(f64::from(enter_floor)) * 255.0).ceil() as u8
+        }
+        (BackdropSpec::Fade { exit_ease, .. }, OverlayPhase::Exit { t }) => {
+            let a = 1.0 - exit_ease.apply(t);
+            (a * 255.0).ceil() as u8
+        }
+        (
+            BackdropSpec::ApertureZoom {
+                fade_in_ms,
+                enter_ease,
+                ..
+            },
+            OverlayPhase::Enter { elapsed_ms },
+        ) => {
+            let t = enter_ease.apply(span(elapsed_ms, 0.0, fade_in_ms));
+            if t >= 1.0 {
+                255
+            } else {
+                (t * 255.0).round() as u8
+            }
+        }
+        (BackdropSpec::ApertureZoom { .. }, OverlayPhase::Exit { .. }) => 0,
+        (_, OverlayPhase::Hold | OverlayPhase::BarClear { .. }) => 255,
+    }
+}
+
+fn eval_mark_alpha(mark: &MarkSpec, phase: OverlayPhase) -> u8 {
+    match (*mark, phase) {
+        (
+            MarkSpec::Fade {
+                enter_start_ms,
+                enter_end_ms,
+                enter_ease,
+                ..
+            },
+            OverlayPhase::Enter { elapsed_ms },
+        ) => (enter_ease.apply(span(elapsed_ms, enter_start_ms, enter_end_ms)) * 255.0) as u8,
+        (MarkSpec::Fade { exit_ease, .. }, OverlayPhase::Exit { t }) => {
+            ((1.0 - exit_ease.apply(t)) * 255.0) as u8
+        }
+        (
+            MarkSpec::VanishingZoom {
+                alpha_start_ms,
+                alpha_end_ms,
+                approach_ease,
+                ..
+            },
+            OverlayPhase::Enter { elapsed_ms },
+        ) => (approach_ease.apply(span(elapsed_ms, alpha_start_ms, alpha_end_ms)) * 255.0).round()
+            as u8,
+        (_, OverlayPhase::Hold | OverlayPhase::BarClear { .. } | OverlayPhase::Exit { .. }) => 255,
+    }
+}
+
+fn eval_bar_alpha(bar: &BarSpec, phase: OverlayPhase) -> Option<u8> {
+    match phase {
+        OverlayPhase::Enter { elapsed_ms } => {
+            let t = bar
+                .enter_ease
+                .apply(span(elapsed_ms, bar.enter_start_ms, bar.enter_end_ms));
+            Some((t * 255.0).round() as u8)
+        }
+        OverlayPhase::Hold => Some(255),
+        OverlayPhase::BarClear { t } => {
+            Some(((1.0 - bar.clear_ease.apply(t)) * 255.0).round() as u8)
+        }
+        OverlayPhase::Exit { .. } => None,
+    }
+}
+
 impl ReloadFrame {
+    /// Whether this frame completely covers the screen behind it, allowing the engine
+    /// to skip preparing the world and HUD underneath. Flips false during the tail of
+    /// `BarClear` so the first shaded world frame warms up invisibly before `Exit`.
+    pub fn is_opaque(&self, style: &LoadingOverlayStyle) -> bool {
+        if matches!(self.phase, OverlayPhase::BarClear { t } if t >= 0.80) {
+            return false;
+        }
+        self.background_alpha == 255 && style.background >> 24 == 255
+    }
+
     pub fn draw(
         &self,
         batch: &mut HudBatch,
@@ -585,16 +1056,162 @@ impl ReloadFrame {
         style: &LoadingOverlayStyle,
         logo: &[LogoFill],
     ) {
-        let half_width = draw_brand(
-            batch,
-            atlas,
-            style,
-            logo,
-            self.background_alpha,
-            self.logo_alpha,
-        );
+        let (w, h) = (batch.width, batch.height);
+        let (_, _, half_width, logo_height) = logo_layout(w, h);
+        let cx = ((w as i32) / 2) as f32;
+        let cy = ((h as i32) / 2) as f32;
+        let unit = (logo_height / 6).max(1) as f32;
+        let line_top = ((h as i32) / 2 - (unit as i32) / 2) as f32;
+        let line_bottom = line_top + unit;
+        let is_line = |fill: &LogoFill| fill.0[2] >= w as i32 - 2;
+        let line_color = logo
+            .iter()
+            .find(|f| is_line(f))
+            .map_or(PORTAL_LINE_FALLBACK, |(_, c)| *c);
+
+        // Backdrop (no dark fill behind the horizon slit during Exit if ApertureZoom).
+        match (self.spec.backdrop, self.phase) {
+            (
+                BackdropSpec::ApertureZoom {
+                    horizon_dissolve_end,
+                    zoom_start,
+                    exit_ease,
+                    ..
+                },
+                OverlayPhase::Exit { t },
+            ) => {
+                let zoom = aperture_zoom(w, h, unit, t, zoom_start, exit_ease);
+                let top_edge = cy - (cy - line_top) * zoom;
+                let bot_edge = cy + (line_bottom - cy) * zoom;
+                let bg = faded(style.background, 255);
+                if top_edge > 0.0 {
+                    batch.fill(atlas, 0.0, 0.0, w, top_edge, bg);
+                }
+                if bot_edge < h {
+                    batch.fill(atlas, 0.0, bot_edge, w, h - bot_edge, bg);
+                }
+                let bar_fade = 1.0 - Easing::InOutQuad.apply(span(t, 0.0, horizon_dissolve_end));
+                if bar_fade > 0.001 {
+                    draw_styled_rect(
+                        batch,
+                        atlas,
+                        style,
+                        [0.0, top_edge, w, bot_edge - top_edge],
+                        line_color,
+                        (bar_fade * 255.0).round() as u8,
+                    );
+                }
+            }
+            _ => {
+                batch.fill(
+                    atlas,
+                    0.0,
+                    0.0,
+                    w,
+                    h,
+                    faded(style.background, self.background_alpha),
+                );
+            }
+        }
+
+        // Mark (pillars/reflections + horizon line).
+        let horizon_alpha = match (self.spec.backdrop, self.phase) {
+            (
+                BackdropSpec::ApertureZoom {
+                    horizon_fade_in_ms,
+                    enter_ease,
+                    ..
+                },
+                OverlayPhase::Enter { elapsed_ms },
+            ) => {
+                (enter_ease.apply(span(elapsed_ms, 0.0, horizon_fade_in_ms)) * 255.0).round() as u8
+            }
+            (BackdropSpec::ApertureZoom { .. }, OverlayPhase::Exit { .. }) => 0,
+            _ => self.logo_alpha,
+        };
+        let mark_zoom = match (self.spec.mark, self.phase) {
+            (
+                MarkSpec::VanishingZoom {
+                    approach_from,
+                    approach_start_ms,
+                    approach_end_ms,
+                    approach_ease,
+                    ..
+                },
+                OverlayPhase::Enter { elapsed_ms },
+            ) => lerp(
+                approach_from,
+                1.0,
+                approach_ease.apply(span(elapsed_ms, approach_start_ms, approach_end_ms)),
+            ),
+            (
+                MarkSpec::VanishingZoom {
+                    exit_start,
+                    exit_ease,
+                    ..
+                },
+                OverlayPhase::Exit { t },
+            ) => aperture_zoom(w, h, unit, t, exit_start, exit_ease),
+            _ => 1.0,
+        };
+
+        if self.logo_alpha != 0 {
+            for fill in logo.iter().filter(|f| !is_line(f)) {
+                let ([x, y, rw, rh], color) = *fill;
+                let rect = [
+                    cx + (x as f32 - cx) * mark_zoom,
+                    cy + (y as f32 - cy) * mark_zoom,
+                    rw as f32 * mark_zoom,
+                    rh as f32 * mark_zoom,
+                ];
+                draw_styled_rect(batch, atlas, style, rect, color, self.logo_alpha);
+            }
+        }
+        if horizon_alpha != 0 {
+            for fill in logo.iter().filter(|f| is_line(f)) {
+                let ([x, y, rw, rh], color) = *fill;
+                draw_styled_rect(
+                    batch,
+                    atlas,
+                    style,
+                    [x as f32, y as f32, rw as f32, rh as f32],
+                    color,
+                    horizon_alpha,
+                );
+            }
+        }
+
         if let Some(alpha) = self.bar_alpha {
             draw_bar(batch, atlas, half_width, self.progress, style, alpha, "");
+        }
+    }
+}
+
+fn draw_styled_rect(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    style: &LoadingOverlayStyle,
+    rect: [f32; 4],
+    color: u32,
+    alpha: u8,
+) {
+    if alpha == 0 || rect[2] <= 0.0 || rect[3] <= 0.0 {
+        return;
+    }
+    let mut emit = |tint: u32, blend| {
+        batch.fill_native(atlas, rect, faded(modulate(color, tint), alpha), blend);
+    };
+    match &style.logo {
+        LoadingOverlayLogo::Original => emit(u32::MAX, Blend::Alpha),
+        LoadingOverlayLogo::Hidden => {}
+        LoadingOverlayLogo::Tint(tint) => emit(*tint, Blend::Alpha),
+        LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
+            if darken >> 24 != 0 {
+                emit(*darken, Blend::AlphaSubtract);
+            }
+            if lighten >> 24 != 0 {
+                emit(*lighten, Blend::AlphaAdd);
+            }
         }
     }
 }
@@ -627,25 +1244,9 @@ fn draw_brand(
     let (_, _, half_width, _) = logo_layout(w, h);
     if logo_alpha != 0 {
         // Native fills record one run under `blend`; a pack's `core/gui` would add a second.
-        let mut draw_logo = |tint: u32, blend| {
-            for &([x, y, rw, rh], color) in logo {
-                let color = faded(modulate(color, tint), logo_alpha);
-                let rect = [x as f32, y as f32, rw as f32, rh as f32];
-                batch.fill_native(atlas, rect, color, blend);
-            }
-        };
-        match &style.logo {
-            LoadingOverlayLogo::Original => draw_logo(u32::MAX, Blend::Alpha),
-            LoadingOverlayLogo::Hidden => {}
-            LoadingOverlayLogo::Tint(color) => draw_logo(*color, Blend::Alpha),
-            LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
-                if darken >> 24 != 0 {
-                    draw_logo(*darken, Blend::AlphaSubtract);
-                }
-                if lighten >> 24 != 0 {
-                    draw_logo(*lighten, Blend::AlphaAdd);
-                }
-            }
+        for &([x, y, rw, rh], color) in logo {
+            let rect = [x as f32, y as f32, rw as f32, rh as f32];
+            draw_styled_rect(batch, atlas, style, rect, color, logo_alpha);
         }
     }
     half_width
@@ -703,7 +1304,7 @@ fn draw_bar(
         &text,
         (x_center - tw / 2) as f32,
         text_top,
-        u32::MAX,
+        faded(u32::MAX, alpha),
         true,
     );
 }
@@ -1273,5 +1874,356 @@ mod tracker_tests {
         );
         // A death never shows a portal.
         assert_eq!(reason_for_respawn(true, nether, overworld), Reason::Other);
+    }
+
+    #[test]
+    fn static_reload_overlay_keeps_vanilla_timings() {
+        let mut overlay = ReloadOverlay::default();
+        let start = Instant::now();
+        overlay.frame(start, 1.0, 0.0);
+        assert!(!overlay.ready_to_finish(start + Duration::from_millis(999)));
+        assert!(overlay.ready_to_finish(start + Duration::from_secs(1)));
+        let end = start + Duration::from_secs(1);
+        overlay.finish(end);
+        assert!(!overlay.complete(end + Duration::from_millis(1999)));
+        assert!(overlay.complete(end + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn wait_for_full_bar_holds_before_bar_clear_and_exit() {
+        let style = stock_style();
+        let mut overlay = ReloadOverlay::with_spec(TransitionSpec::portal_passthrough());
+        let start = Instant::now();
+        let f0 = overlay.frame(start, 0.0, 0.0);
+        assert!(!f0.is_opaque(&style), "fades in after frame 1");
+
+        // Past min_total_ms with actual < 1.0 (e.g. worker finished between frames),
+        // ready_to_finish must still wait for full bar, while ready_to_finish_partial allows recovery.
+        overlay.frame(start + Duration::from_millis(700), 2.0 / 3.0, 1.0);
+        assert!(!overlay.ready_to_finish(start + Duration::from_millis(700)));
+        assert!(overlay.ready_to_finish_partial(start + Duration::from_millis(700)));
+
+        // Backdrop finishes fading in by 350 ms; bar must reach 100% + 120 ms hold before exit.
+        let mut t = start + Duration::from_millis(700);
+        let mut full_at = None;
+        for _ in 0..40 {
+            t += Duration::from_millis(50);
+            let f = overlay.frame(t, 1.0, 1.0);
+            if t >= start + Duration::from_millis(350) {
+                assert!(f.is_opaque(&style), "opaque once fade-in completes");
+            }
+            if f.progress >= 1.0 && full_at.is_none() {
+                full_at = Some(t);
+                break;
+            }
+            assert!(
+                !overlay.ready_to_finish(t),
+                "must not exit before bar finishes filling"
+            );
+        }
+        let full_at = full_at.expect("bar should snap to 1.0 within 2 s");
+        assert!(!overlay.ready_to_finish(full_at + Duration::from_millis(119)));
+        assert!(overlay.ready_to_finish(full_at + Duration::from_millis(120)));
+
+        let end = full_at + Duration::from_millis(120);
+        overlay.finish(end);
+        let clear = overlay.frame(end + Duration::from_millis(250), 1.0, 1.0);
+        assert!(clear.is_opaque(&style), "opaque during bar clear");
+        assert!(clear.bar_alpha.is_some());
+        let warmup = overlay.frame(end + Duration::from_millis(450), 1.0, 1.0);
+        assert_eq!(warmup.background_alpha, 255);
+        assert!(
+            !warmup.is_opaque(&style),
+            "tail of BarClear warms up world rendering before Exit"
+        );
+        let zoom = overlay.frame(end + Duration::from_millis(700), 1.0, 1.0);
+        assert!(!zoom.is_opaque(&style), "transparent during portal zoom");
+        assert!(zoom.bar_alpha.is_none());
+        assert!(!overlay.complete(end + Duration::from_millis(1499)));
+        assert!(overlay.complete(end + Duration::from_millis(1500)));
+    }
+
+    #[test]
+    fn aperture_zoom_clears_square_wide_and_ultrawide_viewports() {
+        for [w, h] in [
+            [720.0_f32, 720.0],
+            [1280.0, 520.0],
+            [1280.0, 720.0],
+            [2560.0, 720.0],
+        ] {
+            let (_, _, _, logo_height) = logo_layout(w, h);
+            let unit = (logo_height / 6).max(1) as f32;
+            let cy = ((h as i32) / 2) as f32;
+            let line_top = ((h as i32) / 2 - (unit as i32) / 2) as f32;
+            let line_bottom = line_top + unit;
+            let zoom = portal_z_clear(w, h, unit);
+            let top_edge = cy - (cy - line_top) * zoom;
+            let bot_edge = cy + (line_bottom - cy) * zoom;
+            let inner_x = (2.0 * unit) * zoom;
+            assert!(
+                top_edge < 0.0 && bot_edge > h,
+                "{w}x{h} (unit={unit}): aperture [{top_edge}, {bot_edge}] must clear [0, {h}]"
+            );
+            assert!(
+                inner_x > w * 0.5,
+                "{w}x{h}: pillar inner edge {inner_x} must clear {}",
+                w * 0.5
+            );
+        }
+    }
+
+    #[test]
+    fn aperture_and_vanishing_zoom_lock_pillars_to_horizon_and_dissolve_bar() {
+        let size = [1280u32, 720u32];
+        let probe = HudBatch::scratch(size);
+        let (w, h) = (probe.width, probe.height);
+        let atlas = HudAtlas::boot();
+        let style = LoadingOverlayStyle::new(0xFF16_181F);
+        let (_, _, _, logo_height) = logo_layout(w, h);
+        let (cx_i, cy_i) = ((w as i32) / 2, (h as i32) / 2);
+        let unit = (logo_height / 6).max(1);
+        let line_top = cy_i - unit / 2;
+        let logo = [
+            (
+                [cx_i - 4 * unit, line_top - 4 * unit, 2 * unit, 4 * unit],
+                0xFFEC_EDF3,
+            ),
+            (
+                [cx_i + 2 * unit, line_top - 4 * unit, 2 * unit, 4 * unit],
+                0xFFEC_EDF3,
+            ),
+            (
+                [cx_i - 4 * unit, line_top + unit, 2 * unit, 4 * unit],
+                0x5CEC_EDF3,
+            ),
+            (
+                [cx_i + 2 * unit, line_top + unit, 2 * unit, 4 * unit],
+                0x5CEC_EDF3,
+            ),
+            ([0, line_top, w as i32, unit], 0xFF9A_86FF),
+        ];
+        let bg_rgba = swap_red_blue(0xFF16_181F);
+        let stem_rgba = swap_red_blue(0xFFEC_EDF3);
+        let refl_rgba = swap_red_blue(0x5CEC_EDF3);
+        let line_rgb = swap_red_blue(0xFF9A_86FF) & 0x00FF_FFFF;
+
+        let bounds = |quad: &[crate::hud::HudVertex; 6]| {
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for v in quad {
+                x0 = x0.min(v.pos[0]);
+                y0 = y0.min(v.pos[1]);
+                x1 = x1.max(v.pos[0]);
+                y1 = y1.max(v.pos[1]);
+            }
+            (x0, y0, x1, y1)
+        };
+        let render = |overlay: &mut ReloadOverlay, now: Instant| {
+            let mut batch = HudBatch::scratch(size);
+            overlay
+                .frame(now, 1.0, 1.0)
+                .draw(&mut batch, &atlas, &style, &logo);
+            batch
+        };
+
+        let start = Instant::now();
+        let mut overlay = ReloadOverlay::with_spec(TransitionSpec::portal_passthrough());
+
+        // Enter 50 ms: latch `started` at `start`, then verify horizon line spans full width.
+        overlay.frame(start, 0.0, 0.0);
+        let b_early = render(&mut overlay, start + Duration::from_millis(50));
+        let quads_early = b_early.vertices.as_chunks::<6>().0;
+        let line_quad = quads_early
+            .iter()
+            .find(|q| (q[0].color & 0x00FF_FFFF) == line_rgb)
+            .expect("violet horizon line present early in enter");
+        let (lx0, _, lx1, _) = bounds(line_quad);
+        assert!((lx0 - 0.0).abs() < 0.5 && (lx1 - w).abs() < 0.5);
+
+        // BarClear midpoint (250 ms after finish): violet horizon line stays 100% opaque.
+        let end = start + Duration::from_secs(2);
+        overlay.finish(end);
+        let b_clear = render(&mut overlay, end + Duration::from_millis(250));
+        let clear_line = b_clear
+            .vertices
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .find(|q| (q[0].color & 0x00FF_FFFF) == line_rgb)
+            .expect("violet horizon line stays present during BarClear");
+        assert_eq!(clear_line[0].color >> 24, 255);
+
+        // Exit purple-fade before zoom starts (t = 0.10 < zoom_start 0.15):
+        // no dark fill behind the slit, purple partially faded, pillars flush at rest.
+        let b_fade = render(&mut overlay, end + Duration::from_millis(600));
+        let fade_quads = b_fade.vertices.as_chunks::<6>().0;
+        let fade_curtains: Vec<_> = fade_quads
+            .iter()
+            .filter(|q| q[0].color == bg_rgba)
+            .map(bounds)
+            .collect();
+        assert_eq!(fade_curtains.len(), 2, "only top and bottom dark curtains");
+        assert!(
+            (fade_curtains[0].3 - line_top as f32).abs() < 0.5
+                && (fade_curtains[1].1 - (line_top + unit) as f32).abs() < 0.5,
+            "no dark backdrop behind the horizon slit during Exit"
+        );
+        let fade_line = fade_quads
+            .iter()
+            .find(|q| (q[0].color & 0x00FF_FFFF) == line_rgb)
+            .expect("violet horizon line fading to see-through at Exit t=0.10");
+        let fade_alpha = fade_line[0].color >> 24;
+        assert!(
+            fade_alpha > 0 && fade_alpha < 255,
+            "horizon line should be partially faded at t=0.10, got alpha {fade_alpha}"
+        );
+        for (_, _, _, sy1) in fade_quads
+            .iter()
+            .filter(|q| q[0].color == stem_rgba)
+            .map(bounds)
+        {
+            assert!(
+                (sy1 - fade_curtains[0].3).abs() < 0.5,
+                "upper pillar must stay flush with top curtain at rest"
+            );
+        }
+
+        // Exit overlap (t = 0.22): purple still fading while curtains & pillars zoom together.
+        let b_overlap = render(&mut overlay, end + Duration::from_millis(720));
+        let overlap_quads = b_overlap.vertices.as_chunks::<6>().0;
+        let overlap_line = overlap_quads
+            .iter()
+            .find(|q| (q[0].color & 0x00FF_FFFF) == line_rgb)
+            .expect("violet horizon line still fading at Exit t=0.22");
+        let overlap_alpha = overlap_line[0].color >> 24;
+        assert!(
+            overlap_alpha > 0 && overlap_alpha < fade_alpha,
+            "horizon line should keep fading ({overlap_alpha} < {fade_alpha})"
+        );
+        let overlap_curtains: Vec<_> = overlap_quads
+            .iter()
+            .filter(|q| q[0].color == bg_rgba)
+            .map(bounds)
+            .collect();
+        assert_eq!(overlap_curtains.len(), 2);
+        assert!(
+            overlap_curtains[0].3 < line_top as f32
+                && overlap_curtains[1].1 > (line_top + unit) as f32,
+            "aperture should already be expanding during overlap"
+        );
+        for (_, _, _, sy1) in overlap_quads
+            .iter()
+            .filter(|q| q[0].color == stem_rgba)
+            .map(bounds)
+        {
+            assert!(
+                (sy1 - overlap_curtains[0].3).abs() < 0.5,
+                "upper pillar must stay flush with top curtain during overlap"
+            );
+        }
+
+        // Exit zoom (t = 0.40 > horizon_dissolve_end 0.35): line completely gone, pillars flush.
+        let b_zoom = render(&mut overlay, end + Duration::from_millis(900));
+        let quads = b_zoom.vertices.as_chunks::<6>().0;
+        assert!(
+            quads.iter().all(|q| (q[0].color & 0x00FF_FFFF) != line_rgb),
+            "violet horizon bar must dissolve completely before t=0.40"
+        );
+        let curtains: Vec<_> = quads
+            .iter()
+            .filter(|q| q[0].color == bg_rgba)
+            .map(bounds)
+            .collect();
+        assert_eq!(curtains.len(), 2, "top and bottom dark curtains");
+        let top_edge = curtains[0].3;
+        let bot_edge = curtains[1].1;
+        assert!(top_edge < line_top as f32 && bot_edge > (line_top + unit) as f32);
+
+        let stems: Vec<_> = quads
+            .iter()
+            .filter(|q| q[0].color == stem_rgba)
+            .map(bounds)
+            .collect();
+        assert_eq!(stems.len(), 2, "two solid upper pillars");
+        for (_, _, _, sy1) in stems {
+            assert!(
+                (sy1 - top_edge).abs() < 0.5,
+                "upper pillar bottom {sy1} must stay flush with top_edge {top_edge}"
+            );
+        }
+        let refls: Vec<_> = quads
+            .iter()
+            .filter(|q| q[0].color == refl_rgba)
+            .map(bounds)
+            .collect();
+        assert_eq!(refls.len(), 2, "two lower reflections");
+        for (_, ry0, _, _) in refls {
+            assert!(
+                (ry0 - bot_edge).abs() < 0.5,
+                "lower reflection top {ry0} must stay flush with bot_edge {bot_edge}"
+            );
+        }
+    }
+
+    #[test]
+    fn transition_spec_validates_bounds_and_shader_variant() {
+        let mut bad = TransitionSpec::portal_passthrough();
+        bad.timing.enter_ms = 99_999;
+        bad.timing.min_total_ms = 99_999;
+        bad.timing.full_hold_ms = 99_999;
+        bad.timing.bar_clear_ms = 99_999;
+        bad.timing.exit_ms = 99_999;
+        let clamped = bad.validated();
+        assert_eq!(clamped.timing.enter_ms, 1500);
+        assert_eq!(clamped.timing.min_total_ms, 2000);
+        assert_eq!(clamped.timing.full_hold_ms, 500);
+        assert_eq!(clamped.timing.bar_clear_ms, 1500);
+        assert_eq!(clamped.timing.exit_ms, 2000);
+
+        let shader = TransitionSpec::portal_passthrough().for_shader_compile();
+        assert_eq!(shader.timing.min_total_ms, shader.timing.enter_ms);
+        assert_eq!(shader.timing.full_hold_ms, 0);
+        assert!(!shader.timing.wait_for_full_bar);
+        assert!(shader.timing.bar_clear_ms <= 350);
+    }
+
+    #[test]
+    fn continue_with_spec_keeps_overlay_opaque_and_progress_monotonic() {
+        let style = stock_style();
+        let mut overlay =
+            ReloadOverlay::with_spec(TransitionSpec::default_animated().for_shader_compile());
+        let start = Instant::now();
+        overlay.frame(start, 0.0, 0.0);
+        let prev = overlay.frame(start + Duration::from_millis(600), 0.75, 1.0);
+        assert!(prev.is_opaque(&style), "opaque after shader enter");
+        assert!(prev.progress > 0.0);
+
+        overlay.continue_with_spec(TransitionSpec::default_animated());
+        let next = overlay.frame(start + Duration::from_millis(650), 0.0, 1.0);
+        assert_eq!(next.phase, OverlayPhase::Hold);
+        assert!(
+            next.is_opaque(&style),
+            "must not flash transparent on handoff"
+        );
+        assert!(
+            next.progress >= prev.progress,
+            "progress {} dropped below {}",
+            next.progress,
+            prev.progress
+        );
+
+        let mut t = start + Duration::from_millis(650);
+        let mut ready = false;
+        for _ in 0..40 {
+            t += Duration::from_millis(50);
+            overlay.frame(t, 1.0, 1.0);
+            if overlay.ready_to_finish(t) {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready, "continued overlay should reach ready_to_finish");
+        overlay.finish(t);
+        assert!(!overlay.complete(t + Duration::from_millis(1499)));
+        assert!(overlay.complete(t + Duration::from_millis(1500)));
     }
 }
