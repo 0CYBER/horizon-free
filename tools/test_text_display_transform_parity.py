@@ -12,10 +12,11 @@ except ImportError:
 
 
 def main():
-    metadata.main()
     build = lab.LOCAL / 'text-display-transform-parity'
-    build.mkdir(exist_ok=True)
+    build.mkdir(parents=True, exist_ok=True)
     (build / 'report.json').unlink(missing_ok=True)
+    metadata_dir = build / 'metadata'
+    metadata.main(metadata_dir)
     lock, jars, libraries = base.verify_artifacts()
     cp = os.pathsep.join(map(str, [jars['client'], jars['server'], *libraries]))
     classes = build / 'classes'
@@ -24,7 +25,7 @@ def main():
     sources = [oracle, lab.ROOT/'crates/horizon-client/src/text_display.rs',
         lab.ROOT/'crates/horizon-client/src/game/entities/text_displays.rs']
     tested = base.source_hashes(sources)
-    source = lab.LOCAL / 'text-display-parity/java.jsonl'
+    source = metadata_dir / 'java.jsonl'
     # Every billboard mode, coupled and independent entity/camera rotations.
     all_states = [json.loads(line) for line in source.read_text().splitlines()]
     cases = []

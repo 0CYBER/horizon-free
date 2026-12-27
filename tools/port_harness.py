@@ -26,9 +26,11 @@ import uuid
 
 try:
     from . import lab, port_regen
+    from .parity_harness_settings import harness_settings
 except ImportError:
     import lab
     import port_regen
+    from parity_harness_settings import harness_settings
 
 RESOURCES_URL = "https://resources.download.minecraft.net"
 # What horizon-prepare's sounds and panorama steps copy from the launcher's asset store
@@ -204,6 +206,15 @@ def harnesses(version, store, root, baseline=None, names=None, timeout=None, pre
         print("tools/parity.py " + (" ".join(names) if names else "--all"), flush=True)
         state = json.loads(run_harnesses(root, names, timeout).read_text())
     base = json.loads(Path(baseline).read_text()) if baseline else None
+    if names:
+        # A named phase is recorded under its driver's name, including when reclassifying with --no-run.
+        scripts = {path.name: path for path in (root / "tools").glob("test_*_parity.py")}
+        selected = []
+        for name in names:
+            path = scripts.get(f"test_{name}_parity.py")
+            alias = harness_settings(path).get("PARITY_ALIAS") if path else None
+            selected.append(alias or name)
+        names = selected
     results = classify(state, root / ".local" / "parity-runner" / "logs", base, names)
     return {"candidate": str(root), "commit": port_regen.git("rev-parse", "HEAD", cwd=root).strip(),
             "baseline": str(baseline) if baseline else None, "prepare": prepared, "harnesses": results,

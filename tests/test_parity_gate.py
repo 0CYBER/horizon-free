@@ -321,7 +321,7 @@ class ParityGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tools").mkdir()
-            for name, text in (("food", ""), ("spawn", "PARITY_SHARDS = 3\n"), ("proof", 'PARITY_MANUAL = "by hand"\n'),
+            for name, text in (("food", ""), ("snack", 'PARITY_ALIAS = "food"\n'), ("spawn", "PARITY_SHARDS = 3\n"), ("proof", 'PARITY_MANUAL = "by hand"\n'),
                                ("shard_words", "# PARITY_SHARDS = 9\n"),
                                ("doc_words", '"""\nPARITY_MANUAL = "an example"\n"""\n'), ("not_manual", 'PARITY_MANUAL = ""\n'),
                                ("with-hyphen", ""), ("digits", "PARITY_SHARDS = 1_0\n"),
@@ -337,11 +337,11 @@ class ParityGateTests(unittest.TestCase):
                 self.assertEqual(found, {
                     "food", "spawn#1", "spawn#2", "spawn#3", "shard_words", "doc_words", "not_manual", "with-hyphen",
                     "café#1", "café#2", *(f"digits#{index}" for index in range(1, 11))})
-            with mock.patch.object(parity, "ROOT", root), mock.patch.multiple(parity, MANUAL={}, SHARDS={}, TIERS={}):
+            with mock.patch.object(parity, "ROOT", root), mock.patch.multiple(parity, ALIASES={}, MANUAL={}, SHARDS={}, TIERS={}):
                 self.assertEqual(found, set(parity.harnesses()))
 
     def test_a_setting_that_cannot_be_read_is_not_green(self):
-        for text in ("PARITY_SHARDS = count()\n", "PARITY_SHARDS = (\n", 'PARITY_SHARDS = "4"\n'):
+        for text in ('PARITY_ALIAS = "missing"\n', "PARITY_SHARDS = count()\n", "PARITY_SHARDS = (\n", 'PARITY_SHARDS = "4"\n'):
             with self.subTest(text=text), \
                     mock.patch.object(gate.subprocess, "run", return_value=mock.Mock(
                         returncode=0, stdout=f"{SHA}:tools/test_food_parity.py\0")), \

@@ -120,6 +120,7 @@ DEFAULT_MEMORY = 3 << 30  # assumed peak for a harness that never ran here
 FAILURE_TAILS, FAILURE_TAIL_LINES = 10, 30  # the summary prints the end of the first failures' logs
 
 
+ALIASES = {}  # names for a phase checked by another driver, e.g. text_display -> text_display_transform
 SHARDS = {}  # "datafix#2" -> "2/8": the share of a sharded harness each entry runs (PARITY_SHARD)
 MANUAL = {}  # "guest_close_event" -> how to run it: a proof script that needs arguments, which no run starts
 TIERS = {}  # "deep_tick" -> "deep": a harness too slow for the per-pull-request gate (PARITY_TIER)
@@ -127,12 +128,17 @@ TIERS = {}  # "deep_tick" -> "deep": a harness too slow for the per-pull-request
 
 def harnesses():
     """Harness names and scripts. A harness declaring PARITY_SHARDS = N runs as N entries, NAME#1 to NAME#N.
+    PARITY_ALIAS names the driver that runs this script's cases, including when requested by name.
     A script declaring PARITY_MANUAL = "<how to run it>" is a proof run by hand with arguments: left out (MANUAL).
     A harness declaring PARITY_TIER = "deep" is recorded in TIERS: it runs only when named, with --deep or with --all."""
+    ALIASES.clear()
     found = {}
     for path in sorted((ROOT / "tools").glob("test_*_parity.py")):
         name = path.name[len("test_"):-len("_parity.py")]
         settings = harness_settings(path)
+        if settings.get("PARITY_ALIAS"):
+            ALIASES[name] = settings["PARITY_ALIAS"]
+            continue
         if settings.get("PARITY_MANUAL"):
             MANUAL[name] = settings["PARITY_MANUAL"]
             continue
@@ -145,6 +151,9 @@ def harnesses():
                 SHARDS[f"{name}#{index}"] = f"{index}/{count}"
         else:
             found[name] = path
+    for alias, target in ALIASES.items():
+        if target not in found:
+            raise ValueError(f"{alias} names a missing parity harness: {target}")
     return found
 
 
@@ -2289,6 +2298,10 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 record["flaky"] = [run["status"] for run in runs]
                 print(f"FLAKY {name}: {', '.join(record['flaky'])} in {len(runs)} runs", flush=True)
             records[name] = record
+            # A completed run supersedes any standalone failure from before the alias existed.
+            for alias, target in ALIASES.items():
+                if target == name:
+                    records.pop(alias, None)
             results[name] = record
             save_state(state)
             publish(name, record)
@@ -2611,6 +2624,12 @@ def canonical_dependency_path(path: str) -> str:
     return prefix.replace("\\", "/") + separator + suffix
 
 
+def changed_aliases(found, changed):
+    """An imported phase counts as a harness edit even before the first dependency trace."""
+    return {target for alias, target in ALIASES.items()
+            if target in found and f"tools/test_{alias}_parity.py" in changed}
+
+
 def changed_harnesses(found, records, ref):
     """Harnesses new or changed since the merge base of HEAD and ref: their script, or a dependency of theirs that is
     an oracle (Java under mods/horizon/src/test) or a probe (a crate's example or binary), changed or was added."""
@@ -2618,7 +2637,7 @@ def changed_harnesses(found, records, ref):
     if changed is None:
         print(f"note: no merge base with {ref}; the flake check repeats nothing", flush=True)
         return set()
-    found_changed = set()
+    found_changed = changed_aliases(found, changed)
     for name, script in found.items():
         dependencies = map(canonical_dependency_path, records.get(name, {}).get("dependencies", []))
         specific = [path.split(KEEP)[0] for path in dependencies
@@ -2650,7 +2669,7 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
         stop = frozenset(path for path in changed if parity_reach.is_workspace_rust(path)
                          and parity_reach.declarations_changed(ROOT, path, (), base, True))
     budget, started, over = float(os.environ.get("PARITY_REACH_BUDGET") or 180), time.monotonic(), False
-    affected = set()
+    affected = changed_aliases(found, changed)
     for name, script in found.items():
         record = records.get(name) or {}
         dependencies = record.get("dependencies")
@@ -2947,6 +2966,8 @@ def main():
     hasher = Hasher(state["hashes"])
     environment = environment_key(hasher)
     records = state["harnesses"]
+    args.names = list(dict.fromkeys(ALIASES.get(name, name) for name in args.names))
+    args.exclude = {ALIASES.get(name, name) for name in args.exclude}
     # A sharded harness's name stands for all its shards.
     args.names = [entry for name in args.names for entry in ([name] if name in found else
                   [shard for shard in found if base_name(shard) == name] or [name])]
@@ -2975,7 +2996,8 @@ def main():
     elif args.all:
         chosen = list(found)
     elif args.failed:
-        chosen = [name for name in found if records.get(name, {}).get("status") == "fail"]
+        failed = {ALIASES.get(name, name) for name, record in records.items() if record.get("status") == "fail"}
+        chosen = [name for name in found if name in failed]
     elif args.changed or args.changed_files:
         if args.changed_files:
             try:

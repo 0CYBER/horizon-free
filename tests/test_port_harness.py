@@ -165,6 +165,14 @@ sys.exit({"failure": 1, "contradictory": 1, "runner-error": 2}.get(mode, 0))
                 self.assertNotEqual(run_id, previous_id)
                 previous_id = run_id
 
+    def test_candidate_alias_reports_driver_failure_even_on_reclassification(self):
+        (self.root / "tools/test_phase_parity.py").write_text('PARITY_ALIAS = "alpha"\n')
+        result = self.run_candidate("failure", names=["phase"])
+        repeated = harness.harnesses("test", self.root, self.root, previous=result, names=["phase"])
+        for report in (result, repeated):
+            self.assertEqual(report["harnesses"], {"alpha": {"status": "fail", "baseline": None, "new": True}})
+            self.assertEqual(report["summary"]["new"], 1)
+
     def test_no_run_can_explicitly_reclassify_old_state(self):
         with patch.object(harness, "run_harnesses") as run, patch.object(harness, "prepare_resources") as prepare:
             result = harness.harnesses("test", self.root, self.root, previous={

@@ -11,8 +11,13 @@ except ImportError:
     import oracle_harness as harness
 
 
-def main():
-    build = lab.LOCAL / 'text-display-parity'
+# The runner schedules this phase through the transform driver. Keep this script runnable on its own.
+PARITY_ALIAS = "text_display_transform"
+
+
+def main(build=None):
+    if build is None:
+        build = lab.LOCAL / 'text-display-parity'
     build.mkdir(parents=True, exist_ok=True)
     (build / 'report.json').unlink(missing_ok=True)
     lock, jars, libraries = base.verify_artifacts()

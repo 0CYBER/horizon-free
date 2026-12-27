@@ -80,22 +80,27 @@ def tree_harnesses(sha):
     listed = train.run("git", "ls-tree", "-z", "--name-only", sha, "tools/").split("\0")
     names = [match[1] for path in listed if (match := re.fullmatch(r"tools/test_(.+)_parity\.py", path))]
     # Only a script with these words can set one: the others are not read one by one.
-    grep = subprocess.run(["git", "grep", "-lzE", "PARITY_(MANUAL|SHARDS)", sha, "--", "tools/test_*_parity.py"],
+    grep = subprocess.run(["git", "grep", "-lzE", "PARITY_(MANUAL|SHARDS|ALIAS)", sha, "--", "tools/test_*_parity.py"],
                           cwd=train.ROOT, capture_output=True, text=True)
     require(grep.returncode in (0, 1), "the commit's harnesses could not be read")
     setting = {line.partition(":")[2] for line in grep.stdout.split("\0")}
-    found = set()
+    found, aliases = set(), {}
     for name in names:
         path = f"tools/test_{name}_parity.py"
         try:
             chosen = settings_in(train.run("git", "show", f"{sha}:{path}")) if path in setting else {}
         except (SyntaxError, ValueError):
             raise NotGreen(f"the settings of {path} could not be read") from None
+        if chosen.get("PARITY_ALIAS"):
+            aliases[name] = chosen["PARITY_ALIAS"]
+            continue
         if chosen.get("PARITY_MANUAL"):
             continue
         count = chosen.get("PARITY_SHARDS", 1)
         require(isinstance(count, int), f"the settings of {path} could not be read")
         found |= {f"{name}#{index}" for index in range(1, count + 1)} if count > 1 else {name}
+    for alias, target in aliases.items():
+        require(isinstance(target, str) and target in found, f"{alias} names a missing parity harness")
     return found
 
 
