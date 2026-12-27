@@ -1115,7 +1115,7 @@ impl Game<'_> {
             g.attachments = std::mem::replace(&mut self.player_state.attachments, attachments);
             let left_vehicle = g.vehicle.filter(|_| guest_vehicle.is_none());
             if guest_vehicle.is_none() {
-                g.vehicle_good = None;
+                (g.vehicle_good, g.vehicle_first_good) = (None, None);
             }
             g.vehicle = guest_vehicle;
             let fell_asleep = bed.is_some() && g.bed.is_none();

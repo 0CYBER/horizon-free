@@ -3502,6 +3502,7 @@ impl Game<'_> {
         // The bells' and conduits' server tickers, then hurt teleports (e.g. conduit hurting an enderman).
         self.tick_block_entity_servers();
         self.settle_hurt_teleports()?;
+        self.take_vehicle_baselines();
         lap(Phase::BlockEntities);
         steps.lap("region_block_entities");
         if self.region_abandoned() {

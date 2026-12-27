@@ -5862,6 +5862,7 @@ impl Game<'_> {
         if running {
             horizon_client::spans::time("lan_note_joined", || self.lan_note_joined());
         }
+        self.take_vehicle_baselines();
         self.regions.prof.add(region_profile::Step::Late, after_lan);
         Ok(())
     }

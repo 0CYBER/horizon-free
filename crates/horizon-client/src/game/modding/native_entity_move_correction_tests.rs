@@ -153,6 +153,7 @@ fn hosted_guest_starting<R>(
             // client the one that drives the boat.
             (guest.vehicle, guest.vehicle_order) = (Some(game.boats[0].id), 1);
             guest.vehicle_good = Some(at);
+            guest.vehicle_first_good = Some((game.boats[0].id, at));
         }
         game.lan.as_mut().unwrap().hub.guests.push(guest);
         game.lan

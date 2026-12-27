@@ -1157,7 +1157,7 @@ impl Game<'_> {
             {
                 host.hub.guests.update(i, |g| {
                     g.vehicle = None;
-                    g.vehicle_good = None;
+                    (g.vehicle_good, g.vehicle_first_good) = (None, None);
                     g.saved_vehicle = Some(mount);
                     g.saved_vehicle_waited = 0;
                 });

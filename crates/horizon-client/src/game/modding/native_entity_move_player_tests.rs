@@ -252,6 +252,7 @@ fn a_cancelled_vehicle_packet_sends_the_guest_a_correction() {
         // client the one that drives the boat.
         (guest.vehicle, guest.vehicle_order) = (Some(boat), 1);
         guest.vehicle_good = Some([start.x, start.y, start.z]);
+        guest.vehicle_first_good = guest.vehicle_good.map(|at| (boat, at));
         game.lan.as_mut().unwrap().hub.guests.push(guest);
         game.sync_tick_chunks();
         game.ticked_entities_through = game.next_entity;

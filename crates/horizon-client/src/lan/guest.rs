@@ -423,6 +423,9 @@ pub struct Guest {
     pub vehicle_order: i64,
     /// `ServerGamePacketListenerImpl.lastGoodX/Y/Z` of the vehicle it controls.
     pub vehicle_good: Option<[f64; 3]>,
+    /// `lastVehicle` and `vehicleFirstGoodX/Y/Z`: the vehicle it controlled at this server tick and
+    /// where that was, which every move until the next tick is measured from for the speed limit.
+    pub vehicle_first_good: Option<(u32, [f64; 3])>,
     pub sprinting: bool,
     pub fall_flying: bool,
     pub sleeping: bool,
@@ -1188,6 +1191,7 @@ impl Guest {
             vehicle: None,
             vehicle_order: 0,
             vehicle_good: None,
+            vehicle_first_good: None,
             sprinting: false,
             fall_flying: false,
             sleeping: false,
@@ -1675,7 +1679,7 @@ impl Guest {
     }
     /// `Entity.stopRiding`: out of the vehicle it rode.
     pub fn stop_riding(&mut self) {
-        (self.vehicle, self.vehicle_good) = (None, None);
+        (self.vehicle, self.vehicle_good, self.vehicle_first_good) = (None, None, None);
     }
     /// The body remains paired while alive, or until its twentieth death tick.
     pub fn body_present(&self) -> bool {
