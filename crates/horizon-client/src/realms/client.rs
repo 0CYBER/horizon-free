@@ -44,56 +44,50 @@ fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> R
 
 /// `RealmsServer`: the fields the screens read.
 #[derive(Clone, Debug, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct RealmServer {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub id: i64,
-    #[serde(default)]
     pub remote_subscription_id: Option<String>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub name: String,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub motd: String,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub state: String,
-    #[serde(default)]
     pub owner: Option<String>,
-    #[serde(rename = "ownerUUID", default)]
+    #[serde(rename = "ownerUUID")]
     pub owner_uuid: Option<String>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub expired: bool,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub expired_trial: bool,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub days_left: i32,
     /// The active world's summary the list row shows (`RealmsServer.gameMode`, -1 when
     /// the service does not say; the service sends `null` for some Realms).
-    #[serde(rename = "gameMode", default, deserialize_with = "nullable")]
+    #[serde(rename = "gameMode", deserialize_with = "nullable")]
     pub game_mode: i32,
-    #[serde(rename = "isHardcore", default, deserialize_with = "nullable")]
+    #[serde(rename = "isHardcore", deserialize_with = "nullable")]
     pub is_hardcore: bool,
     /// The active world's version, right-aligned on the row's first line
     /// (`RealmsServer.activeVersion`).
-    #[serde(rename = "activeVersion", default, deserialize_with = "nullable")]
+    #[serde(rename = "activeVersion", deserialize_with = "nullable")]
     pub active_version: String,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub world_type: String,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub active_slot: i32,
-    #[serde(default)]
     pub minigame_name: Option<String>,
-    #[serde(default)]
     pub minigame_id: Option<i32>,
-    #[serde(default)]
     pub minigame_image: Option<String>,
     /// The invited players: only in the detail answer (`RealmsClient.getOwnRealm`).
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub players: Vec<PlayerInfo>,
     /// The world slots by id: only in the detail answer too (`RealmsServer.slots`).
     #[serde(default = "empty_slots", deserialize_with = "slots")]
     pub slots: std::collections::HashMap<i32, RealmSlot>,
     /// The settings tab's region preference (`RealmsServer.regionSelectionPreference`).
-    #[serde(default)]
     pub region_selection_preference: Option<RegionSelectionPreferenceDto>,
     /// `RealmsServer.compatibility`: whether this client's version can play the Realm.
     /// Gson keeps `UNVERIFIABLE` when the service omits it, so the default does too.
@@ -108,17 +102,16 @@ fn unverifiable_compatibility() -> String {
 
 /// `PlayerInfo`: a Realm's invited player.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct PlayerInfo {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub name: String,
-    #[serde(default)]
     pub uuid: Option<String>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub operator: bool,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub accepted: bool,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub online: bool,
 }
 
@@ -256,13 +249,13 @@ fn preference_id<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
 
 /// `RegionDataDto`: one region's service quality, from `preferredRegions`.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct RegionDataDto {
     /// `RealmsRegion.nameId`.
-    #[serde(rename = "regionName", default, deserialize_with = "nullable")]
+    #[serde(rename = "regionName", deserialize_with = "nullable")]
     pub region: String,
     /// `ServiceQuality.value`: 1 great to 4 poor, 5 unknown.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub service_quality: i32,
 }
 
@@ -275,25 +268,25 @@ struct PreferredRegionsResponse {
 
 /// `RealmTierConfigurationDto`: the Realm tier's two distance ranges.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct RealmTierConfiguration {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub render_distance: Option<RealmTierRange>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub sim_distance: Option<RealmTierRange>,
 }
 
 /// `RealmTierConfigurationDto.RealmTierRangeDto`: the values a slot's distance may take.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct RealmTierRange {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub min: i32,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub max: i32,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub default_value: i32,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub current: Option<i32>,
 }
 
@@ -416,14 +409,14 @@ fn configuration_body(
 
 /// `InviteCode`: one of the Realm's shareable invite codes.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct InviteCode {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub code: String,
     /// Epoch milliseconds; none never expires.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub expiration_date: Option<i64>,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub enabled: bool,
 }
 
@@ -436,22 +429,18 @@ struct InviteCodeListResponse {
 /// `Backup`: one of the Realm's automatic backups. `changeList` is not on the wire — the
 /// backup screen fills it from the metadata's differences with the older backup.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Backup {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub backup_id: String,
     /// `Backup.lastModifiedDate`: epoch milliseconds (`JsonUtils.getDateOr`).
-    #[serde(
-        rename = "lastModifiedDate",
-        default,
-        deserialize_with = "epoch_millis"
-    )]
+    #[serde(rename = "lastModifiedDate", deserialize_with = "epoch_millis")]
     pub last_modified: i64,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub size: i64,
     /// `Backup.metadata`: every value as the service's JSON text (`getAsString`); null
     /// entries are left out.
-    #[serde(default, deserialize_with = "metadata_map")]
+    #[serde(deserialize_with = "metadata_map")]
     pub metadata: std::collections::HashMap<String, String>,
     /// `Backup.uploadedVersion`: set when the metadata's `uploaded` key is in the list.
     #[serde(skip)]
@@ -594,13 +583,10 @@ struct RealmServerList {
 
 /// `RealmsJoinInformation`: where to connect, and the world's resource pack.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct RealmAddress {
-    #[serde(default)]
     pub address: Option<String>,
-    #[serde(default)]
     pub resource_pack_url: Option<String>,
-    #[serde(default)]
     pub resource_pack_hash: Option<String>,
 }
 
@@ -629,35 +615,31 @@ struct PendingInvitesResponse {
 /// `RealmsNotification`: a message the service has for the player. The `visitUrl` kind is
 /// the one `RealmsMainScreen` shows at the top of its list; its text is a [`RealmsText`].
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct RealmsNotification {
-    #[serde(rename = "notificationUuid", default, deserialize_with = "nullable")]
+    #[serde(rename = "notificationUuid", deserialize_with = "nullable")]
     pub uuid: String,
     #[serde(default = "default_true")]
     pub dismissable: bool,
-    #[serde(default)]
     pub seen: bool,
-    #[serde(rename = "type", default, deserialize_with = "nullable")]
+    #[serde(rename = "type", deserialize_with = "nullable")]
     pub kind: String,
-    #[serde(default)]
     pub url: Option<String>,
-    #[serde(rename = "buttonText", default)]
+    #[serde(rename = "buttonText")]
     pub button_text: Option<RealmsText>,
-    #[serde(default)]
     pub message: Option<RealmsText>,
-    #[serde(default)]
     pub title: Option<RealmsText>,
-    #[serde(default)]
     pub image: Option<String>,
-    #[serde(rename = "urlButton", default)]
+    #[serde(rename = "urlButton")]
     pub url_button: Option<RealmsUrlButton>,
 }
 
 /// `RealmsNotification.UrlButton`: the info popup's link and its label.
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct RealmsUrlButton {
-    #[serde(default)]
     pub url: String,
-    #[serde(rename = "urlText", default)]
+    #[serde(rename = "urlText")]
     pub url_text: Option<RealmsText>,
 }
 
@@ -667,10 +649,10 @@ fn default_true() -> bool {
 
 /// `RealmsText`: a translation key and its arguments (`Component.translatable`).
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct RealmsText {
-    #[serde(rename = "translationKey", default, deserialize_with = "nullable")]
+    #[serde(rename = "translationKey", deserialize_with = "nullable")]
     pub translation_key: String,
-    #[serde(default)]
     pub args: Option<Vec<String>>,
 }
 
@@ -762,16 +744,16 @@ fn translate_text(text: &RealmsText) -> String {
 
 /// `Subscription`: the realm's own, as `RealmsClient.subscriptionFor` reads it.
 #[derive(Clone, Debug, Deserialize, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Subscription {
     /// `Subscription.startDate`: epoch milliseconds.
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub start_date: i64,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub days_left: i32,
     /// `Subscription.SubscriptionType`: `NORMAL` or `RECURRING` — the service's field
     /// is `subscriptionType` (`JsonUtils.getStringOr("subscriptionType", ..)`).
-    #[serde(rename = "subscriptionType", default, deserialize_with = "nullable")]
+    #[serde(rename = "subscriptionType", deserialize_with = "nullable")]
     pub kind: String,
 }
 
@@ -779,25 +761,25 @@ pub struct Subscription {
 /// read as `JsonUtils.getStringOr`/`getIntOr` do (a number or a boolean is its JSON
 /// text), since the service's answer is not typed consistently across templates.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct WorldTemplate {
-    #[serde(default, deserialize_with = "string_or")]
+    #[serde(deserialize_with = "string_or")]
     pub id: String,
-    #[serde(default, deserialize_with = "string_or")]
+    #[serde(deserialize_with = "string_or")]
     pub name: String,
-    #[serde(default, deserialize_with = "string_or")]
+    #[serde(deserialize_with = "string_or")]
     pub version: String,
-    #[serde(default, deserialize_with = "string_or")]
+    #[serde(deserialize_with = "string_or")]
     pub author: String,
     /// The publisher's page and the trailer, opened in the browser. `getUriNullable`
     /// treats an empty string as no link at all.
-    #[serde(default, deserialize_with = "uri_or")]
+    #[serde(deserialize_with = "uri_or")]
     pub link: Option<String>,
-    #[serde(default, deserialize_with = "option_string_or")]
+    #[serde(deserialize_with = "option_string_or")]
     pub image: Option<String>,
-    #[serde(default, deserialize_with = "uri_or")]
+    #[serde(deserialize_with = "uri_or")]
     pub trailer: Option<String>,
-    #[serde(default, deserialize_with = "string_or")]
+    #[serde(deserialize_with = "string_or")]
     pub recommended_players: String,
     /// `WorldTemplate.WorldTemplateType`: `WORLD_TEMPLATE` when the answer has none.
     #[serde(
@@ -810,14 +792,15 @@ pub struct WorldTemplate {
 
 /// `WorldTemplatePaginatedList`: a page of a world type's templates.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct WorldTemplateList {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     pub templates: Vec<WorldTemplate>,
-    #[serde(default, deserialize_with = "int_or")]
+    #[serde(deserialize_with = "int_or")]
     pub page: i32,
-    #[serde(default, deserialize_with = "int_or")]
+    #[serde(deserialize_with = "int_or")]
     pub size: i32,
-    #[serde(default, deserialize_with = "int_or")]
+    #[serde(deserialize_with = "int_or")]
     pub total: i32,
 }
 
@@ -929,15 +912,13 @@ pub struct UploadInfo {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct UploadInfoAnswer {
-    #[serde(default)]
     upload_endpoint: Option<String>,
     #[serde(default = "minus_one", deserialize_with = "port_or_minus_one")]
     port: i32,
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(deserialize_with = "nullable")]
     world_closed: bool,
-    #[serde(default)]
     token: Option<String>,
 }
 
