@@ -805,7 +805,22 @@ impl SaveDir {
         drop(count);
         // The writes are on disk: their counters are final for this save.
         self.report_final_stats();
-        self.write_result()
+        self.write_result()?;
+        self.sync_behind()
+    }
+
+    /// Put on the disk the chunks saved with `syncChunkWrites` off.
+    fn sync_behind(&self) -> Result<()> {
+        let mut result = Ok(());
+        for (cache, folder) in [
+            (&self.regions, Folder::Region),
+            (&self.entity_regions, Folder::Entities),
+            (&self.poi_regions, Folder::Poi),
+        ] {
+            // Every folder, even after an error, keeping the first one.
+            result = result.and(super::sync_behind(&self.root, cache, folder.name()));
+        }
+        result
     }
     /// Print the save-palette counters for the writes now on disk, and mark
     /// the drain reported so a later [`Self::writes_finished`] poll at no
@@ -892,6 +907,9 @@ impl Drop for SaveDir {
         if let Some(writer) = self.writer.get_mut().ok().and_then(Option::take) {
             drop(writer.send);
             let _ = writer.thread.join();
+        }
+        if let Err(error) = self.sync_behind() {
+            log::warn!("Horizon: a level closed before its chunks reached the disk: {error}");
         }
     }
 }

@@ -780,6 +780,8 @@ impl Game<'_> {
         horizon_client::command::vanilla::set_horizon_commands(
             self.options.pregen || horizon_hooks::engine::pregen_command(),
         );
+        // `IntegratedServer.forceSynchronousWrites`.
+        horizon_world::region::set_sync_chunk_writes(self.settings.file.bool("syncChunkWrites"));
         let auth = horizon_client::auth::current();
         let player = auth
             .as_ref()

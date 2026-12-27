@@ -2932,6 +2932,9 @@ struct RegionFiles {
     closed_at: u64,
     /// Each region's write stamp (`far_regions::writing`).
     written: HashMap<(i32, i32), u64>,
+    /// The regions written without waiting for the disk (`syncChunkWrites` off), open or not,
+    /// until [`sync_behind`].
+    behind: HashSet<(i32, i32)>,
     /// The second a test has the writer stamp records with.
     #[cfg(test)]
     second: Option<u32>,
@@ -3299,10 +3302,45 @@ fn write_region_batch(
         let staged = changed || locked.has_staged_changes();
         // Chunks of this region load and generate while the disk works.
         drop(locked);
-        if staged && let Err(e) = RegionFile::sync_shared(&region) {
+        let durable = horizon_world::region::sync_chunk_writes();
+        if staged && let Err(e) = RegionFile::sync_shared(&region, durable) {
             failures.fail(keys(), format!("{folder} region {rx},{rz}: {e}"));
         }
+        if staged && !durable {
+            let mut cache = cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.behind.insert((rx, rz));
+        }
     }
+}
+
+/// Put on the disk what `folder`'s region files were given without waiting for it, as
+/// `RegionFileStorage.flush` does with `syncChunkWrites` off. A file that fails stays for the next
+/// call.
+fn sync_behind(root: &Path, cache: &RegionCache, folder: &str) -> Result<()> {
+    let lock = || {
+        cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let behind = std::mem::take(&mut lock().behind);
+    let mut result = Ok(());
+    for (rx, rz) in behind {
+        let path = region_path(root, folder, rx, rz);
+        let synced = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.sync_data());
+        match synced {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                lock().behind.insert((rx, rz));
+                result = Err(format!("{folder} region {rx},{rz}: {e}").into());
+            }
+            _ => {}
+        }
+    }
+    result
 }
 
 /// `job(i)` for every `i` below `count`, in order, shared between this thread

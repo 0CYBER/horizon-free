@@ -718,7 +718,7 @@ fn power_cut_run(
         match order {
             Order::Synced => {
                 let shared = Mutex::new(region);
-                RegionFile::sync_shared(&shared).unwrap();
+                RegionFile::sync_shared(&shared, true).unwrap();
                 region = shared.into_inner().unwrap();
             }
             Order::Unsynced => region.file.sync_data().unwrap(),
@@ -1116,7 +1116,7 @@ fn a_shared_sync_lets_readers_in_and_writers_not() {
         assert!(region.sync().is_err());
         counted.set(counted.get() + 1);
     }));
-    RegionFile::sync_shared(&region).unwrap();
+    RegionFile::sync_shared(&region, true).unwrap();
     drive.borrow_mut().meanwhile = None;
     assert_eq!(syncs.get(), 2, "the chunk's sectors, then the header");
     assert_eq!(
@@ -1171,12 +1171,12 @@ fn a_reader_during_a_failed_shared_sync_finds_the_batch_until_it_is_dropped() {
     // The sync's first operation: the sectors' sync.
     let ops = drive.borrow().ops;
     drive.borrow_mut().fail = Some(ops);
-    assert!(RegionFile::sync_shared(&region).is_err());
+    assert!(RegionFile::sync_shared(&region, true).is_err());
     assert_eq!(reads.get(), 1);
     assert_eq!(found(&region), before);
 
     change(&mut region.lock().unwrap());
-    RegionFile::sync_shared(&region).unwrap();
+    RegionFile::sync_shared(&region, true).unwrap();
     drive.borrow_mut().meanwhile = None;
     assert_eq!(found(&region), after);
     assert_eq!(

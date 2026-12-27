@@ -238,7 +238,8 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         pb("skipMultiplayerWarning", false),
         b("hideMatchedNames", true),
         pb("joinedFirstServer", false),
-        pb("syncChunkWrites", false),
+        // `Options`: on only where `Util.getPlatform()` is Windows.
+        pb("syncChunkWrites", cfg!(windows)),
         b("showAutosaveIndicator", true),
         b("allowServerListing", true),
         b("inGameNotification", false),
