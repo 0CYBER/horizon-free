@@ -1,0 +1,79 @@
+# winit 0.30.13 for iOS only, with Horizon's changes (ios/THIRD_PARTY_NOTICES.md). Every other
+# platform uses winit from crates.io. The library is still called `winit`, so the game's code names
+# it the same way everywhere.
+[package]
+name = "horizon-winit-ios"
+version = "0.30.13"
+edition = "2021"
+rust-version = "1.70.0"
+authors = ["The winit contributors", "Pierre Krieger <pierre.krieger1708@gmail.com>"]
+description = "winit 0.30.13, iOS only, for an app that runs UIApplicationMain itself"
+license = "Apache-2.0"
+repository = "https://github.com/rust-windowing/winit"
+publish = false
+
+[lib]
+name = "winit"
+doctest = false
+
+[features]
+default = ["rwh_06"]
+# The sources are upstream's and name these, which nothing here turns on.
+mint = []
+rwh_04 = []
+rwh_05 = []
+rwh_06 = ["dep:rwh_06"]
+serde = []
+wayland = []
+x11 = []
+
+[dependencies]
+bitflags = "2"
+cursor-icon = "1.1.0"
+dpi = "0.1.1"
+rwh_06 = { package = "raw-window-handle", version = "0.6", features = ["std"], optional = true }
+smol_str = "0.2.0"
+tracing = { version = "0.1.40", default-features = false }
+
+[build-dependencies]
+cfg_aliases = "0.2.1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.5.1"
+core-foundation = "0.9.3"
+objc2 = { version = "0.5.2", features = ["relax-sign-encoding"] }
+objc2-foundation = { version = "0.2.2", features = [
+    "block2",
+    "dispatch",
+    "NSArray",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSObjCRuntime",
+    "NSOperation",
+    "NSString",
+    "NSProcessInfo",
+    "NSThread",
+    "NSSet",
+] }
+objc2-ui-kit = { version = "0.2.2", features = [
+    "UIApplication",
+    "UIDevice",
+    "UIEvent",
+    "UIGeometry",
+    "UIGestureRecognizer",
+    "UITextInput",
+    "UITextInputTraits",
+    "UIOrientation",
+    "UIPanGestureRecognizer",
+    "UIPinchGestureRecognizer",
+    "UIResponder",
+    "UIRotationGestureRecognizer",
+    "UIScreen",
+    "UIScreenMode",
+    "UITapGestureRecognizer",
+    "UITouch",
+    "UITraitCollection",
+    "UIView",
+    "UIViewController",
+    "UIWindow",
+] }

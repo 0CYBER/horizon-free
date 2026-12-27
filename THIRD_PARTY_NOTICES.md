@@ -181,6 +181,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## winit
+
+`ios/rust/winit` is [winit](https://github.com/rust-windowing/winit) 0.30.13 by the winit contributors,
+licensed under the Apache License 2.0 (`ios/rust/winit/LICENSE`), with changes for iOS.
+`ios/THIRD_PARTY_NOTICES.md` lists them, and what else the iOS port adds.
+
 ## DirectX Shader Compiler
 
 The Windows x64 game folder holds `dxcompiler.dll`, Microsoft's DirectX Shader Compiler

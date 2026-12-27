@@ -1,0 +1,4 @@
+# winit's own style (the options stable rustfmt has).
+match_block_trailing_comma = true
+use_field_init_shorthand = true
+use_small_heuristics = "Max"

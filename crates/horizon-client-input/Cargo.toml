@@ -11,9 +11,15 @@ horizon-mod-api-macros = { path = "../horizon-mod-api-macros" }
 horizon-client-core = { path = "../horizon-client-core" }
 horizon-hooks = { path = "../horizon-hooks" }
 horizon-threads = { path = "../horizon-threads" }
-winit = "0.30.13"
 log = "0.4"
 png = "0.18"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+winit = "0.30.13"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# winit 0.30.13 with an embedded mode, under the same library name (ios/THIRD_PARTY_NOTICES.md).
+horizon-winit-ios = { path = "../../ios/rust/winit" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Neither has an arboard backend (clipboard.rs keeps the game's own clipboard there).

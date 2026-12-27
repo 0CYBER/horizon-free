@@ -60,7 +60,6 @@ horizon-narrator = { path = "../horizon-narrator" }
 # client-lib builds/tests unify the same dependency set and reuse compiled artifacts.
 horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index", "junction", "runtime-process"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
-winit = "0.30.13"
 pollster = "0.4"
 bytemuck = { version = "1.24", features = ["derive"] }
 glam = "0.30"
@@ -101,6 +100,13 @@ fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 # Mod file roots are descriptor-bound: no symlink race can leave a mod's area.
 cap-std = "3"
 cap-fs-ext = "3"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+winit = "0.30.13"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# winit 0.30.13 with an embedded mode, under the same library name (ios/THIRD_PARTY_NOTICES.md).
+horizon-winit-ios = { path = "../../ios/rust/winit" }
 
 [target.'cfg(unix)'.dependencies]
 # The server thread's CPU time per tick (`HORIZON_SPIKES`, spans.rs).
