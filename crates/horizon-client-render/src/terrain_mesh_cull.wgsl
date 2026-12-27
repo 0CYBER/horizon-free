@@ -8,7 +8,7 @@ struct MeshCullParams {
     // z: flags (bit 0 = skip_facing, bit 1 = occlusion_enabled, bits 8..13 = page, bits 16..17 = retest_phase 0..3),
     // w: max_mesh_wg_dim
     counts: vec4<u32>,
-    // x: max_mesh_wg_total, y: max_compute_wg_dim, z: reserved, w: reserved
+    // x: max_mesh_wg_total, y: max_compute_wg_dim, z: `Globals.view_origin.w`'s bits, w: reserved
     limits: vec4<u32>,
 }
 
@@ -94,6 +94,12 @@ fn meshlet_facing(
         case 6u: { return rel_low < max_local.y + MESHLET_MARGIN; }
         default: { return true; }
     }
+}
+
+// How far the faces in a camera-relative box reach out of it: merged quads are drawn past their
+// edges by their distance (terrain.wgsl's `merged_position`), at most that of its farthest corner.
+fn merged_reach(min_world: vec3<f32>, max_world: vec3<f32>) -> vec3<f32> {
+    return vec3(length(max(abs(min_world), abs(max_world))) * bitcast<f32>(mesh_cull.limits.z));
 }
 
 fn meshlet_in_frustum(min_world: vec3<f32>, max_world: vec3<f32>) -> bool {
@@ -245,7 +251,13 @@ fn cs_cull_meshlets_phase1(
                             {
                                 visible = false;
                             }
-                            if visible && !meshlet_in_frustum(origin.xyz + min_local, origin.xyz + max_local) {
+                            let reach = merged_reach(origin.xyz + min_local, origin.xyz + max_local);
+                            if visible
+                                && !meshlet_in_frustum(
+                                    origin.xyz + min_local - reach,
+                                    origin.xyz + max_local + reach,
+                                )
+                            {
                                 visible = false;
                             }
                         }
@@ -685,7 +697,11 @@ fn cs_hiz_test_meshlets(
                             f32(desc.w & 0xffu),
                             f32((desc.w >> 8u) & 0xffu),
                         );
-                        let visible = hiz_aabb_visible(origin.xyz + min_local, origin.xyz + max_local);
+                        let reach = merged_reach(origin.xyz + min_local, origin.xyz + max_local);
+                        let visible = hiz_aabb_visible(
+                            origin.xyz + min_local - reach,
+                            origin.xyz + max_local + reach,
+                        );
                         let word = idx >> 5u;
                         let bit = 1u << (idx & 31u);
                         if visible {

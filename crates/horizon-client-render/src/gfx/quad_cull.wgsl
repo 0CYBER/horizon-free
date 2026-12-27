@@ -78,10 +78,10 @@ fn mark_seen(key: u32, seen: bool) {
     }
 }
 
-// The corners of the quad whose first corner is `vertex` around its section's origin, its
+// The corners of the quad whose first corner is `vertex` around its section's `origin`, its
 // record read once for the four (`section_corner`, positions alone; far tiles' quads are
 // not tested).
-fn quad_corners(vertex: u32) -> array<vec3<f32>, 4> {
+fn quad_corners(vertex: u32, origin: vec3<f32>) -> array<vec3<f32>, 4> {
     var p: array<vec3<f32>, 4>;
     if vertex < PACKED_BASE {
         for (var k = 0u; k < 4u; k++) {
@@ -107,7 +107,7 @@ fn quad_corners(vertex: u32) -> array<vec3<f32>, 4> {
         if full {
             p[k] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, k).p);
         } else {
-            p[k] = bitcast<vec3<f32>>(packed_corner(q.lo, q.hi, k).p);
+            p[k] = corner_position(packed_corner(q.lo, q.hi, k), origin);
         }
     }
     return p;
@@ -117,7 +117,7 @@ fn quad_corners(vertex: u32) -> array<vec3<f32>, 4> {
 // facing the camera, over a pixel centre and not behind the Hi-Z pyramid over all of its
 // rectangle. In doubt it can.
 fn reaches(vertex: u32, origin: vec3<f32>) -> bool {
-    var corners = quad_corners(vertex);
+    var corners = quad_corners(vertex, origin);
     var clip: array<vec4<f32>, 4>;
     var near = false;
     for (var k = 0u; k < 4u; k++) {

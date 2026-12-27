@@ -15,6 +15,8 @@ use super::{BenchmarkReport, CALIBRATION_TIMEOUT, CandidateTiming, MeshTuneConfi
 
 const WARMUP_ITERS: usize = 2;
 const TIMED_ITERS: usize = 6;
+/// `Globals::view_origin`'s w for a 720 line view at the default field of view.
+const MERGED_SPREAD: f32 = 1.0 / 4096.0;
 /// Number of sections in the far-RD scaling fixture (16x larger draw count than the old 24-section
 /// micro-fixture so MDI draw-call overhead and Meshlet packing
 /// scale realistically).
@@ -330,7 +332,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         filtering: [0.0, 16.0, 0.0, 4.0],
         hdr_light: [0.0; 4],
         hdr_settings: [0.0; 4],
-        view_origin: [0.0; 4],
+        view_origin: [0.0, 0.0, 0.0, MERGED_SPREAD],
         world_view: [0.0; 4],
         world_warp: crate::gfx::WorldWarp::uniform(None),
     };
@@ -1209,6 +1211,7 @@ fn benchmark_mesh_hiz(
                 vp_arr,
                 [0.0; 4],
                 viewport,
+                MERGED_SPREAD,
                 true,
                 occlude,
                 None,

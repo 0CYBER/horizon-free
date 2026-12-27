@@ -83,7 +83,7 @@ struct VisIdOut {
         out.clip = vec4(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    let position = bitcast<vec3<f32>>(s.c.p);
+    let position = corner_position(s.c, origin.xyz);
     out.clip = fade_depth(globals.view_proj * vec4(world_warp_point(position + origin.xyz), 1.0), origin.w);
     out.id = vis_id(page, s);
     return out;
@@ -114,7 +114,7 @@ struct VisCutoutOut {
         out.clip = vec4(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    let position = bitcast<vec3<f32>>(s.c.p);
+    let position = corner_position(s.c, origin.xyz);
     let raw_uv = vec2(s.c.r.x & 0xffffu, s.c.r.x >> 16u);
     let uv = select(raw_uv, raw_uv << vec2(10u), s.c.greedy_uv);
     let light = vec2((s.c.r.y >> 16u) & 0xffu, s.c.r.y >> 24u);
@@ -377,13 +377,13 @@ fn vis_corner(pos: vec3<f32>, rest: vec3<u32>, uv_step: f32, greedy_uv: bool) ->
             c3 = packed_corner(lo, hi, 3u);
         }
         greedy_uv = c0.greedy_uv;
-        p0 = c0.p;
+        p0 = bitcast<vec3<u32>>(corner_position(c0, origin.xyz));
         r0 = c0.r;
-        p1 = c1.p;
+        p1 = bitcast<vec3<u32>>(corner_position(c1, origin.xyz));
         r1 = c1.r;
-        p2 = c2.p;
+        p2 = bitcast<vec3<u32>>(corner_position(c2, origin.xyz));
         r2 = c2.r;
-        p3 = c3.p;
+        p3 = bitcast<vec3<u32>>(corner_position(c3, origin.xyz));
         r3 = c3.r;
     } else {
         // Corner k is words 6k to 6k + 5 of the quad's 24.

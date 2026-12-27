@@ -33,7 +33,9 @@ struct Globals {
     hdr_light: vec4<f32>,
     // What `hdr_written` reads (hdr_light.wgsl): the display's headroom, the look and debug.
     hdr_settings: vec4<f32>,
-    // The eye fog is measured from, camera-relative: zero but in a mod's world view.
+    // The view's eye, camera-relative: zero but in a mod's world view. w: how far a merged quad's
+    // corners stand out of it (terrain.wgsl's `merged_position`), in blocks per block of distance
+    // from that eye.
     view_origin: vec4<f32>,
     // A mod's world view's own, zero outside one (gfx/world_views.rs's `ViewCamera`): x -1 when
     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's

@@ -41,7 +41,8 @@ struct Globals {
     hdr_light: vec4<f32>,
     // What `hdr_written` reads (hdr_light.wgsl): the display's headroom, the look and debug.
     hdr_settings: vec4<f32>,
-    // The eye fog is measured from, camera-relative: zero but in a mod's world view.
+    // The view's eye, camera-relative: zero but in a mod's world view. w: how far a merged quad's
+    // corners stand out of it (`merged_position`), in blocks per block of distance from that eye.
     view_origin: vec4<f32>,
     // A mod's world view's own, zero outside one (gfx/world_views.rs's `ViewCamera`): x -1 when
     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
@@ -499,16 +500,42 @@ const RECORD_BASE: u32 = 0x60000000u;
 // fixed-point steps each (`mesher::TILED_UV_STEPS`).
 const TILED_UV_STEPS: f32 = 32.0;
 // A vertex's words: position bits, then UV, layer with light, colour, and greedy UV flag.
+// `outward`: a merged quad's way out of it at this corner (`merged_outward`), 0 for the rest.
 struct ArenaCorner {
     p: vec3<u32>,
     r: vec3<u32>,
     greedy_uv: bool,
+    outward: vec3<f32>,
+}
+// The way out of a merged quad at the corner `du`, `dw` along its two axes, in its own plane.
+fn merged_outward(greedy: bool, axis: u32, du: u32, dw: u32) -> vec3<f32> {
+    let on = select(0.0, 1.0, greedy);
+    let u = select(-on, on, du == 1u);
+    let w = select(-on, on, dw == 1u);
+    let a0 = axis == 0u;
+    let a1 = axis == 1u;
+    return vec3(
+        select(select(u, w, a1), 0.0, a0),
+        select(select(w, 0.0, a1), u, a0),
+        select(select(0.0, u, a1), w, a0),
+    );
+}
+// `pos` in the section at `origin`, for a merged quad moved out along `outward`. The faces beside
+// a merged quad have corners along its edge where it has none, and the raster grid rounds those
+// off the edge: without the overlap, pixels on it are in neither and show what is behind. The
+// distance is from the view's own eye, so it is the same part of a pixel in every view.
+fn merged_position(pos: vec3<f32>, outward: vec3<f32>, origin: vec3<f32>) -> vec3<f32> {
+    let eye = globals.view_origin;
+    return pos + outward * (length(pos + origin - eye.xyz) * eye.w);
+}
+fn corner_position(c: ArenaCorner, origin: vec3<f32>) -> vec3<f32> {
+    return merged_position(bitcast<vec3<f32>>(c.p), c.outward, origin);
 }
 fn arena_vertex(v: u32) -> ArenaCorner {
     let a = arena_page[v * 3u];
     let b = arena_page[v * 3u + 1u];
     let c = arena_page[v * 3u + 2u];
-    return ArenaCorner(vec3(a.x, a.y, b.x), vec3(b.y, c.x, c.y), false);
+    return ArenaCorner(vec3(a.x, a.y, b.x), vec3(b.y, c.x, c.y), false, vec3(0.0));
 }
 // Exact integer `(g * ch) / 255u` for bytes `g` and `ch` in 0..=255 without integer division.
 fn mul_div_255(g: u32, ch: u32) -> u32 {
@@ -594,7 +621,8 @@ fn packed_corner(lo: vec3<u32>, hi: vec3<u32>, corner: u32) -> ArenaCorner {
     let color = select(tinted, t, rect);
     let packed_uv = select((u << 10u) | (v << 26u), u | (v << 16u), greedy);
     return ArenaCorner(bitcast<vec3<u32>>(pos),
-        vec3(packed_uv, (hi.x & 0xffffu) | (packed_light << 16u), color), greedy);
+        vec3(packed_uv, (hi.x & 0xffffu) | (packed_light << 16u), color), greedy,
+        merged_outward(greedy, axis, du, dw));
 }
 // `packed::box_vertex`: corner `corner` of a box quad, its record's words lo and hi, its
 // second slot's lower and upper x, y, z.
@@ -627,7 +655,7 @@ fn box_corner(lo: vec3<u32>, hi: vec3<u32>, lower: vec3<u32>, upper: vec3<u32>,
             | (lo.x & 0xff000000u);
     }
     return ArenaCorner(p, vec3((u << 10u) | (v << 26u),
-        (hi.x & 0xffffu) | (packed_light << 16u), color), false);
+        (hi.x & 0xffffu) | (packed_light << 16u), color), false, vec3(0.0));
 }
 // Corner `corner` of a quad whose record at `slot` (words lo and hi) has `packed::FULL`: a
 // box quad's (`packed::BOX`), or its own vertex, word 0 slots on.
@@ -669,7 +697,8 @@ fn far_corner(lo: vec3<u32>, hi: vec3<u32>, corner: u32) -> ArenaCorner {
     // coordinate is whole, so the mesher's `floor` of the least corner is the corner itself.
     let uv = vec2<u32>(vec2(far_u - u0, v1 - far_v) * TILED_UV_STEPS);
     // Word 1 is the layer with the light, word 0 the colour, as a vertex holds them.
-    return ArenaCorner(bitcast<vec3<u32>>(pos), vec3(uv.x | (uv.y << 16u), lo.y, lo.x), false);
+    return ArenaCorner(bitcast<vec3<u32>>(pos), vec3(uv.x | (uv.y << 16u), lo.y, lo.x), false,
+        vec3(0.0));
 }
 // The 24-byte record of a quad, and the slot its distances count from.
 struct Record {
@@ -769,7 +798,8 @@ fn record_corner(r: u32, corner: u32) -> ArenaCorner {
     let light = a.x >> 12u;
     let packed_light = ((light & 63u) << 2u) | (((light >> 6u) & 63u) << 10u);
     return ArenaCorner(bitcast<vec3<u32>>(pos),
-        vec3(z_uv.y, (material.y & 0xffffu) | (packed_light << 16u), material.x), false);
+        vec3(z_uv.y, (material.y & 0xffffu) | (packed_light << 16u), material.x), false,
+        vec3(0.0));
 }
 // A solid draw's vertex `vertex`, and the slot its block is found by (`block_slots`, 64
 // slots a block): the vertex's own, or its quad's record's. `packed`: it has a record.
@@ -843,7 +873,7 @@ fn corner_inputs(c: ArenaCorner) -> CornerInputs {
 }
 fn corner_vertex(c: ArenaCorner, origin: vec4<f32>) -> TerrainOut {
     let i = corner_inputs(c);
-    return terrain_vertex(i.position, terrain_uv(i.uv, origin.w), i.layer, i.color, i.light,
+    return terrain_vertex(corner_position(c, origin.xyz), terrain_uv(i.uv, origin.w), i.layer, i.color, i.light,
         origin.xyz, origin.w);
 }
 @vertex fn vs_section(@builtin(vertex_index) vertex: u32,

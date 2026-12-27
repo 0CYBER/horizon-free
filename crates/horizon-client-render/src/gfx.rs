@@ -374,6 +374,12 @@ pub fn outline_params(width: u32, height: u32) -> [f32; 4] {
     ]
 }
 
+/// How far a view's merged quads stand out of their edges (terrain.wgsl's `merged_position`), in
+/// blocks per block of distance from its eye: an eighth of its pixel.
+fn merged_spread(tan_half_fov: f32, height: u32) -> f32 {
+    tan_half_fov / (4.0 * height.max(1) as f32)
+}
+
 /// Camera-relative segment endpoints; no shape expansion in vanilla 26.3.
 pub fn outline_vertices(edges: &[[f64; 6]], camera: glam::DVec3) -> Vec<[f32; 6]> {
     let mut out = Vec::with_capacity(edges.len());
@@ -1124,7 +1130,7 @@ struct Globals {
     hdr_light: [f32; 4],
     /// The display's headroom, an unused lane, world/look and debug (`Hdr::draw_params`).
     hdr_settings: [f32; 4],
-    /// The camera-relative eye fog is measured from: zero but in a mod's world view.
+    /// The view's camera-relative eye, zero but in a mod's world view; w its `merged_spread`.
     view_origin: [f32; 4],
     /// A mod's world view's own (`world_views::ViewCamera`), zero outside one: x -1 when it is
     /// mirrored, else 1; y the clip-space depth its entities come forward; z 1 with a clip plane.
@@ -8756,6 +8762,8 @@ impl Renderer {
         let sun = Vec3::new(0.0, sun_angle.cos(), -sun_angle.sin());
         let (fog_color, fog) = fog_uniform(frame);
         let sky_visible = sky_open(frame);
+        // The window's pixel: a scaled world's is larger, and still far over the raster grid.
+        let merged_spread = merged_spread(views.primary().tan_half_fov, self.config.height);
         let globals = Globals {
             view_proj: jittered.to_cols_array_2d(),
             fog_color,
@@ -8857,7 +8865,7 @@ impl Renderer {
                 f32::from(u8::from(hdr_gain)),
             ],
             hdr_settings,
-            view_origin: [0.0; 4],
+            view_origin: [0.0, 0.0, 0.0, merged_spread],
             world_view: [0.0; 4],
             world_warp: WorldWarp::uniform(frame.world_warp),
         };
@@ -11281,6 +11289,7 @@ impl Renderer {
                 jittered.to_cols_array_2d(),
                 [eye_xyz[0], eye_xyz[1], eye_xyz[2], low_y],
                 [depth_size.width as f32, depth_size.height as f32],
+                merged_spread,
                 eye.is_none(),
                 mesh_occluding,
                 self.own_timing.as_mut(),

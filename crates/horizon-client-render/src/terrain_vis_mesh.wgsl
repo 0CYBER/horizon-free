@@ -94,7 +94,8 @@ fn ms_vis_opaque(
                         select(select(along_w, plane, a1), along_u, a0),
                         select(select(plane, along_u, a1), along_w, a0),
                     );
-                    let pos = vec3<f32>(base + offset) * scale + origin.xyz;
+                    let pos = merged_position(vec3<f32>(base + offset) * scale,
+                        merged_outward(greedy, axis, du, dw), origin.xyz) + origin.xyz;
                     let clip = fade_depth(globals.view_proj * vec4<f32>(pos, 1.0), origin.w);
                     vis_opaque_out.vertices[v_out + corner].clip = clip;
                     clips[corner] = clip;
@@ -115,7 +116,7 @@ fn ms_vis_opaque(
                 if k == 0u {
                     vis_id = vis_mesh_id_raw(page, s.slot, s.packed);
                 }
-                let pos = bitcast<vec3<f32>>(s.c.p) + origin.xyz;
+                let pos = corner_position(s.c, origin.xyz) + origin.xyz;
                 let clip = fade_depth(globals.view_proj * vec4<f32>(pos, 1.0), origin.w);
                 vis_opaque_out.vertices[v_out + k].clip = clip;
                 clips[k] = clip;
@@ -230,7 +231,8 @@ fn ms_vis_cutout(
                         select(select(along_w, plane, a1), along_u, a0),
                         select(select(plane, along_u, a1), along_w, a0),
                     );
-                    let position = vec3<f32>(base + offset) * scale;
+                    let position = merged_position(vec3<f32>(base + offset) * scale,
+                        merged_outward(greedy, axis, du, dw), origin.xyz);
                     let pos = position + origin.xyz;
                     let us = (sel >> (2u * corner)) & 1u;
                     let vs = (sel >> (2u * corner + 1u)) & 1u;
@@ -288,7 +290,7 @@ fn ms_vis_cutout(
             for (var k = 0u; k < 4u; k++) {
                 let s = section_corner(q_base + k);
                 let layer = corner_layer(s.c);
-                let position = bitcast<vec3<f32>>(s.c.p);
+                let position = corner_position(s.c, origin.xyz);
                 let uv = vec2<u32>(s.c.r.x & 0xffffu, s.c.r.x >> 16u);
                 let light = vec2<u32>((s.c.r.y >> 16u) & 0xffu, s.c.r.y >> 24u);
                 let pos = position + origin.xyz;

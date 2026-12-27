@@ -230,6 +230,7 @@ impl Renderer {
                     .or_insert_with(|| Target::new(&self.device, view.size, format))
             };
             let camera = ViewCamera::new(view, frame.camera, frame.depth_far);
+            let tan_half_fov = (view.fov_degrees.to_radians() / 2.0).tan();
             let globals = Globals {
                 view_proj: camera.view_proj.to_cols_array_2d(),
                 inverse_view: camera.view.inverse().to_cols_array_2d(),
@@ -237,10 +238,15 @@ impl Renderer {
                     lists.globals.misc[0],
                     lists.globals.misc[1],
                     camera.aspect,
-                    (view.fov_degrees.to_radians() / 2.0).tan(),
+                    tan_half_fov,
                 ],
                 outline_params: super::outline_params(view.size[0], view.size[1]),
-                view_origin: [camera.offset.x, camera.offset.y, camera.offset.z, 0.0],
+                view_origin: [
+                    camera.offset.x,
+                    camera.offset.y,
+                    camera.offset.z,
+                    super::merged_spread(tan_half_fov, view.size[1]),
+                ],
                 world_view: camera.world_view,
                 // The warp is the screen camera's: a mod's own camera sees the world flat.
                 world_warp: [[0.0; 4]; 2],

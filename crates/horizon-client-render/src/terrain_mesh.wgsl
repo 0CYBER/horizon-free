@@ -139,7 +139,8 @@ fn emit_packed_terrain_quad(
             select(select(along_w, plane, a1), along_u, a0),
             select(select(plane, along_u, a1), along_w, a0),
         );
-        let position = vec3<f32>(base + offset) * scale;
+        let position = merged_position(vec3<f32>(base + offset) * scale,
+            merged_outward(greedy, axis, du, dw), origin.xyz);
 
         let us = (sel >> (2u * corner)) & 1u;
         let vs = (sel >> (2u * corner + 1u)) & 1u;
