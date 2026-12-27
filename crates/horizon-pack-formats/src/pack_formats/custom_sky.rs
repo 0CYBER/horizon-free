@@ -4,22 +4,27 @@
 //! `optifine/sky` has none, and the sky stays vanilla.
 
 use horizon_client_render::resource_source::ResourceSource;
+use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
 use horizon_optifine::sky::{Blend, Conditions, Now, Skies, SkyLayer, Transition};
 
 use horizon_client_render::custom_sky::{self as engine, Draw, Image, SkyLayers, State};
 
-/// The pack's layers, by world, with one texture per layer (`images[i]` for the `i`th layer
-/// over all worlds, in `worlds` order).
+/// The pack's layers, by world, each with its texture's place in `images`. Layers with the same
+/// texture share it.
 #[derive(Default)]
 pub struct CustomSky {
-    worlds: Vec<(i32, Vec<SkyLayer>)>,
+    worlds: Vec<(i32, Vec<(SkyLayer, u16)>)>,
     pub images: Vec<Image>,
 }
 
 /// Textures past this many texels in all are left out (a skybox is a few megapixels at most).
 const TEXEL_BUDGET: u64 = 64 << 20;
+
+/// Layers past this many, over all worlds, are left out: each is looked at every frame, and its texture is
+/// one on the GPU.
+const MAX_LAYERS: usize = 1024;
 
 impl CustomSky {
     /// The custom skies of the overlay at `root`. A layer whose texture does not decode is
@@ -28,9 +33,23 @@ impl CustomSky {
         let skies = Skies::scan(root);
         let mut out = Self::default();
         let mut texels = 0u64;
+        let mut count = 0;
+        let mut left_out = 0;
+        // Each texture is read once; `None` is one that is left out.
+        let mut images: HashMap<String, Option<u16>> = HashMap::new();
         for (world, sky) in skies.worlds {
             let mut layers = Vec::new();
             for layer in sky.layers {
+                if count == MAX_LAYERS {
+                    left_out += 1;
+                    continue;
+                }
+                count += 1;
+                if let Some(&image) = images.get(&layer.source) {
+                    layers.extend(image.map(|image| (layer, image)));
+                    continue;
+                }
+                let mut image = None;
                 match root
                     .read(&layer.source)
                     .map_err(Into::into)
@@ -40,20 +59,26 @@ impl CustomSky {
                         if texels + u64::from(width) * u64::from(height) <= TEXEL_BUDGET =>
                     {
                         texels += u64::from(width) * u64::from(height);
+                        // Under MAX_LAYERS, so it fits.
+                        image = Some(out.images.len() as u16);
                         out.images.push(Image {
                             width,
                             height,
                             rgba,
                         });
-                        layers.push(layer);
                     }
                     Ok(_) => log::warn!("{}: past the custom sky's texture budget", layer.source),
                     Err(e) => log::warn!("{}: {e:#}", layer.source),
                 }
+                images.insert(layer.source.clone(), image);
+                layers.extend(image.map(|image| (layer, image)));
             }
             if !layers.is_empty() {
                 out.worlds.push((world, layers));
             }
+        }
+        if left_out > 0 {
+            log::warn!("custom sky: {left_out} layers past the first {MAX_LAYERS} are left out");
         }
         out
     }
@@ -110,16 +135,7 @@ impl SkyLayers for CustomSky {
             y: conditions.y,
         };
         out.clear();
-        let mut first = 0;
-        let mut found = None;
-        for (w, layers) in &self.worlds {
-            if *w == world {
-                found = Some(layers);
-                break;
-            }
-            first += layers.len();
-        }
-        let Some(layers) = found else {
+        let Some((_, layers)) = self.worlds.iter().find(|(w, _)| *w == world) else {
             state.world = None;
             return;
         };
@@ -130,7 +146,7 @@ impl SkyLayers for CustomSky {
             state.eased.clear();
             state.eased.resize(layers.len(), 0.0);
         }
-        for (i, (layer, eased)) in layers.iter().zip(&mut state.eased).enumerate() {
+        for ((layer, image), eased) in layers.iter().zip(&mut state.eased) {
             let target = if layer.shows(conditions) { 1.0 } else { 0.0 };
             let shown = if snap {
                 *eased = target;
@@ -151,7 +167,7 @@ impl SkyLayers for CustomSky {
                 Mat4::from_axis_angle(Vec3::from_array(layer.axis), turns * std::f32::consts::TAU)
             };
             out.push(Draw {
-                image: (first + i) as u16,
+                image: *image,
                 blend: blend(layer.blend),
                 brightness,
                 rotation,
@@ -237,6 +253,50 @@ mod tests {
         assert!(out.is_empty());
         sky.draws(0, &noon("minecraft:desert"), 0.0, 0.0, &mut state, &mut out);
         assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn layers_share_a_texture_and_stop_at_the_cap() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-custom-sky-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sky = root.join("assets/minecraft/optifine/sky");
+        for world in ["world0", "world1"] {
+            std::fs::create_dir_all(sky.join(world)).unwrap();
+        }
+        for (name, grey) in [("a", 1), ("b", 2)] {
+            let file = std::fs::File::create(sky.join(format!("{name}.png"))).unwrap();
+            let mut encoder = png::Encoder::new(file, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[grey, grey, grey, 255]).unwrap();
+        }
+        let layer = |world: &str, i: usize, name: &str| {
+            std::fs::write(
+                sky.join(format!("{world}/sky{i}.properties")),
+                format!("source=optifine/sky/{name}.png"),
+            )
+            .unwrap();
+        };
+        for i in 1..MAX_LAYERS {
+            layer("world0", i, "a");
+        }
+        for i in 1..=3 {
+            layer("world1", i, "b");
+        }
+        let sky = CustomSky::load(&ResourceSource::directory(root.clone()));
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(sky.images.len(), 2);
+        let (mut state, mut out) = (State::default(), Vec::new());
+        let c = noon("minecraft:plains");
+        sky.draws(0, &c, 0.0, 0.0, &mut state, &mut out);
+        assert_eq!(out.len(), MAX_LAYERS - 1);
+        assert!(out.iter().all(|draw| draw.image == 0));
+        // Only one of the second world's layers is under the cap, and it draws its own texture.
+        sky.draws(1, &c, 0.0, 0.0, &mut state, &mut out);
+        assert_eq!(out.iter().map(|draw| draw.image).collect::<Vec<_>>(), [1]);
+        assert_eq!(sky.images[1].rgba[0], 2);
     }
 
     #[test]
