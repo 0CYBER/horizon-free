@@ -1848,6 +1848,16 @@ struct View<P, R> {
     content: f32,
 }
 
+impl<P: PartialEq, R> View<P, R> {
+    fn page_name(&self, page: P) -> String {
+        self.pages
+            .iter()
+            .find(|p| p.id == page)
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    }
+}
+
 /// What a [`View`] was built for: when any of it changes, the rows are built again.
 #[derive(PartialEq)]
 struct Built<P, R> {
@@ -2277,12 +2287,6 @@ impl<S: Screen> Shell<S> {
             }
             tabs::draw(batch, atlas, strip);
         }
-        let name_of = |page| {
-            view.pages
-                .iter()
-                .find(|p| p.id == page)
-                .map(|p| p.name.clone())
-        };
         let draw_open_bg = sliding.is_none();
         for &(page, rect, part) in &list.places {
             let flags = (
@@ -2293,7 +2297,7 @@ impl<S: Screen> Shell<S> {
             let name = match part {
                 Part::Prev => lang::get(PREVIOUS_PAGE),
                 Part::Next => lang::get(NEXT_PAGE),
-                Part::Tab | Part::Shown => name_of(page).unwrap_or_default(),
+                Part::Tab | Part::Shown => view.page_name(page),
             };
             match (part, &list.strip) {
                 (Part::Tab, _) => page_tab(batch, atlas, rect, &name, flags, cursor, draw_open_bg),
@@ -2779,15 +2783,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         self.drawn = Some(pages);
         let focused = self.focus == Some(Target::Search);
         search_field(&mut self.search, batch, atlas, &cols, cursor, focused);
-        let name_of = |page| {
-            view.pages
-                .iter()
-                .find(|p| p.id == page)
-                .map(|p| p.name.clone())
-        };
         let query = self.search.value.trim();
         let heading = if query.is_empty() {
-            current.and_then(name_of).unwrap_or_default()
+            current.map(|page| view.page_name(page)).unwrap_or_default()
         } else {
             lang::get("Results for \"%s\"").replace("%s", query)
         };
@@ -2803,7 +2801,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             &cols,
             &view.lines,
             self.scroll.amount,
-            |page| name_of(page).unwrap_or_default(),
+            |page| view.page_name(page),
             |batch, i, y| {
                 let row = &view.rows[i];
                 let [rx, ry, rw, rh] = row_rect(row, &cols, y);
