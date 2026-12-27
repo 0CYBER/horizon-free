@@ -2209,6 +2209,9 @@ impl Hook {
     }
 }
 impl RemoteHook {
+    pub(super) fn bounds(&self) -> Aabb {
+        bounds(self.position)
+    }
     pub(super) fn id(&self) -> u32 {
         self.id
     }

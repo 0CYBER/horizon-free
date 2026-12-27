@@ -264,3 +264,63 @@ fn a_dragon_over_the_cell_refuses_the_crystal_and_its_flight_frees_it() {
         "a dragon that flew away does not hold the cell"
     );
 }
+
+/// A leash knot on a fence in the box's upper half (the block there may be anything) is an
+/// entity in it.
+#[test]
+#[ignore = "daily"]
+fn a_leash_knot_over_the_cell_refuses_the_crystal() {
+    let mut resources = None;
+    let mut game = crystal_game("minecraft:obsidian", &mut resources);
+    game.tie_knot([ABOVE[0], ABOVE[1] + 1, ABOVE[2]]);
+    assert_eq!(game.use_item().unwrap(), Some(Hand::Main));
+    assert!(game.crystals.is_empty(), "no crystal under the knot");
+    game.resident_entities.knots.clear();
+    assert_eq!(game.use_item().unwrap(), Some(Hand::Main));
+    assert_eq!(game.crystals.len(), 1, "the knot gone, the crystal fits");
+}
+
+/// The clicking client keeps some of the server's entities in lists of its own, and must
+/// refuse for those too: it would spend a crystal the server did not place.
+#[test]
+#[ignore = "daily"]
+fn the_clicking_client_counts_its_copies_outside_the_entity_lists() {
+    let mut resources = None;
+    let mut game = client_game("minecraft:obsidian", &mut resources);
+    let at = [
+        f64::from(ABOVE[0]) + 0.5,
+        f64::from(ABOVE[1]) + 0.5,
+        f64::from(ABOVE[2]) + 0.5,
+    ];
+    let aside = [at[0] + 3.0, at[1], at[2]];
+    for kind in [
+        "minecraft:leash_knot",
+        "minecraft:interaction",
+        "minecraft:item_display",
+        "minecraft:ominous_item_spawner",
+    ] {
+        for (at, fits) in [(at, false), (aside, true)] {
+            assert!(game.spawn_remote_object(40, kind, at, (0.0, 0.0, 0.0), 0));
+            assert_eq!(game.end_crystal_fits(&top_face_hit()), fits, "{kind}");
+            game.remove_remote_object(40);
+        }
+    }
+    let thrown = Vec3::new(at[0], at[1], at[2]);
+    game.potions
+        .add_remote_thrown(42, "minecraft:splash_potion", thrown, Vec3::ZERO);
+    assert!(!game.end_crystal_fits(&top_face_hit()), "a thrown potion");
+    game.potions.remove_remote_thrown(42);
+    game.end.add_remote_eye(43, at, [0.0; 3]);
+    assert!(!game.end_crystal_fits(&top_face_hit()), "an eye of ender");
+    game.end.remove_remote_eye(43);
+    // This client is entity 7; the other hook is another player's.
+    let hook = Vec3::new(at[0], at[1], at[2]);
+    for owner in [7, 99] {
+        game.spawn_remote_hook(41, [0; 4], hook, Vec3::ZERO, owner);
+        let fits = game.end_crystal_fits(&top_face_hit());
+        assert!(!fits, "the hook of player {owner}");
+        game.clear_remote_hooks();
+        game.remove_fishing_hook(41);
+        assert!(game.end_crystal_fits(&top_face_hit()), "no hook");
+    }
+}

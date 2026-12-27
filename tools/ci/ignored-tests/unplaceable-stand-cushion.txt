@@ -1,4 +1,5 @@
 # An armor stand or cushion item that does not fit fails and ends the click, using prepared vanilla resources.
 horizon-client game::cushions::cushion_drop_tests::an_entity_in_the_way_refuses_the_armor_stand lib daily resources
+horizon-client game::cushions::cushion_drop_tests::an_entity_outside_the_entity_lists_refuses_the_armor_stand lib daily resources
 horizon-client game::cushions::cushion_drop_tests::an_unplaceable_stand_or_cushion_fails lib daily resources
 horizon-client game::remote::tests::sync_parity_tests::an_unplaceable_stand_or_cushion_ends_a_connected_players_click lib daily resources

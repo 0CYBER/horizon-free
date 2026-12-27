@@ -497,3 +497,41 @@ fn an_entity_in_the_way_refuses_the_armor_stand() {
     game.mobs.push(other);
     assert_eq!(used(&mut game), (true, false, 1), "only a spectator");
 }
+
+/// The same check for the kinds kept outside the entity lists: each is in the way while its
+/// box meets the stand's, and only then.
+#[test]
+#[ignore = "daily"]
+fn an_entity_outside_the_entity_lists_refuses_the_armor_stand() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let places = |game: &mut Game<'_>| {
+        game.use_failed = false;
+        let stack = ItemStack::new("minecraft:armor_stand", 1);
+        assert!(game.place_armor_stand(&top_hit(), &stack));
+        let placed = game.armor_stands.len();
+        game.armor_stands.clear();
+        assert_eq!(game.use_failed, placed == 0);
+        placed == 1
+    };
+    let summoned = [
+        ("evoker_fangs", "{}", 0.5),
+        ("ominous_item_spawner", "{item:{id:\"stone\"}}", 0.375),
+        // `AreaEffectCloud.getDimensions`: twice its radius wide.
+        ("area_effect_cloud", "{Radius:2.0f,Duration:600}", 2.25),
+        ("marker", "{}", 0.25),
+    ];
+    for (kind, tag, reach) in summoned {
+        for (off, free) in [(reach - 0.01, false), (reach + 0.01, true)] {
+            let x = AT[0] + off;
+            let summon = format!("summon {kind} {x} {} {} {tag}", AT[1] + 0.1, AT[2]);
+            assert!(game.run_command(&summon), "{summon}");
+            assert_eq!(places(&mut game), free, "{kind} {off} blocks away");
+            assert!(game.run_command(&format!("kill @e[type={kind}]")));
+            assert!(places(&mut game), "{kind} killed");
+        }
+    }
+    let cell = AT.map(|v| v.floor() as i32);
+    game.tie_knot(cell);
+    assert!(!places(&mut game), "a leash knot");
+}
