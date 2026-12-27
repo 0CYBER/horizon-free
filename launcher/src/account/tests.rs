@@ -347,13 +347,17 @@ fn login_with_xbox_signs_in_when_launcher_login_refuses() {
     assert_eq!(finish_sign_in(&ep, ms).unwrap_err(), DOES_NOT_OWN);
 }
 
-fn notch() -> Account {
+fn plain_account(uuid: &str, name: &str) -> Account {
     Account {
-        uuid: UUID.into(),
-        name: "Notch".into(),
+        uuid: uuid.into(),
+        name: name.into(),
         skin: None,
         cape: None,
     }
+}
+
+fn notch() -> Account {
+    plain_account(UUID, "Notch")
 }
 
 /// A signed-in account's secrets: a token good for two hours, and the last ownership answer.
@@ -453,12 +457,7 @@ fn a_partner_whose_renewed_token_wont_save_is_said_so() {
     let (_, ep) = mock(|m| m.partner_profile = true);
     let store = MemoryStore::default();
     let mut accounts = signed_in(&store, &secrets("mc-token", true));
-    let cal = Account {
-        uuid: "c".into(),
-        name: "Cal".into(),
-        skin: None,
-        cape: None,
-    };
+    let cal = plain_account("c", "Cal");
     let expired = Secrets {
         minecraft_expires_at: 0,
         ..secrets("old", true)
@@ -544,12 +543,6 @@ fn a_game_whose_session_file_cannot_be_written_does_not_start() {
 fn splitscreen_gets_the_other_accounts_that_still_hold() {
     let store = MemoryStore::default();
     let mut accounts = signed_in(&store, &secrets("mc-token", true));
-    let other = |name: &str, uuid: &str| Account {
-        uuid: uuid.into(),
-        name: name.into(),
-        skin: None,
-        cape: None,
-    };
     let expired = Secrets {
         minecraft_expires_at: 0,
         ..secrets("old", true)
@@ -559,7 +552,7 @@ fn splitscreen_gets_the_other_accounts_that_still_hold() {
         ("Cal", "c", expired),
         ("Dan", "d", secrets("dan-token", false)),
     ] {
-        accounts.add(&store, other(name, uuid), &s).unwrap();
+        accounts.add(&store, plain_account(uuid, name), &s).unwrap();
     }
     accounts.selected = Some(UUID.into());
     let dir = std::env::temp_dir().join(format!("hz-split-sessions-{}", std::process::id()));
@@ -624,12 +617,7 @@ fn splitscreen_never_hands_over_an_account_sent_back_to_sign_in() {
         sign_in_required: true,
         ..secrets("other-profile-token", true)
     };
-    let eve = Account {
-        uuid: "e".into(),
-        name: "Eve".into(),
-        skin: None,
-        cape: None,
-    };
+    let eve = plain_account("e", "Eve");
     accounts.add(&store, eve, &refused).unwrap();
     accounts.selected = Some(UUID.into());
     let dir = std::env::temp_dir().join(format!("hz-split-refused-{}", std::process::id()));
@@ -818,12 +806,7 @@ fn any_owner_opens_the_gate_and_the_one_who_plays_brings_the_session() {
     let store = MemoryStore::default();
     let mut accounts = signed_in(&store, &secrets("mc-token", true));
     // A second account, no longer in the keychain, plays.
-    accounts.accounts.push(Account {
-        uuid: "other".into(),
-        name: "Alex".into(),
-        skin: None,
-        cape: None,
-    });
+    accounts.accounts.push(plain_account("other", "Alex"));
     accounts.selected = Some("other".into());
     let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
     assert!(pass.session.is_none());
@@ -867,12 +850,7 @@ fn the_game_plays_only_as_an_account_that_owns_it() {
     assert_eq!(pass.session.unwrap().0.name, "Notch");
     assert_eq!(accounts.selected.as_deref(), Some(UUID));
     // Another account plays: Notch owning the game doesn't let it play under a name of its own.
-    accounts.accounts.push(Account {
-        uuid: "other".into(),
-        name: "Alex".into(),
-        skin: None,
-        cape: None,
-    });
+    accounts.accounts.push(plain_account("other", "Alex"));
     accounts.play_as("other").unwrap();
     let refused = launch_for_game(&ep, Some("test-client"), &store, &mut accounts).unwrap_err();
     assert!(refused
@@ -922,12 +900,7 @@ fn the_owner_gate_trusts_this_launch_when_the_save_fails() {
             &serde_json::to_string(&secrets("mc-token", true)).unwrap(),
         )
         .unwrap();
-    accounts.accounts.push(Account {
-        uuid: "other".into(),
-        name: "Alex".into(),
-        skin: None,
-        cape: None,
-    });
+    accounts.accounts.push(plain_account("other", "Alex"));
     let refusing = Refusing(store);
     let refused = launch_for_game(&ep, Some("test-client"), &refusing, &mut accounts).unwrap_err();
     assert!(
@@ -1055,12 +1028,7 @@ fn cancelling_stops_the_wait() {
 fn accounts_keep_secrets_in_the_store_only() {
     let store = MemoryStore::default();
     let mut accounts = Accounts::default();
-    let account = Account {
-        uuid: UUID.into(),
-        name: "Notch".into(),
-        skin: None,
-        cape: None,
-    };
+    let account = notch();
     let secrets = Secrets {
         refresh_token: "r".into(),
         sign_in_required: false,
@@ -1242,12 +1210,7 @@ fn has_owner_asks_the_selected_account_first() {
     accounts
         .add(
             &store,
-            Account {
-                uuid: "other".into(),
-                name: "Other".into(),
-                skin: None,
-                cape: None,
-            },
+            plain_account("other", "Other"),
             &secrets("x-token", false),
         )
         .unwrap();
@@ -1272,12 +1235,7 @@ fn has_owner_asks_later_accounts_lazily() {
                 &serde_json::to_string(&secrets("token", owns)).unwrap(),
             )
             .unwrap();
-        accounts.accounts.push(Account {
-            uuid: uuid.into(),
-            name: uuid.into(),
-            skin: None,
-            cape: None,
-        });
+        accounts.accounts.push(plain_account(uuid, uuid));
     }
     accounts.selected = Some("a".into());
     let reading = Reading(&store, Mutex::default());
@@ -1317,12 +1275,7 @@ fn a_command_is_not_ready_with_a_sign_in_nobody_can_use_after_it() {
 #[test]
 fn session_files_are_private_and_complete() {
     let dir = std::env::temp_dir().join(format!("horizon-launcher-session-{}", std::process::id()));
-    let account = Account {
-        uuid: UUID.into(),
-        name: "Notch".into(),
-        skin: None,
-        cape: None,
-    };
+    let account = notch();
     let secrets = Secrets {
         refresh_token: "r".into(),
         sign_in_required: false,
@@ -1372,12 +1325,7 @@ fn client_id_is_configuration() {
 #[test]
 fn play_as_picks_a_signed_in_account() {
     let mut a = Accounts {
-        accounts: vec![Account {
-            uuid: "abc".into(),
-            name: "Ludo".into(),
-            skin: None,
-            cape: None,
-        }],
+        accounts: vec![plain_account("abc", "Ludo")],
         ..Accounts::default()
     };
     a.play_as("abc").unwrap();
@@ -3470,12 +3418,7 @@ fn a_launch_as_another_account_leaves_the_selected_one() {
     // tokens in the keychain.
     let mut accounts = signed_in(&store, &secrets("mc-token", true));
     let alex = "0f22b7ed5e3d4a2c9bfe2f6f8f1f6a01";
-    accounts.accounts.push(Account {
-        uuid: alex.into(),
-        name: "Alex".into(),
-        skin: None,
-        cape: None,
-    });
+    accounts.accounts.push(plain_account(alex, "Alex"));
     // This launch plays as Alex: it is Alex who is told to sign in again (Notch owning the game
     // doesn't let Alex play), and Notch is still the one `account select` picked.
     let refused = launch_as(&offline(), Some("test-client"), &store, &mut accounts, alex);
@@ -3515,12 +3458,7 @@ fn splitscreen_stops_renewing_other_accounts_once_out_of_time() {
         minecraft_expires_at: 0,
         ..secrets("old", true)
     };
-    let cal = Account {
-        uuid: "c".into(),
-        name: "Cal".into(),
-        skin: None,
-        cape: None,
-    };
+    let cal = plain_account("c", "Cal");
     accounts.add(&store, cal, &expired).unwrap();
     accounts.selected = Some(UUID.into());
     let dir = std::env::temp_dir().join(format!("hz-split-late-{}", std::process::id()));
@@ -3590,14 +3528,8 @@ fn a_launch_saving_late_keeps_sign_ins_and_outs_made_meanwhile() {
     let dir = std::env::temp_dir().join(format!("horizon-launcher-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("accounts.json");
-    let other = |uuid: &str, name: &str| Account {
-        uuid: uuid.into(),
-        name: name.into(),
-        skin: None,
-        cape: None,
-    };
     let mut before = signed_in(&store, &secrets("mc-token", true));
-    before.accounts.push(other("gone", "Leaving"));
+    before.accounts.push(plain_account("gone", "Leaving"));
     before.save_to(&file).unwrap();
     // The launch's copy, with Notch's new skin.
     let mut renewed = Accounts::load_from(&file);
@@ -3605,7 +3537,7 @@ fn a_launch_saving_late_keeps_sign_ins_and_outs_made_meanwhile() {
     // Meanwhile: one account signs out, another signs in.
     let mut now = Accounts::load_from(&file);
     now.accounts.retain(|a| a.uuid != "gone");
-    now.accounts.push(other("new", "Arriving"));
+    now.accounts.push(plain_account("new", "Arriving"));
     now.save_to(&file).unwrap();
     renewed.save_renewed_to(&store, &file).unwrap();
     let saved = Accounts::load_from(&file);
@@ -4330,12 +4262,7 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
         m.owns_game = true;
         m.reject_token = Some("Bearer stale-token".into());
     });
-    let account = Account {
-        uuid: UUID.into(),
-        name: "Notch".into(),
-        skin: None,
-        cape: None,
-    };
+    let account = notch();
     let secrets = Secrets {
         refresh_token: "ms-refresh-1".into(),
         sign_in_required: false,
@@ -4416,11 +4343,7 @@ mod mac_file {
                 .to_string(),
             status.message
         );
-        let other = Account {
-            uuid: "other".into(),
-            name: "Alex".into(),
-            ..notch()
-        };
+        let other = plain_account("other", "Alex");
         accounts
             .add(&store, other, &secrets("other", true))
             .unwrap();
