@@ -1019,16 +1019,23 @@ impl PlayerMotion {
     pub fn apply_saved_attributes(&mut self, saved: Option<&horizon_core::nbt::Tag>) -> Result<()> {
         crate::living_attributes::apply_saved(&mut self.attributes, saved)
     }
-    /// `Player.readAdditionalSaveData`: the movement speed's base is the abilities' walking speed.
-    pub fn set_walking_speed_base(&mut self, speed: f32) -> Result<()> {
+    fn movement_speed_instance(
+        &mut self,
+    ) -> Result<Option<horizon_world::attributes::live::Handle>> {
         let key = self
             .attributes
             .key("minecraft:movement_speed")
             .ok_or("missing movement speed")?;
-        let handle = self
+        Ok(self
             .attributes
             .get_instance(Some(key))
-            .map_err(attribute_error)?
+            .map_err(attribute_error)?)
+    }
+
+    /// `Player.readAdditionalSaveData`: the movement speed's base is the abilities' walking speed.
+    pub fn set_walking_speed_base(&mut self, speed: f32) -> Result<()> {
+        let handle = self
+            .movement_speed_instance()?
             .ok_or("player has no movement speed")?;
         self.attributes
             .edit(&handle, |value, observer| {
@@ -1045,14 +1052,8 @@ impl PlayerMotion {
     /// `ClientPacketListener.handleUpdateAttributes` takes the server's modifiers as sent, so a
     /// client can sprint without it.
     pub fn set_sprint_modifier(&mut self, sprinting: bool) -> Result<()> {
-        let key = self
-            .attributes
-            .key("minecraft:movement_speed")
-            .ok_or("missing movement speed")?;
         let handle = self
-            .attributes
-            .get_instance(Some(key))
-            .map_err(attribute_error)?
+            .movement_speed_instance()?
             .ok_or("player has no movement speed")?;
         let modifier = Modifier::new(
             "minecraft:sprinting",
@@ -1160,17 +1161,9 @@ impl PlayerMotion {
         result
     }
     fn remove_frost(&mut self) -> Result<()> {
-        let key = self
-            .attributes
-            .key("minecraft:movement_speed")
-            .ok_or("missing movement speed")?;
         // Native removeFrost obtains the instance even when no modifier exists.
         // Pure value lookup would miss lazy creation and its pending updates.
-        if let Some(handle) = self
-            .attributes
-            .get_instance(Some(key))
-            .map_err(attribute_error)?
-        {
+        if let Some(handle) = self.movement_speed_instance()? {
             self.attributes
                 .edit(&handle, |value, observer| {
                     value.remove("minecraft:powder_snow", observer)
