@@ -206,10 +206,6 @@ public final class VanillaChunkGenerationOracle {
             }
             e.printStackTrace();
         });
-        String mode = args[0];
-        Path out = Path.of(args[1]);
-        long seed = Long.parseLong(args[2]);
-        String dimension = args[3];
         // HORIZON_DATAPACKS: a world's datapacks folder, every pack in it enabled after vanilla in name order.
         String datapacks = System.getenv("HORIZON_DATAPACKS");
         var repo = datapacks == null ? ServerPacksSource.createVanillaTrustedRepository()
@@ -229,6 +225,35 @@ public final class VanillaChunkGenerationOracle {
         staticTags.forEach(Registry.PendingTags::apply);
         components.forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
         RegistryAccess access = loaded.layers().compositeAccess();
+        RegistryAccess.Frozen dimensions = null;
+        if (datapacks != null) {
+            var dimensionLookups = TagLoader.buildUpdatedLookups(layers.replaceFrom(RegistryLayer.WORLD, world).getAccessForLoading(RegistryLayer.DIMENSIONS), staticTags);
+            dimensions = RegistryDataLoader.load(resources, dimensionLookups, RegistryDataLoader.DIMENSION_REGISTRIES, Runnable::run).join();
+        }
+        // Keep the expensive registry bootstrap, but construct a new world for every request.
+        // Never overlap worlds: OracleLevel and OracleCache hold the current world's fields.
+        if (args[0].equals("batch")) {
+            for (int i = 1; i < args.length;) {
+                int count = Integer.parseInt(args[i++]);
+                String order = args[i++], flat = args[i++];
+                generate(Arrays.copyOfRange(args, i, i + count), resources, world, access, dimensions,
+                    order.isEmpty() ? System.getenv("HORIZON_ORDER") : order,
+                    flat.isEmpty() ? System.getenv("HORIZON_FLAT") : flat);
+                i += count;
+            }
+        } else {
+            generate(args, resources, world, access, dimensions, System.getenv("HORIZON_ORDER"), System.getenv("HORIZON_FLAT"));
+        }
+        resources.close();
+        System.exit(0);
+    }
+
+    private static void generate(String[] args, MultiPackResourceManager resources, RegistryAccess.Frozen world,
+            RegistryAccess access, RegistryAccess dimensions, String orderPath, String flatPreset) throws Exception {
+        String mode = args[0];
+        Path out = Path.of(args[1]);
+        long seed = Long.parseLong(args[2]);
+        String dimension = args[3];
         net.minecraft.core.Holder<NoiseGeneratorSettings> settings = world.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(switch (dimension) {
             case "the_nether" -> NoiseGeneratorSettings.NETHER;
             case "the_end" -> NoiseGeneratorSettings.END;
@@ -242,9 +267,7 @@ public final class VanillaChunkGenerationOracle {
         };
         // A pack's level stem (dimension/<id>.json) stands in for the preset's, as when a world is
         // created with the pack: its generator's biome source and noise settings.
-        if (datapacks != null) {
-            var dimensionLookups = TagLoader.buildUpdatedLookups(layers.replaceFrom(RegistryLayer.WORLD, world).getAccessForLoading(RegistryLayer.DIMENSIONS), staticTags);
-            var dimensions = RegistryDataLoader.load(resources, dimensionLookups, RegistryDataLoader.DIMENSION_REGISTRIES, Runnable::run).join();
+        if (dimensions != null) {
             var stemKey = ResourceKey.create(Registries.LEVEL_STEM, net.minecraft.resources.Identifier.withDefaultNamespace(dimension));
             var stem = dimensions.lookupOrThrow(Registries.LEVEL_STEM).get(stemKey);
             if (stem.isPresent() && stem.get().value().generator() instanceof NoiseBasedChunkGenerator noise) {
@@ -259,7 +282,6 @@ public final class VanillaChunkGenerationOracle {
         };
         // HORIZON_FLAT: a flat_level_generator_preset id. The overworld is then that superflat world
         // (FlatLevelSource), with the random state ChunkMap makes for a generator without noise.
-        String flatPreset = System.getenv("HORIZON_FLAT");
         var flat = flatPreset == null ? null : world.lookupOrThrow(Registries.FLAT_LEVEL_GENERATOR_PRESET)
             .getOrThrow(ResourceKey.create(Registries.FLAT_LEVEL_GENERATOR_PRESET, net.minecraft.resources.Identifier.parse(flatPreset)))
             .value().settings();
@@ -302,6 +324,7 @@ public final class VanillaChunkGenerationOracle {
         OracleCache.state = state;
         OracleCache.random = randomState;
         OracleCache.generator = generator;
+        OracleLevel.nextEntityId = 0;
         OracleLevel.seed = seed;
         OracleLevel.access = access;
         OracleLevel.type = dimensionType;
@@ -364,7 +387,7 @@ public final class VanillaChunkGenerationOracle {
             };
         };
         Runnable noop = () -> {};
-        try (var w = new PrintWriter(Files.newBufferedWriter(out, StandardCharsets.UTF_8))) {
+        try (storage; var w = new PrintWriter(Files.newBufferedWriter(out, StandardCharsets.UTF_8))) {
             if (mode.equals("random")) {
                 // diagnostics: first floats after setFeatureSeed for chunk X0,Z0 (args 4..) index step
                 int cx = Integer.parseInt(args[4]), cz = Integer.parseInt(args[5]), idx = Integer.parseInt(args[6]), step = Integer.parseInt(args[7]);
@@ -512,8 +535,8 @@ public final class VanillaChunkGenerationOracle {
             }
             // HORIZON_ORDER: a file of "x z" lines, the chunks to decorate in that order (default: row-major).
             List<int[]> order = new ArrayList<>();
-            if (System.getenv("HORIZON_ORDER") != null) {
-                for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(System.getenv("HORIZON_ORDER")))) {
+            if (orderPath != null) {
+                for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(orderPath))) {
                     String[] t = line.trim().split("\\s+");
                     if (t.length == 2) order.add(new int[]{Integer.parseInt(t[0]), Integer.parseInt(t[1])});
                 }
@@ -584,8 +607,6 @@ public final class VanillaChunkGenerationOracle {
             }
             }
         }
-        storage.close();
-        System.exit(0);
     }
 
     private static String canonicalOf(net.minecraft.nbt.Tag tag) {

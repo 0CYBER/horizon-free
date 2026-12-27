@@ -189,7 +189,9 @@ def main():
                   'compile-rust', timeout=3600)
     binary = target_dir('fast') / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
     # One worker thread: the chunks decorated in a fixed order (see above).
-    vanilla_server = ['java', '-Xmx2g', '-Dmax.bg.threads=1', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui']
+    # These short-lived JVMs exit as soon as the world is ready. Avoid spending
+    # their startup compiling hot methods for a long-running server.
+    vanilla_server = ['java', '-Xmx2g', '-XX:TieredStopAtLevel=1', '-Dmax.bg.threads=1', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui']
     horizon_server = [binary, '--resources', RESOURCES, '--dedicated', '--nogui']
     os.environ.update(lab.game_env())
     cached = vanilla_cache(lock, vanilla_server, dependencies)
@@ -199,13 +201,17 @@ def main():
         name = f'vanilla-{seed}-{world}'
         return world_spawn(vanilla_server, build / name, seed, name)
 
-    def vanilla_spawn(seed, horizon):
+    def one(seed):
+        t0 = time.time()
+        # Separate directories, ports and processes. Only retries need Horizon's answer.
+        horizon_run = horizons.submit(world_spawn, horizon_server, build / f'horizon-{seed}', seed, f'horizon-{seed}')
         record = cached and cached(seed)
         if record and record.exists():
             reused.append(seed)
             spawn = tuple(json.loads(record.read_text()))
         else:
             spawn = new_vanilla_spawn(seed, 1)
+        horizon = horizon_run.result()
         first = spawn
         if first != horizon:
             spawns = [first]
@@ -220,16 +226,10 @@ def main():
             temporary = record.with_suffix(f'.{os.getpid()}.tmp')
             temporary.write_text(json.dumps(spawn))
             temporary.replace(record)
-        return spawn
-
-    def one(seed):
-        t0 = time.time()
-        b = world_spawn(horizon_server, build / f'horizon-{seed}', seed, f'horizon-{seed}')
-        a = vanilla_spawn(seed, b)
-        return seed, a, b, time.time() - t0
+        return seed, spawn, horizon, time.time() - t0
 
     spawn_diffs = []
-    with ThreadPoolExecutor(args.jobs) as pool:
+    with ThreadPoolExecutor(args.jobs) as horizons, ThreadPoolExecutor(args.jobs) as pool:
         for seed, a, b, took in pool.map(one, all_seeds):
             ok = a == b
             if not ok:

@@ -75,8 +75,33 @@ public final class VanillaTreeFeatureOracle {
    return Block.getId(Blocks.AIR.defaultBlockState());
   }
  }
+ // Many features start from the same layered terrain. Cache only the pristine
+ // sections, never a chunk that has been handed to a feature. Positions matter
+ // for the holes, obstacles, boxes and individual overrides.
+ private record TerrainKey(ChunkPos pos, JsonArray layers, JsonArray boxes, JsonArray states,
+                           int holeMod, int holeState, int obstacleMod, int obstacleState, int obstacleMin) {}
+ private static final class Template {
+  final LevelChunkSection[] sections=new LevelChunkSection[HEIGHT/16];
+  final int[] ids=new int[HEIGHT*256];
+  Template(ChunkPos cp,Terrain terrain){
+   for(int s=0;s<sections.length;s++){
+    var section=sections[s]=new LevelChunkSection(Chunks.FACTORY);
+    for(int ly=0;ly<16;ly++)for(int lz=0;lz<16;lz++)for(int lx=0;lx<16;lx++){
+     int y=s*16+ly;
+     int id=terrain.at(cp.x()*16+lx,MIN_Y+y,cp.z()*16+lz);
+     ids[y*256+lz*16+lx]=id;
+     var state=Block.stateById(id);
+     if(!state.isAir()||!state.is(Blocks.AIR))section.setBlockState(lx,ly,lz,state,false);
+    }
+   }
+  }
+ }
+ private static final Map<TerrainKey,Template> templates=new LinkedHashMap<>(128,0.75f,true){
+  @Override protected boolean removeEldestEntry(Map.Entry<TerrainKey,Template> eldest){return size()>128;}
+ };
  private static final class World implements InvocationHandler {
   final JsonObject f;final PrintWriter out;final Terrain terrain;final Map<ChunkPos,ProtoChunk> chunks=new HashMap<>();final Map<BlockPos,BeehiveBlockEntity> hives=new HashMap<>();final Map<BlockPos,ChestBlockEntity> chests=new HashMap<>();final Map<BlockPos,SpawnerBlockEntity> spawners=new HashMap<>();
+  final Map<ChunkPos,int[]> initial=new HashMap<>();
   final RandomSource shapeRandom=RandomSource.create(0);
   World(JsonObject f,PrintWriter out){this.f=f;this.out=out;this.terrain=new Terrain(f);}
   ProtoChunk chunk(int cx,int cz){
@@ -84,8 +109,11 @@ public final class VanillaTreeFeatureOracle {
     var chunk=new ProtoChunk(cp,UpgradeData.EMPTY,LevelHeightAccessor.create(MIN_Y,HEIGHT),Chunks.FACTORY,null){
      @Override public void markPosForPostProcessing(BlockPos position){out.println("post "+xyz(position));super.markPosForPostProcessing(position);}
     };
-    for(int s=0;s<HEIGHT/16;s++){var section=chunk.getSection(s);for(int ly=0;ly<16;ly++)for(int lz=0;lz<16;lz++)for(int lx=0;lx<16;lx++){
-     var state=Block.stateById(terrain.at(cx*16+lx,MIN_Y+s*16+ly,cz*16+lz));if(!state.isAir()||!state.is(Blocks.AIR))section.setBlockState(lx,ly,lz,state,false);}}
+    var key=new TerrainKey(cp,f.getAsJsonArray("layers"),f.getAsJsonArray("boxes"),f.getAsJsonArray("states"),
+                           terrain.holeMod,terrain.holeState,terrain.obstacleMod,terrain.obstacleState,terrain.obstacleMin);
+    var template=templates.computeIfAbsent(key,k->new Template(cp,terrain));
+    for(int i=0;i<template.sections.length;i++)chunk.getSections()[i]=template.sections[i].copy();
+    initial.put(cp,template.ids);
     return chunk;
    });
   }
@@ -187,10 +215,10 @@ public final class VanillaTreeFeatureOracle {
     out.println("next "+random.nextLong());
     var keys=new ArrayList<>(handler.chunks.keySet());keys.sort(Comparator.<ChunkPos>comparingInt(ChunkPos::x).thenComparingInt(ChunkPos::z));
     var changes=new TreeMap<BlockPos,Integer>(Comparator.<BlockPos>comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getY).thenComparingInt(BlockPos::getZ));
-    for(var key:keys){var chunk=handler.chunks.get(key);
+    for(var key:keys){var chunk=handler.chunks.get(key);var initial=handler.initial.get(key);
      for(int y=MIN_Y;y<MIN_Y+HEIGHT;y++)for(int lz=0;lz<16;lz++)for(int lx=0;lx<16;lx++){
       int x=key.x()*16+lx,z=key.z()*16+lz;int id=Block.getId(chunk.getSection((y-MIN_Y)>>4).getBlockState(lx,y&15,lz));
-      if(id!=handler.terrain.at(x,y,z))changes.put(new BlockPos(x,y,z),id);
+      if(id!=initial[(y-MIN_Y)*256+lz*16+lx])changes.put(new BlockPos(x,y,z),id);
      }}
     for(var e:changes.entrySet())out.println("final "+xyz(e.getKey())+" "+e.getValue());
     out.println("end");

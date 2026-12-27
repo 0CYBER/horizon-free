@@ -22,10 +22,10 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 
 /** Actual chunk decoration, with structures disabled and traced feature sinks. */
 public final class VanillaDecorationOracle {
-    private static final class Stop extends RuntimeException {}
     public static void main(String[] args) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();
         Path dir=Path.of(args[1]);
+        var failure = new DecorationFailure();
         var contextMethod=VanillaPlacementOracle.class.getDeclaredMethod("context",JsonObject.class);contextMethod.setAccessible(true);
         var settingsConstructor=BiomeGenerationSettings.class.getDeclaredConstructor(HolderSet.class,List.class);settingsConstructor.setAccessible(true);
         var getter=ChunkGenerator.class.getDeclaredField("generationSettingsGetter");getter.setAccessible(true);
@@ -50,7 +50,7 @@ public final class VanillaDecorationOracle {
                         public boolean place(WorldGenLevel w,ChunkGenerator g,RandomSource r,BlockPos p){
                             out.println("feature "+id+" "+p.getX()+" "+p.getY()+" "+p.getZ());
                             out.println("draw "+r.nextLong()+" "+r.nextInt(17)+" "+Integer.toHexString(Float.floatToRawIntBits(r.nextFloat()))+" "+Long.toHexString(Double.doubleToRawLongBits(r.nextDouble())));
-                            if(calls[0]++==f.get("feature_fail").getAsInt())throw new Stop();
+                            if(calls[0]++==f.get("feature_fail").getAsInt())throw failure.stop();
                             return f.get("return_mode").getAsInt()==0||(f.get("return_mode").getAsInt()==2&&id%2==0);
                         }
                     };
@@ -93,16 +93,16 @@ public final class VanillaDecorationOracle {
                     case "getMinY"->min;case "getHeight"->height;case "getSeaLevel"->63;
                     case "getMinSectionY"->InvocationHandler.invokeDefault(proxy,method,values);
                     case "getSeed"->f.get("seed").getAsLong();case "registryAccess"->access;
-                    case "getChunk"->{int x=(Integer)values[0],z=(Integer)values[1];out.println("chunk "+x+" "+z);if(chunksRead[0]++==f.get("chunk_fail").getAsInt())throw new Stop();var chunk=chunks.get(new ChunkPos(x,z));if(chunk==null)throw new AssertionError("missing chunk");yield chunk;}
-                    case "setCurrentlyGenerating"->{String label=values[0]==null?"none":((Supplier<?>)values[0]).get().toString();out.println("generating "+label);if(notifications[0]++==f.get("notify_fail").getAsInt())throw new Stop();yield null;}
-                    case "getBiome"->{var p=(BlockPos)values[0];int id=Math.floorMod(p.getX()*31+p.getY()*7+p.getZ()*17+f.get("biome_offset").getAsInt(),biomeCount+1);out.println("biome "+p.getX()+" "+p.getY()+" "+p.getZ()+" "+id);if(queries[0]++==f.get("query_fail").getAsInt())throw new Stop();yield holders.get(id);}
+                    case "getChunk"->{int x=(Integer)values[0],z=(Integer)values[1];out.println("chunk "+x+" "+z);if(chunksRead[0]++==f.get("chunk_fail").getAsInt())throw failure.stop();var chunk=chunks.get(new ChunkPos(x,z));if(chunk==null)throw new AssertionError("missing chunk");yield chunk;}
+                    case "setCurrentlyGenerating"->{String label=values[0]==null?"none":((Supplier<?>)values[0]).get().toString();out.println("generating "+label);if(notifications[0]++==f.get("notify_fail").getAsInt())throw failure.stop();yield null;}
+                    case "getBiome"->{var p=(BlockPos)values[0];int id=Math.floorMod(p.getX()*31+p.getY()*7+p.getZ()*17+f.get("biome_offset").getAsInt(),biomeCount+1);out.println("biome "+p.getX()+" "+p.getY()+" "+p.getZ()+" "+id);if(queries[0]++==f.get("query_fail").getAsInt())throw failure.stop();yield holders.get(id);}
                     default->throw new AssertionError(method);
                 });
                 var manager=new StructureManager(world,new WorldOptions(f.get("seed").getAsLong(),false,false),null);
                 for(int repeat=0;repeat<2;repeat++) {
                     calls[0]=queries[0]=notifications[0]=chunksRead[0]=0;
                     try {generator.applyBiomeDecoration(world,chunks.get(cp),manager);out.println("decorate ok");}
-                    catch(Stop|net.minecraft.ReportedException error){out.println("decorate error");}
+                    catch(net.minecraft.ReportedException error){out.println("decorate error");}
                 }
             }
         }

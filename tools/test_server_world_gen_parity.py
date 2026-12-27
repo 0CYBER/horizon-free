@@ -29,6 +29,7 @@ Horizon generates the normal, flat, amplified, large-biome and single-biome pres
 pack's namespaced preset contributes its complete set of dimensions; a disabled preset falls back
 to normal. `debug_all_block_states` isn't tested.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -276,13 +277,17 @@ def main():
                                                   cwd=lab.ROOT, text=True))
     binary = Path(metadata['target_directory']) / 'fast' / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
     dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
-    vanilla_server = ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main',
+    # Each server exits just after startup. Stop at the JVM's first compilation tier.
+    vanilla_server = ['java', '-Xmx2g', '-XX:TieredStopAtLevel=1', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main',
                       'nogui']
     horizon_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     vanilla, horizon = [], []
-    for case in CASES:
-        vanilla += run_case('vanilla', vanilla_server, build, case, data_format)
-        horizon += run_case('horizon', horizon_server, build, case, data_format)
+    # Overlap the two servers, keeping each side's starts (including reopens) in order.
+    with ThreadPoolExecutor(1) as pool:
+        for case in CASES:
+            other = pool.submit(run_case, 'horizon', horizon_server, build, case, data_format)
+            vanilla += run_case('vanilla', vanilla_server, build, case, data_format)
+            horizon += other.result()
     (build / 'vanilla.txt').write_text('\n'.join(vanilla) + '\n', encoding='utf-8')
     (build / 'horizon.txt').write_text('\n'.join(horizon) + '\n', encoding='utf-8')
     if vanilla != horizon:

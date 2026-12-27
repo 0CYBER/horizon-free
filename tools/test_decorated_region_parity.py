@@ -28,7 +28,6 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 
 try:
     from . import lab, test_chunk_generation_parity as cg
@@ -71,10 +70,10 @@ def vanilla_order(binary, cx, cz, view):
     return [tuple(map(int, line.split())) for line in out.splitlines()]
 
 
-def structure_sites(oracle, binary):
+def structure_sites(oracle):
     sites = []
-    for seed in STRUCTURE_SEEDS:
-        starts = cg.scan(oracle, binary, seed, 'overworld', SCAN_RADIUS)
+    scans = cg.scans(oracle, [(seed, 'overworld', SCAN_RADIUS) for seed in STRUCTURE_SEEDS])
+    for seed, starts in zip(STRUCTURE_SEEDS, scans, strict=True):
         for kind in STRUCTURES:
             found = sorted((abs(cx) + abs(cz), name, cx, cz) for name, cx, cz, _ in starts if kind in name)
             if found:
@@ -91,14 +90,15 @@ def main():
     parser.add_argument('--no-structures', action='store_true', help='skip the scanned structure sites')
     args = parser.parse_args()
     os.environ['HORIZON_PHASE'] = 'full'
-    oracle = cg.Oracle()
+    build = build_dir()
+    oracle = cg.Oracle(build)
     binary = cg.rust_binary()
     names = cg.state_names()
-    build = build_dir()
-    sites = list(SITES) + ([] if args.no_structures else structure_sites(oracle, binary))
+    sites = list(SITES) + ([] if args.no_structures else structure_sites(oracle))
     if args.filter:
         sites = [s for s in sites if re.search(args.filter, s[1])]
     totals, started = Counter(), time.time()
+    jobs = []
     for seed, label, cx, cz in sites:
         # The player's tickets reach `view`; the chunks they get decorated reach
         # view + 3, so every chunk within view + 2 has its whole neighbourhood decorated.
@@ -107,28 +107,16 @@ def main():
         tag = f'{seed}-{cx}-{cz}-v{args.view}'
         order = build / f'order-{tag}.txt'
         order.write_text(''.join(f'{x} {z}\n' for x, z in vanilla_order(binary, cx, cz, args.view)))
-        env = dict(os.environ, HORIZON_ORDER=str(order))
-        vanilla_path, rust_path = build / f'vanilla-{tag}.txt', build / f'rust-{tag}.txt'
-        t0 = time.time()
-        saved = dict(os.environ)
-        os.environ.update(env)
-        try:
-            with ThreadPoolExecutor(2) as pool:
-                rust_run = pool.submit(cg.run_rust, binary, rust_path, seed, 'overworld', [rect])
-                oracle.run(vanilla_path, ['dump', seed, 'overworld', rect])
-                stderr = rust_run.result()
-        finally:
-            os.environ.clear()
-            os.environ.update(saved)
+        jobs.append(cg.Dump(tag, seed, 'overworld', [rect], order=order))
+    for (seed, label, cx, cz), (vanilla, rust, stderr) in zip(sites, cg.dumps(oracle, binary, jobs), strict=True):
         for line in stderr.splitlines()[:3]:
             print('  horizon:', line)
-        vanilla, rust = cg.parse(vanilla_path), cg.parse(rust_path)
         counts = cg.compare(vanilla, rust, names, f'{label} ({seed})', limit=args.limit)
         totals.update(dict(zip(['chunks', 'blocks', 'biomes', 'entities'], counts)))
         totals['compared'] += len(vanilla)
         ticks = sum(len(c['t']) for c in vanilla.values())
         print(f'{label} (seed {seed}, chunk {cx},{cz}): {len(vanilla)} chunks, {ticks} scheduled ticks, differing chunks {counts[0]} '
-              f'(blocks {counts[1]}, biome cells {counts[2]}, block entities {counts[3]}); {time.time() - t0:.0f}s', flush=True)
+              f'(blocks {counts[1]}, biome cells {counts[2]}, block entities {counts[3]})', flush=True)
     print(f'Compared {totals["compared"]} chunks at {len(sites)} sites in {time.time() - started:.0f}s')
     print(f'Differences: {totals["chunks"]} chunks, {totals["blocks"]} blocks, {totals["biomes"]} biome cells, {totals["entities"]} block entities')
     if totals['chunks']:
