@@ -1456,7 +1456,15 @@ class PrebuiltGameCacheTests(unittest.TestCase):
                 runs_on = job["runs-on"]
                 if runs_on == "${{ matrix.os }}":
                     runs_on = {entry["os"] for entry in job["strategy"]["matrix"]["include"]}
-                self.assertLessEqual(set([runs_on] if isinstance(runs_on, str) else runs_on), self.HOSTED, where)
+                if name == "sdk-publish.yml":
+                    if job_name == "index":
+                        self.assertEqual(runs_on, "blacksmith-32vcpu-ubuntu-2404")
+                        self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "issues": "read"})
+                        self.assertNotIn("secrets.", str(job))
+                    else:
+                        self.assertEqual(runs_on, "ubuntu-latest", where)
+                else:
+                    self.assertLessEqual(set([runs_on] if isinstance(runs_on, str) else runs_on), self.HOSTED, where)
                 self.assertFalse(any(word in str(job.get("env", {})) for word in self.WORDS), where)
                 for step in job["steps"]:
                     if "uses" in step:
