@@ -59,9 +59,10 @@ maintainers' vanilla data.
   executes the Blacksmith-built Linux archive against the private resources, so Blacksmith is trusted for the
   archive's contents, not only for producing the release bytes.
 
-- **SDK index**: `sdk-publish.yml` builds the API source, compares the compiled layouts and checks the archives on
-  `blacksmith-32vcpu-ubuntu-2404` after the platform builds. Its token only reads, and it has no signing credentials
-  or shared build cache. This runner produces the SDK release candidate, so it is trusted for the contents just as
+- **SDK index**: Alongside the platform builds, `prebuilt-game-build.yml` generates the API archive and builds
+  the comparison tool and wire layouts on `blacksmith-8vcpu-ubuntu-2404`. After the builds, `sdk-publish.yml` compares the layouts
+  and checks the archives on `blacksmith-16vcpu-ubuntu-2404`. Both jobs have read-only tokens, no signing
+  credentials and no shared build cache. They produce the SDK release candidate, so they are trusted for the contents just as
   the platform builders are. Signing, verification and publication stay on GitHub's runners.
 
 - **Native Clippy**: `checks` lints `horizon-client --no-default-features`, `horizon-threads`, `horizon-perf-format`,

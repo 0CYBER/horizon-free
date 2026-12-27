@@ -58,6 +58,60 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: |
           python3 tools/ci/nightly.py sdk-optional-legs "$COMMIT" >> "$GITHUB_OUTPUT"
+  # No platform archives are needed to generate the API or compile the two wire layouts.
+  inputs:
+    needs: fresh
+    if: needs.fresh.outputs.needed == 'true'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          targets: wasm32-unknown-unknown
+      - name: Package the complete generated API source
+        run: |
+          mkdir -p "$RUNNER_TEMP/inputs"
+          echo "phase api-source-build start $(date -u +%T)"
+          python3 tools/sdk_api_source.py build "$RUNNER_TEMP/api-source"
+          echo "phase api-source-build end, api-source-archive start $(date -u +%T)"
+          python3 tools/sdk_api_source.py archive "$RUNNER_TEMP/api-source" "$RUNNER_TEMP/inputs/api-source.tar.xz"
+          echo "phase api-source-archive end $(date -u +%T)"
+      - name: Build the surface comparison tool
+        run: |
+          cargo build --locked --release -q -p horizon-stage --bin horizon-stage
+          cp target/release/horizon-stage "$RUNNER_TEMP/inputs/"
+      - name: Compile wire layouts for the current SDK pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          previous=$(python3 tools/ci/nightly.py sdk-previous "$COMMIT" previous-surface.json previous-calls.json)
+          unset GH_TOKEN
+          if [[ -n "$previous" ]]; then
+            work="$RUNNER_TEMP/inputs/$previous"
+            mkdir -p "$work"
+            python3 tools/ci/surface_report.py --sdk-layouts "$previous" "$work"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-inputs-${{ inputs.commit }}
+          path: ${{ runner.temp }}/inputs
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
   build:
     needs: fresh
     if: needs.fresh.outputs.needed == 'true'

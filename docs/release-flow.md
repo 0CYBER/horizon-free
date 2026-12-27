@@ -281,8 +281,11 @@ The mod SDK of a Nightly is built inside `nightly build`, for the exact main com
    also uploads `sdk-timings-<leg>` (3 days), the `cargo rustc --timings` report of its SDK build, apart from the
    SDK's own artifact: cargo fails a build that can't write the report, so a published SDK's build never makes one. The surface export reuses the `horizon-stage` that
    staging built (`target/prebuilt/tools`).
-2. After the game build (including its smoke test), `sdk-publish.yml` gathers identical build data and surfaces,
-   builds the generated API source, writes `sdk.json`, and checks every slice's commit, host, side, compiler,
+   Alongside the platform builds, a read-only job prepares the generated API source, surface comparison tool and
+   compiled wire layouts in a same-run artifact named for this commit. The layouts are filed under the previous SDK's full commit.
+2. After the game build (including its smoke test), `sdk-publish.yml` gathers identical build data and surfaces
+   and checks the previous SDK again. If another SDK has appeared or either layout is missing, it rebuilds
+   the pair for the comparison. It writes `sdk.json` and checks every slice's commit, host, side, compiler,
    checksums and exact carried registry patches. Publication requires a successful `checks` push run and a
    green [hosted parity full run](ci-runners.md#the-nightlys-gate) on that exact main SHA, no open `release-blocker`, and `RELEASES_PAUSED` unset.
 3. Only the signing job uses the existing protected, main-only `release` environment. It checks out only the

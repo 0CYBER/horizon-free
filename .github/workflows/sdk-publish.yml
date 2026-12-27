@@ -25,10 +25,10 @@ env:
   TAG: sdk-${{ inputs.commit }}
   COMMIT: ${{ inputs.commit }}
 jobs:
-  # This read-only job builds the API source, compiled layouts, surface tool and xtask. No shared cache.
+  # This read-only job runs the prepared surface tool and builds xtask. No shared cache.
   # Signing, verification and publication stay on GitHub's runners.
   index:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 60
     permissions:
       contents: read
@@ -54,7 +54,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: ${{ steps.rust.outputs.version }}
-          targets: wasm32-unknown-unknown
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sdk-leg-*
@@ -65,13 +64,12 @@ jobs:
           echo "phase gather start $(date -u +%T)"
           python3 tools/prebuilt_game.py gather legs dist
           echo "phase gather end $(date -u +%T)"
-      - name: Package the complete generated API source
-        run: |
-          echo "phase api-source-build start $(date -u +%T)"
-          python3 tools/sdk_api_source.py build "$RUNNER_TEMP/api-source"
-          echo "phase api-source-build end, api-source-archive start $(date -u +%T)"
-          python3 tools/sdk_api_source.py archive "$RUNNER_TEMP/api-source" dist/api-source.tar.xz
-          echo "phase api-source-archive end $(date -u +%T)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-inputs-${{ inputs.commit }}
+          path: ${{ runner.temp }}/inputs
+      - name: Include this commit's generated API source
+        run: mv "$RUNNER_TEMP/inputs/api-source.tar.xz" dist/
       - name: Compare with the previous authenticated SDK surface
         id: previous
         env:
@@ -89,13 +87,19 @@ jobs:
             fi
             # Match the PR gate. A call's compiled layout can change even when its source is identical.
             unset GH_TOKEN
-            work=$(mktemp -d)
-            python3 tools/ci/surface_report.py --sdk-layouts "$previous" "$work"
+            # A different SDK may have published during the builds. Use only a complete pair
+            # for the predecessor just authenticated, otherwise compile against it now.
+            work="$RUNNER_TEMP/inputs/$previous"
+            if [[ ! -s "$work/base-layouts.json" || ! -s "$work/head-layouts.json" ]]; then
+              work=$(mktemp -d)
+              python3 tools/ci/surface_report.py --sdk-layouts "$previous" "$work"
+            fi
             layouts=()
             if [[ -f "$work/base-layouts.json" ]]; then
               layouts=(--layouts "$work/base-layouts.json" "$work/head-layouts.json")
             fi
-            cargo run --locked --release -q -p horizon-stage --bin horizon-stage -- surface-diff \
+            chmod +x "$RUNNER_TEMP/inputs/horizon-stage"
+            "$RUNNER_TEMP/inputs/horizon-stage" surface-diff \
               previous-surface.json dist/surface.json --calls previous-calls.json dist/calls.json \
               "${layouts[@]}" --notes crates/horizon-mod-vocab/changes \
               --base-notes base/crates/horizon-mod-vocab/changes --since-sdk --json surface-diff.json | tee -a "$GITHUB_STEP_SUMMARY"
