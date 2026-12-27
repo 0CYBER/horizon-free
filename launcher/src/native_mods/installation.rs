@@ -276,7 +276,9 @@ mod tests {
             &dir,
             |attempt| attempt().map_err(|e| e.to_string()),
             || {
-                fs::write(&partial, "blocked").unwrap();
+                // A folder with a file in it: Windows lets a rename replace a plain file.
+                fs::create_dir(&partial).unwrap();
+                fs::write(partial.join("blocked"), "").unwrap();
                 Err("publication failed".into())
             },
         )
