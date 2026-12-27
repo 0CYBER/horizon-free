@@ -31,10 +31,11 @@
 //!   step for the portable mods, as the launcher's "Import modpack" runs it.
 //!   A jar that is only a data pack goes to the profile's packs for new worlds
 //!   (`<work>/home/new-world-datapacks/`), not through the carry.
-//! - `upgrade-datapack <pack> <out> | --world <world>`: a 26.2 data pack
-//!   (zip or folder) with its world generation rewritten in 26.3's formats
-//!   (`docs/datapack-upgrade.md`), into the folder `<out>`, or into
-//!   `<world>/datapacks/<pack name>-26.3`.
+//! - `upgrade-datapack <pack> <out> | --world <world> [--resourcepack <name>] [--config <file>]`:
+//!   a 26.2 data pack (zip or folder) with its world generation rewritten in
+//!   26.3's formats (`docs/datapack-upgrade.md`), into `<out>` or the world.
+//!   `--resourcepack` selects a pack embedded at `resourcepacks/<name>/` in a
+//!   mod jar; `--config` supplies Tectonic's `config/tectonic.json` values.
 //!
 //! The work folder belongs to the user: jars and carried-over files stay
 //! there and are never uploaded or committed.
@@ -44,7 +45,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: horizon-port-pack import <pack> <work> | inventory <work> [--offline] | fetch <work> [--from <folder>] [<mod id>...] | carry <work> [--resources <prepared>] [<mod id>...] | report <work> | check <jar> <out> | port <pack> <work> [--from <folder>] [--resources <prepared>] | upgrade-datapack <pack> (<out> | --world <world>) | events <jar or folder> [--hooks <hook-counterparts.json>]";
+const USAGE: &str = "usage: horizon-port-pack import <pack> <work> | inventory <work> [--offline] | fetch <work> [--from <folder>] [<mod id>...] | carry <work> [--resources <prepared>] [<mod id>...] | report <work> | check <jar> <out> | port <pack> <work> [--from <folder>] [--resources <prepared>] | upgrade-datapack <pack> (<out> | --world <world>) [--resourcepack <name>] [--config <file>] | events <jar or folder> [--hooks <hook-counterparts.json>]";
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,8 +53,18 @@ fn main() -> ExitCode {
         let from = option(&mut args, "--from")?;
         let resources = option(&mut args, "--resources")?;
         let world = option(&mut args, "--world")?;
+        let resourcepack = option(&mut args, "--resourcepack")?;
+        let config = option(&mut args, "--config")?;
         let hooks = option(&mut args, "--hooks")?;
         let offline = take_flag(&mut args, "--offline");
+        let config = config
+            .as_deref()
+            .map(|path| {
+                let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+            })
+            .transpose()?;
         let path = |i: usize| args.get(i).map(Path::new).ok_or(USAGE.to_owned());
         let rest = || args.get(2..).unwrap_or_default().to_vec();
         let log = &|line: String| println!("{line}");
@@ -119,12 +130,25 @@ fn main() -> ExitCode {
                 let pack = path(1)?;
                 let out = match &world {
                     Some(world) => {
-                        let name = pack.file_stem().unwrap_or_default().to_string_lossy();
+                        let name = resourcepack
+                            .as_ref()
+                            .map(|name| name.as_os_str())
+                            .or_else(|| pack.file_stem())
+                            .unwrap_or_default()
+                            .to_string_lossy();
                         world.join("datapacks").join(format!("{name}-26.3"))
                     }
                     None => path(2)?.to_path_buf(),
                 };
-                let report = upgrade::upgrade_into(pack, &out)?;
+                let report = match &resourcepack {
+                    Some(name) => upgrade::upgrade_resourcepack_into_with_config(
+                        pack,
+                        &name.to_string_lossy(),
+                        &out,
+                        config.as_ref(),
+                    )?,
+                    None => upgrade::upgrade_into_with_config(pack, &out, config.as_ref())?,
+                };
                 for line in report.lines() {
                     println!("{line}");
                 }

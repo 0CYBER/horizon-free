@@ -10,6 +10,31 @@ cargo run --release -p horizon-port-pack-cli -- upgrade-datapack PACK.zip --worl
 cargo run --release -p horizon-port-pack-cli -- upgrade-datapack PACK.zip OUT/
 ```
 
+For a data pack embedded in a mod jar, select its directory under
+`resourcepacks/`:
+
+```sh
+cargo run --release -p horizon-port-pack-cli -- upgrade-datapack Tectonic.jar OUT/ --resourcepack tectonic
+```
+
+The selected pack's `pack.mcmeta`, data and format overlays are upgraded as a
+single pack. Tectonic's configurable density functions are converted using
+its config file:
+
+```sh
+cargo run --release -p horizon-port-pack-cli -- upgrade-datapack Tectonic.jar OUT/ --resourcepack tectonic --config config/tectonic.json
+```
+
+The config path is optional. Tectonic settings missing from the file use
+Tectonic's 1.21.1 defaults. Recognized Tectonic parameter noise aliases without
+a pack-defined resource map to vanilla equivalents; pack-defined noise IDs are
+preserved. Legacy standard overlay ranges are carried into the modern
+`min_format` and `max_format` fields so 26.3 can validate the metadata. The
+declared range stays the same; overlays that exclude target format 121 are
+listed in the report because the game will not select them. Unsupported
+Tectonic settings in such an inactive overlay are also reported but do not
+block output.
+
 `--world` writes the upgraded pack to `<world>/datapacks/<pack name>-26.3/`.
 The input is a zip or a folder; nothing is downloaded, and the pack stays on
 your machine (packs are often All Rights Reserved: do not commit or share an
