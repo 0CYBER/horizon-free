@@ -30,6 +30,30 @@ build compiles it, and when that fails, switches it off with a message, keeps th
 release for that game again. A release that is known to fit is always preferred. A mod that changes the
 game's own code (mixins, loops, internals) isn't tried: it is refused when that code changed.
 
+## Checking what the API has, before you port
+
+Before porting a mod, it is worth knowing which of the symbols it needs the
+mod API already covers and which are gaps, rather than finding a missing hook
+or host method one at a time while the port is under way. The hook catalog in
+`crates/horizon-mod-vocab/src/hooks` and the host declarations in
+`crates/horizon-mod-vocab/src/host` are the source of truth, and a small tool
+reads both (plus the Part kinds hooks target) to answer the question:
+
+```sh
+python tools/mod_port_readiness.py --list          # the full catalog
+python tools/mod_port_readiness.py --symbols needs.txt   # check a list
+python tools/mod_port_readiness.py --mod /path/to/mod/src   # scan a mod's source
+```
+
+Each symbol is reported **available** (with the Horizon hook or host method to
+use), **class-partial** (a bare event class with some covered methods),
+**gap** (a hook need with no counterpart), or **n/a** (a vanilla/loader type,
+not a hook). `--cover` lists the hook or host method to use; `--json` is
+machine output; the tool exits non-zero when there are gaps. Hook
+counterparts are the NeoForge/Fabric/Paper names a Java mod references, and
+host methods are matched by their name, so a porter can check a mod's needs
+against the API before writing code against a hook that does not exist.
+
 The pages in this section follow a mod from its source to a player's game and a server:
 
 <!-- section-pages -->
