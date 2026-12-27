@@ -17,15 +17,15 @@ fn sheets(count: u32) -> Vec<PackedImage> {
 #[test]
 fn a_32768_device_lays_out_a_pack_past_the_16384_clamp_up_to_one_gib() {
     // A device reporting 32768 is no longer clamped to 16384: 21 sheets take seven
-    // rows of a 32768x8192 atlas, exactly 1 GiB.
+    // rows of a 32768x7936 atlas, just under 1 GiB.
     note_atlas_limit(32768);
     assert_eq!(atlas_limit(), 32768);
     let (width, _, glyph_region) =
         HudAtlas::layout(&sheets(21), &HashSet::new(), atlas_limit()).unwrap();
     assert_eq!(width, 32768);
-    assert!((glyph_region + GLYPH_ROWS).next_multiple_of(1024) == 8192);
+    assert!((glyph_region + GLYPH_ROWS).next_multiple_of(ROW_STEP) == 7 * 1024 + 512 + 256);
 
-    // One sheet more needs an eighth row, so 9216 rows: within the device's side but
+    // One sheet more needs an eighth row, so 8960 rows: within the device's side but
     // past 1 GiB, so it takes the reducing fallbacks.
     assert!(HudAtlas::layout(&sheets(22), &HashSet::new(), atlas_limit()).is_err());
 
@@ -128,4 +128,25 @@ fn a_texture_that_does_not_fit_leaves_the_others_alone() {
         sizes,
         HashMap::from([("item/huge".to_owned(), (2048, 2048))])
     );
+}
+
+/// Row 617 of 4864 comes back from its UV as 616.99994: cut off, the scan would start a row
+/// too high and miss a glyph's last row, here the only one with its rightmost texel.
+#[test]
+fn rune_letter_widths_survive_a_row_the_uv_cannot_hold() {
+    let (width, height, row) = (128u32, 4864u32, 617u32);
+    let sheet = Rect {
+        u0: 0.0,
+        v0: row as f32 / height as f32,
+        u1: 1.0,
+        v1: (row + 128) as f32 / height as f32,
+        w: 128,
+        h: 128,
+    };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    // `A` (0x41) is the second cell of the fifth row of 8x8 cells.
+    let (x, y) = (8 + 6, row + 4 * 8 + 7);
+    pixels[((y * width + x) * 4 + 3) as usize] = 255;
+    let sprites = HashMap::from([("font/ascii_sga".to_owned(), sheet)]);
+    assert_eq!(galactic_widths(&sprites, &pixels, width, height)[0x41], 7);
 }

@@ -1648,8 +1648,8 @@ impl Game<'_> {
         };
         let cell = sheet.texels((atlas.width, atlas.height)).0 / 16;
         let (px, py) = (
-            (sheet.u0 * atlas.width as f32) as u32,
-            (sheet.v0 * atlas.height as f32) as u32,
+            (sheet.u0 * atlas.width as f32).round() as u32,
+            (sheet.v0 * atlas.height as f32).round() as u32,
         );
         let mut cursor = x;
         for ch in text.chars() {

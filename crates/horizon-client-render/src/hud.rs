@@ -204,6 +204,9 @@ pub struct HudAtlas {
 }
 /// Atlas rows reserved for glyphs rasterized at run time.
 pub const GLYPH_ROWS: u32 = 512;
+/// The atlas's height is a multiple of this. Whole pages of [`paged_maps`](crate::paged_maps)
+/// and few enough spare rows: at 4096 texels wide, 1024 rows are 16 MB.
+const ROW_STEP: u32 = 256;
 /// The largest atlas side of the GPUs Horizon runs on: Apple silicon, RADV and
 /// Intel allow 16384; NVIDIA 32768. Also the side the atlas falls back to until
 /// a renderer has opened (a headless test), before the device's own limit is
@@ -1029,8 +1032,8 @@ fn galactic_widths(
     };
     let cell = sheet.texels((width, height)).0 / 16;
     let (px, py) = (
-        (sheet.u0 * width as f32) as u32,
-        (sheet.v0 * height as f32) as u32,
+        (sheet.u0 * width as f32).round() as u32,
+        (sheet.v0 * height as f32).round() as u32,
     );
     for code in (0x41..=0x5Au32).chain(0x61..=0x7A) {
         let (cx, cy) = (px + code % 16 * cell, py + code / 16 * cell);
@@ -1502,8 +1505,8 @@ impl HudAtlas {
                 .into_iter()
                 .filter(|(_, glyph_region)| {
                     let rows = glyph_region + GLYPH_ROWS;
-                    // `pack` rounds the height up to a multiple of 1024.
-                    rows <= max && atlas_bytes(width, rows.next_multiple_of(1024)).is_some()
+                    // `pack` rounds the height up to a multiple of `ROW_STEP`.
+                    rows <= max && atlas_bytes(width, rows.next_multiple_of(ROW_STEP)).is_some()
                 })
                 .min_by_key(|&(_, glyph_region)| glyph_region);
                 if let Some((placements, glyph_region)) = best {
@@ -2125,9 +2128,8 @@ impl HudAtlas {
             places.len(),
             images.len() - places.len()
         );
-        // A multiple of 1024 rather than a power of two: the default resources
-        // need 4096x5120 (8192 rows before), Faithful 32x 4096x12288 (16384).
-        let height = (glyph_region + GLYPH_ROWS).next_multiple_of(1024);
+        // Not a power of two: the default resources need 4776 rows, so 4864, not 8192.
+        let height = (glyph_region + GLYPH_ROWS).next_multiple_of(ROW_STEP);
         let bytes = atlas_bytes(width, height)
             .ok_or_else(|| format!("a {width}x{height} atlas is past the 1 GiB limit"))?;
         let mut pixels = vec![0u8; bytes];

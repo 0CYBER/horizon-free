@@ -65,13 +65,17 @@ fn realms_pictures_do_not_enlarge_the_startup_atlas() {
         root.clone(),
     ))
     .unwrap();
-    // The fork reserves static atlas slots for panorama 0/2/3 and the Isles icon.
-    // Other pictures must remain lazy, including arbitrary preset icons.
+    // The Realms slots' panorama faces and Isles icon stay lazy as the others do, and so
+    // do arbitrary preset icons.
     for name in [
+        "gui/title/background/panorama_0",
         "gui/title/background/panorama_1",
+        "gui/title/background/panorama_2",
+        "gui/title/background/panorama_3",
         "gui/title/background/panorama_4",
         "gui/title/background/panorama_5",
         "gui/presets/custom",
+        "gui/presets/isles",
     ] {
         let path = root.join(format!("assets/minecraft/textures/{name}.png"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -101,7 +105,7 @@ fn realms_pictures_do_not_enlarge_the_startup_atlas() {
         .unwrap();
     assert_eq!((image.width, image.height), (1024, 1024));
     eprintln!(
-        "Realms startup atlas: {}x{}, {} bytes, unchanged with four 1024x1024 pictures",
+        "Realms startup atlas: {}x{}, {} bytes, unchanged with eight 1024x1024 pictures",
         atlas.width,
         atlas.height,
         atlas.pixels.len()
