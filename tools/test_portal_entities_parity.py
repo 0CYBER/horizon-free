@@ -84,18 +84,34 @@ class World:
 
     def __call__(self, *commands, timeout=120):
         """What the console answers to the commands."""
-        self.marks += 1
-        mark, begin = f'portal-mark-{self.marks}.', len(self.server.lines)
-        for command in (*commands, 'say ' + mark):
-            self.server.console(command)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            lines = self.server.lines[begin:]
-            for at, line in enumerate(lines):
+        return self.answers([commands], timeout)[0]
+
+    def answers(self, groups, timeout=120):
+        """One answer per command group, including empty answers. Only wait for the last marker."""
+        batch, marks = [], []
+        for commands in groups:
+            self.marks += 1
+            marks.append(f'portal-mark-{self.marks}.')
+            batch.extend(commands)
+            batch.append('say ' + marks[-1])
+        begin = len(self.server.lines)
+        self.server.console('\n'.join(batch))
+        try:
+            self.server.wait_for(re.escape(marks[-1]) + '$', timeout, start=begin)
+        except AssertionError as error:
+            raise AssertionError(f'{self.server.log_path.name}: no answer to {groups} in {timeout} s') from error
+        lines = iter(self.server.lines[begin:])
+        answers = []
+        for commands, mark in zip(groups, marks, strict=True):
+            answer = []
+            for line in lines:
                 if line.endswith(mark):
-                    return lines[:at]
-            time.sleep(0.01)
-        raise AssertionError(f'{self.server.log_path.name}: no answer to {commands} in {timeout} s')
+                    break
+                answer.append(line)
+            else:
+                raise AssertionError(f'{self.server.log_path.name}: missing {mark} after {commands}')
+            answers.append(answer)
+        return answers
 
     def step(self, ticks=1):
         until = game_time(self.server) + ticks
@@ -138,21 +154,30 @@ class World:
         self(*(f'execute in {level} run kill @e[type=!player,distance=0..]' for level in LEVELS))
         self.step(3)
 
-    def read(self, tag):
-        """The entity with this tag, where it is: its level, or None once it is gone."""
-        for level in LEVELS:
-            for line in self(f'execute in {level} run data get entity @e[tag={tag},limit=1,distance=0..]'):
+    def read(self, tags):
+        """Read all lanes while frozen. Keep the first entity per tag in level order, or None once gone."""
+        queries = [(tag, level) for tag in tags for level in LEVELS]
+        answers = self.answers([(f'execute in {level} run data get entity @e[tag={tag},limit=1,distance=0..]',)
+                                for tag, level in queries])
+        found = dict.fromkeys(tags)
+        for (tag, level), lines in zip(queries, answers, strict=True):
+            if found[tag] is not None:
+                continue
+            for line in lines:
                 if (at := line.find('has the following entity data: ')) >= 0:
-                    return dict(level=level, **fields(line[at:]))
-        return None
+                    found[tag] = dict(level=level, **fields(line[at:]))
+                    break
+        return found
 
     def follow(self, lanes, ticks):
         """What each lane's entity, and the health of its husk if it has one, is after each of so many single ticks."""
         seen = {name: [] for name in lanes}
+        tags = [f'{prefix}{lane}' for lane in range(len(lanes)) for prefix in ('t', 'h')]
         for _ in range(ticks):
             self.step()
+            entities = self.read(tags)
             for lane, name in enumerate(lanes):
-                entity, husk = self.read(f't{lane}'), self.read(f'h{lane}')
+                entity, husk = entities[f't{lane}'], entities[f'h{lane}']
                 seen[name].append(dict(entity=entity, husk=husk and husk['Health']))
         self.clear()
         return seen
