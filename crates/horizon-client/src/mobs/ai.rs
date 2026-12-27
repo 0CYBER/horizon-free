@@ -1705,6 +1705,10 @@ pub(crate) fn effects_from_blocks(
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) {
+    // Entity.isAffectedByBlocks: a mob with noPhysics (a mod's setter) takes none.
+    if m.no_physics {
+        return;
+    }
     // Entity.applyEffectsFromBlocks fixes the tick's movements before stepOn:
     // a hurt below that teleports an enderman or a shulker leaves the scan on
     // the path it had. A stepOn teleport (snapTo) has rewritten the mob's
@@ -1733,6 +1737,13 @@ pub(crate) fn effects_from_blocks(
             // Enderman.hurtServer finishes before stepOn returns; the scan
             // below still uses the movements captured before that hurt.
             hurt_teleports(m, w, events);
+        }
+        // SlimeBlock.stepOn: a slow walk on slime drags the horizontal speed.
+        if name == "minecraft:slime_block"
+            && let Some(scale) = crate::entities::slime_step_on_scale(m.velocity.y)
+        {
+            m.velocity.x *= scale;
+            m.velocity.z *= scale;
         }
         // BrittleIceBlock.shouldEntityIncreaseCracking for a mob: not one of
         // the tagged kinds, and only with mob griefing.
@@ -10122,6 +10133,10 @@ mod trader_llama_no_ai_tests {
 #[cfg(test)]
 #[path = "hurt_teleport_contact_tests.rs"]
 mod hurt_teleport_contact_tests;
+
+#[cfg(test)]
+#[path = "slime_step_tests.rs"]
+mod slime_step_tests;
 
 #[cfg(test)]
 #[path = "contact_scan_tests.rs"]
