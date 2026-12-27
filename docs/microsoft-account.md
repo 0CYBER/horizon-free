@@ -1,7 +1,7 @@
 # Microsoft account sign-in and online-mode play
 
 Horizon signs players in with their Microsoft account in the launcher and joins online-mode
-(authenticated) servers like vanilla 26.3 does. The launcher plays only with an account that owns
+(authenticated) servers like vanilla 26.4.1 does. The launcher plays only with an account that owns
 Minecraft: Java Edition ([the owner gate](#the-owner-gate)), as that account, on LAN and
 offline-mode servers too. There are no offline names. This note is the design, the status of each
 part and what Ludovic has to register.
@@ -338,7 +338,7 @@ player renderer. Until a skin arrives the default skin for the UUID shows (as to
 
 ## Chat signing (part d)
 
-26.3's dedicated servers default to `enforce-secure-profile=true`. A client without a chat session
+26.4.1's dedicated servers default to `enforce-secure-profile=true`. A client without a chat session
 can join and play, but every chat message and signed command argument is refused with "Chat
 disabled due to missing profile public key. Please try reconnecting." (`SignedMessageChain.Decoder.unsigned`).
 To chat on such servers the game (`auth.rs`, `game/network/remote_chat.rs`, `horizon_protocol::secure_chat`):

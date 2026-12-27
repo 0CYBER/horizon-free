@@ -2,7 +2,7 @@
 
 Java Edition resource packs load in Horizon: put the folder or `.zip` in `resourcepacks/`, pick it on the Resource Packs
 screen (the same screen as vanilla's) or in game, and every loader reloads from it. This page lists everything a
-26.3 resource pack can change and whether Horizon honours it, with the proof.
+26.4.1 resource pack can change and whether Horizon honours it, with the proof.
 
 ## How it works
 
@@ -34,7 +34,7 @@ duration limits. An output admits two stream decodes at a time and holds up to
 limit does not start; use `stream` for long music instead of buffering it as an
 ordinary effect.
 
-Vanilla 26.3's reload listeners (`Minecraft.<init>`, `Gui`, `Hud`): languages, textures, shaders, sounds, atlases,
+Vanilla 26.4.1's reload listeners (`Minecraft.<init>`, `Gui`, `Hud`): languages, textures, shaders, sounds, atlases,
 fonts, grass / foliage / dry foliage colour maps, models (block states, block models, item definitions), equipment
 assets, paletted textures, entity and block entity renderers, particles, the game renderer (post effects), the level
 renderer, clouds, GPU warn list, regional compliance, splashes and waypoint styles. Every row below comes from one
@@ -48,7 +48,7 @@ The pack offer, its place in configuration, and the client's response are compar
 ## The table
 
 **Works**: Horizon reads it from the pack and draws or plays it like vanilla. **Partly**: some of it.
-**No**: ignored (the vanilla version stays). Proof: a parity harness in `tools/` (compares with the pinned 26.3
+**No**: ignored (the vanilla version stays). Proof: a parity harness in `tools/` (compares with the pinned 26.4.1
 client), a unit test, or the loader reading the resolved resources (vanilla's files go through the same loader, and the
 harness named checks that loader against vanilla).
 

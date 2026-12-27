@@ -4,7 +4,7 @@
 
 # Horizon status
 
-How close Horizon is to vanilla 26.3: the player-visible gaps the port ledger found, and what the differential harnesses compare. Performance numbers are in the [benchmark guide](benchmark.md).
+How close Horizon is to vanilla: the player-visible gaps the port ledger found auditing 26.3, and what the differential harnesses compare. Performance numbers are in the [benchmark guide](benchmark.md).
 
 ## Project status
 
@@ -26,7 +26,7 @@ Scores: 0 (absent), 0.25 (started), 0.5 (playable, major features missing), 0.75
 | Rendering | 1 | None: entity models, block entity renderers (407 cases) and animations (296), HUD overlays (2,200 states), the recipe book (600), player list, subtitles and world border match |
 | Lighting | 1 | None: saved and relit light matches vanilla, slabs and stairs included |
 | World generation | 1 | None: 2,352 whole chunks over 225 structure sites, in all three dimensions, identical to vanilla |
-| Region files and saves | 1 | None: saves round-trip with vanilla; worlds from 1.8 to 26.3 upgrade as vanilla's DataFixers do |
+| Region files and saves | 1 | None: saves round-trip with vanilla; worlds from 1.8 to 26.4.1 upgrade as vanilla's DataFixers do |
 | Entities and physics | 1 | None: attributes, spawn rules, natural spawning (15,500 cases), raids and patrols (1,900), `finalizeSpawn` (24,000) and mob AI (92 scenarios) match |
 | Interaction and inventory | 1 | None: menu clicks over 8,000 sequences; recipe book placement (6,000), buttons (1,200), saved book (1,500), loom and crafter screens (1,600) |
 | Menus, HUD and chat | 1 | None: every command (758 over 39,685 inputs), scoreboards (81,000 operations), the player list (872,000 draw calls), chat and its suggestions (3,000 sessions) match |

@@ -1,6 +1,6 @@
 # Narrator
 
-The narrator reads the game aloud as vanilla 26.3's does: the chat, system
+The narrator reads the game aloud as vanilla 26.4.1's does: the chat, system
 messages, the toggle toast, and the open screen with the widget under the
 mouse or with the focus. It is vanilla's feature (`GameNarrator` over Mojang's
 text2speech library, and `Screen`'s narration), ported 1:1: the same option,

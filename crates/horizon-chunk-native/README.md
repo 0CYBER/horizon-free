@@ -59,12 +59,12 @@ so a future import into a live folder has to invalidate that cache.
 
 ## Converting a world (experimental)
 
-Run this on a copy of a closed 26.3 world (if the world has an older `DataVersion` or legacy
+Run this on a copy of a closed 26.4.1 world (if the world has an older `DataVersion` or legacy
 root/`DIM-1`/`DIM1` layout, open the copy in Horizon once to upgrade and migrate it first):
 
 ```sh
-horizon-client --resources /path/to/prepared/26.3 convert /path/to/world-copy --into native
-horizon-client --resources /path/to/prepared/26.3 convert /path/to/world-copy --into anvil
+horizon-client --resources /path/to/prepared/26.4.1 convert /path/to/world-copy --into native
+horizon-client --resources /path/to/prepared/26.4.1 convert /path/to/world-copy --into anvil
 ```
 
 Pass `--game-dir DIR` or `--dev-mod PATH` if the world uses mods, or run
@@ -105,7 +105,7 @@ Use the example on a detached dimension copied from a closed world:
 
 ```sh
 cargo run --release -p horizon-chunk-native --example convert_dimension -- \
-  --resources /path/to/prepared/26.3 --dimension /path/to/dimension-copy --into native --shape overworld
+  --resources /path/to/prepared/26.4.1 --dimension /path/to/dimension-copy --into native --shape overworld
 ```
 
 Use `--into anvil` to export back. The example infers the shape from an installed vanilla dimension's

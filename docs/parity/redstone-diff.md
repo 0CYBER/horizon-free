@@ -1,6 +1,6 @@
 # Redstone machines, one tick at a time
 
-`tools/redstone_diff.py` runs whole redstone machines through the real tick loop in vanilla 26.3 and in
+`tools/redstone_diff.py` runs whole redstone machines through the real tick loop in vanilla 26.4.1 and in
 Horizon and compares every block (with its properties) after every tick. The component harnesses
 (`test_block_update_parity.py` and the others) call one block's code in a synthetic level; this finds what
 only shows in the order things happen across blocks: shape updates against neighbour notices, scheduled
@@ -57,7 +57,7 @@ python tools/redstone_diff.py --build some.schem --floor stone --ticks 100
   comparator's output) as SNBT; air and structure voids are skipped, entities are not placed (the tool says how
   many there were). After the setup the tool checks that vanilla has every block it placed, and stops with the
   ones it doesn't: a setblock that fails would fail on both sides and look identical. A build saved at another
-  DataVersion than 26.3's gets a warning; blocks renamed since then are what that check catches. A build too tall
+  DataVersion than 26.4.1's gets a warning; blocks renamed since then are what that check catches. A build too tall
   for y 250 is placed lower.
 - `--near` on a build keeps its commands and the clicks on switches that are still placed.
 - The rest of #4187's manifest (`environment`, `warmup_ticks`, `outputs`, `compare`) is not applied yet; the tool

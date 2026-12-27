@@ -1,6 +1,6 @@
 # The same seed in vanilla and in Horizon
 
-`tools/world_compare.py` compares two saved worlds of one seed, the one vanilla 26.3 wrote and the one Horizon
+`tools/world_compare.py` compares two saved worlds of one seed, the one vanilla 26.4.1 wrote and the one Horizon
 wrote, chunk by chunk: the seed and spawn, the biome of every cell, every structure start, and the blocks. It is
 for the question "does this seed give the same world", the whole game answering it, where the generator harnesses
 (`tools/test_chunk_generation_parity.py`, `test_biome_generation_parity.py`, `test_decoration_region_parity.py` and
