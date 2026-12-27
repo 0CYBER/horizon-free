@@ -167,7 +167,7 @@ fn check_stop(case: &'static str) {
             .unwrap()
         {
             Msg::Line(_, _) => {}
-            Msg::Exit(Job::Prepare, result) => break result.unwrap_err(),
+            Msg::Exit(Job::Prepare, result) => break String::from(result.unwrap_err()),
             _ => unreachable!(),
         }
     };

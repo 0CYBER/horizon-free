@@ -54,7 +54,7 @@ pub enum Msg {
     /// What each installed version takes on disk, and all of them together (`disk_use`).
     DiskUse(Vec<(String, u64)>, u64),
     Line(Job, String),
-    Exit(Job, Result<(), String>),
+    Exit(Job, Result<(), crate::refusals::ExitError>),
     /// Boxed: two releases, the largest message by far.
     Updates(Result<Box<Updates>, String>),
     LauncherProgress(f32),

@@ -1,5 +1,6 @@
 //! The backend's messages, drained every frame (`Launcher::drain`).
 use super::*;
+use horizon_launcher::refusals::ExitError;
 
 impl Launcher {
     /// Applies one background account status; a job that saved a new profile name or skin, or
@@ -670,6 +671,18 @@ impl Launcher {
                             let error = if cancelled {
                                 Some(backend::prepare_job::cancelled())
                             } else {
+                                let error = error.map(|error| match error {
+                                    ExitError::Process(status) => match self
+                                        .prepare_log
+                                        .iter()
+                                        .rev()
+                                        .find(|line| !line.trim().is_empty())
+                                    {
+                                        Some(last) => format!("{status}: {last}"),
+                                        None => status,
+                                    },
+                                    other => other.into(),
+                                });
                                 prepare_outcome(error, tag, backend::check_prepared)
                             };
                             if cancelled {
@@ -690,17 +703,7 @@ impl Launcher {
                             if let (None, Some(started)) = (&error, self.prepare_started.take()) {
                                 self.perf.record_since("launcher.prepare_ms", started);
                             }
-                            // A preparer process's exit status says little, so its last line
-                            // follows; the launcher's own errors are full sentences already.
-                            self.prepare_error = error.map(|e| {
-                                let tail = self
-                                    .prepare_log
-                                    .iter()
-                                    .rev()
-                                    .find(|l| !l.trim().is_empty())
-                                    .filter(|_| e.starts_with("Exited with"));
-                                tail.map_or(e.clone(), |t| format!("{e}: {t}"))
-                            });
+                            self.prepare_error = error;
                             self.prepare_fix = prepare_fix_after(
                                 !cancelled && self.prepare_error.is_some(),
                                 backend::prepare_offers_mojang(),
@@ -734,9 +737,7 @@ impl Launcher {
                                     error.is_none(),
                                 );
                             }
-                            let leases_refused = client
-                                .as_ref()
-                                .is_some_and(|client| client.leases_refused.load(Ordering::SeqCst));
+                            let leases_refused = matches!(error, Some(ExitError::LeasesRefused(_)));
                             let status = client.and_then(|client| {
                                 client
                                     .child
@@ -818,7 +819,6 @@ impl Launcher {
                                         error.as_ref().map(|e| {
                                             horizon_launcher::refusals::crash_text(
                                                 e,
-                                                leases_refused,
                                                 status.and_then(|status| status.code()),
                                                 self.prepare_log.iter().map(String::as_str),
                                             )

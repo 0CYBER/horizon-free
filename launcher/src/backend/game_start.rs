@@ -80,20 +80,12 @@ impl RunFolder {
             .map(|o| Box::new(o) as Box<dyn Read + Send>);
         let streams: Vec<Box<dyn Read + Send>> = [out, err].into_iter().flatten().collect();
         let child = Arc::new(Mutex::new(child));
-        let leases_refused = Arc::new(AtomicBool::new(false));
-        let monitor = process_output::MonitorConfig::new(
-            job,
-            direct,
-            leases_refused.clone(),
-            Some(runtime),
-            tx.clone(),
-        );
+        let monitor = process_output::MonitorConfig::new(job, direct, Some(runtime), tx.clone());
         Ok(Started {
             launched: Launched {
                 running: Running {
                     child: child.clone(),
                     stdin,
-                    leases_refused,
                 },
                 home,
                 spawned,

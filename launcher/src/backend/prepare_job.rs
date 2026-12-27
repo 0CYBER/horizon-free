@@ -91,13 +91,15 @@ impl Preparation {
                 let _ = tx.send(Msg::Line(Job::Prepare, line));
             };
             let stop = Stop::Window(&control.stopped);
-            let result = work(&tag, &log, &stop).and_then(|status| {
-                if status.success() {
-                    Ok(())
-                } else {
-                    Err(crate::refusals::exit_error(false, status).text)
-                }
-            });
+            let result = work(&tag, &log, &stop)
+                .map_err(crate::refusals::ExitError::Launcher)
+                .and_then(|status| {
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(crate::refusals::exit_error(false, status))
+                    }
+                });
             drop(finished);
             let _ = tx.send(Msg::Exit(Job::Prepare, result));
         });

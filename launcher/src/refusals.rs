@@ -45,12 +45,25 @@ fn direct(program: &OsStr, game: &OsStr, staged: Option<&Path>) -> bool {
     program == game || staged.is_some_and(|staged| staged.as_os_str() == program)
 }
 
-/// How a run ended badly: its words, and whether the game refused its folder leases. The kind
-/// travels beside the words so the window never reads it back from translated text.
+/// The process result and its recovery action travel together in `Msg::Exit`.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ExitError {
-    pub text: String,
-    pub leases_refused: bool,
+pub enum ExitError {
+    /// A process that ran and exited unsuccessfully. Its last output may explain why.
+    Process(String),
+    /// A directly launched game refused to acquire its folder leases.
+    LeasesRefused(String),
+    /// A failure of the launcher itself, including reading a pipe or waiting for the child.
+    Launcher(String),
+}
+
+impl From<ExitError> for String {
+    fn from(error: ExitError) -> Self {
+        match error {
+            ExitError::Process(text)
+            | ExitError::LeasesRefused(text)
+            | ExitError::Launcher(text) => text,
+        }
+    }
 }
 
 /// How a run that ended with `status` reads. A directly started game's lease refusal says
@@ -60,14 +73,10 @@ pub fn exit_error(direct: bool, status: std::process::ExitStatus) -> ExitError {
 }
 
 fn exit_text(direct: bool, code: Option<i32>, status: &str) -> ExitError {
-    let leases_refused = direct && code == Some(LEASES_REFUSED);
-    let text = match leases_refused {
-        true => tr("Horizon stopped before starting because its folders weren't marked as in use. Press Play again.").into(),
-        false => format!("Exited with {status}"),
-    };
-    ExitError {
-        text,
-        leases_refused,
+    if direct && code == Some(LEASES_REFUSED) {
+        ExitError::LeasesRefused(tr("Horizon stopped before starting because its folders weren't marked as in use. Press Play again.").into())
+    } else {
+        ExitError::Process(format!("Exited with {status}"))
     }
 }
 
@@ -87,24 +96,22 @@ const CAUSE_LINES: usize = 20;
 /// its output is shown only when it says why: whatever happens to be last can be a notice that has
 /// nothing to do with it (#23275). `code` is the exit code, when the run ended with one.
 pub fn crash_text<'a>(
-    error: &str,
-    leases_refused: bool,
+    error: &ExitError,
     code: Option<i32>,
     lines: impl DoubleEndedIterator<Item = &'a str>,
 ) -> String {
     let mut last = lines.rev().map(str::trim).filter(|line| !line.is_empty());
-    if leases_refused {
-        // The game refused before anything else: its last line is the reason, and `error` a
-        // full sentence that reads on into it.
-        return match last.next() {
-            Some(reason) => format!("{error} {reason}"),
-            None => error.into(),
-        };
-    }
-    // The launcher's own error, such as a game that couldn't be started, is the reason itself.
-    if !error.starts_with("Exited with") {
-        return error.into();
-    }
+    let error = match error {
+        ExitError::Launcher(text) => return text.clone(),
+        ExitError::LeasesRefused(text) => {
+            // Nothing else could have run yet: the game's last line is the reason.
+            return match last.next() {
+                Some(reason) => format!("{text} {reason}"),
+                None => text.clone(),
+            };
+        }
+        ExitError::Process(text) => text,
+    };
     let last: Vec<&str> = last.collect();
     let near = &last[..last.len().min(CAUSE_LINES)];
     match gpu_cause(&last).or_else(|| cause(near, code)) {
@@ -435,16 +442,10 @@ mod tests {
 
     #[test]
     fn only_the_games_code_78_reads_as_a_lease_refusal() {
-        let generic = |text: &str| ExitError {
-            text: text.into(),
-            leases_refused: false,
-        };
+        let generic = |text: &str| ExitError::Process(text.into());
         assert_eq!(
             exit_text(true, Some(78), "exit code: 78"),
-            ExitError {
-                text: "Horizon stopped before starting because its folders weren't marked as in use. Press Play again.".into(),
-                leases_refused: true,
-            }
+            ExitError::LeasesRefused("Horizon stopped before starting because its folders weren't marked as in use. Press Play again.".into())
         );
         assert_eq!(
             exit_text(false, Some(78), "exit code: 78"),
@@ -463,7 +464,11 @@ mod tests {
     #[test]
     fn the_crash_card_shows_a_line_only_when_it_is_the_cause() {
         let text = |error: &str, code, lines: &[&str]| {
-            crash_text(error, false, code, lines.iter().copied())
+            crash_text(
+                &ExitError::Process(error.into()),
+                code,
+                lines.iter().copied(),
+            )
         };
         // The report in #23275: a harmless notice was the last line before an access violation.
         let notice =
@@ -499,7 +504,10 @@ mod tests {
         assert!(text(native, None, &survived).contains("closed unexpectedly"));
         // The launcher's own error stands alone.
         let own = "Could not run horizon: access denied";
-        assert_eq!(text(own, None, &[notice]), own);
+        assert_eq!(
+            crash_text(&ExitError::Launcher(own.into()), None, [notice].into_iter()),
+            own
+        );
         // A start the game refuses says why, and exits with its own code for it.
         let refused = "Horizon: unknown option --wrold";
         assert_eq!(
@@ -519,8 +527,7 @@ mod tests {
     fn the_crash_card_names_a_lost_graphics_device_and_a_full_gpu() {
         let text = |lines: &[&str]| {
             crash_text(
-                "Exited with exit code: 1",
-                false,
+                &ExitError::Process("Exited with exit code: 1".into()),
                 Some(1),
                 lines.iter().copied(),
             )
@@ -556,15 +563,18 @@ mod tests {
         let refused = "Horizon stopped before starting. Press Play again.";
         assert_eq!(
             crash_text(
-                refused,
-                true,
+                &ExitError::LeasesRefused(refused.into()),
                 Some(78),
                 ["", "Horizon: the folder is busy"].into_iter()
             ),
             format!("{refused} Horizon: the folder is busy")
         );
         assert_eq!(
-            crash_text(refused, true, Some(78), std::iter::empty()),
+            crash_text(
+                &ExitError::LeasesRefused(refused.into()),
+                Some(78),
+                std::iter::empty()
+            ),
             refused
         );
     }
