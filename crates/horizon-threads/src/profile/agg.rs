@@ -345,8 +345,11 @@ impl Aggregate {
 
     /// Counts the samples still waiting for their tick's marker as not slow.
     pub fn finish(&mut self) {
-        let threads: Vec<u16> = self.pending.keys().copied().collect();
-        threads.into_iter().for_each(|t| self.flush(t));
+        for pending in std::mem::take(&mut self.pending).into_values() {
+            for (key, _) in pending.samples {
+                self.count(key);
+            }
+        }
     }
 
     /// Samples of one state (and, for `slow`, of slow ticks only).

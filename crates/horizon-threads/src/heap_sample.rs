@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::eh::StackUnwinder;
 use crate::profile::{Aggregate, Key, State};
-use crate::sampler::{self, Regs, StackUnwinder};
-use crate::unwind::{self, MAX_FRAMES, StackBounds};
+use crate::sampler;
+use crate::unwind::{self, MAX_FRAMES, Regs, StackBounds};
 
 /// Bytes between samples on average when `HORIZON_HEAP_SAMPLE_KIB` is unset.
 pub const DEFAULT_INTERVAL: usize = 512 * 1024;
@@ -294,16 +295,16 @@ fn capture(out: &mut [usize]) -> usize {
     };
     if *FRAME_POINTERS.get().unwrap_or(&true) {
         let here = 0u8;
-        // SAFETY: the calling thread's own live stack; the address of a local is at or below every frame read.
-        return unsafe {
-            unwind::walk(
-                capture as *const () as usize,
-                unwind::frame_pointer(),
-                std::hint::black_box(&here) as *const u8 as usize,
-                bounds,
-                out,
-            )
-        };
+        return unwind::walk_native(
+            Regs {
+                pc: capture as *const () as usize,
+                fp: unwind::frame_pointer(),
+                sp: std::hint::black_box(&here) as *const u8 as usize,
+                lr: 0,
+            },
+            bounds,
+            out,
+        );
     }
     let mut unwinder = lock(&UNWINDER);
     let Some(unwinder) = unwinder.as_mut() else {

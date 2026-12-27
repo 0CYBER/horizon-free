@@ -1,22 +1,16 @@
 //! Another thread's stack, read from outside it: the server watchdog's crash report says what
 //! the hung tick was doing, as vanilla's `ServerWatchdog` dumps the server thread's stack (#15349).
 //!
-//! On Linux, Android and Apple systems a signal interrupts the watched thread and its handler
-//! captures that thread's own backtrace. The handler allocates, which a signal handler should not
-//! do: ask only right before the process ends, as the watchdog does. A thread that never runs the
-//! handler (stuck in the kernel, or deadlocked inside the handler) leaves the asker without an
-//! answer once its wait is over.
+//! On Linux, Android and Apple systems the watched thread registers itself until retirement
+//! or thread exit. A signal copies a bounded snapshot to the watchdog, which unwinds it.
 
 use std::time::Duration;
 
-/// A thread whose stack another thread can read ([`Watched::stack`]).
+/// An opaque registration key, never a native thread handle. Copies expire together.
 #[derive(Clone, Copy, Debug)]
 pub struct Watched {
-    #[cfg_attr(
-        not(any(target_vendor = "apple", target_os = "linux", target_os = "android")),
-        allow(dead_code)
-    )]
-    thread: usize,
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    key: usize,
 }
 
 /// Why [`Watched::stack`] has no stack.
@@ -38,22 +32,25 @@ impl std::fmt::Display for NoStack {
 }
 
 impl Watched {
-    /// The calling thread. It must still run when [`Watched::stack`] is asked.
+    /// Registers the calling thread until retirement or thread exit.
     pub fn current() -> Self {
         Self {
             #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
-            thread: unsafe { libc::pthread_self() } as usize,
-            #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
-            thread: 0,
+            key: imp::register(),
         }
     }
 
-    /// The thread's stack as `std::backtrace::Backtrace` prints it, starting at the frame the
-    /// thread was in (on Apple's arm64, at its caller), waiting at most `wait` for it.
+    /// Stops serving stack requests for this registration, including all its copies.
+    pub fn retire(&self) {
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        imp::retire(self.key);
+    }
+
+    /// Allows `wait` for both the snapshot and formatting it like `std::backtrace::Backtrace`.
     pub fn stack(&self, wait: Duration) -> Result<String, NoStack> {
         #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
         {
-            imp::stack(self.thread, wait).map(|b| after_handler(&b.to_string()))
+            imp::stack(self.key, wait)
         }
         #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
         {
@@ -63,100 +60,8 @@ impl Watched {
     }
 }
 
-/// A backtrace's text without the frames the signal added: the capture's, the handler's and the
-/// signal trampoline's, the one frame the system puts between the handler and the interrupted
-/// code (named `__restore_rt`, `_sigtramp`, or after whatever symbol precedes it). Unchanged when
-/// the handler's frame isn't found.
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "linux", target_os = "android")),
-    allow(dead_code)
-)]
-fn after_handler(text: &str) -> String {
-    fn frame_name(line: &str) -> Option<&str> {
-        let (n, name) = line.trim().split_once(": ")?;
-        n.chars().all(|c| c.is_ascii_digit()).then_some(name)
-    }
-    let lines: Vec<&str> = text.lines().collect();
-    let frames: Vec<usize> = (0..lines.len())
-        .filter(|&i| frame_name(lines[i]).is_some())
-        .collect();
-    let Some(handler) = frames.iter().position(|&i| {
-        frame_name(lines[i]).is_some_and(|n| n == "on_signal" || n.ends_with("::on_signal"))
-    }) else {
-        return text.to_owned();
-    };
-    let start = frames.get(handler + 2).copied().unwrap_or(lines.len());
-    lines[start..].iter().map(|l| format!("{l}\n")).collect()
-}
-
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
-mod imp {
-    use super::NoStack;
-    use std::{
-        backtrace::Backtrace,
-        sync::{
-            Mutex, OnceLock,
-            atomic::{AtomicPtr, Ordering},
-        },
-        time::{Duration, Instant},
-    };
-
-    /// Ignored when no handler is installed, and used by nothing else here (Go's runtime takes it
-    /// for the same reason): a stray one does nothing.
-    const SIGNAL: libc::c_int = libc::SIGURG;
-
-    /// The handler's answer, taken by the asker.
-    static ANSWER: AtomicPtr<Backtrace> = AtomicPtr::new(std::ptr::null_mut());
-    /// One question at a time.
-    static ASKING: Mutex<()> = Mutex::new(());
-
-    extern "C" fn on_signal(_: libc::c_int) {
-        let stack = Box::into_raw(Box::new(Backtrace::force_capture()));
-        // An answer nobody took (its asker gave up) is left as it is: freeing here could be
-        // the allocation that goes wrong.
-        ANSWER.store(stack, Ordering::Release);
-    }
-
-    fn installed() -> bool {
-        static INSTALLED: OnceLock<bool> = OnceLock::new();
-        *INSTALLED.get_or_init(|| unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-            action.sa_flags = libc::SA_RESTART;
-            libc::sigemptyset(&mut action.sa_mask);
-            libc::sigaction(SIGNAL, &action, std::ptr::null_mut()) == 0
-        })
-    }
-
-    fn take() -> Option<Backtrace> {
-        let answer = ANSWER.swap(std::ptr::null_mut(), Ordering::Acquire);
-        // SAFETY: only `on_signal` stores, a pointer from `Box::into_raw`, and the swap takes it once.
-        (!answer.is_null()).then(|| *unsafe { Box::from_raw(answer) })
-    }
-
-    pub(super) fn stack(thread: usize, wait: Duration) -> Result<Backtrace, NoStack> {
-        let _one = ASKING.lock().unwrap_or_else(|e| e.into_inner());
-        if !installed() {
-            return Err(NoStack::Unsupported);
-        }
-        // A late answer to an earlier question.
-        drop(take());
-        // SAFETY: `Watched::current`'s contract keeps the thread alive.
-        if unsafe { libc::pthread_kill(thread as libc::pthread_t, SIGNAL) } != 0 {
-            return Err(NoStack::NoAnswer);
-        }
-        let until = Instant::now() + wait;
-        loop {
-            if let Some(stack) = take() {
-                return Ok(stack);
-            }
-            if Instant::now() >= until {
-                return Err(NoStack::NoAnswer);
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-}
+mod imp;
 
 #[cfg(test)]
 mod tests {
@@ -169,6 +74,9 @@ mod tests {
         atomic::{AtomicBool, Ordering},
         mpsc,
     };
+
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    pub(super) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     #[inline(never)]
@@ -194,6 +102,7 @@ mod tests {
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     #[test]
     fn reads_the_stack_of_a_busy_thread_from_another() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let stop = Arc::new(AtomicBool::new(false));
         let inside = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
@@ -234,23 +143,69 @@ mod tests {
         );
     }
 
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     #[test]
-    fn drops_the_capture_handler_and_trampoline_frames() {
-        let text = "   0: std::backtrace::Backtrace::force_capture
-             at /rustc/library/std/src/backtrace.rs:312:9
-   1: horizon_threads::stack_dump::imp::on_signal
-             at ./src/stack_dump.rs:120:40
-   2: __os_lock_spin_lock
-   3: horizon_client::game::Game::tick_server
-             at ./src/game/levels.rs:10:5
-   4: main
-";
-        assert_eq!(
-            after_handler(text),
-            "   3: horizon_client::game::Game::tick_server
-             at ./src/game/levels.rs:10:5
-   4: main
-"
-        );
+    fn registrations_expire_on_retirement_and_thread_exit() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let retired = Watched::current();
+        retired.retire();
+        let other = std::thread::spawn(Watched::current).join().unwrap();
+        for stale in [retired, other] {
+            assert_eq!(stale.stack(Duration::from_secs(1)), Err(NoStack::NoAnswer));
+        }
+    }
+
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    #[test]
+    fn late_signal_cannot_answer_another_request_and_retirement_stops_delivery() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (worker_tx, main_rx) = mpsc::channel();
+        let (main_tx, worker_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            // SAFETY: manipulate only the spawned worker's mask, with initialized
+            // sets. The pending signal is released only after the asker timed out.
+            unsafe {
+                let mut set = std::mem::zeroed();
+                libc::sigemptyset(&mut set);
+                libc::sigaddset(&mut set, libc::SIGURG);
+                let set_mask = |how| {
+                    assert_eq!(libc::pthread_sigmask(how, &set, std::ptr::null_mut()), 0);
+                };
+                let pending = || {
+                    let mut signals = std::mem::zeroed();
+                    assert_eq!(libc::sigpending(&mut signals), 0);
+                    libc::sigismember(&signals, libc::SIGURG) == 1
+                };
+                set_mask(libc::SIG_BLOCK);
+                let watched = Watched::current();
+                worker_tx.send(watched).unwrap();
+                worker_rx.recv().unwrap();
+                assert!(pending());
+                set_mask(libc::SIG_UNBLOCK);
+                set_mask(libc::SIG_BLOCK);
+                assert!(!pending());
+                worker_tx.send(watched).unwrap();
+                worker_rx.recv().unwrap();
+                assert!(pending());
+                set_mask(libc::SIG_UNBLOCK);
+                set_mask(libc::SIG_BLOCK);
+                watched.retire();
+                worker_tx.send(watched).unwrap();
+                worker_rx.recv().unwrap();
+                assert!(
+                    !pending(),
+                    "a retired registration must not signal its old pthread"
+                );
+            }
+        });
+        for _ in 0..3 {
+            let watched = main_rx.recv().unwrap();
+            assert_eq!(
+                watched.stack(Duration::from_millis(5)),
+                Err(NoStack::NoAnswer)
+            );
+            main_tx.send(()).unwrap();
+        }
+        worker.join().unwrap();
     }
 }

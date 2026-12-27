@@ -9,11 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::sampler;
 
 mod agg;
-mod symbols;
 mod tree;
 
+pub use crate::symbols::{Sym, SymbolQuality, Symbols, symbol_quality, symbolize};
 pub use agg::{Aggregate, Frame, Key, MAX_TIME_BLOCKS, State, TickStats};
-pub use symbols::{Sym, SymbolQuality, Symbols, symbol_quality, symbolize};
 pub use tree::{FNode, Interner, ROOT, Resolved, Row, top_functions, weights};
 
 const DRAIN_EVERY: Duration = Duration::from_millis(100);

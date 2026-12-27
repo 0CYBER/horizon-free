@@ -10,7 +10,7 @@ use framehop::{CacheNative, MayAllocateDuringUnwind, Module, ModuleSectionInfo};
 use framehop::{Unwinder, UnwinderNative};
 use object::{Object, ObjectSection, ReadCache};
 
-use super::Regs;
+use crate::unwind::Regs;
 
 type Data = Arc<[u8]>;
 
@@ -44,15 +44,15 @@ unsafe extern "C" fn collect(
     _: libc::size_t,
     out: *mut c_void,
 ) -> c_int {
-    // SAFETY: dl_iterate_phdr passes a valid info for the call, and `out` is the Vec `refresh` handed it.
-    let (info, out) = unsafe { (&*info, &mut *(out as *mut Vec<Loaded>)) };
-    // SAFETY: a non-null dlpi_name is a NUL-terminated string and dlpi_phdr points at dlpi_phnum headers.
-    let (name, phdrs) = unsafe {
-        let name =
-            (!info.dlpi_name.is_null()).then(|| CStr::from_ptr(info.dlpi_name).to_string_lossy());
+    // SAFETY: `out` is the live Vec passed to dl_iterate_phdr. Read only the
+    // common prefix of dl_phdr_info: Android before R supplies a shorter struct.
+    let (out, base, name, phdrs) = unsafe {
+        let name = (*info).dlpi_name;
         (
-            name,
-            std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum.into()),
+            &mut *out.cast::<Vec<Loaded>>(),
+            (*info).dlpi_addr,
+            (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy()),
+            std::slice::from_raw_parts((*info).dlpi_phdr, (*info).dlpi_phnum.into()),
         )
     };
     let path = match name.as_deref() {
@@ -63,7 +63,6 @@ unsafe extern "C" fn collect(
     let loads = phdrs.iter().filter(|p| p.p_type == libc::PT_LOAD);
     let lo = loads.clone().map(|p| p.p_vaddr).min();
     let hi = loads.map(|p| p.p_vaddr + p.p_memsz).max();
-    let base = info.dlpi_addr;
     if let (Some(lo), Some(hi)) = (lo, hi) {
         out.push(Loaded {
             path,

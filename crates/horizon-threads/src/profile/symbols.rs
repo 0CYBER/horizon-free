@@ -7,7 +7,7 @@ use std::fs::File;
 use addr2line::gimli::{self, EndianSlice, RunTimeEndian};
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 
-use crate::sampler::{Loaded, loaded_modules};
+use crate::eh::{Loaded, loaded_modules};
 
 /// One function at an address; `file` is a base name only, so no home directory reaches a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct Sym {
 #[derive(Default)]
 pub struct Symbols {
     frames: HashMap<u64, Vec<Sym>>,
+    #[cfg(target_os = "linux")]
     offsets: HashMap<u64, u64>,
 }
 
@@ -30,6 +31,7 @@ impl Symbols {
     }
 
     /// `addr` relative to the start of its module, or 0 when it is in none.
+    #[cfg(target_os = "linux")]
     pub fn module_offset(&self, addr: u64) -> u64 {
         self.offsets.get(&addr).copied().unwrap_or(0)
     }
@@ -37,6 +39,7 @@ impl Symbols {
 
 /// What the running binary can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 pub enum SymbolQuality {
     /// Line tables: file, line and inlined functions.
     Dwarf,
@@ -46,6 +49,7 @@ pub enum SymbolQuality {
 }
 
 /// How well [`symbolize`] can name the functions of the running executable.
+#[cfg(target_os = "linux")]
 pub fn symbol_quality() -> SymbolQuality {
     let opened = std::env::current_exe().and_then(File::open).ok();
     // SAFETY: the mapping is read-only and dropped before this returns; see `resolve_module`.
@@ -163,6 +167,7 @@ fn resolve_module(module: &Loaded, addrs: &[u64], out: &mut Symbols) {
             })
             .collect();
         out.frames.insert(addr, resolved);
+        #[cfg(target_os = "linux")]
         out.offsets.insert(addr, svma);
     }
 }

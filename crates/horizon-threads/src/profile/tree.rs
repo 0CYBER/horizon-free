@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::Symbols;
 use super::agg::{Aggregate, Frame, Key, State};
-use super::symbols::Symbols;
 
 #[derive(Default)]
 pub struct Interner {
