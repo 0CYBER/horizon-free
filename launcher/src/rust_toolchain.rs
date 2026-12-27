@@ -88,6 +88,12 @@ pub const LLVM_MINGW: CToolchain = CToolchain {
 const MINGW_DIR: &str = "mingw64";
 const LLVM_MINGW_DIR: &str = "llvm-mingw";
 
+/// The import libraries the game links on Windows x64 (SDL3 names them) that `rust-mingw` doesn't
+/// ship, by the name `-l` takes. WinLibs has them, but rustc ignores a gcc inside its own sysroot
+/// and links with `rust-mingw`'s gcc and libraries only (#30175). `tools/prebuilt_game.py smoke`
+/// links the game with this same list, so a library missing here fails the SDK's build.
+const IMPORT_LIBRARIES: &str = include_str!("rust_toolchain/import-libraries.txt");
+
 pub const WINDOWS_X64_TARGET: &str = "x86_64-pc-windows-gnu";
 pub const WINDOWS_ARM64_TARGET: &str = "aarch64-pc-windows-gnullvm";
 pub const WINDOWS_X64_MACHINE: u16 = 0x8664;
@@ -324,7 +330,11 @@ impl Toolchain {
 
     /// Links `libLLVM.dylib` into the target's library folder on macOS so that tools like
     /// `rust-objcopy` (which have an `@rpath` of `@loader_path/../lib`) can resolve it (#16038).
+    /// On Windows x64 it links WinLibs' [`IMPORT_LIBRARIES`] beside `rust-mingw`'s.
     pub(crate) fn ensure_tool_links(&self) -> Result<(), String> {
+        if self.host.target == WINDOWS_X64_TARGET {
+            return self.link_import_libraries();
+        }
         if !self.host.target.ends_with("-apple-darwin") {
             return Ok(());
         }
@@ -354,6 +364,35 @@ impl Toolchain {
             fs::hard_link(&dylib, &link)
                 .or_else(|_| fs::copy(&dylib, &link).map(|_| ()))
                 .map_err(|e| format!("{} → {}: {e}", link.display(), dylib.display()))?;
+        }
+        Ok(())
+    }
+
+    /// Puts the [`IMPORT_LIBRARIES`] into the folder rustc searches for `rust-mingw`'s own, so
+    /// every link finds them, whichever route or crate asks. Only these files: WinLibs' folder
+    /// also holds another C runtime's start files and libgcc.
+    fn link_import_libraries(&self) -> Result<(), String> {
+        let from = self.dir.join(MINGW_DIR).join("x86_64-w64-mingw32/lib");
+        let to = self
+            .dir
+            .join("lib/rustlib")
+            .join(self.host.target)
+            .join("lib/self-contained");
+        for name in IMPORT_LIBRARIES.lines() {
+            let file = format!("lib{name}.a");
+            let (library, link) = (from.join(&file), to.join(&file));
+            if link.is_file() {
+                continue;
+            }
+            let failed = |e| format!("{} → {}: {e}", library.display(), link.display());
+            fs::create_dir_all(&to).map_err(failed)?;
+            if fs::hard_link(&library, &link).is_err() {
+                // Copied aside, then renamed: a build never sees half a library.
+                let partial = to.join(format!(".{file}.{}.partial", std::process::id()));
+                fs::copy(&library, &partial)
+                    .and_then(|_| fs::rename(&partial, &link))
+                    .map_err(failed)?;
+            }
         }
         Ok(())
     }

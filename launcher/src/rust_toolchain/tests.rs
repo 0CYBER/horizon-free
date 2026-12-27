@@ -1029,8 +1029,55 @@ fn ensure_tool_links_links_libllvm_for_apple_darwin() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// #30175: rustc links with `rust-mingw`'s libraries only, which lack some the game needs. A
+/// toolchain installed before this gets them from its own WinLibs, and nothing else of it.
 #[test]
-fn ensure_tool_links_noop_for_non_darwin() {
+fn an_installed_windows_toolchain_gets_the_import_libraries_rust_mingw_lacks() {
+    let scratch = tempfile::tempdir().unwrap();
+    let toolchain = Toolchain {
+        dir: scratch.path().to_owned(),
+        host: HOSTS
+            .iter()
+            .find(|h| h.target == WINDOWS_X64_TARGET)
+            .unwrap(),
+    };
+    let winlibs = scratch.path().join("mingw64/x86_64-w64-mingw32/lib");
+    fs::create_dir_all(&winlibs).unwrap();
+    for name in [
+        "libimm32.a",
+        "libversion.a",
+        "libdinput8.a",
+        "libmsvcrt.a",
+        "crt2.o",
+    ] {
+        fs::write(winlibs.join(name), format!("WinLibs {name}")).unwrap();
+    }
+    let searched = scratch
+        .path()
+        .join("lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained");
+    fs::create_dir_all(&searched).unwrap();
+    fs::write(searched.join("libmsvcrt.a"), "rust-mingw").unwrap();
+
+    toolchain.ensure_tool_links().unwrap();
+    // Every later start finds them there.
+    toolchain.ensure_tool_links().unwrap();
+
+    let mut files: Vec<_> = fs::read_dir(&searched)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        ["libdinput8.a", "libimm32.a", "libmsvcrt.a", "libversion.a"]
+    );
+    let read = |name: &str| fs::read_to_string(searched.join(name)).unwrap();
+    assert_eq!(read("libimm32.a"), "WinLibs libimm32.a");
+    assert_eq!(read("libmsvcrt.a"), "rust-mingw");
+}
+
+#[test]
+fn ensure_tool_links_links_no_libllvm_off_darwin() {
     let dir = std::env::temp_dir().join(format!(
         "horizon-toolchain-non-darwin-{}",
         std::process::id()
@@ -1038,7 +1085,7 @@ fn ensure_tool_links_noop_for_non_darwin() {
     let _ = fs::remove_dir_all(&dir);
     let host = HOSTS
         .iter()
-        .find(|h| h.target == WINDOWS_X64_TARGET)
+        .find(|h| h.target == "x86_64-unknown-linux-gnu")
         .unwrap();
     let toolchain = Toolchain {
         dir: dir.clone(),
@@ -1050,7 +1097,7 @@ fn ensure_tool_links_noop_for_non_darwin() {
 
     toolchain.ensure_tool_links().unwrap();
 
-    let target_lib = dir.join("lib/rustlib").join(WINDOWS_X64_TARGET).join("lib");
+    let target_lib = dir.join("lib/rustlib/x86_64-unknown-linux-gnu/lib");
     assert!(!target_lib.join("libLLVM.dylib").exists());
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -92,6 +92,8 @@ LINK_ARG = "cargo:horizon-executable-link-arg="
 # cargo passes their folders to rustc, a plain rustc gets them from here (`-L native=OUT/native`).
 NATIVE = "native"
 NATIVE_SUFFIXES = (".a", ".lib")
+# The import libraries the launcher adds to rust-mingw's on Windows x64, one name a line.
+IMPORT_LIBRARIES = ROOT / "launcher/src/rust_toolchain/import-libraries.txt"
 # The game's injection points, listed by the staging pass: the launcher routes mods' point injections by it.
 POINTS = "points.json"
 # The staged internals signatures, checked against a mod's declared access list.
@@ -827,6 +829,8 @@ def smoke(out: Path) -> None:
     records = []
     with tempfile.TemporaryDirectory(dir=out.parent) as scratch:
         scratch = Path(scratch)
+        if sys.platform == "win32":
+            common += launcher_link(scratch / "imports")
         for mod, (item, externs, dependencies) in mods.items():
             build = f"{identity['commit']} {mod} 0.1.0 {release}"
             rows = {"NATIVE_BUILD": build, "MOD_ENTRIES": f'"{mod}" => crate::hooks,',
@@ -846,6 +850,13 @@ def smoke(out: Path) -> None:
             records.append({"file": library.name, "sha256": sha256(library), "kind": "mod", "mod": mod,
                             "identity": build})
             install_package(installed / "horizon-native-mods" / mod, mod, source, dependencies)
+        if sys.platform == "win32":
+            # The starters call only the mod API. The launcher's patch library also links the whole game, whose own
+            # libraries bring every system library it names onto the link line (horizon-rust/horizon#30175).
+            (scratch / "smoke_patch.rs").write_text("extern crate horizon_mod_host as _;\n")
+            run(["rustc", *common, "--crate-type", "dylib", "--crate-name", "smoke_patch",
+                 "--extern", f"horizon_mod_host={dylib(deps, 'horizon_mod_host')}",
+                 "-o", str(scratch / "smoke_patch.dll"), str(scratch / "smoke_patch.rs")])
     shutil.copy2(out / RUNTIME / EXECUTABLE, installed / EXECUTABLE)
     (installed / "native-mods.json").write_text(json.dumps({"libraries": records}))
     if holder_mark() not in (installed / EXECUTABLE).read_bytes():
@@ -861,6 +872,20 @@ def smoke(out: Path) -> None:
         shutil.copy2(library, api / library.name)
     print(f"smoke: two starter mods, one calling the other, and the game executable built against {out} alone, "
           f"installed in {installed}")
+
+
+def launcher_link(imports: Path) -> list[str]:
+    """The flags that make rustc link as in the launcher's toolchain on Windows x64. It has its MinGW inside Rust's own
+    folder, where rustc ignores it and uses rust-mingw's gcc and few import libraries, plus the ones the launcher adds
+    (launcher/src/rust_toolchain.rs `IMPORT_LIBRARIES`). Without them rustc links with the runner's MinGW, which has
+    every import library and hides a missing one."""
+    gcc = shutil.which("gcc")
+    if gcc is None:
+        sys.exit("smoke: no gcc on PATH to take the launcher's import libraries from")
+    imports.mkdir()
+    for name in IMPORT_LIBRARIES.read_text().split():
+        shutil.copy2(Path(gcc).parent.parent / "x86_64-w64-mingw32/lib" / f"lib{name}.a", imports)
+    return ["-C", "link-self-contained=yes", "-L", f"native={imports}"]
 
 
 # What `smoke` adds to the starter for `smoke_user` to call; never inlined, so the call crosses the libraries.
