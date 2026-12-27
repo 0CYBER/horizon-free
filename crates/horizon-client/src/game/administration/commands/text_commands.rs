@@ -642,6 +642,51 @@ impl Game<'_> {
             );
         }
     }
+    /// `SignBlockEntity.loadAdditional` on a server level: the lines of a sign
+    /// with `allow_op_features` resolve as it loads (`resolveLines`), with the
+    /// sign as the command source (`createCommandSourceStack`: the block's
+    /// centre, no entity). A line that fails to resolve stays as it was saved.
+    /// Signs read with their chunk have no level yet and don't come here.
+    pub(in crate::game) fn resolve_loaded_sign(
+        &mut self,
+        pos: [i32; 3],
+        entity: &mut horizon_client::chunk::block_entity::BlockEntity,
+    ) {
+        use horizon_core::nbt::Tag;
+        let horizon_client::chunk::block_entity::BlockEntity::Sign(sign) = entity else {
+            return;
+        };
+        if !sign.allow_op_features {
+            return;
+        }
+        let source = super::execute::Source {
+            entity: None,
+            pos: pos.map(|axis| f64::from(axis) + 0.5),
+            rot: [0.0, 0.0],
+            ..self.server_source()
+        };
+        self.with_source(source, |game| {
+            for side in [&mut sign.front, &mut sign.back] {
+                side.modify_lines(|line| {
+                    // A plain string is a literal: nothing in it resolves.
+                    if !matches!(line, Tag::Compound(_) | Tag::List(_)) {
+                        return None;
+                    }
+                    let value = horizon_client::scoreboard::tag_to_json(line);
+                    // A selector that doesn't parse has nothing to resolve to.
+                    if invalid_selector(&value, &game.ui.registries).is_some() {
+                        return None;
+                    }
+                    match game.resolve_display_json(value, None, 0) {
+                        Ok((resolved, true)) => {
+                            Some(horizon_client::scoreboard::component_tag(&resolved))
+                        }
+                        _ => None,
+                    }
+                });
+            }
+        });
+    }
     /// `ComponentUtils.resolve` for one saved component tree, contents
     /// first, then siblings, then the style's hover: a `score`, `selector`
     /// or `nbt` object's contents become the

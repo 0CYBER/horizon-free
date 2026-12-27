@@ -164,6 +164,27 @@ impl SignText {
         style.insert(0, ("text", Tag::String(line.as_str().into())));
         Tag::compound(style)
     }
+    /// Line `i` as the saved component `message` reads.
+    fn read_message(&mut self, i: usize, message: &Tag) {
+        self.lines[i] = component_text(message);
+        self.click[i] = click_event(message);
+        self.saved[i] = is_styled(message).then(|| SavedLine {
+            text: self.lines[i].clone(),
+            component: message.clone(),
+        });
+    }
+    /// `SignText.asMutable().modifyLines(resolve).asImmutable()`: each line
+    /// becomes what `resolve` gives for it, or stays when it gives nothing.
+    /// `SignText.Mutable` starts its filtered copy from the messages, so the
+    /// side has no filtered copy of its own afterwards.
+    pub fn modify_lines(&mut self, mut resolve: impl FnMut(&Tag) -> Option<Tag>) {
+        self.filtered = Default::default();
+        for i in 0..self.lines.len() {
+            if let Some(message) = resolve(&self.message(i)) {
+                self.read_message(i, &message);
+            }
+        }
+    }
     /// A line as the font draws it: its styled runs, `§` codes not yet applied.
     pub fn line_text(&self, i: usize) -> Text {
         // Signs are drawn every frame: a line read as plain text (most of them) skips the
@@ -246,12 +267,7 @@ impl SignData {
                     return SignText::default();
                 };
                 for (i, m) in messages.iter().take(4).enumerate() {
-                    out.lines[i] = component_text(m);
-                    out.click[i] = click_event(m);
-                    out.saved[i] = is_styled(m).then(|| SavedLine {
-                        text: out.lines[i].clone(),
-                        component: m.clone(),
-                    });
+                    out.read_message(i, m);
                 }
                 // The filtered copy, kept whole (styled or plain) so it
                 // round-trips exactly; absent means it is the messages.

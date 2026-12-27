@@ -1434,8 +1434,16 @@ impl LevelAccess for GameLevel<'_> {
             horizon_client::save::decode_block_entity_for_block(&tag, name)
         {
             entity.clean_stacks(&self.items.component_defaults);
+            let resolves = matches!(&entity, BlockEntity::Sign(sign) if sign.allow_op_features);
             self.world.block_entities.insert(key, entity);
-            if tag.get("LootTable").is_some() || tag.get(horizon_client::block_entity_nbt::WAITING_LOOT).is_some() {
+            if resolves && !self.client_side {
+                self.emit(LevelEvent::OperatorSignText { pos });
+            }
+            if tag.get("LootTable").is_some()
+                || tag
+                    .get(horizon_client::block_entity_nbt::WAITING_LOOT)
+                    .is_some()
+            {
                 self.emit(LevelEvent::ContainerLootTable { pos, tag });
             }
         }

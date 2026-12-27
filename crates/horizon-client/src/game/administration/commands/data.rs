@@ -1306,6 +1306,7 @@ impl Game<'_> {
         let Some((_, mut new)) = self.decode_block_entity_at(key, &tag) else {
             return false;
         };
+        self.resolve_loaded_sign(pos, &mut new);
         let rolled = self.take_loot_table(key, &tag, &mut new);
         let after = horizon_client::save::block_entity_encode::encode(key, &new, &name);
         let metadata_changed = self.world.set_block_entity_metadata(key, &tag);
@@ -1720,6 +1721,7 @@ impl Game<'_> {
                             super::super::machines::HopperState::load(&tag),
                         );
                     }
+                    self.resolve_loaded_sign(*p, &mut new);
                     self.take_loot_table(key, &tag, &mut new);
                     self.load_block_name(key, &new, &tag);
                     let structure_mode = match &new {
@@ -1772,7 +1774,10 @@ impl Game<'_> {
         tag: &Tag,
     ) -> bool {
         let mut normalized;
-        let tag = if ["components", "CustomName", "lock"].iter().any(|key| tag.get(key).is_some()) {
+        let tag = if ["components", "CustomName", "lock"]
+            .iter()
+            .any(|key| tag.get(key).is_some())
+        {
             normalized = tag.clone();
             self.normalize_command_block_data([key.0, key.1, key.2], &mut normalized);
             &normalized
@@ -1785,6 +1790,7 @@ impl Game<'_> {
             return false;
         };
         new.clean_stacks(&self.items().component_defaults);
+        self.resolve_loaded_sign([key.0, key.1, key.2], &mut new);
         self.take_loot_table(key, tag, &mut new);
         self.load_block_name(key, &new, tag);
         self.world.block_entities.insert(key, new);

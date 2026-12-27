@@ -479,3 +479,90 @@ fn an_nbt_block_position_is_relative_to_the_command_source() {
         assert_eq!(shown.as_deref(), Some(want), "{line}");
     }
 }
+
+/// `SignBlockEntity.loadAdditional`: a sign with `allow_op_features` resolves its
+/// lines each time a server level loads it (`resolveLines`): by `/setblock`,
+/// `/data merge`, `/clone` or a placed template. Any other sign keeps them.
+#[test]
+#[ignore = "daily"]
+fn an_op_sign_resolves_its_lines_as_it_loads() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for line in [
+        "scoreboard objectives add pts dummy",
+        "scoreboard players set Holder pts 5",
+        "summon minecraft:pig 0.5 200.0 0.5 {NoAI:1b}",
+    ] {
+        assert!(game.run_command(line), "{line}");
+    }
+    let lines = |game: &Game, x: i32| {
+        let Some(horizon_client::chunk::block_entity::BlockEntity::Sign(sign)) =
+            game.world.block_entities.get(&(x, 200, 3))
+        else {
+            panic!("no sign at {x}");
+        };
+        (
+            sign.front.lines.clone(),
+            sign.front.message(2),
+            sign.back.lines[0].clone(),
+        )
+    };
+    // A selector that doesn't parse stays the component it was.
+    let broken = horizon_client::command::snbt::parse_fully(r#"{selector:"@e[type="}"#).unwrap();
+    let keeps_broken = |game: &Game, x: i32| match game.world.block_entities.get(&(x, 200, 3)) {
+        Some(horizon_client::chunk::block_entity::BlockEntity::Sign(sign)) => {
+            sign.front.message(3) == broken
+        }
+        _ => false,
+    };
+    let text = r#"front_text:{messages:[{selector:"@e[type=pig]"},{score:{name:"Holder",objective:"pts"},color:"red"},"plain",{selector:"@e[type="}]},back_text:{messages:[{score:{name:"Holder",objective:"pts"}},"","",""]}"#;
+    assert!(game.run_command(&format!(
+        "setblock 1 200 3 minecraft:oak_sign{{allow_op_features:1b,{text}}}"
+    )));
+    let (front, third, back) = lines(&game, 1);
+    assert_eq!(front[..3], ["Pig", "5", "plain"]);
+    assert_eq!(third, horizon_core::nbt::Tag::String("plain".into()));
+    assert_eq!(back, "5");
+    assert!(keeps_broken(&game, 1));
+
+    // Without `allow_op_features` the lines stay as they are.
+    assert!(game.run_command(&format!("setblock 2 200 3 minecraft:oak_sign{{{text}}}")));
+    let (front, _, back) = lines(&game, 2);
+    assert_ne!(front[0], "Pig");
+    assert_ne!(front[1], "5");
+    assert_ne!(back, "5");
+
+    // `/data merge` loads the whole sign again: that turns them into text.
+    assert!(game.run_command("data merge block 2 200 3 {allow_op_features:1b}"));
+    let (front, _, back) = lines(&game, 2);
+    assert_eq!(front[..2], ["Pig", "5"]);
+    assert_eq!(back, "5");
+    assert!(keeps_broken(&game, 2));
+
+    // A placed template's sign, too, and its lines can read the sign itself.
+    let text = text.replace(r#","","",""]}"#, r#",{nbt:"id",block:"~ ~ ~"},"",""]}"#);
+    assert!(game.run_command("setblock 3 200 3 minecraft:oak_sign"));
+    let tag = horizon_client::command::snbt::parse_fully(&format!(
+        "{{id:\"minecraft:sign\",allow_op_features:1b,{text}}}"
+    ))
+    .expect("the sign's data");
+    let horizon_core::nbt::Tag::Compound(tag) = tag else {
+        panic!("not a compound");
+    };
+    game.with_level(|_, level, _| {
+        horizon_world::level::LevelAccess::load_block_entity(
+            level,
+            horizon_core::position::BlockPos::new(3, 200, 3),
+            tag,
+        );
+    });
+    game.process_level_events().unwrap();
+    assert_eq!(lines(&game, 3).0[..2], ["Pig", "5"]);
+    assert!(keeps_broken(&game, 3));
+    let Some(horizon_client::chunk::block_entity::BlockEntity::Sign(sign)) =
+        game.world.block_entities.get(&(3, 200, 3))
+    else {
+        panic!("no sign at 3");
+    };
+    assert!(sign.back.lines[1].contains("minecraft:sign"));
+}

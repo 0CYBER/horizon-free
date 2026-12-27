@@ -146,7 +146,8 @@ impl Game<'_> {
     ) {
         // Kept at the stored position, as the block entity is.
         let key = self.world.block_entities.stored((pos[0], pos[1], pos[2]));
-        if let Some(entity) = payload.entity {
+        if let Some(mut entity) = payload.entity {
+            self.resolve_loaded_sign(pos, &mut entity);
             self.world.block_entities.insert(key, entity);
             self.world.set_block_name(key, payload.name);
             self.world.set_block_entity_metadata(key, &payload.kept);

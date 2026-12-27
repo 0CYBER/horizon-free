@@ -392,6 +392,9 @@ pub enum LevelEvent {
         pos: BlockPos,
         tag: horizon_core::nbt::Tag,
     },
+    /// A placed template's sign with `allow_op_features`: the caller resolves
+    /// its text (`SignBlockEntity.resolveLines`).
+    OperatorSignText { pos: BlockPos },
     /// `Block.dropResources(state, level, pos)`: the caller evaluates the
     /// block's loot table (no tool, no breaker) and pops the items.
     DropResources { pos: BlockPos, state: BlockStateId },

@@ -1,0 +1,2 @@
+# An op sign's selectors, scores and nbt resolve as it loads (#29320).
+horizon-client game::commands::text_commands::text_commands_tests::an_op_sign_resolves_its_lines_as_it_loads lib daily resources
