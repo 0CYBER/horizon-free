@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use rusqlite::params;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
 
 use crate::hub::{answer, json_body, refuse};
@@ -87,39 +87,44 @@ fn fields(body: &Value, rules: &[Field]) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
+fn queued_on(db: &Connection, kind: &str, day: u32) -> rusqlite::Result<u32> {
+    db.query_row(
+        "SELECT count(*) FROM hub_queue WHERE kind = ?1 AND day = ?2",
+        params![kind, day],
+        |r| r.get(0),
+    )
+}
+
+fn find_same(
+    db: &Connection,
+    kind: &str,
+    since: u32,
+    body: &str,
+) -> rusqlite::Result<Option<(i64, Option<String>)>> {
+    db.query_row(
+        "SELECT id, NULLIF(issue, '') FROM hub_queue WHERE kind = ?1 AND body = ?2 AND day >= ?3 LIMIT 1",
+        params![kind, body, since],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+fn insert_report(db: &Connection, kind: &str, day: u32, body: &str) -> rusqlite::Result<i64> {
+    db.execute(
+        "INSERT INTO hub_queue (kind, day, created, body) VALUES (?1, ?2, ?3, ?4)",
+        params![kind, day, utc_now(), body],
+    )?;
+    Ok(db.last_insert_rowid())
+}
+
+fn report_body(fields: &Map<String, Value>) -> String {
+    serde_json::to_string(fields).expect("JSON fields with string keys")
+}
+
 impl Store {
     /// How many entries of `kind` came in on `day`.
     pub fn queued_on(&self, kind: &str, day: u32) -> rusqlite::Result<u32> {
-        self.db.query_row(
-            "SELECT count(*) FROM hub_queue WHERE kind = ?1 AND day = ?2",
-            params![kind, day],
-            |r| r.get(0),
-        )
-    }
-
-    /// The entry the same text already queued since `since`, if any: its id, and its issue when
-    /// opened. `receive` asks before charging a sender's daily count, so a resubmission of a
-    /// report already queued counts for nothing.
-    pub(crate) fn find_same(
-        &self,
-        kind: &str,
-        since: u32,
-        body: &Map<String, Value>,
-    ) -> rusqlite::Result<Option<(i64, Option<String>)>> {
-        let body = Value::Object(body.clone()).to_string();
-        let same = self
-            .db
-            .prepare(
-                "SELECT id, issue FROM hub_queue WHERE kind = ?1 AND body = ?2 AND day >= ?3 LIMIT 1",
-            )?
-            .query_row(params![kind, body, since], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            });
-        match same {
-            Ok((id, issue)) => Ok(Some((id, Some(issue).filter(|i| !i.is_empty())))),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e),
-        }
+        queued_on(&self.db, kind, day)
     }
 
     /// Queues an entry: its id, and its issue when the same text already came in since `since` and was
@@ -131,15 +136,14 @@ impl Store {
         since: u32,
         body: &Map<String, Value>,
     ) -> rusqlite::Result<(i64, Option<String>)> {
-        if let Some(same) = self.find_same(kind, since, body)? {
+        let body = report_body(body);
+        let tx = self.db.transaction()?;
+        if let Some(same) = find_same(&tx, kind, since, &body)? {
             return Ok(same);
         }
-        let body = Value::Object(body.clone()).to_string();
-        self.db.execute(
-            "INSERT INTO hub_queue (kind, day, created, body) VALUES (?1, ?2, ?3, ?4)",
-            params![kind, day, utc_now(), body],
-        )?;
-        Ok((self.db.last_insert_rowid(), None))
+        let id = insert_report(&tx, kind, day, &body)?;
+        tx.commit()?;
+        Ok((id, None))
     }
 
     /// Reports (the website's and the game's) whose issue isn't open yet, from `since` on: id, kind and fields.
@@ -199,48 +203,46 @@ impl Store {
 
 impl App {
     /// The same for bug reports, a much smaller bucket.
-    fn allow_post(&self, req: &Request) -> bool {
+    fn allow_post(&self, address: u64) -> bool {
         take(
             &self.hub_post_buckets,
             self.config.hub_posts_per_hour,
-            self.hashed(req),
+            address,
         )
     }
 
-    /// Takes one of `address`'s reports of `kind` for today; false when it has sent
-    /// `reports_per_address_per_day` already, or the map (today's senders only, at most
-    /// [`crate::MAX_BUCKETS`] of them) has no room for a new sender. The day rolls in O(1):
-    /// a new day clears the map once, so no scan of it ever runs under the store lock.
-    /// Callers charge only a report they are about to queue, and give the charge back
-    /// ([`App::uncharge_report`]) when queueing fails.
-    fn charge_report(&self, kind: &'static str, address: u64, today: u32) -> bool {
+    /// Keep the cap checks and insertion together. Only a committed new row spends
+    /// address quota; neither a duplicate nor a failed write needs a refund.
+    fn queue_report(
+        &self,
+        kind: &'static str,
+        per_day: u32,
+        address: u64,
+        fields: &Map<String, Value>,
+    ) -> Result<(i64, Option<String>), QueueError> {
+        let body = report_body(fields);
+        let mut store = self.store();
+        let today = (self.today)();
+        let tx = store.db.transaction()?;
+        if queued_on(&tx, kind, today)? >= per_day {
+            return Err(QueueError::Everyone);
+        }
+        if let Some(same) = find_same(&tx, kind, today.saturating_sub(1), &body)? {
+            return Ok(same);
+        }
         let mut sent = self.reports_sent.lock().unwrap_or_else(|e| e.into_inner());
         sent.roll(today);
-        let counts = &mut sent.counts;
-        let count = counts.get(&(kind, address)).copied().unwrap_or(0);
-        if count >= self.config.reports_per_address_per_day {
-            return false;
+        let key = (kind, address);
+        let count = sent.counts.get(&key).copied();
+        if count.unwrap_or(0) >= self.config.reports_per_address_per_day
+            || (count.is_none() && sent.counts.len() >= crate::MAX_BUCKETS)
+        {
+            return Err(QueueError::Address);
         }
-        if counts.len() >= crate::MAX_BUCKETS && !counts.contains_key(&(kind, address)) {
-            return false;
-        }
-        *counts.entry((kind, address)).or_insert(0) += 1;
-        true
-    }
-
-    /// Gives back a [`App::charge_report`] whose queueing failed, so a store error costs the
-    /// sender nothing.
-    fn uncharge_report(&self, kind: &'static str, address: u64, today: u32) {
-        let mut sent = self.reports_sent.lock().unwrap_or_else(|e| e.into_inner());
-        if sent.day != today {
-            return;
-        }
-        if let Some(count) = sent.counts.get_mut(&(kind, address)) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                sent.counts.remove(&(kind, address));
-            }
-        }
+        let id = insert_report(&tx, kind, today, &body)?;
+        tx.commit()?;
+        *sent.counts.entry(key).or_default() += 1;
+        Ok((id, None))
     }
 
     /// Forgets the report counts of earlier days (`maintain`).
@@ -253,31 +255,62 @@ impl App {
     }
 
     /// Opens the reports whose issue isn't open yet (the upkeep calls it off the async workers; it blocks).
-    /// Stops at the first failure: GitHub is down or the token is wrong, the next round tries again.
+    /// Skip individual claim errors, but stop on a GitHub failure until the next round.
     pub fn file_pending(&self) {
         let Some(filer) = &self.filer else { return };
         let since = (self.today)().saturating_sub(RETRY_DAYS);
-        let pending = self.store().unfiled(since).unwrap_or_default();
-        for (id, kind, fields) in pending {
-            // A report a request is filing right now is its own.
-            if !self.store().claim(id).unwrap_or(false) {
-                continue;
+        let pending = match self.store().unfiled(since) {
+            Ok(pending) => pending,
+            Err(e) => {
+                eprintln!("horizon-telemetry-server: could not read pending reports: {e}");
+                return;
             }
-            match filer(&issue_for(&kind, &fields)) {
-                Ok(url) => self.mark_filed(id, &url),
-                Err(e) => {
-                    eprintln!("horizon-telemetry-server: report {id} still not opened: {e}");
-                    let _ = self.store().release(id);
-                    return;
-                }
+        };
+        for (id, kind, fields) in pending {
+            if let Filing::Failed = self.file_report(filer.as_ref(), id, &kind, &fields) {
+                return;
             }
         }
     }
 
-    fn mark_filed(&self, id: i64, url: &str) {
-        let marked = self.store().filed(id, url);
-        if let Err(e) = marked {
-            eprintln!("horizon-telemetry-server: report {id} opened as {url}, not marked: {e}");
+    /// The blocking job owns the claim through settlement, even if its HTTP waiter
+    /// goes away. The store is unlocked while GitHub answers.
+    fn file_report(
+        &self,
+        filer: &github::Filer,
+        id: i64,
+        kind: &str,
+        fields: &Map<String, Value>,
+    ) -> Filing {
+        match self.store().claim(id) {
+            Ok(true) => {}
+            Ok(false) => return Filing::Skipped,
+            Err(e) => {
+                eprintln!("horizon-telemetry-server: could not claim report {id}: {e}");
+                return Filing::Skipped;
+            }
+        }
+        let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            filer(&issue_for(kind, fields))
+        }))
+        .unwrap_or_else(|_| Err("issue filer panicked".into()));
+        match opened {
+            Ok(url) => {
+                // Never release a successful filing, even if SQLite failed to record it.
+                if let Err(e) = self.store().filed(id, &url) {
+                    eprintln!(
+                        "horizon-telemetry-server: report {id} opened as {url}, not marked: {e}"
+                    );
+                }
+                Filing::Opened(url)
+            }
+            Err(e) => {
+                eprintln!("horizon-telemetry-server: report {id} not opened yet: {e}");
+                if let Err(e) = self.store().release(id) {
+                    eprintln!("horizon-telemetry-server: could not release report {id}: {e}");
+                }
+                Filing::Failed
+            }
         }
     }
 
@@ -318,14 +351,23 @@ impl ReportsSent {
     }
 }
 
-/// Whose daily cap a refused report is over.
-enum Full {
-    Everyone,
-    Address,
+enum Filing {
+    Opened(String),
+    Skipped,
+    Failed,
 }
 
-/// What `receive` keeps: the entry's id, its issue if already opened, its fields.
-type Received = (i64, Option<String>, Map<String, Value>);
+enum QueueError {
+    Everyone,
+    Address,
+    Storage(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for QueueError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error)
+    }
+}
 
 /// How a kind of report is taken: its queue kind, its fields' check, its daily cap and largest body.
 struct Intake {
@@ -338,79 +380,6 @@ struct Intake {
 /// The website's form: the `#horizon-bugs` template's fields.
 fn website_fields(body: &Value) -> Result<Map<String, Value>, String> {
     fields(body, REPORT)
-}
-
-/// Checks a report and queues it.
-async fn receive(app: &Arc<App>, req: Request, intake: &Intake) -> Result<Received, Box<Response>> {
-    let Intake {
-        kind,
-        check,
-        per_day,
-        max_body,
-    } = *intake;
-    let no = |code: StatusCode, message: &str| Box::new(refuse(app, code, message));
-    if !app.allow_post(&req) {
-        return Err(no(StatusCode::TOO_MANY_REQUESTS, "too many requests"));
-    }
-    let address = app.hashed(&req);
-    let body = json_body(req, max_body)
-        .await
-        .map_err(|e| no(StatusCode::BAD_REQUEST, e))?;
-    // The form's hidden field, which people leave empty and form-filling bots don't: thanked, dropped.
-    if body["website"].as_str().is_some_and(|s| !s.is_empty()) {
-        let thanks = answer(app, StatusCode::ACCEPTED, json!({ "id": 0 }));
-        return Err(Box::new(thanks));
-    }
-    let entry = check(&body).map_err(|e| no(StatusCode::BAD_REQUEST, &e))?;
-    let today = (app.today)();
-    // The day's count and the queueing, on the blocking pool (crate::blocking), under one lock.
-    let (kind_owned, queued) = (kind.to_owned(), entry.clone());
-    let stored = crate::blocking(app, move |app| {
-        let mut store = app.store();
-        if store.queued_on(&kind_owned, today).unwrap_or(u32::MAX) >= per_day {
-            return Err(Full::Everyone);
-        }
-        let since = today.saturating_sub(1);
-        // A report already queued (a double click, a retry) is answered with the existing
-        // entry and charged to nobody: only a report that will be newly queued spends the
-        // sender's count, and a failed queueing gives it back.
-        if store
-            .find_same(&kind_owned, since, &queued)
-            .unwrap_or_default()
-            .is_some()
-        {
-            return Ok(store.enqueue(&kind_owned, today, since, &queued));
-        }
-        if !app.charge_report(kind, address, today) {
-            return Err(Full::Address);
-        }
-        let enqueued = store.enqueue(&kind_owned, today, since, &queued);
-        if enqueued.is_err() {
-            app.uncharge_report(kind, address, today);
-        }
-        Ok(enqueued)
-    })
-    .await
-    .map_err(|_| no(StatusCode::SERVICE_UNAVAILABLE, "try again later"))?;
-    let stored = match stored {
-        Ok(stored) => stored,
-        Err(Full::Everyone) => {
-            let full = "too many today: please try again tomorrow";
-            return Err(no(StatusCode::SERVICE_UNAVAILABLE, full));
-        }
-        Err(Full::Address) => {
-            let full =
-                "you have sent the reports one address may send today: please try again tomorrow";
-            return Err(no(StatusCode::TOO_MANY_REQUESTS, full));
-        }
-    };
-    match stored {
-        Ok((id, issue)) => Ok((id, issue, entry)),
-        Err(e) => {
-            eprintln!("horizon-telemetry-server: could not queue a {kind}: {e}");
-            Err(no(StatusCode::SERVICE_UNAVAILABLE, "try again later"))
-        }
-    }
 }
 
 /// `POST /hub/report` `{"title", "did", "happened", "expected", "version"?, "system", "name"?}`: 201
@@ -447,49 +416,56 @@ async fn open(app: Arc<App>, req: Request, intake: Intake) -> Response {
             "reports are closed here: use GitHub or Discord",
         );
     };
-    let (id, issue, fields) = match receive(&app, req, &intake).await {
-        Ok(received) => received,
-        Err(response) => return *response,
+    let address = app.hashed(&req);
+    if !app.allow_post(address) {
+        return refuse(&app, StatusCode::TOO_MANY_REQUESTS, "too many requests");
+    }
+    let body = match json_body(req, intake.max_body).await {
+        Ok(body) => body,
+        Err(e) => return refuse(&app, StatusCode::BAD_REQUEST, e),
     };
-    if let Some(issue) = issue {
-        return answer(
-            &app,
-            StatusCode::CREATED,
-            json!({ "id": id, "issue": issue }),
-        );
+    // People leave the hidden field empty; thank form-filling bots and drop the report.
+    if body["website"].as_str().is_some_and(|s| !s.is_empty()) {
+        return answer(&app, StatusCode::ACCEPTED, json!({ "id": 0 }));
     }
-    // Only one request (or the upkeep) files a report: a second identical one while the first waits
-    // on GitHub is answered as queued.
-    let claimed = crate::blocking(&app, move |app| app.store().claim(id).unwrap_or(false))
-        .await
-        .unwrap_or(false);
-    if !claimed {
-        return answer(
-            &app,
-            StatusCode::ACCEPTED,
-            json!({ "id": id, "issue": null }),
-        );
-    }
+    let fields = match (intake.check)(&body) {
+        Ok(fields) => fields,
+        Err(e) => return refuse(&app, StatusCode::BAD_REQUEST, &e),
+    };
     let kind = intake.kind;
-    let opened = tokio::task::spawn_blocking(move || filer(&issue_for(kind, &fields)))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|opened| opened);
-    match opened {
-        Ok(url) => {
-            let marked = url.clone();
-            // A failure here only logs (mark_filed): the issue is open either way.
-            let _ = crate::blocking(&app, move |app| app.mark_filed(id, &marked)).await;
-            answer(&app, StatusCode::CREATED, json!({ "id": id, "issue": url }))
+    let result = crate::blocking(&app, move |app| {
+        let (id, mut issue) = app.queue_report(kind, intake.per_day, address, &fields)?;
+        if issue.is_none()
+            && let Filing::Opened(url) = app.file_report(filer.as_ref(), id, kind, &fields)
+        {
+            issue = Some(url);
         }
-        Err(e) => {
-            eprintln!("horizon-telemetry-server: report {id} not opened yet: {e}");
-            let _ = crate::blocking(&app, move |app| app.store().release(id)).await;
-            answer(
-                &app,
-                StatusCode::ACCEPTED,
-                json!({ "id": id, "issue": null }),
-            )
+        Ok((id, issue))
+    })
+    .await;
+    match result {
+        Ok(Ok((id, issue))) => {
+            let code = if issue.is_some() {
+                StatusCode::CREATED
+            } else {
+                StatusCode::ACCEPTED
+            };
+            answer(&app, code, json!({ "id": id, "issue": issue }))
         }
+        Ok(Err(QueueError::Everyone)) => refuse(
+            &app,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many today: please try again tomorrow",
+        ),
+        Ok(Err(QueueError::Address)) => refuse(
+            &app,
+            StatusCode::TOO_MANY_REQUESTS,
+            "you have sent the reports one address may send today: please try again tomorrow",
+        ),
+        Ok(Err(QueueError::Storage(e))) => {
+            eprintln!("horizon-telemetry-server: could not store a {kind}: {e}");
+            refuse(&app, StatusCode::SERVICE_UNAVAILABLE, "try again later")
+        }
+        Err(_) => refuse(&app, StatusCode::SERVICE_UNAVAILABLE, "try again later"),
     }
 }

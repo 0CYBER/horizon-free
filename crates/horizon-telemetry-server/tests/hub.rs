@@ -28,6 +28,10 @@ struct Hub {
 }
 
 fn hub(config: Config) -> Hub {
+    hub_with_store(config, Store::open(":memory:").unwrap())
+}
+
+fn hub_with_store(config: Config, store: Store) -> Hub {
     let github = Arc::new(GitHub::default());
     let fake = github.clone();
     let filer: Arc<Filer> = Arc::new(move |issue: &Issue| {
@@ -48,7 +52,7 @@ fn hub(config: Config) -> Hub {
     let day = Arc::new(AtomicU32::new(DAY));
     let clock = day.clone();
     let app = App::with_filer(
-        Store::open(":memory:").unwrap(),
+        store,
         config,
         Box::new(move || clock.load(Ordering::SeqCst)),
         Some(filer),
@@ -272,8 +276,11 @@ async fn reports_are_rate_limited_per_address_and_capped_per_day() {
         );
     }
     assert_eq!(
-        busy.post("/hub/report", bug(9)).await.0,
-        StatusCode::SERVICE_UNAVAILABLE
+        busy.post("/hub/report", bug(9)).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "too many today: please try again tomorrow" })
+        )
     );
     busy.day.store(DAY + 1, Ordering::SeqCst);
     assert_eq!(
@@ -281,6 +288,64 @@ async fn reports_are_rate_limited_per_address_and_capped_per_day() {
         StatusCode::CREATED,
         "a new day"
     );
+}
+
+#[tokio::test]
+async fn queue_errors_ask_for_a_retry_and_spend_no_address_quota() {
+    // A second connection can break and repair the queue without restarting the app.
+    let path = "file:hub_queue_errors?mode=memory&cache=shared";
+    let hub = hub_with_store(
+        Config {
+            reports_per_address_per_day: 1,
+            ..config()
+        },
+        Store::open(path).unwrap(),
+    );
+    let db = rusqlite::Connection::open(path).unwrap();
+    let bug = report("Crash when opening a chest");
+    // Break the daily count, the duplicate lookup alone, then the write.
+    for sql in [
+        "ALTER TABLE hub_queue RENAME TO unavailable",
+        "ALTER TABLE unavailable RENAME TO hub_queue;
+         ALTER TABLE hub_queue RENAME COLUMN issue TO missing",
+        "ALTER TABLE hub_queue RENAME COLUMN missing TO issue;
+         CREATE TRIGGER reject BEFORE INSERT ON hub_queue
+         BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END",
+    ] {
+        db.execute_batch(sql).unwrap();
+        assert_eq!(
+            hub.post("/hub/report", bug.clone()).await,
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "try again later" })
+            )
+        );
+    }
+    db.execute_batch("DROP TRIGGER reject").unwrap();
+    assert_eq!(hub.post("/hub/report", bug).await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn a_failed_claim_does_not_reject_committed_reports_or_block_later_rows() {
+    let path = "file:hub_claim_errors?mode=memory&cache=shared";
+    let hub = hub_with_store(config(), Store::open(path).unwrap());
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_claim BEFORE UPDATE ON hub_queue
+         WHEN NEW.state = 'filing' AND OLD.id = 1
+         BEGIN SELECT RAISE(ABORT, 'claim unavailable'); END",
+    )
+    .unwrap();
+    *hub.github.down.lock().unwrap() = true;
+    for title in ["Crash when opening a chest", "Crash when breaking a block"] {
+        let (status, _) = hub.post("/hub/report", report(title)).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+    }
+    *hub.github.down.lock().unwrap() = false;
+    hub.app.file_pending();
+    let opened = hub.github.opened.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].title.contains("breaking a block"));
 }
 
 /// One address can't use up the day's reports for everyone: past its own 3 it is refused while
@@ -393,6 +458,74 @@ async fn the_website_may_post_from_the_browser() {
     );
     assert_eq!(header("access-control-allow-methods"), "POST");
     assert_eq!(header("access-control-allow-headers"), "content-type");
+}
+
+#[test]
+fn cancelling_the_http_waiter_does_not_abandon_the_claim() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use tokio::runtime::Builder;
+
+    for refused in [false, true] {
+        let (started, ready) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(gate);
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counted = attempts.clone();
+        let filer: Arc<Filer> = Arc::new(move |_| {
+            let attempt = counted.fetch_add(1, Ordering::SeqCst) + 1;
+            if attempt == 1 {
+                started.send(()).unwrap();
+                gate.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                if refused {
+                    return Err("GitHub answered 502".into());
+                }
+            }
+            Ok(format!(
+                "https://github.com/horizon-rust/horizon/issues/{attempt}"
+            ))
+        });
+        let hub = Arc::new(Hub {
+            app: App::with_filer(
+                Store::open(":memory:").unwrap(),
+                config(),
+                Box::new(|| DAY),
+                Some(filer),
+            ),
+            github: Arc::default(),
+            day: Arc::new(AtomicU32::new(DAY)),
+        });
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()
+            .unwrap();
+        let bug = || report("Crash when opening a chest");
+        let client = hub.clone();
+        let waiter = runtime.spawn(async move { client.post("/hub/report", bug()).await });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (code, pending) = runtime.block_on(hub.post("/hub/report", bug()));
+        assert_eq!(code, StatusCode::ACCEPTED);
+        waiter.abort();
+        assert!(runtime.block_on(waiter).unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+        // Runtime shutdown joins detached blocking work before we try upkeep.
+        drop(runtime);
+
+        hub.app.file_pending();
+        let expected = if refused { 2 } else { 1 };
+        assert_eq!(attempts.load(Ordering::SeqCst), expected);
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let (code, again) = runtime.block_on(hub.post("/hub/report", bug()));
+        assert_eq!(code, StatusCode::CREATED);
+        assert_eq!(again["id"], pending["id"]);
+        assert_eq!(
+            again["issue"],
+            format!("https://github.com/horizon-rust/horizon/issues/{expected}")
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
