@@ -14,7 +14,8 @@ use std::{collections::BTreeSet, fs, io, path::Path, path::PathBuf};
 // Version 6 stamps vanilla's files by their metadata on Windows too.
 // Version 7 stacks blockstate files (every pack's definition, bottom first).
 // Version 8 left an atlas `single` source's renamed sprite without its texture file (#14485).
-const VERSION: u32 = 9;
+// Version 9 left an atlas `unstitch` source's sprites without theirs (#29896).
+const VERSION: u32 = 10;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Dependencies {

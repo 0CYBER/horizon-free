@@ -1234,8 +1234,16 @@ fn resolved_source(
         mut hidden,
     } = resolved;
     let filters: Vec<_> = packs.iter().flat_map(|pack| &pack.filter).collect();
-    let merged = merged_resources(&base, packs, &stacks);
-    add_sprite_renames(&base, &merged, &filters, &mut files, &mut hidden);
+    let mut merged = merged_resources(&base, packs, &stacks);
+    let cut = add_atlas_sprites(
+        &base,
+        &merged,
+        &filters,
+        &mut files,
+        &mut hidden,
+        &mut |_, _| {},
+    );
+    merged.extend(cut);
     let mut index: BTreeMap<_, _> = base
         .list("")
         .into_iter()
@@ -1387,20 +1395,29 @@ fn build_overlay_uncached(
     for name in stacks.keys() {
         dependencies.file(&vanilla.join(name));
     }
-    let merged = merged_resources(
+    let mut merged = merged_resources(
         &crate::resource_source::ResourceSource::directory(vanilla.to_owned()),
         packs,
         &stacks,
     );
-    add_sprite_renames(
+    let cut = add_atlas_sprites(
         &crate::resource_source::ResourceSource::directory(vanilla.to_owned()),
         &merged,
         &filters,
         &mut files,
         &mut hidden,
+        // A sheet edited in place shows through its link; the sprites cut from it don't.
+        &mut |file, name| match file {
+            Some((Some(path), _, _)) => dependencies.file(path),
+            // In a zip, whose bytes the cache checks already.
+            Some(_) => {}
+            None => dependencies.file(&vanilla.join(name)),
+        },
     );
+    merged.extend(cut);
     let touched_dirs: BTreeSet<String> = files
         .keys()
+        .chain(merged.keys())
         .flat_map(|f| {
             let parts: Vec<&str> = f.split('/').collect();
             (1..parts.len()).map(move |n| parts[..n].join("/"))
@@ -1454,6 +1471,13 @@ fn build_overlay_uncached(
         {
             names.insert(f.split('/').next().unwrap_or("").to_owned());
         }
+        // Sprites cut from a sheet are in `merged` only.
+        for f in merged
+            .range(prefix.clone()..)
+            .map_while(|(f, _)| f.strip_prefix(&prefix))
+        {
+            names.insert(f.split('/').next().unwrap_or("").to_owned());
+        }
         for name in names {
             let child = format!("{prefix}{name}");
             // Vanilla's files in one file: it describes vanilla's root, not this mirror.
@@ -1461,7 +1485,14 @@ fn build_overlay_uncached(
                 continue;
             }
             if let Some(bytes) = merged.get(&child) {
-                fs::write(out.join(&child), bytes)?;
+                let target = out.join(&child);
+                // Where case doesn't matter this can be another name of a file linked just
+                // before: writing through that link would change the pack's or vanilla's own.
+                match fs::remove_file(&target) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+                fs::write(target, bytes)?;
             } else if let Some((_, (path, source, inner))) = files.get(&child) {
                 let target = out.join(&child);
                 match path {
@@ -1561,15 +1592,22 @@ fn build_overlay_uncached(
 /// has no texture of its own. A texture that is there may be read as itself (another source's
 /// resource, an unstitched or paletted sprite's input), so no alias ever replaces one; such a
 /// sprite draws its own texture, as before aliases.
-fn add_sprite_renames(
+///
+/// An `unstitch` region follows the same rules, but no file holds its pixels: they are cut from
+/// its sheet and returned as PNGs by resource name, without a `.mcmeta`, as vanilla's
+/// `Unstitcher.RegionInstance` gives its sprite no metadata (#29896). `sheet` is told each sheet an
+/// atlas names, there or not: the packs' file, or `None` for vanilla's of that name.
+fn add_atlas_sprites(
     vanilla: &crate::resource_source::ResourceSource,
     merged: &BTreeMap<String, Vec<u8>>,
     filters: &[&Filter],
     files: &mut BTreeMap<String, (usize, Provided)>,
     hidden: &mut BTreeSet<String>,
-) {
+    sheet: &mut dyn FnMut(Option<&Provided>, &str),
+) -> BTreeMap<String, Vec<u8>> {
     use crate::atlas_sources::{
-        SpriteOrigin, SpriteSource, decode, list, list_textures, texture_path,
+        SharedTextures, SpriteOrigin, SpriteSource, decode, generate_within, list, list_textures,
+        texture_path, texture_resource,
     };
     let png = |id: &str| {
         texture_path(Path::new(""), id, "textures")
@@ -1581,9 +1619,31 @@ fn add_sprite_renames(
         .filter_map(|atlas| merged.get(&format!("assets/minecraft/atlases/{atlas}.json")))
         .filter_map(|bytes| decode(std::str::from_utf8(bytes).ok()?).ok())
         .collect();
-    let renamed = |source: &SpriteSource| matches!(source, SpriteSource::Single { resource, sprite: Some(sprite) } if sprite != resource);
-    if !atlases.iter().flatten().any(renamed) {
-        return;
+    let adds_sprites = |source: &SpriteSource| match source {
+        SpriteSource::Single {
+            resource,
+            sprite: Some(sprite),
+        } => sprite != resource,
+        SpriteSource::Unstitch { regions, .. } => !regions.is_empty(),
+        _ => false,
+    };
+    if !atlases.iter().flatten().any(adds_sprites) {
+        return BTreeMap::new();
+    }
+    // Before `list` drops the sheets that aren't there: one added later has to be noticed too.
+    let sheets: BTreeSet<String> = atlases
+        .iter()
+        .flatten()
+        .filter_map(|source| match source {
+            SpriteSource::Unstitch {
+                resource, regions, ..
+            } if !regions.is_empty() => Some(texture_resource(resource, "textures")),
+            _ => None,
+        })
+        .filter(|name| stays_inside(name))
+        .collect();
+    for name in &sheets {
+        sheet(files.get(name).map(|(_, file)| file), name);
     }
     // The textures a source can list: the packs' and vanilla's the packs leave visible.
     let mut textures: Vec<String> = list_textures(vanilla)
@@ -1600,15 +1660,16 @@ fn add_sprite_renames(
         .collect();
     textures.sort();
     textures.dedup();
-    // Each sprite's resource, `None` where an atlas lists it any other way.
-    let mut renames: BTreeMap<String, Option<String>> = BTreeMap::new();
+    // Each sprite's resource or region, `None` where an atlas lists it any other way.
+    let mut added: BTreeMap<String, Option<SpriteOrigin>> = BTreeMap::new();
     for sources in &atlases {
         for (sprite, origin) in list(sources, &textures, &mut crate::atlas_sources::unasked) {
             let from = match origin {
-                SpriteOrigin::File(resource) if resource != sprite => Some(resource),
+                SpriteOrigin::File(ref resource) if *resource != sprite => Some(origin),
+                SpriteOrigin::Region { .. } => Some(origin),
                 _ => None,
             };
-            renames
+            added
                 .entry(sprite)
                 .and_modify(|seen| {
                     if *seen != from {
@@ -1618,10 +1679,43 @@ fn add_sprite_renames(
                 .or_insert(from);
         }
     }
-    let renames = renames
-        .into_iter()
-        .filter(|(sprite, _)| textures.binary_search(sprite).is_err())
-        .filter_map(|(sprite, resource)| Some((png(&resource?), png(&sprite))));
+    let mut renames = Vec::new();
+    let mut regions = Vec::new();
+    for (sprite, origin) in added {
+        if textures.binary_search(&sprite).is_ok() {
+            continue;
+        }
+        match origin {
+            Some(SpriteOrigin::File(resource)) => renames.push((png(&resource), png(&sprite))),
+            Some(region) => regions.push((region, png(&sprite))),
+            None => {}
+        }
+    }
+    let mut cut = BTreeMap::new();
+    {
+        let sheets = SharedTextures::new(|name: &str| {
+            let bytes = match files.get(name) {
+                Some((_, (_, source, inner))) => source.read(inner),
+                None if filters.iter().any(|f| f.blocks(name)) => return None,
+                None => vanilla.read(name),
+            };
+            crate::hud::decode_bytes(&bytes.ok()?).ok()
+        });
+        let load = |id: &str, directory: &str| sheets.get(&texture_resource(id, directory));
+        let mut left = MAX_CUT_BYTES;
+        for (region, to) in regions {
+            if !stays_inside(&to) {
+                continue;
+            }
+            let Some(image) = generate_within(&region, &load, left) else {
+                continue;
+            };
+            left -= image.2.len();
+            if let Some(bytes) = encode_png(&image) {
+                cut.insert(to, bytes);
+            }
+        }
+    }
     // Each resource is the file the packs give, never another rename's sprite.
     let mut found = Vec::new();
     for (from, to) in renames {
@@ -1648,6 +1742,8 @@ fn add_sprite_renames(
     }
     for (to, file, meta) in found {
         let to_meta = format!("{to}.mcmeta");
+        // A name ending in `_n` or `_s` was hidden as a map its colour texture's pack lacks.
+        hidden.remove(&to);
         files.insert(to, file);
         match meta {
             Some(meta) => {
@@ -1660,6 +1756,25 @@ fn add_sprite_renames(
             }
         }
     }
+    for to in cut.keys() {
+        let to_meta = format!("{to}.mcmeta");
+        hidden.remove(to);
+        files.remove(&to_meta);
+        hidden.insert(to_meta);
+    }
+    cut
+}
+/// The pixels the packs' `unstitch` regions may add up to: a small atlas file can name any
+/// number of regions of any size.
+const MAX_CUT_BYTES: usize = 512 << 20;
+
+fn encode_png((width, height, pixels): &crate::atlas_sources::Image) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, *width, *height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(pixels).ok()?;
+    Some(bytes)
 }
 /// The most the zip packs in `packs` may unpack to in one overlay: 16 times their size on disk
 /// (real packs are mostly PNGs and JSON, a few times smaller zipped at most), at least 64 MiB
@@ -3167,6 +3282,116 @@ mod tests {
         assert_eq!(texture("8").as_deref(), Some(&b"lantern"[..]));
         // The two atlases read one file, and disagree about `ia:9`: it gets neither.
         assert_eq!(texture("9"), None);
+        let _ = fs::remove_dir_all(base);
+    }
+    /// #29896: a model names a sprite only an `unstitch` source makes.
+    #[test]
+    fn an_unstitched_atlas_sprite_reads_its_region() {
+        let base = std::env::temp_dir().join(format!("horizon-unstitch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let write = |path: PathBuf, bytes: &[u8]| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        };
+        let vanilla = base.join("vanilla");
+        write(
+            vanilla.join("assets/minecraft/textures/item/stick.png"),
+            b"stick",
+        );
+        let pack = base.join("packs/P");
+        write(
+            pack.join("pack.mcmeta"),
+            br#"{"pack":{"description":"d","pack_format":104}}"#,
+        );
+        // A 1x2 sheet: red above blue.
+        let sheet = encode_png(&(1, 2, vec![255, 0, 0, 255, 0, 0, 255, 255])).unwrap();
+        write(pack.join("assets/m/textures/s/0.png"), &sheet);
+        write(pack.join("assets/m/textures/item/own.png"), &sheet);
+        // The same file as `item/upper` where case doesn't matter.
+        let upper = pack.join("assets/m/textures/item/UPPER.png");
+        write(upper.clone(), b"the pack's own");
+        write(
+            pack.join("assets/m/textures/item/a.png.mcmeta"),
+            b"{\"animation\":{}}",
+        );
+        write(
+            pack.join("assets/minecraft/atlases/items.json"),
+            br#"{"sources":[
+                {"type":"unstitch","resource":"m:s/0","divisor_x":16,"divisor_y":32,"regions":[
+                    {"sprite":"m:item/a","x":0,"y":0,"width":16,"height":16},
+                    {"sprite":"m:new/b","x":0,"y":16,"width":16,"height":16},
+                    {"sprite":"m:item/dropped","x":0,"y":0,"width":16,"height":16},
+                    {"sprite":"m:item/own_n","x":0,"y":0,"width":16,"height":16},
+                    {"sprite":"m:item/own_s","x":0,"y":16,"width":16,"height":16},
+                    {"sprite":"m:item/huge","x":0,"y":0,"width":524288,"height":1048576},
+                    {"sprite":"m:item/upper","x":0,"y":0,"width":16,"height":16},
+                    {"sprite":"m:../../../escape","x":0,"y":0,"width":16,"height":16},
+                    {"sprite":"minecraft:item/stick","x":0,"y":0,"width":16,"height":16}]},
+                {"type":"unstitch","resource":"minecraft:item/new_sheet","divisor_x":16,"divisor_y":32,"regions":[
+                    {"sprite":"m:item/late","x":0,"y":16,"width":16,"height":16}]},
+                {"type":"unstitch","resource":"m:gone","regions":[
+                    {"sprite":"m:item/none","x":0,"y":0,"width":1,"height":1}]},
+                {"type":"filter","pattern":{"namespace":"m","path":"item/dropped"}}
+            ]}"#,
+        );
+        let packs = discover(&vanilla, &base.join("packs"));
+        let out = base.join("overlay");
+        build_overlay(&vanilla, &packs, &out).unwrap();
+        let mirrored = crate::resource_source::ResourceSource::directory(out.clone());
+        let layered = resolved_source(
+            crate::resource_source::ResourceSource::directory(vanilla.clone()),
+            &packs,
+            resolve(&packs).unwrap(),
+        );
+        for source in [mirrored, layered] {
+            let pixels = |id: &str| {
+                let bytes = source.read(&format!("assets/m/textures/{id}.png")).ok()?;
+                crate::hud::decode_bytes(&bytes).ok()
+            };
+            assert_eq!(pixels("item/a"), Some((1, 1, vec![255, 0, 0, 255])));
+            assert_eq!(pixels("new/b"), Some((1, 1, vec![0, 0, 255, 255])));
+            // A region has no metadata, whatever file lies beside its name.
+            assert!(!source.contains("assets/m/textures/item/a.png.mcmeta"));
+            assert_eq!(pixels("item/dropped"), None);
+            assert_eq!(pixels("item/none"), None);
+            // Not taken for the maps `item/own.png` came without.
+            assert_eq!(pixels("item/own_n"), Some((1, 1, vec![255, 0, 0, 255])));
+            assert_eq!(pixels("item/own_s"), Some((1, 1, vec![0, 0, 255, 255])));
+            // 32768x32768: 4 GiB of pixels, over what all regions may take.
+            assert_eq!(pixels("item/huge"), None);
+            assert_eq!(pixels("item/upper"), Some((1, 1, vec![255, 0, 0, 255])));
+            // A texture that is there stays itself, as with renames.
+            assert_eq!(
+                source
+                    .read("assets/minecraft/textures/item/stick.png")
+                    .unwrap(),
+                b"stick"
+            );
+        }
+        assert!(!out.join("escape.png").exists());
+        assert_eq!(fs::read(&upper).unwrap(), b"the pack's own");
+        // A sheet edited in place is cut again, though its overlay file is a link to it.
+        let sheet = encode_png(&(1, 2, vec![0, 255, 0, 255, 0, 0, 255, 255])).unwrap();
+        fs::write(pack.join("assets/m/textures/s/0.png"), sheet).unwrap();
+        build_overlay(&vanilla, &packs, &out).unwrap();
+        let cut = fs::read(out.join("assets/m/textures/item/a.png")).unwrap();
+        assert_eq!(
+            crate::hud::decode_bytes(&cut).ok(),
+            Some((1, 1, vec![0, 255, 0, 255]))
+        );
+        // So is one that appears in a vanilla folder the overlay only links.
+        let late = out.join("assets/m/textures/item/late.png");
+        assert!(!late.exists());
+        let sheet = encode_png(&(1, 2, vec![0, 255, 0, 255, 0, 0, 255, 255])).unwrap();
+        write(
+            vanilla.join("assets/minecraft/textures/item/new_sheet.png"),
+            &sheet,
+        );
+        build_overlay(&vanilla, &packs, &out).unwrap();
+        assert_eq!(
+            crate::hud::decode_bytes(&fs::read(late).unwrap()).ok(),
+            Some((1, 1, vec![0, 0, 255, 255]))
+        );
         let _ = fs::remove_dir_all(base);
     }
     #[test]
