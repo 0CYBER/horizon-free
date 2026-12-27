@@ -604,3 +604,56 @@ fn a_mob_gets_off_a_horse_at_its_side_standing() {
     assert!((at.z - 8.5).abs() < 1e-6, "{at:?}");
     assert_eq!(pose, Some(mod_api::Pose::Standing));
 }
+
+/// 26.4.1 `Mob.getPathfindingMalus` and `Mob.getNavigation`: the mob steering
+/// a strider strolls over lava as the strider does. On its own feet lava is no
+/// stable spot for a zombified piglin and costs it 8.
+#[test]
+#[ignore = "daily"]
+fn a_mob_steering_a_strider_strolls_over_lava() {
+    let mut found = None;
+    crate::mobs::world::with_built_test_world(
+        &[],
+        |world, registry| {
+            let lava = registry.default_state("minecraft:lava").unwrap();
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    world.chunks.insert(
+                        (cx, cz),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            for x in -4..=20 {
+                for z in -4..=20 {
+                    for y in 56..=63 {
+                        world.set(x, y, z, lava).unwrap();
+                    }
+                }
+            }
+        },
+        |w, types| {
+            let mob = |id, name: &str| {
+                let kind = std::sync::Arc::new(types.types[name].clone());
+                let mut m = Mob::new(id, kind, Vec3::new(8.5, 64.0, 8.5), 0.0);
+                super::super::ai::register(&mut m);
+                m.random = horizon_core::random::EntityRandom::own(
+                    horizon_core::random::LegacyRandom::new(7),
+                );
+                m
+            };
+            let mut strider = mob(1, "minecraft:strider");
+            let mut piglin = mob(2, "minecraft:zombified_piglin");
+            let on_foot = piglin.land_random_pos(w, 10, 7);
+            let loan = NavigationLoan::new(&mut piglin, &mut strider, w.attributes, 2);
+            let steering = loan.rider.land_random_pos(w, 10, 7);
+            drop(loan);
+            found = Some((on_foot, steering, piglin.land_random_pos(w, 10, 7)));
+        },
+    );
+    let (on_foot, steering, dismounted) = found.expect("test world");
+    assert_eq!(on_foot, None);
+    let [_, y, _] = steering.expect("a spot in the lava");
+    assert!((57.0..64.0).contains(&y), "{y}");
+    assert_eq!(dismounted, None);
+}
