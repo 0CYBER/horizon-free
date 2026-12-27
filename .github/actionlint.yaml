@@ -8,6 +8,7 @@ self-hosted-runner:
     # Blacksmith runners (docs/ci-runners.md).
     - "blacksmith-*vcpu-ubuntu-*"
     - blacksmith-8vcpu-windows-2025
+    - blacksmith-16vcpu-windows-2025
     - blacksmith-6vcpu-macos-15
     - blacksmith-32vcpu-windows-2025
     - blacksmith-12vcpu-macos-15

@@ -50,7 +50,7 @@ maintainers' vanilla data.
   back to `ubuntu-22.04`, together with the runner pins and allowlists in tests/test_nightly.py that require the
   Blacksmith label, then cancelling any Nightly already queued on the retired pool and starting a new one from the
   corrected revision: a queued run keeps its old workflow revision, and the train starts no new build while one
-  waits), Windows x64 (game, Polytone and both GNU SDKs) on `blacksmith-32vcpu-windows-2025` and
+  waits), Windows x64 (game, Polytone and both GNU SDKs) on `blacksmith-16vcpu-windows-2025` and
   both Mac architectures on `blacksmith-12vcpu-macos-15`. Windows ARM64 stays on GitHub's `windows-11-vs2026-arm`.
   The Intel SDK runs x86-64 rustc under Rosetta and checks its host before compiling. The Intel game uses the
   ARM compiler with an x86-64 target. Both start their Intel binaries under Rosetta.

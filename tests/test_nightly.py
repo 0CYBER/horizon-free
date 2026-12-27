@@ -417,7 +417,7 @@ class UntrustedBuildTests(unittest.TestCase):
     def test_every_build_job_runs_on_a_named_hosted_runner(self):
         # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
         # 2026-12): only the named ephemeral images. The data jobs stay on GitHub.
-        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-32vcpu-windows-2025", "windows-11-vs2026-arm",
+        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-16vcpu-windows-2025", "windows-11-vs2026-arm",
                   "blacksmith-12vcpu-macos-15"}
 
         def problems(game):
@@ -436,7 +436,7 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertEqual(game["jobs"]["smoke"]["runs-on"], "ubuntu-24.04")
         # Both Mac builds: Apple Silicon, and Intel cross-built on the same runner.
         legs = {entry["name"]: entry for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]}
-        self.assertEqual(legs["windows"]["os"], "blacksmith-32vcpu-windows-2025")
+        self.assertEqual(legs["windows"]["os"], "blacksmith-16vcpu-windows-2025")
         self.assertEqual(legs["windows-arm64"]["os"], "windows-11-vs2026-arm")
         self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("blacksmith-12vcpu-macos-15", None))
         self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("blacksmith-12vcpu-macos-15", "x86_64-apple-darwin"))
@@ -503,7 +503,7 @@ class UntrustedBuildTests(unittest.TestCase):
         game = yaml.safe_load(self.game)
         nightly_build = yaml.safe_load((WORKFLOWS / "nightly-build.yml").read_text())
         job = game["jobs"]["polytone-windows"]
-        self.assertEqual(job["runs-on"], "blacksmith-32vcpu-windows-2025")
+        self.assertEqual(job["runs-on"], "blacksmith-16vcpu-windows-2025")
         self.assertEqual(job["env"]["RUSTFLAGS"], "-C target-feature=+crt-static")
         self.assertEqual(job["steps"][-1]["run"].strip(),
                          "cargo test --release --locked -p horizon-client-render --lib particles::polytone::tests::")
@@ -1469,7 +1469,7 @@ class PrebuiltGameCacheTests(unittest.TestCase):
     ROUTE = ("prebuilt-game.yml", "prebuilt-game-build.yml", "sdk-publish.yml")
     ACTIONS = {"actions/checkout", "actions/setup-python", "actions/upload-artifact", "actions/download-artifact",
                "dtolnay/rust-toolchain"}
-    HOSTED = {"ubuntu-latest", "blacksmith-32vcpu-windows-2025",
+    HOSTED = {"ubuntu-latest", "blacksmith-16vcpu-windows-2025",
               "blacksmith-12vcpu-macos-15", "blacksmith-16vcpu-ubuntu-2204"}
     WORDS = ("sccache", "RUSTC_WRAPPER", "runner-env.sh", "compiler-cache.sh", "stickydisk", "rust-cache")
 
@@ -1480,10 +1480,10 @@ class PrebuiltGameCacheTests(unittest.TestCase):
         self.assertEqual(len(legs), 4)
         by_name = {leg["name"]: leg for leg in legs}
         self.assertEqual(by_name["macos"]["os"], "blacksmith-12vcpu-macos-15")
-        self.assertEqual(by_name["windows"]["os"], "blacksmith-32vcpu-windows-2025")
+        self.assertEqual(by_name["windows"]["os"], "blacksmith-16vcpu-windows-2025")
         server = workflow["jobs"]["windows-server"]
         self.assertEqual(server["strategy"]["matrix"]["include"], [
-            {"name": "windows-server", "os": "blacksmith-32vcpu-windows-2025",
+            {"name": "windows-server", "os": "blacksmith-16vcpu-windows-2025",
              "target": "x86_64-pc-windows-gnu", "server": True}])
         self.assertEqual(server["steps"], build["steps"])
         self.assertEqual(server["if"], build["if"] + " && needs.fresh.outputs.windows_server == 'true'")

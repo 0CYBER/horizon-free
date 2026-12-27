@@ -128,7 +128,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             server: true
           - name: windows
-            os: blacksmith-32vcpu-windows-2025
+            os: blacksmith-16vcpu-windows-2025
             target: x86_64-pc-windows-gnu
           - name: macos
             os: blacksmith-12vcpu-macos-15
@@ -242,7 +242,7 @@ jobs:
       matrix:
         include:
           - name: windows-server
-            os: blacksmith-32vcpu-windows-2025
+            os: blacksmith-16vcpu-windows-2025
             target: x86_64-pc-windows-gnu
             server: true
     runs-on: ${{ matrix.os }}

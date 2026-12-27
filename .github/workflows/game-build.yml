@@ -320,7 +320,7 @@ jobs:
     # Callers wait for it as for `build`: a failed job fails this whole workflow, so `needs: build` holds sign and
     # publish. No cache: a cold build of its own.
     name: polytone windows
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: blacksmith-16vcpu-windows-2025
     timeout-minutes: 90
     env:
       RUSTFLAGS: -C target-feature=+crt-static
@@ -368,7 +368,7 @@ jobs:
             dir: horizon-linux-musl-x86_64
             asset: horizon-linux-musl-x86_64.tar.gz
           - name: windows
-            os: blacksmith-32vcpu-windows-2025
+            os: blacksmith-16vcpu-windows-2025
             dir: horizon-windows-x64
             asset: horizon-windows-x64.zip
             exe: .exe
