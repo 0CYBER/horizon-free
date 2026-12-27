@@ -23,6 +23,8 @@ struct Stored {
     first: u32,
     table_id: u64,
     parts: Vec<StoredPart>,
+    /// First right and left arms in draw order and their parent parts.
+    arms: [Option<(u32, u32)>; 2],
     /// Deduplicated `putIfAbsent` pose table for `Poses::reset_from_table`.
     default_keys: Vec<u64>,
     default_poses: Vec<[f32; 9]>,
@@ -425,10 +427,17 @@ fn flatten(model: &Part, first: u32, out: &mut Vec<SkinVertex>) -> Option<Stored
     } else {
         0
     };
+    let arms = ["right_arm", "left_arm"].map(|name| {
+        let key = super::anim::key(name);
+        let arm = parts.iter().position(|p| p.key == key)?;
+        let parent = parts[..arm].iter().rposition(|p| p.end > arm as u32)?;
+        Some((arm as u32, parent as u32))
+    });
     Some(Stored {
         first,
         table_id,
         parts,
+        arms,
         default_keys,
         default_poses,
         bounds,
@@ -601,6 +610,7 @@ struct Walked {
     model: usize,
     base: glam::Mat4,
     poses: u64,
+    first_part: u32,
     jobs: std::ops::Range<usize>,
 }
 
@@ -800,9 +810,47 @@ impl<'a> Skin<'a> {
             model: key,
             base,
             poses: poses.version(),
+            first_part,
             jobs: jobs..self.frame.jobs.len(),
         });
         true
+    }
+
+    /// Read the arm already posed for this body, before its armour layers draw.
+    /// A different walk (including parts hidden by a mod) uses the normal lookup.
+    pub(super) fn arm_matrix(
+        &self,
+        model: &Part,
+        base: glam::Mat4,
+        poses: &Poses,
+        left: bool,
+        offset: f32,
+    ) -> Option<glam::Mat4> {
+        let last = self.last.as_ref()?;
+        if last.model != std::ptr::from_ref(model) as usize
+            || last.base != base
+            || last.poses != poses.version()
+        {
+            return None;
+        }
+        let stored = self.models().stored.get(&last.model)?.1.as_ref()?;
+        let (arm, parent) = stored.arms[usize::from(left)]?;
+        let parts = &self.frame.parts[last.first_part as usize..];
+        let part = parts[arm as usize];
+        // Hidden and zero-scale subtrees leave their slots zeroed.
+        if part.matrix == [0.0; 12] {
+            return None;
+        }
+        let mut matrix = part.transform();
+        if offset != 0.0 {
+            // SkeletonModel shifts the pivot before rotating. Keep the same
+            // rounding as translateAndRotate, even under a scaled parent.
+            let arm = stored.parts[arm as usize];
+            let p = poses.pose_by_key(arm.key, arm.pose);
+            let pivot = glam::Vec3::new(p[0] + offset, p[1], p[2]) / 16.0;
+            matrix.w_axis = parts[parent as usize].transform() * pivot.extend(1.0);
+        }
+        Some(matrix)
     }
 }
 
@@ -1046,6 +1094,42 @@ mod tests {
     use super::*;
     use crate::gfx::entity_skin::expand;
     use crate::mobs::{Mob, MobData, MobTypes, render};
+
+    #[test]
+    fn an_arm_belongs_to_the_last_visible_body_pose() {
+        let model = Arc::new(Part::parse(
+            "root",
+            &serde_json::json!({"children": {"body": {
+                "pose": [2, 3, 0, 0.4, -0.1, 0, 1, 0.75, 1],
+                "children": {"left_arm": {"pose": [5, 2, -1, 0, 0.7, -0.3]}}
+            }}}),
+        ));
+        let mut poses = Poses::new(&model);
+        let mut models = SkinModels::default();
+        let mut frame = SkinFrame::default();
+        let mut skin = Skin::new(&mut models, &mut frame);
+        let base = glam::Mat4::from_rotation_y(0.33);
+        let paint = Paint {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            scroll: 0.0,
+            color: !0,
+            light: 0,
+            overlay: 0,
+        };
+        assert!(skin.draw(&model, base, &poses, paint));
+        for offset in [0.0, -1.0] {
+            let expected = render::part_matrix(&model, base, &poses, "left_arm", offset).unwrap();
+            let arm = skin.arm_matrix(&model, base, &poses, true, offset).unwrap();
+            assert_eq!(
+                arm.to_cols_array().map(f32::to_bits),
+                expected.to_cols_array().map(f32::to_bits)
+            );
+        }
+        poses.visible("body", false);
+        assert!(skin.arm_matrix(&model, base, &poses, true, 0.0).is_none());
+        assert!(skin.draw(&model, base, &poses, paint));
+        assert!(skin.arm_matrix(&model, base, &poses, true, 0.0).is_none());
+    }
 
     #[test]
     fn a_kept_pose_moves_and_turns_with_its_entity() {

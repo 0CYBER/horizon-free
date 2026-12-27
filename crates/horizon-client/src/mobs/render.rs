@@ -3324,41 +3324,6 @@ fn render_visible_with_packs(
             });
         }
     });
-    // An ordinary armed humanoid used to resolve the model, walk its rest poses and
-    // run setupAnim once again per occupied hand. Here the base and *unhidden* body
-    // pose are exactly the ones posed_body would build. Leave custom animations,
-    // alternate skin geometry and non-humanoid item layers on their own paths.
-    if let Some(hands) = hands
-        && (m.extra.main_hand_id().is_some() || m.extra.off_hand_id().is_some())
-        && custom_body.is_none()
-        && m.skin_3d.is_none()
-        && m.emote.is_none()
-        && matches!(
-            m.species(),
-            Species::Zombie
-                | Species::Husk
-                | Species::Drowned
-                | Species::ZombieVillager
-                | Species::Skeleton
-                | Species::Stray
-                | Species::Bogged
-                | Species::Parched
-                | Species::WitherSkeleton
-                | Species::Piglin
-                | Species::PiglinBrute
-                | Species::ZombifiedPiglin
-        )
-    {
-        for (off, item) in [
-            (false, m.extra.main_hand_id()),
-            (true, m.extra.off_hand_id()),
-        ] {
-            if item.is_some() {
-                let left = m.main_arm_left() != off;
-                hands.0[usize::from(left)] = posed_hand(m, &s, model, base, &poses, &[], left);
-            }
-        }
-    }
     let mut all_layers = PooledLayers::take();
     if armor_only {
         if layers_shown(m) {
@@ -3569,6 +3534,42 @@ fn render_visible_with_packs(
     let shell_last = m.species() == Species::SulfurCube;
     if !shell_last {
         draw_body(out, &mut skin);
+    }
+    // Reuse this body's arm matrices before a layer replaces the last skin
+    // walk. The normal lookup still sees the unhidden pose for a CPU draw,
+    // missing body texture or hidden arm.
+    if let Some(hands) = hands
+        && (m.extra.main_hand_id().is_some() || m.extra.off_hand_id().is_some())
+        && custom_body.is_none()
+        && m.skin_3d.is_none()
+        && m.emote.is_none()
+        && matches!(
+            m.species(),
+            Species::Zombie
+                | Species::Husk
+                | Species::Drowned
+                | Species::ZombieVillager
+                | Species::Skeleton
+                | Species::Stray
+                | Species::Bogged
+                | Species::Parched
+                | Species::WitherSkeleton
+                | Species::Piglin
+                | Species::PiglinBrute
+                | Species::ZombifiedPiglin
+        )
+    {
+        for (off, item) in [
+            (false, m.extra.main_hand_id()),
+            (true, m.extra.off_hand_id()),
+        ] {
+            if item.is_some() {
+                let left = m.main_arm_left() != off;
+                hands.0[usize::from(left)] =
+                    hand_base(m, model, base, &poses, &[], left, skin.as_deref())
+                        .map(|t| posed_hand(m, &s, t, left));
+            }
+        }
     }
     // The worn armour's layers (and their emissive overlays, full bright).
     for (part, uv, color, layer_overlay, glows) in extra {
@@ -4043,6 +4044,7 @@ fn hand_base(
     poses: &Poses,
     anchors: &[(String, String, [f32; 3])],
     left: bool,
+    skin: Option<&super::skin::Skin>,
 ) -> Option<glam::Mat4> {
     // A pack's `attachments` anchor (`right_handheld_item`...) replaces the whole hand
     // anchor: the walk to the part that declares it and its offset, none of the vanilla
@@ -4082,7 +4084,8 @@ fn hand_base(
     let mut t = if m.species() == Species::Allay {
         allay_hand(model, base, poses)?
     } else {
-        part_matrix(model, base, poses, arm, offset)?
+        skin.and_then(|skin| skin.arm_matrix(model, base, poses, left, offset))
+            .or_else(|| part_matrix(model, base, poses, arm, offset))?
     };
     // A bent arm (`set_player_pose`) carries the item on its forearm, about the arm's own
     // joint: the hand's offset stays the one the arm gives it.
@@ -4317,19 +4320,11 @@ pub fn held_item_transform(
         }
         return crossed_arms_matrix(&model, base, &poses);
     }
-    posed_hand(m, &s, &model, base, &poses, &anchors, left)
+    let t = hand_base(m, &model, base, &poses, &anchors, left, None)?;
+    Some(posed_hand(m, &s, t, left))
 }
 
-fn posed_hand(
-    m: &Mob,
-    s: &anim::State,
-    model: &Part,
-    base: glam::Mat4,
-    poses: &Poses,
-    anchors: &[(String, String, [f32; 3])],
-    left: bool,
-) -> Option<glam::Mat4> {
-    let mut t = hand_base(m, model, base, poses, anchors, left)?;
+fn posed_hand(m: &Mob, s: &anim::State, mut t: glam::Mat4, left: bool) -> glam::Mat4 {
     // ItemInHandLayer: a STAB swing of this arm thrusts its item out
     // (SpearAnimations.thirdPersonAttackItem, the main hand's forward
     // movement), and a spear in use moves with it (ArmPose.SPEAR's
@@ -4356,7 +4351,7 @@ fn posed_hand(
         let time_held = m.extra.using_item as f32 + s.partial;
         t *= crate::spear::third_person_use_item(&kinetic, time_held, s.swing, 0.0, !left);
     }
-    Some(t)
+    t
 }
 
 /// `ArmedEntityRenderState.extractArmedEntityRenderState`: each arm's item
@@ -5148,7 +5143,7 @@ mod tests {
             0.0,
         );
         let hand = |poses: &Poses| {
-            hand_base(&mob, &model, glam::Mat4::IDENTITY, poses, &[], false).unwrap()
+            hand_base(&mob, &model, glam::Mat4::IDENTITY, poses, &[], false, None).unwrap()
         };
         let mut poses = Poses::new(&model);
         let straight = hand(&poses);
