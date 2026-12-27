@@ -84,20 +84,8 @@ pub fn register(m: &mut Mob) {
     );
     g.add(10, LookAtPlayer::new(8.0));
     g.add(10, RandomLookAround::default());
-    m.ai.targets.add(
-        1,
-        OwnerHurtBy {
-            timestamp: 0,
-            record: None,
-        },
-    );
-    m.ai.targets.add(
-        2,
-        OwnerHurt {
-            timestamp: 0,
-            record: None,
-        },
-    );
+    m.ai.targets.add(1, OwnerHurtBy::default());
+    m.ai.targets.add(2, OwnerHurt::default());
     m.ai.targets.add(3, HurtByTarget::new().alert());
     m.ai.targets
         .add(4, NearestTarget::player(true).when(angry_at_player));
@@ -633,8 +621,23 @@ fn owner_target_alive(m: &Mob, w: &MobWorld, record: Option<(HurtWho, i64)>) -> 
         }),
     }
 }
+fn start_owner_target(
+    m: &mut Mob,
+    w: &MobWorld,
+    record: Option<(HurtWho, i64)>,
+    timestamp: &mut i64,
+) {
+    if let Some((who, at)) = record {
+        if let HurtWho::Player(uuid) = who {
+            select_hurt_player(w.player_selection, uuid);
+        }
+        m.set_ai_target(w, Some(who.who()));
+        *timestamp = at;
+    }
+}
+
 /// `OwnerHurtByTargetGoal`: attack what hurt the owner.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct OwnerHurtBy {
     timestamp: i64,
     /// The owner's hurt record `can_use` accepted, for `start`/`can_continue`.
@@ -660,13 +663,7 @@ impl Goal for OwnerHurtBy {
         owner_target_alive(m, cx.w, self.record)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some((who, at)) = self.record {
-            if let HurtWho::Player(uuid) = who {
-                select_hurt_player(cx.w.player_selection, uuid);
-            }
-            m.set_ai_target(cx.w, Some(who.who()));
-            self.timestamp = at;
-        }
+        start_owner_target(m, cx.w, self.record, &mut self.timestamp);
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.record = None;
@@ -674,7 +671,7 @@ impl Goal for OwnerHurtBy {
     }
 }
 /// `OwnerHurtTargetGoal`: attack what the owner attacks.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct OwnerHurt {
     timestamp: i64,
     /// The owner's hurt record `can_use` accepted, for `start`/`can_continue`.
@@ -700,13 +697,7 @@ impl Goal for OwnerHurt {
         owner_target_alive(m, cx.w, self.record)
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some((who, at)) = self.record {
-            if let HurtWho::Player(uuid) = who {
-                select_hurt_player(cx.w.player_selection, uuid);
-            }
-            m.set_ai_target(cx.w, Some(who.who()));
-            self.timestamp = at;
-        }
+        start_owner_target(m, cx.w, self.record, &mut self.timestamp);
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.record = None;
@@ -2889,13 +2880,7 @@ mod tests {
                     player: Some(p),
                     ..world
                 };
-                wolf.ai.targets.add(
-                    1,
-                    OwnerHurtBy {
-                        timestamp: 0,
-                        record: None,
-                    },
-                );
+                wolf.ai.targets.add(1, OwnerHurtBy::default());
                 let mut lr = TestLevel::new(0);
                 let mut events = Vec::new();
                 let mut cx = Cx {
@@ -2957,18 +2942,10 @@ mod tests {
                     wolf.extra.owner = Some(owner.uuid);
                     if hurt_by {
                         owner.hurt_by = record;
-                        let goal = OwnerHurtBy {
-                            timestamp: 0,
-                            record: None,
-                        };
-                        wolf.ai.targets.add(1, goal);
+                        wolf.ai.targets.add(1, OwnerHurtBy::default());
                     } else {
                         owner.last_hurt = record;
-                        let goal = OwnerHurt {
-                            timestamp: 0,
-                            record: None,
-                        };
-                        wolf.ai.targets.add(1, goal);
+                        wolf.ai.targets.add(1, OwnerHurt::default());
                     }
                     let mut prey_kind = (*kind()).clone();
                     if axolotl {
@@ -3051,13 +3028,7 @@ mod tests {
                     player: Some(p),
                     ..world
                 };
-                wolf.ai.targets.add(
-                    1,
-                    OwnerHurtBy {
-                        timestamp: 0,
-                        record: None,
-                    },
-                );
+                wolf.ai.targets.add(1, OwnerHurtBy::default());
                 let mut lr = TestLevel::new(0);
                 let mut events = Vec::new();
                 let mut cx = Cx {
@@ -3878,21 +3849,9 @@ mod owner_hurt_player_tests {
                 wolf.extra.tame = true;
                 wolf.extra.owner = Some(OWNER);
                 if hurt_by {
-                    wolf.ai.targets.add(
-                        1,
-                        OwnerHurtBy {
-                            timestamp: 0,
-                            record: None,
-                        },
-                    );
+                    wolf.ai.targets.add(1, OwnerHurtBy::default());
                 } else {
-                    wolf.ai.targets.add(
-                        1,
-                        OwnerHurt {
-                            timestamp: 0,
-                            record: None,
-                        },
-                    );
+                    wolf.ai.targets.add(1, OwnerHurt::default());
                 }
                 let mut lr = crate::health::TestLevel::new(0);
                 let mut events = Vec::new();
