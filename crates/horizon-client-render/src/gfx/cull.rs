@@ -2430,6 +2430,58 @@ struct Rect {
         out
     }
 
+    // Depth-only rect writer used to populate synthetic reversed-Z depth buffers.
+    fn depth_rect_pipeline(
+        device: &wgpu::Device,
+        label: &str,
+    ) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+        let rect_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some(label),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let rect_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(DEPTH_RECT_SHADER.into()),
+        });
+        let rect_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(&rect_layout)],
+            ..Default::default()
+        });
+        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&rect_pl),
+            vertex: wgpu::VertexState {
+                module: &rect_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        (rect_layout, rect_pipeline)
+    }
+
     #[test]
     fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
         let _gpu = crate::gfx::test_gpu::lock();
@@ -2453,51 +2505,7 @@ struct Rect {
             .unwrap_or_else(|e| panic!("Cull::new(Compute) failed on qualifying adapter: {e}"));
         cull.always = true;
 
-        // Depth-only rect writer used to populate synthetic reversed-Z depth buffers.
-        let rect_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("depth rect"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let rect_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("depth rect"),
-            source: wgpu::ShaderSource::Wgsl(DEPTH_RECT_SHADER.into()),
-        });
-        let rect_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("depth rect"),
-            bind_group_layouts: &[Some(&rect_layout)],
-            ..Default::default()
-        });
-        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("depth rect"),
-            layout: Some(&rect_pl),
-            vertex: wgpu::VertexState {
-                module: &rect_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: None,
-            multiview_mask: None,
-            cache: None,
-        });
+        let (rect_layout, rect_pipeline) = depth_rect_pipeline(&device, "depth rect");
         let rect_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("depth rect"),
             size: std::mem::size_of::<DepthRect>() as u64,
@@ -3154,50 +3162,7 @@ struct Rect {
         );
         cull.always = true;
 
-        let rect_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("spd depth rect"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let rect_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("spd depth rect"),
-            source: wgpu::ShaderSource::Wgsl(DEPTH_RECT_SHADER.into()),
-        });
-        let rect_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("spd depth rect"),
-            bind_group_layouts: &[Some(&rect_layout)],
-            ..Default::default()
-        });
-        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("spd depth rect"),
-            layout: Some(&rect_pl),
-            vertex: wgpu::VertexState {
-                module: &rect_module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: None,
-            multiview_mask: None,
-            cache: None,
-        });
+        let (rect_layout, rect_pipeline) = depth_rect_pipeline(&device, "spd depth rect");
 
         let make_depth = |w: u32, h: u32, clear: f32, rect: DepthRect| -> wgpu::TextureView {
             use wgpu::util::DeviceExt as _;
