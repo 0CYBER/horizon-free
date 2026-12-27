@@ -42,6 +42,7 @@ def main():
                lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/mod.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/remote_mob_data.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/network/remote_mob_data/tests.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs.rs',
                lab.ROOT / 'crates/horizon-client/src/lan/entity.rs',
                lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaMobAirOracle.java']
