@@ -643,6 +643,48 @@ impl Light {
             Self::Full(full) => NibbleRows::copy_both_runs(&full.sky, &full.block, at, out),
         }
     }
+    /// [`Self::copy_run`] of `W` blocks at the start of `rows` rows of 16 (16 at most): the run
+    /// at `at + 16 * k` goes to `out[stride * k..][..W]`. What the light is kept as is matched
+    /// once for all of them.
+    #[inline]
+    pub(crate) fn copy_rows<const W: usize>(
+        &self,
+        at: usize,
+        rows: usize,
+        out: &mut [u8],
+        stride: usize,
+    ) {
+        let start = at >> 4;
+        let every = |v: u8| [u64::from(v & 15) * 0x1111_1111_1111_1111; 16];
+        let (sky, block) = match self {
+            Self::Uniform(v) => {
+                for row in out.chunks_mut(stride).take(rows) {
+                    row[..W].fill(*v);
+                }
+                return;
+            }
+            Self::Sky(sky, block) => (sky.sixteen_rows(start, rows), every(*block)),
+            Self::Block(block, sky) => (every(*sky), block.sixteen_rows(start, rows)),
+            Self::Full(full) => (
+                full.sky.sixteen_rows(start, rows),
+                full.block.sixteen_rows(start, rows),
+            ),
+        };
+        let shift = (at & 15) * 4;
+        let rows = out.chunks_mut(stride).take(rows);
+        for (row, (sky, block)) in rows.zip(sky.into_iter().zip(block)) {
+            let row = &mut row[..W];
+            if let Ok(row) = <&mut [u8; 16]>::try_from(&mut *row) {
+                use horizon_simd::swar::Swar4x16;
+                Swar4x16::merge_into_16(Swar4x16::from_raw(sky), Swar4x16::from_raw(block), row);
+            } else {
+                let (sky, block) = (sky >> shift, block >> shift);
+                for (k, cell) in row.iter_mut().enumerate() {
+                    *cell = ((sky >> (4 * k)) as u8 & 15) << 4 | (block >> (4 * k)) as u8 & 15;
+                }
+            }
+        }
+    }
     /// The packed light of every block, in index order.
     pub fn to_array(&self) -> Box<[u8; 4096]> {
         match self {
@@ -2076,6 +2118,29 @@ mod tests {
                 let expected: Vec<u8> = (at..at + 18).map(value).collect();
                 assert_eq!(run.as_slice(), expected, "{name} at {at}");
                 assert_eq!(light.get(at + 5), value(at + 5), "{name}");
+            }
+            // Runs at the start of rows, the cells between them left alone.
+            for (at, rows) in [
+                (0, 16),
+                (256, 16),
+                (3840, 16),
+                (14, 16),
+                (4078, 1),
+                (3102, 2),
+            ] {
+                let mut wide = [0xEE; 16 * 20];
+                let mut narrow = wide;
+                light.copy_rows::<16>(at & !15, rows, &mut wide, 20);
+                light.copy_rows::<2>(at, rows, &mut narrow, 20);
+                for (i, (&wide, &narrow)) in wide.iter().zip(&narrow).enumerate() {
+                    let (row, x) = (i / 20, i % 20);
+                    let expected = |start: usize, width: usize| match row < rows && x < width {
+                        true => value(start + row * 16 + x),
+                        false => 0xEE,
+                    };
+                    assert_eq!(wide, expected(at & !15, 16), "{name} row {row} of {at}");
+                    assert_eq!(narrow, expected(at, 2), "{name} row {row} of {at}");
+                }
             }
         }
     }

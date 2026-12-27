@@ -460,13 +460,36 @@ fn rng(state: &mut u64) -> u64 {
 }
 #[test]
 fn runs_read_the_stored_values() {
+    /// The rows a mesher's border asks for; the cells between the runs are left alone.
+    fn rows<const W: usize>(container: &PalettedContainer, values: &[u32], start: usize) {
+        for rows in [1, 2, 16] {
+            let mut out = vec![u32::MAX; rows * 20];
+            container.get_rows::<W>(start, rows, &mut out, 20);
+            for (i, &cell) in out.iter().enumerate() {
+                let (row, x) = (i / 20, i % 20);
+                let expected = match x < W {
+                    true => values[start + row * 16 + x],
+                    false => u32::MAX,
+                };
+                assert_eq!(
+                    cell, expected,
+                    "{W} of {rows} rows from {start}: {row}, {x}"
+                );
+            }
+        }
+    }
     let mut state = 0x9E37_79B9_7F4A_7C15;
-    // One value, a list palette, and the global palette.
-    for distinct in [1u64, 5, 3000] {
+    // One value, list palettes of every width, and the global palette.
+    for distinct in [1u64, 5, 30, 60, 120, 250, 3000] {
         let values: Vec<u32> = (0..4096)
             .map(|_| (rng(&mut state) % distinct) as u32)
             .collect();
         let container = PalettedContainer::from_values(BLOCKS, &values);
+        for layer in (0..4096).step_by(256) {
+            rows::<16>(&container, &values, layer);
+            rows::<2>(&container, &values, layer);
+            rows::<2>(&container, &values, layer + 14);
+        }
         for start in 0..4095 {
             let mut pair = [u32::MAX; 2];
             container.get_run(start, &mut pair);

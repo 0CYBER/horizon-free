@@ -770,6 +770,60 @@ impl PalettedContainer {
             Palette::Global => self.run_of(start, out, |id| id as u32),
         }
     }
+    /// [`Self::get_run`] of `W` entries at the start of `rows` rows of 16: the run at
+    /// `start + 16 * k` goes to `out[stride * k..][..W]`. The palette and the width are
+    /// matched once for all of them.
+    #[inline]
+    pub fn get_rows<const W: usize>(
+        &self,
+        start: usize,
+        rows: usize,
+        out: &mut [u32],
+        stride: usize,
+    ) {
+        match &self.palette {
+            Palette::Single(value) => {
+                for row in out.chunks_mut(stride).take(rows) {
+                    row[..W].fill(*value);
+                }
+            }
+            Palette::List(list) => {
+                self.rows_of::<W>(start, rows, out, stride, |id| list[id]);
+            }
+            Palette::Global => self.rows_of::<W>(start, rows, out, stride, |id| id as u32),
+        }
+    }
+    #[inline]
+    fn rows_of<const W: usize>(
+        &self,
+        start: usize,
+        rows: usize,
+        out: &mut [u32],
+        stride: usize,
+        map: impl Fn(usize) -> u32 + Copy,
+    ) {
+        macro_rules! fixed {
+            ($bits:literal, $per:literal) => {
+                for (k, row) in out.chunks_mut(stride).take(rows).enumerate() {
+                    self.run_fixed::<$bits, $per>(start + 16 * k, &mut row[..W], map);
+                }
+            };
+        }
+        match self.bits {
+            4 => fixed!(4, 16),
+            5 => fixed!(5, 12),
+            6 => fixed!(6, 10),
+            7 => fixed!(7, 9),
+            8 => fixed!(8, 8),
+            15 => fixed!(15, 4),
+            16 => fixed!(16, 4),
+            _ => {
+                for (k, row) in out.chunks_mut(stride).take(rows).enumerate() {
+                    self.run_of(start + 16 * k, &mut row[..W], map);
+                }
+            }
+        }
+    }
     /// `out[k] = map(raw(start + k))`, each stored word read once, for the widths
     /// [`Self::raw_other`] specialises: an entry at a time, that call was most of the
     /// cost of copying a mesher's border rows.

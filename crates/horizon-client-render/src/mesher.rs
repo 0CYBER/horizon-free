@@ -2438,48 +2438,84 @@ impl Padded {
     fn fill(&mut self, region: &[[Option<&Chunk>; 3]; 3], sy: i32, own: &mut [u32; 4096]) {
         self.blocks.resize(P * P * P, 0);
         self.light.resize(P * P * P, 0);
-        let (blocks, light) = (&mut self.blocks, &mut self.light);
         let base_y = region[1][1].map_or(MIN_Y, Chunk::min_y) + sy * 16;
-        // The section itself is unpacked in one pass and copied row by row;
-        // the border cells of the neighbouring sections are read in runs, from
-        // sections found once per layer.
         let center = region[1][1];
         if let Some(c) = center {
             c.sections[sy as usize].unpack(own);
         } else {
             own.fill(0);
         }
-        for y in -B..16 + B {
-            let wy = base_y + y;
-            // Where each chunk column's cells of this layer come from, found once.
-            let sources: [[Source; 3]; 3] = std::array::from_fn(|rz| {
-                std::array::from_fn(|rx| match region[rz][rx] {
-                    None => Source::Missing,
-                    Some(c) => match c.section_at(wy) {
-                        Ok(section) => Source::Section(section),
-                        Err(light) => Source::Outside(light),
-                    },
-                })
-            });
-            for z in -B..16 + B {
-                let row = pi(-B, y, z);
-                let rz = ((z + 16) >> 4) as usize;
-                let (west, rest) = blocks[row..row + P].split_at_mut(B as usize);
-                let (middle, east) = rest.split_at_mut(16);
-                let (west_light, rest) = light[row..row + P].split_at_mut(B as usize);
-                let (middle_light, east_light) = rest.split_at_mut(16);
-                let own_row = (rz == 1 && (0..16).contains(&y))
-                    .then(|| &own[(y << 8 | z << 4) as usize..][..16]);
-                let at = |x: i32| crate::chunk::index(x, wy, z);
-                let [w, m, e] = &sources[rz];
-                let edge = (center, wy, z);
-                fill_run(west, west_light, w, None, at(-B), -B, edge);
-                fill_run(middle, middle_light, m, own_row, at(0), 0, edge);
-                fill_run(east, east_light, e, None, at(16), 16, edge);
+        // The section's cells, then the border's, one neighbouring section at a time: each is
+        // found once, and its rows are read together.
+        for ys in SPANS {
+            let wy = base_y + ys.0;
+            for (rz, zs) in SPANS.into_iter().enumerate() {
+                for (rx, (x0, width)) in SPANS.into_iter().enumerate() {
+                    let source = match region[rz][rx] {
+                        None => Source::Missing,
+                        Some(c) => match c.section_at(wy) {
+                            Ok(section) => Source::Section(section),
+                            Err(light) => Source::Outside(light),
+                        },
+                    };
+                    let own = (rx == 1 && rz == 1 && ys.0 == 0).then_some(&*own);
+                    if width == 16 {
+                        self.fill_box::<16>(&source, own, x0, ys, zs, (center, base_y));
+                    } else {
+                        self.fill_box::<{ B as usize }>(&source, own, x0, ys, zs, (center, base_y));
+                    }
+                }
             }
         }
     }
+    /// Fills the cells `x0..x0 + W` of the rows `ys` by `zs` (each a start and a length), which
+    /// all lie in one section, from `source`. `own` is the centre section, already unpacked.
+    fn fill_box<const W: usize>(
+        &mut self,
+        source: &Source,
+        own: Option<&[u32; 4096]>,
+        x0: i32,
+        ys: (i32, usize),
+        (z0, rows): (i32, usize),
+        (center, base_y): (Option<&Chunk>, i32),
+    ) {
+        for y in ys.0..ys.0 + ys.1 as i32 {
+            let wy = base_y + y;
+            let row = pi(x0, y, z0);
+            let blocks = &mut self.blocks[row..][..(rows - 1) * P + W];
+            let light = &mut self.light[row..][..(rows - 1) * P + W];
+            let at = crate::chunk::index(x0, wy, z0);
+            let Source::Section(section) = source else {
+                let runs = blocks.chunks_mut(P).zip(light.chunks_mut(P));
+                for (z, (blocks, light)) in (z0..).zip(runs) {
+                    let edge = (center, wy, z);
+                    fill_run(
+                        &mut blocks[..W],
+                        &mut light[..W],
+                        source,
+                        None,
+                        at,
+                        x0,
+                        edge,
+                    );
+                }
+                continue;
+            };
+            match own {
+                Some(own) => {
+                    let own = own[at..][..256].as_chunks::<16>().0;
+                    for (row, own) in blocks.chunks_mut(P).zip(own) {
+                        row[..W].copy_from_slice(&own[..W]);
+                    }
+                }
+                None => section.blocks.get_rows::<W>(at, rows, blocks, P),
+            }
+            section.light.copy_rows::<W>(at, rows, light, P);
+        }
+    }
 }
+/// The padded coordinates along one axis by the section they lie in: start and length.
+const SPANS: [(i32, usize); 3] = [(-B, B as usize), (0, 16), (16, B as usize)];
 /// Where the cells of one chunk column at one height come from (`Padded::fill`).
 enum Source<'a> {
     /// A neighbour not loaded.
