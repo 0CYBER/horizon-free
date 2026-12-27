@@ -82,12 +82,16 @@ impl Game<'_> {
     }
 }
 
+fn hook_stack(hook: mod_api::HookId, stack: &StackView) -> Option<mod_api::ItemStack> {
+    if !mod_api::__private::listened(hook) {
+        return None;
+    }
+    stack.try_into_api().ok()
+}
+
 impl ItemEnv for Env<'_, '_> {
     fn item_model_property(&self, property: &str, stack: &StackView) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ItemModelProperty) {
-            return false;
-        }
-        let Ok(snapshot) = stack.try_into_api() else {
+        let Some(snapshot) = hook_stack(mod_api::HookId::ItemModelProperty, stack) else {
             return false;
         };
         let mut value = false;
@@ -100,10 +104,7 @@ impl ItemEnv for Env<'_, '_> {
         value
     }
     fn item_model_range_property(&self, property: &str, stack: &StackView) -> f32 {
-        if !mod_api::__private::listened(mod_api::HookId::ItemModelRangeProperty) {
-            return 0.0;
-        }
-        let Ok(snapshot) = stack.try_into_api() else {
+        let Some(snapshot) = hook_stack(mod_api::HookId::ItemModelRangeProperty, stack) else {
             return 0.0;
         };
         let mut value = 0.0;
@@ -116,12 +117,7 @@ impl ItemEnv for Env<'_, '_> {
         value
     }
     fn item_model_select_property(&self, property: &str, stack: &StackView) -> Option<String> {
-        if !mod_api::__private::listened(mod_api::HookId::ItemModelSelectProperty) {
-            return None;
-        }
-        let Ok(snapshot) = stack.try_into_api() else {
-            return None;
-        };
+        let snapshot = hook_stack(mod_api::HookId::ItemModelSelectProperty, stack)?;
         let mut value = None;
         self.game.native_item_model_select_property(
             property,
@@ -137,10 +133,7 @@ impl ItemEnv for Env<'_, '_> {
         config: &horizon_core::nbt::Tag,
         stack: &StackView,
     ) -> i32 {
-        if !mod_api::__private::listened(mod_api::HookId::ItemTintSource) {
-            return -1;
-        }
-        let Ok(snapshot) = stack.try_into_api() else {
+        let Some(snapshot) = hook_stack(mod_api::HookId::ItemTintSource, stack) else {
             return -1;
         };
         let mut color = u32::MAX;
@@ -161,10 +154,7 @@ impl ItemEnv for Env<'_, '_> {
         ctx: &horizon_assets::item_model::Context,
         models: &mut Vec<String>,
     ) {
-        if !mod_api::__private::listened(mod_api::HookId::ItemModelUpdate) {
-            return;
-        }
-        let Ok(snapshot) = stack.try_into_api() else {
+        let Some(snapshot) = hook_stack(mod_api::HookId::ItemModelUpdate, stack) else {
             return;
         };
         let Ok(display) = ctx.display.try_into_api();

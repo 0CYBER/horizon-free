@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_world_input_capture import method
+from test_world_input_capture import _block, method
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,6 +14,7 @@ class ItemModelPropertyTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_unlistened_fast_path_and_owned_stack_dispatch(self):
         source = (next(ROOT.glob('crates/horizon-client/src/game/*/item_draw.rs'))).read_text(encoding="utf-8")
+        hook_stack = _block(source, "fn hook_stack(")
         actual = method(source, "item_model_property")
         fixture = r'''
 use std::cell::Cell;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 static LOADED: AtomicBool = AtomicBool::new(false);
 static SNAPSHOTS: AtomicUsize = AtomicUsize::new(0);
 mod mod_api {
+    pub(super) use super::ItemStack;
     pub enum HookId { ItemModelProperty }
     pub mod __private {
         pub fn listened(hook: super::HookId) -> bool {
@@ -48,6 +50,7 @@ impl Game {
         if property == "example:charged" { *value = stack.count() > 1; }
     }
 }
+HOOK_STACK
 struct Env<'a> { game: &'a Game }
 impl Env<'_> { METHOD }
 #[test]
@@ -67,7 +70,7 @@ fn bridge() {
     assert!(!env.item_model_property("example:charged", &empty));
     assert_eq!(game.calls.get(), 2);
 }
-'''.replace("METHOD", actual)
+'''.replace("HOOK_STACK", hook_stack).replace("METHOD", actual)
         (ROOT / "target").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "target", prefix="item-model-bridge-") as folder:
             src, exe = Path(folder) / "property.rs", Path(folder) / "property.exe"
