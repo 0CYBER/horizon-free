@@ -74,6 +74,9 @@ class Game:
         )
         line = out.stdout.strip().splitlines()[-1] if out.stdout.strip() else "{}"
         reply = json.loads(line) if line.startswith("{") else {"error": out.stderr.strip()}
+        if out.returncode:
+            # A horizon-ctl that crashed says nothing.
+            reply.setdefault("error", f"horizon-ctl ended with {out.returncode}")
         if check and "error" in reply:
             raise RuntimeError(f"{' '.join(map(str, words))}: {reply} {out.stderr.strip()}")
         return reply

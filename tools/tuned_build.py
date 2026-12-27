@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""A tuned release build: Rust compiles the game with a recording of how it runs (profile-guided optimisation).
+
+    rustup component add llvm-tools
+    python3 tools/tuned_build.py                  # the release's four programs, in target/tuned/<platform>/release
+    python3 tools/tuned_build.py --recording F    # the same with an earlier recording of this very commit
+
+1. Builds the release's programs so that they count what they do (target/tuned/recording).
+2. Plays them for a few minutes with Horizon's own benchmarks: bots on a server that explore, build and stand among
+   mobs, then flights and the many-entity scenes in the game, drawn offscreen.
+3. Builds the programs again with the counts. The settings are the release's own, so nothing else differs.
+
+Run it once at a time in a checkout and target folder, and not beside server_bench.py: they share folders.
+
+Needs the prepared game files (docs/parity-workflow.md) and time for two release builds. The counts name Horizon's
+functions and nothing of Minecraft's. A function that this play never reaches is compiled for size, not for speed:
+extend SERVER, FLIGHTS or SCENES when something that players do often is missing. What it gains: docs/tuned-build.md.
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+try:
+    from . import graphics_bench, lab, stress_scenes
+except ImportError:
+    import graphics_bench
+    import lab
+    import stress_scenes
+
+PROGRAMS = ("horizon-official", "horizon-ctl", "horizon-prepare", "horizon-server")
+PASSES = ("explore", "build", "walk")
+# Another seed than server_bench.py's default, so that measuring with that one is a fair test.
+SERVER = ("--servers", "horizon", "--bots", "10", "--behaviour", ",".join(PASSES), "--seed", "424242",
+          "--entities", "200,20,300", "--difficulty", "hard", "--join-every", "0.5", "--warmup", "10", "--seconds", "40")
+FLIGHTS = ("village", "forest", "mountain")
+FLIGHT_DISTANCE = 8
+SCENES = ("stress_mob_ai", "stress_held", "stress_frames", "stress_chests", "stress_signs", "stress_particles")
+# Below it, the game leaves out entities that the scenes hold in view (stress_scenes.py).
+SCENE_DISTANCE = 16
+SECONDS = 6
+START_SECONDS = 300
+# No optimisation across crates in the programs that only count: with it, their build needed more than 16 GB. Compiler flags
+# and not cargo's setting, because cargo's settings are part of every function's name, by which the counts are found again.
+COUNTING = ("-Clinker-plugin-lto=no", "-Clto=off")
+# LLVM ran out of rustc's usual stack on horizon-mod-vocab while it added the counters.
+STACK = str(128 << 20)
+
+
+def build(target: Path, *extra: str) -> Path:
+    """The release workflow's build with `extra` compiler flags; the folder the programs are in."""
+    # The caller's own flags stay: Windows releases link the C runtime in. Cargo prefers the encoded ones too, and only
+    # they can hold a path with a space. Flags of a cargo config are replaced, as in the other release builds
+    # (.cargo/config.toml).
+    encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
+    own = os.environ.get("RUSTFLAGS", "").split() if encoded is None else [flag for flag in encoded.split("\x1f") if flag]
+    environment = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_ENCODED_RUSTFLAGS": "\x1f".join([*own, *extra]),
+                   "RUST_MIN_STACK": STACK}
+    # With a target named, the flags stay off build scripts and macros: they only run during the build.
+    command = ["cargo", "build", "--release", "--locked", "--target", host()]
+    for program in PROGRAMS:
+        command += ["-p", program, "--bin", program]
+    subprocess.run(command, cwd=lab.ROOT, env=environment, check=True)
+    folder = target / host() / "release"
+    # Players, the server and the benchmarks know the official game by this name (.github/workflows/game-build.yml).
+    shutil.copy2(lab.binary(folder, "horizon-official"), lab.binary(folder, "horizon-client"))
+    return folder
+
+
+def rustc(*arguments: str) -> str:
+    return subprocess.run(["rustc", *arguments], cwd=lab.ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def host() -> str:
+    return rustc("--print", "host-tuple")
+
+
+def profdata() -> Path:
+    """llvm-profdata of the compiler in use: only a tool of the same LLVM reads its counts."""
+    tool = lab.binary(Path(rustc("--print", "sysroot")) / "lib/rustlib" / host() / "bin", "llvm-profdata")
+    if not tool.is_file():
+        raise SystemExit("llvm-profdata is missing: rustup component add llvm-tools")
+    return tool
+
+
+def play_server(programs: Path, bots: Path, out: Path, raw: Path) -> None:
+    """Bots explore new land, build and walk among mobs on a dedicated server."""
+    # A file for each process (%p) of each program (%m).
+    environment = lab.game_env(HORIZON_BENCH_BIN=programs, LLVM_PROFILE_FILE=raw / "server-%m-%p.profraw")
+    subprocess.run([sys.executable, lab.ROOT / "tools/server_bench.py", *SERVER, "--bots-bin", bots, "--out", out],
+                   cwd=lab.ROOT, env=environment, check=True)
+    # server_bench.py notes a run that failed in its report and ends well.
+    runs = json.loads(out.read_text(encoding="utf-8"))["runs"]
+    if sorted(run["behaviour"] for run in runs) != sorted(PASSES):
+        raise SystemExit(f"the server's recording is incomplete, it needs the passes {', '.join(PASSES)}. Report: {out}")
+    for run in runs:
+        wrong = {key: run[key] for key in ("error", "problems", "killed", "bots_failed") if run.get(key)}
+        if wrong or run.get("bots_joined") != run["bots"]:
+            raise SystemExit(f"the server's recording is incomplete ({run['behaviour']}, {run.get('bots_joined')} of "
+                             f"{run['bots']} bots joined): {wrong}. Report: {out}")
+    # In each pass horizon-server and the game under it run twice: to import the settings, and to play. A process that
+    # crashed, even while it was stopping, wrote no counts.
+    written = Counter(file.name.split("-")[1] for file in raw.glob("server-*.profraw"))
+    if sorted(written.values()) != [2 * len(PASSES)] * 2:
+        raise SystemExit(f"horizon-server and the game should each have written counts {2 * len(PASSES)} times to {raw}, "
+                         f"not {sorted(written.values())}")
+
+
+def play_game(programs: Path, raw: Path) -> None:
+    """Fly over new land, then stand in front of mobs, frames, chests, signs and particles. Not with perf_bench.py: it
+    waits until no chunk is meshed any more, which a game drawn in software may never reach."""
+    with lab.temp_folder("tuned-build-") as scratch:
+        folder = Path(scratch)
+        (folder / "options.txt").write_text(graphics_bench.OPTIONS.format(distance=FLIGHT_DISTANCE), encoding="utf-8")
+        socket = folder / "control.sock"
+        # A file for each program (%m): horizon-ctl runs too often for one each time.
+        environment = lab.game_env(LLVM_PROFILE_FILE=raw / "game-%m.profraw")
+        game = graphics_bench.Game(lab.binary(programs, "horizon-ctl"), socket, environment, folder)
+        # Started here and not by horizon-ctl: the counts are only complete once the process has ended.
+        process = subprocess.Popen(
+            [lab.binary(programs, "horizon-client"), "--control-socket", socket, "--world", "Tuned", "--seed", graphics_bench.SEED,
+             "--creative", "--render-distance", str(FLIGHT_DISTANCE), "--resources", lab.RESOURCES, "--no-pause", "--weather",
+             "clear", "--time", "6000", "--offscreen"], cwd=folder, env=environment, stdin=subprocess.DEVNULL)
+        try:
+            for _ in range(START_SECONDS):
+                if process.poll() is not None or "error" not in game.run("status", check=False):
+                    break
+                time.sleep(1)
+            game.run("wait-ready", 300)
+            scenes = [scene for scene in graphics_bench.SCENES if scene[0] in FLIGHTS] + list(map(stress_scenes.scene, SCENES))
+            for name, start, end, pitch in scenes:
+                print(f"recording {name}", flush=True)
+                if name == SCENES[0]:
+                    game.run("render-distance", SCENE_DISTANCE)
+                game.run("tp", *start)
+                game.run("wait-ready", 300)
+                for line in stress_scenes.setup(name, first=name == SCENES[0]) if name in SCENES else ():
+                    game.run("command", line)
+                game.run("fly", *start, *end, SECONDS, pitch)
+                for line in stress_scenes.cleanup(name) if name in SCENES else ():
+                    game.run("command", line)
+            game.run("quit")
+            if process.wait(timeout=300):
+                raise SystemExit(f"the game ended with {process.returncode}")
+        finally:
+            process.kill()
+            process.wait()
+    if len(list(raw.glob("game-*.profraw"))) != 2:
+        raise SystemExit(f"not both the game and horizon-ctl wrote their counts to {raw}")
+
+
+def record(folder: Path, merge: Path) -> Path:
+    """Build the counting programs, play them, and merge what they counted into one recording."""
+    raw = folder / "counts"
+    # Counts of an earlier run belong to other code.
+    if raw.exists():
+        shutil.rmtree(raw)
+    bots = folder / "bots"
+    subprocess.run(["cargo", "build", "--profile", "fast", "--locked", "--target", host(), "-p", "horizon-bots"],
+                   cwd=lab.ROOT, check=True, env={**os.environ, "CARGO_TARGET_DIR": str(bots)})
+    built = build(folder / "recording", f"-Cprofile-generate={raw}", *COUNTING)
+    # The server looks for the game files a few folders above itself, and the build's folder is too deep for that.
+    programs = lab.ROOT / ".local/tuned-build"
+    programs.mkdir(parents=True, exist_ok=True)
+    for name in ("horizon-client", "horizon-ctl", "horizon-server"):
+        shutil.copy2(lab.binary(built, name), programs)
+    play_server(programs, lab.binary(bots / host() / "fast", "horizon-bots"), folder / "server.json", raw)
+    play_game(programs, raw)
+    counts = sorted(raw.glob("*.profraw"))
+    recording = folder / "play.profdata"
+    subprocess.run([merge, "merge", "-o", recording, *counts], check=True)
+    return recording
+
+
+def named(recording: Path, folder: Path) -> Path:
+    """A copy of the recording that is named after what it holds: Cargo compiles again when a flag changes, and is not
+    known to when only a file that a flag names does."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with recording.open("rb") as file:
+        copy = folder / f"{hashlib.file_digest(file, 'sha256').hexdigest()[:16]}.profdata"
+    if not copy.exists():
+        # Under its name only when it is whole.
+        os.replace(shutil.copy2(recording, folder / "copying"), copy)
+    return copy
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--recording", type=Path, help="use this recording instead of making one")
+    args = parser.parse_args()
+    folder = lab.cargo_target() / "tuned"
+    if args.recording:
+        recording = args.recording.resolve()
+        if not recording.is_file():
+            parser.error(f"{recording}: no such recording")
+    else:
+        # Asked for now, not after half an hour of building.
+        if sys.platform == "win32":
+            parser.error("server_bench.py needs `ps`: make the recording on Linux or macOS")
+        merge = profdata()
+        if not lab.RESOURCES.is_dir():
+            parser.error(f"{lab.RESOURCES}: the game files aren't prepared (docs/parity-workflow.md)")
+        recording = record(folder, merge)
+    used = named(recording, folder / "used")
+    programs = build(folder, f"-Cprofile-use={used}")
+    # Only now: had the build failed, the recording of the last good one would be gone.
+    for old in used.parent.glob("*.profdata"):
+        if old != used:
+            old.unlink()
+    print(programs)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

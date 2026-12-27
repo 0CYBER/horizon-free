@@ -16,6 +16,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Security](security.md): how Horizon protects code, CI and automatic releases against untrusted input while work is performed by AI agents.
 - [Scoped source reviews](security-reviews.md): JSON records in `docs/security-reviews/` capturing what a reviewer inspected at a specific commit and file hash.
 - [Build times](build-times.md): `tools/build_times.py` measures cold and incremental builds per crate and the critical path, writes a JSON report and a table, and compares two reports; the first numbers, Windows and Linux.
+- [Tuned release build](tuned-build.md): `tools/tuned_build.py` builds the release with a recording of the running game (profile-guided optimisation): what it gains and what it can cost.
 - [Known issues](known-issues.md): player-facing issues listed in each game release and removed as pull requests fix them.
 
 ## Client, graphics and features
