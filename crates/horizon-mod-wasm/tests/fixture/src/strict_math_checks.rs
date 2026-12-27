@@ -14,17 +14,24 @@ fn exact(actual: f64, expected: u64, operation: &str, x: u64, y: Option<u64>) {
 pub(crate) fn check_vectors() -> usize {
     use mod_api::strict_math;
     let mut checked = 0;
-    for (name, operation, cases) in [
-        ("sin", strict_math::sin as fn(f64) -> f64, vectors::SIN),
-        ("cos", strict_math::cos, vectors::COS),
-        ("tan", strict_math::tan, vectors::TAN),
-        ("exp", strict_math::exp, vectors::EXP),
-    ] {
-        assert!(cases.len() >= 500);
-        for &(x, expected) in cases {
-            exact(operation(f64::from_bits(x)), expected, name, x, None);
-            checked += 1;
-        }
+    assert!(vectors::TRIG.len() >= 500);
+    for &(x, sin, cos, tan) in vectors::TRIG {
+        let input = f64::from_bits(x);
+        exact(strict_math::sin(input), sin, "sin", x, None);
+        exact(strict_math::cos(input), cos, "cos", x, None);
+        exact(strict_math::tan(input), tan, "tan", x, None);
+        checked += 3;
+    }
+    assert!(vectors::EXP.len() >= 500);
+    for &(x, expected) in vectors::EXP {
+        exact(
+            strict_math::exp(f64::from_bits(x)),
+            expected,
+            "exp",
+            x,
+            None,
+        );
+        checked += 1;
     }
     assert!(vectors::POW.len() >= 500);
     for &(x, y, expected) in vectors::POW {

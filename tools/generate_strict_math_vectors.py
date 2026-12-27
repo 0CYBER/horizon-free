@@ -122,7 +122,7 @@ def unary_cases(operation):
     cases = Cases()
     for label, value in ieee_edges():
         cases.add(value, label=label)
-    if operation in ("sin", "cos", "tan"):
+    if operation == "trig":
         # Literal binary64 landmarks: these are inputs, never expected outputs.
         landmarks = [
             ("tiny kernel boundary", "0x1p-27"),
@@ -241,12 +241,16 @@ def generate(java):
         [java, "-version"], check=True, capture_output=True, text=True
     )
     version_lines = (version.stdout + version.stderr).strip().splitlines()
-    tables = {name: unary_cases(name) for name in ("sin", "cos", "tan", "exp")}
-    tables["pow"] = pow_cases()
+    tables = [
+        ("trig", unary_cases("trig"), ("sin", "cos", "tan")),
+        ("exp", unary_cases("exp"), ("exp",)),
+        ("pow", pow_cases(), ("pow",)),
+    ]
     requests = [
-        name + " " + " ".join(f"{value:016x}" for value in inputs)
-        for name, cases in tables.items()
+        op + " " + " ".join(f"{value:016x}" for value in inputs)
+        for _, cases, operations in tables
         for inputs in cases.rows
+        for op in operations
     ]
     with tempfile.TemporaryDirectory(prefix="horizon-strict-vectors-") as directory:
         oracle = Path(directory) / "StrictMathVectorOracle.java"
@@ -264,26 +268,26 @@ def generate(java):
         "// Exact reference JDK (java -version):",
         *("// " + line for line in version_lines),
         f"// Seed: 0x{SEED:016x}; explicitly specified SplitMix64 input sequence.",
-        "// Rows contain raw binary64 bits: (x, expected) or (x, y, expected).",
+        "// Raw binary64 bits in (x, sin, cos, tan), (x, exp) and (x, y, pow) order.",
         "// Compare all non-NaNs bit-for-bit, including signed zero. For expected",
         "// NaNs assert is_nan() only; NaN payload and sign are not contractual.",
         "// Tables have no platform dependencies and are shared by native/wasm tests.",
         "",
     ]
-    cursor = 0
-    for name, cases in tables.items():
-        fields = "u64, u64, u64" if name == "pow" else "u64, u64"
+    outputs = iter(expected)
+    for name, cases, operations in tables:
+        columns = (2 if name == "pow" else 1) + len(operations)
+        fields = ", ".join(["u64"] * columns)
         lines.append("#[rustfmt::skip]")
         lines.append(f"pub(crate) const {name.upper()}: &[({fields})] = &[")
         pending = []
         for inputs, label in cases.rows.items():
-            output = int(expected[cursor], 16)
-            cursor += 1
-            row = "(" + ", ".join(f"0x{value:016x}" for value in (*inputs, output)) + "),"
+            results = [int(next(outputs), 16) for _ in operations]
+            row = "(" + ", ".join(f"0x{value:016x}" for value in (*inputs, *results)) + "),"
             if label:
                 row += f" /* {label} */"
             pending.append(row)
-            if len(pending) == 2:
+            if len(pending) == (1 if name == "trig" else 2):
                 lines.append("    " + " ".join(pending))
                 pending = []
         if pending:
