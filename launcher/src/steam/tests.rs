@@ -163,6 +163,26 @@ fn no_profile_or_more_than_one_never_picks_a_library() {
 }
 
 #[test]
+fn a_descriptor_inherited_during_an_edit_does_not_block_the_next_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let lib = library(root.path());
+    let path = setup(lib.home);
+    let file = File::open(path.parent().unwrap()).unwrap();
+    // Like a concurrent fork before exec, a duplicate shares the open file description.
+    let inherited = file.try_clone().unwrap();
+    let lock = lock_profile(file).unwrap();
+    assert!(matches!(
+        offline(&lib, &Target::Launcher, false),
+        Err(Problem::Conflict)
+    ));
+    assert!(!path.exists());
+    drop(lock);
+    offline(&lib, &Target::Launcher, false).unwrap();
+    assert!(path.exists());
+    drop(inherited);
+}
+
+#[test]
 fn an_unreadable_or_changing_library_is_not_overwritten() {
     let root = tempfile::tempdir().unwrap();
     let lib = library(root.path());

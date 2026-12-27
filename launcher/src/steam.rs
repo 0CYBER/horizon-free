@@ -4,6 +4,7 @@ mod vdf;
 
 use crate::i18n::{tr, trf};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use horizon_platform::mod_package::locks::{locked, LockMode, Locked};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -311,6 +312,12 @@ fn import(path: &Path) -> Result<()> {
     }
 }
 
+// A concurrent fork can keep a descriptor until exec. Explicitly unlock at
+// the end of the edit so that copy cannot block the next shortcut change.
+fn lock_profile(file: File) -> Result<Locked> {
+    locked(file, LockMode::Exclusive).map_err(|_| Problem::Conflict)
+}
+
 struct Library<'a> {
     home: &'a Path,
     exe: &'a Path,
@@ -346,12 +353,11 @@ impl Library<'_> {
             None => &users[0],
         };
         let entry = target.entry(self.exe, self.dir)?;
-        let lock = File::open(dir)?;
-        lock.try_lock().map_err(|_| Problem::Conflict)?;
+        let lock = lock_profile(File::open(dir)?)?;
         // Address the locked directory even if a symlink is swapped while
         // we work. The Steam path is used only for discovery.
         use std::os::fd::AsRawFd;
-        let locked = PathBuf::from(format!("/proc/self/fd/{}", lock.as_raw_fd()));
+        let locked = PathBuf::from(format!("/proc/self/fd/{}", lock.file().as_raw_fd()));
         let old = snapshot(&locked.join("shortcuts.vdf"))?;
         let (changed, present) = vdf::edit(old.as_deref(), &entry, remove)?;
         let live = busy()?;
