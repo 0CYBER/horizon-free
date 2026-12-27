@@ -712,11 +712,7 @@ fn sense_living(m: &mut Mob, w: &MobWorld) {
     mobs_buf.clear();
     mobs_buf.extend_from_slice(&visible.list);
     let mm = mem(m);
-    if mobs_buf.is_empty() {
-        mm.mobs.clear();
-    } else {
-        mm.mobs.set(mobs_buf);
-    }
+    mm.mobs.set_list(mobs_buf);
     mm.visible_mobs.set(visible);
 }
 /// `Sensor.isEntityTargetable`: `TargetingConditions.forNonCombat()` within
