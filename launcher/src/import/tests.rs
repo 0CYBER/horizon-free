@@ -504,7 +504,7 @@ fn fetch_loopback(
     folder: &Path,
     progress: &dyn Fn(f32),
 ) -> Result<PathBuf, String> {
-    download::fetch_from(file, folder, &crate::proxy::loopback, progress)
+    download::fetch_from(file, folder, &crate::proxy::loopback, progress).map_err(String::from)
 }
 
 #[test]

@@ -1281,7 +1281,7 @@ impl Source for Registry {
         folder: &Path,
         progress: &dyn Fn(f32),
     ) -> Result<PathBuf, String> {
-        fetch(file, folder, &loaded()?.files, progress)
+        fetch(file, folder, &loaded()?.files, progress).map_err(String::from)
     }
 }
 
@@ -1300,7 +1300,7 @@ fn fetch(
     folder: &Path,
     files: &Files,
     progress: &dyn Fn(f32),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, crate::download_retry::Failure> {
     match file.url.strip_prefix("file://").filter(|_| files.local) {
         Some(path) => {
             let path = local_path(path);
@@ -1427,7 +1427,7 @@ struct Downloads<'a> {
     folder: &'a Path,
     progress: &'a dyn Fn(&str, f32),
     paths: HashMap<String, PathBuf>,
-    /// Why a file couldn't be had, when nobody answered for it ([`download::unanswered`]).
+    /// The error to report when no mirror answered for a file.
     unanswered: std::cell::RefCell<Option<String>>,
 }
 
@@ -1443,10 +1443,13 @@ impl Downloads<'_> {
             .keep();
         let line = format!("{} {}", p.name, v.version);
         let file = &version_of(index, p, v).files[0];
-        fetch(file, &folder, self.files, &|f| (self.progress)(&line, f)).inspect_err(|why| {
-            if download::unanswered(why) {
-                self.unanswered.replace(Some(why.clone()));
+        fetch(file, &folder, self.files, &|f| (self.progress)(&line, f)).map_err(|error| {
+            let unanswered = error.unanswered();
+            let message = String::from(error);
+            if unanswered {
+                self.unanswered.replace(Some(message.clone()));
             }
+            message
         })
     }
 }

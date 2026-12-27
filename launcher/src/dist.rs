@@ -2,6 +2,7 @@
 //! "Signed lists"): its record folder, the bases lists are asked from, bounded https fetches, and
 //! downloads that try each base until the pinned bytes arrive.
 use crate::backend;
+use crate::download_retry::Failure;
 use horizon_release_sign::{dist, dist_store};
 use std::ffi::OsStr;
 use std::io::Read;
@@ -111,7 +112,7 @@ impl<R: Read> Read for AtMost<R> {
 }
 
 /// `url`'s body, through the player's proxy, following redirects to https only; None on a 404.
-pub(crate) fn open(url: &str) -> Result<Option<ureq::Response>, String> {
+pub(crate) fn open(url: &str) -> Result<Option<ureq::Response>, Failure> {
     // Tests serve plain http on the loopback.
     open_with(&agent(url, !cfg!(test)), url)
 }
@@ -129,12 +130,14 @@ fn agent(url: &str, https_only: bool) -> ureq::Agent {
     .build()
 }
 
-fn open_with(agent: &ureq::Agent, url: &str) -> Result<Option<ureq::Response>, String> {
+fn open_with(agent: &ureq::Agent, url: &str) -> Result<Option<ureq::Response>, Failure> {
     match crate::download_retry::get(&agent.get(url)).map_err(|e| *e) {
         Ok(response) => Ok(Some(response)),
         Err(ureq::Error::Status(404, _)) => Ok(None),
-        Err(ureq::Error::Status(code, _)) => Err(format!("{url} answered {code}")),
-        Err(ureq::Error::Transport(t)) => Err(format!("No connection: {t}")),
+        Err(ureq::Error::Status(code, _)) => {
+            Err(Failure::Http(code, format!("{url} answered {code}")))
+        }
+        Err(ureq::Error::Transport(t)) => Err(Failure::Offline(format!("No connection: {t}"))),
     }
 }
 
@@ -333,7 +336,7 @@ pub fn open_from(
         match open(&url) {
             Ok(Some(response)) => return Ok(Some((url, response))),
             Ok(None) => {}
-            Err(e) => failed = Some(e),
+            Err(e) => failed = Some(String::from(e)),
         }
     }
     failed.map_or(Ok(None), Err)
@@ -431,7 +434,7 @@ pub fn fetch(
     let mut failed = None;
     for base in bases {
         let url = dist::fill(base, tag, name);
-        let saved = open(&url).and_then(|r| {
+        let saved = open(&url).map_err(String::from).and_then(|r| {
             let Some(r) = r else {
                 return Ok(false);
             };

@@ -3,6 +3,50 @@
 //! a body or reuses part of a file. A 4xx (a missing file, a rate limit) is final.
 use std::time::Duration;
 
+/// The outcome of a transfer, kept until the caller has chosen its recovery action.
+/// A source may supply part of the message, so the text is never a status code.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Offline(String),
+    GitHubRateLimit,
+    Http(u16, String),
+    Interrupted(String),
+    Refused(String),
+}
+
+impl Failure {
+    /// A mirror may still answer for this file. A missing file, an invalid signature,
+    /// a bad checksum and a local write failure are all definitive answers.
+    pub(crate) fn unanswered(&self) -> bool {
+        matches!(
+            self,
+            Self::Offline(_)
+                | Self::Interrupted(_)
+                | Self::GitHubRateLimit
+                | Self::Http(408 | 429 | 500.., _)
+        )
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Refused(message)
+    }
+}
+
+impl From<Failure> for String {
+    fn from(error: Failure) -> Self {
+        match error {
+            Failure::GitHubRateLimit => {
+                "GitHub's rate limit was reached. Try again in a few minutes.".into()
+            }
+            Failure::Offline(message)
+            | Failure::Interrupted(message)
+            | Failure::Http(_, message)
+            | Failure::Refused(message) => message,
+        }
+    }
+}
 /// The waits before the second and the third try: one prompt retry after a dropped connection or
 /// early server error, then a bounded backoff for a repeated failure.
 pub(crate) const WAITS: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(2)];

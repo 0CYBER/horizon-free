@@ -332,13 +332,13 @@ impl Source {
     /// and `name` are plain names: a tag this module makes, and a name `sdk.json` lists
     /// (`Asset::parts_of` accepts only plain ones).
     fn open(&self, tag: &str, name: &str) -> Result<Option<Box<dyn Read>>, Unread> {
-        let unread = |why: String| match why.starts_with("No connection") {
-            true => Unread::Offline,
-            false => Unread::Failed(why),
-        };
-        let opened = |got: Result<Option<ureq::Response>, String>| {
+        use crate::download_retry::Failure;
+        let opened = |got: Result<Option<ureq::Response>, Failure>| {
             got.map(|r| r.map(|r| Box::new(r.into_reader()) as Box<dyn Read>))
-                .map_err(unread)
+                .map_err(|why| match why {
+                    Failure::Offline(_) => Unread::Offline,
+                    other => Unread::Failed(other.into()),
+                })
         };
         match self {
             Self::Listed(bases) => {

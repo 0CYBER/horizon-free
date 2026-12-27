@@ -1,5 +1,6 @@
 //! Downloads that reach the game folder only when their checksum matches the source's.
 use super::{plain_name, FileRef};
+use crate::download_retry::Failure;
 use crate::i18n::trf;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -151,7 +152,7 @@ pub fn save(
     if let Some(why) = refuse(file) {
         return Err(why);
     }
-    save_from_anywhere(file, reader, folder, progress)
+    save_from_anywhere(file, reader, folder, progress).map_err(String::from)
 }
 
 /// [`save`] for a file that comes from no host: a local test registry's.
@@ -160,9 +161,9 @@ pub(super) fn save_from_anywhere(
     mut reader: impl Read,
     folder: &Path,
     progress: &dyn Fn(f32),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Failure> {
     if let Some(why) = refuse_file(file) {
-        return Err(why);
+        return Err(why.into());
     }
     let (algo, want) = file.checksum().expect("refuse checks for one");
     let name = plain_name(&file.name).expect("refuse checks it");
@@ -176,27 +177,32 @@ pub(super) fn save_from_anywhere(
     loop {
         let n = reader
             .read(&mut buf)
-            .map_err(|e| format!("Download interrupted: {e}"))?;
+            .map_err(|e| Failure::Interrupted(format!("Download interrupted: {e}")))?;
         if n == 0 {
             break;
         }
         done += n as u64;
         if done > MAX || (file.size > 0 && done > file.size) {
-            return Err("The download is larger than its source says.".to_string());
+            return Err(Failure::Refused(
+                "The download is larger than its source says.".to_string(),
+            ));
         }
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         progress(done as f32 / file.size.max(1) as f32);
     }
     if file.size > 0 && done != file.size {
-        return Err(format!("Got {done} bytes of {}.", file.size));
+        return Err(Failure::Interrupted(format!(
+            "Got {done} bytes of {}.",
+            file.size
+        )));
     }
     let got = hasher.hex();
     if !got.eq_ignore_ascii_case(want) {
-        return Err(format!(
+        return Err(Failure::Refused(format!(
             "The {algo} checksum doesn't match: the file isn't the one its source lists. \
              Nothing was installed."
-        ));
+        )));
     }
     out.sync_all().map_err(|e| e.to_string())?;
     part.persist(&target)
@@ -221,20 +227,9 @@ fn part_file(folder: &Path, name: &str) -> std::io::Result<tempfile::NamedTempFi
     builder.tempfile_in(folder)
 }
 
-/// Whether `why`, a [`fetch`]'s error, says no server answered for the file (or one had a problem
-/// of its own), so another try can go differently: a missing or refused file is an answer.
-pub(super) fn unanswered(why: &str) -> bool {
-    let status = (why.rsplit_once(" answered "))
-        .and_then(|(_, code)| code.trim_end_matches('.').parse::<u16>().ok());
-    ["No connection:", "Download interrupted:", "Got "]
-        .iter()
-        .any(|start| why.starts_with(start))
-        || status.is_some_and(|code| matches!(code, 408 | 429 | 500..))
-}
-
 /// Downloads `file` into `folder`, checked as [`save`] does.
 pub fn fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<PathBuf, String> {
-    fetch_from(file, folder, &|_| false, progress)
+    fetch_from(file, folder, &|_| false, progress).map_err(String::from)
 }
 
 /// [`fetch`], also from the URLs `listed` allows.
@@ -243,9 +238,9 @@ pub(crate) fn fetch_from(
     folder: &Path,
     listed: &dyn Fn(&str) -> bool,
     progress: &dyn Fn(f32),
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Failure> {
     if let Some(why) = refuse_from(file, listed) {
-        return Err(why);
+        return Err(why.into());
     }
     // Followed hop by hop, each hop judged by `secure_url` before it is asked for (see
     // `agent`): a loopback http initial may redirect only to loopback http or https.
@@ -253,18 +248,20 @@ pub(crate) fn fetch_from(
     let mut response = None;
     for _ in 0..=5 {
         if !crate::proxy::secure_url(&current) {
-            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]));
+            return Err(trf("{url} must use HTTPS", &[("url", current.as_str())]).into());
         }
         let answer = agent(&current).get(&current).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => format!("{current} answered {code}."),
-            ureq::Error::Transport(t) => format!("No connection: {t}"),
+            ureq::Error::Status(code, _) => {
+                Failure::Http(code, format!("{current} answered {code}."))
+            }
+            ureq::Error::Transport(t) => Failure::Offline(format!("No connection: {t}")),
         })?;
         if (300..400).contains(&answer.status()) {
             let Some(location) = answer.header("Location").map(str::to_owned) else {
-                return Err(format!("{current} answered {}.", answer.status()));
+                return Err(format!("{current} answered {}.", answer.status()).into());
             };
             let Some(target) = crate::proxy::redirect_target(&current, &location) else {
-                return Err(format!("{current} answered {}.", answer.status()));
+                return Err(format!("{current} answered {}.", answer.status()).into());
             };
             current = target;
             continue;
@@ -273,7 +270,7 @@ pub(crate) fn fetch_from(
         break;
     }
     let Some(response) = response else {
-        return Err(format!("{} redirected too many times.", file.url));
+        return Err(format!("{} redirected too many times.", file.url).into());
     };
     save_from_anywhere(file, response.into_reader(), folder, progress)
 }
@@ -296,21 +293,25 @@ mod tests {
             primary: true,
         };
         let error = fetch_from(&file, Path::new("unused"), &|_| true, &|_| {}).unwrap_err();
-        assert!(error.contains("HTTPS"), "{error}");
+        let message = String::from(error);
+        assert!(message.contains("HTTPS"), "{message}");
     }
 
     #[test]
     fn a_missing_or_wrong_file_is_an_answer_and_an_outage_is_not() {
         let url = "https://cdn.example/mod.hmod";
-        for (why, open) in [
-            (format!("{url} answered 503."), true),
-            (format!("{url} answered 429."), true),
-            (format!("{url} answered 404."), false),
-            (format!("{url} answered 451."), false),
-            ("No connection: timed out".into(), true),
-            ("The SHA-256 checksum doesn't match".into(), false),
+        for (code, open) in [
+            (503, true),
+            (429, true),
+            (408, true),
+            (404, false),
+            (451, false),
         ] {
-            assert_eq!(unanswered(&why), open, "{why}");
+            let error = Failure::Http(code, format!("{url} answered {code}."));
+            assert_eq!(error.unanswered(), open, "{code}");
         }
+        assert!(Failure::Offline("No connection: timed out".into()).unanswered());
+        assert!(Failure::Interrupted("Got 1 bytes of 20.".into()).unanswered());
+        assert!(!Failure::Refused("The SHA-256 checksum doesn't match".into()).unanswered());
     }
 }
