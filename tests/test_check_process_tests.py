@@ -33,6 +33,11 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(names(source), [("direct", "runs a Command"), ("helper", "run -> runs a Command"),
                                          ("through_a_type", "start -> runs a Command")])
 
+    def test_a_test_behind_a_condition_is_named(self):
+        # The only test of its file: the quick look for a test attribute has to see this spelling too.
+        source = '#[cfg_attr(test, test)] fn t() { std::process::Command::new("sh").status().unwrap(); }'
+        self.assertEqual(names(source), [("t", "runs a Command")])
+
     def test_command_parameter_and_bare_builder_call_launch(self):
         source = """\
             use std::process::Command;

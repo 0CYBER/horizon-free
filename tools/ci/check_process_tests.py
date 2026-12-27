@@ -55,7 +55,7 @@ CALL_ARGS = r"\s*(?:::\s*<[^(){};]*>\s*)?\("
 WINDOWS = frozenset({"windows"})
 WINDOWS_ONLY = re.compile(r"#\s*\[\s*cfg\s*\(\s*(?:windows|target_os\s*=\s*\"windows\")\s*\)\s*\]")
 # Any attribute `Function.is_test` accepts. A file without one has no test to report, and is not parsed.
-TEST_HINT = re.compile(r"#\s*\[\s*(?:\w+\s*::\s*)*test\b")
+TEST_HINT = re.compile(r"#\s*\[\s*(?:(?:\w+\s*::\s*)*test|cfg_attr)\b")
 # The crates/horizon-client tree also builds horizon-client-lib (its [lib] path reaches into it).
 SHARED = {"crates/horizon-client": ("horizon-client", "horizon-client-lib")}
 

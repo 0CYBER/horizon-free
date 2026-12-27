@@ -60,6 +60,19 @@ class RustTests(unittest.TestCase):
         self.assertFalse(found["helper"].is_test)
         self.assertIn("f();", found["helper"].body)
 
+    def test_a_test_attribute_behind_a_condition_makes_a_test(self):
+        for attribute in ("cfg_attr(test, test)", "cfg_attr(not(miri), tokio :: test(flavor = \"x\"))",
+                          "cfg_attr(all(unix, test), allow(dead_code), test)", "cfg_attr(unix, cfg_attr(test, test))"):
+            with self.subTest(attribute=attribute):
+                source = f"#[{attribute}]\nfn t() {{ with_game(); }}\n"
+                self.assertTrue(rust_tests.functions(source)[0].is_test)
+                self.assertEqual(check.offenders(source, ["with_game"])[0][1], "with_game")
+        for attribute in ("cfg_attr(test, allow(dead_code))", "cfg_attr(test, allow(test))", "cfg_attr(test)",
+                          "m([#[cfg_attr(test, test)] fn g() {}])",
+                          "cfg_attr(test, m([#[cfg_attr(test, test)] fn g() {}]))"):
+            with self.subTest(attribute=attribute):
+                self.assertFalse(rust_tests.functions(f"#[{attribute}]\nfn t() {{}}\n")[-1].is_test)
+
     def test_a_fn_token_tree_inside_an_attribute_is_not_a_function(self):
         # `#[some_macro(...)]` takes a token tree; the `fn generated` in it is not an item and must not
         # inherit the `#[test]` of an earlier item and be reported as a test that boots the game.

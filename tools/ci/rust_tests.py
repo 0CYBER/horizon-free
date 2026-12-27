@@ -38,7 +38,16 @@ class Function(NamedTuple):
 
     @property
     def is_test(self):
-        return any(TEST_ATTRIBUTES.match(path) for path in self.attributes)
+        """A test in some configuration: `#[test]`, or one behind a condition (`#[cfg_attr(test, test)]`)."""
+        if any(TEST_ATTRIBUTES.match(path) for path in self.attributes):
+            return True
+        if "cfg_attr" not in self.attributes:
+            return False
+        spans = attribute_token_trees(self.attribute_text)
+        # As for `attributes`: one inside another's token tree is not this function's.
+        return any(TEST_ATTRIBUTES.match(path) for start, end in spans
+                   if not any(first < start < last for first, last in spans)
+                   for path in conditional_attributes(self.attribute_text[start:end]))
 
     @property
     def is_ignored(self):
@@ -161,6 +170,32 @@ def attribute_token_trees(text):
                 spans.append((opener.start(), bracket.end()))
                 break
     return spans
+
+
+def conditional_attributes(attribute):
+    """The paths of the attributes one `#[cfg_attr(PREDICATE, ATTRIBUTE, ...)]` adds, nested ones included, or none for
+    another attribute."""
+    opened = re.match(r"(?:#\s*\[)?\s*cfg_attr\s*\(", attribute)
+    if not opened:
+        return []
+    arguments, depth, start = [], 0, opened.end()
+    for index in range(opened.end(), len(attribute)):
+        ch = attribute[index]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        elif not depth and ch in ",)":
+            arguments.append(attribute[start:index])
+            start = index + 1
+            if ch == ")":
+                break
+    found = []
+    for argument in arguments[1:]:
+        path = re.match(r"\s*((?:\w+\s*::\s*)*\w+)", argument)
+        if path:
+            found += [re.sub(r"\s+", "", path[1]), *conditional_attributes(argument)]
+    return found
 
 
 def functions(source, keep=frozenset()):
