@@ -871,6 +871,17 @@ pub(in crate::game) mod tests {
         }
     }
 
+    fn bed_occupancy<'a>(game: &'a Game<'_>, [x, y, z]: [i32; 3]) -> Option<&'a str> {
+        game.pack
+            .assets
+            .registry
+            .state(game.world.block(x, y, z))
+            .unwrap()
+            .properties
+            .get("occupied")
+            .map(String::as_str)
+    }
+
     pub(in crate::game) fn sync_guests(game: &mut Game<'_>) {
         use horizon_client::lan::hub::TickCtx;
         let mut ctx = TickCtx {
@@ -967,17 +978,7 @@ pub(in crate::game) mod tests {
                 assert_eq!(g.pose(), Pose::Sleeping);
                 assert_eq!(g.sleep_timer, 0);
                 assert_eq!(game.living_sleeping_pos(living), Some([5, 64, 5]));
-                assert_eq!(
-                    game.pack
-                        .assets
-                        .registry
-                        .state(game.world.block(5, 64, 5))
-                        .unwrap()
-                        .properties
-                        .get("occupied")
-                        .map(String::as_str),
-                    Some("true")
-                );
+                assert_eq!(bed_occupancy(game, [5, 64, 5]), Some("true"));
                 sync_guests(game);
                 let sent = packets(&rx);
                 assert!(has_bed_packet(&sent, Some([5, 64, 5])));
@@ -1004,17 +1005,7 @@ pub(in crate::game) mod tests {
                 );
                 assert!(sent.iter().any(|p| matches!(p, C::PlayerPosition(_))));
                 game.free_left_beds();
-                assert_eq!(
-                    game.pack
-                        .assets
-                        .registry
-                        .state(game.world.block(5, 64, 5))
-                        .unwrap()
-                        .properties
-                        .get("occupied")
-                        .map(String::as_str),
-                    Some("false")
-                );
+                assert_eq!(bed_occupancy(game, [5, 64, 5]), Some("false"));
 
                 let before = game.command_guest(12).unwrap().position;
                 // Raw set/clear change only the sleeping data/pose, not the
@@ -1054,17 +1045,7 @@ pub(in crate::game) mod tests {
                 assert_eq!(game.living_is_sleeping(living), Some(false));
                 assert_eq!(game.command_guest(12).unwrap().pose(), Pose::Standing);
                 game.free_left_beds();
-                assert_eq!(
-                    game.pack
-                        .assets
-                        .registry
-                        .state(game.world.block(5, 64, 5))
-                        .unwrap()
-                        .properties
-                        .get("occupied")
-                        .map(String::as_str),
-                    Some("false")
-                );
+                assert_eq!(bed_occupancy(game, [5, 64, 5]), Some("false"));
             });
         }
     }
@@ -1416,17 +1397,7 @@ pub(in crate::game) mod tests {
             );
             assert_eq!(game.living_sleeping_pos(living), Some([5, 64, 5]));
             assert_eq!(game.mobs[0].position, Vec3::new(5.5, 64.6875, 5.5));
-            assert_eq!(
-                game.pack
-                    .assets
-                    .registry
-                    .state(game.world.block(5, 64, 5))
-                    .unwrap()
-                    .properties
-                    .get("occupied")
-                    .map(String::as_str),
-                Some("true")
-            );
+            assert_eq!(bed_occupancy(game, [5, 64, 5]), Some("true"));
             crate::game::entity::taken_pass_tests::assert_mob_spawn_survives(
                 game,
                 balance,
@@ -1435,17 +1406,7 @@ pub(in crate::game) mod tests {
                 },
             );
             assert_eq!(game.living_sleeping_pos(living), None);
-            assert_eq!(
-                game.pack
-                    .assets
-                    .registry
-                    .state(game.world.block(5, 64, 5))
-                    .unwrap()
-                    .properties
-                    .get("occupied")
-                    .map(String::as_str),
-                Some("false")
-            );
+            assert_eq!(bed_occupancy(game, [5, 64, 5]), Some("false"));
         });
     }
     #[test]
