@@ -17,13 +17,20 @@ fi
   "${display[@]}" "$client" --resources "$resources" --offscreen \
   --world smoke --seed 1 --render-distance 4 --world-frames 1500 --timeout-seconds 600 \
   --smoke-report "$home/smoke.json" > "$home/client.log" 2>&1) || { tail -40 "$home/client.log"; exit 1; }
-python3 - "$home/smoke.json" <<'PY'
+# The same strict check the release gate applies to this report (tools/release_train.py), so the two cannot drift.
+python3 - "$home/smoke.json" "$tools/.." <<'PY'
 import json
 import sys
-report = json.load(open(sys.argv[1]))
+sys.path.insert(0, sys.argv[2])
+import release_train
+try:
+    with open(sys.argv[1]) as smoke:
+        report = release_train.smoke_report(smoke.read())
+except (OSError, ValueError) as error:
+    sys.exit(f"smoke-test.json is not a valid smoke report: {error}")
 print(json.dumps(report))
-if report.get("error") is not None or report.get("frames", 0) < 1500 or not report.get("chunks") \
-        or not report.get("meshed_sections") or not report.get("player"):
-    sys.exit("the smoke run did not draw a world")
+problem = release_train.smoke_problem(report)
+if problem:
+    sys.exit(problem)
 PY
 cp "$home/smoke.json" "$RUNNER_TEMP/smoke-test.json"

@@ -34,6 +34,7 @@ Prints the decision as JSON and writes it to $GITHUB_OUTPUT when set. Needs git 
 import argparse
 import datetime as dt
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -360,14 +361,66 @@ def open_blockers():
     return sorted(issue["number"] for page in issues for issue in page if "pull_request" not in issue)
 
 
+def smoke_report(text):
+    """A smoke report parsed as strict JSON: no duplicate keys (at any depth), and no NaN/Infinity or numbers
+    that overflow a float, which Python's json otherwise accepts and the game (serde_json) never writes.
+    Raises ValueError on anything else malformed."""
+    def no_duplicates(pairs):
+        report = {}
+        for key, value in pairs:
+            if key in report:
+                raise ValueError(f"duplicate key {key!r}")
+            report[key] = value
+        return report
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError(f"number out of range: {value}")
+        return number
+
+    def no_constant(name):
+        raise ValueError(f"not a JSON number: {name}")
+
+    try:
+        report = json.loads(text, object_pairs_hook=no_duplicates, parse_float=finite_float,
+                            parse_constant=no_constant)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if not isinstance(report, dict):
+        raise ValueError("not a JSON object")
+    return report
+
+
+def _finite(number):
+    try:
+        return math.isfinite(number)
+    except OverflowError:  # an int too large for a float is not a coordinate the game writes
+        return False
+
+
 def smoke_problem(report):
-    """Why a release smoke test's report (the game's --smoke-report) fails, or None when the game drew a world."""
+    """Why a release smoke test's report (the game's --smoke-report) fails, or None when the game drew a world.
+
+    The game writes frames/chunks/meshed_sections as unsigned counters, player as [x, y, z] or null, and error
+    as a string or null (write_report in resource_loader.rs); anything of another shape did not come from a
+    smoke run that drew a world, however truthy it is. An absent error is taken as none, as before."""
     if report is None:
         return "no smoke-test.json: the release smoke test did not run"
-    if report.get("error") is not None:
-        return f"the smoke run failed: {report['error']}"
-    if report.get("frames", 0) < 1500 or not report.get("chunks") or not report.get("meshed_sections") \
-            or not report.get("player"):
+    if not isinstance(report, dict):
+        return "the smoke run did not draw a world"
+    error = report.get("error")
+    if error is not None:
+        return f"the smoke run failed: {error}" if isinstance(error, str) and error \
+            else "the smoke run did not draw a world"
+    # type(...) is int, not isinstance: True is an int, and "81" and 1500.0 are not counts the game writes.
+    # The cap is the counters' own width (u64, and chunks a usize), so a count past it is not one either.
+    counts = [report.get(name) for name in ("frames", "chunks", "meshed_sections")]
+    if any(type(count) is not int or not 0 < count <= 2**64 - 1 for count in counts) or counts[0] < 1500:
+        return "the smoke run did not draw a world"
+    player = report.get("player")
+    if not isinstance(player, list) or len(player) != 3 or any(
+            type(axis) not in (int, float) or not _finite(axis) for axis in player):
         return "the smoke run did not draw a world"
     return None
 
@@ -682,8 +735,14 @@ def main():
     now = dt.datetime.fromisoformat(args.now) if args.now else dt.datetime.now(dt.timezone.utc)
 
     if args.command == "gate":
-        report = json.loads(args.smoke.read_text()) if args.smoke and args.smoke.exists() else None
-        problem = gate(report, open_blockers() if args.blockers else [])
+        blockers = open_blockers() if args.blockers else []
+        try:
+            report = smoke_report(args.smoke.read_text()) if args.smoke and args.smoke.exists() else None
+            problem = gate(report, blockers)
+        except (OSError, ValueError) as error:
+            report = None
+            problem = "; ".join([f"smoke-test.json is not a valid smoke report: {error}"]
+                                 + [f"release-blocker #{number} is open" for number in blockers])
         line = f"Not publishing: {problem}" if problem else "Ready to publish: the smoke test passed" + (
             " and no release-blocker is open" if args.blockers else "")
         print(json.dumps(report) if report else "", line, sep="\n")
