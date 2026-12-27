@@ -51,6 +51,14 @@ use crate::fast_hash::FxHashSet;
 use crate::lan::{Body, Holding, Joined, PlayerSender, flush_all};
 use std::sync::{Arc, atomic::Ordering};
 
+fn packet_parts(out: &crate::lan::Out) -> Option<(i32, &[u8])> {
+    let crate::lan::Out::Packet(body) = out else {
+        return None;
+    };
+    let mut reader = horizon_protocol::buf::Reader::new(body);
+    Some((reader.varint().unwrap(), reader.rest()))
+}
+
 fn make_ctx<'a>(
     world: &'a mut World,
     next_entity: &'a mut u32,
@@ -386,12 +394,10 @@ fn client_update_fields_reach_every_viewer_once_and_wait_without_viewers() {
     let tags = |rx: &std::sync::mpsc::Receiver<crate::lan::Out>| {
         let mut tags = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            if let Ok(C::BlockEntityData(packet)) = C::decode(id, r.rest()) {
+            if let Ok(C::BlockEntityData(packet)) = C::decode(id, payload) {
                 assert_eq!(packet.pos, [pos.0, pos.1, pos.2]);
                 tags.push(packet.tag);
             }
@@ -430,12 +436,10 @@ fn a_glide_ended_this_tick_reaches_its_client_a_tick_later() {
     fn data(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(u8, Value)> {
         let mut sent = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            if let C::SetEntityData(p) = C::decode(id, r.rest()).unwrap() {
+            if let C::SetEntityData(p) = C::decode(id, payload).unwrap() {
                 sent.extend(
                     p.values
                         .into_iter()
@@ -492,12 +496,10 @@ fn a_held_pose_outranks_the_glide_end_pose_for_its_owner() {
     fn data(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(u8, Value)> {
         let mut sent = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            if let C::SetEntityData(p) = C::decode(id, r.rest()).unwrap() {
+            if let C::SetEntityData(p) = C::decode(id, payload).unwrap() {
                 sent.extend(
                     p.values
                         .into_iter()
@@ -621,12 +623,10 @@ fn self_pose_wire_lifecycle_preserves_existing_publishers() {
         let mut frames = Vec::new();
         let mut keeps = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            match C::decode(id, r.rest()).unwrap() {
+            match C::decode(id, payload).unwrap() {
                 C::SetEntityData(p) if p.values.iter().any(|(i, _, _)| *i == 0 || *i == 6) => {
                     assert_eq!(p.id, 1, "actual self recipient");
                     frames.push(p.values);
@@ -1732,12 +1732,10 @@ fn a_level_nobody_watches_gives_back_a_crowds_room() {
 fn sent_block_updates(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<([i32; 3], i32)> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::BlockUpdate(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::BlockUpdate(p)) = C::decode(id, payload) {
             sent.push((p.pos, p.state));
         }
     }
@@ -1802,12 +1800,10 @@ fn a_shared_flag_cleared_after_a_level_change_reaches_the_player() {
     let shared_flags_sent = |rx: &std::sync::mpsc::Receiver<crate::lan::Out>| {
         let mut sent = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            if let Ok(C::SetEntityData(packet)) = C::decode(id, r.rest()) {
+            if let Ok(C::SetEntityData(packet)) = C::decode(id, payload) {
                 sent.extend(packet.values.iter().filter_map(|(index, _, value)| {
                     match (index, value) {
                         (0, Value::Byte(flags)) => Some(*flags),
@@ -1844,11 +1840,8 @@ fn a_delayed_credits_respawn_republishes_data_and_starts_fresh_grace() {
     let published = || {
         rx.try_iter()
             .filter_map(|out| {
-                let crate::lan::Out::Packet(body) = out else {
-                    return None;
-                };
-                let mut r = horizon_protocol::buf::Reader::new(&body);
-                let C::SetEntityData(p) = C::decode(r.varint().unwrap(), r.rest()).ok()? else {
+                let (id, payload) = packet_parts(&out)?;
+                let C::SetEntityData(p) = C::decode(id, payload).ok()? else {
                     return None;
                 };
                 Some(p.values)
@@ -1927,11 +1920,10 @@ fn a_level_change_during_staged_credits_sends_keep_one_respawn() {
     assert_eq!((g.sent_score, g.sent_shared, g.sent_skin), (0, 0, 0));
     let mut respawns = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        if let Ok(C::Respawn(p)) = C::decode(r.varint().unwrap(), r.rest()) {
+        if let Ok(C::Respawn(p)) = C::decode(id, payload) {
             respawns.push(p.keep);
         }
     }
@@ -2596,12 +2588,10 @@ fn a_new_chat_session_waits_behind_chat_the_mods_hold() {
 fn sent_tabs(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<Option<String>> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::SelectAdvancementsTab(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::SelectAdvancementsTab(p)) = C::decode(id, payload) {
             sent.push(p.tab);
         }
     }
@@ -2758,12 +2748,10 @@ fn a_guests_riding_jump_reaches_the_game() {
 fn sent_durations(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<i32> {
     let mut durations = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::UpdateMobEffect(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::UpdateMobEffect(p)) = C::decode(id, payload) {
             durations.push(p.duration);
         }
     }
@@ -2773,12 +2761,10 @@ fn sent_durations(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<i32> {
 fn sent_frozen(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<i32> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::SetEntityData(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::SetEntityData(p)) = C::decode(id, payload) {
             for (index, _, value) in p.values {
                 if let (7, Value::Int(ticks)) = (index, value) {
                     sent.push(ticks);
@@ -2866,12 +2852,10 @@ fn a_guests_no_gravity_flag_reaches_its_client() {
 fn sent_no_gravity(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<bool> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::SetEntityData(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::SetEntityData(p)) = C::decode(id, payload) {
             for (index, serializer, value) in p.values {
                 if index == 5
                     && serializer == horizon_protocol::entity_data::serializer::BOOLEAN
@@ -2889,12 +2873,10 @@ fn sent_no_gravity(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<bool>
 fn sent_transfers(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(String, i32)> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::Transfer(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::Transfer(p)) = C::decode(id, payload) {
             sent.push((p.host, p.port));
         }
     }
@@ -2905,12 +2887,10 @@ fn sent_transfers(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(Strin
 fn sent_position_relatives(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<i32> {
     let mut sent = Vec::new();
     while let Ok(out) = rx.try_recv() {
-        let crate::lan::Out::Packet(body) = out else {
+        let Some((id, payload)) = packet_parts(&out) else {
             continue;
         };
-        let mut r = horizon_protocol::buf::Reader::new(&body);
-        let id = r.varint().unwrap();
-        if let Ok(C::PlayerPosition(p)) = C::decode(id, r.rest()) {
+        if let Ok(C::PlayerPosition(p)) = C::decode(id, payload) {
             sent.push(p.relatives);
         }
     }
@@ -2957,12 +2937,10 @@ fn a_system_message_skips_a_guest_whose_chat_is_hidden() {
     let count = |rx: &std::sync::mpsc::Receiver<crate::lan::Out>| {
         let (mut plain, mut bar) = (0, 0);
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            if let C::SystemChat(p) = C::decode(id, r.rest()).unwrap() {
+            if let C::SystemChat(p) = C::decode(id, payload).unwrap() {
                 if p.overlay {
                     bar += 1;
                 } else {
@@ -3182,12 +3160,10 @@ fn a_ridden_mobs_effects_go_to_its_rider_from_mounting_to_dismounting() {
     let sent = || {
         let mut packets = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((id, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let id = r.varint().unwrap();
-            match C::decode(id, r.rest()) {
+            match C::decode(id, payload) {
                 Ok(C::UpdateMobEffect(p)) => packets.push(format!(
                     "update {} {} {}x{} flags {}",
                     p.id, p.effect, p.duration, p.amplifier, p.flags
@@ -5203,12 +5179,10 @@ fn a_disguise_change_puts_a_mods_camera_back_on_the_entity() {
         hub.track_entities(&mut ctx);
         let mut sent = Vec::new();
         while let Ok(out) = rx.try_recv() {
-            let crate::lan::Out::Packet(body) = out else {
+            let Some((pid, payload)) = packet_parts(&out) else {
                 continue;
             };
-            let mut r = horizon_protocol::buf::Reader::new(&body);
-            let pid = r.varint().unwrap();
-            match C::decode(pid, r.rest()) {
+            match C::decode(pid, payload) {
                 Ok(C::RemoveEntities(p)) => sent.push(format!("remove {:?}", p.ids)),
                 Ok(C::AddEntity(p)) => sent.push(format!("add {} as {}", p.id, p.kind)),
                 Ok(C::SetCamera(p)) => sent.push(format!("camera {}", p.camera_id)),
