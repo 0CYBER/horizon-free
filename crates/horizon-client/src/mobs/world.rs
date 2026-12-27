@@ -1,7 +1,7 @@
 //! What mobs read from the level: block solidity, ray clipping for line of
 //! sight (`ClipContext.Block.COLLIDER`), sky visibility, light-dependent
 //! values and the positions of other entities.
-use super::{MobWorld, Seen, Species, Who, data};
+use super::{MobWorld, Seen, Species, Who, data, seen_grid};
 use crate::{
     blocks::{BlockFacts, Fluid},
     collisions::SceneCollisions,
@@ -833,6 +833,19 @@ impl MobWorld<'_> {
     /// The other mobs whose boxes may meet `area` (callers test the boxes),
     /// in snapshot order: through the grid when there is one, else all.
     pub fn others_near(&self, area: Aabb) -> NearIter<'_> {
+        self.others_by(area, seen_grid::SeenGrid::candidates)
+    }
+    /// [`Self::others_near`] with the boxes tested already where there is a grid, so a crowd's
+    /// query reads only the mobs it touches. Callers still test the boxes: without a grid it is
+    /// every mob.
+    pub fn others_touching(&self, area: Aabb) -> NearIter<'_> {
+        self.others_by(area, seen_grid::SeenGrid::overlapping)
+    }
+    fn others_by(
+        &self,
+        area: Aabb,
+        find: impl FnOnce(&seen_grid::SeenGrid, Aabb, &mut Vec<u32>) -> bool,
+    ) -> NearIter<'_> {
         let mut buf = NEAR_BUF_POOL.with(|pool| {
             pool.try_borrow_mut()
                 .ok()
@@ -841,7 +854,7 @@ impl MobWorld<'_> {
         });
         let indexed = self
             .others_grid
-            .is_some_and(|grid| grid.candidates(area, &mut buf));
+            .is_some_and(|grid| find(grid, area, &mut buf));
         if indexed {
             NearIter {
                 others: self.others,

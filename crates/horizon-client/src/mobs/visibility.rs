@@ -22,6 +22,9 @@ pub struct Cover {
 /// The [`Cover`] of `m`: its armour slots and what it wears.
 pub fn cover(m: &super::Mob, items: &Items) -> Cover {
     let equipment = &m.extra.equipment;
+    if equipment.is_empty() {
+        return Cover::default();
+    }
     let filled = ARMOR
         .iter()
         .filter(|slot| equipment.get(**slot).is_some())

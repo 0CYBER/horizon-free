@@ -3344,7 +3344,7 @@ pub(super) fn push_entities(
     // share: most push queries meet nobody, and the walk reads the
     // snapshot by id for every link of a ridden stack.
     let mut root: Option<u32> = None;
-    for o in w.others_near(bounds) {
+    for o in w.others_touching(bounds) {
         if o.id != m.id && o.alive && o.pushable && o.bounds.intersects(bounds) {
             let root = *root.get_or_insert_with(|| root_vehicle(w, m.id, m.extra.mount));
             // `root_vehicle` of an unmounted mob is the mob itself.

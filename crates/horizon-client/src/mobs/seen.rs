@@ -108,7 +108,7 @@ pub struct Seen {
     /// What other villagers read of a villager's state and brain.
     pub villager: Option<Arc<villager::Seen>>,
     /// A horse's breeding stock: the `MAX_HEALTH` value (`canParent` reads it
-    /// too), and the `JUMP_STRENGTH` and `MOVEMENT_SPEED` base values.
+    /// too), and the `JUMP_STRENGTH` and `MOVEMENT_SPEED` base values (0 for any other mob).
     pub stats: [f64; 3],
     /// `Wolf.isInSittingPose`.
     pub sitting: bool,

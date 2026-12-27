@@ -850,7 +850,24 @@ impl Pollinate {
     fn find_flower(&mut self, m: &mut Mob, w: &MobWorld) -> Option<[i32; 3]> {
         let mut cache = HashMap::new();
         let mut found = None;
-        for p in manhattan_box(block_pos(m), 5, 5, 5) {
+        let at = block_pos(m);
+        // Where no section around the bee lists a flower there is no block to read.
+        let flowers = w
+            .block_tags
+            .get("minecraft:bee_attractive")
+            .is_some_and(|tag| {
+                w.world.may_hold(
+                    at.map(|v| v.saturating_sub(5)),
+                    at.map(|v| v.saturating_add(5)),
+                    |state| tag.contains(&*w.facts.get(state).name),
+                )
+            });
+        let near = if flowers {
+            manhattan_box(at, 5, 5, 5)
+        } else {
+            Vec::new()
+        };
+        for p in near {
             if !attracts_bees(w, p) {
                 continue;
             }

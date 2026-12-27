@@ -135,8 +135,8 @@ impl Game<'_> {
     pub(in crate::game) fn mob_by_id(&self, id: u32) -> Option<&Mob> {
         self.mob_index
             .cached(&self.mobs, id)
+            .or_else(|| horizon_client::mobs::position_by_id(&self.mobs, id))
             .map(|i| &self.mobs[i])
-            .or_else(|| self.mobs.iter().find(|m| m.id == id))
     }
     pub(in crate::game) fn target_position(&self, t: Target) -> Option<[f64; 3]> {
         match t {

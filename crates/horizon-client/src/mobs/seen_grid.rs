@@ -35,6 +35,9 @@ pub struct SeenGrid {
     lists: Vec<Vec<u32>>,
     active_lists: usize,
     cell_of: Vec<(i32, i32)>,
+    /// Each entry's box, side by side: a crowd's box test reads these instead of the whole
+    /// snapshot rows they come from.
+    box_of: Vec<Aabb>,
     /// The widest box (along x or z) the grid has held: no box reaches
     /// further than this past its minimum corner.
     reach: f64,
@@ -72,6 +75,7 @@ impl SeenGrid {
         }
         self.active_lists = 0;
         self.cell_of.clear();
+        self.box_of.clear();
         self.reach = 0.0;
         self.entries = 0;
         let mut lo = (i32::MAX, i32::MAX);
@@ -80,6 +84,7 @@ impl SeenGrid {
             let at = corner(b);
             self.reach = self.reach.max(width(b));
             self.cell_of.push(at);
+            self.box_of.push(b);
             lo = (lo.0.min(at.0), lo.1.min(at.1));
             hi = (hi.0.max(at.0), hi.1.max(at.1));
         }
@@ -164,6 +169,7 @@ impl SeenGrid {
             self.lists.clear();
             self.lists.shrink_to_fit();
             self.cell_of.shrink_to_fit();
+            self.box_of.shrink_to_fit();
         }
     }
     #[inline]
@@ -264,6 +270,7 @@ impl SeenGrid {
     /// Entry `i`'s box is now `b` (the mob moved or resized).
     pub fn update(&mut self, i: usize, b: Aabb) {
         self.reach = self.reach.max(width(b));
+        self.box_of[i] = b;
         let at = corner(b);
         let old = std::mem::replace(&mut self.cell_of[i], at);
         if old == at {
@@ -329,6 +336,34 @@ impl SeenGrid {
         }
         false
     }
+    /// The indices, ascending, of every entry whose box meets `area`: what is left of
+    /// [`Self::candidates`] after the box test. False where that gives up.
+    pub fn overlapping(&self, area: Aabb, out: &mut Vec<u32>) -> bool {
+        out.clear();
+        let Some((lo, hi)) = self.query_columns(area) else {
+            return false;
+        };
+        let mut columns = 0;
+        for x in lo.0..=hi.0 {
+            for z in lo.1..=hi.1 {
+                let Some(idx) = self.cell_at(x, z) else {
+                    continue;
+                };
+                let before = out.len();
+                out.extend(
+                    self.lists[idx as usize]
+                        .iter()
+                        .filter(|&&i| self.box_of[i as usize].intersects(area)),
+                );
+                columns += usize::from(out.len() > before);
+            }
+        }
+        // Each column's list is ascending.
+        if columns > 1 {
+            sort_entries(out, self.cell_of.len());
+        }
+        true
+    }
     /// The indices, ascending, of every entry whose box can meet `area`
     /// (a superset: callers still test it). False when the area spans more
     /// columns than the grid has entries (at least 64), or is not finite:
@@ -363,12 +398,40 @@ impl SeenGrid {
             for s in &slices[..num_slices] {
                 out.extend_from_slice(s);
             }
-            out.sort_unstable();
+            sort_entries(out, self.cell_of.len());
             return true;
         }
         merge_slices(&slices[..num_slices], out);
         true
     }
+}
+
+/// Puts `found`, entry indices below `entries` with none twice, in ascending order. A crowd's
+/// query finds a good part of all entries: marking each in a bit set and reading the marks back
+/// takes one step an entry, where a sort takes several.
+fn sort_entries(found: &mut Vec<u32>, entries: usize) {
+    thread_local! {
+        static MARKS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    if found.len() < 32 || found.len() < entries / 32 {
+        found.sort_unstable();
+        return;
+    }
+    MARKS.with_borrow_mut(|marks| {
+        marks.clear();
+        marks.resize(entries.div_ceil(64), 0);
+        for &i in found.iter() {
+            marks[i as usize / 64] |= 1 << (i % 64);
+        }
+        found.clear();
+        for (word, &bits) in marks.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                found.push(word as u32 * 64 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+    });
 }
 
 fn merge_2(s0: &[u32], s1: &[u32], out: &mut Vec<u32>) {
@@ -524,6 +587,8 @@ mod tests {
                     .filter(|&j| boxes[j as usize].intersects(area))
                     .collect();
                 assert_eq!(met, expected);
+                assert!(grid.overlapping(area, &mut out));
+                assert_eq!(out, expected);
             }
         }
         assert!(indexed > 1900, "the grid answered {indexed} of 2000");

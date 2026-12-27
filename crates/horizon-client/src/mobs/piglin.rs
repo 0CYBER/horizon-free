@@ -2368,6 +2368,16 @@ impl Goal for HuntHoglin {
         let range = m.attrs.follow_range;
         let pos = Vec3::new(m.position.x, m.eye_y(), m.position.z);
         let id = m.id;
+        // A gold farm holds no hoglin at all: the crowd of piglins is asked only when there is
+        // one to hunt, and only hoglins are `huntable`.
+        let hoglin = &[Species::Hoglin];
+        if cx
+            .w
+            .nearest_species(pos, range, hoglin, |s| s.huntable)
+            .is_none()
+        {
+            return false;
+        }
         if cx.w.any_nearby(pos, range, |s| {
             s.id != id && s.species == Species::Piglin && !s.baby && s.hunted_recently
         }) {
@@ -2375,7 +2385,7 @@ impl Goal for HuntHoglin {
         }
         // PiglinSpecificSensor: only a hoglin that `canBeHunted`.
         self.found =
-            cx.w.nearest(pos, range, |s| {
+            cx.w.nearest_species(pos, range, hoglin, |s| {
                 s.huntable
                     && m.distance_sqr(s.position) <= range * range
                     && m.sees(cx.w, Who::Mob(s.id))
@@ -3152,6 +3162,16 @@ impl Goal for GoToWantedItem {
         m.extra.point = None;
     }
 }
+/// Whether a section [`MobWorld::nearest_block`] reads around `at` for a repellent lists a
+/// block of `tag`: mostly none does, and the sections' lists are far shorter than their blocks.
+fn may_hold_repellent(w: &MobWorld, at: [i32; 3], tag: &std::collections::HashSet<String>) -> bool {
+    let reach = [8, 4, 8];
+    w.world.may_hold(
+        std::array::from_fn(|k| at[k].saturating_sub(reach[k])),
+        std::array::from_fn(|k| at[k].saturating_add(reach[k])),
+        |state| tag.contains(&*w.facts.get(state).name),
+    )
+}
 /// `HoglinSpecificSensor.findNearestRepellent`: the nearest `#hoglin_repellents`
 /// block within 8 blocks sideways and 4 up or down.
 fn find_hoglin_repellent(m: &Mob, w: &MobWorld) -> Option<[i32; 3]> {
@@ -3161,6 +3181,9 @@ fn find_hoglin_repellent(m: &Mob, w: &MobWorld) -> Option<[i32; 3]> {
         m.position.y.floor() as i32,
         m.position.z.floor() as i32,
     ];
+    if !may_hold_repellent(w, at, tag) {
+        return None;
+    }
     w.nearest_block(at, 8, 4, |_, name| tag.contains(name))
 }
 /// `HoglinAi.isPacified`: the `PACIFIED` memory (`ints[0]`) is present.
@@ -3391,6 +3414,9 @@ fn find_piglin_repellent(m: &Mob, w: &MobWorld) -> Option<[i32; 3]> {
         m.position.y.floor() as i32,
         m.position.z.floor() as i32,
     ];
+    if !may_hold_repellent(w, at, tag) {
+        return None;
+    }
     w.nearest_block(at, 8, 4, |p, name| {
         tag.contains(name)
             && (name != "minecraft:soul_campfire"

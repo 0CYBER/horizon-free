@@ -2376,10 +2376,8 @@ impl Game<'_> {
             }
         }
         for stand in self.armor_stands.iter_mut() {
-            for (slot, item) in stand.equipment.iter_mut().enumerate() {
-                if let Some(item) = item {
-                    add(stand.id, slot as u16, item);
-                }
+            for (slot, item) in stand.equipment.stacks_mut() {
+                add(stand.id, slot as u16, item);
             }
         }
         let mut boats: HashMap<_, Vec<_>> = HashMap::new();
@@ -2398,10 +2396,8 @@ impl Game<'_> {
             let id = mob.id;
             let species = mob.species();
             let extra = &mut mob.extra;
-            for (slot, item) in extra.equipment.iter_mut().enumerate() {
-                if let Some(item) = item {
-                    add(id, slot as u16, item);
-                }
+            for (slot, item) in extra.equipment.stacks_mut() {
+                add(id, slot as u16, item);
             }
             for (slot, item) in extra.items.iter_mut().enumerate() {
                 if let Some(item) = item {
