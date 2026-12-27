@@ -7,14 +7,159 @@ import os
 from pathlib import Path
 import platform
 import random
+import shutil
 import subprocess
+import tempfile
+import time
 try:
     from . import lab, test_rust_parity as base, test_worldgen_parity as worldgen, test_block_survival_parity as survival
+    from . import file_lock, parity_shim
 except ImportError:
     import lab
     import test_rust_parity as base
     import test_worldgen_parity as worldgen
     import test_block_survival_parity as survival
+    import file_lock
+    import parity_shim
+
+
+EXPORT_FILES = frozenset({
+    'block-registry.nbt', 'cached-collision.nbt', 'inputs.txt', 'block-properties.nbt',
+    'cached-support.nbt', 'support-cached-states.json', 'facts.json',
+    'survival-extra-definitions.json', 'survival-classes.json',
+    'survival-placement-classes.json', 'survival-support-tags.json',
+    'placement-definitions.json',
+})
+EXPORT_LOCK_WAIT = 30
+
+
+def export_inputs(paths):
+    """Only the runner's ordinary, shim-backed first attempts may share paths."""
+    env = os.environ
+    label = env.get('PARITY_SHIM_HARNESS')
+    real_path = env.get('PARITY_SHIM_REAL_PATH')
+    selected = env.get('HARNESSES', '').split()
+    if (env.get('GITHUB_WORKFLOW') != 'parity-hosted' or len(selected) < 2 or label not in selected
+            or '~' in label or not real_path or not env.get('PARITY_SHIM_CACHE')
+            or not env.get('PARITY_SHIM_RUN') or env.get('PARITY_JAVA_CACHE') == '0'
+            or any(env.get(key) for key in parity_shim.UNKEYED)):
+        return None
+    java = shutil.which('java')
+    real = shutil.which('java', path=real_path)
+    if not java or not real or Path(java).resolve() != Path(parity_shim.__file__).resolve():
+        return None
+    try:
+        runtime = parity_shim.runtime_digest(real)
+        environment = parity_shim.environment_digests(env)
+    except (OSError, parity_shim.Unkeyed):
+        return None
+    # Hash in classpath order, independently of the shim's size/mtime memo.
+    contents = [(str(path), lab.digest(path, 'sha256')) for path in paths]
+    return parity_shim.digest([runtime, environment, contents])
+
+
+def reset_directory(path):
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+    path.mkdir()
+
+
+def definitions(directory):
+    if directory.is_symlink() or not directory.is_dir():
+        return None
+    files = list(directory.iterdir())
+    if ({p.name for p in files} != EXPORT_FILES
+            or any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in files)):
+        return None
+    return {p.name: lab.digest(p, 'sha256') for p in files}
+
+
+def export_pair(work, classes, java):
+    for side in ('client', 'server'):
+        path = work / (side + '-definitions')
+        path.mkdir(exist_ok=True)
+        java(side, 'export', path, classes)
+
+
+def class_hashes(classes):
+    return {str(p.relative_to(classes)): lab.digest(p, 'sha256')
+            for p in classes.rglob('*') if p.is_file()}
+
+
+def shared_exports(build, classes, java, paths, initial, cold):
+    """Give the shim stable arguments. It alone decides whether to run each JVM.
+
+    The shim checks output sizes and mtimes. Also check bytes before offering
+    these paths again, including after an interrupted export. Rotate the path
+    on a miss so a surviving JVM cannot write into its successor's workspace.
+    """
+    root = lab.LOCAL / '.simple-block-exports'
+    if root.is_symlink():
+        return False
+    if not cold and not root.is_dir():
+        return False
+    root.mkdir(exist_ok=True)
+    with (root / 'export.lock').open('a+b') as handle:
+        deadline = time.monotonic() + EXPORT_LOCK_WAIT
+        while not file_lock.lock(handle, wait=False):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+        compiled = class_hashes(classes)
+        if not compiled or initial != export_inputs(paths):
+            raise RuntimeError('Oracle inputs changed during compilation')
+        recipe = parity_shim.digest([initial, compiled])
+        ready = root / 'ready'
+        previous = list(root.glob('work-*'))
+        work = None
+        expected = None
+        if len(previous) == 1 and not previous[0].is_symlink() and previous[0].is_dir():
+            candidate = previous[0]
+            client = definitions(candidate / 'client-definitions')
+            if client and client == definitions(candidate / 'server-definitions'):
+                stamp = parity_shim.digest([recipe, candidate.name, client])
+                if ready.is_file() and ready.read_bytes() == stamp.encode():
+                    work, expected = candidate, client
+        # Only a clean compilation may seed the workspace. A warm driver
+        # can use it only if its class tree matches that compilation byte
+        # for byte. Otherwise keep its private javac and export records.
+        if work is None and not cold:
+            return False
+        ready.unlink(missing_ok=True)
+        if work is None:
+            for path in previous:
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink()
+                else:
+                    shutil.rmtree(path)
+            work = Path(tempfile.mkdtemp(prefix='work-', dir=root))
+
+        copied = work / 'classes'
+        reset_directory(copied)
+        shutil.copytree(classes, copied, dirs_exist_ok=True)
+        if class_hashes(copied) != compiled:
+            raise RuntimeError('Oracle classes changed while copying')
+        export_pair(work, copied, java)
+        for side in ('client', 'server'):
+            directory = side + '-definitions'
+            reset_directory(build / directory)
+            shutil.copytree(work / directory, build / directory, dirs_exist_ok=True)
+        client = definitions(build / 'client-definitions')
+        if not client or (expected and client != expected) or client != definitions(build / 'server-definitions'):
+            raise ValueError('Incomplete or inconsistent reference definitions')
+        if (initial != export_inputs(paths) or compiled != class_hashes(copied)
+                or compiled != class_hashes(classes)):
+            raise RuntimeError('Oracle inputs changed during export')
+        ready.write_text(parity_shim.digest([recipe, work.name, client]))
+        return True
+
+
+def export_definitions(build, classes, java, paths, initial, cold):
+    if not initial or not shared_exports(build, classes, java, paths, initial, cold):
+        export_pair(build, classes, java)
 
 
 def corpus(facts, placement):
@@ -94,19 +239,29 @@ def run(corpus, build_name, source_file, scope):
     lock,jars,libraries=base.verify_artifacts();oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaSimpleBlockOracle.java'
     helpers=[oracle.with_name(name+'.java') for name in ['VanillaPlacementOracle','VanillaBlockSurvivalOracle','VanillaBlockPropertiesOracle','VanillaBlockSupportOracle','VanillaBlockStateCodecOracle','VanillaCollisionOracle','VanillaHeightmapOracle']]
     sources=[oracle,*helpers,Path(__file__),Path(source_file),*[lab.ROOT/'tools'/name for name in ['test_block_survival_parity.py','test_worldgen_parity.py','test_rust_parity.py','lab.py']],lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/simple_block_fixture.rs']
-    tested_sources=base.source_hashes(sources);classes=build/'classes';classes.mkdir(exist_ok=True)
+    tested_sources=base.source_hashes(sources)
+    classes = build / 'classes'
+    export_paths = [oracle, *helpers, *jars.values(), *libraries]
+    initial = export_inputs(export_paths)
+    try:
+        classes.mkdir()
+        cold = True
+    except FileExistsError:
+        cold = False
     def run(command,name):
         with (build/(name+'.log')).open('w',encoding='utf-8') as log:subprocess.run(list(map(str,command)),cwd=lab.ROOT,check=True,timeout=3600,stdout=log,stderr=subprocess.STDOUT)
     dependency_path=os.pathsep.join(map(str,libraries))
-    def java(side,mode,path):run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaSimpleBlockOracle',mode,path],side+'-'+mode)
+    def java(side, mode, path, class_dir=classes):
+        classpath = os.pathsep.join([str(class_dir), str(jars[side]), dependency_path])
+        run(['java', '-Xmx512M', '-cp', classpath, 'dev.horizonlab.parity.VanillaSimpleBlockOracle',
+             mode, path], side + '-' + mode)
     tags=worldgen.tag_resources(jars['server']);fluid_tags=survival.fluid_tag_resources(jars['server'])
     if tags!=worldgen.tag_resources(jars['client']) or fluid_tags!=survival.fluid_tag_resources(jars['client']):raise ValueError('reference tags differ')
     for name,value in [('tags.json',tags),('fluid-tags.json',fluid_tags),('catalog.json',{'horizon:stone':json.dumps({'id':'stone'})})]:(build/name).write_text(json.dumps(value,separators=(',',':')))
     feature_bundle={'features':{name:json.dumps({'type':'simple_block','to_place':provider,'schedule_tick':True}) for name,provider in [('horizon:moss',{'id':'pale_moss_carpet'}),('horizon:stone','horizon:stone'),('horizon:empty',{'type':'random_block','blocks':[]})]},'placed':{name:json.dumps({'feature':name,'placement':[{'type':'count','count':2}]}) for name in ['horizon:moss','horizon:stone','horizon:empty']}}
     (build/'feature-catalog.json').write_text(json.dumps(feature_bundle,separators=(',',':')))
     run(['javac','--release' ,lock['minecraft']['java_major'],'-proc:none','-sourcepath',str(lab.ROOT/'mods/horizon/src/test/java'),'-cp',str(jars['server'])+os.pathsep+dependency_path,'-d',classes,oracle,*helpers],'compile-java')
-    for side in jars:
-        export=build/(side+'-definitions');export.mkdir(exist_ok=True);java(side,'export',export)
+    export_definitions(build, classes, java, export_paths, initial, cold)
     for path in (build/'server-definitions').iterdir():
         if path.read_bytes()!=(build/'client-definitions'/path.name).read_bytes():raise ValueError('reference definitions differ: '+path.name)
         (build/path.name).write_bytes(path.read_bytes())
