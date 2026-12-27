@@ -68,3 +68,9 @@ def target(number, label=''):
 
 def saved(cmd, number, path):
     return cmd(f'/data get entity {mob_uuid(number)} {path}')
+
+
+def look(cmd, number, *paths):
+    """Whom the mob goes for, its saved `paths`, and how each player fares."""
+    return [target(number), *(saved(cmd, number, path) for path in paths),
+            cmd('/data get entity Player Health'), cmd('/execute as @a[name=Second] run data get entity @s Health')]
