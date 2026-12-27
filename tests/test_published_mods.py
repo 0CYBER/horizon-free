@@ -182,6 +182,56 @@ class PublishedModsTests(unittest.TestCase):
         self.assertEqual(prepared["dependencies"], {})
         self.assertEqual(prepared["features"], {"default": []})
 
+    def test_a_manifest_is_prepared_however_its_tables_are_spelled(self):
+        library = self.work / "library/Cargo.toml"
+        library.parent.mkdir()
+        library.write_text('[package]\nname = "mod-library"\n')
+        manifest = self.work / "user/Cargo.toml"
+        manifest.parent.mkdir()
+        package = '[package]\nname = "user"\n'
+        crates = Path("/tree/crates")
+        api = {"horizon-mod-api": {"path": f"{crates}/horizon-mod-api"}}
+        path = '{ path = "../sdk/crates/horizon-mod-api" }'
+        needed = {"library": {"path": "../library", "package": "mod-library"}}
+        for name, text, dependencies in (
+            ("inline workspace", f"workspace = {{ members = [] }}\n{package}", {}),
+            ("dotted workspace", f'workspace.members = [\n    "a",\n]\nworkspace.resolver = "3"\n{package}', {}),
+            ("quoted workspace", f'{package}["workspace"]\n', {}),
+            ("sub-table", f'{package}[dependencies.horizon-mod-api]\npath = "../sdk/crates/horizon-mod-api"\n', api),
+            ("spaced header", f"{package}[ dependencies ]\nhorizon-mod-api = {path}\n", api),
+            ("inline table", f"dependencies = {{ horizon-mod-api = {path} }}\n{package}", api),
+            ("dotted keys", f"dependencies.horizon-mod-api = {path}\n{package}", api),
+            ("no dependencies", package, {}),
+        ):
+            with self.subTest(name):
+                manifest.write_text(text)
+                published_mods.prepare(manifest, crates, ["library"])
+                self.assertEqual(tomllib.loads(manifest.read_text(encoding="utf-8")),
+                                 {"package": {"name": "user"}, "dependencies": dependencies | needed})
+
+    def test_a_prepared_manifest_keeps_every_value(self):
+        manifest = self.work / "Cargo.toml"
+        text = r'''
+[package]
+name = "values"
+description = """
+Two lines, a "quote", a \\ and
+[workspace]
+é \U0001F600 \u007F"""
+[package.metadata]
+"a key.with dots" = [1, -2.5, true, false, inf]
+"" = [2026-12-27, 2026-12-27T10:00:00Z, 10:00:00, [], {}]
+[[bin]]
+name = "one"
+[[bin]]
+name = "two"
+[target.'cfg(unix)'.dependencies]
+serde = { version = "1", features = ["derive"] }
+'''
+        manifest.write_text(text, encoding="utf-8")
+        published_mods.prepare(manifest, self.work, [])
+        self.assertEqual(tomllib.loads(manifest.read_text(encoding="utf-8")), tomllib.loads(text))
+
     def test_the_download_step_replaces_a_changed_cached_package_and_compiles_nothing(self):
         self.publish("fine")
         package = self.packages / f"{self.mods[0]['sha256']}.hmod"
