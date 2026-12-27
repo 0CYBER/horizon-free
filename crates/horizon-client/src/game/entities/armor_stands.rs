@@ -749,12 +749,8 @@ impl Game<'_> {
             binding: self.collision,
             subject: None,
         };
-        if !scene.unobstructed(bounds).unwrap_or(false)
-            || self
-                .armor_stands
-                .iter()
-                .any(|o| overlaps(o.bounds(), bounds))
-        {
+        // `level.getEntities(null, box).isEmpty()`: no entity in it, the player included.
+        if !scene.unobstructed(bounds).unwrap_or(false) || self.entity_in(b) {
             return None;
         }
         Some((pos, stand))
@@ -1695,8 +1691,7 @@ impl Game<'_> {
                 .get_or_insert_with(|| !self.stand_obstacles_exist());
             self.stand_rest_key(i, free)
         };
-        if !riding && rest_key.is_some() && rest_key == self.armor_stands[i].rest
-        {
+        if !riding && rest_key.is_some() && rest_key == self.armor_stands[i].rest {
             {
                 let a = &self.armor_stands[i];
                 if a.previous != a.position || a.previous_yaw != a.yaw || !a.speed_instance {
@@ -3017,7 +3012,8 @@ impl Game<'_> {
             self.armor_stand_items(
                 a,
                 &|name| part_matrix(model, base, &poses, name, 0.0),
-                packed, far,
+                packed,
+                far,
                 skin.as_deref_mut(),
                 out,
             );
@@ -3622,15 +3618,6 @@ fn apply_pose(poses: &mut Poses, pose: &[[f32; 3]; 6]) {
             }
         }
     }
-}
-fn overlaps(a: Aabb, b: Aabb) -> bool {
-    let (a0, a1, b0, b1) = (
-        a.min_position(),
-        a.max_position(),
-        b.min_position(),
-        b.max_position(),
-    );
-    a0.x < b1.x && b0.x < a1.x && a0.y < b1.y && b0.y < a1.y && a0.z < b1.z && b0.z < a1.z
 }
 /// What `Equippable.swapWithEquipmentSlot` leaves once it has passed its
 /// checks: the piece worn in the slot, the hand, and the old piece bound for

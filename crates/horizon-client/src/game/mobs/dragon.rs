@@ -5223,7 +5223,7 @@ impl Game<'_> {
     }
     /// Any entity touching `room` (`Level.getEntities(null, box)`): every kind,
     /// no spectators, none removed (`Entity.setRemoved` leaves the level at once).
-    fn entity_in(&self, room: Aabb) -> bool {
+    pub(super) fn entity_in(&self, room: Aabb) -> bool {
         use super::entity::{Entity as _, with_entity};
         let touches = |b: Aabb| b.intersects(room);
         let extents = |(lo, hi): ([f64; 3], [f64; 3])| {
@@ -5243,6 +5243,8 @@ impl Game<'_> {
             || self.cushions.iter().any(|c| touches(extents(c.bounds())))
             || self.entity_handles().any(|h| {
                 with_entity!(self, h, e => !e.is_removed()
+                    // Another player on a connected client is one of the mobs.
+                    && !e.is_spectator()
                     && !self.dragon.iter().any(|d| d.id == e.id())
                     && touches(e.bounds()))
             })

@@ -1029,3 +1029,5 @@ horizon_client_lib::vanillagen::VanillaTerrain::preset  #29058
 horizon_client::game::persist::Game<'_>::mob_root  kind=method  #29053
 horizon_client::game::persist::save_index::Game<'_>::begin_save_index  kind=method  #29053
 horizon_client::game::persist::save_index::Game<'_>::end_save_index  kind=method  #29053
+# Placing an armor stand asks for any entity in the way (`entity_in`), not only other stands.
+horizon_client::game::armor_stands::overlaps  kind=fn  #29816

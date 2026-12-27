@@ -453,3 +453,47 @@ fn an_unplaceable_stand_or_cushion_fails() {
     // The cushion is in the way of a second one.
     assert_eq!(used(&mut game, "minecraft:white_cushion"), (true, true, 1));
 }
+
+/// `ArmorStandItem.useOn` also asks `level.getEntities(null, box).isEmpty()`: any entity where
+/// the stand would be is its FAIL, a dropped item and the player placing it included, but no
+/// spectator.
+#[test]
+#[ignore = "daily"]
+fn an_entity_in_the_way_refuses_the_armor_stand() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let used = |game: &mut Game<'_>| {
+        game.use_failed = false;
+        let stack = ItemStack::new("minecraft:armor_stand", 1);
+        let ended = game.place_armor_stand(&top_hit(), &stack);
+        (ended, game.use_failed, game.armor_stands.len())
+    };
+    let at = Vec3::new(AT[0], AT[1], AT[2]);
+    let aside = Vec3::new(AT[0] + 3.0, AT[1], AT[2]);
+    let player = |game: &Game<'_>, at| {
+        Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap())
+    };
+    game.player = player(&game, aside);
+    let dirt = ItemStack::new("minecraft:dirt", 1);
+    game.dropped.push(horizon_client::entities::ItemEntity::new(
+        7,
+        dirt,
+        at,
+        Vec3::ZERO,
+        0.0,
+    ));
+    assert_eq!(used(&mut game), (true, true, 0), "a dropped item");
+    game.dropped.clear();
+    game.player = player(&game, at);
+    assert_eq!(used(&mut game), (true, true, 0), "the player");
+    game.player = player(&game, aside);
+    // A connected client's copy of another player is one of its mobs.
+    let kind = game.res.mob_types()["minecraft:zombie"].clone();
+    let mut other = horizon_client::mobs::Mob::new(8, kind, at, 0.0);
+    game.mobs.push(other.clone());
+    assert_eq!(used(&mut game), (true, true, 0), "another player");
+    other.extra.spectator = true;
+    game.mobs.clear();
+    game.mobs.push(other);
+    assert_eq!(used(&mut game), (true, false, 1), "only a spectator");
+}
