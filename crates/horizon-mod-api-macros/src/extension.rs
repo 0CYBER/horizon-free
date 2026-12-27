@@ -199,10 +199,18 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
             let arg = format_ident!("__arg{position}");
             let ty = &input.ty;
             params.push(quote!(#arg: #ty));
+            let take = quote! {
+                match __reader.take() {
+                    ::std::result::Result::Ok(__value) => __value,
+                    ::std::result::Result::Err(__error) => {
+                        return #krate::extension_invalid_arguments(#call_name, __error);
+                    }
+                }
+            };
             match classify(ty)? {
                 Arg::Owned(owned) => {
                     encode.push(quote!(__args.put_owned(#arg);));
-                    decode.push(quote!(let #arg: #owned = __reader.take().ok()?;));
+                    decode.push(quote!(let #arg: #owned = #take;));
                     pass.push(quote!(#arg));
                     layouts.push(owned);
                 }
@@ -213,7 +221,7 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
                         }
                         None => quote!(__args.put(#arg);),
                     });
-                    decode.push(quote!(let #arg: #owned = __reader.take().ok()?;));
+                    decode.push(quote!(let #arg: #owned = #take;));
                     pass.push(quote!(&#arg));
                     layouts.push(owned);
                 }
@@ -235,9 +243,7 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
                         }
                         ::std::option::Option::None => __args.put(&#krate::wire::OPTION_NONE),
                     }));
-                    decode.push(
-                        quote!(let #arg: ::std::option::Option<#owned> = __reader.take().ok()?;),
-                    );
+                    decode.push(quote!(let #arg: ::std::option::Option<#owned> = #take;));
                     pass.push(if deref {
                         quote!(#arg.as_deref())
                     } else {
@@ -263,9 +269,13 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
                 let mut __args = #krate::wire::Writer::new();
                 #(#encode)*
                 let __answer = #krate::ExtensionHandler::call(&*self.0, __host, #index, __args.bytes());
-                __answer
-                    .and_then(|bytes| #krate::wire::Reader::decode::<#answer>(&bytes).ok())
-                    .unwrap_or_else(|| #krate::extension_unanswered(__host, #call_name))
+                match __answer {
+                    ::std::option::Option::None => #krate::extension_unanswered(__host, #call_name),
+                    ::std::option::Option::Some(__bytes) => {
+                        #krate::wire::Reader::decode::<#answer>(&__bytes)
+                            .unwrap_or_else(|__error| #krate::extension_malformed_reply(__host, #call_name, __error))
+                    }
+                }
             }
         });
         let is_unit = matches!(&answer, Type::Tuple(tuple) if tuple.elems.is_empty());
@@ -289,7 +299,7 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
                 let mut __reader = #krate::wire::Reader::new(__args);
                 #(#decode)*
                 if !__reader.rest().is_empty() {
-                    return ::std::option::Option::None;
+                    return #krate::extension_invalid_arguments(#call_name, #krate::wire::WireError::Trailing);
                 }
                 #reply
             }

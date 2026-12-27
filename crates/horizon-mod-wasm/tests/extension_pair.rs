@@ -286,12 +286,59 @@ fn a_native_and_a_wasm_mod_share_extension_capabilities_both_ways() {
             let panic = aborted.expect_err("the failed unit call must abort the transaction");
             let reason = panic.downcast_ref::<String>().expect("extension failure");
             assert!(
-                reason.starts_with("Heat::reset wasn't answered"),
+                reason.starts_with("Heat::reset wasn't answered: the provider returned no reply"),
                 "{reason}"
             );
             assert_eq!(fake.journal.closed(), [(1, true), (1, false)]);
         });
     })
+}
+
+#[test]
+fn missing_and_malformed_replies_abort_distinctly_but_empty_unit_commits() {
+    use mod_api::{Extension, ExtensionHandler, HostTransaction};
+
+    struct Reply(Option<&'static [u8]>);
+    impl ExtensionHandler for Reply {
+        fn call(&self, _: &mut dyn ServerHost, _: u32, _: &[u8]) -> Option<Vec<u8>> {
+            self.0.map(<[u8]>::to_vec)
+        }
+    }
+
+    let mut fake = mod_api::testing::FakeHost::new();
+    let host: &mut dyn ServerHost = &mut fake;
+    let empty = <dyn Heat>::proxy(Box::new(Reply(Some(&[]))));
+    host.transaction(|host, _| {
+        empty.reset(host, false);
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    // The same empty payload is truncated for a non-unit reply.
+    assert_eq!(empty.temperature(host), 0.0);
+
+    for (bytes, cause) in [
+        (None, "the provider returned no reply"),
+        (
+            Some(&[1][..]),
+            "malformed reply: data left over after the value",
+        ),
+    ] {
+        let heat = <dyn Heat>::proxy(Box::new(Reply(bytes)));
+        heat.reset(host, false);
+        let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            host.transaction(|host, _| {
+                heat.reset(host, false);
+                Ok::<_, ()>(())
+            })
+        }));
+        let panic = aborted.expect_err("an invalid unit reply must abort the transaction");
+        let reason = panic.downcast_ref::<String>().expect("extension failure");
+        assert!(
+            reason.starts_with(&format!("Heat::reset wasn't answered: {cause}")),
+            "{reason}"
+        );
+    }
+    assert_eq!(fake.journal.closed(), [(1, true), (1, false), (1, false)]);
 }
 
 #[path = "../src/test_stack.rs"]

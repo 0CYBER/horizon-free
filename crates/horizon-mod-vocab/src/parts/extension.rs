@@ -7,7 +7,7 @@
 //! answer encoded calls ([`ExtensionHandler`]). A mod on the other target, or in another wasm
 //! group, takes the crossing form and calls the handler through the macro's proxy.
 use super::*;
-use crate::wire::{Reader, Wire, Writer};
+use crate::wire::{Reader, Wire, WireError, Writer};
 use std::any::TypeId;
 
 /// A capability handler trait marked `#[mod_api::extension]`, which a capability's providers
@@ -31,8 +31,8 @@ pub trait Extension: Send + Sync + 'static {
     ) -> Option<Vec<u8>>;
 }
 
-/// What a proxy's call answers when the other side didn't complete it (its mod stopped, or it
-/// answered nothing it could read), `call` naming the trait and method.
+/// What a proxy's call answers when the transport returned no reply, `call` naming the
+/// trait and method. The transport can't tell a stopped provider from an unhandled call.
 ///
 /// Outside a transaction, the answer type's default: nothing the provider wrote can be undone
 /// then, and the caller goes on as with a handler that did nothing. In an open transaction, a
@@ -43,13 +43,54 @@ pub trait Extension: Send + Sync + 'static {
 #[doc(hidden)]
 #[track_caller]
 pub fn extension_unanswered<T: Default>(host: &mut dyn ServerHost, call: &str) -> T {
+    failed_call(host, call, CallFailure::NoReply)
+}
+
+enum CallFailure {
+    NoReply,
+    MalformedReply(WireError),
+}
+
+impl std::fmt::Display for CallFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoReply => f.write_str("the provider returned no reply"),
+            Self::MalformedReply(error) => write!(f, "malformed reply: {error}"),
+        }
+    }
+}
+
+#[cold]
+#[track_caller]
+fn failed_call<T: Default>(host: &mut dyn ServerHost, call: &str, failure: CallFailure) -> T {
     if host.transaction_lifecycle() == crate::TransactionLifecycle::Open {
         panic!(
-            "{call} wasn't answered: the mod providing it stopped. The open transaction is \
+            "{call} wasn't answered: {failure}. The open transaction is \
              aborted, so nothing it wrote is kept"
         );
     }
     T::default()
+}
+
+/// A reply arrived but could not be decoded as the method's return type.
+// hidden: called by the code `#[mod_api::extension]` writes.
+#[doc(hidden)]
+#[track_caller]
+pub fn extension_malformed_reply<T: Default>(
+    host: &mut dyn ServerHost,
+    call: &str,
+    error: WireError,
+) -> T {
+    failed_call(host, call, CallFailure::MalformedReply(error))
+}
+
+/// Diagnose invalid arguments on the serving side, before the wire's `None` loses the cause.
+// hidden: called by the code `#[mod_api::extension]` writes.
+#[doc(hidden)]
+#[cold]
+pub fn extension_invalid_arguments(call: &str, error: WireError) -> Option<Vec<u8>> {
+    log::warn!("{call} wasn't served: malformed arguments: {error}");
+    None
 }
 
 /// A handler of an [`Extension`] trait as it crosses between native and wasm mods: each call is
