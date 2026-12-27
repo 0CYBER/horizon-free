@@ -4709,6 +4709,16 @@ impl Streaming {
         self.extra.push((key, FULL_WAIT_RADIUS));
         FullColumnStart::Loading
     }
+    // Pump the existing generation queue. Keep unloads for the
+    // normal owner update, which saves entities and notifies mods.
+    fn pump_generation(&mut self, world: &mut World) {
+        let mut plan = self.plan_update(world);
+        plan.sweep = false;
+        plan.far.clear();
+        let (meshes, unloaded) = self.finish_update(world, plan);
+        debug_assert!(unloaded.is_empty());
+        self.free(meshes);
+    }
     /// One turn of pumping generation and light for a synchronous `FULL` load started by
     /// [`Self::begin_full_column`]. Leaves unloads for normal `update_world`.
     pub fn pump_column(&mut self, world: &mut World, key: (i32, i32)) -> PumpColumn {
@@ -4718,12 +4728,7 @@ impl Streaming {
         if self.paused || self.aborted_or_emergency() {
             return PumpColumn::Failed;
         }
-        let mut plan = self.plan_update(world);
-        plan.sweep = false;
-        plan.far.clear();
-        let (meshes, unloaded) = self.finish_update(world, plan);
-        debug_assert!(unloaded.is_empty());
-        self.free(meshes);
+        self.pump_generation(world);
         if self.full_column_ready(world, key) {
             return PumpColumn::Ready;
         }
@@ -4778,7 +4783,7 @@ impl Streaming {
         self.rank_full_task(key.0, key.1);
         // Full columns finish out to radius + 1. This request is for one column.
         self.extra.push((key, -1));
-        let loaded = self.wait_for_full_chunk(world, key);
+        let loaded = self.wait_for_full_chunk(world, key, false);
         self.extra.pop();
         loaded
     }
@@ -4799,66 +4804,7 @@ impl Streaming {
         let (x, z) = self.stored(x, z);
         let changed = self.set_forced(x, z, forced);
         if forced && changed {
-            while !world.chunks.contains_key(&(x, z)) {
-                assert!(!self.paused, "forced chunk load before streaming started");
-                if self
-                    .shared
-                    .aborted
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    || self
-                        .shared
-                        .emergency
-                        .get()
-                        .is_some_and(|e| e.load(std::sync::atomic::Ordering::Relaxed))
-                {
-                    break;
-                }
-                // Pump the existing generation queue. Keep unloads for the
-                // normal owner update, which saves entities and notifies mods.
-                let mut plan = self.plan_update(world);
-                plan.sweep = false;
-                plan.far.clear();
-                let (meshes, unloaded) = self.finish_update(world, plan);
-                debug_assert!(unloaded.is_empty());
-                self.free(meshes);
-                if world.chunks.contains_key(&(x, z)) {
-                    break;
-                }
-                // Once nothing is in flight, waiting again cannot change
-                // either: a column the save holds was loaded by the pump
-                // above, so the column stays unloaded, and forced, until its
-                // failure mark clears.
-                if !self.chunks_in_flight()
-                    && blocked_by_a_failed_generation(&self.failed, world, self.decorates, x, z)
-                {
-                    log::warn!(
-                        "Horizon: the forced chunk ({x}, {z}) did not generate; it stays unloaded"
-                    );
-                    break;
-                }
-                // Nothing can change the next pass's plan: no chunk is in
-                // flight, no save is out, nothing is queued, and the pump
-                // above took every finished job. A stage the column needs can
-                // no longer progress (a failed predecessor past the reach of
-                // the check above, for one), so waiting again would never end.
-                // A mailbox a worker holds is not read: wait for the next pass
-                // rather than call it empty.
-                if !self.chunks_in_flight()
-                    && self.saving == 0
-                    && self.pending() == 0
-                    && self
-                        .shared
-                        .done
-                        .try_lock()
-                        .is_some_and(|done| done.is_empty())
-                {
-                    log::warn!(
-                        "Horizon: the forced chunk ({x}, {z}) cannot progress; it stays unloaded"
-                    );
-                    break;
-                }
-                self.wait(std::time::Duration::from_millis(5));
-            }
+            self.wait_for_full_chunk(world, (x, z), true);
         }
         changed
     }
@@ -4868,40 +4814,39 @@ impl Streaming {
     /// or whose dependencies cannot progress returns false: the caller may
     /// select another candidate. The wait exits when generation is aborted so
     /// the server can reach its emergency save.
-    fn wait_for_full_chunk(&mut self, world: &mut World, key: (i32, i32)) -> bool {
+    fn wait_for_full_chunk(&mut self, world: &mut World, key: (i32, i32), forced: bool) -> bool {
+        let (x, z) = key;
         while !world.chunks.contains_key(&key) {
-            assert!(!self.paused, "chunk load before streaming started");
-            if self
-                .shared
-                .aborted
-                .load(std::sync::atomic::Ordering::Relaxed)
-                || self
-                    .shared
-                    .emergency
-                    .get()
-                    .is_some_and(|e| e.load(std::sync::atomic::Ordering::Relaxed))
-            {
+            assert!(
+                !self.paused,
+                "{}chunk load before streaming started",
+                if forced { "forced " } else { "" }
+            );
+            if self.aborted_or_emergency() {
                 break;
             }
-            // Pump the existing generation queue. Keep unloads for the
-            // normal owner update, which saves entities and notifies mods.
-            let mut plan = self.plan_update(world);
-            plan.sweep = false;
-            plan.far.clear();
-            let (meshes, unloaded) = self.finish_update(world, plan);
-            debug_assert!(unloaded.is_empty());
-            self.free(meshes);
+            self.pump_generation(world);
             if world.chunks.contains_key(&key) {
                 return true;
             }
-            // A generation failure or a column that can no longer progress
-            // (a failed predecessor past the reach of the check above, for
-            // one): waiting again would never load the column.
+            // A failed column stays unloaded (and forced, if requested) until its mark clears.
             if !self.chunks_in_flight()
-                && blocked_by_a_failed_generation(&self.failed, world, self.decorates, key.0, key.1)
+                && blocked_by_a_failed_generation(&self.failed, world, self.decorates, x, z)
             {
+                if forced {
+                    log::warn!(
+                        "Horizon: the forced chunk ({x}, {z}) did not generate; it stays unloaded"
+                    );
+                }
                 break;
             }
+            // Nothing can change the next pass's plan: no chunk is in
+            // flight, no save is out, nothing is queued, and the pump
+            // above took every finished job. A stage the column needs can
+            // no longer progress (a failed predecessor past the reach of
+            // the check above, for one), so waiting again would never end.
+            // A mailbox a worker holds is not read: wait for the next pass
+            // rather than call it empty.
             if !self.chunks_in_flight()
                 && self.saving == 0
                 && self.pending() == 0
@@ -4911,6 +4856,11 @@ impl Streaming {
                     .try_lock()
                     .is_some_and(|done| done.is_empty())
             {
+                if forced {
+                    log::warn!(
+                        "Horizon: the forced chunk ({x}, {z}) cannot progress; it stays unloaded"
+                    );
+                }
                 break;
             }
             self.wait(std::time::Duration::from_millis(5));
