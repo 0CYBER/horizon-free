@@ -1605,10 +1605,12 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                             ],
                         );
                     }
-                    let error = String::from(error);
-                    if error.starts_with(native_mods::MISMATCH) {
+                    if let native_mods::Failed::Mismatch(_) = error {
+                        let error = error.to_string();
                         trf("{error} Run `cargo horizon-mod update --horizon {commit}` in each mod's folder to pin it to this game, then build again.", &[("error", &error), ("commit", &base)])
-                    } else { error }
+                    } else {
+                        String::from(error)
+                    }
                 })?;
             println!(
                 "{}",

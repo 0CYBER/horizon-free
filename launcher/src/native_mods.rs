@@ -1041,10 +1041,6 @@ fn build_revision(base: &str, built_on: Option<&About>) -> Result<String, String
     built_on.map_or_else(|| revision_of(base), |about| Ok(about.horizon.clone()))
 }
 
-fn mismatch_error(list: &str) -> String {
-    format!("{MISMATCH}{list}; rebuild against this game.")
-}
-
 /// The build id (the Horizon commit) `version` (an installed release or Nightly) was built from:
 /// a developer install's checkout, else what the release's signed copy of its SDK's index names
 /// ([`sdk_cache::build_of`]).
@@ -2221,6 +2217,8 @@ pub enum Failed {
     /// The base version (named) is installed but not prepared. The command line says how to
     /// prepare it; the window prepares it (`prepare_first`).
     NotPrepared(String),
+    /// Native mods pinned to a different revision of a developer checkout.
+    Mismatch(String),
     Other(String),
 }
 
@@ -2240,6 +2238,7 @@ impl std::fmt::Display for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Mods { error, .. } | Self::Other(error) => f.write_str(error),
+            Self::Mismatch(list) => write!(f, "{MISMATCH}{list}; rebuild against this game."),
             Self::Worlds(stake) => f.write_str(&stake.text),
             Self::NotPrepared(tag) => f.write_str(&backend::prepare_hint(tag)),
             Self::Nothing => f.write_str(tr("There are no mods to build: the folder has none, or every mod was left out.")),
@@ -2661,7 +2660,7 @@ fn guard_reused(
 /// (the game, or the headless engine) and installed as its own version,
 /// `native-<revision>-<key>` (the key hashes the revision, the mods' files, the tool's commit,
 /// the profile and the target). A build already made is used again. A mod pinned to another
-/// Horizon revision is refused: the error starts with [`MISMATCH`] and names the mismatched pins.
+/// Horizon revision is refused: [`Failed::Mismatch`] names the mismatched pins.
 /// Building never changes a mod's Horizon pin to match the installed game. Isolation leaves out
 /// only a mod blamed by mixin or compiler diagnostics and its required dependents; servers refuse
 /// failures without leaving anything out.
@@ -2904,7 +2903,7 @@ fn pipeline(
     // made for it exactly. Any other build tests each mod made for another build (SDK design §10).
     let sdk = if developer {
         if let Some(list) = mismatch(&mods, &revision) {
-            return Err(mismatch_error(&list).into());
+            return Err(Failed::Mismatch(list));
         }
         None
     } else {
@@ -3491,12 +3490,11 @@ fn isolated(
             Err(Failed::Nothing) if skip.is_empty() => return Err(Failed::Nothing),
             Err(Failed::Nothing) if last_grouped => return Err(Failed::Other(last)),
             Err(Failed::Nothing) => return Err(said(&skip, last)),
-            Err(Failed::NoConsent) => return Err(Failed::NoConsent),
-            Err(Failed::Unconsented(mods)) => return Err(Failed::Unconsented(mods)),
-            Err(Failed::Worlds(stake)) => return Err(Failed::Worlds(stake)),
-            Err(Failed::NotPrepared(tag)) => return Err(Failed::NotPrepared(tag)),
-            Err(Failed::Other(error)) if error == CANCELLED => return Err(Failed::Other(error)),
-            Err(Failed::Other(error)) => return Err(said(&skip, error)),
+            Err(failure @ Failed::Mismatch(_)) if !skip.is_empty() => {
+                return Err(said(&skip, failure.to_string()))
+            }
+            Err(Failed::Other(error)) if error != CANCELLED => return Err(said(&skip, error)),
+            Err(other) => return Err(other),
         }
     }
 }
@@ -3505,7 +3503,7 @@ fn isolated(
 /// whose game files the build reuses: a native build's own revision when it is one, [`base_for`])
 /// and points `instance` at the build, the default one included. Returns the build's version; a
 /// build already made is used again. Mods pinning different revisions cannot build together:
-/// the error starts with [`MISMATCH`] and names them; `cargo horizon-mod update --horizon
+/// [`Failed::Mismatch`] names them; `cargo horizon-mod update --horizon
 /// <commit>` in each mod's folder pins it to the installed game, then build again.
 /// `profile` is an explicit override; None applies the instance's choice only when needed.
 pub fn build(

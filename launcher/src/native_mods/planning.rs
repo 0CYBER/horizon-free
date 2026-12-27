@@ -57,7 +57,7 @@ pub(super) fn classify(folder: &Path, base: Option<&str>) -> Result<Routes, Fail
     // A developer install's checkout has no published surface: its mods are made for it exactly.
     if crate::developer_install::is_developer(origin) {
         if let Some(list) = mismatch(&found, &revision) {
-            return Err(mismatch_error(&list).into());
+            return Err(Failed::Mismatch(list));
         }
         return Ok(result);
     }
