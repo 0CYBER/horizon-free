@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod dial;
 mod memory;
 pub use memory::Pipe;
 
@@ -286,64 +287,12 @@ impl Connection {
     /// start, alongside those still trying, and the first to connect wins: a dead address
     /// in a round-robin set costs 250 ms instead of the whole timeout.
     fn connect_addresses(host: &str, addrs: Vec<SocketAddr>, timeout: Duration) -> Result<Self> {
-        Self::connect_addresses_with(host, addrs, timeout, |addr, timeout| {
-            TcpStream::connect_timeout(&addr, timeout)
-        })
-    }
-    fn connect_addresses_with<F>(
-        host: &str,
-        addrs: Vec<SocketAddr>,
-        timeout: Duration,
-        connect: F,
-    ) -> Result<Self>
-    where
-        F: Fn(SocketAddr, Duration) -> std::io::Result<TcpStream> + Clone + Send + 'static,
-    {
-        let addrs = ipv4_first(addrs);
-        let (send, recv) = std::sync::mpsc::channel();
-        let mut errors: Vec<Option<std::io::Error>> = addrs.iter().map(|_| None).collect();
-        let (mut started, mut pending) = (0, 0);
-        loop {
-            if let Some(&addr) = addrs.get(started) {
-                let (send, index) = (send.clone(), started);
-                let connect = connect.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("horizon-connect".into())
-                    .spawn(move || {
-                        let _ = send.send((index, connect(addr, timeout)));
-                    });
-                match spawned {
-                    Ok(_) => pending += 1,
-                    Err(e) => errors[index] = Some(e),
-                }
-                started += 1;
-            }
-            if pending == 0 {
-                if started < addrs.len() {
-                    continue;
-                }
-                break;
-            }
-            let reply = if started < addrs.len() {
-                match recv.recv_timeout(ATTEMPT_DELAY) {
-                    Ok(reply) => reply,
-                    Err(_) => continue,
-                }
-            } else {
-                recv.recv().expect("a sender is held here")
-            };
-            pending -= 1;
-            match reply {
-                (_, Ok(stream)) => return Self::from_stream(stream),
-                (index, Err(e)) => errors[index] = Some(e),
-            }
+        if addrs.is_empty() {
+            return Err(Error::unknown_host(host, None));
         }
-        // Report the first address's failure: it is the one vanilla tries, and the IPv6
-        // fallbacks after it often fail only because the client has no IPv6 route.
-        match errors.into_iter().flatten().next() {
-            Some(e) => Err(Error::new(format!("Connection refused: {e}"))),
-            None => Err(Error::unknown_host(host, None)),
-        }
+        let stream = dial::connect(addrs, timeout)
+            .map_err(|e| Error::new(format!("Connection refused: {e}")))?;
+        Self::from_stream(stream)
     }
     pub fn from_stream(stream: TcpStream) -> Result<Self> {
         configure_stream(&stream)?;

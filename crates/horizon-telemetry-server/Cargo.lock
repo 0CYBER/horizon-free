@@ -698,6 +698,7 @@ dependencies = [
  "idna_adapter",
  "ipconfig",
  "log",
+ "mio",
  "nix 0.31.4",
  "serde_json",
  "sha1",
@@ -1268,6 +1269,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
+ "log",
  "wasi",
  "windows-sys 0.61.2",
 ]

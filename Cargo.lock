@@ -3461,6 +3461,7 @@ dependencies = [
  "idna_adapter",
  "ipconfig",
  "log",
+ "mio",
  "nix 0.31.4",
  "serde_json",
  "sha1 0.10.7",

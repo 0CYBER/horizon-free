@@ -27,6 +27,7 @@ curve25519-dalek = "4.1"
 hkdf = "0.12"
 hmac = "0.12"
 socket2 = { version = "0.5", features = ["all"] }
+mio = { version = "1.2.4", features = ["os-poll", "net"] }
 
 # The name servers of Windows' network adapters, for Minecraft SRV redirects.
 [target.'cfg(windows)'.dependencies]

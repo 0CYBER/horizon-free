@@ -1,7 +1,6 @@
 use super::*;
 use crate::packets::{custom_payload::CustomPayload, play::Clientbound};
 use std::net::TcpListener;
-use std::sync::Mutex;
 
 #[test]
 fn ipv4_first_keeps_each_familys_order() {
@@ -444,28 +443,24 @@ fn a_dead_address_does_not_hold_up_the_next() {
     let dead = held_listener.local_addr().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let live = listener.local_addr().unwrap();
-    let (release, wait) = std::sync::mpsc::channel::<()>();
-    let wait = Arc::new(Mutex::new(wait));
-    let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let entered = pending.clone();
     let start = Instant::now();
-    let c = Connection::connect_addresses_with(
-        "test",
+    let mut entered = false;
+    let stream = dial::connect_with(
         vec![dead, live],
         Duration::from_secs(10),
-        move |addr, timeout| {
+        |poll, i, addr| {
             if addr == dead {
-                entered.store(true, Ordering::SeqCst);
-                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(5));
-                Err(std::io::ErrorKind::TimedOut.into())
+                entered = true;
+                // Keep a socket alive without registering a completion for it.
+                mio::net::TcpStream::connect(addr)
             } else {
-                TcpStream::connect_timeout(&addr, timeout)
+                dial::start(poll, i, addr)
             }
         },
     )
     .unwrap();
-    drop(release);
-    assert!(pending.load(Ordering::SeqCst));
+    let c = Connection::from_stream(stream).unwrap();
+    assert!(entered);
     assert_eq!(peer(&c), live);
     assert!(
         start.elapsed() >= ATTEMPT_DELAY && start.elapsed() < Duration::from_secs(5),
