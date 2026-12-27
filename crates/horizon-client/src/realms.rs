@@ -3500,11 +3500,11 @@ impl Screen {
             self.back_to_backups(server, slot_id);
             return false;
         }
-        // `RealmsBackupScreen.onClose` / `RealmsBackupInfoScreen.onClose`.
-        if matches!(
-            self.subscreen,
-            SubScreen::Backups { .. } | SubScreen::BackupInfo { .. }
-        ) {
+        if matches!(self.subscreen, SubScreen::BackupInfo { .. }) {
+            self.close_backup_info();
+            return false;
+        }
+        if matches!(self.subscreen, SubScreen::Backups { .. }) {
             match &self.subscreen {
                 SubScreen::Backups {
                     restore_job: Some(task),
@@ -4225,6 +4225,30 @@ impl Screen {
         };
     }
 
+    /// Return to the same selection and scroll position without fetching the list again.
+    fn close_backup_info(&mut self) {
+        if let SubScreen::BackupInfo {
+            server,
+            slot_id,
+            list,
+            selected,
+            list_scroll,
+            ..
+        } = &mut self.subscreen
+        {
+            self.subscreen = SubScreen::Backups {
+                server: server.clone(),
+                slot_id: *slot_id,
+                backups: Some(Ok(std::mem::take(list))),
+                list_job: None,
+                restore_job: None,
+                download_task: None,
+                selected: *selected,
+                scroll: *list_scroll,
+            };
+        }
+    }
+
     /// `RealmsBackupScreen.onClose`: back to the Worlds tab.
     fn back_to_worlds_tab(&mut self) {
         let server = match &self.subscreen {
@@ -4908,6 +4932,17 @@ impl Screen {
 
     pub fn click(&mut self, hit: Option<u8>, x: f32, y: f32, (w, h): (f32, f32)) -> Outcome {
         self.list_clicked = false;
+        // A running backup task replaces the list. Only Cancel belongs to it.
+        if let SubScreen::Backups {
+            restore_job,
+            download_task,
+            ..
+        } = &self.subscreen
+            && (restore_job.is_some() || download_task.is_some())
+            && hit != Some(193)
+        {
+            return Outcome::None;
+        }
         if hit.is_none()
             && let Some((outcome, action_clicked)) = self.press_players((x, y), (w, h))
         {
@@ -5146,7 +5181,7 @@ impl Screen {
                 Outcome::None
             }
             // RealmsBackupScreen: a row's Changes (210 + 2i) and Restore (211 + 2i).
-            Some(btn @ 210..=249) => {
+            Some(btn @ 210..=255) => {
                 let picked = match &self.subscreen {
                     SubScreen::Backups {
                         server,
@@ -5273,35 +5308,7 @@ impl Screen {
                 Outcome::None
             }
             Some(191) => {
-                // `RealmsBackupInfoScreen.onClose`: `lastScreen` is the same list, with
-                // its rows, selection and scroll.
-                if let SubScreen::BackupInfo {
-                    server,
-                    slot_id,
-                    list,
-                    selected,
-                    list_scroll,
-                    ..
-                } = &self.subscreen
-                {
-                    let (server, slot_id, list, selected, list_scroll) = (
-                        server.clone(),
-                        *slot_id,
-                        list.clone(),
-                        *selected,
-                        *list_scroll,
-                    );
-                    self.subscreen = SubScreen::Backups {
-                        server,
-                        slot_id,
-                        backups: Some(Ok(list)),
-                        list_job: None,
-                        restore_job: None,
-                        download_task: None,
-                        selected,
-                        scroll: list_scroll,
-                    };
-                }
+                self.close_backup_info();
                 Outcome::None
             }
             // RealmsWorldsTab's reset/new-world button.
@@ -8545,7 +8552,7 @@ impl Screen {
                             // it (`iconXOffset` chains them from contentRight).
                             let mut right = rx + ROW_WIDTH - 2.0;
                             let mut row_rects = Vec::new();
-                            // A row's ids are 210 + 2i and 211 + 2i, so 22 rows fit a u8.
+                            // A row's ids are 210 + 2i and 211 + 2i, so 23 rows fit a u8.
                             if i <= 22 {
                                 if !server.expired {
                                     let x = right - restore_w - 8.0;
