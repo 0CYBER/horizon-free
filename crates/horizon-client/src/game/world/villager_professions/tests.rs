@@ -390,14 +390,14 @@ fn wasm_profession(value: ProfessionDefinition, owner: &str) -> mod_api::ModEntr
             subscriptions=data(&subscriptions), declaration=data(&declaration), layout=*mod_api::wire::LAYOUT,
             sub_reply=(2048u64<<32)|subscriptions.len() as u64, length=declaration.len()), &[("VillagerProfessions", "register")])).unwrap();
     let manifest = horizon_mod_package::manifest::Manifest::parse(&format!("id = '{owner}'\nname = 'Wasm engineer'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[wasm]\nsha512 = '{}'\ntoolchain = 'test'\nbuilt_with = 'test'\n", "a".repeat(128))).unwrap();
-    let mut loaded = horizon_mod_wasm::load(
+    let loaded = horizon_mod_wasm::load(
         &std,
         vec![horizon_mod_wasm::WasmPackage { manifest, module }],
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[]).unwrap();
-    assert_eq!(loaded.mods.len(), 1);
-    loaded.mods.remove(0)
+    assert_eq!(loaded.manifests().len(), 1);
+    loaded.into_mods().remove(0)
 }
 struct TradeFiles;
 #[mod_api::__subscriptions]

@@ -61,7 +61,7 @@ fn compiled_wasm_loopback() {
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[info]).unwrap();
-    mod_platform::testing::with_mods(loaded.mods.into(), || {
+    mod_platform::testing::with_mods(loaded.into_mods().into(), || {
         crate::game::native_entity_refs::tests::with_game(|game| {
             let native = (game as &dyn Host).math_profile();
             assert_platform_profile(native);

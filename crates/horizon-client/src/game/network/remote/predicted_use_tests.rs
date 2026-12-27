@@ -187,7 +187,7 @@ fn wasm_client_prediction_owns_the_hand_loop() {
                     );
                     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
                     loaded.initialize(&[info]).unwrap();
-                    matrix(loaded.mods.into());
+                    matrix(loaded.into_mods().into());
                 })
             })
         },

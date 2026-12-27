@@ -36,7 +36,7 @@ fn real_member_self_refusal() {
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&[info, marker]).unwrap();
         let errors = mod_api::__private::install_parts(
-            &loaded.mods,
+            &loaded.into_mods(),
             &mod_api::__private::part_tests::rule_schema(),
             |_| false,
         )

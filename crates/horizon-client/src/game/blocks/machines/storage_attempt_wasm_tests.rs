@@ -72,7 +72,7 @@ fn run() {
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[info, observer_info]).unwrap();
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let mut mods = loaded.mods;
+    let mut mods = loaded.into_mods();
     mods.push(ModEntry::new(OBSERVER, Box::new(Heard(heard.clone()))));
     mod_platform::testing::with_mods(mods.into(), || {
         with_game(|game| {

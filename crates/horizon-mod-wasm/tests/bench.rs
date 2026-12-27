@@ -149,7 +149,7 @@ fn block_entity_ticks() {
         };
         let loaded = load(&std, vec![package]);
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
+        assert_eq!(loaded.manifests().len(), 1);
         loaded
             .initialize(&[info])
             .expect("wasm initialization failed");
@@ -157,7 +157,7 @@ fn block_entity_ticks() {
             "native",
             vec![ModEntry::new("wasm_fixture", Box::new(fixture::Mod))],
         );
-        measure("wasm", loaded.mods);
+        measure("wasm", loaded.into_mods());
     })
 }
 
@@ -222,7 +222,7 @@ fn empty_subscribed_listener() {
         };
         let loaded = load(&std, vec![package]);
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
+        assert_eq!(loaded.manifests().len(), 1);
         loaded
             .initialize(&[info])
             .expect("wasm initialization failed");
@@ -230,7 +230,7 @@ fn empty_subscribed_listener() {
             "native",
             vec![ModEntry::new("wasm_fixture", Box::new(fixture::Mod))],
         );
-        measure_empty_listener("wasm", loaded.mods);
+        measure_empty_listener("wasm", loaded.into_mods());
     })
 }
 

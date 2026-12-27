@@ -55,7 +55,7 @@ fn compiled_guest_observes_physical_provider_pressure_on_guest_stack() {
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[info]).unwrap();
-    let mut mods = loaded.mods;
+    let mut mods = loaded.into_mods();
     mods.push(mod_api::ModEntry::new("raw_probe", Box::new(Native)));
     mod_platform::testing::with_mods(mods.into(), || {
         mod_platform::__private::part_tests::install_parts_fixture(mod_api::__private::mods())

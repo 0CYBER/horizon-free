@@ -35,7 +35,7 @@ fn compiled_guest_strict_math_matches_literal_jdk_vectors() {
         );
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&[info]).unwrap();
-        mod_api::testing::with_mods(loaded.mods.into(), || {
+        mod_api::testing::with_mods(loaded.into_mods().into(), || {
             let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
             // A distinct fixture request keeps the host-profile probe independent.
             let mut checked = -2.0;

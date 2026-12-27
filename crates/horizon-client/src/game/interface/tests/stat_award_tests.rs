@@ -645,9 +645,9 @@ fn wasm_real_break_and_jump_rewrite_awards() {
             }],
         );
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
+        assert_eq!(loaded.manifests().len(), 1);
         loaded.initialize(&[info]).unwrap();
-        lan_real_break_and_jump(loaded.mods.into(), "wasm_fixture:steps", None);
+        lan_real_break_and_jump(loaded.into_mods().into(), "wasm_fixture:steps", None);
     });
 }
 

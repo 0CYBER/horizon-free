@@ -48,7 +48,7 @@ fn run() {
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[info]).unwrap();
     horizon_mod_wasm::copy_probe::with_load_budget(|| {
-        mod_platform::testing::with_mods(loaded.mods.into(), || {
+        mod_platform::testing::with_mods(loaded.into_mods().into(), || {
             super::super::native_entity_refs::tests::with_client_game(|game| {
                 game.settings.render_distance = 2;
                 game.settings.simulation_distance = 2;

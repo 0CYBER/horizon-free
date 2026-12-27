@@ -389,7 +389,7 @@ fn wasm_interaction_shared_matrix_on_guest_stack() {
         }],
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-    assert_eq!(loaded.mods.len(), 1);
+    assert_eq!(loaded.manifests().len(), 1);
     loaded.initialize(&[info]).unwrap();
-    matrix(loaded.mods.into());
+    matrix(loaded.into_mods().into());
 }

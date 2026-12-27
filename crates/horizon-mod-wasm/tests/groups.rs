@@ -98,7 +98,7 @@ fn capability_is_answered_only_within_its_group() {
         let loaded = horizon_mod_wasm::load(&std::fs::read(std).unwrap(), packages.into());
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&infos).unwrap();
-        mod_api::testing::with_mods(loaded.mods.into(), || {
+        mod_api::testing::with_mods(loaded.into_mods().into(), || {
             mod_api::__private::install_parts(
                 mod_api::__private::mods(),
                 &mod_api::__private::part_tests::rule_schema(),

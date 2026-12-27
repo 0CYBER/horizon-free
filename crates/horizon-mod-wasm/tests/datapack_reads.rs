@@ -162,7 +162,7 @@ fn real_wasm_datapack_reads_preserve_values_and_ordering() {
             std::cell::Cell::new([0; 3]),
             std::cell::Cell::new(false),
         );
-        mod_api::testing::with_mods(loaded.mods.into(), || {
+        mod_api::testing::with_mods(loaded.into_mods().into(), || {
             mod_api::__private::mark_game_thread();
             let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
             mod_api::dispatch_server_started(&mut world, true);

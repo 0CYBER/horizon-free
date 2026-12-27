@@ -218,7 +218,7 @@ fn a_native_and_a_wasm_mod_share_extension_capabilities_both_ways() {
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&infos).unwrap();
         let mut mods = vec![ModEntry::new("extension_native", Box::new(Native))];
-        mods.extend(loaded.mods);
+        mods.extend(loaded.into_mods());
         mod_api::testing::with_mods(mods.into(), || {
             mod_api::__private::install_parts(
                 mod_api::__private::mods(),

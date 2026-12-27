@@ -223,8 +223,7 @@ pub fn main_with(
                 let refused = wasm.refused_across.clone();
                 ((wasm, packages), refused)
             };
-            let start = |(mut wasm, packages): (horizon_mod_wasm::Loaded, _),
-                         kept: &[&'static str]| {
+            let start = |(wasm, packages): (horizon_mod_wasm::Loaded, _), kept: &[&'static str]| {
                 // A native mod whose wasm dependency didn't load is refused with it, by name. Its
                 // game patches were installed with the executable and can't be taken back, so one
                 // that patches the game stops the start instead of running half there.
@@ -244,21 +243,23 @@ pub fn main_with(
                         std::process::exit(1);
                     }
                 }
-                let wasm_mods = std::mem::take(&mut wasm.mods);
-                let code_ids: std::collections::HashSet<_> = (kept.iter().copied())
-                    .chain(wasm_mods.iter().map(|entry| entry.fields().id))
-                    .collect();
+                let mut code_ids =
+                    std::collections::HashSet::with_capacity(kept.len() + wasm.manifests().len());
+                code_ids.extend(wasm.manifests().map(|manifest| manifest.id.as_str()));
+                for &id in kept {
+                    code_ids.insert(id);
+                }
                 // One installed dispatch order for both targets; ties retain bundle order.
                 let code_manifests: Vec<_> = native
                     .packages()
                     .iter()
                     .map(|p| &p.manifest)
-                    .chain(wasm.manifests.iter())
+                    .chain(wasm.manifests())
                     .filter(|m| code_ids.contains(m.id.as_str()))
                     .collect();
                 assert_eq!(
                     code_manifests.len(),
-                    kept.len() + wasm_mods.len(),
+                    kept.len() + wasm.manifests().len(),
                     "loaded code has checked manifests"
                 );
                 let side = launch.installation_side();
@@ -361,7 +362,6 @@ pub fn main_with(
                     .collect();
                 wasm.initialize(&inventory)?;
                 wasm.report(&compiled);
-                wasm.publish();
                 for warning in &order.warnings {
                     log::warn!("Horizon: {warning}");
                 }
@@ -390,17 +390,17 @@ pub fn main_with(
                         .filter(|id| !off.iter().any(|m| m.id == *id)),
                 );
                 let dispatched: Vec<String> = dispatched.into_iter().map(str::to_owned).collect();
-                Ok((packages, wasm, wasm_mods, dispatched, refused_native))
+                Ok((packages, wasm, dispatched, refused_native))
             };
-            let (packages, wasm, wasm_mods, dispatched, refused_native) =
-                settle(&bundled, load, start).unwrap_or_else(|(id, why)| {
+            let (packages, wasm, dispatched, refused_native) = settle(&bundled, load, start)
+                .unwrap_or_else(|(id, why)| {
                     eprintln!("Horizon: mod load refused: {id}: {why}; leaving it out didn't help");
                     horizon_client::logging::flush();
                     std::process::exit(1);
                 });
             let mut entries: std::collections::BTreeMap<_, _> = mods
                 .into_iter()
-                .chain(wasm_mods)
+                .chain(wasm.publish())
                 .map(|entry| (entry.fields().id, entry))
                 .collect();
             let mods: Vec<_> = dispatched
@@ -413,7 +413,7 @@ pub fn main_with(
                 .collect();
             native.refuse(&refused_native);
             mod_api::__private::install(mods.into());
-            (packages, wasm)
+            (packages, ())
         },
         horizon_client::entry::CodeRuntime {
             refusal: |id| {

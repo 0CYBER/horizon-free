@@ -795,7 +795,7 @@ fn loader_refuses_poi_registration_before_unsupported_metadata_can_run() {
         let module = guest(*mod_api::wire::LAYOUT, &body);
         let manifest = horizon_mod_package::manifest::Manifest::parse(&format!("id = 'poi_probe'\nname = 'POI probe'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[wasm]\nsha512 = '{}'\ntoolchain = 'test'\nbuilt_with = 'test'\n", "a".repeat(128))).unwrap();
         let loaded = crate::load(&std, vec![crate::WasmPackage { manifest, module }]);
-        assert!(loaded.mods.is_empty());
+        assert!(loaded.members.is_empty());
         assert_eq!(loaded.refused.len(), 1);
         assert!(
             loaded.refused[0]
@@ -829,9 +829,8 @@ fn loader_initializes_and_installs_a_wasm_entry() {
         let manifest = horizon_mod_package::manifest::Manifest::parse(&format!("id = 'roundtrip'\nname = 'Roundtrip'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[wasm]\nsha512 = '{}'\ntoolchain = 'test'\nbuilt_with = 'test'\n", "a".repeat(128))).unwrap();
         let loaded = crate::load(&std, vec![crate::WasmPackage { manifest, module }]);
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
-        assert_eq!(loaded.mods[0].fields().id, "roundtrip");
-        assert_eq!(loaded.manifests[0].id, "roundtrip");
+        assert_eq!(loaded.members.len(), 1);
+        assert_eq!(loaded.members[0].manifest.id, "roundtrip");
         let inventory: Vec<_> = ["native", "roundtrip", "content"]
             .into_iter()
             .map(|id| {
@@ -845,8 +844,9 @@ fn loader_initializes_and_installs_a_wasm_entry() {
                 )
             })
             .collect();
-        crate::initialize_modules(&loaded.modules, &inventory);
-        let echoed: Vec<mod_api::PackageInfo> = loaded.modules[0]
+        loaded.initialize(&inventory).unwrap();
+        let echoed: Vec<mod_api::PackageInfo> = loaded.members[0]
+            .module
             .call(
                 CallClass::Hook,
                 Frame::default(),
@@ -860,6 +860,7 @@ fn loader_initializes_and_installs_a_wasm_entry() {
             echoed.iter().map(|p| p.id()).collect::<Vec<_>>(),
             ["native", "roundtrip", "content"]
         );
+        assert_eq!(loaded.into_mods()[0].fields().id, "roundtrip");
     })
 }
 

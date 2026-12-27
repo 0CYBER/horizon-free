@@ -58,9 +58,9 @@ fn real_library_dependency() {
         assert!(refused.refused.iter().any(|(_, r)| matches!(r, horizon_mod_wasm::Refusal::LinkedAgainst { dependency } if dependency == "wasm_test_library")));
         let loaded = load(&std::fs::read(std).unwrap(), packages);
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 3);
+        assert_eq!(loaded.manifests().len(), 3);
         loaded.initialize(&infos).unwrap();
-        mod_api::testing::with_mods(loaded.mods.into(), || {
+        mod_api::testing::with_mods(loaded.into_mods().into(), || {
             mod_api::__private::install_parts(
                 mod_api::__private::mods(),
                 &mod_api::__private::part_tests::rule_schema(),

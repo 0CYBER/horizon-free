@@ -225,8 +225,7 @@ fn run(wasm: bool) {
         vec!["runtime_probe".into()],
         vec![],
     )];
-    // Retain the loaded code for the entire registration and host dispatch lifetime.
-    let mut loaded = wasm.then(|| {
+    if wasm {
         use horizon_mod_package::manifest::Package;
         let path = std::path::PathBuf::from(std::env::var_os("HORIZON_WASM_FIXTURE").unwrap());
         let manifest = Package::read(&path).unwrap().manifest;
@@ -247,10 +246,7 @@ fn run(wasm: bool) {
         );
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&inventory).unwrap();
-        loaded
-    });
-    if let Some(loaded) = &mut loaded {
-        entries.append(&mut loaded.mods);
+        entries.extend(loaded.into_mods());
     }
     api_values::install_test_platform();
     mod_platform::__private::install_packages(&inventory, &[]);

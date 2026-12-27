@@ -747,7 +747,7 @@ fn compiled_wasm_bulk_files_use_actual_game_filesystem_roots() {
             );
             assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
             loaded.initialize(&[info]).unwrap();
-            let mods: mod_api::Mods = loaded.mods.into();
+            let mods: mod_api::Mods = loaded.into_mods().into();
             mod_platform::testing::with_mods(mods.clone(), || {
                 crate::game::api_values::install_parts(&mods).unwrap();
                 let base = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());

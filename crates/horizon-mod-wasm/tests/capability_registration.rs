@@ -70,7 +70,7 @@ fn with_guest(conflict: Option<&str>, f: impl FnOnce() + Send) {
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
         loaded.initialize(&infos).unwrap();
         let mut mods = vec![ModEntry::new("earlier_capabilities", Box::new(Earlier))];
-        mods.extend(loaded.mods);
+        mods.extend(loaded.into_mods());
         mods.push(ModEntry::new("later_capabilities", Box::new(Later)));
         mod_api::testing::with_mods(mods.into(), f);
     });

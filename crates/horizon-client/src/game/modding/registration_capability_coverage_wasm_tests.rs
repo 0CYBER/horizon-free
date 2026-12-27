@@ -42,7 +42,7 @@ fn run() {
             vec![],
         ),
     ];
-    let mut loaded = horizon_mod_wasm::load(
+    let loaded = horizon_mod_wasm::load(
         &std::fs::read(std::env::var_os("HORIZON_WASM_STD").unwrap()).unwrap(),
         vec![horizon_mod_wasm::WasmPackage {
             manifest,
@@ -54,7 +54,7 @@ fn run() {
     api_values::install_test_platform();
     mod_platform::__private::install_packages(&inventory, &[]);
     mods::install_registration_data(&root).unwrap();
-    let entries = std::mem::take(&mut loaded.mods);
+    let entries = loaded.into_mods();
     mod_platform::testing::with_mods(entries.into(), || {
         mod_platform::__private::part_tests::install_parts_fixture(mod_api::__private::mods())
             .unwrap();

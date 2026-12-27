@@ -81,7 +81,7 @@ pub(super) fn wasm_mods_beside(probe: Option<&str>) -> Vec<mod_api::ModEntry> {
         }],
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-    assert_eq!(loaded.mods.len(), 1);
+    assert_eq!(loaded.manifests().len(), 1);
     let mut infos = vec![info];
     infos.extend(probe.map(|id| {
         mod_api::PackageInfo::new(
@@ -94,7 +94,7 @@ pub(super) fn wasm_mods_beside(probe: Option<&str>) -> Vec<mod_api::ModEntry> {
         )
     }));
     loaded.initialize(&infos).unwrap();
-    loaded.mods
+    loaded.into_mods()
 }
 
 #[test]

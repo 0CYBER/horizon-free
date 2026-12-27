@@ -111,7 +111,7 @@ fn dispatch(role: ExecutionRole, wasm: bool) {
     let selected = creative_package(scratch.path());
     let content = package_info(fixture::PACKAGE, "1.0.0", PackageKind::Content);
     let mut code = package_info("native_creative_catalog_probe", "1.0.0", PackageKind::Code);
-    let mut loaded = wasm.then(|| {
+    let entries = if wasm {
         let path = PathBuf::from(env::var_os("HORIZON_WASM_FIXTURE").unwrap());
         let manifest = Package::read(&path).unwrap().manifest;
         code = package_info(&manifest.id, &manifest.version, PackageKind::Code);
@@ -123,12 +123,9 @@ fn dispatch(role: ExecutionRole, wasm: bool) {
             }],
         );
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
+        assert_eq!(loaded.manifests().len(), 1);
         loaded.initialize(&[code.clone(), content.clone()]).unwrap();
-        loaded
-    });
-    let entries = if let Some(loaded) = &mut loaded {
-        std::mem::take(&mut loaded.mods)
+        loaded.into_mods()
     } else {
         vec![ModEntry::new(
             "native_creative_catalog_probe",

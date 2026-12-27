@@ -197,8 +197,8 @@ fn generated_mixed_outputs_cross_real_guest_boundary() {
             }],
         );
         assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
-        assert_eq!(loaded.mods.len(), 1);
+        assert_eq!(loaded.manifests().len(), 1);
         loaded.initialize(&[info]).unwrap();
-        matrix(loaded.mods.into_iter().next().unwrap());
+        matrix(loaded.into_mods().into_iter().next().unwrap());
     });
 }

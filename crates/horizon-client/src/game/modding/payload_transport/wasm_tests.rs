@@ -133,7 +133,7 @@ fn compiled_guest_runs_in_actual_game_roots_on_guest_stack() {
     );
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     loaded.initialize(&[info]).unwrap();
-    let mut mods = loaded.mods;
+    let mut mods = loaded.into_mods();
     mods.push(ModEntry::new("raw_probe", Box::new(Native)));
     // A megabyte through a debug-built host on a loaded runner can pass a hook's 100 ms; this
     // checks where the guest runs and what it publishes, not how fast. Each case has its process.
