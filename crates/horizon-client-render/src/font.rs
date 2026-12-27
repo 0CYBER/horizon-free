@@ -426,6 +426,17 @@ struct FontSet {
     /// `glyphsByWidth` for obfuscated text (built on first use), by `ceil(advance)`.
     by_width: Option<HashMap<i32, Vec<char>>>,
 }
+
+impl FontSet {
+    fn glyph_cache(&mut self, non_fishy: bool) -> &mut crate::fast_hash::FxHashMap<char, Glyph> {
+        if non_fishy {
+            &mut self.non_fishy
+        } else {
+            &mut self.glyphs
+        }
+    }
+}
+
 /// The atlas region glyphs are rasterized into, filled in rows.
 struct Region {
     cursor: (u32, u32),
@@ -1804,6 +1815,19 @@ impl Font {
     }
     /// The first active provider's glyph, else the missing glyph.
     fn glyph_of(&self, id: &str, c: char) -> Glyph {
+        self.cached_glyph(id, c, false)
+    }
+    /// `FontSet.getRandomGlyph`'s `SelectedGlyphs.nonFishy`: the glyph of the first provider whose
+    /// advance is not fishy, else the missing glyph. A character whose first glyph is fine has
+    /// the same one for both.
+    fn glyph_non_fishy(&self, id: &str, c: char) -> Glyph {
+        let any = self.glyph_of(id, c);
+        if !fishy_advance(any.advance) {
+            return any;
+        }
+        self.cached_glyph(id, c, true)
+    }
+    fn cached_glyph(&self, id: &str, c: char, non_fishy: bool) -> Glyph {
         let mut cache = self.loaded();
         let Cache {
             sets,
@@ -1817,11 +1841,11 @@ impl Font {
         let Some((_, set)) = sets.iter_mut().find(|(k, _)| k == id) else {
             return self.missing;
         };
-        if let Some(g) = set.glyphs.get(&c) {
+        if let Some(g) = set.glyph_cache(non_fishy).get(&c) {
             return *g;
         }
         let was_full = std::mem::replace(&mut region.full, false);
-        let found = self.resolve(set, region, strips, unihex, c, false);
+        let found = self.resolve(set, region, strips, unihex, c, non_fishy);
         // No room: the missing glyph for now, not remembered, so the
         // character is tried again once `begin_frame` cleared the region.
         let overflowed = std::mem::replace(&mut region.full, was_full);
@@ -1830,40 +1854,7 @@ impl Font {
             return self.missing;
         }
         let glyph = found.unwrap_or(self.missing);
-        set.glyphs.insert(c, glyph);
-        glyph
-    }
-    /// `FontSet.getRandomGlyph`'s `SelectedGlyphs.nonFishy`: the glyph of the first provider whose
-    /// advance is not fishy, else the missing glyph. A character whose first glyph is fine has
-    /// the same one for both.
-    fn glyph_non_fishy(&self, id: &str, c: char) -> Glyph {
-        let any = self.glyph_of(id, c);
-        if !fishy_advance(any.advance) {
-            return any;
-        }
-        let mut cache = self.loaded();
-        let Cache {
-            sets,
-            region,
-            strips,
-            unihex,
-            ..
-        } = &mut *cache;
-        let Some((_, set)) = sets.iter_mut().find(|(k, _)| k == id) else {
-            return self.missing;
-        };
-        if let Some(g) = set.non_fishy.get(&c) {
-            return *g;
-        }
-        let was_full = std::mem::replace(&mut region.full, false);
-        let found = self.resolve(set, region, strips, unihex, c, true);
-        let overflowed = std::mem::replace(&mut region.full, was_full);
-        region.full |= overflowed;
-        if overflowed {
-            return self.missing;
-        }
-        let glyph = found.unwrap_or(self.missing);
-        set.non_fishy.insert(c, glyph);
+        set.glyph_cache(non_fishy).insert(c, glyph);
         glyph
     }
     fn resolve(
