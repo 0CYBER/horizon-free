@@ -1451,7 +1451,9 @@ pub fn carry(
         } else {
             None
         };
-        let off = keep && recipe_off(&name, &bytes, facts, loaded);
+        let off = keep
+            && (recipe_off(&name, &bytes, facts, loaded)
+                || renamed && recipe_never_read(&name, facts));
         if off {
             report.recipes_off.push(name.clone());
         }
@@ -2192,16 +2194,31 @@ fn recipe_off(
         return false;
     }
     let prefix = format!("{ns}:");
-    let ran = |f: &&Facts| {
-        f.recipes
-            .range(prefix.clone()..)
+    let of_mod = facts.and_then(|f| f.recipes.as_ref()).filter(|r| {
+        r.range(prefix.clone()..)
             .next()
             .is_some_and(|(k, _)| k.starts_with(&prefix))
-    };
-    match facts.filter(ran) {
-        Some(f) => !f.recipes.contains_key(&format!("{prefix}{path}")),
+    });
+    match of_mod {
+        Some(r) => !r.contains_key(&format!("{prefix}{path}")),
         None => !crate::lithostitched::conditions_pass(&recipe, loaded),
     }
+}
+
+/// A recipe of `data/<mod>/recipes/`, 1.20's folder, in a mod the oracle ran: 1.21 reads only
+/// `recipe/`, so the real game has none of them unless the oracle says otherwise.
+fn recipe_never_read(name: &str, facts: Option<&Facts>) -> bool {
+    let (Some(facts), Some(("data", ns, rest))) = (facts, split(name)) else {
+        return false;
+    };
+    let (Some(recipes), Some(path)) = (
+        &facts.recipes,
+        rest.strip_prefix("recipe/")
+            .and_then(|r| r.strip_suffix(".json")),
+    ) else {
+        return false;
+    };
+    facts.namespaces.contains(ns) && !recipes.contains_key(&format!("{ns}:{path}"))
 }
 
 /// The items a recipe makes, from every output key the machine converter reads
@@ -4949,6 +4966,53 @@ mod tests {
         assert!(!defined(&out, "look"));
         assert!(!defined(&out, "shard"));
         assert!(defined(&out, "left") && defined(&out, "right"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A recipe left in 1.20's `recipes/` folder is carried under 1.21's name, but not where the
+    /// oracle ran the mod and the real game never read it.
+    #[test]
+    fn a_recipe_in_the_old_folder_is_left_out_when_the_oracle_never_loaded_it() {
+        let dir = temp_dir("old-recipe-folder");
+        let jar = dir.join("bench.jar");
+        let recipe = br##"{"type": "minecraft:crafting_shapeless", "ingredients": [{"item": "minecraft:stick"}], "result": {"id": "minecraft:stone", "count": 1}}"##;
+        write_jar(&jar, &[("data/example/recipes/saw.json", recipe)]);
+        let info = crate::jar::JarInfo {
+            mod_id: "example".into(),
+            ..Default::default()
+        };
+        let pack = Pack {
+            loaded: &|_| true,
+            mods: &|_| false,
+        };
+        let carried = |facts: Option<Value>| {
+            let facts: Option<Facts> = facts.map(|f| serde_json::from_value(f).unwrap());
+            let out = dir.join("out");
+            let conventions = BTreeMap::new();
+            let report = carry(
+                &jar,
+                &info,
+                &out,
+                facts.as_ref(),
+                &|_| true,
+                &pack,
+                &conventions,
+            );
+            let kept = out.join("carry/data/example/recipe/saw.json").exists();
+            assert_eq!(report.unwrap().recipes_off.is_empty(), kept);
+            kept
+        };
+        assert!(carried(None));
+        // The namespace may have recipes only, with no block or item of its own.
+        let facts = |namespace: &str, recipes: Value| json!({"namespaces": [namespace], "blocks": {}, "items": {}, "recipes": recipes});
+        assert!(!carried(Some(facts("example", json!({})))));
+        assert!(!carried(Some(facts("example", json!({"other:saw": {}})))));
+        assert!(carried(Some(facts("example", json!({"example:saw": {}})))));
+        // Facts of another mod, and facts that don't list recipes, say nothing about this one.
+        assert!(carried(Some(facts("other", json!({})))));
+        assert!(carried(Some(
+            json!({"namespaces": ["example"], "blocks": {}, "items": {}})
+        )));
         fs::remove_dir_all(&dir).unwrap();
     }
 
