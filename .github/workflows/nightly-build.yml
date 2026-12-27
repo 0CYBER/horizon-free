@@ -280,8 +280,57 @@ jobs:
           path: dist/ephemeral.pub
           retention-days: 3
 
+  mod-baseline:
+    name: Save previous Nightly index
+    needs: pick
+    # A rerun must never replace the original baseline after publication.
+    if: github.run_attempt == '1' && needs.pick.outputs.build == 'true' && needs.pick.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/ci/nightly-mod-worker/snapshot.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Capture the current Nightly before publication rotates it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/ci/nightly-mod-worker/snapshot.sh "$RUNNER_TEMP/mod-baseline" "$GITHUB_REPOSITORY"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mod-baseline-index
+          path: ${{ runner.temp }}/mod-baseline
+          if-no-files-found: error
+          retention-days: 3
+
+  mod-compatibility:
+    name: Published native mod compatibility (advisory)
+    needs: [pick, sdk-index, sign, mod-baseline]
+    if: >-
+      !cancelled() && needs.pick.result == 'success' && needs.sdk-index.result == 'success' && needs.sign.result == 'success' &&
+      (needs.pick.outputs.dry_run == 'true' || needs.mod-baseline.outputs.artifact != '')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/nightly-mod-compat.yml
+    with:
+      candidate: nightly-${{ needs.pick.outputs.date }}-${{ needs.pick.outputs.short }}
+      commit: ${{ needs.pick.outputs.sha }}
+      smoke: ${{ needs.pick.outputs.dry_run == 'true' }}
+
   publish:
-    needs: [pick, build, sdk-index, sign]
+    needs: [pick, build, sdk-index, sign, mod-baseline]
+    # Wait for the snapshot attempt so it can read the previous tag. Neither
+    # its outcome nor the advisory build results affect publication.
+    if: >-
+      !cancelled() && needs.pick.result == 'success' && needs.build.result == 'success' &&
+      needs.sdk-index.result == 'success' && needs.sign.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -434,7 +483,7 @@ jobs:
     # A dry run's own nightly/dry-run-<run id>-<attempt> branch goes when the run ends, failed or cancelled too: that
     # exact name, which `pick` reports right after pushing it, and only if it carries this run's id. Never in a real
     # run, and never a pattern.
-    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, publish, answer]
+    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, mod-baseline, mod-compatibility, publish, answer]
     if: always() && needs.pick.outputs.dry_run == 'true' && needs.pick.outputs.pushed != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5

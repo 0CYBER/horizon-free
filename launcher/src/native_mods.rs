@@ -336,7 +336,13 @@ pub fn log_path() -> PathBuf {
 /// the old file's contents.
 pub fn clear_log() -> Result<(), String> {
     fs::create_dir_all(root()).map_err(|e| e.to_string())?;
-    fs::write(log_path(), "").map_err(|e| format!("{}: {e}", log_path().display()))
+    fs::write(log_path(), "").map_err(|e| format!("{}: {e}", log_path().display()))?;
+    if let Err(error) = fs::remove_dir_all(root().join("compile-diagnostics")) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            log_warning(&error.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// Starts a build attempt's log from the window: [`clear_log`] under the build lease, so a
@@ -3031,6 +3037,25 @@ fn pipeline(
             .map(|b| {
                 let own = found.error.as_ref().unwrap_or(&e);
                 let why = culprit::reason(own, &b.manifest.id);
+                // A successful retry still needs the compiler error for the
+                // Nightly comparison. Attribute it only to a single culprit.
+                let id = &b.manifest.id;
+                let can_record = failed.len() == 1
+                    && (1..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_');
+                if let Some(diagnostic) =
+                    can_record.then(|| culprit::compile_excerpt(own)).flatten()
+                {
+                    // A successful retry can add arbitrarily much output to build.log.
+                    let dir = root().join("compile-diagnostics");
+                    if let Err(error) = fs::create_dir_all(&dir)
+                        .and_then(|()| fs::write(dir.join(format!("mod-{id}")), diagnostic))
+                    {
+                        log_warning(&error.to_string());
+                    }
+                }
                 LeftOut::new(b, isolate::Why::DidNotBuild(Some(why)))
             })
             .collect();

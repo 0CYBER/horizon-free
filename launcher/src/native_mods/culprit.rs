@@ -357,6 +357,18 @@ pub(super) fn code_only(error: &str) -> bool {
     errors.in_code && !errors.elsewhere && !errors.computer
 }
 
+/// A bounded source diagnostic without preceding Cargo output.
+pub(super) fn compile_excerpt(error: &str) -> Option<String> {
+    let errors = Errors::of(error);
+    if !errors.in_code || errors.elsewhere || errors.computer {
+        return None;
+    }
+    let (message, location) = errors.kept.iter().find_map(|line| line.split_once('\n'))?;
+    let message: String = message.chars().take(3500).collect();
+    let location: String = location.chars().take(499).collect();
+    Some(format!("{message}\n{location}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +376,14 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+
+    #[test]
+    fn compile_excerpt_starts_with_the_error_after_cargo_output() {
+        let error = "error[E0308]: mismatched types\n --> src/lib.rs:4:9";
+        assert_eq!(compile_excerpt(error).as_deref(), Some(error));
+        let verbose = format!("warning: {}\n{error}", "x".repeat(5000));
+        assert_eq!(compile_excerpt(&verbose).as_deref(), Some(error));
+    }
 
     #[test]
     fn the_reason_says_who_has_to_fix_it() {

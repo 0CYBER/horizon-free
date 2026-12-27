@@ -1,0 +1,101 @@
+name: Nightly mod worker
+
+on:
+  # Exercise this workflow with public SDKs without calling the release workflow.
+  pull_request:
+    paths:
+      - '.github/workflows/nightly-mod-compat.yml'
+      - '.github/workflows/nightly-build.yml'
+      - 'tools/ci/nightly_mod_compat.py'
+      - 'tools/ci/nightly-mod-worker/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        default: ''
+      commit:
+        type: string
+        default: ''
+      smoke:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-mod-worker-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mod-compatibility:
+    name: Published native mod compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    continue-on-error: ${{ inputs.candidate != '' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.candidate != '' && !inputs.smoke
+        with:
+          name: mod-baseline-index
+          path: ${{ runner.temp }}/mod-compat/baseline-index
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.candidate != '' && !inputs.smoke
+        with:
+          name: sdk-index
+          path: ${{ runner.temp }}/mod-compat/candidate-index
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.candidate != '' && !inputs.smoke
+        with:
+          name: signature
+          path: ${{ runner.temp }}/mod-compat/candidate-signature
+      - name: Stage Nightly SDKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+          SHA: ${{ inputs.commit }}
+          MODE: ${{ (inputs.candidate == '' || inputs.smoke) && 'smoke' || 'live' }}
+        run: bash tools/ci/nightly-mod-worker/stage.sh "$RUNNER_TEMP/mod-compat" "$CANDIDATE" "$SHA" "$MODE"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: stable
+      - name: Build the launcher and isolated worker image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev patchelf
+          cargo build --locked --profile release --manifest-path launcher/Cargo.toml
+          context=$(mktemp -d)
+          trap 'rm -rf "$context"' EXIT
+          mkdir -p "$context/tools/ci"
+          cp tools/ci/nightly-mod-worker/Dockerfile research-lock.json launcher/target/release/horizon-launcher "$context/"
+          cp tools/lab.py "$context/tools/"
+          cp tools/ci/nightly_mod_compat.py "$context/tools/ci/"
+          docker build --build-arg WORKER_UID="$(id -u)" --build-arg WORKER_GID="$(id -g)" -t nightly-mod-worker "$context"
+      - name: Build published packages against both SDKs
+        env:
+          DRY_RUN: ${{ inputs.candidate == '' || inputs.smoke }}
+        run: |
+          root="$RUNNER_TEMP/mod-compat"
+          baseline=$(cat "$root/baseline")
+          candidate=$(cat "$root/candidate")
+          limit=()
+          proof=()
+          if [[ "$DRY_RUN" == true ]]; then limit=(--limit 5); proof=(--require-built); fi
+          # The coordinator stages verified packages. Only fresh disposable
+          # containers call native-build, with read-only inputs and no runner credentials.
+          if python3 -m tools.ci.nightly_mod_compat run \
+              --launcher "$PWD/launcher/target/release/horizon-launcher" \
+              --sdk-mirror "$root/mirror" --worker-image nightly-mod-worker \
+              --baseline "$baseline" --candidate "$candidate" "${limit[@]}" > "$root/result.json" 2> "$root/worker.log"; then
+            python3 -m tools.ci.nightly_mod_compat summary "$root/result.json" "${proof[@]}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 -m tools.ci.nightly_mod_compat failure-summary "$root/worker.log" >> "$GITHUB_STEP_SUMMARY"
+            echo '::warning::The isolated mod check did not return a complete report.'
+            exit 1
+          fi

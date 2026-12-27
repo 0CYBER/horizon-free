@@ -848,6 +848,45 @@ commit's `git archive`, signed with the builds in `SHA256SUMS`; and `nightly.py 
 `nightly/build-*` branch (7 days each), because native mods pin a Nightly's commit and the launcher downloads that
 commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)).
 
+### Published native mod compatibility
+
+Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After signing,
+the advisory job uses that snapshot to compare the previous Nightly's SDK with the candidate's Linux x86-64
+client SDK. It takes one snapshot of the launcher-verified registry. For each listed native mod it uses the
+launcher's normal install and dependency selection on the baseline. It copies that installation before
+building, so both builds see the same package version and dependencies. Each installed package must match
+a version and checksum from the starting snapshot. The launcher's installer filters packages by its compiled
+game version, so the report leaves comparisons across Minecraft versions inconclusive. The launcher verifies
+the SDK signatures and runs its usual native build and fit checks. The worker never starts the game. Its
+temporary launcher home contains only the metadata needed to compile.
+
+The Actions job summary names mods that built on the baseline and then reported a compiler error or a fit
+refusal on the candidate. If a required dependency failed, the summary includes the dependency chain.
+When a partial build succeeds after the launcher identifies one mod that failed to compile, the report
+includes the compiler error it recorded for that mod.
+The report separates exact-build packages and baseline failures from inconclusive comparisons, including
+toolchain failures and timeouts. It processes native projects in descending order of registry downloads, with
+ties sorted by mod ID. The coverage count shows how many projects fit in the time budget. A dry run samples
+five projects against the previous published SDK twice, exercising the worker with a real signed SDK.
+Mods that need to compile patches against the game's source also require that source to be pinned in the
+signed releases list. A candidate with no source pin can still be checked for fit, but an attempted patch
+build on it is inconclusive until the source is pinned.
+For a worker-only dry run, dispatch `nightly-mod-compat.yml`. It uses the signed public SDK and can run on a fork.
+Changes to the worker or its workflows run the same smoke test directly on the pull request, without starting
+the Nightly release workflow.
+
+The coordinator installs packages without building them. Every build attempt runs in a fresh non-root
+container on a disposable GitHub-hosted runner. The image contains the launcher and its verified Rust
+toolchain. The SDK mirror and staged packages are mounted read only. Each attempt gets its own writable
+launcher home and compiler caches, including when the smoke test uses the same SDK twice. The worker can
+reach public dependency hosts and has no checkout, GitHub token, release keys or writable host mounts.
+The report is a triage aid because package code can influence logs and results in its own build container.
+Publication waits for the baseline snapshot attempt and the existing release prerequisites. It can proceed
+while the advisory builds run, and the report may arrive after the release. The advisory job has a 100-minute
+timeout including setup once the job starts. The publishing job uses only its existing release inputs.
+The first attempt captures the baseline. Retry the compatibility job to reuse that snapshot. A live comparison
+requires a baseline with a different SDK commit from the candidate.
+
 ### Trusted reviewers
 
 One list, `.github/trusted-reviewers.txt`, governs two things for the people on it (kacpherek, rdbtCVS and

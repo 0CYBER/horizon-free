@@ -266,6 +266,14 @@ def polytone_gate_bypasses(game, nightly_build):
         if "build" not in gate["needs"]:
             problems.append(f"{name} doesn't need build")
         condition = "".join(str(gate.get("if", "")).split())
+        if name == "publish" and "mod-baseline" in gate["needs"]:
+            # The advisory scan can fail, but every release prerequisite must
+            # succeed. Require a plain conjunction so an OR cannot bypass it.
+            required = {"pick", "build", "sdk-index", "sign"}
+            expected = {"!cancelled()", *(f"needs.{job}.result=='success'" for job in required)}
+            if set(gate["needs"]) != required | {"mod-baseline"} or set(condition.split("&&")) != expected:
+                problems.append("publish does not require successful release prerequisites")
+            continue
         problems += [f"{name} runs on {status}" for status in ("always()", "cancelled()", "failure()") if status in condition]
     return problems
 
@@ -747,6 +755,37 @@ class ConcurrencyTests(unittest.TestCase):
                          "${{ inputs.request && format(' (request {0})', inputs.request) || '' }}"
                          "${{ inputs.base && format(' on {0}', inputs.base) || '' }}"
                          "${{ inputs.off_main && ' (off main)' || '' }}")
+
+    def test_pr_mod_smoke_uses_public_inputs_without_a_release_job(self):
+        build = yaml.safe_load(self.build)
+        worker = yaml.safe_load((WORKFLOWS / "nightly-mod-compat.yml").read_text())
+        self.assertNotIn("pull_request", build[True])
+        self.assertNotIn("mod_compat_smoke", build[True]["workflow_dispatch"]["inputs"])
+        self.assertEqual(set(worker[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
+        self.assertEqual(worker["permissions"], {"contents": "read"})
+        self.assertEqual(set(worker["jobs"]), {"mod-compatibility"})
+        caller = build["jobs"]["mod-compatibility"]
+        self.assertEqual(caller["uses"], "./.github/workflows/nightly-mod-compat.yml")
+        self.assertNotIn("secrets", caller)
+        job = worker["jobs"]["mod-compatibility"]
+        for step in job["steps"]:
+            if "download-artifact@" in step.get("uses", ""):
+                self.assertEqual(step["if"], "inputs.candidate != '' && !inputs.smoke")
+        self.assertIn("inputs.candidate == ''", job["steps"][-1]["env"]["DRY_RUN"])
+        self.assertIn("--require-built", job["steps"][-1]["run"])
+
+    def test_publishing_waits_for_the_baseline_snapshot_without_waiting_for_mod_builds(self):
+        jobs = yaml.safe_load(self.build)["jobs"]
+
+        def prerequisites(name):
+            needs = jobs[name].get("needs", [])
+            if isinstance(needs, str):
+                needs = [needs]
+            return set(needs).union(*(prerequisites(dep) for dep in needs))
+
+        self.assertIn("mod-baseline", prerequisites("publish"))
+        self.assertIn("mod-baseline", prerequisites("mod-compatibility"))
+        self.assertNotIn("mod-compatibility", prerequisites("publish"))
 
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
         runs = [
