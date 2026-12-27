@@ -1103,57 +1103,37 @@ pub fn route(shared: &Arc<Shared>, request: &Request) -> Response {
         ("POST", "/api/v1/whitelist/remove") => {
             admin::act(shared, Action::WhitelistRemove, &request.body)
         }
-        ("DELETE", "/api/v1/backups") => {
+        ("DELETE", "/api/v1/backups") | ("GET", "/api/v1/backups/download") => {
             let name = request.param("name").unwrap_or_default();
             let config = match Config::load(&shared.dir) {
                 Ok(config) => config,
                 Err(e) => return Response::error(409, &e),
             };
+            let missing =
+                || Response::error(404, "no such backup (`GET /api/v1/backups` lists them)");
             let backups = match backup::checked_directory(&shared.dir, &config) {
                 Ok(Some(backups)) => backups,
-                Ok(None) => {
-                    return Response::error(
-                        404,
-                        "no such backup (`GET /api/v1/backups` lists them)",
-                    );
-                }
+                Ok(None) => return missing(),
                 Err(e) => return Response::error(409, &e),
             };
             if !backup::list_in(&backups).iter().any(|b| b.name == name) {
-                return Response::error(404, "no such backup (`GET /api/v1/backups` lists them)");
+                return missing();
             }
-            match std::fs::remove_file(backups.join(name)) {
-                Ok(()) => {
-                    crate::supervisor::note(
-                        shared,
-                        "INFO",
-                        &format!("Control API: deleted the backup {name}"),
-                    );
-                    Response::json(200, &json!({ "name": name }))
+            if request.method == "DELETE" {
+                match std::fs::remove_file(backups.join(name)) {
+                    Ok(()) => {
+                        crate::supervisor::note(
+                            shared,
+                            "INFO",
+                            &format!("Control API: deleted the backup {name}"),
+                        );
+                        Response::json(200, &json!({ "name": name }))
+                    }
+                    Err(e) => Response::error(409, &e.to_string()),
                 }
-                Err(e) => Response::error(409, &e.to_string()),
+            } else {
+                Response::file(backups.join(name), name)
             }
-        }
-        ("GET", "/api/v1/backups/download") => {
-            let name = request.param("name").unwrap_or_default();
-            let config = match Config::load(&shared.dir) {
-                Ok(config) => config,
-                Err(e) => return Response::error(409, &e),
-            };
-            let backups = match backup::checked_directory(&shared.dir, &config) {
-                Ok(Some(backups)) => backups,
-                Ok(None) => {
-                    return Response::error(
-                        404,
-                        "no such backup (`GET /api/v1/backups` lists them)",
-                    );
-                }
-                Err(e) => return Response::error(409, &e),
-            };
-            if !backup::list_in(&backups).iter().any(|b| b.name == name) {
-                return Response::error(404, "no such backup (`GET /api/v1/backups` lists them)");
-            }
-            Response::file(backups.join(name), name)
         }
         ("GET", "/api/v1/crash-reports") => {
             let list: Vec<Value> = crash_reports(&shared.dir)
