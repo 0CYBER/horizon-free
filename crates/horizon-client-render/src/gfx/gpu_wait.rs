@@ -72,7 +72,7 @@ impl Drop for FinishOnDrop {
 }
 
 /// Repeats `wait`, given a slice's length, while it times out and `limit` isn't over.
-fn in_slices(
+pub(super) fn in_slices(
     limit: Duration,
     mut wait: impl FnMut(Duration) -> Result<(), wgpu::PollError>,
 ) -> Result<(), wgpu::PollError> {
