@@ -515,10 +515,15 @@ pub mod tests {
         }
     }
 
-    #[test]
-    pub(crate) fn a_players_items_are_their_inventory_and_each_index_takes_only_what_fits_there() {
+    #[cfg(test)]
+    fn start_item_test() {
         install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
         game_thread();
+    }
+
+    #[test]
+    pub(crate) fn a_players_items_are_their_inventory_and_each_index_takes_only_what_fits_there() {
+        start_item_test();
         let entity = |id| EntityRef::new(WorldEpoch::new(1), id);
         let helmet = || stack("minecraft:iron_helmet", 1, 0);
         let mut player = player_world(Some(stack("minecraft:stick", 60, 0)));
@@ -579,8 +584,7 @@ pub mod tests {
     #[test]
     pub(crate) fn an_entitys_items_come_from_its_types_provider_and_none_outside_the_level_in_place()
      {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let entity = |id| EntityRef::new(WorldEpoch::new(1), id);
         let mut player = player_world(None);
         let host: &mut dyn ServerHost = &mut player;
@@ -848,8 +852,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn an_item_handler_writes_its_stack_back_where_it_lives_splitting_one_off() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut player = player_world(Some(stack("test:pouch", 2, 0)));
         // Aborted, nothing changes.
         let host: &mut dyn ServerHost = &mut player;
@@ -969,8 +972,7 @@ pub mod tests {
 
     #[test]
     fn item_storage_wraps_item_items_slots_and_moves_by_kind() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut player = player_world(Some(stack("test:case", 1, 103)));
         player
             .level
@@ -1014,8 +1016,7 @@ pub mod tests {
 
     #[test]
     fn a_committed_item_storage_write_splits_one_from_a_stack() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut player = player_world(Some(stack("test:case", 2, 105)));
         let host: &mut dyn ServerHost = &mut player;
         let storage = HAND.capability(host, &ITEM_STORAGE).unwrap();
@@ -1107,8 +1108,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn an_items_energy_moves_through_its_place_and_a_charged_one_splits_off_its_stack() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let slot = ItemPlace::PlayerSlot { player: 1, slot: 9 };
         let mut player = player_world(Some(stack("test:cell", 2, 600)));
         player_mut(&mut player)
@@ -1241,8 +1241,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn a_stack_inside_an_item_and_a_mods_place_are_reached_through_their_handlers() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut player = player_world(Some(stack("test:bag", 1, 1)));
         player_mut(&mut player)
             .slots
@@ -1320,8 +1319,7 @@ pub mod tests {
     #[test]
     pub(crate) fn a_move_takes_what_the_filter_accepts_up_to_max_and_leaves_what_the_target_refuses()
      {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let sticks = |n| Some(stack("minecraft:stick", n, 0));
         let apples = Some(stack("minecraft:apple", 3, 0));
         let mut world = two_chests([sticks(5), apples, sticks(4)]);
@@ -1352,8 +1350,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn move_resources_with_host_lets_the_filter_consult_host_state() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let sticks = |n| Some(stack("minecraft:stick", n, 0));
         let apples = Some(stack("minecraft:apple", 3, 0));
         let mut world = two_chests([sticks(5), apples, sticks(4)]);
@@ -1384,8 +1381,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn a_move_into_a_handler_answering_more_than_it_was_given_is_undone() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut world = two_chests([Some(stack("minecraft:stick", 5, 0)), None, None]);
         let host: &mut dyn ServerHost = &mut world;
         let from = here().capability(host, &ITEMS, FROM, None).unwrap();
@@ -1413,8 +1409,7 @@ pub mod tests {
     #[test]
     pub(crate) fn a_changed_component_is_an_exchange_of_one_that_splits_it_off_and_an_abort_puts_it_back()
      {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let sword = |count, damage| stack("minecraft:iron_sword", count, damage);
         let mut shelf_ = shelf([Some(sword(2, 0)), None, None]);
         let host: &mut dyn ServerHost = &mut shelf_;
@@ -1439,8 +1434,7 @@ pub mod tests {
     #[test]
     pub(crate) fn a_removed_default_component_is_recorded_in_the_patch_and_a_default_set_one_is_dropped()
      {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let shelf_ = shelf([None, None, None]);
         let host: &dyn Host = &shelf_;
         let sword = ItemResource::of(&stack("minecraft:iron_sword", 1, 0));
@@ -1573,8 +1567,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn a_write_that_cant_go_through_changes_nothing_and_no_item_is_made_or_lost() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let bread = |count| stack("minecraft:bread", count, 0);
         let stone = || Some(stack("minecraft:stone", 64, 0));
         // An output slot, as a furnace's, beside full ones: its iron comes out, but the bread
@@ -1646,8 +1639,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn a_truthful_handler_moving_one_per_call_is_moved_in_passes_and_never_named() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         // A slot that gives one item per extract and takes one per insert: the 3 apples come
         // out, and the 3 bread go in, one pass each.
         let mut shelf_ = shelf([Some(stack("minecraft:apple", 3, 0)), None, None]);
@@ -1682,8 +1674,7 @@ pub mod tests {
     #[test]
     pub(crate) fn an_item_handler_answering_more_than_it_was_asked_or_offered_moves_nothing_and_is_named()
      {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let apples = |count| stack("minecraft:apple", count, 0);
         let bread = stack("minecraft:bread", 1, 0);
         let mut shelf_ = shelf([Some(apples(10)), None, None]);
@@ -1701,8 +1692,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn a_change_inside_one_of_two_bags_splits_that_bag_off_whole() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         // Two bags in the hand, each holding an empty pouch.
         let mut player = player_world(Some(stack("test:bag", 2, 1)));
         let before = held_items(&player);
@@ -1720,8 +1710,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn an_aborted_write_inside_a_nested_item_puts_every_level_back() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         // The pouch in the bag in the hand is filled in a transaction that then aborts: the
         // bag and its pouch are as they were, and nothing was given.
         let mut player = player_world(Some(stack("test:bag", 2, 1)));
@@ -1741,8 +1730,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn an_aborted_inner_write_of_a_handler_inside_an_item_changes_nothing() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         // A case of one diamond and one stick in the hand: its stick is taken and two put in;
         // on the way it tries emptying its diamond slot in a transaction it aborts. The
         // diamond stays, and no item is made or lost.
@@ -1981,8 +1969,7 @@ pub mod tests {
 
     #[test]
     pub(crate) fn disabled_place_providers_refuse_reads_and_writes_and_resume() {
-        install_parts(&[], &crate::parts::tests::rule_schema(), |_| false).unwrap();
-        game_thread();
+        start_item_test();
         let mut player = player_world(None);
         let charm = ItemPlace::Mod {
             provider: "test:charms",
