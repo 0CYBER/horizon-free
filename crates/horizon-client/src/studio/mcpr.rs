@@ -437,25 +437,25 @@ impl McprWriter {
         self.metadata.duration = duration_ms;
 
         let part = sibling(&self.dest_path, "mcpr.part");
-        match self.package(&part) {
-            Ok(()) => {
-                let _ = fs::remove_file(&self.temp_tmcpr_path);
-                let _ = fs::remove_file(&self.temp_meta_path);
-                if let Some(path) = &self.temp_configuration_path {
-                    let _ = fs::remove_file(path);
-                }
-                Ok(self.dest_path.clone())
-            }
-            Err(e) => {
-                let _ = fs::remove_file(&part);
-                Err(io::Error::new(
-                    e.kind(),
-                    format!(
-                        "could not finish the recording ({e}); its packets are kept in {}",
-                        self.temp_tmcpr_path.display()
-                    ),
-                ))
-            }
+        self.package(&part).map_err(|e| {
+            let _ = fs::remove_file(&part);
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "could not finish the recording ({e}); its packets are kept in {}",
+                    self.temp_tmcpr_path.display()
+                ),
+            )
+        })?;
+        self.remove_temp_files();
+        Ok(self.dest_path.clone())
+    }
+
+    fn remove_temp_files(&self) {
+        let _ = fs::remove_file(&self.temp_tmcpr_path);
+        let _ = fs::remove_file(&self.temp_meta_path);
+        if let Some(path) = &self.temp_configuration_path {
+            let _ = fs::remove_file(path);
         }
     }
 
@@ -538,11 +538,7 @@ impl Drop for McprWriter {
         // for a later recovery (see the type's doc).
         if self.packet_count == 0 && self.temp_tmcpr_path.exists() {
             self.writer = None;
-            let _ = fs::remove_file(&self.temp_tmcpr_path);
-            let _ = fs::remove_file(&self.temp_meta_path);
-            if let Some(path) = &self.temp_configuration_path {
-                let _ = fs::remove_file(path);
-            }
+            self.remove_temp_files();
         }
     }
 }
