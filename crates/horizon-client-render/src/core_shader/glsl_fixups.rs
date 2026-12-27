@@ -14,7 +14,6 @@ const MAX_LEN: usize = 1024 * 1024;
 const SCAN_BUDGET: usize = 64 << 20;
 
 /// `text` with the rewrites, where they apply; anything they can't follow is left as it was.
-#[cfg(test)]
 pub(super) fn fixups(text: &str) -> String {
     fixups_mapped(text).0
 }

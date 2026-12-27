@@ -431,6 +431,12 @@ fn strip_null_directives(text: &str) -> String {
     out
 }
 
+/// An expanded shader with its comments blank and what naga's front end doesn't take rewritten
+/// ([`glsl_fixups`]), for the post effects' translator.
+pub(crate) fn plain_glsl(text: &str) -> String {
+    glsl_fixups::fixups(&strip_comments(text))
+}
+
 /// Comments as spaces, line breaks kept.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

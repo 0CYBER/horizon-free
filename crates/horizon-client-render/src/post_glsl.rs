@@ -250,10 +250,33 @@ fn parse_here(stage: ShaderStage, text: &str) -> Result<naga::Module, String> {
     Ok(module)
 }
 
-/// Translates the vertex and fragment shader a pass names (`minecraft:post/invert`).
+/// Translates the vertex and fragment shader a pass names (`minecraft:post/invert`). What naga
+/// takes as it is stays as it is, each stage for itself: the rewrites for the rest don't follow
+/// `#if` or scopes.
 pub fn translate(root: &ResourceSource, vertex: &str, fragment: &str) -> Result<Program, String> {
-    let vs = include(root, &read_source(root, vertex, "vsh")?)?;
-    let fs = include(root, &read_source(root, fragment, "fsh")?)?;
+    let with = |rewritten| translate_with(root, vertex, fragment, rewritten);
+    with([false, false])
+        .or_else(|_| with([false, true]))
+        .or_else(|_| with([true, false]))
+        .or_else(|_| with([true, true]))
+}
+
+fn translate_with(
+    root: &ResourceSource,
+    vertex: &str,
+    fragment: &str,
+    [vertex_rewritten, fragment_rewritten]: [bool; 2],
+) -> Result<Program, String> {
+    let source = |id: &str, ext: &str, rewritten: bool| {
+        let text = include(root, &read_source(root, id, ext)?)?;
+        Ok::<_, String>(if rewritten {
+            crate::core_shader::plain_glsl(&text)
+        } else {
+            text
+        })
+    };
+    let vs = source(vertex, "vsh", vertex_rewritten)?;
+    let fs = source(fragment, "fsh", fragment_rewritten)?;
     // Blocks and samplers are shared by name across the stages, so both agree on a binding.
     let mut blocks: Vec<(String, u32)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -363,6 +386,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Both stages of the pack in #29238 hand their samplers to one function.
+    #[test]
+    fn a_function_may_take_a_sampler() {
+        use horizon_assets::resource_source::Resource;
+        const SHARED: &str = "#version 330\n\
+            vec3 first(sampler2D s) { return texelFetch(s, ivec2(0), 0).rgb; }\n\
+            uniform sampler2D InSampler;\nuniform sampler2D KeptSampler;\n";
+        let vertex =
+            format!("{SHARED}void main() {{ gl_Position = vec4(first(InSampler), 1.0); }}\n");
+        let fragment = format!(
+            "{SHARED}layout(location = 0) out vec4 fragColor;\n\
+             void main() {{ fragColor = vec4(first(InSampler) + first(KeptSampler), 1.0); }}\n"
+        );
+        let root = ResourceSource::indexed(
+            [("vsh", vertex), ("fsh", fragment)]
+                .map(|(ext, text)| {
+                    let name = format!("assets/pack/shaders/post/kept.{ext}");
+                    (name, Resource::bytes(text.into()))
+                })
+                .into(),
+        );
+        let program = translate(&root, "pack:post/kept", "pack:post/kept").unwrap();
+        let names: Vec<_> = program.samplers.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["InSampler", "KeptSampler"]);
+    }
+
+    /// The rewrite for sampler parameters would move `tap` out of its `#if 0`, and the one for
+    /// array sizes would give `taps` the outer `N`.
+    #[test]
+    fn a_shader_naga_takes_is_not_rewritten() {
+        use horizon_assets::resource_source::Resource;
+        // This one has to be rewritten, which leaves the fragment stage alone.
+        const VERTEX: &str = "#version 330\nuniform sampler2D InSampler;\n\
+            vec4 at(sampler2D s) { return textureLod(s, vec2(0.0), 0.0); }\n\
+            void main() { gl_Position = at(InSampler); }\n";
+        const FRAGMENT: &str = "#version 330\n\
+            #if 0\nvec4 tap(sampler2D s) { return missing_symbol; }\n#endif\n\
+            uniform sampler2D InSampler;\n\
+            #if 0\nvoid disabled() { vec4 c = tap(InSampler); }\n#endif\n\
+            layout(location = 0) out vec4 fragColor;\nconst int N = 4;\n\
+            void main() {\n    const int N = 2;\n    float taps[N];\n    taps[1] = 1.0;\n\
+            fragColor = vec4(taps[1]);\n}\n";
+        let root = ResourceSource::indexed(
+            [("vsh", VERTEX), ("fsh", FRAGMENT)]
+                .map(|(ext, text)| {
+                    let name = format!("assets/pack/shaders/post/off.{ext}");
+                    (name, Resource::bytes(text.into()))
+                })
+                .into(),
+        );
+        let program = translate(&root, "pack:post/off", "pack:post/off").unwrap();
+        let sizes: Vec<_> = (program.fragment.types.iter())
+            .filter_map(|(_, ty)| match ty.inner {
+                naga::TypeInner::Array { size, .. } => Some(size),
+                _ => None,
+            })
+            .collect();
+        let two = naga::ArraySize::Constant(2.try_into().unwrap());
+        assert_eq!(sizes, [two]);
     }
 
     #[test]

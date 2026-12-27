@@ -11413,7 +11413,10 @@ impl Renderer {
         // Phase 2 of occlusion culling draws over the depth, and a shader pack or TAA reads it.
         // Post effects (a resource pack's chains, `use_depth_buffer`) read the world's depth
         // after the world pass, as `GameRenderer.render` hands them the main target's.
-        let post_reads_depth = !frame.title && !frame.post_effects.effects.is_empty();
+        // So may a pack's `entity_outline` chain, before the hand.
+        let pack_outline = !frame.title && self.entity_outline.packed(frame.post_effects.root);
+        let post_reads_depth =
+            !frame.title && (pack_outline || !frame.post_effects.effects.is_empty());
         let keep_depth = pack_reads_world
             || post_reads_depth
             || (taa && self.world_post.taa)
@@ -11469,13 +11472,15 @@ impl Renderer {
         }
         // The hand draws right after the world, into its targets and over a reset depth, when
         // nothing runs between them (a scaled world's post pass, HDR's world copy, a native
-        // mod's `world_drawn`). `HAND_DEPTH_CLEARS_IN_A_PASS` says how the depth is reset.
+        // mod's `world_drawn`, a pack's outline chain). `HAND_DEPTH_CLEARS_IN_A_PASS` says how the
+        // depth is reset.
         let hand_in_world = (frame.hand.len() / 4) > 0
             && !pack_draws_hand
             && scaled.is_none()
             && self.hdr.is_none()
             // Frame generation draws the hand over the real and the made frame after the world.
             && fg_frames.is_none()
+            && !pack_outline
             && !native_render::world_drawn_hooked();
         if oit_on && let Some(oit) = &mut self.oit {
             oit.prepare(
@@ -13295,7 +13300,8 @@ impl Renderer {
         }
         // `[entity] hand = "scene"`: draw the first-person hand into the world target with its
         // own projection and dedicated depth (leaving `scene_depth` intact), and mark its pixels
-        // in `hand_mask`. Clear the mask on frames without a scene hand.
+        // in `hand_mask`. Clear the mask on frames without a scene hand. A resource pack's
+        // outline chain runs over the world alone, so its frames draw the hand after it.
         let mut scene_hand_drawn = false;
         if let Some((color, _)) = &scaled
             && native_post
@@ -13304,7 +13310,7 @@ impl Renderer {
         {
             let size = color.texture().size();
             let fits = hand.mask.texture().size() == size && hand.depth.texture().size() == size;
-            if scene_hand && fits {
+            if scene_hand && fits && !pack_outline {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("First-person hand (scene)"),
                     color_attachments: &[
@@ -13822,6 +13828,7 @@ impl Renderer {
                 world_warp: WorldWarp::uniform(frame.world_warp),
             };
             let overlay = Overlay {
+                pack_outline,
                 hand_quads: hand_quads * u32::from(!pack_draws_hand),
                 stage_hand: false,
                 first_hand_vertex: made_hand_vertex,
@@ -13895,6 +13902,7 @@ impl Renderer {
             }
         }
         let overlay = Overlay {
+            pack_outline,
             hand_quads: hand_quads
                 * u32::from(!pack_draws_hand && !hand_in_world && !scene_hand_drawn),
             stage_hand: stage_hand && !hand_in_world && !scene_hand_drawn,
@@ -14453,6 +14461,62 @@ impl Renderer {
             timing,
         );
     }
+    /// The world's depth for the post chains: the window's, or 4x MSAA's resolved one where it
+    /// drew at the window's size (100% scale); a smaller one doesn't fit the frame.
+    fn post_depth(&self, overlay: &Overlay) -> Option<&wgpu::TextureView> {
+        if overlay.world_depth {
+            return Some(self.depth.as_ref().expect(WINDOW_DEPTH));
+        }
+        self.world_post
+            .depth_at([self.config.width, self.config.height])
+            .filter(|_| overlay.msaa_depth)
+    }
+
+    /// Runs a resource pack's own `entity_outline` chain over the world and the silhouettes.
+    /// Returns false while it compiles, or when it failed to.
+    fn pack_outline(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        (target_texture, view_target): (&wgpu::Texture, &wgpu::TextureView),
+        overlay: &Overlay,
+        mut timing: Option<&mut pack_timing::PassTiming>,
+    ) -> bool {
+        let mut post = self
+            .post_effects
+            .take()
+            .unwrap_or_else(|| crate::post_chain::PostEffects::new(&self.device));
+        post.preload(
+            &self.device,
+            &self.queue,
+            frame.post_effects.root,
+            std::iter::once(crate::post_chain::OUTLINE).chain(crate::spectator_shaders::chains()),
+            frame.post_effects.extras,
+            target_texture.format(),
+        );
+        let outline = self.entity_outline.silhouettes(
+            encoder,
+            &self.entity_group,
+            &self.indices,
+            &self.entity_buffer,
+            timing.as_deref_mut(),
+        );
+        let ran = outline.is_some_and(|outline| {
+            post.apply_outline(
+                &self.device,
+                &self.queue,
+                encoder,
+                (target_texture, view_target),
+                [self.config.width, self.config.height],
+                self.post_depth(overlay),
+                outline,
+                &frame.post_effects,
+                timing,
+            )
+        });
+        self.post_effects = Some(post);
+        ran
+    }
     /// What draws over the world, on the real frame and frame generation's made one:
     /// the hand, entity outlines, post effects, screen effects, the debug crosshair and
     /// the HUD. Returns the world icon's readback, taken on the real frame.
@@ -14478,6 +14542,20 @@ impl Renderer {
         if let Some(hdr) = &self.hdr {
             hdr.begin_staged(&mut self.uploads, encoder, world);
         }
+        // LevelRenderer.render: a pack's `entity_outline` chain, after the main pass and before
+        // the hand. Until it has compiled, vanilla's own draws below.
+        let packed_outline = world
+            && target_texture
+                .usage()
+                .contains(wgpu::TextureUsages::COPY_SRC)
+            && overlay.pack_outline
+            && self.pack_outline(
+                encoder,
+                frame,
+                (target_texture, view_target),
+                overlay,
+                timing.as_mut(),
+            );
         if overlay.hand_quads > 0 {
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: view_target,
@@ -14537,6 +14615,9 @@ impl Renderer {
                 &self.entity_group,
                 &self.indices,
                 &self.entity_buffer,
+                (self.post_effects.as_ref())
+                    .filter(|_| packed_outline)
+                    .and_then(|post| Some((&self.device, post.outline()?))),
                 timing.as_mut(),
             );
         }
@@ -14555,9 +14636,10 @@ impl Renderer {
                 .contains(wgpu::TextureUsages::COPY_SRC)
         {
             let device = &self.device;
-            let post = self
+            let mut post = self
                 .post_effects
-                .get_or_insert_with(|| crate::post_chain::PostEffects::new(device));
+                .take()
+                .unwrap_or_else(|| crate::post_chain::PostEffects::new(device));
             // The chains a spectated mob applies compile in the background from the
             // first frame in a world, not in the frame that first needs one.
             post.preload(
@@ -14565,16 +14647,10 @@ impl Renderer {
                 &self.queue,
                 frame.post_effects.root,
                 crate::spectator_shaders::chains(),
+                frame.post_effects.extras,
                 target_texture.format(),
             );
-            // The world's depth: the window's, or 4x MSAA's resolved one where it drew at the
-            // window's size (100% scale); a smaller one doesn't fit the frame.
             let window = [self.config.width, self.config.height];
-            let depth = if overlay.world_depth {
-                Some(self.depth.as_ref().expect(WINDOW_DEPTH))
-            } else {
-                (self.world_post.depth_at(window)).filter(|_| overlay.msaa_depth)
-            };
             post.apply(
                 &self.device,
                 &self.queue,
@@ -14582,10 +14658,11 @@ impl Renderer {
                 target_texture,
                 view_target,
                 window,
-                depth,
+                self.post_depth(overlay),
                 &frame.post_effects,
                 timing.as_mut(),
             );
+            self.post_effects = Some(post);
         }
         // The layered frame's light eases into the peak, before the camera overlays draw on it,
         // unless a 0.2 pack's own `[tonemap]` did. `tonemap` swaps the ping-pong frame targets,
@@ -14994,6 +15071,8 @@ struct DrawnWorld {
 /// Counts and offsets `Renderer::draw_overlay` draws from this frame's buffers.
 #[derive(Default)]
 struct Overlay {
+    /// A resource pack's `entity_outline` chain runs before the hand (`pack_outline`).
+    pack_outline: bool,
     /// Zero when a shader pack draws the hand.
     hand_quads: u32,
     /// The hand is lit by a Horizon pack's entity stage (`EntityBatch::stage_hand`).

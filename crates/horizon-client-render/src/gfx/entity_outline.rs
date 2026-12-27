@@ -4,6 +4,8 @@
 //! `entity_outline_box_blur` across and up), and `LevelRenderer.blitEntityOutline` onto
 //! the frame after the hand.
 use super::Vertex;
+use horizon_assets::resource_source::ResourceSource;
+use std::sync::{Arc, OnceLock};
 
 /// `entityOutlineTarget`'s `GpuFormat.RGBA8_UNORM`.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -35,6 +37,8 @@ pub(super) struct EntityOutline {
     /// The size its targets had no room at (#13624): not tried again there until no entity
     /// glows.
     no_room: Option<[u32; 2]>,
+    /// Whether the resources seen last replace the chain ([`Self::packed`]), once read.
+    pack: Option<(ResourceSource, Arc<OnceLock<bool>>)>,
 }
 
 impl EntityOutline {
@@ -167,6 +171,7 @@ impl EntityOutline {
             posed: (0, 0),
             targets: None,
             no_room: None,
+            pack: None,
         }
     }
 
@@ -263,22 +268,7 @@ impl EntityOutline {
         };
         let outline = texture("Entity outline");
         let swap = texture("Entity outline swap");
-        let group = |view: &wgpu::TextureView, sampler: &wgpu::Sampler| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Entity outline pass"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
-                ],
-            })
-        };
+        let group = |view: &wgpu::TextureView, sampler| self.group(device, view, sampler);
         let groups = [
             group(&outline, &self.nearest),
             group(&swap, &self.bilinear),
@@ -294,6 +284,7 @@ impl EntityOutline {
     }
 
     /// `LevelRenderer.executeOutline`, the post chain and `blitEntityOutline` onto `frame`.
+    /// `packed` is what a pack's chain left of the silhouettes: then only the blit is left.
     pub(super) fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -301,37 +292,28 @@ impl EntityOutline {
         entity_group: &wgpu::BindGroup,
         indices: &wgpu::Buffer,
         entities: &wgpu::Buffer,
+        packed: Option<(&wgpu::Device, &wgpu::TextureView)>,
         mut timing: Option<&mut super::pack_timing::PassTiming>,
     ) {
-        let Some(t) = self
-            .targets
-            .as_ref()
-            .filter(|_| self.quads > 0 || self.posed.1 > 0)
-        else {
+        let Some(t) = self.targets.as_ref().filter(|_| self.drawn()) else {
             return;
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-        {
-            let mut pass = begin(
-                encoder,
-                "Entity outline",
-                &t.outline,
-                clear,
-                timing.as_deref_mut(),
-            );
-            pass.set_pipeline(&self.silhouette);
-            pass.set_bind_group(0, entity_group, &[]);
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            if self.quads > 0 {
-                pass.set_vertex_buffer(0, self.vertices.slice(..));
-                pass.draw_indexed(0..self.quads * 6, 0, 0..1);
-            }
-            let (first, quads) = self.posed;
-            if quads > 0 {
-                pass.set_vertex_buffer(0, entities.slice(..));
-                pass.draw_indexed(0..quads * 6, first as i32, 0..1);
-            }
+        if let Some((device, outline)) = packed {
+            let load = wgpu::LoadOp::Load;
+            let mut pass = begin(encoder, "Entity outline blit", frame, load, timing);
+            pass.set_pipeline(&self.passes[3]);
+            pass.set_bind_group(0, &self.group(device, outline, &self.nearest), &[]);
+            pass.draw(0..3, 0..1);
+            return;
         }
+        self.silhouettes(
+            encoder,
+            entity_group,
+            indices,
+            entities,
+            timing.as_deref_mut(),
+        );
         // post_effect/entity_outline.json; its last pass only copies swap back to the
         // outline target, so the blit reads swap.
         let steps = [
@@ -346,6 +328,89 @@ impl EntityOutline {
             pass.set_bind_group(0, &t.groups[i], &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+
+    fn group(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Entity outline pass"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+
+    /// Whether this frame outlines anything (`FeatureFrame.hasAnyOutline`).
+    fn drawn(&self) -> bool {
+        self.quads > 0 || self.posed.1 > 0
+    }
+
+    /// Whether this frame's outline goes through a pack's chain, not `entity_outline.wgsl`. The
+    /// files are compared on a thread of their own; until that is done vanilla's draws, as it
+    /// does while the chain compiles.
+    pub(super) fn packed(&mut self, root: &ResourceSource) -> bool {
+        if self.targets.is_none() || !self.drawn() {
+            return false;
+        }
+        match &self.pack {
+            Some((seen, replaced)) if seen.same_generation(root) => {
+                replaced.get().copied().unwrap_or(false)
+            }
+            _ => {
+                let replaced = Arc::new(OnceLock::new());
+                self.pack = Some((root.clone(), replaced.clone()));
+                let root = root.clone();
+                let compared = std::thread::Builder::new()
+                    .name("Outline chain".into())
+                    .spawn(move || replaced.set(crate::post_chain::pack_replaces_outline(&root)));
+                if let Err(e) = compared {
+                    log::warn!("A resource pack's entity_outline is not looked for: {e}");
+                }
+                false
+            }
+        }
+    }
+
+    /// `LevelRenderer.executeOutline`: the silhouettes on the outline target. Returns that
+    /// target.
+    pub(super) fn silhouettes(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        entity_group: &wgpu::BindGroup,
+        indices: &wgpu::Buffer,
+        entities: &wgpu::Buffer,
+        timing: Option<&mut super::pack_timing::PassTiming>,
+    ) -> Option<&wgpu::TextureView> {
+        let t = self.targets.as_ref().filter(|_| self.drawn())?;
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        {
+            let mut pass = begin(encoder, "Entity outline", &t.outline, clear, timing);
+            pass.set_pipeline(&self.silhouette);
+            pass.set_bind_group(0, entity_group, &[]);
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            if self.quads > 0 {
+                pass.set_vertex_buffer(0, self.vertices.slice(..));
+                pass.draw_indexed(0..self.quads * 6, 0, 0..1);
+            }
+            let (first, quads) = self.posed;
+            if quads > 0 {
+                pass.set_vertex_buffer(0, entities.slice(..));
+                pass.draw_indexed(0..quads * 6, first as i32, 0..1);
+            }
+        }
+        Some(&t.outline)
     }
 }
 
