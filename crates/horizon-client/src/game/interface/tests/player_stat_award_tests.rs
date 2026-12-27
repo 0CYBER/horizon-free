@@ -474,27 +474,90 @@ fn a_host_splash_stats_are_not_credited_to_the_guest_it_hits() {
         Vec3::new(2.5, 64.0, 2.5),
         0.0,
     );
-    mob.dealt_resisted = 7;
+    mob.add_effect("minecraft:resistance", 600, 0);
+    let at = mob.position;
     game.mobs.push(mob);
+    let stack = ItemStack::new("minecraft:splash_potion", 1).with_potion("minecraft:harming");
+    let owner = game.potion_owner(Some(horizon_client::mobs::Who::Player), None);
     game.lan_acting = Some(42);
-    game.settle_dealt_stats_of(None);
+    game.splash(&stack, at, Some(at), None, 3, &owner, true, Vec3::ZERO);
+    assert!(game.mobs[0].health < 10.0);
     assert_eq!(
         game.stats.get("custom", "minecraft:damage_dealt_resisted"),
         0,
         "the guest victim is not credited for the host's splash"
     );
-    assert_eq!(
-        game.mobs[0].dealt_resisted, 0,
-        "the tenths are taken, not left to settle twice"
-    );
-    // The host acting itself still collects its own splash stats.
-    game.mobs[0].dealt_resisted = 7;
     game.lan_acting = None;
-    game.settle_dealt_stats_of(None);
+    game.mobs[0].invulnerable = 0;
+    game.splash(&stack, at, Some(at), None, 3, &owner, true, Vec3::ZERO);
     assert_eq!(
         game.stats.get("custom", "minecraft:damage_dealt_resisted"),
-        7
+        12,
+        "only the second splash credits the host, for 20% of six damage"
     );
+}
+
+#[test]
+#[ignore = "daily"]
+fn projectile_stats_belong_only_to_the_shooter_and_the_targets_of_that_hit() {
+    use horizon_client::mobs::{Damage, Who};
+    use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+
+    crate::game::native_guest_turn_tests::with_guests(|game| {
+        let pig = game.res.mob_types()["minecraft:pig"].clone();
+        for (id, hearts) in [(70, 1.5), (71, 2.5), (72, 4.0)] {
+            let mut m = Mob::new(id, pig.clone(), Vec3::new(id as f64, 64.0, 0.0), 0.0);
+            m.add_effect("minecraft:absorption", 600, 0);
+            m.absorption = hearts;
+            game.mobs.push(m);
+        }
+        // A separate attack is still pending when the two arrows land. Neither
+        // shooter may collect that attack's credit, even on a different row.
+        let target = game.mobs.iter_mut().find(|m| m.id == 72).unwrap();
+        target.damage_with(
+            crate::game::entity::damage_level_of!(game),
+            4.0,
+            Damage::player([0.0; 3]),
+            None,
+        );
+        for (conn, id, tenths) in [(12, 70, 15), (13, 71, 25)] {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .play
+                .insert(conn, Default::default());
+            let mut arrow = Projectile::new(
+                ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                Vec3::new(id as f64, 64.5, 0.0),
+                Some(Who::Player),
+            );
+            arrow.id = id + 100;
+            arrow.guest = Some(conn);
+            arrow.velocity = Vec3::new(2.0, 0.0, 0.0);
+            game.projectile_hit(
+                &arrow,
+                Hit::Entity {
+                    who: Who::Mob(id),
+                    at: arrow.position,
+                },
+            )
+            .unwrap();
+            let play = &game.lan.as_ref().unwrap().play[&conn];
+            assert_eq!(
+                play.stats.get("custom", "minecraft:damage_dealt_absorbed"),
+                tenths
+            );
+        }
+        game.settle_dealt_stats(true);
+        assert_eq!(
+            game.stats.get("custom", "minecraft:damage_dealt_absorbed"),
+            40
+        );
+    });
 }
 
 /// `LivingEntity.hurtServer` gets a sleeper up before the damage: a hit through the game's own

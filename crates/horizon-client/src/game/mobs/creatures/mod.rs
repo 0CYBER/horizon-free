@@ -6357,6 +6357,7 @@ impl Game<'_> {
         self.player_hurt_mob(p, id);
         if p.owner == Some(Who::Player)
             && let Some(m) = self.mobs.iter().find(|m| m.id == id)
+            && m.hurt_tail_ran
         {
             let victim = self.mob_entity(m);
             let direct = self.projectile_view(kind, p.position, |g| g.projectile_nbt(p));
@@ -7078,13 +7079,54 @@ impl Game<'_> {
         if matches!(hit, Hit::Entity { .. }) {
             attack.direct_nbt = self.projectile_attack_nbt(p);
         }
-        let result = self.with_attack(attack, |g| g.projectile_hit_landed(p, hit));
-        // The resisted and absorbed damage go to the shooter: a guest's arrow credits
-        // that guest, not the player whose turn it is.
-        if p.owner == Some(Who::Player) {
-            self.settle_dealt_stats_of(p.guest);
+        // A direct hit must not collect another attack's pending credit, even
+        // on the same mob. Settle outside the attack, including on effect errors.
+        let area = matches!(
+            p.kind,
+            ProjectileKind::LargeFireball { .. }
+                | ProjectileKind::WitherSkull { .. }
+                | ProjectileKind::Potion(..)
+        ) || matches!(hit, Hit::Entity { who: Who::Mob(id), .. } if id >= super::dragon::CRYSTAL_IDS);
+        // A blast or splash can have several victims. Save only outstanding
+        // counters, and restore by identity if the impact moves the rows.
+        let mut pending = Vec::new();
+        let direct = if area {
+            for (index, mob) in self.mobs.iter_mut().enumerate() {
+                if mob.dealt_resisted != 0 || mob.dealt_absorbed != 0 {
+                    pending.push((index, mob.id, super::mace::swap_dealt_stats(mob, (0, 0))));
+                }
+            }
+            None
+        } else if let Hit::Entity {
+            who: Who::Mob(id), ..
+        } = hit
+            && let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id)
+        {
+            Some((id, super::mace::swap_dealt_stats(mob, (0, 0))))
         } else {
-            self.settle_dealt_stats(false);
+            None
+        };
+        let result = self.with_attack(attack, |g| g.projectile_hit_landed(p, hit));
+        if area {
+            if p.owner == Some(Who::Player) {
+                self.settle_dealt_stats_of(p.guest);
+            } else {
+                self.settle_dealt_stats(false);
+            }
+            for (index, id, stats) in pending {
+                if let Some(mob) = self.mobs.get_mut(index).filter(|m| m.id == id) {
+                    super::mace::swap_dealt_stats(mob, stats);
+                } else if let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) {
+                    super::mace::swap_dealt_stats(mob, stats);
+                }
+            }
+        } else if let Some((id, stats)) = direct
+            && let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id)
+        {
+            let dealt = super::mace::swap_dealt_stats(mob, stats);
+            if p.owner == Some(Who::Player) {
+                self.award_shot_stats(p.guest, dealt);
+            }
         }
         result?;
         // The hit's hurt teleports an enderman or a shulker now (`hurtServer`).
@@ -7487,7 +7529,10 @@ impl Game<'_> {
                             });
                         if p.owner == Some(Who::Player) {
                             self.remember_mob_player_credit(id);
-                            if hurt && let Some(m) = self.mobs.iter().find(|m| m.id == id) {
+                            if hurt
+                                && let Some(m) = self.mobs.iter().find(|m| m.id == id)
+                                && m.hurt_tail_ran
+                            {
                                 // LivingEntity.hurtServer: PLAYER_HURT_ENTITY.
                                 let victim = self.mob_entity(m);
                                 let spectral = p.arrow.as_ref().is_some_and(|a| {

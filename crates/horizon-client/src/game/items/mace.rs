@@ -29,6 +29,15 @@ mod mace_player_smash_tests;
 #[path = "tests/mace_dragon_smash_tests.rs"]
 mod mace_dragon_smash_tests;
 
+/// Swap the damage counters around one hurt. An earlier hit may still be awaiting
+/// settlement, even on this same mob.
+pub(super) fn swap_dealt_stats(mob: &mut Mob, (resisted, absorbed): (i32, i32)) -> (i32, i32) {
+    (
+        std::mem::replace(&mut mob.dealt_resisted, resisted),
+        std::mem::replace(&mut mob.dealt_absorbed, absorbed),
+    )
+}
+
 /// `MaceItem.SMASH_ATTACK_FALL_THRESHOLD`.
 const FALL_THRESHOLD: f64 = 1.5;
 /// `MaceItem.SMASH_ATTACK_HEAVY_THRESHOLD`.
@@ -383,8 +392,7 @@ impl Game<'_> {
         // (`SulfurCube.knockback`).
         self.mobs[index].creative_attacker = self.creative;
         self.mobs[index].attacker_aim = aim;
-        self.mobs[index].dealt_absorbed = 0;
-        self.mobs[index].dealt_resisted = 0;
+        let pending = swap_dealt_stats(&mut self.mobs[index], (0, 0));
         let id = self.mobs[index].id;
         let hurt = self.mobs[index].damage_with(
             crate::game::entity::damage_level_of!(self, &attack),
@@ -394,6 +402,8 @@ impl Game<'_> {
         );
         // Captured now: the outbox handed back below can hurt this mob again.
         let tail_ran = self.mobs[index].hurt_tail_ran;
+        let health_changed = self.mobs[index].health != old_health;
+        let (resisted, absorbed) = swap_dealt_stats(&mut self.mobs[index], pending);
         self.mobs[index].attacker_aim = None;
         self.mobs[index].creative_attacker = false;
         self.settle_creaking_hurt(id);
@@ -415,11 +425,9 @@ impl Game<'_> {
         // Stats.DAMAGE_DEALT_RESISTED and DAMAGE_DEALT_ABSORBED for the attacking player,
         // awarded here, during that player's own attack (a server's guest has its own
         // statistics only inside `as_guest`).
-        let resisted = std::mem::take(&mut self.mobs[index].dealt_resisted);
-        let absorbed = std::mem::take(&mut self.mobs[index].dealt_absorbed);
         self.award_dealt_stats(resisted, absorbed);
-        if hurt && self.mobs[index].health != old_health {
-            self.mob_damage_event(self.mobs[index].id);
+        if hurt && health_changed {
+            self.mob_damage_event(id);
         }
         if hurt && tail_ran {
             // `LivingEntity.hurtServer`: PLAYER_HURT_ENTITY whenever the
@@ -447,6 +455,19 @@ impl Game<'_> {
             self.award_custom_stat("damage_dealt_absorbed", absorbed);
         }
     }
+    /// A guest's statistics are only in place during that guest's turn. A host shot
+    /// is settled on the host's own instance, never on a guest it hits.
+    pub(super) fn award_shot_stats(&mut self, guest: Option<u32>, (r, a): (i32, i32)) {
+        if (r, a) == (0, 0) {
+            return;
+        }
+        if guest == self.lan_acting {
+            self.award_dealt_stats(r, a);
+        } else if let Some(conn) = guest {
+            self.as_guest(conn, |g| g.award_dealt_stats(r, a));
+        }
+    }
+
     /// Takes the resisted and absorbed tenths a projectile's hit left on the mobs; the
     /// player in place gets them when `by_player` (see [`Game::award_dealt_stats`]).
     pub(super) fn settle_dealt_stats(&mut self, by_player: bool) {

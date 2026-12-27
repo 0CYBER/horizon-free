@@ -101,6 +101,36 @@ fn player_hurt_entity_fires_for_melee_smash_spear_and_thorns_hurts() {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn guardian_retaliation_preserves_the_original_hits_tail_and_credit() {
+    let mut game = game_with(&[(
+        "test:spikes",
+        "minecraft:player_hurt_entity",
+        serde_json::json!({"damage": {"dealt": 5.0}}),
+    )]);
+    mob(
+        &mut game,
+        42,
+        "minecraft:guardian",
+        Vec3::new(1.5, 64.0, 0.5),
+    );
+    game.mobs[0].add_effect("minecraft:resistance", 600, 0);
+    game.mobs[0].add_effect("minecraft:absorption", 600, 0);
+    game.mobs[0].absorption = 4.0;
+    let before = game.player.as_ref().unwrap().health.health();
+    assert!(game.hurt_by_player(0, 5.0, Damage::player([0.5, 64.0, 0.5])));
+    assert!(game.player.as_ref().unwrap().health.health() < before);
+    assert!(game.adv.progress.has("test:spikes", "hit"));
+    assert_eq!(
+        game.stats.get("custom", "minecraft:damage_dealt_resisted"),
+        10
+    );
+    assert_eq!(
+        game.stats.get("custom", "minecraft:damage_dealt_absorbed"),
+        40
+    );
+}
 /// A sweep's secondary victim is hurt through the same entry: its
 /// `player_hurt_entity` criterion grants although the main target was
 /// somebody else (here, nobody: the sweep is driven directly).
@@ -269,6 +299,48 @@ fn an_immune_sulfur_cube_spear_hit_fires_no_player_hurt_entity() {
         game.adv.progress.has("test:cube", "hit"),
         "spear hit on a block-less cube fired no player_hurt_entity"
     );
+}
+
+#[test]
+#[ignore = "daily"]
+fn an_immune_sulfur_cube_stops_an_arrow_without_firing_player_hurt_entity() {
+    use horizon_client::mobs::Who;
+    use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+
+    let mut game = game_with(&[(
+        "test:arrow",
+        "minecraft:player_hurt_entity",
+        serde_json::json!({}),
+    )]);
+    for (id, body) in [(42, Some("minecraft:dirt")), (43, None)] {
+        let at = Vec3::new(id as f64, 64.0, 0.5);
+        mob(&mut game, id, "minecraft:sulfur_cube", at);
+        game.mobs
+            .last_mut()
+            .unwrap()
+            .extra
+            .set_body(body.map(Into::into));
+        let mut shot = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            at,
+            Some(Who::Player),
+        );
+        shot.id = id + 100;
+        shot.velocity = Vec3::new(1.0, 0.0, 0.0);
+        game.projectile_hit(
+            &shot,
+            Hit::Entity {
+                who: Who::Mob(id),
+                at,
+            },
+        )
+        .unwrap();
+        assert_eq!(game.adv.progress.has("test:arrow", "hit"), body.is_none());
+    }
 }
 
 /// `ENTITY_HURT_PLAYER` reads the player's effects at the hurt, not when

@@ -1,0 +1,3 @@
+horizon-client game::stats::player_stat_award_tests::projectile_stats_belong_only_to_the_shooter_and_the_targets_of_that_hit lib daily resources
+horizon-client game::combat::criterion_trigger_tests::guardian_retaliation_preserves_the_original_hits_tail_and_credit lib daily resources
+horizon-client game::combat::criterion_trigger_tests::an_immune_sulfur_cube_stops_an_arrow_without_firing_player_hurt_entity lib daily resources

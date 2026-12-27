@@ -2634,12 +2634,14 @@ impl Game<'_> {
                             if (*id == "instant_damage") != inverted {
                                 // HealOrHarmMobEffect.applyInstantaneousEffect: indirectMagic(cloud, owner).
                                 let source = Damage::indirect_magic(owner, at);
+                                let pending = super::mace::swap_dealt_stats(m, (0, 0));
                                 let hurt = m.damage_by(
                                     crate::game::entity::damage_level_of!(self, &attack),
                                     amount(6),
                                     source,
                                     "minecraft:area_effect_cloud",
                                 );
+                                let dealt = super::mace::swap_dealt_stats(m, pending);
                                 if hurt
                                     && owner == Some(Who::Player)
                                     && let Some(uuid) = credit_uuid
@@ -2662,9 +2664,7 @@ impl Game<'_> {
                                 // What the mob's Resistance and absorption took goes to the
                                 // cloud's owner, as a projectile's does.
                                 if owner == Some(Who::Player) {
-                                    self.settle_dealt_stats_of(guest);
-                                } else {
-                                    self.settle_dealt_stats(false);
+                                    self.award_shot_stats(guest, dealt);
                                 }
                             } else {
                                 m.heal(&self.loop_context, amount(4));
@@ -3238,12 +3238,14 @@ impl Game<'_> {
                     let harm = (intensity * f64::from(harm) + 0.5) as i32 as f32;
                     let source = Damage::indirect_magic(owner.who(), [at.x, at.y, at.z]);
                     let id = m.id;
+                    let pending = super::mace::swap_dealt_stats(m, (0, 0));
                     let hurt = m.damage_by(
                         crate::game::entity::damage_level_of!(self, scoped),
                         harm,
                         source,
                         "minecraft:splash_potion",
                     );
+                    let dealt = super::mace::swap_dealt_stats(m, pending);
                     self.settle_creaking_hurt(id);
                     if hurt
                         && owner.player
@@ -3265,9 +3267,7 @@ impl Game<'_> {
                     }
                     // What the mob's Resistance and absorption took goes to the thrower.
                     if owner.player {
-                        self.settle_dealt_stats_of(owner.guest);
-                    } else {
-                        self.settle_dealt_stats(false);
+                        self.award_shot_stats(owner.guest, dealt);
                     }
                 } else {
                     let heal = 4i32.wrapping_shl(amp as u32);
