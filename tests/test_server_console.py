@@ -6,11 +6,32 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tools import test_dedicated_server_parity as dedicated
 from tools import test_locator_bar_parity as locator
 from tools.test_dedicated_server_parity import Server, game_time
 
 
 class Console(unittest.TestCase):
+    def test_short_wait_rechecks_the_clock_before_a_full_poll_interval(self):
+        # A query takes one server tick. A busy server can run below 80 TPS.
+        for actual in (80, 20):
+            elapsed = 0
+
+            def clock(server, timeout):
+                nonlocal elapsed
+                elapsed += 1
+                return elapsed
+
+            def advance(seconds):
+                nonlocal elapsed
+                elapsed += int(actual * seconds)
+
+            with self.subTest(actual=actual), patch.object(dedicated, 'game_time', clock), \
+                    patch.object(dedicated.time, 'sleep', advance):
+                dedicated.wait_ticks(None, 12, rate=80)
+                self.assertGreaterEqual(elapsed - 1, 12)
+                self.assertLess(elapsed - 1, 16)
+
     def test_clock_queries_ignore_old_replies_and_fail_on_eof(self):
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root) / 'server'
@@ -46,7 +67,7 @@ class FlatWorld(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
                 patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
                 patch.object(locator, 'TEMPLATE_WAIT_SECONDS', 0), patch.object(locator, '_generate_world', self.generate):
-            template = Path(root) / 'flat-world-template'
+            template = locator.template_dir()
             build = Path(root) / 'private'
             self.source = 'unfinished'
             partial = self.generate([], template)
@@ -76,3 +97,21 @@ class FlatWorld(unittest.TestCase):
                 del os.environ['PARITY_SHIM_REAL_PATH']
                 self.source = 'fresh'
                 self.assertEqual(copy('d').read_text(), 'fresh')
+
+    def test_chunk_write_variants_do_not_replace_each_other(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
+                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
+                patch.object(locator, '_generate_world', self.generate):
+            def copy(name):
+                world = locator.generate_world(['java'], Path(root) / name, share=True)
+                return (world / 'level.dat').read_text()
+
+            self.source = 'default'
+            self.assertEqual(copy('a'), 'default')
+            with patch.dict(locator.PROPERTIES, {'sync-chunk-writes': 'false'}):
+                self.source = 'async'
+                self.assertEqual(copy('b'), 'async')
+            self.source = 'regenerated'
+            self.assertEqual(copy('c'), 'default')
+            with patch.dict(locator.PROPERTIES, {'sync-chunk-writes': 'false'}):
+                self.assertEqual(copy('d'), 'async')

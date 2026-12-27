@@ -113,7 +113,7 @@ def check(native, all_lines):
 
 
 def main():
-    lines = net.one_player('boat-paddle-reset-parity', SCRIPT, shown, check, __doc__, step_seconds=0.75)
+    lines = net.one_player('boat-paddle-reset-parity', SCRIPT, shown, check, __doc__, step_seconds=0.75, fast=True)
     print(f'boat paddle resets: {len(lines)} metadata transitions and paddle sounds match vanilla')
 
 

@@ -254,7 +254,7 @@ def check(vanilla, vanilla_all):
 def main():
     # Synchronous chunk writes take minutes on a hard disk, long enough for vanilla's watchdog.
     locator.PROPERTIES['sync-chunk-writes'] = 'false'
-    lines = locator.one_player(NAME, script(), shown, check, __doc__.splitlines()[0], step_seconds=0.6)
+    lines = locator.one_player(NAME, script(), shown, check, __doc__.splitlines()[0], step_seconds=0.6, fast=True)
     print(f'click drops: {len(lines)} lines identical')
 
 

@@ -227,15 +227,17 @@ def game_time(server, timeout=300):
     return int(server.wait_for(r'The (?:game )?time is (\d+)', timeout, start=start).group(1))
 
 
-def wait_ticks(server, count, timeout=300):
+def wait_ticks(server, count, timeout=300, *, rate=None):
     """Waits until the server's game clock has advanced `count` ticks: a server that stalls under load still gets
     as many ticks as an idle one, where a sleep gives it fewer. (Not while ticking is frozen.)"""
     deadline = time.time() + timeout
     until = game_time(server, timeout) + count
-    while game_time(server, max(1.0, deadline - time.time())) < until:
+    while (now := game_time(server, max(1.0, deadline - time.time()))) < until:
         if time.time() > deadline:
             raise AssertionError(f'{server.log_path.name}: the game clock did not advance {count} ticks in {timeout} s')
-        time.sleep(0.2)
+        # A full poll interval is 16 ticks at 80 TPS, longer than some steps.
+        # Use the rate only to schedule the next clock query.
+        time.sleep(min(0.2, (until - now) / rate) if rate else 0.2)
 
 
 def legacy_ping(port):

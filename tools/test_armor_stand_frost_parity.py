@@ -116,7 +116,7 @@ def check(native, all_lines):
 
 
 def main():
-    lines = net.one_player('armor-stand-frost-parity', SCRIPT, shown, check, __doc__, step_seconds=1.5)
+    lines = net.one_player('armor-stand-frost-parity', SCRIPT, shown, check, __doc__, step_seconds=1.5, fast=True)
     print(f'armor-stand Frost Walker: {len(lines)} results match vanilla')
 
 

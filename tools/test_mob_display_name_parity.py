@@ -87,7 +87,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'Command replies naming a summoned, a named and a '
                                'team-coloured mob on a dedicated server: their hover and insertion.',
-                               step_seconds=2.0)
+                               step_seconds=2.0, fast=True)
     print(f'mob display name: {len(lines)} lines identical')
 
 

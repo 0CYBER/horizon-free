@@ -150,6 +150,21 @@ block('sensor-carpet', 'white_carpet',
       [is_block('sculk_sensor[sculk_sensor_phase=inactive]', '1 -58 4')],
       'setblock 0 -59 4 minecraft:stone', 'setblock 0 -58 4 minecraft:white_carpet', SENSOR)
 
+# Keep 12 ticks from setup to action and 12 more to read, even if the client
+# stalls before an empty action. A pulse has ended but a sensor
+# that heard a landing must still fail the inactive check. A tilted leaf can
+# reset and an explosion can kill the shooter before a late control read.
+TIMED_READS = {
+    'target-pulse': ['pass', 'pass'],  # power reset, dropper fired
+    'sensor-nothing': ['pass'],
+    'sensor-rocket': ['fail'],
+    'sensor-snowball': ['fail'],
+    'sensor-carpet': ['pass'],
+    'dripleaf-nothing': ['pass'],
+    'tnt-pig-true': ['fail', 'pass_count'],
+    'tnt-pig-false': ['pass', 'pass_count'],
+}
+
 
 def script():
     steps = [('prepare', ['chat on', 'sounds on', cmd('gamerule minecraft:spawn_mobs false'), cmd(HOME),
@@ -198,10 +213,15 @@ def shown(lines):
 
 def check(vanilla, _):
     wanted = ['target-side pass', 'target-nothing fail', 'target-snowball pass', 'crossbow-plain pass',
-              'crossbow-star pass', 'target-dispensed pass', 'target-dust-7 pass', 'target-dust-8 fail', 'target-pulse pass',
-              'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass', 'sensor-rocket fail',
+              'crossbow-star pass', 'target-dispensed pass', 'target-dust-7 pass', 'target-dust-8 fail',
+              'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass',
               'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
     names = [c[0] for c in CASES]
+    for name, expected in TIMED_READS.items():
+        if name in names:
+            replies = [line for line in vanilla if line.startswith(f'{name} ')]
+            if replies != [f'{name} {result}' for result in expected]:
+                return f'{name} 12 ticks after action: expected {expected}, got {replies}'
     # Every case answers with a read or a sound, so two silent games don't count as the same.
     wanted = [w for w in wanted if w.split(' ')[0] in names] + [f'{name} ' for name in names]
     missing = [w for w in wanted if not any(l.startswith(w) for l in vanilla)]
@@ -223,7 +243,8 @@ def main():
             lock, build, vanilla, _, client = sides(name, binary='unused')
             return lock, build, vanilla, vanilla, client
         locator.sides = twice
-    lines = locator.one_player(NAME, script(), shown, check, __doc__.splitlines()[0], step_seconds=0.6)
+    lines = locator.one_player(NAME, script(), shown, check, __doc__.splitlines()[0], step_seconds=0.6, fast=True,
+                               exact_steps={f'{name}:{phase}' for name in TIMED_READS for phase in ('setup', 'act', 'read')})
     print(f'rocket hits: {len(lines)} lines identical', *lines, sep='\n')
 
 

@@ -108,7 +108,7 @@ def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'Creative bottle filling on a dedicated '
                                'server: with no water bottle, one already carried, and a healing '
                                'potion carried, the inventory a vanilla client receives matches '
-                               'vanilla\'s.', step_seconds=1.0)
+                               'vanilla\'s.', step_seconds=1.0, fast=True)
     print(f'creative bottle fill: {len(lines)} lines identical')
 
 

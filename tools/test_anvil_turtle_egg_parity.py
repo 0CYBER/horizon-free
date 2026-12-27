@@ -121,7 +121,7 @@ def check_vanilla(native, all_lines):
 
 def main():
     lines = net.one_player('anvil-turtle-egg-parity', SCRIPT, shown, check_vanilla, __doc__,
-                           step_seconds=STEP_SECONDS)
+                           step_seconds=STEP_SECONDS, fast=True)
     print(f'anvil turtle eggs: {len(lines)} results match vanilla')
 
 
