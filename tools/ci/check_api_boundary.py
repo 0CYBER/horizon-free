@@ -163,6 +163,20 @@ def use_paths(values, prefix=()):
             yield path, alias
 
 
+def renamed_dependencies(manifest):
+    """The crates each renamed dependency of the source can be, by the name the source knows it by.
+
+    More than one when targets give a name to different crates: the source is checked as each of them.
+    Only `[dependencies]`, a target's too: other tables, `[package.metadata]` among them, name nothing there.
+    """
+    crates = {}
+    for table in (manifest, *manifest.get("target", {}).values()):
+        for alias, spec in table.get("dependencies", {}).items():
+            package = spec.get("package", alias) if isinstance(spec, dict) else alias
+            crates.setdefault(alias.replace("-", "_"), set()).add(package.replace("-", "_"))
+    return {alias: sorted(packages) for alias, packages in crates.items() if packages != {alias}}
+
+
 def _is_test_cfg(attribute) -> bool:
     """cfg(test) or cfg(all(test, ...)): compiled only for tests."""
     if attribute == ["cfg", "(", "test", ")"]:
@@ -239,7 +253,8 @@ def _root_aliases(source: str):
     return _imports(ts, pairs(ts), 0, len(ts))
 
 
-def source_findings(path: Path, source: str, root_aliases=None):
+def source_findings(path: Path, source: str, root_aliases=None, crates=None):
+    crates = crates or {}
     ts = tokens(source)
     ps = pairs(ts)
     if root_aliases is None:
@@ -308,9 +323,14 @@ def source_findings(path: Path, source: str, root_aliases=None):
                 i >= 2 and segment[i - 2].value == "'")
         return True
 
-    def inspect(segment, aliases, function="", owner=""):
+    def inspect(segment, aliases, function="", owner="", crate_name=False, fields=False):
         for i, token in enumerate(segment):
             if i and segment[i - 1].value == "::":
+                continue
+            # Skip the declaration before resolving imports. A type alias may share its name.
+            if i == 1 and segment[0].value == "fn":
+                continue
+            if fields and i + 1 < len(segment) and segment[i + 1].value == ":":
                 continue
             absolute = token.value == "::"
             if absolute and (i + 1 == len(segment) or not starts_extern_path(segment, i)):
@@ -325,21 +345,26 @@ def source_findings(path: Path, source: str, root_aliases=None):
             parts = tuple(parts) if absolute else resolve(tuple(parts), aliases)
             if not parts:
                 continue
-            if parts[0] in ENGINE:
-                leaf = "::".join(parts[1:])
-                if parts[0] != "horizon_core" or leaf not in LEAVES:
-                    findings.append(Finding(str(path), token.line, "engine-type", "::".join(parts)))
-            if parts[0] == "serde_json":
-                allowed = path.name == "serde_json.rs" and path.parent.name == "exports"
-                allowed |= function in JSON_FUNCTIONS.get(path.name, set())
-                # Owner-approved: the recipe's data-pack file, read by a mod at reload.
-                # Name the exact field/constructor, never the whole crafting module.
-                if path.name == "crafting.rs" and owner == "Recipe":
-                    field = next((segment[k - 1].value for k in range(i - 1, 0, -1)
-                                  if segment[k].value == ":"), "")
-                    allowed |= function == "new" or (not function and field == "json")
-                if not allowed:
-                    findings.append(Finding(str(path), token.line, "json-signature", "::".join(parts)))
+            # A lone name is a declaration (a field, a function), unless the item names crates.
+            names = [parts]
+            if len(parts) > 1 or crate_name:
+                names = [(crate, *parts[1:]) for crate in crates.get(parts[0], parts[:1])]
+            for parts in names:
+                if parts[0] in ENGINE:
+                    leaf = "::".join(parts[1:])
+                    if parts[0] != "horizon_core" or leaf not in LEAVES:
+                        findings.append(Finding(str(path), token.line, "engine-type", "::".join(parts)))
+                if parts[0] == "serde_json":
+                    allowed = path.name == "serde_json.rs" and path.parent.name == "exports"
+                    allowed |= function in JSON_FUNCTIONS.get(path.name, set())
+                    # Owner-approved: the recipe's data-pack file, read by a mod at reload.
+                    # Name the exact field/constructor, never the whole crafting module.
+                    if path.name == "crafting.rs" and owner == "Recipe":
+                        field = next((segment[k - 1].value for k in range(i - 1, 0, -1)
+                                      if segment[k].value == ":"), "")
+                        allowed |= function == "new" or (not function and field == "json")
+                    if not allowed:
+                        findings.append(Finding(str(path), token.line, "json-signature", "::".join(parts)))
 
     def walk(start, end, trait=False, private=False, inherited=None, owner=""):
         aliases = dict(inherited or {})
@@ -383,13 +408,14 @@ def source_findings(path: Path, source: str, root_aliases=None):
                     for imported, _ in use_paths([t.value for t in ts[i + 1:j]]):
                         if "__private" in resolve(imported, aliases):
                             findings.append(Finding(str(path), ts[i].line, "private-export", "::".join(imported)))
-                        inspect([Token(v, ts[i].line) for v in _join_path(imported)], aliases)
+                        inspect([Token(v, ts[i].line) for v in _join_path(imported)], aliases, crate_name=True)
                 elif public or kind == "type" or (kind == "fn" and path.parent.name == "hooks"):
-                    inspect(ts[i:j], aliases, name if kind == "fn" else "", owner=owner)
+                    inspect(ts[i:j], aliases, name if kind == "fn" else "", owner=owner,
+                            crate_name=kind == "extern" and name == "crate")
                     if kind in {"struct", "enum", "union"} and body_end > j:
                         # Includes public record fields and enum payloads. Conservative
                         # for private fields: an engine-backed API wrapper is forbidden.
-                        inspect(ts[j + 1:body_end], aliases, owner=name)
+                        inspect(ts[j + 1:body_end], aliases, owner=name, fields=True)
                 if body_end > j and (kind in {"mod", "impl", "trait"} or path.parent.name == "hooks"):
                     walk(j + 1, body_end, trait=kind == "trait", private=in_private,
                          inherited=aliases, owner=name if kind == "impl" else owner)
@@ -604,6 +630,7 @@ def check(crate: Path):
     root_file = next((src / name for name in ("lib.rs", "main.rs")
                       if (src / name).is_file()), None)
     root_aliases = _root_aliases(root_file.read_text()) if root_file else None
+    crates = renamed_dependencies(manifest)
     for key in sorted(nodes, key=lambda k: str(nodes[k])):
         if "normal" not in contexts[key]:
             continue
@@ -611,7 +638,7 @@ def check(crate: Path):
         # Crate roots resolve crate:: against their own table.
         own_root = path.name in {"lib.rs", "main.rs"} or path.parent.name == "bin"
         findings.extend(source_findings(
-            path, sources[key], None if own_root else root_aliases))
+            path, sources[key], None if own_root else root_aliases, crates))
     return findings
 
 
@@ -645,6 +672,8 @@ pub use horizon_gameplay::combat::Damage;
 pub fn client_hook() -> horizon_client_gameplay::hud::State { todo!() }
 pub fn stack() -> Borrowed { todo!() }
 pub fn json() -> serde_json::Value { todo!() }
+pub fn renamed_core() -> core2::chunk::Level { todo!() }
+pub fn renamed_json() -> json2::Value { todo!() }
 extern crate horizon_core as core_alias;
 pub fn aliased_engine() -> core_alias::density::DensityFunction { todo!() }
 extern crate serde_json as json_alias;
@@ -662,6 +691,8 @@ def negative_control():
         (crate / "Cargo.toml").write_text(
             '[dependencies]\n'
             'renamed = { package = "horizon-world", version = "1" }\n'
+            'core2 = { package = "horizon-core", version = "1" }\n'
+            'json2 = { package = "serde_json", version = "1" }\n'
             '[dev-dependencies]\n'
             'horizon-gameplay = "1"\n'
             '[build-dependencies]\n'
@@ -681,8 +712,8 @@ def negative_control():
         return (
             required <= {f.rule for f in found}
             and sum(f.rule == "engine-dependency" for f in found) == 3
-            and sum(f.rule == "engine-type" for f in found) == 8
-            and sum(f.rule == "json-signature" for f in found) == 2
+            and sum(f.rule == "engine-type" for f in found) == 9
+            and sum(f.rule == "json-signature" for f in found) == 3
         )
 
 

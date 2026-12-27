@@ -277,6 +277,68 @@ class ApiBoundaryCheckTests(unittest.TestCase):
             self.assertEqual([(f.rule, f.detail) for f in missing],
                              [("missing-generated", "mod_api_generated_host.rs")])
 
+    def test_renamed_dependencies_reach_every_file_beside_the_root_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            (crate / "src").mkdir()
+            (crate / "Cargo.toml").write_text(
+                '[dependencies]\ncore2 = { package = "horizon-core", version = "1" }\n'
+                'serde_json = "1"\n'
+                '[package.metadata.dependencies]\nserde_json = { package = "other" }\n')
+            (crate / "src/lib.rs").write_text(
+                'extern crate core2 as engine;\n#[path = "../api.rs"] pub mod api;\n')
+            (crate / "api.rs").write_text(
+                "pub fn a() -> core2::chunk::Level { todo!() }\n"
+                "pub fn b() -> crate::engine::chunk::Level { todo!() }\n"
+                "pub fn c() -> ::serde_json::Value { todo!() }\n")
+            self.assertEqual([(f.rule, f.line, f.detail) for f in boundary.check(crate)],
+                             [("engine-type", 1, "horizon_core::chunk::Level"),
+                              ("engine-type", 2, "horizon_core::chunk::Level"),
+                              ("json-signature", 3, "serde_json::Value")])
+
+    def test_a_renamed_dependency_is_its_real_crate(self):
+        crates = boundary.renamed_dependencies({
+            "dependencies": {
+                "core-two": {"package": "horizon-core", "path": "../horizon-core"},
+                "json": {"package": "serde_json", "version": "1"},
+                "serde": {"version": "1"},
+            },
+            "target": {
+                "cfg(unix)": {"dependencies": {"world": {"package": "horizon-world"}, "data": {"package": "serde_json"}}},
+                "cfg(windows)": {"dependencies": {"data": {"package": "other"}}},
+            },
+            # Not dependencies of the crate's own source.
+            "dev-dependencies": {"world": {"package": "other"}},
+            "package": {"metadata": {"dependencies": {"serde_json": {"package": "other"}}}},
+        })
+        self.assertEqual(crates, {"core_two": ["horizon_core"], "json": ["serde_json"], "world": ["horizon_world"],
+                                  "data": ["other", "serde_json"]})
+        for source, rules in (
+            ("pub fn f() -> core_two::chunk::Level {}", ["engine-type"]),
+            ("pub fn f() -> ::core_two::chunk::Level {}", ["engine-type"]),
+            ("use core_two::chunk as c; pub fn f() -> c::Level {}", ["engine-type"]),
+            ("pub use world::fluid::FluidState;", ["engine-type"]),
+            ("pub fn f() -> json::Value {}", ["json-signature"]),
+            # Another crate on another target.
+            ("pub fn f() -> data::Value {}", ["json-signature"]),
+            # The allowed leaves stay allowed, and a crate's own module is not the dependency.
+            ("pub fn f() -> core_two::position::BlockPos {}", []),
+            ("pub fn f() -> crate::json::Value {}", []),
+            # A declaration may share the dependency's name; its type still counts.
+            ("pub fn json() {}", []),
+            ("pub struct S { pub json: String }", []),
+            ("pub struct S { pub json: json::Value }", ["json-signature"]),
+            ("use json::Value as V; pub fn json() -> V {}", ["json-signature"]),
+            ("use json::Value as json; pub struct S { pub json: String }", []),
+            ("use json::Value as json; pub fn json() {}", []),
+            ("use json::Value as json; pub struct S { pub json: json }", ["json-signature"]),
+            ("pub use json;", ["json-signature"]),
+            ("pub extern crate json;", ["json-signature"]),
+        ):
+            with self.subTest(source=source):
+                found = boundary.source_findings(Path("src/lib.rs"), source, crates=crates)
+                self.assertEqual([f.rule for f in found], rules)
+
     def test_check_scans_public_tests_files_and_path_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             crate = Path(directory)
