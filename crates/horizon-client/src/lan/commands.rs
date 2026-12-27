@@ -84,6 +84,33 @@ pub(super) fn with_anticheat_tools(extra: &mut Value, level: u8) {
             "alerts": {"type": "literal", "children": {
                 "on": {"type": "literal", "executable": true},
                 "off": {"type": "literal", "executable": true}
+            }},
+            "status": {"type": "literal", "executable": true},
+            "cases": {"type": "literal", "executable": true, "children": {
+                "check": {"type": "argument", "parser": "brigadier:string",
+                          "properties": {"type": "word"}, "executable": true}
+            }},
+            "case": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:integer",
+                       "properties": {"min": 1}, "executable": true}
+            }},
+            "history": {"type": "literal", "children": {
+                "player": {"type": "argument", "parser": "brigadier:string",
+                           "properties": {"type": "word"}, "executable": true}
+            }},
+            "spectate": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:integer",
+                       "properties": {"min": 1}, "executable": true}
+            }},
+            "label": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "brigadier:integer",
+                       "properties": {"min": 1}, "children": {
+                    "decision": {"type": "argument", "parser": "brigadier:string",
+                                 "properties": {"type": "word"}, "executable": true, "children": {
+                        "note": {"type": "argument", "parser": "brigadier:string",
+                                 "properties": {"type": "greedy"}, "executable": true}
+                    }}
+                }}
             }}
         }
     });

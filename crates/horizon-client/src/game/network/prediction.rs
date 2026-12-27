@@ -357,9 +357,16 @@ impl Game<'_> {
                 }),
         }
         .unwrap_or_else(|| "none".to_owned());
-        let events = host
-            .hub
-            .anticheat_prediction(conn, &over, agreed, boundary, dim, &using);
+        let events = host.hub.anticheat_prediction_with_thresholds(
+            conn,
+            &over,
+            agreed,
+            boundary,
+            dim,
+            &using,
+            tolerance,
+            blatant_speed,
+        );
         for event in events {
             self.lan_log_event(event);
         }

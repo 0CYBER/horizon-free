@@ -352,7 +352,7 @@ struct BreakerSample {
     player_id: u128,
 }
 
-const BREAKER_RING_CAP: usize = 32;
+const BREAKER_RING_CAP: usize = 64;
 
 /// Fewest players whose flags together can reach `max_flags_in_window`: a check that flags only one or two
 /// players a lot has found cheaters, not failed.

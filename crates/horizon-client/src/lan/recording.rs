@@ -25,11 +25,30 @@ impl Hub {
         rot: Option<(f32, f32)>,
         flags: u8,
     ) {
-        if self.recording() {
-            self.guests.update(i, |g| {
+        let tick = self.ticks;
+        let record_ticks = self.recording();
+        self.guests.update(i, |g| {
+            let p = pos.unwrap_or(g.position);
+            let (yaw, pitch) = rot.unwrap_or((g.yaw, g.pitch));
+            let sample = horizon_anticheat::HistorySample {
+                tick,
+                pos: p,
+                vel: [
+                    (p[0] - g.position[0]) as f32,
+                    (p[1] - g.position[1]) as f32,
+                    (p[2] - g.position[2]) as f32,
+                ],
+                yaw,
+                pitch,
+                dyaw: yaw - g.yaw,
+                dpitch: pitch - g.pitch,
+                on_ground: flags & 1 != 0,
+            };
+            g.anticheat.history.push(sample);
+            if record_ticks {
                 g.record.get_or_insert_default().moved(pos, rot, flags);
-            });
-        }
+            }
+        });
     }
 
     /// ServerboundPongPacket: the client has handled every packet of the server tick `id` (the ping

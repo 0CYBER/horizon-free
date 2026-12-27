@@ -1,5 +1,6 @@
 # The anticheat's packet bench and Riptide launch tests (Season 3 port, #21543): each boots a
 # server with prepared resources and plays a guest's packets through the hub and the replay.
+horizon-client game::lan_actions::admin_feedback::tests::anticheat_spectate::a_moderator_kept_in_survival_is_not_teleported_to_the_case lib daily resources
 horizon-client game::lan_actions::tick::riptide_decided_tests::a_riptide_launch_the_client_made_starts_the_servers_spin lib daily resources
 horizon-client game::prediction_packets_tests::a_false_ground_claim_is_still_the_ground_checks lib daily resources
 horizon-client game::prediction_packets_tests::an_honest_client_heard_in_packets_is_never_flagged lib daily resources

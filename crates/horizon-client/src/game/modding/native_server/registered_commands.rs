@@ -309,6 +309,16 @@ impl Game<'_> {
                 sink.policy().quarantine,
             );
         }
+        if let Some(ac) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.anticheat.as_deref())
+        {
+            crate::game::commands::anticheat::register(
+                Arc::make_mut(&mut self.ui.dispatcher.0),
+                ac.config.alert_level,
+            );
+        }
         if let Some(commands) = &self.native_commands.registered {
             let mut extra = None;
             if self.provenance_on() && commands.tree["children"].get("antidupe").is_some() {

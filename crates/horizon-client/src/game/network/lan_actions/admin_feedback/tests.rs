@@ -126,6 +126,8 @@ fn host(game: &mut Game<'_>, integrated: bool, max_players: usize, setup: &[&str
     .unwrap();
 }
 
+mod anticheat_spectate;
+
 /// `/gamemode`: a level-2 command whose success vanilla broadcasts.
 const ADMIN_LINE: &str = "commands.gamemode.success.self";
 

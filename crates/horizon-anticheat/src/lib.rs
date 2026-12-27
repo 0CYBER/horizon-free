@@ -13,17 +13,26 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod cases;
 pub mod combat;
+pub mod export;
 pub mod fp_guard;
+pub mod messages;
 pub mod packets;
 pub mod recorder;
 pub mod shadow;
 pub mod timer;
 
+pub use cases::{
+    AlertDecision, Case, CaseLabel, CaseStore, CheckEvidence, CheckFamily, FlagReport, HistoryRing,
+    HistorySample, LabelDecision, PlayerProfile, RecommendedAction,
+};
+pub use export::{AnticheatHook, ExportConfig, ExportEnvelope, ExportEvent, Exporter, unix_ms};
 pub use fp_guard::{
     BreakerTrip, CircuitBreaker, CircuitBreakerConfig, GraceConfig, GraceReason, GraceState,
     JitterConfig, RuledOutFactors, SignalKind, SkipMetrics,
 };
+pub use messages::{EnglishCatalog, MessageCatalog, MessageKey};
 pub use recorder::RecorderConfig;
 
 #[cfg(test)]
@@ -285,6 +294,8 @@ macro_rules! checks {
             $(pub $field: $Config,)*
             /// `[anticheat.recorder]`: windows of play around each flag, written to files.
             pub recorder: RecorderConfig,
+            /// `[anticheat.export]`: versioned hash-chained JSONL export (unkeyed, not signed).
+            pub export: ExportConfig,
         }
 
         impl Default for Config {
@@ -303,6 +314,7 @@ macro_rules! checks {
                     observation_window_ms: OBSERVATION_WINDOW_MS,
                     $($field: $Config::default(),)*
                     recorder: RecorderConfig::default(),
+                    export: ExportConfig::default(),
                 }
             }
         }
@@ -530,7 +542,8 @@ impl Config {
         if !self.observation_window_ms.is_finite() || self.observation_window_ms <= 0.0 {
             return Err("anticheat: observation_window_ms must be > 0".into());
         }
-        self.recorder.check()
+        self.recorder.check()?;
+        self.export.check()
     }
 }
 
@@ -572,6 +585,8 @@ pub struct Player {
     window_sig: [[u16; WINDOW_SAMPLES]; CHECKS],
     /// Per-player grace/mute expiration timestamps.
     pub grace: GraceState,
+    /// Bounded inline ring buffer of recent tick samples for moderator evidence.
+    pub history: HistoryRing,
     pub timer: timer::Balance,
     /// When `timer` was last given the time that passed.
     pub timer_at: Option<std::time::Instant>,
@@ -604,6 +619,7 @@ impl Default for Player {
             attacks: combat::Attacks::default(),
             packets: packets::Packets::default(),
             shadow: shadow::Shadow::default(),
+            history: HistoryRing::default(),
         }
     }
 }
@@ -834,9 +850,9 @@ mod tests {
 
     #[test]
     fn player_state_is_bounded_and_compact() {
-        // Keep per-player anticheat state compact (<= 1.625 KiB) and free of heap allocations.
+        // Keep per-player anticheat state compact (<= 3.5 KiB) and free of heap allocations.
         assert!(
-            std::mem::size_of::<Player>() <= 1664,
+            std::mem::size_of::<Player>() <= 3584,
             "Player size grew to {} bytes",
             std::mem::size_of::<Player>()
         );
