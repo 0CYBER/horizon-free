@@ -140,6 +140,25 @@ def cpu_seconds(text):
 
 def tree_usage(root):
     """RSS (bytes) and CPU seconds of a process and all its descendants."""
+    if os.name == 'nt':
+        ps_cmd = (
+            f"$root = {root}; "
+            "$procs = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime; "
+            "$byId = @{}; foreach ($p in $procs) { $byId[[int]$p.ProcessId] = $p }; "
+            "$tree = New-Object 'System.Collections.Generic.HashSet[int]'; [void]$tree.Add($root); "
+            "$q = New-Object 'System.Collections.Generic.Queue[int]'; $q.Enqueue($root); "
+            "while ($q.Count -gt 0) { $cur = $q.Dequeue(); foreach ($p in $procs) { "
+            "if ([int]$p.ParentProcessId -eq $cur -and $tree.Add([int]$p.ProcessId)) { $q.Enqueue([int]$p.ProcessId) } } }; "
+            "$rss = [double]0; $cpu = [double]0; "
+            "foreach ($id in $tree) { if ($byId.ContainsKey($id)) { $p = $byId[$id]; "
+            "$rss += [double]$p.WorkingSetSize; $cpu += ([double]$p.KernelModeTime + [double]$p.UserModeTime) / 1e7 } }; "
+            "Write-Output \"$rss $cpu\""
+        )
+        out = subprocess.run(['powershell', '-NoProfile', '-Command', ps_cmd], capture_output=True, text=True).stdout.strip()
+        parts = out.split()
+        if len(parts) == 2:
+            return int(float(parts[0])), float(parts[1])
+        return 0, 0.0
     out = subprocess.run(['ps', '-A', '-o', 'pid=,ppid=,rss=,time='], capture_output=True, text=True).stdout
     rows = {}
     for line in out.splitlines():

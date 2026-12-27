@@ -264,8 +264,8 @@ fn ray_aabb_distance(origin: [f64; 3], dir: [f64; 3], min: [f64; 3], max: [f64; 
         return 0.0;
     }
 
-    // Otherwise sample candidate t values where the ray is closest to box faces/edges.
-    let mut best_sq = f64::INFINITY;
+    // Otherwise minimize the piecewise-quadratic squared distance across all ray intervals
+    // delimited by the 6 axis slab crossings (plus t = 0).
     let eval_t = |t: f64| -> f64 {
         let t = t.max(0.0);
         let mut sq = 0.0;
@@ -282,18 +282,64 @@ fn ray_aabb_distance(origin: [f64; 3], dir: [f64; 3], min: [f64; 3], max: [f64; 
         }
         sq
     };
-    best_sq = best_sq.min(eval_t(0.0));
+    let mut knots = [0.0_f64; 7];
+    let mut n_knots = 1usize;
     for a in 0..3 {
         if dir[a].abs() >= 1e-12 {
-            best_sq = best_sq.min(eval_t((min[a] - origin[a]) / dir[a]));
-            best_sq = best_sq.min(eval_t((max[a] - origin[a]) / dir[a]));
+            let ta = (min[a] - origin[a]) / dir[a];
+            let tb = (max[a] - origin[a]) / dir[a];
+            if ta > 0.0 && ta.is_finite() {
+                knots[n_knots] = ta;
+                n_knots += 1;
+            }
+            if tb > 0.0 && tb.is_finite() {
+                knots[n_knots] = tb;
+                n_knots += 1;
+            }
         }
     }
-    // Also check projection onto box center for oblique misses.
-    let center_t = ((min[0] + max[0]) * 0.5 - origin[0]) * dir[0]
-        + ((min[1] + max[1]) * 0.5 - origin[1]) * dir[1]
-        + ((min[2] + max[2]) * 0.5 - origin[2]) * dir[2];
-    best_sq = best_sq.min(eval_t(center_t));
+    knots[..n_knots].sort_by(|a, b| a.total_cmp(b));
+    let mut best_sq = eval_t(0.0);
+    for idx in 0..n_knots {
+        let t_lo = knots[idx];
+        best_sq = best_sq.min(eval_t(t_lo));
+        let t_hi = if idx + 1 < n_knots {
+            knots[idx + 1]
+        } else {
+            f64::INFINITY
+        };
+        let t_mid = if t_hi.is_finite() {
+            0.5 * (t_lo + t_hi)
+        } else {
+            t_lo + 1.0
+        };
+        if (t_hi - t_lo) <= 1e-12 {
+            continue;
+        }
+        // On (t_lo, t_hi) the active clamped axes are constant, so d^2(t) = a*t^2 + 2*b*t + c.
+        let mut qa = 0.0;
+        let mut qb = 0.0;
+        for a in 0..3 {
+            let p_mid = origin[a] + dir[a] * t_mid;
+            let bound = if p_mid < min[a] {
+                Some(min[a])
+            } else if p_mid > max[a] {
+                Some(max[a])
+            } else {
+                None
+            };
+            if let Some(b_val) = bound {
+                qa += dir[a] * dir[a];
+                qb += (origin[a] - b_val) * dir[a];
+            }
+        }
+        if qa > 1e-12 {
+            let t_star = (-qb / qa).clamp(t_lo, t_hi);
+            if t_star.is_finite() {
+                best_sq = best_sq.min(eval_t(t_star));
+            }
+        }
+    }
     best_sq.sqrt()
 }
 

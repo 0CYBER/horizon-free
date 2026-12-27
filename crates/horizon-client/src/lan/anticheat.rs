@@ -850,7 +850,8 @@ impl Hub {
         let runs_reach = ac.config.runs(Check::Reach);
         let runs_combat = ac.config.runs(Check::Combat);
         let runs_criticals = ac.config.runs(Check::Criticals);
-        if !runs_reach && !runs_combat && !runs_criticals {
+        let runs_rotation = ac.config.runs(Check::Rotation);
+        if !runs_reach && !runs_combat && !runs_criticals && !runs_rotation {
             return false;
         }
         let now_ms = ac.now_ms(self.ticks);

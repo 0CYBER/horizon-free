@@ -58,13 +58,13 @@ impl RotationTracker {
             self.head = 0;
             self.len = 0;
         }
-        self.last_sample_ms = Some(now_ms);
         let dyaw = wrap_angle_delta(dyaw);
         let dpitch = dpitch.clamp(-180.0, 180.0);
-        // Fast-path: ignore tiny idle jitter.
+        // Fast-path: ignore tiny idle jitter without extending the gap-guard timestamp.
         if dyaw.abs() < 0.05 && dpitch.abs() < 0.05 {
             return None;
         }
+        self.last_sample_ms = Some(now_ms);
         if self.len < ROT_RING_CAP {
             let idx = (self.head + self.len) % ROT_RING_CAP;
             self.deltas[idx] = (dyaw, dpitch);

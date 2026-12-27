@@ -11,12 +11,11 @@ with patch.object(sys, 'path', sys.path.copy()), patch.dict(sys.modules):
 
 # Two cheaters on one server, as in check_ground and check_combat: lines of the format Hub::flag writes.
 LOG = '\n'.join([
-    '[2026-11-13 10:00:00] NoFall0 failed ground (VL 30.0): claims the ground in the air at 1.0 2.0 3.0, kicked (1 of 2 before a ban)',
-    '[2026-11-13 10:00:01] Jesus0 failed ground (VL 12.0): claims the ground on a fluid at 1.0 2.0 3.0, claim dropped',
-    '[2026-11-13 10:00:02] Aura0 failed combat (VL 20.0): attacked entities 41 and 57 in one tick, banned',
-    '[2026-11-13 10:00:03] NoSwing0 failed combat (VL 20.0): attacked without swinging (1 more attacks than swings in a tick), kicked (1 of 2 before a ban)',
-    '[2026-11-13 10:00:04] NoSwing0 failed combat (VL 20.0): attacked without swinging (1 more attacks than swings in a tick), banned',
-    '[2026-11-13 10:00:05] Aura0 failed combat (VL 20.0): attacked entities 41 and 57 in one tick, kicked (1 of 2 before a ban)',
+    '[2026-11-13 10:00:00] NoFall0 failed ground (VL 8.0, medium, conf 65%, ping 12ms, case #1): claims the ground in the air, claim dropped',
+    '[2026-11-13 10:00:01] Jesus0 failed ground (VL 12.0, medium, conf 65%, ping 18ms, case #2): claims the ground on a fluid, claim dropped',
+    '[2026-11-13 10:00:02] Aura0 failed combat (VL 10.0, medium, conf 65%, ping 5ms, case #3): attacked entities 41 and 57 in one tick, attacks restricted',
+    '[2026-11-13 10:00:03] NoSwing0 failed combat (VL 10.0, medium, conf 65%, ping 5ms, case #4): attacked without swinging (1 more attacks than swings in a tick), attacks restricted',
+    '[2026-11-13 10:00:04] NoSwing0 failed combat (VL 12.0, medium, conf 65%, ping 5ms, case #4): attacked without swinging (1 more attacks than swings in a tick), attacks restricted',
 ])
 
 
@@ -28,16 +27,14 @@ class PlayerLinesTests(unittest.TestCase):
         # A name that only starts another one's is not that player.
         self.assertEqual(e2e.player_lines(LOG, 'NoSwing', 'combat'), [])
 
-    def test_another_players_kick_is_not_this_ones(self):
-        # Jesus0 was never kicked with its ban count, though NoFall0 was.
-        self.assertTrue(e2e.warned_of_ban(LOG, 'NoFall0', 'ground'))
-        self.assertFalse(e2e.warned_of_ban(LOG, 'Jesus0', 'ground'))
+    def test_another_players_restriction_is_not_this_ones(self):
+        jesus_lines = e2e.player_lines(LOG, 'Jesus0', 'ground')
+        self.assertTrue(all('claim dropped' in line for line in jesus_lines))
+        self.assertFalse(any('NoFall0' in line for line in jesus_lines))
 
-    def test_the_kick_comes_before_the_ban(self):
-        self.assertTrue(e2e.kicked_before_banned(LOG, 'NoSwing0', 'combat'))
-        # Aura0 has both lines, but the ban first: that is not the kick that warned of it.
-        self.assertFalse(e2e.kicked_before_banned(LOG, 'Aura0', 'combat'))
-        self.assertFalse(e2e.kicked_before_banned(LOG, 'Jesus0', 'ground'))
+    def test_no_auto_ban_or_kick_in_default_e2e_configs(self):
+        self.assertNotIn('allow_auto_kick = true', e2e.ON)
+        self.assertIn('enabled = false', e2e.OFF)
 
 
 if __name__ == '__main__':
