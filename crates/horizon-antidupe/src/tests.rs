@@ -46,6 +46,12 @@ impl Scratch {
         }
     }
 
+    fn from_store(from: &std::path::Path) -> Self {
+        let snapshot = Self::new();
+        copy_store(from, &snapshot.storage());
+        snapshot
+    }
+
     fn world(&self) -> PathBuf {
         self.0.join("world")
     }
@@ -160,8 +166,7 @@ fn a_chunk_written_before_player_file_is_left_unsealed_until_the_next_load() {
     );
     census(&*ledger, 2, Pass::Save, Place::Player(1), &[player]);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     // The chunk bytes can already contain the campfire item, but its save seal must wait for the
@@ -1888,8 +1893,7 @@ fn provenance_dirty_reopen_keeps_acknowledged_holds_and_releases() {
     assert!(drain(&*ledger).is_empty());
 
     // The crash: the files as they are, with nothing flushed for it.
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     let after = crashed.configured(HOLDING);
     assert_eq!(standing(&*after), [(stacks[0].id.raw(), true)]);
     assert!(after.reserve(1).start > ids + 2);
@@ -1959,8 +1963,7 @@ fn provenance_damage_before_an_acknowledged_hold_never_drops_it_silently() {
         damages.push(("its checksum".into(), damaged(&|b| b[end - 1] ^= 1)));
         damages.push(("zeroes".into(), damaged(&|b| b[start..end].fill(0))));
         for (name, damaged) in damages {
-            let crashed = Scratch::new();
-            copy_store(&scratch.storage(), &crashed.storage());
+            let crashed = Scratch::from_store(&scratch.storage());
             fs::write(crashed.storage().join("wal.log"), damaged).unwrap();
             match load_from_server_toml(HOLDING, &crashed.world()) {
                 Loaded::Active(after) => {
@@ -2124,8 +2127,7 @@ fn a_crash_after_a_drop_does_not_hide_a_later_copy() {
     ledger.flush(Flush::Save);
     // The server crashes before the item's chunk is saved: the ledger keeps the drop, and the
     // world comes back from its last save, where player 1 still holds the totem.
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
     let after = crashed.configured(QUARANTINE);
     let back = carried.clone();
@@ -2204,8 +2206,7 @@ fn a_tick_of_clicks_reaches_the_writer_at_once() {
     assert!(drain(&ledger).is_empty());
     assert_eq!(ledger.unsent_batches(), 0);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crate::ledger::Ledger::open(config(), &crashed.world()).unwrap();
@@ -2242,8 +2243,7 @@ fn a_writer_stalled_for_more_ticks_than_its_queue_holds_loses_nothing() {
     resume.send(()).unwrap();
     ledger.flush(Flush::Save);
     assert!(drain(&ledger).is_empty());
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crate::ledger::Ledger::open(config(), &crashed.world()).unwrap();
@@ -2426,8 +2426,7 @@ fn the_replayed_state_reads_after_a_recovered_id_ends() {
     // No save after the pickup confirms the home.
     let _ = ledger.transaction(&Transaction::new(1, SURVIVAL, Cause::Pickup).after(&carried));
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let config = Config {
@@ -2466,8 +2465,7 @@ fn a_crash_does_not_take_back_an_id_no_save_held() {
         view(&*ledger, 4, Pass::Save, 1, &rest);
         view(&*ledger, 5, Pass::Save, 1, &rest);
         ledger.flush(Flush::Save);
-        let crashed = Scratch::new();
-        copy_store(&scratch.storage(), &crashed.storage());
+        let crashed = Scratch::from_store(&scratch.storage());
         drop(ledger);
 
         let after = crashed.configured(QUARANTINE);
@@ -2505,8 +2503,7 @@ fn a_crash_takes_back_an_id_the_log_lost() {
     view(&*ledger, 1, Pass::Load, 2, &other);
     view(&*ledger, 2, Pass::Save, 2, &other);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(QUARANTINE);
@@ -2541,8 +2538,7 @@ fn a_copy_long_after_a_crash_is_held() {
     view(&*ledger, 2, Pass::Save, 3, &carried);
     view(&*ledger, 2, Pass::Unload, 3, &carried);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(QUARANTINE);
@@ -2574,8 +2570,7 @@ fn a_mod_write_after_a_crash_is_held_and_tagged_until_the_home_loads() {
     view(&*ledger, 2, Pass::Save, 3, &carried);
     view(&*ledger, 2, Pass::Unload, 3, &carried);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(QUARANTINE);
@@ -2619,8 +2614,7 @@ fn a_crash_restores_each_known_place_once() {
     view(&*ledger, 1, Pass::Load, 1, &carried);
     view(&*ledger, 2, Pass::Save, 1, &carried);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let config = Config {
@@ -2669,8 +2663,7 @@ fn a_crash_does_not_take_back_an_id_ended_before_a_checkpoint() {
             view(&*clean, 6, Pass::Save, 1, &[]);
         }
         clean.flush(Flush::Save);
-        let crashed = Scratch::new();
-        copy_store(&scratch.storage(), &crashed.storage());
+        let crashed = Scratch::from_store(&scratch.storage());
         drop(clean);
 
         let after = crashed.configured(QUARANTINE);
@@ -2706,8 +2699,7 @@ fn a_checkpoint_after_a_crash_drops_an_ended_id_as_one_before_it() {
     view(&*ledger, 1, Pass::Load, 4, &kept);
     view(&*ledger, 2, Pass::Save, 4, &kept);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(&format!("{QUARANTINE}\ncheckpoint_mb=0"));
@@ -2762,8 +2754,7 @@ fn a_crash_rollback_takes_an_ended_id_back_in() {
     let used = Transaction::new(3, SURVIVAL, Cause::Destroy(Destroy::Used)).destroyed(&carried);
     assert_eq!(ledger.transaction(&used), Verdict::Allow);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
     let after = crashed.configured(QUARANTINE);
     view(&*after, 4, Pass::Load, 1, &carried);
@@ -2808,8 +2799,7 @@ fn status_counts_ids_unconfirmed_at_a_crash_apart_from_missing() {
     // Player 2 is loaded and never saved before the crash: its stack is unconfirmed.
     view(&*ledger, 4, Pass::Load, 2, &[totem(unsaved, slot(2, 0))]);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(HOLDING);
@@ -2868,8 +2858,7 @@ fn a_crash_stays_in_doubt_across_a_clean_restart() {
         census(&ledger, 1, Pass::Load, 3);
         census(&ledger, 2, Pass::Save, 3);
         ledger.flush(Flush::Save);
-        let crashed = Scratch::new();
-        copy_store(&scratch.storage(), &crashed.storage());
+        let crashed = Scratch::from_store(&scratch.storage());
         drop(ledger);
 
         let open = || crate::ledger::Ledger::open(config.clone(), &crashed.world()).unwrap();
@@ -2958,8 +2947,7 @@ fn a_crash_doubt_ends_once_its_places_have_loaded() {
     view(&*ledger, 1, Pass::Load, 1, &at_one);
     view(&*ledger, 2, Pass::Save, 1, &at_one);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.configured(HOLDING);
@@ -3404,14 +3392,12 @@ fn a_torn_log_marker_keeps_the_crash_state_across_two_interrupted_opens() {
     census_chunk(&clean, 4, Pass::Load, 33);
     census_chunk(&clean, 5, Pass::Save, 33);
     clean.flush(Flush::Save);
-    let played = Scratch::new();
-    copy_store(&ours.storage(), &played.storage());
+    let played = Scratch::from_store(&ours.storage());
     clean.flush(Flush::Shutdown);
     drop(clean);
     let dirty = open(&played.world());
     assert!(dirty.restores(&own));
-    let crashed = Scratch::new();
-    copy_store(&played.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&played.storage());
     drop(dirty);
     let named = crate::wal::read_crash_doubt(&crashed.storage())
         .unwrap()
@@ -3525,8 +3511,7 @@ fn a_put_off_checkpoint_writes_nothing_after_the_records_it_needed() {
     fs::remove_file(store.join("test-pause-start")).unwrap();
     // Answered after the batch was taken.
     let _ = clean.ask_rebind();
-    let crashed = Scratch::new();
-    copy_store(&store, &crashed.storage());
+    let crashed = Scratch::from_store(&store);
     fs::remove_dir_all(store.join("post_crash.bin.tmp")).unwrap();
     clean.flush(Flush::Shutdown);
     drop(clean);
@@ -3604,8 +3589,7 @@ fn a_crash_state_without_a_snapshot_isnt_carried_by_the_marker_rule() {
     let (config, _) = crash_chunk();
     let fresh = Scratch::new();
     let ledger = crate::ledger::Ledger::open(config.clone(), &fresh.world()).unwrap();
-    let crashed = Scratch::new();
-    copy_store(&fresh.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&fresh.storage());
     ledger.flush(Flush::Shutdown);
     drop(ledger);
     let store = crashed.storage();
@@ -3712,8 +3696,7 @@ fn carried_crash_doubt_stays_with_its_places() {
     view(&*ledger, 1, Pass::Load, 2, &other);
     view(&*ledger, 2, Pass::Save, 2, &other);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
     // The first start after the crash never loads place 2, and stops cleanly.
     let after = crashed.configured(QUARANTINE);
@@ -3762,8 +3745,7 @@ fn a_copy_picked_up_after_a_crash_is_the_crash_until_its_place_saves() {
         census(&*ledger, 1, Pass::Load, &dropped);
         census(&*ledger, 2, Pass::Save, &dropped);
         ledger.flush(Flush::Save);
-        let crashed = Scratch::new();
-        copy_store(&scratch.storage(), &crashed.storage());
+        let crashed = Scratch::from_store(&scratch.storage());
         drop(ledger);
 
         let mut after = crashed.ledger();
@@ -3821,8 +3803,7 @@ fn a_copy_after_a_crash_tag_and_its_places_save_is_not_the_crash() {
     census(&*ledger, 1, Pass::Load, &dropped);
     census(&*ledger, 2, Pass::Save, &dropped);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.ledger();
@@ -3870,8 +3851,7 @@ fn a_crash_doubt_two_restored_places_share_lasts_until_both_save() {
     census(&*ledger, 1, Pass::Load, 1, &first);
     census(&*ledger, 2, Pass::Save, 1, &first);
     ledger.flush(Flush::Save);
-    let crashed = Scratch::new();
-    copy_store(&scratch.storage(), &crashed.storage());
+    let crashed = Scratch::from_store(&scratch.storage());
     drop(ledger);
 
     let after = crashed.ledger();
@@ -3912,8 +3892,7 @@ fn two_live_copies_of_a_stack_the_crash_gave_back_are_the_crash() {
         view(&*ledger, 1, Pass::Load, 1, &carried);
         view(&*ledger, 2, Pass::Save, 1, &carried);
         ledger.flush(Flush::Save);
-        let crashed = Scratch::new();
-        copy_store(&scratch.storage(), &crashed.storage());
+        let crashed = Scratch::from_store(&scratch.storage());
         drop(ledger);
 
         let after = crashed.configured(QUARANTINE);
