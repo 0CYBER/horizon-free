@@ -1065,8 +1065,48 @@ fn lost_as_unfinished<T>(
     }
 }
 
+/// A lost device cannot finish pending work. An unbounded wait therefore completes so wgpu-core
+/// can tear down the old presentation, while a bounded wait still reports unfinished work.
+fn lost_wait_result(
+    result: Result<bool, crate::DeviceError>,
+    timeout: Option<Duration>,
+) -> Result<bool, crate::DeviceError> {
+    match result {
+        Err(crate::DeviceError::Lost) => Ok(timeout.is_none()),
+        other => other,
+    }
+}
+
+fn max_reached_fence_value(
+    latest: crate::FenceValue,
+    reached: crate::FenceValue,
+) -> crate::FenceValue {
+    latest.max(reached)
+}
+
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod lost_poll_tests {
+    #[test]
+    fn a_lost_unbounded_wait_reports_finished() {
+        use crate::DeviceError::{Lost, OutOfMemory};
+        assert_eq!(super::lost_wait_result(Err(Lost), None), Ok(true));
+        assert_eq!(
+            super::lost_wait_result(Err(Lost), Some(core::time::Duration::from_secs(1))),
+            Ok(false)
+        );
+        assert_eq!(
+            super::lost_wait_result(Err(OutOfMemory), None),
+            Err(OutOfMemory)
+        );
+    }
+
+    #[test]
+    fn a_stale_fence_query_cannot_move_backwards() {
+        assert_eq!(super::max_reached_fence_value(3, 5), 5);
+        assert_eq!(super::max_reached_fence_value(7, 5), 7);
+    }
+
     #[test]
     fn a_lost_device_reads_as_unfinished_work_and_other_errors_stay() {
         use crate::DeviceError::{Lost, OutOfMemory};
@@ -2841,6 +2881,14 @@ impl crate::Device for super::Device {
                 .reached
                 .load(core::sync::atomic::Ordering::Relaxed),
         )
+        .map(|latest| {
+            max_reached_fence_value(
+                latest,
+                self.shared
+                    .reached
+                    .load(core::sync::atomic::Ordering::Relaxed),
+            )
+        })
     }
     unsafe fn wait(
         &self,
@@ -2852,13 +2900,19 @@ impl crate::Device for super::Device {
             .unwrap_or(Duration::MAX)
             .as_nanos()
             .min(u64::MAX as _) as u64;
-        let result = self.shared.wait_for_fence(fence, wait_value, timeout_ns);
+        let result = lost_wait_result(
+            self.shared.wait_for_fence(fence, wait_value, timeout_ns),
+            timeout,
+        );
         if let Ok(true) = result {
+            // Keep wgpu-core's fence value consistent with an unbounded lost-device wait.
+            // Otherwise Device::maintain sees the old value and turns the successful wait
+            // back into a timeout.
             self.shared
                 .reached
                 .fetch_max(wait_value, core::sync::atomic::Ordering::Relaxed);
         }
-        lost_as_unfinished(result, false)
+        result
     }
 
     unsafe fn start_graphics_debugger_capture(&self) -> bool {
