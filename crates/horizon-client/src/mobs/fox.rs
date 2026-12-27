@@ -164,7 +164,7 @@ fn can_defend(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             let Some(p) = w.selected_player() else {
                 return false;
             };
-            let visibility = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+            let visibility = w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id));
             let scaled = (range * visibility).max(2.0);
             m.distance_sqr(t.position) <= scaled * scaled
         }
@@ -897,9 +897,8 @@ fn alertable(m: &Mob, w: &MobWorld) -> bool {
             && !p.sneaking
             && (p.position.y - y).abs() <= 6.0
             && {
-                let range = (12.0
-                    * w.player_visibility(p, m.id, p.visibility_percent(m.species())))
-                .max(2.0);
+                let range = (12.0 * w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id)))
+                    .max(2.0);
                 m.distance_sqr(p.position) <= range * range
             }
     })

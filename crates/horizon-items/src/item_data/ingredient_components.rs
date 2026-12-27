@@ -618,6 +618,40 @@ impl<'a> MobVisibility<'a> {
     }
 }
 
+/// A saved `mob_visibility` with the entity types its holder set names: one id,
+/// a `#tag` of `tags`, or a list of ids.
+pub fn mob_visibility(
+    value: &Tag,
+    tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+) -> Option<crate::items::MobVisibility> {
+    let parsed = MobVisibility::parse(value)?;
+    let full = |id: &str| match id.contains(':') {
+        true => id.to_owned(),
+        false => format!("minecraft:{id}"),
+    };
+    let targeting = match parsed.targets {
+        Tag::String(target) => {
+            let target = target.to_string_lossy();
+            match target.strip_prefix('#') {
+                Some(tag) => tags.get(&full(tag)).cloned().unwrap_or_default(),
+                None => [full(&target)].into(),
+            }
+        }
+        Tag::List(targets) => targets
+            .iter()
+            .filter_map(|target| match target {
+                Tag::String(target) => Some(full(&target.to_string_lossy())),
+                _ => None,
+            })
+            .collect(),
+        _ => return None,
+    };
+    Some(crate::items::MobVisibility {
+        targeting,
+        visibility: parsed.visibility,
+    })
+}
+
 fn mob_visibility_equal(a: Option<&Tag>, b: Option<&Tag>) -> bool {
     let (Some(a), Some(b)) = (
         a.and_then(MobVisibility::parse),

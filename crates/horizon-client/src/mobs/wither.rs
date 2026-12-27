@@ -446,7 +446,7 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                     && !pl.hidden
                     && near(pl.position, {
                         let visibility =
-                            w.player_visibility(pl, m.id, pl.visibility_percent(Species::Wither));
+                            w.player_visibility(pl, m.id, pl.visibility_percent(&m.kind.id));
                         (20.0 * visibility).max(2.0).powi(2)
                     })
                     && w.as_player(m, key, |m, w| m.sees(w, Who::Player))

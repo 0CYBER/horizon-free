@@ -578,6 +578,7 @@ fn view_player(at: [f64; 3]) -> horizon_client::mobs::PlayerView {
         legs: None,
         feet: None,
         armor_cover: 0.0,
+        mob_visibility: Vec::new(),
         invisible: false,
         spectator: false,
         hidden: false,

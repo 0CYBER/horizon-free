@@ -1554,7 +1554,7 @@ fn sneaking_and_invisibility_shorten_the_dragons_ranges() {
     let at = Vec3::new(0.0, 64.0, 0.0);
     let seen = |x: f64, sneaking, invisible, cover| {
         let mut p = player(FightWho::Host, x, false, false);
-        p.visibility = visibility_percent(sneaking, invisible, cover);
+        p.visibility = visibility_percent(sneaking, invisible, cover, &Vec::new());
         nearest_enemy(&[p], at, Some((at, 20.0)), |_| true).is_some()
     };
     assert!(seen(18.0, false, false, 0.0));

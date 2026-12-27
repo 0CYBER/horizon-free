@@ -574,9 +574,8 @@ pub struct Items {
     pub component_registry: Arc<horizon_client_core::registries::Registries>,
     /// Loaded component prototypes for concrete ingredient predicates.
     pub component_defaults: Arc<HashMap<String, horizon_core::nbt::Compound>>,
-    /// Default `minecraft:mob_visibility` by item id, with the `equippable`
-    /// slot it applies in (`LivingEntity.getVisibilityPercent`).
-    mob_visibility: HashMap<Arc<str>, (String, MobVisibility)>,
+    /// Default `minecraft:mob_visibility` by item id.
+    mob_visibility: HashMap<Arc<str>, Arc<MobVisibility>>,
     pub order: Vec<Arc<str>>,
     /// The same items in item registry (network id) order, as vanilla lists
     /// them; sorted by name when the registry export is missing.
@@ -1023,23 +1022,6 @@ fn parse_mob_visibility(
         visibility,
     })
 }
-/// The item's `equippable.slot` and `mob_visibility`, when both are set.
-/// `getVisibilityPercent` multiplies only when the stack is in that slot.
-fn worn_mob_visibility(
-    components: &Value,
-    tags: &HashMap<String, HashSet<String>>,
-) -> Option<(String, MobVisibility)> {
-    let slot = components
-        .get("minecraft:equippable")?
-        .get("slot")?
-        .as_str()?
-        .to_owned();
-    Some((
-        slot,
-        parse_mob_visibility(components.get("minecraft:mob_visibility")?, tags)?,
-    ))
-}
-
 impl Items {
     /// Load item data; bind the world's damage catalog before preparing recipes.
     pub fn load(
@@ -1402,8 +1384,11 @@ impl Items {
                     attack_speed: modifier("minecraft:attack_speed"),
                 },
             );
-            if let Some(parsed) = worn_mob_visibility(c, &entity_tags) {
-                mob_visibility.insert(id.clone(), parsed);
+            if let Some(parsed) = c
+                .get("minecraft:mob_visibility")
+                .and_then(|v| parse_mob_visibility(v, &entity_tags))
+            {
+                mob_visibility.insert(id.clone(), Arc::new(parsed));
             }
             order.push(id);
         }
@@ -1499,24 +1484,23 @@ impl Items {
     pub fn villager_food(&self, item: &str) -> Option<i32> {
         self.get(item).map(|i| i.villager_food.unwrap_or(0))
     }
-    /// `ItemStack.get(DataComponents.MOB_VISIBILITY).visibility()` when the
-    /// prototype's equippable slot is `slot` and `targeting` is in
-    /// `targetingEntityTypes`. None otherwise (`getVisibilityPercent` skips it).
-    pub fn worn_visibility(&self, item: &str, slot: &str, targeting: &str) -> Option<f32> {
-        let (equip, vis) = self.mob_visibility.get(item)?;
-        if equip == slot && vis.targeting.contains(targeting) {
-            Some(vis.visibility)
-        } else {
-            None
+    /// `stack.get(DataComponents.MOB_VISIBILITY)`: the stack's own component,
+    /// else its item's unless the stack removes it.
+    pub fn mob_visibility(&self, stack: &ItemStack) -> Option<Arc<MobVisibility>> {
+        const ID: &str = "minecraft:mob_visibility";
+        if let Some(data) = stack.data() {
+            if let Some(own) = data.other(ID) {
+                return crate::item_data::ingredient_components::mob_visibility(
+                    own,
+                    &self.entity_type_tags,
+                )
+                .map(Arc::new);
+            }
+            if crate::item_data::ingredient_components::removed(stack, ID) {
+                return None;
+            }
         }
-    }
-    /// Record one prototype's `equippable` and `mob_visibility` the way `load`
-    /// reads them from the default-component report.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn insert_mob_visibility_component(&mut self, id: &str, components: &Value) {
-        if let Some(parsed) = worn_mob_visibility(components, &HashMap::new()) {
-            self.mob_visibility.insert(Arc::from(id), parsed);
-        }
+        self.mob_visibility.get(&stack.item).cloned()
     }
     /// The instrument a goat horn plays: its `instrument` component's
     /// registry entry or inline instrument.

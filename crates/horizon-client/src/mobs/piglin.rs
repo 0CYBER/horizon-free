@@ -300,7 +300,7 @@ fn visible(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             let visibility = if current {
                 1.0
             } else {
-                w.player_visibility(p, m.id, p.visibility_percent(m.species()))
+                w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id))
             };
             let r = (range * visibility).max(2.0);
             m.distance_sqr(p.position) <= r * r && m.sees(w, who)
@@ -1120,7 +1120,7 @@ fn recipient_attackable(recipient: &Seen, w: &MobWorld, by: Who) -> bool {
                 range.max(2.0).powi(2)
             } else {
                 let visibility =
-                    w.player_visibility(p, recipient.id, p.visibility_percent(recipient.species));
+                    w.player_visibility(p, recipient.id, p.visibility_percent(&recipient.kind.id));
                 (range * visibility).max(2.0).powi(2)
             };
             p.alive
@@ -1135,7 +1135,7 @@ fn recipient_attackable(recipient: &Seen, w: &MobWorld, by: Who) -> bool {
             let reach = if current {
                 range.max(2.0).powi(2)
             } else {
-                w.seen_reach_sqr(id, recipient.id, recipient.species, range)
+                w.seen_reach_sqr(id, recipient.id, &recipient.kind.id, range)
             };
             t.alive && !t.playing_dead && recipient.position.distance_squared(t.position) <= reach
         }
@@ -1752,7 +1752,7 @@ fn player_attackable_ignoring_los(m: &Mob, w: &MobWorld) -> bool {
     let visibility = if m.ai.target == Some(Who::Player) {
         1.0
     } else {
-        w.player_visibility(p, m.id, p.visibility_percent(m.species()))
+        w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id))
     };
     let range = (m.attrs.follow_range * visibility).max(2.0);
     m.distance_sqr(p.position) <= range * range
@@ -4569,7 +4569,10 @@ mod target_priority_tests {
     #[ignore = "daily"]
     fn brain_sensors_scale_the_range_by_a_mobs_visibility() {
         use horizon_items::equipment::{CHEST, FEET, HEAD, LEGS};
-        let items = crate::items::Items::empty();
+        // The piglin head's `mob_visibility` is its item's default component.
+        let mut items = crate::items::Items::empty();
+        let ran = with_test_world(&[], |w, _| items = w.items.expect("the item table").clone());
+        assert!(ran, "vanilla data is missing");
         let seen_of = |species: Species, x: f64, invisible: bool, worn: &[&str]| {
             let mut target = mob(2, species, Vec3::new(x, 64.0, 0.0));
             target.invisible = invisible;
@@ -4631,6 +4634,7 @@ mod target_priority_tests {
                 let mut w = w.clone();
                 w.others = &others;
                 let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+                Arc::make_mut(&mut piglin.kind).id = "minecraft:piglin".into();
                 piglin.attrs.follow_range = 16.0;
                 assert_eq!(visible(&mut piglin, &w, Who::Mob(2)), expected, "{name}");
                 assert_eq!(
@@ -4643,8 +4647,9 @@ mod target_priority_tests {
                     expected,
                     "{name} (ignoring line of sight)"
                 );
-                let recipient =
-                    mob(3, Species::Piglin, Vec3::new(0.0, 64.0, 0.0)).seen(None, &items);
+                let mut recipient = mob(3, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+                recipient.kind = piglin.kind.clone();
+                let recipient = recipient.seen(None, &items);
                 assert_eq!(
                     recipient_attackable(&recipient, &w, Who::Mob(2)),
                     expected,

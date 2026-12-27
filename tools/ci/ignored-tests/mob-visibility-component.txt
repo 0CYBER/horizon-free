@@ -1,0 +1,5 @@
+# A worn stack's own mob_visibility component hides its wearer (#29325).
+horizon-client-lib mobs::sulfur_cube::tempt_range_tests::worn_visibility_scales_the_tempt_range_ten_times_at_most lib daily resources
+horizon-client-lib mobs::visibility::tests::a_mobs_armor_hides_it_from_the_types_its_component_names lib daily resources
+horizon-client-lib mobs::visibility_percent_tests::a_stacks_own_mob_visibility_counts_in_its_slot lib daily resources
+horizon-client-lib mobs::visibility_percent_tests::worn_mob_heads_halve_that_mobs_detection_range lib daily resources

@@ -1168,7 +1168,7 @@ impl SulfurTempt {
             })
         };
         // Attributes.TEMPT_RANGE 8, scaled by visibility (floor 2).
-        let range = (8.0 * p.visibility_percent(m.species())).max(2.0);
+        let range = (8.0 * p.visibility_percent(&m.kind.id).clamp(0.0, 10.0)).max(2.0);
         p.alive
             && !p.spectator
             && (wants(&p.main_hand) || wants(&p.off_hand))
@@ -1301,3 +1301,6 @@ mod mob_contact_tests;
 
 #[cfg(test)]
 mod inner_tests;
+
+#[cfg(test)]
+mod tempt_range_tests;

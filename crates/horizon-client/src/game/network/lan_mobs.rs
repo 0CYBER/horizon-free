@@ -424,6 +424,7 @@ impl Game<'_> {
             std::mem::swap(&mut self.inventory, &mut g.inventory);
             std::mem::swap(&mut self.armor, &mut g.armor);
             std::mem::swap(&mut self.offhand, &mut g.offhand);
+            std::mem::swap(&mut self.equipment, &mut g.equipment);
             std::mem::swap(&mut self.potions.effects, &mut g.effects);
             (Some(*motion), g.name.clone(), g.uuid)
         });
@@ -497,6 +498,7 @@ impl Game<'_> {
             std::mem::swap(&mut self.inventory, &mut g.inventory);
             std::mem::swap(&mut self.armor, &mut g.armor);
             std::mem::swap(&mut self.offhand, &mut g.offhand);
+            std::mem::swap(&mut self.equipment, &mut g.equipment);
             std::mem::swap(&mut self.potions.effects, &mut g.effects);
             let mut m = body.take().expect("the guest's body");
             // What a turn's leave leaves in the stored body: the sprint is the record's.

@@ -1122,7 +1122,7 @@ impl Mob {
         }
         // LivingEntity.getVisibilityPercent
         let visibility = if scale {
-            w.player_visibility(p, self.id, p.visibility_percent(self.species()))
+            w.player_visibility(p, self.id, p.visibility_percent(&self.kind.id))
         } else {
             1.0
         };
@@ -2545,7 +2545,7 @@ impl Tempt {
         if w.mob_hooks.is_none() && dist > 10_000.0 {
             return false;
         }
-        let range = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+        let range = w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id));
         wants && dist <= (10.0 * range).max(2.0).powi(2)
     }
 }
@@ -4657,9 +4657,19 @@ mod visibility_hook_tests {
                     let kind = Arc::new(types.types[name].clone());
                     Mob::new(id, kind, Vec3::new(0.5, 64.0, 0.5), 0.0)
                 };
+                let items = w.items.expect("the item table");
                 let wearing = |head: &str| {
                     let mut p = test_player(Vec3::new(10.5, 64.0, 0.5));
                     p.head = Some(head.into());
+                    let mut armor = [None, None, None, None];
+                    armor[0] = Some(crate::items::ItemStack::new(head, 1));
+                    p.mob_visibility = crate::mobs::visibility::player_worn(
+                        items,
+                        None,
+                        None,
+                        &armor,
+                        &Default::default(),
+                    );
                     p
                 };
                 // 16 blocks, halved to 8: the player 10 blocks away is unseen.

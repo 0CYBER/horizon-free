@@ -134,7 +134,6 @@ pub mod villager_brain;
 pub mod villager_hats;
 pub mod villager_types;
 pub mod visibility;
-pub use visibility::mob_visibility;
 pub mod warden;
 pub mod warden_brain;
 pub mod witch;
@@ -3462,7 +3461,7 @@ impl Mob {
             delay: m.extra.ints[5],
             hurt_by: m.ai.last_hurt_by.map(|w| (w, m.ai.last_hurt_by_time)),
             last_hurt_mob: m.last_hurt_mob,
-            cover: visibility::cover(m),
+            cover: visibility::cover(m, items),
             panicking: m.ai.panicking,
             active_raid: raider::has_active_raid(m),
             opened_chest: m.extra.opened_chest,
@@ -3950,6 +3949,9 @@ pub struct PlayerView {
     pub legs: Option<Arc<str>>,
     pub feet: Option<Arc<str>>,
     pub armor_cover: f32,
+    /// The `mob_visibility` components of what the player wears and holds
+    /// (`visibility::worn`).
+    pub mob_visibility: visibility::Worn,
     /// The Invisibility effect (`isInvisible`).
     pub invisible: bool,
     pub spectator: bool,
@@ -4009,8 +4011,8 @@ pub struct Vehicle {
 impl PlayerView {
     /// `LivingEntity.getVisibilityPercent(level, looking)` before the visibility
     /// event and the clamp: sneaking, invisibility by armour cover, and the
-    /// worn head's `mob_visibility` for the `looking` mob's type.
-    pub fn visibility_percent(&self, looking: Species) -> f64 {
+    /// `mob_visibility` of what the player wears, for the `looking` type.
+    pub fn visibility_percent(&self, looking: &str) -> f64 {
         let mut visibility = 1.0;
         if self.sneaking {
             visibility *= 0.8;
@@ -4018,10 +4020,7 @@ impl PlayerView {
         if self.invisible {
             visibility *= 0.7 * f64::from(self.armor_cover).max(0.1);
         }
-        if let Some(head) = self.head.as_deref() {
-            visibility *= f64::from(mob_visibility(head, looking));
-        }
-        visibility
+        visibility * visibility::worn_visibility(&self.mob_visibility, looking)
     }
     /// `LivingEntity.hasEffect`, by id without namespace.
     pub fn has_effect(&self, effect: &str) -> bool {
@@ -8203,36 +8202,110 @@ mod silent_voice_tests {
 #[cfg(test)]
 mod visibility_percent_tests {
     use super::*;
+    use crate::items::{ItemStack, Items};
+    use horizon_items::item_nbt::item_from_nbt;
+
+    /// The player's `visibility_percent` with `worn` in the main hand and on
+    /// the head and chest, for a mob of type `looking`.
+    fn see(items: &Items, worn: [Option<&ItemStack>; 3], looking: &str) -> f64 {
+        let mut player = world::test_player(Vec3::ZERO);
+        let armor = [worn[1].cloned(), worn[2].cloned(), None, None];
+        player.mob_visibility =
+            visibility::player_worn(items, worn[0], None, &armor, &Default::default());
+        player.visibility_percent(looking)
+    }
+
     /// `LivingEntity.getVisibilityPercent` halves the range for the mob named
     /// on the worn head, and leaves every other mob at full range. A skull
     /// held in the hand does not count: its equippable slot is the head.
     #[test]
+    #[ignore = "daily"]
     fn worn_mob_heads_halve_that_mobs_detection_range() {
-        let see = |head: &str, mob: Species| {
-            let mut player = world::test_player(Vec3::ZERO);
-            player.head = Some(Arc::from(head));
-            player.visibility_percent(mob)
-        };
-        assert_eq!(see("minecraft:skeleton_skull", Species::Skeleton), 0.5);
-        assert_eq!(see("minecraft:zombie_head", Species::Zombie), 0.5);
-        assert_eq!(see("minecraft:creeper_head", Species::Creeper), 0.5);
-        assert_eq!(see("minecraft:piglin_head", Species::Piglin), 0.5);
-        assert_eq!(see("minecraft:piglin_head", Species::PiglinBrute), 0.5);
-        assert_eq!(see("minecraft:skeleton_skull", Species::Zombie), 1.0);
-        assert_eq!(see("minecraft:piglin_head", Species::ZombifiedPiglin), 1.0);
-        assert_eq!(
-            see("minecraft:wither_skeleton_skull", Species::WitherSkeleton),
-            1.0
-        );
+        let ran = world::with_test_world(&[], |w, _| {
+            let items = w.items.expect("the item table");
+            let head = |id: &str, looking: &str| {
+                see(items, [None, Some(&ItemStack::new(id, 1)), None], looking)
+            };
+            for (id, looking, visibility) in [
+                ("minecraft:skeleton_skull", "minecraft:skeleton", 0.5),
+                ("minecraft:zombie_head", "minecraft:zombie", 0.5),
+                ("minecraft:creeper_head", "minecraft:creeper", 0.5),
+                ("minecraft:piglin_head", "minecraft:piglin", 0.5),
+                ("minecraft:piglin_head", "minecraft:piglin_brute", 0.5),
+                ("minecraft:skeleton_skull", "minecraft:zombie", 1.0),
+                ("minecraft:piglin_head", "minecraft:zombified_piglin", 1.0),
+                (
+                    "minecraft:wither_skeleton_skull",
+                    "minecraft:wither_skeleton",
+                    1.0,
+                ),
+            ] {
+                assert_eq!(head(id, looking), visibility, "{looking} looking at {id}");
+            }
+            let mut sneaking = world::test_player(Vec3::ZERO);
+            sneaking.sneaking = true;
+            let skull = ItemStack::new("minecraft:skeleton_skull", 1);
+            let armor = [Some(skull.clone()), None, None, None];
+            sneaking.mob_visibility =
+                visibility::player_worn(items, None, None, &armor, &Default::default());
+            assert_eq!(sneaking.visibility_percent("minecraft:skeleton"), 0.4);
+            assert_eq!(
+                see(items, [Some(&skull), None, None], "minecraft:skeleton"),
+                1.0
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
 
-        let mut held = world::test_player(Vec3::ZERO);
-        held.main_hand = Some(Arc::from("minecraft:skeleton_skull"));
-        assert_eq!(held.visibility_percent(Species::Skeleton), 1.0);
-
-        let mut sneaking = world::test_player(Vec3::ZERO);
-        sneaking.head = Some(Arc::from("minecraft:skeleton_skull"));
-        sneaking.sneaking = true;
-        assert_eq!(sneaking.visibility_percent(Species::Skeleton), 0.4);
+    /// The component on the stack decides, in whichever slot its `equippable`
+    /// names, and a stack without the component hides nobody.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stacks_own_mob_visibility_counts_in_its_slot() {
+        let ran = world::with_test_world(&[], |w, _| {
+            let items = w.items.expect("the item table");
+            let stack = |id: &str, components: &str| {
+                let tag = crate::command::snbt::parse_fully(&format!(
+                    "{{id:\"{id}\",count:1,components:{{{components}}}}}"
+                ))
+                .expect("the stack's data");
+                item_from_nbt(&tag).expect("a stack")
+            };
+            let hidden = r#""minecraft:mob_visibility":{targeting_entity_types:["minecraft:zombie","husk"],visibility:0.25f}"#;
+            let helmet = stack("minecraft:leather_helmet", hidden);
+            let chestplate = stack("minecraft:iron_chestplate", hidden);
+            for (worn, looking, visibility) in [
+                ([None, Some(&helmet), None], "minecraft:zombie", 0.25),
+                ([None, Some(&helmet), None], "minecraft:husk", 0.25),
+                ([None, Some(&helmet), None], "minecraft:skeleton", 1.0),
+                ([None, None, Some(&chestplate)], "minecraft:zombie", 0.25),
+                (
+                    [None, Some(&helmet), Some(&chestplate)],
+                    "minecraft:zombie",
+                    0.0625,
+                ),
+                // Not in the slot its `equippable` names.
+                ([Some(&helmet), None, None], "minecraft:zombie", 1.0),
+                ([None, Some(&chestplate), None], "minecraft:zombie", 1.0),
+            ] {
+                assert_eq!(see(items, worn, looking), visibility, "{worn:?} {looking}");
+            }
+            // An entity type tag, a visibility above 1, and a removed component.
+            let undead = stack(
+                "minecraft:leather_helmet",
+                r##""minecraft:mob_visibility":{targeting_entity_types:"#minecraft:undead",visibility:2.0f}"##,
+            );
+            assert_eq!(
+                see(items, [None, Some(&undead), None], "minecraft:stray"),
+                2.0
+            );
+            let bare = stack("minecraft:zombie_head", r#""!minecraft:mob_visibility":{}"#);
+            assert_eq!(
+                see(items, [None, Some(&bare), None], "minecraft:zombie"),
+                1.0
+            );
+        });
+        assert!(ran, "vanilla data is missing");
     }
 }
 

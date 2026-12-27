@@ -15,7 +15,7 @@ pub(super) fn targetable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             let Some(s) = w.seen(id) else { return false };
             match s.villager.as_ref() {
                 Some(v) => {
-                    let range = (m.attrs.follow_range * v.visibility(w.items)).max(2.0);
+                    let range = (m.attrs.follow_range * v.visibility()).max(2.0);
                     s.alive && m.distance_sqr(s.position) <= range * range && m.sees(w, who)
                 }
                 None => {

@@ -11,9 +11,9 @@ mod breeding;
 mod combat_adaptations;
 mod conversion_identity;
 mod death_tail;
+pub(in crate::game) mod distant_mobs;
 mod hoglin_target;
 mod invisible_pass;
-pub(in crate::game) mod distant_mobs;
 mod mob_bodies;
 #[path = "../../creatures/mob_conversion.rs"]
 mod mob_conversion;
@@ -624,6 +624,13 @@ impl Game<'_> {
             legs: self.armor[2].as_ref().map(|s| s.item.clone()),
             feet: self.armor[3].as_ref().map(|s| s.item.clone()),
             armor_cover: self.armor.iter().filter(|a| a.is_some()).count() as f32 / 4.0,
+            mob_visibility: horizon_client::mobs::visibility::player_worn(
+                self.items(),
+                self.inventory.get(self.selected).and_then(Option::as_ref),
+                self.offhand.as_ref(),
+                &self.armor,
+                &self.equipment,
+            ),
             invisible: self.potions.effects.get("invisibility").is_some(),
             spectator: self.spectator(),
             hidden: self.lan.as_ref().is_some_and(|host| {
@@ -5242,9 +5249,10 @@ impl Game<'_> {
         // record_combat consumes the attacker on RecordedDamage or, for a
         // fully absorbed or blocked hit, the criterion alone. A hit ignored
         // during cooldown emits neither.
-        let recorded = self.player.as_ref().is_some_and(|p| {
-            super::combat::hit_recorded(p.events.get(events_before..), source_id)
-        });
+        let recorded = self
+            .player
+            .as_ref()
+            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), source_id));
         self.combat.finish_hit(damage_type, !refused && recorded);
         if let Ok(o) = damage_outcome
             && let Some(player) = self.player.as_mut()
@@ -5322,8 +5330,7 @@ impl Game<'_> {
             // `/damage ... by` a projectile alone makes it the causing entity too.
             // `AbstractArrow.onHitEntity`: so is an arrow or a trident whose owner is
             // none or gone (`getOwner() != null ? owner : this`).
-            let ownerless =
-                source.is_none() && (attacker.or(owner).is_some() || causing == 0);
+            let ownerless = source.is_none() && (attacker.or(owner).is_some() || causing == 0);
             let own_cause = struck_by.is_some()
                 && (attack.projectile == Some(causing)
                     || (attack.projectile_is_arrow && attack.direct.is_none() && ownerless));
@@ -5422,9 +5429,10 @@ impl Game<'_> {
         {
             let _ = self.hurt_player_equipment(id, amount, None, false, 0, false, &attack, None);
         }
-        let recorded = self.player.as_ref().is_some_and(|p| {
-            super::combat::hit_recorded(p.events.get(events_before..), source)
-        });
+        let recorded = self
+            .player
+            .as_ref()
+            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), source));
         self.combat.finish_hit(damage_type, recorded);
     }
     /// `Player.aiStep` touching arrows in its box grown by (1, 0.5, 1):
@@ -8728,12 +8736,7 @@ impl Game<'_> {
                 drops_table = format!("minecraft:shearing/sheep/{color}");
                 let place = shear_place.unwrap_or_default();
                 let stacks = horizon_world::loot::with_native_loot_place(place, || {
-                    world_items!(self).loot_table(
-                        &drops_table,
-                        false,
-                        None,
-                        &mut self.world.random,
-                    )
+                    world_items!(self).loot_table(&drops_table, false, None, &mut self.world.random)
                 });
                 drops.extend(stacks.into_iter().map(|s| (s.item.to_string(), s.count)));
                 wool = true;
@@ -10219,7 +10222,8 @@ impl Game<'_> {
             // A far mob's hands are left empty.
             let mut held_drawn = distant && horizon_client::mobs::held::only_hands(mob);
             // Between the frames a far mob is posed in, its last pose again.
-            let reuses = distant && mob_bodies::reuses_pose(mob) && !want_parts && !mob_packs.has_cem();
+            let reuses =
+                distant && mob_bodies::reuses_pose(mob) && !want_parts && !mob_packs.has_cem();
             let dynamic_skin = mob
                 .skin
                 .as_deref()
@@ -10361,7 +10365,10 @@ impl Game<'_> {
                 if !invisible && !horizon_client::mobs::render::hides_cape(mob, &hidden) {
                     self.player_cape_geometry(mob, chest, camera, alpha as f32, packed, out);
                 }
-                if !invisible && !distant && let Some(name) = self.remote_player_name(mob.id) {
+                if !invisible
+                    && !distant
+                    && let Some(name) = self.remote_player_name(mob.id)
+                {
                     self.player_ears_geometry(mob, name, camera, alpha as f32, packed, out);
                 }
                 self.player_elytra_geometry(mob, chest, camera, alpha as f32, packed, out);

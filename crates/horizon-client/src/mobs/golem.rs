@@ -244,7 +244,7 @@ fn defended_from(m: &mut Mob, w: &MobWorld, b: horizon_core::geometry::Aabb) -> 
     if !p.alive || p.creative || p.spectator || p.hidden {
         return false;
     }
-    let range = (64.0 * p.visibility_percent(m.species())).max(2.0);
+    let range = (64.0 * p.visibility_percent(&m.kind.id).clamp(0.0, 10.0)).max(2.0);
     b.intersects(p.bounds)
         && m.position.distance_squared(p.position) <= range * range
         && m.sees(w, Who::Player)

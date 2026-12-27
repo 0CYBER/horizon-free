@@ -811,6 +811,8 @@ pub struct Seen {
     pub invisible: bool,
     pub crouching: bool,
     pub armor: [Option<std::sync::Arc<str>>; 4],
+    /// The `mob_visibility` of what it wears.
+    pub worn: super::visibility::Worn,
     pub gossips: crate::gossip::Gossips,
     pub last_gossip_time: i64,
     /// `countFoodPointsInInventory`.
@@ -825,26 +827,14 @@ pub struct Seen {
 }
 impl Seen {
     /// `LivingEntity.getVisibilityPercent`, for a targeting villager.
-    pub fn visibility(&self, items: Option<&Items>) -> f64 {
+    pub fn visibility(&self) -> f64 {
         let mut value = if self.crouching { 0.8 } else { 1.0 };
         if self.invisible {
             let cover = self.armor.iter().filter(|i| i.is_some()).count() as f32 / 4.0;
             value *= 0.7 * f64::from(cover).max(0.1);
         }
-        if let Some(items) = items {
-            for (slot, item) in ["feet", "legs", "chest", "head"]
-                .into_iter()
-                .zip(&self.armor)
-            {
-                if let Some(factor) = item
-                    .as_deref()
-                    .and_then(|i| items.worn_visibility(i, slot, "minecraft:villager"))
-                {
-                    value *= f64::from(factor);
-                }
-            }
-        }
-        if value < 0.0 { 0.0 } else { value.min(10.0) }
+        value *= super::visibility::worn_visibility(&self.worn, "minecraft:villager");
+        value.clamp(0.0, 10.0)
     }
     /// `Villager.wantsToSpawnGolem`.
     pub fn wants_golem(&self, now: i64) -> bool {
@@ -870,6 +860,7 @@ pub fn seen(m: &Mob, items: &Items) -> Seen {
             horizon_items::equipment::HEAD,
         ]
         .map(|slot| m.extra.slot_stack(slot).map(|s| s.item.clone())),
+        worn: super::visibility::worn(items, m.extra.equipment.iter().map(Option::as_ref)),
         gossips: e.map(|e| e.gossips.clone()).unwrap_or_default(),
         last_gossip_time: e.map_or(0, |e| e.last_gossip_time),
         food_points: e.map_or(0, |e| e.food_in_inventory(items)),

@@ -426,7 +426,7 @@ impl GhastTempt {
         {
             return false;
         }
-        let visibility = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+        let visibility = w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id));
         let range = (16.0_f64 * visibility).max(2.0);
         m.distance_sqr(p.position) <= range * range
     }

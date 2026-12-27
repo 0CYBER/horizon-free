@@ -739,7 +739,7 @@ fn targetable(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             let visibility = if current {
                 1.0
             } else {
-                w.player_visibility(p, m.id, p.visibility_percent(m.species()))
+                w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id))
             };
             let r = (range * visibility).max(2.0);
             m.distance_sqr(p.position) <= r * r && m.sees(w, who)

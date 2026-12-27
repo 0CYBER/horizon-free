@@ -648,9 +648,14 @@ impl FightPlayer {
 }
 /// `LivingEntity.getVisibilityPercent(level, dragon)`: 0.8 while sneaking
 /// (`isDiscrete`), and 0.7 times the armour cover (at least 0.1) while
-/// invisible, before `Game::dragon_visibility`'s hook and clamp. No worn mob
-/// head lowers it for the dragon.
-fn visibility_percent(sneaking: bool, invisible: bool, armor_cover: f32) -> f64 {
+/// invisible, times the `mob_visibility` of what the player wears, before
+/// `Game::dragon_visibility`'s hook and clamp.
+fn visibility_percent(
+    sneaking: bool,
+    invisible: bool,
+    armor_cover: f32,
+    worn: &horizon_client::mobs::visibility::Worn,
+) -> f64 {
     let mut visibility = 1.0;
     if sneaking {
         visibility *= 0.8;
@@ -658,7 +663,7 @@ fn visibility_percent(sneaking: bool, invisible: bool, armor_cover: f32) -> f64 
     if invisible {
         visibility *= 0.7 * f64::from(armor_cover.max(0.1));
     }
-    visibility
+    visibility * horizon_client::mobs::visibility::worn_visibility(worn, "minecraft:ender_dragon")
 }
 /// The share of a player's armour slots filled (`getArmorCoverPercentage`).
 fn armor_cover<T>(armor: &[Option<T>; 4]) -> f32 {
@@ -1763,6 +1768,13 @@ impl Game<'_> {
                         self.keys.held(horizon_client::actions::Action::Sneak),
                         self.potions.effects.get("invisibility").is_some(),
                         armor_cover(&self.armor),
+                        &horizon_client::mobs::visibility::player_worn(
+                            self.items(),
+                            self.inventory.get(self.selected).and_then(Option::as_ref),
+                            self.offhand.as_ref(),
+                            &self.armor,
+                            &self.equipment,
+                        ),
                     ),
                 ),
             });
@@ -1788,6 +1800,13 @@ impl Game<'_> {
                             g.sneaking,
                             g.effects.get("invisibility").is_some(),
                             armor_cover(&g.armor),
+                            &horizon_client::mobs::visibility::player_worn(
+                                self.items(),
+                                g.inventory.get(g.selected).and_then(Option::as_ref),
+                                g.offhand.as_ref(),
+                                &g.armor,
+                                &g.equipment,
+                            ),
                         ),
                     ),
                 });
