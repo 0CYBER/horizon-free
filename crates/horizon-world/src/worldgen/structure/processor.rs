@@ -1750,12 +1750,11 @@ fn rotation_steps(rotation: Rotation) -> usize {
 
 /// A 3D data value (2 north, 3 south, 4 west, 5 east) rotated then mirrored.
 fn turn_facing_3d(f: i8, mirror: Mirror, rotation: Rotation) -> i8 {
-    if !(2..=5).contains(&f) {
-        return f;
-    }
     // Clockwise order: north (2), east (5), south (3), west (4).
     let cw = [2, 5, 3, 4];
-    let idx = cw.iter().position(|&d| d == f).unwrap_or(0);
+    let Some(idx) = cw.iter().position(|&d| d == f) else {
+        return f;
+    };
     let rotated = cw[(idx + rotation_steps(rotation)) % 4];
 
     match (mirror, rotated) {
@@ -1772,10 +1771,8 @@ fn turn_facing_2d(f: i8, mirror: Mirror, rotation: Rotation) -> i8 {
     if !(0..=3).contains(&f) {
         return f;
     }
-    // Clockwise order for 2D values: south (0), west (1), north (2), east (3).
-    let cw = [0, 1, 2, 3];
-    let idx = cw.iter().position(|&d| d == f).unwrap_or(0);
-    let rotated = cw[(idx + rotation_steps(rotation)) % 4];
+    // The 2D values are already in clockwise order.
+    let rotated = ((f as usize + rotation_steps(rotation)) % 4) as i8;
 
     match (mirror, rotated) {
         (Mirror::LeftRight, 0) => 2,
