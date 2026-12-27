@@ -106,6 +106,9 @@ PROFILE = {
     # Probes built in the dev profile keep its overflow checks and debug
     # assertions, but run optimised.
     "CARGO_PROFILE_DEV_OPT_LEVEL": "3",
+    # As the test profile (Cargo.toml): the debug information is part of what Cargo tells builds apart by, so with
+    # dev's line tables the dev probes compiled every dependency the harnesses' `cargo test` builds had just compiled.
+    "CARGO_PROFILE_DEV_DEBUG": "0",
 }
 SHIM = STATE_DIR / "shim"
 # One line per Java call the shim handled in this run (tools/parity_shim.py's decide), summed up at its end.
