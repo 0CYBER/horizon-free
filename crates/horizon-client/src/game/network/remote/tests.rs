@@ -1886,20 +1886,33 @@ fn dimension_transition_screen_is_selected_at_entry_drawn_and_dropped() {
     );
 }
 
+fn overworld_spawn(game_type: i32, flat: bool) -> SpawnInfo {
+    SpawnInfo {
+        dimension_type: 0,
+        dimension: "minecraft:overworld".into(),
+        game_type,
+        previous_game_type: None,
+        flat,
+        last_death: None,
+        portal_cooldown: 0,
+        sea_level: 63,
+    }
+}
+
+fn spawn_spectator(game: &mut super::Game<'_>) -> SpawnInfo {
+    let spawn = overworld_spawn(3, true);
+    game.enter_remote_dimension(&spawn, false, Reason::Other);
+    let remote = game.remote.as_mut().unwrap();
+    remote.logged_in = true;
+    remote.entity_id = 7;
+    spawn
+}
+
 /// Spawns the connected client in the overworld as entity 7, profile 42.
 pub(crate) fn spawn_menu_test(
     game: &mut super::Game<'_>,
 ) -> horizon_protocol::packets::play::SpawnInfo {
-    let spawn = SpawnInfo {
-        dimension_type: 0,
-        dimension: "minecraft:overworld".into(),
-        game_type: 0,
-        previous_game_type: None,
-        flat: true,
-        last_death: None,
-        portal_cooldown: 0,
-        sea_level: 63,
-    };
+    let spawn = overworld_spawn(0, true);
     game.enter_remote_dimension(&spawn, false, Reason::Other);
     let remote = game.remote.as_mut().unwrap();
     remote.logged_in = true;
@@ -3029,17 +3042,11 @@ fn client_handle_reads_answer_from_the_clients_copy() {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "HandleReadTest").unwrap();
         let spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 1,
-            previous_game_type: None,
-            flat: true,
             last_death: Some(play::GlobalPos {
                 dimension: "minecraft:the_nether".into(),
                 pos: [4, 70, -9],
             }),
-            portal_cooldown: 0,
-            sea_level: 63,
+            ..overworld_spawn(1, true)
         };
         game.enter_remote_dimension(&spawn, false, Reason::Other);
         let remote = game.remote.as_mut().unwrap();
@@ -3466,20 +3473,7 @@ fn the_camera_entitys_name_tag_shows_only_once_the_view_detaches() {
         game.native_lifecycle = NativeLifecycle::default();
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "CameraNameTest").unwrap();
-        let spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 3,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
-        game.enter_remote_dimension(&spawn, false, Reason::Other);
-        let remote = game.remote.as_mut().unwrap();
-        remote.logged_in = true;
-        remote.entity_id = 7;
+        spawn_spectator(game);
         let mut stand = ArmorStand::new(42, Vec3::new(0.5, 64.0, 0.5), 0.0);
         stand.custom_name = Some(Text::literal("Switch back to first person (F5)"));
         stand.name_visible = true;
@@ -3512,20 +3506,7 @@ fn client_camera_entity_returns_to_player_after_removal() {
         game.native_lifecycle = NativeLifecycle::default();
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "CameraReadTest").unwrap();
-        let mut spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 3,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
-        game.enter_remote_dimension(&spawn, false, Reason::Other);
-        let remote = game.remote.as_mut().unwrap();
-        remote.logged_in = true;
-        remote.entity_id = 7;
+        let mut spawn = spawn_spectator(game);
         assert!(camera(game).is_none(), "a level alone has no player");
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
         let local = camera(game).unwrap();
@@ -3646,23 +3627,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         game.native_lifecycle = NativeLifecycle::default();
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "RosterGateTest").unwrap();
-        game.enter_remote_dimension(
-            &SpawnInfo {
-                dimension_type: 0,
-                dimension: "minecraft:overworld".into(),
-                game_type: 3,
-                previous_game_type: None,
-                flat: true,
-                last_death: None,
-                portal_cooldown: 0,
-                sea_level: 63,
-            },
-            false,
-            Reason::Other,
-        );
-        let remote = game.remote.as_mut().unwrap();
-        remote.logged_in = true;
-        remote.entity_id = 7;
+        spawn_spectator(game);
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
         assert!(
             (game as &dyn ClientHost).camera_entity().is_some(),
@@ -3822,23 +3787,7 @@ fn add_entity_spawns_a_known_but_unlisted_player() {
         game.native_lifecycle = NativeLifecycle::default();
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "UnlistedPlayerTest").unwrap();
-        game.enter_remote_dimension(
-            &SpawnInfo {
-                dimension_type: 0,
-                dimension: "minecraft:overworld".into(),
-                game_type: 3,
-                previous_game_type: None,
-                flat: true,
-                last_death: None,
-                portal_cooldown: 0,
-                sea_level: 63,
-            },
-            false,
-            Reason::Other,
-        );
-        let remote = game.remote.as_mut().unwrap();
-        remote.logged_in = true;
-        remote.entity_id = 7;
+        spawn_spectator(game);
         game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
 
         let known: u128 = 0x1111_2222_3333_4444_5555_6666_7777_8888;
@@ -3897,21 +3846,7 @@ fn client_player_reads_answer_from_the_local_players_copy() {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "PlayerReadTest").unwrap();
-        let spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 0,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
-        game.enter_remote_dimension(&spawn, false, Reason::Other);
-        let remote = game.remote.as_mut().unwrap();
-        remote.logged_in = true;
-        remote.entity_id = 7;
-        remote.profile = 42;
+        spawn_menu_test(game);
         game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 65.0, 0.5)).unwrap());
         let player = game.local_player().unwrap();
 
@@ -4052,16 +3987,7 @@ fn client_epochs_follow_level_replacement_and_logout() {
         game.connect_local(client, "EpochTest").unwrap();
         // A transport alone has no ClientLevel yet.
         assert!(game.native_lifecycle.epoch().is_none());
-        let mut spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 1,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
+        let mut spawn = overworld_spawn(1, true);
         game.enter_remote_dimension(&spawn, false, Reason::Other);
         let joined = game.native_lifecycle.epoch().unwrap();
         let old = EntityRef::new(joined, 12);
@@ -4148,16 +4074,7 @@ fn connection_and_dimension_replacement_clear_every_particle_group() {
         assert!(game.pickups.live.is_empty());
         game.tick_particles();
         assert_eq!(game.client_particle_count(), 0);
-        let spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 1,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
+        let spawn = overworld_spawn(1, true);
         fill(game);
         game.particles.elder_guardian();
         game.enter_remote_dimension(&spawn, false, Reason::Other);
@@ -4279,16 +4196,7 @@ fn replay_playback_keeps_columns_until_their_slot_is_reused() {
         reduced_debug_info: false,
         show_death_screen: true,
         limited_crafting: false,
-        spawn: play::SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 0,
-            previous_game_type: None,
-            flat: false,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        },
+        spawn: overworld_spawn(0, false),
         online_mode: false,
         enforces_secure_chat: false,
     })
@@ -5451,16 +5359,7 @@ fn a_standalone_replay_resolves_the_recorded_world_clock() {
     )
     .unwrap();
     game.init_remote_for_replay().unwrap();
-    let spawn = play::SpawnInfo {
-        dimension_type: 0,
-        dimension: "minecraft:overworld".into(),
-        game_type: 0,
-        previous_game_type: None,
-        flat: false,
-        last_death: None,
-        portal_cooldown: 0,
-        sea_level: 63,
-    };
+    let spawn = overworld_spawn(0, false);
     game.enter_remote_dimension(&spawn, false, horizon_client::level_loading::Reason::Other);
     let overworld = game.remote.as_ref().unwrap().default_clock;
     assert!(
@@ -5917,16 +5816,7 @@ fn look_at_turns_to_a_boats_live_anchor_and_snaps_the_old_look() {
             reduced_debug_info: false,
             show_death_screen: true,
             limited_crafting: false,
-            spawn: play::SpawnInfo {
-                dimension_type: 0,
-                dimension: "minecraft:overworld".into(),
-                game_type: 0,
-                previous_game_type: None,
-                flat: false,
-                last_death: None,
-                portal_cooldown: 0,
-                sea_level: 63,
-            },
+            spawn: overworld_spawn(0, false),
             online_mode: false,
             enforces_secure_chat: false,
         }))
@@ -7908,16 +7798,7 @@ fn client_five_reads_window_tick_count_bar_facts_and_channel() {
         assert!(!(&*game as &dyn ClientHost).has_waypoints());
 
         // Respawn resets local player tick_count to 0 while tracked entities keep theirs.
-        let spawn = play::SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 0,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
+        let spawn = overworld_spawn(0, true);
         game.handle_packet(C::Respawn(play::Respawn {
             spawn: spawn.clone(),
             keep: 0,
@@ -8273,16 +8154,7 @@ fn an_emptied_dropped_item_reads_no_stack() {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "EmptiedDropTest").unwrap();
-        let spawn = SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 0,
-            previous_game_type: None,
-            flat: true,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        };
+        let spawn = overworld_spawn(0, true);
         game.enter_remote_dimension(&spawn, false, Reason::Other);
         let remote = game.remote.as_mut().unwrap();
         remote.logged_in = true;
