@@ -284,43 +284,16 @@ jobs:
             echo "::notice::No Metal toolchain on this runner: GPUI compiles its shaders at run time"
             echo "LAUNCHER_FEATURES=gpui_platform/runtime_shaders" >> "$GITHUB_ENV"
           fi
-      # On the Mac mini (main's builds), the tests and the launcher compile in one turn at compiling with the other
-      # jobs on that machine (tools/compile_lock.py), exec'd so a cancelled job's signals reach the turn's holder;
-      # the two steps below then only run the tests and find the launcher built. Hosted Mac jobs compile in those steps.
-      - name: The launcher and its tests, compiled in their turn
+      # On the Mac mini (main's builds), the launcher compiles in its turn with the other jobs on that machine
+      # (tools/compile_lock.py), exec'd so a cancelled job's signals reach the turn's holder; the step below then finds
+      # it built. Hosted Mac jobs compile in that step.
+      - name: The launcher, compiled in its turn
         if: matrix.mac && needs.decide.outputs.main == 'true' && needs.decide.outputs.hosted_macos != 'true'
         run: |
-          compile='cargo test --release --locked --no-run ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} && cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}'
+          compile='cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"}'
           [ ! -f ../tools/ci/compile-lock.sh ] || exec bash ../tools/ci/compile-lock.sh build -- bash -c "$compile"
           echo "  compile lock: this ref has no tools/ci/compile-lock.sh: compiling without a turn"
           exec bash -c "$compile"
-      # Binary and integration tests link the library without cfg(test), so its fallback
-      # test_home does not isolate them. Use pr_ready's scratch-home convention for every target.
-      - name: Test every launcher target in a scratch home
-        run: |
-          set -euo pipefail
-          scratch=$(python3 - <<'PY'
-          import os
-          import tempfile
-          base = os.path.realpath(tempfile.gettempdir())
-          if os.name == "nt" and (not base.isascii() or " " in base):
-              public = os.environ.get("ProgramData", "")
-              base = public if os.path.isabs(public) and public.isascii() and " " not in public else r"C:\ProgramData"
-          print(tempfile.mkdtemp(prefix="horizon-launcher-tests-", dir=base).replace("\\", "/"))
-          PY
-          )
-          trap 'rm -rf "$scratch"' EXIT
-          export HORIZON_LAUNCHER_HOME="$scratch/launcher"
-          export HORIZON_HOME="$scratch/game"
-          export HORIZON_LAUNCHER_LOCATION_FILE="$scratch/location.json"
-          export XDG_DATA_HOME="$scratch/data"
-          export XDG_CONFIG_HOME="$scratch/config"
-          export HORIZON_LAUNCHER_TRASH="$scratch/trash"
-          export HORIZON_LAUNCHER_CLIPBOARD="$scratch/clipboard"
-          export HORIZON_LAUNCHER_DESKTOP="$scratch/desktop"
-          export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
-          cargo test --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} \
-            ${ARM64_ON_INTEL:+--target aarch64-apple-darwin --no-run}
       - run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} ${ARM64_ON_INTEL:+--target aarch64-apple-darwin}
       - name: Verify Windows executable architecture
         if: runner.os == 'Windows'
@@ -406,6 +379,111 @@ jobs:
           always() && needs.decide.outputs.main == 'true' && needs.decide.outputs.hosted_macos != 'true'
           && runner.os == 'macOS' && vars.MACOS_SIGN_IDENTITY != ''
         run: ../packaging/macos/keychain.sh lock
+
+  # The launcher's tests, beside the build instead of before it: compiling them took 23 of the Windows leg's 35 min.
+  # `sign` waits for both. A job of its own, with no secret and nothing it builds released, so it runs on Blacksmith's
+  # larger runners (docs/ci-runners.md). No cache: its key would be one more entry to evict the others.
+  test:
+    needs: decide
+    if: needs.decide.outputs.release == 'true'
+    name: test ${{ matrix.name }}
+    # As in build: Windows ARM64 never holds the other platforms' release. `sign` leaves its files out unless this leg
+    # leaves tests-passed behind.
+    continue-on-error: ${{ matrix.name == 'windows-arm64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: blacksmith-16vcpu-ubuntu-2204
+          - name: macos
+            mac: true
+            os: blacksmith-12vcpu-macos-15
+          # Under Rosetta 2.
+          - name: macos-x64
+            mac: true
+            os: blacksmith-12vcpu-macos-15
+            target: x86_64-apple-darwin
+          - name: windows
+            os: blacksmith-32vcpu-windows-2025
+            rustflags: -C target-feature=+crt-static
+          - name: windows-arm64
+            os: windows-11-vs2026-arm
+            target: aarch64-pc-windows-msvc
+            rustflags: -C target-feature=+crt-static
+    # macos_on_intel is for when no Apple silicon runner answers: these legs ask for none then either, and the arm64
+    # tests only compile, as in build.
+    runs-on: ${{ matrix.mac && needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || matrix.os }}
+    timeout-minutes: 60
+    env:
+      ARM64_ON_INTEL: ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'yes' || '' }}
+      # As in build, less the CurseForge key.
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      HORIZON_MSA_CLIENT_ID: ${{ vars.HORIZON_MSA_CLIENT_ID }}
+      HORIZON_LAUNCHER_VERSION: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && needs.decide.outputs.version || '' }}
+      HORIZON_LAUNCHER_TAG: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && needs.decide.outputs.tag || '' }}
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.head }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target || matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'aarch64-apple-darwin' || '' }}
+      - name: Linux libraries GPUI and gilrs (controllers) link to
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev
+      - name: Metal shaders compiled now, or at run time without the Metal toolchain
+        if: runner.os == 'macOS'
+        run: |
+          if ! xcrun metal --version > /dev/null 2>&1; then
+            echo "::notice::No Metal toolchain on this runner: GPUI compiles its shaders at run time"
+            echo "LAUNCHER_FEATURES=gpui_platform/runtime_shaders" >> "$GITHUB_ENV"
+          fi
+      # Binary and integration tests link the library without cfg(test), so its fallback
+      # test_home does not isolate them. Use pr_ready's scratch-home convention for every target.
+      - name: Test every launcher target in a scratch home
+        run: |
+          set -euo pipefail
+          scratch=$(python3 - <<'PY'
+          import os
+          import tempfile
+          base = os.path.realpath(tempfile.gettempdir())
+          if os.name == "nt" and (not base.isascii() or " " in base):
+              public = os.environ.get("ProgramData", "")
+              base = public if os.path.isabs(public) and public.isascii() and " " not in public else r"C:\ProgramData"
+          print(tempfile.mkdtemp(prefix="horizon-launcher-tests-", dir=base).replace("\\", "/"))
+          PY
+          )
+          trap 'rm -rf "$scratch"' EXIT
+          export HORIZON_LAUNCHER_HOME="$scratch/launcher"
+          export HORIZON_HOME="$scratch/game"
+          export HORIZON_LAUNCHER_LOCATION_FILE="$scratch/location.json"
+          export XDG_DATA_HOME="$scratch/data"
+          export XDG_CONFIG_HOME="$scratch/config"
+          export HORIZON_LAUNCHER_TRASH="$scratch/trash"
+          export HORIZON_LAUNCHER_CLIPBOARD="$scratch/clipboard"
+          export HORIZON_LAUNCHER_DESKTOP="$scratch/desktop"
+          export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
+          # Four at a time, as tools/pr_ready.py: the download tests time their retries, and a dozen at once made them late.
+          cargo test --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${LAUNCHER_FEATURES:+--features "$LAUNCHER_FEATURES"} \
+            ${ARM64_ON_INTEL:+--target aarch64-apple-darwin --no-run} -- --test-threads=4
+      - name: Windows ARM64 passed
+        if: matrix.name == 'windows-arm64'
+        run: echo passed > tests-passed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.name == 'windows-arm64'
+        with:
+          name: tests-passed-windows-arm64
+          path: launcher/tests-passed
+          retention-days: 3
 
   # The launcher built above installs the latest game and starts it, on a machine thrown away afterwards: the
   # game is downloaded code, and nothing it does can reach what is packaged and signed.
@@ -540,7 +618,7 @@ jobs:
           retention-days: 3
 
   sign:
-    needs: [decide, build, smoke]
+    needs: [decide, build, test, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -566,11 +644,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: passed
-          pattern: smoke-passed-*
+          pattern: '*-passed-windows-arm64'
           merge-multiple: true
-      - name: The Windows ARM64 launcher, only if it passed its smoke test
+      - name: The Windows ARM64 launcher, only if it passed its tests and smoke test
         run: |
-          [[ -f passed/smoke-passed ]] ||
+          [[ -f passed/tests-passed && -f passed/smoke-passed ]] ||
             rm -f dist/horizon-launcher-windows-arm64.zip dist/horizon-launcher-setup-arm64.exe
       - id: upload-unsigned-windows
         name: Upload unsigned Windows binaries for SignPath
