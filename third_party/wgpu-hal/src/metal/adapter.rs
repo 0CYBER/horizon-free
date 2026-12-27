@@ -169,7 +169,14 @@ impl crate::Adapter for super::Adapter {
                 }
             }
 
-            let queue = device.newCommandQueueWithDescriptor(&cq_desc).unwrap();
+            // Horizon #30050: let device selection try another adapter if Metal gives us no queue.
+            let Some(queue) = device.newCommandQueueWithDescriptor(&cq_desc) else {
+                log::warn!(
+                    "Metal could not create a command queue on {}",
+                    device.name()
+                );
+                return Err(crate::DeviceError::Lost);
+            };
 
             // Acquiring the meaning of timestamp ticks is hard with Metal!
             // The only thing there is a method correlating cpu & gpu timestamps (`device.sample_timestamps`).
