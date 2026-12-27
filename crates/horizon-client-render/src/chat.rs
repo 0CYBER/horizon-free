@@ -2024,16 +2024,28 @@ impl ChatScreen {
                         .client_suggestions_asking(parse, cursor_b, c.registries);
                 if ask {
                     // ClientSuggestionProvider.customSuggestion: the
-                    // suggestions are done when the server answers.
+                    // suggestions are done when the server answers. Until
+                    // then the locally collected completions stay on show
+                    // as the fallback; the reply merges into them.
                     let id = SUGGESTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                     let truncated = command[..cursor_b].to_owned();
                     self.request = Some((id, truncated.clone()));
+                    self.pending = if list.is_empty() {
+                        None
+                    } else {
+                        Some((range.0, list.clone()))
+                    };
+                    let has_local = self.pending.is_some();
                     self.awaiting = Some(Awaiting {
                         id,
                         truncated,
                         local: list,
                     });
-                    self.pending = None;
+                    if has_local {
+                        // Automatic suggestions come from update_usage_info,
+                        // as in the branch below; Tab asks explicitly.
+                        self.update_usage_info(m, c);
+                    }
                 } else {
                     self.awaiting = None;
                     self.pending = Some((range.0, list));

@@ -155,6 +155,33 @@ impl Game<'_> {
                 files.entries("decorated_pot_pattern"),
             );
         }
+        // The chat's `/locate biome` completions read the command registries,
+        // which otherwise hold only this game's own biomes: the server's
+        // (sent in configuration, datapack entries included) replace them.
+        if let Some(list) = registries.registries.get(BIOME_REGISTRY) {
+            self.ui.registries.biomes = list.iter().map(|(name, _)| name.clone()).collect();
+            // Keep any biome tags already known (command exports, a local
+            // reload): the snapshot carries ids, not tags.
+            let tags = self
+                .ui
+                .registries
+                .by_registry
+                .get(BIOME_REGISTRY)
+                .map_or_else(Vec::new, |r| r.tags.clone());
+            self.ui.registries.by_registry.insert(
+                BIOME_REGISTRY.to_owned(),
+                horizon_client::command::RegistryIds {
+                    ids: self.ui.registries.biomes.clone(),
+                    tags,
+                },
+            );
+        } else {
+            // A replacement snapshot without the biome registry retires the
+            // previous snapshot's biomes: both command views must follow, or
+            // `/locate biome` keeps validating against a retired snapshot.
+            self.ui.registries.biomes.clear();
+            self.ui.registries.by_registry.remove(BIOME_REGISTRY);
+        }
         if let Some(r) = self.remote.as_mut() {
             if let Some(table) = &sulfur {
                 table.publish_client();

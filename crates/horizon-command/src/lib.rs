@@ -28,7 +28,7 @@ mod vanilla_order;
 
 pub use args::{
     Arg, ArgType, CustomArgument, CustomArgumentKind, CustomCompletionAction, CustomSuggestion,
-    Registries, modify_custom_completions,
+    Registries, RegistryIds, modify_custom_completions,
 };
 use horizon_client_core::text::Text;
 
@@ -420,6 +420,12 @@ pub enum Suggests {
     /// SuggestionProviders.ASK_SERVER: the server completes the node
     /// (ClientSuggestionProvider.customSuggestion); nothing locally.
     AskServer,
+    /// Like `AskServer`, but for a node the client itself switched to
+    /// asking the server (`from_packet`'s registry arguments): the node's
+    /// local completions stay as the fallback the server's reply merges
+    /// into. A node the server itself marked `ask_server` keeps plain
+    /// `AskServer`, so names the server hides or filters stay hidden.
+    AskServerLocal,
     /// TagCommand: the tags of the parsed `targets` (`getTags`), which only
     /// the server can resolve; the answer comes as the server's reply.
     EntityTags,
@@ -871,7 +877,10 @@ impl Suggests {
             Suggests::Whitelisted => {
                 builder.suggest_matching(reg.whitelisted.iter().map(String::as_str))
             }
-            Suggests::Nothing | Suggests::AskServer | Suggests::EntityTags => {}
+            Suggests::Nothing
+            | Suggests::AskServer
+            | Suggests::AskServerLocal
+            | Suggests::EntityTags => {}
         }
     }
 }
@@ -1391,7 +1400,10 @@ impl Dispatcher {
             }
             // EntityTags is a server-side provider; only a received
             // AskServer node can send a request from the client tree.
-            ask |= matches!(self.nodes[child].suggests, Some(Suggests::AskServer));
+            ask |= matches!(
+                self.nodes[child].suggests,
+                Some(Suggests::AskServer | Suggests::AskServerLocal)
+            );
             let mut builder = SuggestionsBuilder::new(truncated, start);
             match &self.nodes[child].kind {
                 NodeKind::Literal(l) => {
@@ -1400,7 +1412,26 @@ impl Dispatcher {
                     }
                 }
                 NodeKind::Argument { ty, name } => match &self.nodes[child].suggests {
-                    Some(provider) => provider.suggest(&mut builder, reg, &parse.context),
+                    Some(provider) => {
+                        provider.suggest(&mut builder, reg, &parse.context);
+                        // An ask-server registry argument still completes
+                        // locally: its own candidates (vanilla entries, the
+                        // mirrored synced registry) stay as the fallback when
+                        // the server's reply is empty or never arrives.
+                        if matches!(provider, Suggests::AskServerLocal)
+                            && matches!(
+                                ty,
+                                ArgType::Res(_)
+                                    | ArgType::ResKey(_)
+                                    | ArgType::ResOrTag(_)
+                                    | ArgType::ResOrTagKey(_)
+                                    | ArgType::ResourceOrId(_)
+                                    | ArgType::ServerLootTable
+                            )
+                        {
+                            ty.suggest(&mut builder, reg, context, name);
+                        }
+                    }
                     None => ty.suggest(&mut builder, reg, context, name),
                 },
                 NodeKind::Root => {}

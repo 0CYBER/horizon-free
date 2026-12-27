@@ -98,14 +98,56 @@ pub fn from_packet(packet: &Commands, local: &Dispatcher) -> Dispatcher {
         let suggests = node.suggestions.as_ref().and_then(provider).or_else(|| {
             // ClientSuggestionProvider.suggestRegistryElements: reloadable loot tables
             // are not in the client's registry access, so request the server's IDs.
-            matches!(
+            // `/locate`'s registries likewise: the structure registry is never
+            // sent to clients, and a server's biome/poi registries may hold
+            // datapack entries this client lacks, so request the server's IDs
+            // and merge them with the local completions.
+            let registry = match &kind {
+                NodeKind::Argument {
+                    ty:
+                        ArgType::ResOrTag(r)
+                        | ArgType::ResOrTagKey(r)
+                        | ArgType::Res(r)
+                        | ArgType::ResKey(r)
+                        | ArgType::ResourceOrId(r),
+                    ..
+                } => Some(*r),
+                _ => None,
+            };
+            // Only the arguments switched here keep their local completions
+            // (`AskServerLocal`); a node the server itself sent as
+            // `ask_server` never reaches this branch and keeps plain
+            // `AskServer`, so names the server hides stay hidden.
+            if matches!(
                 &kind,
                 NodeKind::Argument {
                     ty: ArgType::ServerLootTable,
                     ..
                 }
-            )
-            .then_some(Suggests::AskServer)
+            ) {
+                Some(Suggests::AskServer)
+            } else if matches!(
+                registry,
+                Some(
+                    "minecraft:worldgen/structure"
+                        | "minecraft:worldgen/biome"
+                        | "minecraft:point_of_interest_type"
+                        | "minecraft:worldgen/structure_set"
+                        | "minecraft:worldgen/template_pool"
+                        | "minecraft:worldgen/configured_feature"
+                        | "minecraft:worldgen/placed_feature"
+                        | "minecraft:advancement"
+                        | "minecraft:recipe"
+                        | "minecraft:loot_table"
+                        | "minecraft:predicate"
+                        | "minecraft:item_modifier"
+                        | "minecraft:worldgen/feature"
+                )
+            ) {
+                Some(Suggests::AskServerLocal)
+            } else {
+                None
+            }
         });
         nodes[index(i)] = Some(Node {
             kind: if i == root { NodeKind::Root } else { kind },
@@ -601,6 +643,145 @@ mod tests {
         assert!(!parse.is_valid());
         assert!(visits > crate::MAX_PARSE_VISITS, "{visits}");
         assert!(visits <= crate::MAX_PARSE_VISITS + wide, "{visits}");
+    }
+
+    /// `/locate`'s registry arguments ask the server in a multiplayer tree
+    /// (the structure registry is never sent to clients; the server's biome
+    /// and poi registries may hold datapack entries), whatever provider the
+    /// packet carried.
+    #[test]
+    fn locate_arguments_ask_the_server() {
+        let mut props = Writer::new();
+        props.string("minecraft:worldgen/biome");
+        let mut structure = argument("biome", "minecraft:resource_or_tag", props.data, true);
+        structure.suggestions = None;
+        let packet = Commands {
+            nodes: vec![
+                literal("locate", vec![1], false),
+                structure,
+                CommandNode {
+                    kind: 0,
+                    executable: false,
+                    restricted: false,
+                    children: vec![0],
+                    redirect: None,
+                    name: String::new(),
+                    parser: None,
+                    suggestions: None,
+                },
+            ],
+            root: 2,
+        };
+        let tree = from_packet(&packet, &Dispatcher::new());
+        let node = tree
+            .nodes
+            .iter()
+            .find(|n| matches!(&n.kind, NodeKind::Argument { name, .. } if name == "biome"))
+            .expect("the biome argument");
+        assert_eq!(node.suggests, Some(Suggests::AskServerLocal));
+    }
+
+    /// An argument the server itself sent as `ask_server` keeps plain
+    /// `AskServer`: no local names are added, so names the server hides or
+    /// filters stay hidden.
+    #[test]
+    fn server_sent_ask_server_gets_no_local_completions() {
+        let mut props = Writer::new();
+        props.string("minecraft:worldgen/biome");
+        // `argument` carries the packet's `ask_server` provider, as sent.
+        let biome = argument("biome", "minecraft:resource_or_tag", props.data, true);
+        let packet = Commands {
+            nodes: vec![
+                literal("locate", vec![1], false),
+                literal("biome", vec![2], false),
+                biome,
+                CommandNode {
+                    kind: 0,
+                    executable: false,
+                    restricted: false,
+                    children: vec![0],
+                    redirect: None,
+                    name: String::new(),
+                    parser: None,
+                    suggestions: None,
+                },
+            ],
+            root: 3,
+        };
+        let tree = from_packet(&packet, &Dispatcher::new());
+        let node = tree
+            .nodes
+            .iter()
+            .find(|n| matches!(&n.kind, NodeKind::Argument { name, .. } if name == "biome"))
+            .expect("the biome argument");
+        assert_eq!(node.suggests, Some(Suggests::AskServer));
+        let mut reg = crate::Registries::default();
+        reg.by_registry.insert(
+            "minecraft:worldgen/biome".to_owned(),
+            crate::RegistryIds {
+                ids: vec!["custom:dark_cavern".to_owned()],
+                tags: Vec::new(),
+            },
+        );
+        let typed = "locate biome dark_cav";
+        let parse = tree.parse(typed, &reg);
+        let (_, list, ask) = tree.client_suggestions_asking(&parse, typed.len(), &reg);
+        assert!(ask);
+        assert!(
+            list.is_empty(),
+            "no local names for a server-sent ask_server: {:?}",
+            list.iter().map(|s| &s.text).collect::<Vec<_>>()
+        );
+    }
+
+    /// An ask-server registry argument keeps its local completions as the
+    /// fallback: the server's reply merges with them, it does not replace
+    /// them.
+    #[test]
+    fn locate_arguments_keep_local_completions() {
+        let mut props = Writer::new();
+        props.string("minecraft:worldgen/biome");
+        let mut biome = argument("biome", "minecraft:resource_or_tag", props.data, true);
+        biome.suggestions = None;
+        let packet = Commands {
+            nodes: vec![
+                literal("locate", vec![1], false),
+                literal("biome", vec![2], false),
+                biome,
+                CommandNode {
+                    kind: 0,
+                    executable: false,
+                    restricted: false,
+                    children: vec![0],
+                    redirect: None,
+                    name: String::new(),
+                    parser: None,
+                    suggestions: None,
+                },
+            ],
+            root: 3,
+        };
+        let tree = from_packet(&packet, &Dispatcher::new());
+        let mut reg = crate::Registries::default();
+        reg.by_registry.insert(
+            "minecraft:worldgen/biome".to_owned(),
+            crate::RegistryIds {
+                ids: vec![
+                    "minecraft:plains".to_owned(),
+                    "custom:dark_cavern".to_owned(),
+                ],
+                tags: Vec::new(),
+            },
+        );
+        let typed = "locate biome dark_cav";
+        let parse = tree.parse(typed, &reg);
+        let (_, list, ask) = tree.client_suggestions_asking(&parse, typed.len(), &reg);
+        assert!(ask);
+        assert!(
+            list.iter().any(|s| s.text == "custom:dark_cavern"),
+            "local candidates kept: {:?}",
+            list.iter().map(|s| &s.text).collect::<Vec<_>>()
+        );
     }
 
     #[test]
