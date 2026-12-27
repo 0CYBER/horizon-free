@@ -975,6 +975,29 @@ impl Game<'_> {
             reg.entity_types.dedup();
             keyed.ids.clone_from(&reg.entity_types);
         }
+        // Mod-declared attributes (`Registrar::declare_attribute`) join both the
+        // flat list and the exported `minecraft:attribute` registry so `/attribute`
+        // accepts and completes them.
+        let mut mod_attributes: Vec<String> = self
+            .motion
+            .attributes
+            .attributes()
+            .map(|(_, attr)| attr.name.clone())
+            .filter(|id| !id.starts_with("minecraft:"))
+            .collect();
+        if !mod_attributes.is_empty() {
+            mod_attributes.sort_unstable();
+            mod_attributes.dedup();
+            let keyed = reg
+                .by_registry
+                .entry("minecraft:attribute".into())
+                .or_default();
+            reg.attributes.extend(keyed.ids.iter().cloned());
+            reg.attributes.extend(mod_attributes);
+            reg.attributes.sort_unstable();
+            reg.attributes.dedup();
+            keyed.ids.clone_from(&reg.attributes);
+        }
         // Native component names were validated and frozen before resources loaded.
         // The same inventory supplies both wire IDs and command components.
         for (_, name) in horizon_protocol::item::custom::entries() {
