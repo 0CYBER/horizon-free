@@ -136,6 +136,19 @@ class CargoIsolationTests(unittest.TestCase):
                                                      RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="")), [])
         self.assertEqual(self.problems(clean_environ(CARGO_INCREMENTAL="1")), ["variable set: CARGO_INCREMENTAL"])
 
+    def test_toolchain_and_tool_selection_variables_fail(self):
+        # Each of these changes which compiler or tool runs, from outside the checkout: the rustup proxies
+        # honour RUSTUP_TOOLCHAIN/RUSTUP_HOME over rust-toolchain.toml, RUSTC_BOOTSTRAP overrides the
+        # checkout's [env] entry, build scripts run $CARGO, and cargo fmt runs $RUSTFMT.
+        for name, value in (("RUSTUP_TOOLCHAIN", "evil"), ("RUSTUP_HOME", "/tmp/evil-rustup"),
+                            ("RUSTC_BOOTSTRAP", "1"), ("CARGO", "/tmp/evil-cargo"), ("RUSTFMT", "/tmp/evil-rustfmt")):
+            with self.subTest(name=name):
+                self.assertEqual(self.problems(clean_environ(**{name: value})), [f"variable set: {name}"])
+                self.assertEqual(self.problems(clean_environ(**{name: ""})), [])
+        self.assertEqual(
+            self.problems(clean_environ(RUSTC_BOOTSTRAP="1", RUSTUP_TOOLCHAIN="evil", CARGO="/tmp/evil-cargo")),
+            ["variable set: CARGO", "variable set: RUSTC_BOOTSTRAP", "variable set: RUSTUP_TOOLCHAIN"])
+
     def test_the_runners_job_count_is_accepted_as_a_plain_positive_integer(self):
         for value in ("1", "6", "10", "9999"):
             with self.subTest(value=value):

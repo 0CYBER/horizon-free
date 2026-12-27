@@ -24,6 +24,9 @@ CONFIG_NAMES = ("config", "config.toml")
 FORBIDDEN = {
     "RUSTC", "RUSTDOC", "RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
     "CARGO_ENCODED_RUSTFLAGS", "CARGO_ENCODED_RUSTDOCFLAGS", "CARGO_INCREMENTAL", "CARGO_TARGET_DIR",
+    # The rustup proxies honour these over rust-toolchain.toml and the default toolchain; RUSTC_BOOTSTRAP
+    # overrides the checkout's [env] entry (no force); build scripts run $CARGO; cargo fmt runs $RUSTFMT.
+    "RUSTUP_TOOLCHAIN", "RUSTUP_HOME", "RUSTC_BOOTSTRAP", "CARGO", "RUSTFMT",
 }
 FORBIDDEN_PREFIXES = (
     "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_PROFILE_", "CARGO_REGISTRIES_", "CARGO_REGISTRY_", "CARGO_SOURCE_",
