@@ -730,7 +730,7 @@ impl super::Renderer {
         frame: &super::Frame,
         camera: &Camera,
         overlay: &super::Overlay,
-        (view_target, target, generated): (&wgpu::TextureView, &wgpu::Texture, &Picture),
+        (view_target, target, generated): (&mut wgpu::TextureView, &mut wgpu::Texture, &Picture),
     ) -> bool {
         let format = self.output.frame.format;
         let world = self
@@ -792,30 +792,32 @@ impl super::Renderer {
             .hdr
             .as_ref()
             .map(|h| (h.peak / h.paper_white.max(1.0)).max(1.0));
-        let made_onto = match peak {
-            Some(_) => (view_target, target),
-            None => {
-                if native_tonemap {
-                    let native = self.external.as_mut().expect("checked above");
-                    native.run_output(external::WorldOutput {
-                        device: &self.device,
-                        encoder,
-                        screen: view_target,
-                        resolved: resolved.as_ref(),
-                    });
-                } else {
-                    self.frame_gen.show_world(encoder, view_target, false);
-                }
-                (&generated.view, &generated.texture)
+        let mut gen_onto = peak.is_none().then(|| {
+            if native_tonemap {
+                let native = self.external.as_mut().expect("checked above");
+                native.run_output(external::WorldOutput {
+                    device: &self.device,
+                    encoder,
+                    screen: view_target,
+                    resolved: resolved.as_ref(),
+                });
+            } else {
+                self.frame_gen.show_world(encoder, view_target, false);
             }
-        };
+            (generated.view.clone(), generated.texture.clone())
+        });
         let (device, queue) = (&self.device, &self.queue);
-        let made = self
-            .frame_gen
-            .generate(device, queue, encoder, made_onto.0, camera, peak);
+        let made = {
+            let made_view = gen_onto.as_ref().map_or(&*view_target, |(v, _)| v);
+            self.frame_gen
+                .generate(device, queue, encoder, made_view, camera, peak)
+        };
         // With HDR output, a reset's world too under the debug view, which shows `generated`.
         if made || peak.is_some() && generated_only() {
-            self.draw_overlay(encoder, frame, made_onto.0, made_onto.1, overlay);
+            match &mut gen_onto {
+                Some((view, tex)) => self.draw_overlay(encoder, frame, view, tex, overlay),
+                None => self.draw_overlay(encoder, frame, view_target, target, overlay),
+            };
             if let Some(hdr) = &self.hdr {
                 hdr.present_staged(&mut self.uploads, encoder, &generated.texture, None);
             }

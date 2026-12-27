@@ -8607,7 +8607,7 @@ impl Renderer {
         // once.
         let backstop = checks.is_none().then(|| GpuChecks::push(&self.device));
         let size = [self.config.width, self.config.height];
-        let target_texture = match (&surface_frame, &mut self.hdr) {
+        let mut target_texture = match (&surface_frame, &mut self.hdr) {
             (_, Some(hdr)) => hdr.frame(&self.device, size),
             _ if let Some(frames) = &fg_frames => self
                 .readback
@@ -11391,7 +11391,7 @@ impl Renderer {
         // The frame draws into whatever `target_texture` gave: the surface's image,
         // a readback stand-in in the frame's format (a 0.2 pack's float frame, with
         // frame generation too), or HDR's own frame. The view is in its format.
-        let view_target = target_texture.create_view(&wgpu::TextureViewDescriptor {
+        let mut view_target = target_texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(target_texture.format().remove_srgb_suffix()),
             ..Default::default()
         });
@@ -13833,7 +13833,7 @@ impl Renderer {
                 hand_drawn: !pack_draws_hand,
                 hand_view_proj,
             };
-            let onto = (&view_target, &target_texture, &frames.made[0]);
+            let onto = (&mut view_target, &mut target_texture, &frames.made[0]);
             fg_made = self
                 .draw_generated(&mut encoder, frame, &camera, &overlay, onto)
                 .into();
@@ -13974,7 +13974,7 @@ impl Renderer {
                 self.readback
                     .finish(&self.device, &mut encoder, image, screenshot)
             });
-        let (target_texture, view_target, overlay_format) = match finished {
+        let (mut target_texture, mut view_target, overlay_format) = match finished {
             Some(texture) => {
                 let view = texture.create_view(&wgpu::TextureViewDescriptor {
                     format: Some(self.output.frame.overlay_format),
@@ -13987,8 +13987,13 @@ impl Renderer {
         if let Some(frames) = by_mod {
             (self.frame_gen).keep_world(&mut encoder, &frames.real.texture);
         }
-        let readback =
-            self.draw_overlay(&mut encoder, frame, &view_target, &target_texture, &overlay);
+        let readback = self.draw_overlay(
+            &mut encoder,
+            frame,
+            &mut view_target,
+            &mut target_texture,
+            &overlay,
+        );
         if let Some(frames) = by_mod {
             fg_made = self.generate_by_mod(&mut encoder, frames);
         }
@@ -14455,8 +14460,8 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame,
-        view_target: &wgpu::TextureView,
-        target_texture: &wgpu::Texture,
+        view_target: &mut wgpu::TextureView,
+        target_texture: &mut wgpu::Texture,
         overlay: &Overlay,
     ) -> Option<(ScreenshotRequest, wgpu::Buffer)> {
         // Horizon's own pass timings (#5887) time the real frame's overlay only: a made frame's
@@ -14583,12 +14588,15 @@ impl Renderer {
             );
         }
         // The layered frame's light eases into the peak, before the camera overlays draw on it,
-        // unless a 0.2 pack's own `[tonemap]` did.
+        // unless a 0.2 pack's own `[tonemap]` did. `tonemap` swaps the ping-pong frame targets,
+        // so refresh both handles for every subsequent pass and caller.
         let pack_tonemap = self.executor.is_some_and(|c| c.tone_curve);
         if horizon_tone_curve(layered, world, pack_tonemap)
-            && let Some(hdr) = &self.hdr
+            && let Some(hdr) = &mut self.hdr
+            && let Some((texture, view)) = hdr.tonemap(encoder, timing.as_mut())
         {
-            hdr.tonemap(encoder, timing.as_mut());
+            *target_texture = texture;
+            *view_target = view;
         }
         if !frame.screen.is_empty() {
             let attachments = [Some(wgpu::RenderPassColorAttachment {

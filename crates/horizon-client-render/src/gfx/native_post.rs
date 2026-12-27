@@ -5090,7 +5090,7 @@ fn tonemap(input: TonemapInput) -> vec3<f32> {
                 display = display.retargeted(&device, &queue, ScRgb);
                 display = display.retargeted(&device, &queue, Pq);
             }
-            let screen = display.frame(&device, [4, 4]);
+            let mut screen = display.frame(&device, [4, 4]);
             let usage =
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             let color = texture(&device, format, usage);
@@ -5127,7 +5127,9 @@ fn tonemap(input: TonemapInput) -> vec3<f32> {
             // The renderer's rule, then its curve, as it runs them after the pack's chain.
             if crate::gfx::horizon_tone_curve(hdr, true, post.tonemaps()) {
                 display.begin(&queue, true);
-                display.tonemap(&mut encoder, None);
+                if let Some((tonemapped, _)) = display.tonemap(&mut encoder, None) {
+                    screen = tonemapped;
+                }
             }
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
