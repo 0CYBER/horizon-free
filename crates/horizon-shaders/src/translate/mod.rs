@@ -2784,6 +2784,24 @@ mod tests {
                 "flag = size.x > 1.0;
     gl_FragColor = vec4(size, flag ? 1.0 : 0.0, 1.0);",
             ),
+            // #27774: a precision qualifier on the member, which naga's block parser
+            // takes none of, and a `bool` held through a struct (the composite
+            // program's unnamed "not host-shareable" global).
+            (
+                "layout(std430, binding = 4) buffer State { mediump bool flag; };",
+                "flag = true;\n    gl_FragColor = vec4(flag ? 1.0 : 0.0);",
+            ),
+            (
+                "struct Inner { bool flag; float weight; };\n\
+                 layout(std430, binding = 4) buffer State { Inner inner; };",
+                "inner.flag = inner.weight > 1.0;\n    \
+                 gl_FragColor = vec4(inner.flag ? inner.weight : 0.0);",
+            ),
+            (
+                "struct Inner { lowp bool flags[2]; };\n\
+                 layout(std430, binding = 4) buffer State { Inner inners[3]; } state;",
+                "gl_FragColor = vec4(state.inners[1].flags[0] ? 1.0 : 0.0);",
+            ),
         ] {
             let fsh = format!(
                 "#version 430 compatibility
@@ -2839,6 +2857,18 @@ void main() {{
                 "layout(std430, binding = 4) buffer State { bool flag; } states[2];",
                 "",
                 "an instance array",
+            ),
+            (
+                "struct Inner { bool flag; };\n\
+                 layout(std430, binding = 4) buffer State { Inner inner; };",
+                "Inner copy = Inner(true);",
+                "a constructor of struct `Inner`",
+            ),
+            (
+                "struct Inner { bool flag; };\nstruct Other { float flag; };\n\
+                 layout(std430, binding = 4) buffer State { Inner inner; };",
+                "Other other;",
+                "`flag` is also declared by another struct",
             ),
         ] {
             let fsh = format!(
