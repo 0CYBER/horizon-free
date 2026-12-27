@@ -35,16 +35,18 @@ const SHA256_ENV: &str = "HORIZON_LAUNCHER_UPDATE_SHA256";
 /// (0.2.109-mirror.2 to mirror.4): for a `-mirror` update they start the staged build as its own
 /// installer, from its stage, and the SHA-256 in [`SHA256_ENV`] is the one their mirror key
 /// signed. No launcher from main sets it, and every command its update route starts goes without
-/// both ([`without_handoff_env`]). Read only by [`bridge_target`], and only in a mirror build.
+/// both ([`handoff_env`]). Read only by [`bridge_target`], and only in a mirror build.
 ///
 /// The cost: the bridge stays while a mirror.2-4 launcher may hand over this way. Those take the
 /// newest `-mirror` tag they are offered, so every `-mirror` build published for them must keep
 /// it; it can go once no `-mirror` tag is published for them any more.
 const TARGET_ENV: &str = "HORIZON_LAUNCHER_UPDATE_TARGET";
 
-/// `cmd` without the handoff's variables this process may have been given: a launcher it starts
-/// never takes them for its own ([`TARGET_ENV`]).
-pub(crate) fn without_handoff_env(cmd: &mut Command) -> &mut Command {
+/// Clear inherited installer values and mark restarts for the minimum version.
+pub(crate) fn handoff_env(cmd: &mut Command, for_minimum: bool) -> &mut Command {
+    if for_minimum {
+        cmd.env(MIN_RESTARTED_ENV, "1");
+    }
     cmd.env_remove(TARGET_ENV).env_remove(SHA256_ENV)
 }
 /// On a launcher started by a restart for links.json's `min_launcher` (`min_launcher`): the new
@@ -170,12 +172,9 @@ fn installer_command(
     window_args: impl IntoIterator<Item = OsString>,
 ) -> Command {
     let mut cmd = crate::process::command(installer);
-    without_handoff_env(&mut cmd)
+    handoff_env(&mut cmd, for_minimum)
         .args(installer_args(staged, restart, window_args))
         .env(SHA256_ENV, &staged.sha256);
-    if for_minimum {
-        cmd.env(MIN_RESTARTED_ENV, "1");
-    }
     cmd
 }
 
@@ -184,12 +183,9 @@ fn installer_command(
 /// for the minimum.
 fn restart_command(target: &Path, args: Vec<OsString>, for_minimum: bool) -> Command {
     let mut cmd = crate::process::command(target);
-    without_handoff_env(&mut cmd)
+    handoff_env(&mut cmd, for_minimum)
         .args(args)
         .stdin(Stdio::null());
-    if for_minimum {
-        cmd.env(MIN_RESTARTED_ENV, "1");
-    }
     cmd
 }
 

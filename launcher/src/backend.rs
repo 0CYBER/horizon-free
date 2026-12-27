@@ -4779,7 +4779,7 @@ fn parse_version_output(out: &str) -> Option<&str> {
 /// older one over it.
 pub(crate) fn installed_launcher_version(path: &Path) -> Option<String> {
     let mut cmd = crate::process::command(path);
-    crate::update_handoff::without_handoff_env(&mut cmd)
+    crate::update_handoff::handoff_env(&mut cmd, false)
         .arg("--version")
         .stdin(Stdio::null())
         .stderr(Stdio::null());
@@ -4799,7 +4799,7 @@ pub(crate) fn launcher_version_within(
 ) -> Option<String> {
     use std::time::{Duration, Instant};
     let mut cmd = crate::process::command(path);
-    crate::update_handoff::without_handoff_env(&mut cmd)
+    crate::update_handoff::handoff_env(&mut cmd, false)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -5655,10 +5655,7 @@ fn restart_command(
     for_minimum: bool,
 ) -> Command {
     let mut cmd = Command::new(target);
-    crate::update_handoff::without_handoff_env(&mut cmd).args(args);
-    if for_minimum {
-        cmd.env(crate::update_handoff::MIN_RESTARTED_ENV, "1");
-    }
+    crate::update_handoff::handoff_env(&mut cmd, for_minimum).args(args);
     cmd
 }
 
