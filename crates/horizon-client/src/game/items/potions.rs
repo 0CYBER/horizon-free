@@ -1049,7 +1049,9 @@ impl Game<'_> {
                     self.fill_held(ItemStack::new("minecraft:dragon_breath", 1));
                     return Ok(true);
                 }
-                let Some(hit) = self.pick_fluid() else {
+                // getPlayerPOVHitResult(level, player, SOURCE_ONLY), as an empty
+                // bucket: a waterlogged block is hit and holds water.
+                let Some(hit) = self.bucket_hit() else {
                     return Ok(false);
                 };
                 // `level.mayInteract` at the ray's block passes the use: spawn
@@ -5004,6 +5006,10 @@ mod potion_contents_tests;
 #[cfg(test)]
 #[path = "potions/spectator_potion_tests.rs"]
 mod spectator_potion_tests;
+
+#[cfg(test)]
+#[path = "potions/waterlogged_bottle_tests.rs"]
+mod waterlogged_bottle_tests;
 
 #[cfg(test)]
 #[path = "potions/cloud_dose_order_tests.rs"]

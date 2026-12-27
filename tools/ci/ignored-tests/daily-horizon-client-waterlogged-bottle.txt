@@ -1,0 +1,1 @@
+horizon-client game::potions::waterlogged_bottle_tests::a_glass_bottle_fills_from_the_waterlogged_block_it_points_at lib daily resources
