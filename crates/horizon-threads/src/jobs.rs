@@ -549,6 +549,17 @@ impl Pool {
         }
     }
 
+    /// How many times jobs were queued so far, and how many workers run one now: a count that
+    /// stayed the same with nothing running means the pool was quiet in between. Two atomic
+    /// loads, for a caller that asks every frame. A job pushed but not yet notified, or one that
+    /// ends between the two loads, shows only at the next call.
+    pub fn activity(&self) -> (u64, usize) {
+        (
+            self.inner.epoch.load(Ordering::SeqCst),
+            self.inner.running.load(Ordering::SeqCst),
+        )
+    }
+
     /// What the pool has done so far.
     pub fn stats(&self) -> PoolStats {
         let inner = &self.inner;

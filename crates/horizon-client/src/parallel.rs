@@ -15,6 +15,7 @@ use crate::graphics::ParallelTickMode;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// What `HORIZON_PARALLEL_TICK` asked for: the mode it forces, and whether it asks for the Auto
 /// setting instead of forcing one.
@@ -429,9 +430,82 @@ fn share_out_on(
     });
 }
 
-/// Fewer hardware threads than this and frames never share: the helpers can't take the render
-/// thread's priority there (`favour_current`), and would wait behind the chunk workers.
+/// Fewer hardware threads than this and frames don't share their long loops: the helpers can't
+/// take the render thread's priority there (`favour_current`), and would wait behind the chunk
+/// workers. The one exception is a large crowd ([`share_crowd`]).
 const FRAME_MIN_THREADS: usize = 5;
+
+/// The hardware threads on which a large crowd's posing is still shared, on Linux only: it was
+/// measured there, and only there do the helpers run at the chunk workers' priority anyway.
+const CROWD_THREADS: usize = 4;
+/// The fewest mobs worth sharing on [`CROWD_THREADS`]: with 300, waiting for a helper that lost
+/// its core cost the slowest frames more than sharing saved; with 600 it didn't.
+pub const CROWD_BODIES: usize = 400;
+/// The threads a crowd is posed on there, the render thread among them: one stays free for the
+/// integrated server.
+const CROWD_LANES: usize = 3;
+/// How long the chunk workers must have had nothing to do before a crowd is shared there. While
+/// terrain loads they never do, so a frame never waits for a helper behind them.
+const QUIET: Duration = Duration::from_millis(40);
+
+/// Since when the chunk workers were seen to have nothing to do; `None` while they were last seen
+/// busy.
+struct Quiet {
+    queued: u64,
+    since: Option<Instant>,
+}
+
+impl Quiet {
+    /// Takes in the job pool's [`activity`](horizon_threads::jobs::Pool::activity) at `now`:
+    /// whether it has been quiet for [`QUIET`].
+    fn observe(&mut self, (queued, running): (u64, usize), now: Instant) -> bool {
+        if running > 0 || queued != self.queued {
+            self.queued = queued;
+            self.since = None;
+        }
+        // A job's end isn't counted, so the wait starts at the first look that finds none running.
+        running == 0 && now.duration_since(*self.since.get_or_insert(now)) >= QUIET
+    }
+}
+
+thread_local! {
+    /// This thread holds a [`CrowdShare`].
+    static CROWD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While held, the frame loops of the thread that took it run on [`CROWD_LANES`] threads.
+pub struct CrowdShare(());
+
+impl Drop for CrowdShare {
+    fn drop(&mut self) {
+        CROWD.set(false);
+    }
+}
+
+/// On a machine of [`CROWD_THREADS`], where frames otherwise keep to the render thread: lets the
+/// caller share the posing of a crowd of [`CROWD_BODIES`] or more, if nothing else wants the
+/// helpers or the cores now. `None` there while the chunk workers have work, and on every other
+/// machine, whose frames go by [`frame_lanes`] alone.
+pub fn share_crowd() -> Option<CrowdShare> {
+    static SEEN: Mutex<Option<Quiet>> = Mutex::new(None);
+    if !FrameGate::now().crowd() {
+        return None;
+    }
+    let activity = horizon_threads::jobs::pool().activity();
+    let now = Instant::now();
+    let quiet = SEEN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert(Quiet {
+            queued: activity.0,
+            since: None,
+        })
+        .observe(activity, now);
+    quiet.then(|| {
+        CROWD.set(true);
+        CrowdShare(())
+    })
+}
 
 /// The hardware threads frames count by: `horizon_threads::worker_count`, which
 /// `HORIZON_WORKER_THREADS` caps, never more than the machine's own count, the one
@@ -489,13 +563,26 @@ impl FrameGate {
             && !self.tick_shares
             && self.threads >= FRAME_MIN_THREADS
     }
+
+    /// Whether a large crowd may be shared on a machine whose frames are otherwise serial. The
+    /// helpers keep their priority ([`Self::open`] stays false).
+    fn crowd(self) -> bool {
+        cfg!(target_os = "linux")
+            && self.frames
+            && !self.serial_frame
+            && self.forced.is_none()
+            && !self.tick_shares
+            && self.threads == CROWD_THREADS
+    }
 }
 
 /// How many threads a frame's loop may share now, the render thread among them
 /// (`horizon_client::par::FramePool::lanes`, handed over by [`hand_to_frames`]): the helpers and
 /// the render thread while `FrameGate` is open, else 1.
 pub fn frame_lanes() -> usize {
-    if FrameGate::now().open() {
+    if CROWD.get() {
+        CROWD_LANES
+    } else if FrameGate::now().open() {
         horizon_threads::sizing::for_pool(horizon_threads::sizing::Pool::TickHelper) + 1
     } else {
         1
@@ -505,7 +592,8 @@ pub fn frame_lanes() -> usize {
 /// Hands a window's frames the helpers for their long loops (`horizon_client::par::extend_frame`),
 /// as its game starts. They share them from then on whenever they may (Parallel Tick isn't
 /// sharing the tick, no `HORIZON_PARALLEL_TICK` or `HORIZON_SERIAL_FRAME=1`, five hardware
-/// threads or more), and the helpers run at the render thread's priority for as long.
+/// threads or more), and the helpers run at the render thread's priority for as long. Four
+/// threads share a large crowd only ([`share_crowd`]), at the helpers' own priority.
 pub fn hand_to_frames() {
     FRAMES.store(true, Ordering::Relaxed);
     crate::par::set_frame_pool(crate::par::FramePool {
@@ -1128,6 +1216,75 @@ mod tests {
         ] {
             assert!(!gate.open(), "{case}");
         }
+    }
+
+    /// Four threads share a large crowd on Linux, and nothing else: not on two or three threads,
+    /// not where frames share anyway, and not while anything else closes the gate.
+    #[test]
+    fn only_four_threads_share_a_crowd() {
+        let four = FrameGate { threads: 4, ..OPEN };
+        assert_eq!(four.crowd(), cfg!(target_os = "linux"));
+        assert!(!four.open(), "other loops stay serial");
+        for threads in [1, 2, 3, 5, 16] {
+            assert!(!FrameGate { threads, ..OPEN }.crowd(), "{threads} threads");
+        }
+        for (gate, case) in [
+            (
+                FrameGate {
+                    frames: false,
+                    ..four
+                },
+                "a dedicated server",
+            ),
+            (
+                FrameGate {
+                    serial_frame: true,
+                    ..four
+                },
+                "HORIZON_SERIAL_FRAME=1",
+            ),
+            (
+                FrameGate {
+                    forced: Some(0),
+                    ..four
+                },
+                "HORIZON_PARALLEL_TICK",
+            ),
+            (
+                FrameGate {
+                    tick_shares: true,
+                    ..four
+                },
+                "the tick's phases share the helpers",
+            ),
+        ] {
+            assert!(!gate.crowd(), "{case}");
+        }
+    }
+
+    /// The chunk workers count as quiet only after [`QUIET`] with nothing running and nothing
+    /// queued, a job that came and went between two frames included.
+    #[test]
+    fn a_crowd_waits_for_the_chunk_workers_to_fall_quiet() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut quiet = Quiet {
+            queued: 7,
+            since: None,
+        };
+        assert!(!quiet.observe((7, 0), at(0)));
+        assert!(!quiet.observe((7, 0), at(39)));
+        assert!(quiet.observe((7, 0), at(40)));
+        assert!(!quiet.observe((7, 1), at(50)), "a job is running");
+        assert!(
+            !quiet.observe((7, 0), at(100)),
+            "it may have ended just now"
+        );
+        assert!(!quiet.observe((7, 0), at(139)));
+        assert!(quiet.observe((7, 0), at(140)));
+        assert!(!quiet.observe((8, 0), at(150)), "a job came and went");
+        assert!(!quiet.observe((8, 0), at(189)));
+        assert!(quiet.observe((8, 0), at(190)));
     }
 
     /// `HORIZON_PARALLEL_TICK` keeps frames on the render thread and the helpers unraised

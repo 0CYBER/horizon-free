@@ -203,11 +203,21 @@ impl Game<'_> {
     /// those the draw loop would pose itself with nothing of their own to add.
     /// `None` when too few to share, or no one to share with.
     pub(super) fn pose_mob_bodies(&self, view: &View<'_>, packs: &RenderPacks<'_>) -> Option<Ahead> {
-        if self.mobs.len() < skin_batch::MIN_BODIES
-            || horizon_client::parallel::frame_lanes() < 2
-        {
+        // Where frames don't share, four threads still share a large crowd while nothing loads.
+        let few = horizon_client::parallel::frame_lanes() < 2;
+        let min = if few {
+            horizon_client::parallel::CROWD_BODIES
+        } else {
+            skin_batch::MIN_BODIES
+        };
+        if self.mobs.len() < min {
             return None;
         }
+        let _crowd = if few {
+            Some(horizon_client::parallel::share_crowd()?)
+        } else {
+            None
+        };
         let mut bodies = Vec::with_capacity(self.mobs.len());
         let mut visits = Vec::with_capacity(self.mobs.len());
         for mob in self.mobs.iter() {
@@ -251,7 +261,7 @@ impl Game<'_> {
             visits.push((mob.id, visit, body));
         }
         // Too few to share: each is posed where it is drawn.
-        if bodies.len() < skin_batch::MIN_BODIES {
+        if bodies.len() < min {
             bodies.clear();
             visits.iter_mut().for_each(|(.., body)| *body = None);
         }
