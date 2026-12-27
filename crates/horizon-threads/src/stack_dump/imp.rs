@@ -238,22 +238,20 @@ fn stack_with(
 
 #[test]
 fn a_blocked_formatter_does_not_hold_the_watchdog() {
-    let _serial = super::tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let key = register();
-    let (entered, started) = mpsc::channel();
-    let (release, blocked) = mpsc::channel();
-    let before = Instant::now();
-    let result = stack_with(key, Duration::from_millis(100), move |_, _| {
-        entered.send(()).unwrap();
-        let _ = blocked.recv_timeout(Duration::from_secs(5));
-        String::new()
+    super::tests::with_serial_registration(|watched| {
+        let (entered, started) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let before = Instant::now();
+        let result = stack_with(watched.key, Duration::from_millis(100), move |_, _| {
+            entered.send(()).unwrap();
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+            String::new()
+        });
+        let _ = release.send(());
+        assert!(started.try_recv().is_ok());
+        assert_eq!(result, Err(NoStack::NoAnswer));
+        assert!(before.elapsed() < Duration::from_secs(2));
     });
-    let _ = release.send(());
-    assert!(started.try_recv().is_ok());
-    assert_eq!(result, Err(NoStack::NoAnswer));
-    assert!(before.elapsed() < Duration::from_secs(2));
 }
 
 fn format_stack(regs: Regs, stack: Vec<u8>) -> String {

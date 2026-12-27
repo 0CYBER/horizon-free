@@ -78,6 +78,16 @@ mod tests {
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     pub(super) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    // A libtest thread drops its locals before its TLS. Join the registered thread under
+    // SERIAL so its TLS retirement can't take LIVE during the next test's try_lock.
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    pub(super) fn with_serial_registration(test: fn(Watched)) {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        std::thread::spawn(move || test(Watched::current()))
+            .join()
+            .unwrap();
+    }
+
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     #[inline(never)]
     fn spin(mut n: u64) -> u64 {
@@ -146,13 +156,13 @@ mod tests {
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     #[test]
     fn registrations_expire_on_retirement_and_thread_exit() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let retired = Watched::current();
-        retired.retire();
-        let other = std::thread::spawn(Watched::current).join().unwrap();
-        for stale in [retired, other] {
-            assert_eq!(stale.stack(Duration::from_secs(1)), Err(NoStack::NoAnswer));
-        }
+        with_serial_registration(|retired| {
+            retired.retire();
+            let other = std::thread::spawn(Watched::current).join().unwrap();
+            for stale in [retired, other] {
+                assert_eq!(stale.stack(Duration::from_secs(1)), Err(NoStack::NoAnswer));
+            }
+        });
     }
 
     #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
