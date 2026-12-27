@@ -59,26 +59,28 @@ impl Game<'_> {
         let zoom = self.zoom_turn_scale();
         self.turn_player(x * zoom, y * zoom);
     }
-    /// `Minecraft.pause`: a single-player game with a pausing screen open.
+    /// `Minecraft.pause`: a single-player game with a pausing screen open, or
+    /// with the reload's `LoadingOverlay` up (`LoadingOverlay.isPauseScreen`).
     pub(super) fn pauses_game(&self) -> bool {
         self.has_singleplayer_server()
             && !self.is_published()
             && !self.has_split_players()
             && self.title.is_none()
-            && top_screen_pauses(
-                // A dialog (and its warning or waiting screen) is the
-                // screen Minecraft set, over whatever was open.
-                self.dialog_open().then(|| self.dialogs.pauses_world()),
-                self.book.as_ref().map(|book| book.pauses_world()),
-                if self.screen == Screen::Mod {
-                    self.native_replaced_screen
-                        .map(|s| s.is_pause_screen())
-                        .unwrap_or(false)
-                } else {
-                    self.screen.is_pause_screen()
-                },
-                self.win_screen_pauses(),
-            )
+            && (self.reload_overlay_shown()
+                || top_screen_pauses(
+                    // A dialog (and its warning or waiting screen) is the
+                    // screen Minecraft set, over whatever was open.
+                    self.dialog_open().then(|| self.dialogs.pauses_world()),
+                    self.book.as_ref().map(|book| book.pauses_world()),
+                    if self.screen == Screen::Mod {
+                        self.native_replaced_screen
+                            .map(|s| s.is_pause_screen())
+                            .unwrap_or(false)
+                    } else {
+                        self.screen.is_pause_screen()
+                    },
+                    self.win_screen_pauses(),
+                ))
     }
     /// A screen open over gameplay while `screen` stays `Playing`: a book or
     /// lectern, a sign, a server dialog, the code of conduct, a link or

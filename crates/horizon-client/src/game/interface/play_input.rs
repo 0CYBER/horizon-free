@@ -32,6 +32,52 @@ fn toggle_slot(key: KeyCode) -> Option<usize> {
     }
 }
 
+/// The movement mappings whose held state still tracks the keyboard while the resource
+/// reload's `LoadingOverlay` covers the frame: `KeyMapping.set` for these does not check
+/// `gui.overlay() == null`.
+fn is_reload_movement_mapping(key: KeyCode) -> bool {
+    matches!(
+        key,
+        KeyCode::KeyW
+            | KeyCode::KeyA
+            | KeyCode::KeyS
+            | KeyCode::KeyD
+            | KeyCode::Space
+            | KeyCode::ShiftLeft
+            | KeyCode::ControlLeft
+    )
+}
+
+/// Applies a translated mapping's press or release to the held state while the reload
+/// overlay covers the frame, without any click or `handleKeybinds` effect. Returns whether
+/// `key` is one of the movement mappings.
+fn apply_reload_movement_key(
+    key: KeyCode,
+    pressed: bool,
+    repeat: bool,
+    canceled: bool,
+    toggle_options: [bool; 2],
+    held_elsewhere: bool,
+    keys: &mut HeldKeys,
+    toggles: &mut ToggleKeys,
+) -> bool {
+    if canceled || !is_reload_movement_mapping(key) {
+        return false;
+    }
+    apply_mapped_key_state(
+        key,
+        pressed,
+        repeat,
+        Source::Keyboard,
+        false,
+        toggle_options,
+        held_elsewhere,
+        keys,
+        toggles,
+    );
+    true
+}
+
 /// Update held-key and toggle state for a translated gameplay key.
 /// Returns `true` when the press should continue to `key_pressed`.
 fn apply_mapped_key_state(
@@ -382,6 +428,50 @@ impl Game<'_> {
             return Ok(false);
         }
         self.dispatch_key_press(key, raw)
+    }
+    /// A keyboard event while the resource reload's `LoadingOverlay` covers the frame:
+    /// `KeyMapping.set` for movement mappings (WASD, jump, sneak, sprint) does not check
+    /// `gui.overlay() == null`, so their held state still updates; clicks, scroll, IME and
+    /// `Minecraft.handleKeybinds` stay gated until the overlay is gone. A press a mod
+    /// canceled through `key_mapping_pre` changes nothing. Returns whether the key drove a
+    /// movement mapping.
+    pub(super) fn reload_overlay_key(
+        &mut self,
+        key: KeyCode,
+        pressed: bool,
+        repeat: bool,
+        canceled: bool,
+    ) -> bool {
+        if !gameplay_has_keyboard(
+            self.screen,
+            self.title.is_some(),
+            self.screen_over_playing(),
+        ) {
+            return false;
+        }
+        let toggle_options = [self.settings.toggle_crouch, self.settings.toggle_sprint];
+        let mut handled = false;
+        for mapped in self.settings.keys.translate_all(key) {
+            let Ok(mapped) = mapped else {
+                continue;
+            };
+            let held_elsewhere = !pressed
+                && toggle_slot(mapped)
+                    .is_some_and(|slot| self.toggle_held_elsewhere(slot, mapped, Source::Keyboard));
+            if apply_reload_movement_key(
+                mapped,
+                pressed,
+                repeat,
+                canceled,
+                toggle_options,
+                held_elsewhere,
+                &mut self.keys,
+                &mut self.toggles,
+            ) {
+                handled = true;
+            }
+        }
+        handled
     }
     /// `KeyMapping.releaseAll` when a screen opens and
     /// `restoreToggleStatesOnScreenClosed` when it closes.
@@ -883,8 +973,10 @@ fn repeat_clicks(key: KeyCode) -> bool {
 mod tests {
     use super::{
         HashSet, HeldKeys, KeyCode, ModifiersState, MouseButton, Source, ToggleKeys,
-        apply_mapped_key_state, release_export_mapping, release_export_modifiers,
+        apply_mapped_key_state, apply_reload_movement_key, release_export_mapping,
+        release_export_modifiers,
     };
+    use horizon_client::actions::Action;
 
     #[test]
     fn export_releases_clear_physical_movement_and_attack_without_ending_other_holds() {
@@ -1042,5 +1134,145 @@ mod tests {
         keys.release(&KeyCode::ShiftLeft, Source::Agent);
         assert!(!super::toggle_held_by_other_source(0, false, &keys));
         assert!(super::should_sync_toggle(0, &toggles, &keys));
+    }
+
+    #[test]
+    fn reload_overlay_tracks_only_movement_mappings() {
+        let mut keys = HeldKeys::default();
+        let mut toggles = ToggleKeys::default();
+        let toggle_off = [false, false];
+
+        for (key, action) in [
+            (KeyCode::KeyW, Action::Forward),
+            (KeyCode::KeyA, Action::Left),
+            (KeyCode::KeyS, Action::Back),
+            (KeyCode::KeyD, Action::Right),
+            (KeyCode::Space, Action::Jump),
+            (KeyCode::ShiftLeft, Action::Sneak),
+            (KeyCode::ControlLeft, Action::Sprint),
+        ] {
+            assert!(apply_reload_movement_key(
+                key,
+                true,
+                false,
+                false,
+                toggle_off,
+                false,
+                &mut keys,
+                &mut toggles,
+            ));
+            assert!(keys.held(action), "{key:?} holds {action:?}");
+        }
+        assert!(!keys.held(Action::Attack));
+        assert!(!keys.held(Action::Use));
+
+        // Keys that only drive handleKeybinds (inventory, drop, chat, hotbar) stay gated.
+        for key in [KeyCode::KeyE, KeyCode::KeyQ, KeyCode::KeyT, KeyCode::Digit1] {
+            assert!(
+                !apply_reload_movement_key(
+                    key,
+                    true,
+                    false,
+                    false,
+                    toggle_off,
+                    false,
+                    &mut keys,
+                    &mut toggles,
+                ),
+                "{key:?} is not a movement mapping"
+            );
+            assert!(!keys.raw(&key), "{key:?} was not held");
+        }
+
+        // Releasing a movement key lets it go while the others stay held.
+        assert!(apply_reload_movement_key(
+            KeyCode::KeyW,
+            false,
+            false,
+            false,
+            toggle_off,
+            false,
+            &mut keys,
+            &mut toggles,
+        ));
+        assert!(!keys.held(Action::Forward));
+        assert!(!keys.raw(&KeyCode::KeyW));
+        assert!(keys.held(Action::Jump));
+    }
+
+    #[test]
+    fn reload_overlay_sneak_toggle_follows_the_toggle_setting() {
+        let mut keys = HeldKeys::default();
+        let mut toggles = ToggleKeys::default();
+        let toggle_on = [true, true];
+        assert!(apply_reload_movement_key(
+            KeyCode::ShiftLeft,
+            true,
+            false,
+            false,
+            toggle_on,
+            false,
+            &mut keys,
+            &mut toggles,
+        ));
+        assert!(keys.held(Action::Sneak), "a press toggles sneak on");
+        assert!(apply_reload_movement_key(
+            KeyCode::ShiftLeft,
+            false,
+            false,
+            false,
+            toggle_on,
+            false,
+            &mut keys,
+            &mut toggles,
+        ));
+        assert!(
+            keys.held(Action::Sneak),
+            "the release keeps the toggled sneak on"
+        );
+        assert!(apply_reload_movement_key(
+            KeyCode::ShiftLeft,
+            true,
+            false,
+            false,
+            toggle_on,
+            false,
+            &mut keys,
+            &mut toggles,
+        ));
+        assert!(!keys.held(Action::Sneak), "the next press toggles it off");
+    }
+
+    #[test]
+    fn reload_overlay_canceled_press_changes_no_movement_state() {
+        let mut keys = HeldKeys::default();
+        let mut toggles = ToggleKeys::default();
+        let toggle_on = [true, true];
+        for (key, action) in [
+            (KeyCode::KeyW, Action::Forward),
+            (KeyCode::KeyA, Action::Left),
+            (KeyCode::KeyS, Action::Back),
+            (KeyCode::KeyD, Action::Right),
+            (KeyCode::Space, Action::Jump),
+            (KeyCode::ShiftLeft, Action::Sneak),
+            (KeyCode::ControlLeft, Action::Sprint),
+        ] {
+            assert!(!apply_reload_movement_key(
+                key,
+                true,
+                false,
+                true,
+                toggle_on,
+                false,
+                &mut keys,
+                &mut toggles,
+            ));
+            assert!(!keys.raw(&key), "{key:?} was not held");
+            assert!(!keys.held(action), "{key:?} held {action:?}");
+        }
+        assert!(
+            !toggles.is_down(0) && !toggles.is_down(1),
+            "a canceled sneak or sprint press did not toggle"
+        );
     }
 }
