@@ -486,28 +486,35 @@ fn plan(
     let mut mark_calls = [None; MARKS];
     let mut pass_calls = [None; 3];
     let mut total = 0u64;
+    // The next draw that begins a part: thousands of draws lie between two.
+    let next_start = |from: usize| {
+        let all = [phase1_draws, solid_draws].into_iter().chain(marks);
+        let after = all.chain(passes).filter(|&start| start >= from);
+        after.min().unwrap_or(usize::MAX)
+    };
+    let mut start = next_start(0);
+    // The last draw's list in `by_source`, most often the next one's too.
+    let mut list_at = 0;
     for (i, (d, &(page, sorted))) in draws.iter().zip(pages).enumerate() {
-        if i == phase1_draws {
-            phase1_calls.get_or_insert(calls.len());
-        }
-        if i == solid_draws {
-            solid_calls = Some(calls.len());
-        }
-        for (k, &from) in marks.iter().enumerate() {
-            if i == from {
-                mark_calls[k].get_or_insert(calls.len());
+        let starts = i == start;
+        if starts {
+            start = next_start(i + 1);
+            if i == phase1_draws {
+                phase1_calls = Some(calls.len());
             }
-        }
-        for (k, &from) in passes.iter().enumerate() {
-            if i == from {
-                pass_calls[k].get_or_insert(calls.len());
+            if i == solid_draws {
+                solid_calls = Some(calls.len());
+            }
+            for (k, _) in marks.iter().enumerate().filter(|m| *m.1 == i) {
+                mark_calls[k] = Some(calls.len());
+            }
+            for (k, _) in passes.iter().enumerate().filter(|p| *p.1 == i) {
+                pass_calls[k] = Some(calls.len());
             }
         }
         if skip.contains(&i) {
             continue;
         }
-        let starts =
-            i == phase1_draws || i == solid_draws || marks.contains(&i) || passes.contains(&i);
         let page = key(page, sorted);
         match calls.last_mut() {
             Some(last) if last.page == page && !starts => last.count += d[0],
@@ -533,10 +540,14 @@ fn plan(
             ),
             None => (Source::Quads, [d[0], QUADS, d[3], total as u32]),
         };
-        match by_source.iter_mut().find(|(s, _)| *s == source) {
-            Some((_, list)) => list.push(range),
-            None => by_source.push((source, vec![range])),
+        if by_source.get(list_at).is_none_or(|(s, _)| *s != source) {
+            let known = by_source.iter().position(|(s, _)| *s == source);
+            list_at = known.unwrap_or_else(|| {
+                by_source.push((source, Vec::new()));
+                by_source.len() - 1
+            });
         }
+        by_source[list_at].1.push(range);
         total += u64::from(d[0]);
     }
     for (source, list) in by_source.iter() {
