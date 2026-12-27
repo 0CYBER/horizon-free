@@ -1602,19 +1602,14 @@ impl Hub {
     }
     /// Sends already encoded packet bytes to the players of the other hubs.
     fn send_to_roster_others(&self, body: &[u8]) {
-        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+        for e in self.remote_roster() {
             e.sender.send(body.to_vec());
         }
     }
     /// The players in other hubs: the receivers of a line that this hub's players said, which `chat_recipient`
     /// is asked about as it is for this hub's own.
     pub fn roster_other_uuids(&self) -> Vec<u128> {
-        self.lan
-            .shared
-            .roster_others(|c| self.guest(c).is_some())
-            .into_iter()
-            .map(|e| e.uuid)
-            .collect()
+        self.remote_roster().into_iter().map(|e| e.uuid).collect()
     }
     /// Sends the scoreboard changes to the players in other hubs (resident regions).
     pub fn sync_scoreboard_others(&self, view: &super::scoreboard::View) {
@@ -1628,16 +1623,11 @@ impl Hub {
         name: Option<&str>,
         uuid: Option<u128>,
     ) -> Option<(u128, String)> {
-        self.lan
-            .shared
-            .roster_others(|c| self.guest(c).is_some())
-            .into_iter()
-            .find_map(|e| {
-                let called = e.info.name.as_deref().unwrap_or_default();
-                let hit =
-                    name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
-                hit.then(|| (e.uuid, called.to_owned()))
-            })
+        self.remote_roster().into_iter().find_map(|e| {
+            let called = e.info.name.as_deref().unwrap_or_default();
+            let hit = name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
+            hit.then(|| (e.uuid, called.to_owned()))
+        })
     }
     /// A player of another hub by name (any case) or UUID, with where they stood at the end of their hub's last
     /// tick: UUID, name and place. None when the player is in this hub, nowhere, or has no place yet.
@@ -1646,20 +1636,18 @@ impl Hub {
         name: Option<&str>,
         uuid: Option<u128>,
     ) -> Option<(u128, String, super::RosterPlace)> {
-        self.lan
-            .shared
-            .roster_others(|c| self.guest(c).is_some())
-            .into_iter()
-            .find_map(|e| {
-                let called = e.info.name.as_deref().unwrap_or_default();
-                let hit =
-                    name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
-                hit.then(|| e.place.map(|p| (e.uuid, called.to_owned(), p)))
-                    .flatten()
-            })
+        self.remote_roster().into_iter().find_map(|e| {
+            let called = e.info.name.as_deref().unwrap_or_default();
+            let hit = name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
+            hit.then(|| e.place.map(|p| (e.uuid, called.to_owned(), p)))
+                .flatten()
+        })
     }
     /// The players of the other hubs (a region holds them), as the shared roster has them.
     pub fn roster_others_list(&self) -> Vec<super::RosterEntry> {
+        self.remote_roster()
+    }
+    fn remote_roster(&self) -> Vec<super::RosterEntry> {
         self.lan.shared.roster_others(|c| self.guest(c).is_some())
     }
     /// Whether players are in other hubs.
@@ -2238,7 +2226,7 @@ impl Hub {
         {
             g.sender.send_many([body.clone()]);
         }
-        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+        for e in self.remote_roster() {
             if remote(&e) {
                 e.sender.send(body.to_vec());
             }
@@ -2298,7 +2286,7 @@ impl Hub {
             self.guests.simulation_iter().filter(|g| self.here(g)),
         );
         let body = packet.encode();
-        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+        for e in self.remote_roster() {
             if e.place
                 .as_ref()
                 .is_some_and(|p| p.dimension == self.config.dimension.as_str())
@@ -2558,6 +2546,9 @@ impl Hub {
 
     /// Whether the player `uuid` is being sent again (`refresh_player`), out of everyone's sight.
     pub fn is_refreshing(&self, uuid: u128) -> bool {
+        self.refresh_pending(uuid)
+    }
+    fn refresh_pending(&self, uuid: u128) -> bool {
         self.refreshing.iter().any(|r| r.0 == uuid)
     }
 
@@ -2566,7 +2557,7 @@ impl Hub {
     pub fn sees(&self, permission: u8, uuid: u128) -> bool {
         // A player being sent again (`refresh_player`) is out of everyone's lists for that time; the level a
         // mod hid them at is a separate thing and stays what the mod set.
-        !self.refreshing.iter().any(|r| r.0 == uuid)
+        !self.refresh_pending(uuid)
             && self
                 .hidden
                 .get(&uuid)
@@ -3742,13 +3733,7 @@ impl Hub {
                 }
                 // The player is away in a region: the server's game asks it to kick them (a task that follows the
                 // player), and the new login waits for the leave as it does here.
-                if self
-                    .lan
-                    .shared
-                    .roster_others(|c| self.guest(c).is_some())
-                    .iter()
-                    .any(|e| e.uuid == uuid)
-                {
+                if self.remote_roster().iter().any(|e| e.uuid == uuid) {
                     self.away_duplicates.push(uuid);
                 }
             }
@@ -7682,7 +7667,7 @@ impl Hub {
     /// being sent again (`refresh_player`, so watching clients get the removal and the respawn around the
     /// profile update), else the level a mod hid them at.
     pub fn tracker_hidden(&self, uuid: u128) -> Option<u8> {
-        if self.refreshing.iter().any(|r| r.0 == uuid) {
+        if self.refresh_pending(uuid) {
             return Some(Self::REFRESH_HIDDEN);
         }
         self.hidden.get(&uuid).copied()
