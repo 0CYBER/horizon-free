@@ -967,6 +967,9 @@ impl Game<'_> {
             && let Some([x, z]) = self.saved_passenger_horizontal_position(Target::Mob(id))
             && let Tag::Compound(compound) = tag
         {
+            // `Entity.saveWithoutId` writes the rider's current Y. Seating is
+            // performed by `tickPassenger` before the save, never by the
+            // serializer itself.
             let pos = [x, self.mob_at(object).position.y, z];
             compound.insert(
                 "Pos".into(),

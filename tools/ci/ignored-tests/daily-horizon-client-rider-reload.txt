@@ -1,0 +1,2 @@
+horizon-client game::persist::completion_tests::generic_seating_tests::a_saved_minecart_rider_waits_for_the_parent_tick lib daily resources
+horizon-client game::persist::completion_tests::generic_seating_tests::inventory_vehicles_survive_tree_save_restore_and_remount lib daily resources
