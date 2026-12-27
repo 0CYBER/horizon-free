@@ -386,6 +386,219 @@ RUST_PATH = re.compile(r"(?<![\w:])((?:crate|self|super)(?:::super)*|[a-z_][a-z0
 RUST_TYPE = re.compile(r"\b(?:struct|enum|trait|union|type)\s+([A-Za-z_]\w*)")
 RUST_MACRO_USE = re.compile(r"\b([A-Za-z_]\w*)!\s*[(\[{]")
 RUST_MACRO_DEFINITION = re.compile(r"macro_rules!\s+([A-Za-z_]\w*)")
+RUST_GROUP = re.compile(r"(?<![\w:])((?:crate|self|super)(?:::super)*|[a-z_][a-z0-9_]*)((?:\s*::\s*[A-Za-z_]\w*)*)\s*::\s*\{")
+RUST_ROOT_GROUP = re.compile(r"\buse\s+(?:::)?\{")
+RUST_GLOB = re.compile(r"(?<![\w:])((?:crate|self|super)(?:::super)*|[a-z_][a-z0-9_]*)((?:\s*::\s*[A-Za-z_]\w*)*)\s*::\s*\*")
+PATH_ATTRIBUTE = re.compile(r"#\s*\[\s*path\s*=")  # no trailing \s*: the blanked string is spaces
+CFG_PATH_ATTRIBUTE = re.compile(r"#\s*\[\s*cfg_attr\s*\([^]]*\bpath\s*=")
+MODULE_DECLARATION_ANYWHERE = re.compile(r"\bmod\s+(\w+)\s*(;|\{)")
+MODULE_DECLARATION_AFTER_ATTRIBUTE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*(;|\{)")
+
+
+def _split_use_tree(body):
+    """The top-level entries of a grouped use tree's braces."""
+    entries, depth, start = [], 0, 0
+    for index, char in enumerate(body):
+        depth += char == "{"
+        depth -= char == "}"
+        if char == "," and depth == 0:
+            entries.append(body[start:index])
+            start = index + 1
+    entries.append(body[start:])
+    return [entry.strip() for entry in entries if entry.strip()]
+
+
+def _apply_use_segments(head, prefix, segments):
+    """The (head, prefix) a use-tree entry's segments name, relative to (head, prefix)."""
+    segments = [segment.removeprefix("r#") for segment in segments]
+    if head is None and not prefix and segments and segments[0] in ("crate", "self", "super"):
+        # A root group (`use {super::b::h}`) names its relative head in the entry itself.
+        ups = 0
+        while ups < len(segments) and segments[ups] == "super":
+            ups += 1
+        head = "::".join(["super"] * ups) if ups else segments[0]
+        segments = segments[ups or 1:]
+    if segments and segments[0] == "self":
+        return head, prefix + segments[1:]
+    while segments and segments[0] == "super":
+        segments = segments[1:]
+        if prefix:
+            prefix = prefix[:-1]
+        elif head in ("self", "super") or (head and head.startswith("super::")):
+            head = "super" if head == "self" else f"{head}::super"
+        else:  # crate::super or another crate's super: keep it, resolution will reject it
+            prefix = ["super"]
+    if head is None and not prefix and segments:
+        return segments[0], segments[1:]
+    return head, prefix + segments
+
+
+def _expand_use_entry(head, prefix, entry, offset, found):
+    entry = re.sub(r"\s*::\s*", "::", entry.strip())
+    entry = re.sub(r"\s+as\s+(?:r#)?(?:\w+|_)$", "", entry)
+    if not entry:
+        return
+    if entry.startswith("{") and entry.endswith("}"):
+        for nested in _split_use_tree(entry[1:-1]):
+            _expand_use_entry(head, prefix, nested, offset, found)
+        return
+    grouped = entry.find("::{")
+    if grouped >= 0 and entry.endswith("}"):
+        head, prefix = _apply_use_segments(head, prefix, entry[:grouped].split("::"))
+        if prefix:
+            found.append((head, prefix, offset))  # the module the group hangs off
+        for nested in _split_use_tree(entry[grouped + 3:-1]):
+            _expand_use_entry(head, prefix, nested, offset, found)
+        return
+    head, parts = _apply_use_segments(head, prefix, entry.split("::"))
+    found.append((head, parts, offset))
+
+
+def rust_paths(text):
+    """(head, parts, offset) for each path in blanked Rust code, grouped use trees expanded.
+
+    `use crate::{b::h, c::{d}}` gives crate::b::h and crate::c::d (and crate::c, the module
+    the nested group hangs off); a glob keeps its `*` as the last part. Plain paths inside a
+    group are not repeated: the expansion already names them."""
+    found, spans = [], []
+    starts = [(match.start(), match.group(1), [segment.strip() for segment in match.group(2).split("::")[1:]], match.end() - 1)
+              for match in RUST_GROUP.finditer(text)]
+    starts += [(match.start(), None, [], match.end() - 1) for match in RUST_ROOT_GROUP.finditer(text)]
+    for start, head, prefix, brace in sorted(starts):
+        if any(span_start <= start < span_end for span_start, span_end in spans):
+            continue
+        depth, end = 0, brace
+        while end < len(text):
+            depth += text[end] == "{"
+            depth -= text[end] == "}"
+            end += 1
+            if depth == 0:
+                break
+        spans.append((start, end))
+        if prefix:
+            found.append((head, prefix, start))
+        for entry in _split_use_tree(text[brace + 1:end - 1]):
+            _expand_use_entry(head, prefix, entry, start, found)
+    import bisect
+    span_starts = [span_start for span_start, _ in spans]
+    def in_group(offset):
+        index = bisect.bisect_right(span_starts, offset) - 1
+        return index >= 0 and offset < spans[index][1]
+    for match in RUST_GLOB.finditer(text):
+        if not in_group(match.start()):
+            found.append((match.group(1), [segment.strip() for segment in match.group(2).split("::")[1:]] + ["*"], match.start()))
+    for match in RUST_PATH.finditer(text):
+        if not in_group(match.start()):
+            found.append((match.group(1), match.group(2).split("::"), match.start()))
+    return found
+
+
+PATH_LITERAL = re.compile(
+    r'\s*(?:r(?P<hashes>#*)"(?P<raw>.*?)"(?P=hashes)|"(?P<body>(?:\\.|[^"\\])*)")', re.DOTALL)
+
+
+def _path_literal_value(literal):
+    """The string a #[path] literal names, Rust escapes decoded, or None if it can't be read.
+
+    Raw literals keep their backslashes; a plain literal's \\u{62} is the file `b`, so leaving
+    escapes undecoded would let an outside declaration of a scoped file pass unnoticed."""
+    if literal.group("raw") is not None:
+        return literal.group("raw")
+    body, out, index = literal.group("body"), [], 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
+    while index < len(body):
+        char = body[index]
+        if char != "\\":
+            out.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= len(body):
+            return None
+        escape = body[index]
+        if escape in escapes:
+            out.append(escapes[escape])
+            index += 1
+        elif escape == "x":
+            digits = body[index + 1:index + 3]
+            if len(digits) != 2 or not all(c in "0123456789abcdefABCDEF" for c in digits) \
+                    or int(digits, 16) > 0x7F:  # \x in a string is ASCII only
+                return None
+            out.append(chr(int(digits, 16)))
+            index += 3
+        elif escape == "u":
+            unicode_escape = re.match(r"\{([0-9a-fA-F_]{1,6})\}", body[index + 1:])
+            if not unicode_escape:
+                return None
+            try:
+                out.append(chr(int(unicode_escape.group(1).replace("_", ""), 16)))
+            except (ValueError, OverflowError):
+                return None
+            index += 1 + unicode_escape.end()
+        elif escape in "\r\n":  # a line continuation eats the newline and following whitespace
+            index += 1
+            while index < len(body) and body[index] in " \t\r\n":
+                index += 1
+        else:
+            return None
+    return "".join(out)
+
+
+def module_declarations(path, raw, text, nesting):
+    """The `mod x;` declarations in a file: ([(name, child, offset)], problem).
+
+    child is the file a #[path = "..."] attribute names (relative to ROOT), or None for the
+    conventional <mod>.rs / <mod>/mod.rs lookup. problem is why the declarations can't be
+    trusted (a #[path] this can't resolve), or None. text is raw with literals blanked, so
+    offsets match and the attribute's string is read back from raw."""
+    if CFG_PATH_ATTRIBUTE.search(text):
+        return [], "has a #[cfg_attr(... path = ...)] module path"
+    declarations, problems = {}, []
+    for attribute in PATH_ATTRIBUTE.finditer(text):
+        literal = PATH_LITERAL.match(raw[attribute.end():])
+        target = _path_literal_value(literal) if literal else None
+        closing = text.find("]", attribute.end())
+        if target is None or closing < 0:
+            problems.append("has a #[path] attribute that can't be read")
+            continue
+        rest = text[closing + 1:]
+        while True:  # further attributes between #[path] and the declaration
+            stripped = rest.lstrip()
+            if not stripped.startswith("#["):
+                break
+            depth, index = 0, 1
+            while index < len(stripped):
+                depth += stripped[index] == "["
+                depth -= stripped[index] == "]"
+                index += 1
+                if depth == 0:
+                    break
+            rest = stripped[index:]
+        declared = MODULE_DECLARATION_AFTER_ATTRIBUTE.match(rest.lstrip())
+        if not declared:
+            problems.append("has a #[path] attribute that isn't on a module declaration")
+            continue
+        if declared.group(2) == "{":
+            problems.append(f"has #[path] on inline module {declared.group(1)}")
+            continue
+        offset = len(text) - len(rest.lstrip()) + re.search(r"\bmod\b", declared.group(0)).start()
+        nested = nesting(offset)
+        base = (ROOT / path).parent
+        if nested and Path(path).stem not in ("mod", "lib", "main"):
+            # Inside an inline module of a.rs, Rust resolves under a/; a direct #[path]
+            # in a.rs (no inline nesting) stays relative to a.rs's own directory.
+            base = base / Path(path).stem
+        child = base.joinpath(*nested, target)
+        try:
+            child = child.resolve().relative_to(ROOT.resolve()).as_posix()
+        except (ValueError, OSError):
+            problems.append(f"declares module {declared.group(1)} outside the repository")
+            continue
+        declarations[offset] = (declared.group(1), child, offset)
+    for declared in MODULE_DECLARATION_ANYWHERE.finditer(text):
+        if declared.group(2) == ";" and declared.start() not in declarations:
+            declarations[declared.start()] = (declared.group(1), None, declared.start())
+    return [declarations[offset] for offset in sorted(declarations)], problems[0] if problems else None
 
 
 RUST_LITERAL_START = re.compile(r"//|/\*|(?<![\w])b?r#*\"|\"|'")
@@ -446,7 +659,8 @@ def inline_modules(code):
     marks, stack, depth = [0], [], 0
     states = [()]
     opening = {match.end() - 1: match.group(1) for match in re.finditer(r"\bmod\s+(\w+)\s*\{", code)}
-    for index, c in enumerate(code):
+    for brace in re.finditer(r"[{}]", code):
+        index, c = brace.start(), brace.group()
         if c == "{":
             depth += 1
             if index in opening:
@@ -518,6 +732,12 @@ def narrow_rust_sources(sources, scope):
     crates = {path.parent.name.replace("-", "_"): path.parent for path in (ROOT / "crates").glob("*/Cargo.toml")}
     def scoped(path):
         return any(path == prefix or (prefix.endswith("/") and path.startswith(prefix)) for prefix in scope)
+    declaring_candidates = set()
+    for prefix in scope:
+        parts = prefix.rstrip("/").split("/")
+        for count in range(3, len(parts) + 1):
+            stem = "/".join(parts[:count])
+            declaring_candidates.update((f"{stem}.rs", f"{stem}/mod.rs"))
     rust = [path for path in sources if path.startswith("crates/") and path.endswith(".rs")]
     entry = [path for path in rust if "/examples/" in path or "/src/bin/" in path or path.endswith("/src/main.rs")]
     inner = [path for path in rust if scoped(path)]
@@ -539,49 +759,67 @@ def narrow_rust_sources(sources, scope):
 
     defined_types, used_macros, kept_modules = set(), set(), {}
     for path in inner + entry:
-        text = rust_code((ROOT / path).read_text(encoding="utf-8", errors="replace"))
-        crate_name = PurePosixPath(path).parts[1].replace("-", "_")
+        raw = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        text = rust_code(raw)
+        own_crate = PurePosixPath(path).parts[1].replace("-", "_")
         nesting = inline_modules(text)
         if re.search(r"\binclude!\s*\(", text):
             return sources, f"{path} includes source"
         used_macros.update(RUST_MACRO_USE.findall(text))
+        declarations, problem = module_declarations(path, raw, text, nesting)
+        if problem:
+            return sources, f"{path} {problem}"
         if path in inner:
             defined_types.update(RUST_TYPE.findall(text))
-            kept_modules.setdefault(crate_name, set()).add(module_path(path)[0] if module_path(path) else "")
-            for line in text.splitlines():
-                declared = MODULE_DECLARATION.match(line)
-                if declared:
-                    child, _ = module_file(crates[crate_name], module_path(path) + [declared.group(1)])
-                    if child and not scoped(child):
-                        return sources, f"{path} declares module {declared.group(1)} outside the scope"
-        for match in RUST_PATH.finditer(text):
-            head, rest = match.groups()
-            parts = rest.split("::")
+            kept_modules.setdefault(own_crate, set()).add(module_path(path)[0] if module_path(path) else "")
+        for name, child, offset in declarations:
+            if path in inner:
+                if child is None:
+                    parts = module_path(path) + nesting(offset) + [name]
+                    child, covered = module_file(crates[own_crate], parts)
+                    if covered != len(parts):  # only the declaring module's own file was found
+                        child = None
+                if child is None or not (ROOT / child).is_file():
+                    return sources, f"{path} declares module {name}, whose file can't be found"
+                if not scoped(child):
+                    return sources, f"{path} declares module {name} outside the scope ({child})"
+            elif child is not None and not scoped(child) and child not in entry:
+                # An entry point's #[path] module is kept only if the scope covers it.
+                return sources, f"{path} declares module {name} outside the scope ({child})"
+        for head, parts, offset in rust_paths(text):
+            rest = "::".join(parts)
+            display = f"{head}::{rest}" if rest else head
             if head in crates:  # a workspace crate
                 base, crate_name = [], head
-            elif head.startswith(("crate", "self", "super")) and path in inner:
-                own, crate_name = module_path(path) + nesting(match.start()), PurePosixPath(path).parts[1].replace("-", "_")
+            elif head and (head in ("crate", "self", "super") or head.startswith("super::")) and path in inner:
+                own, crate_name = module_path(path) + nesting(offset), own_crate
                 ups = head.count("super")
-                if head != "crate" and ups <= len(nesting(match.start())):
+                if head != "crate" and ups <= len(nesting(offset)):
                     continue  # within this file
                 base = [] if head == "crate" else own[:len(own) - ups]
             else:
                 continue  # an external crate, a local name or a probe's own module
-            target, covered = module_file(crates[crate_name], base + parts)
+            full = base + parts
+            glob = bool(full) and full[-1] == "*"
+            if glob:
+                full = full[:-1]
+            if not full:
+                return sources, f"{path} names {display}, the whole crate"
+            target, covered = module_file(crates[crate_name], full)
             if target is None:
                 # An item of the crate root: fine if defined there (the narrowed root keeps it), not if re-exported.
                 root = crates[crate_name] / "src" / "lib.rs"
-                item = (base + parts)[0]
-                defined_in_root = root.is_file() and re.search(
-                    rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static|fn|struct|enum|type|trait|union)\s+{item}\b",
+                defined_in_root = not glob and root.is_file() and re.search(
+                    rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static|fn|struct|enum|type|trait|union)\s+{full[0]}\b",
                     root.read_text(encoding="utf-8"), re.MULTILINE)
                 if not defined_in_root:
-                    return sources, f"{path} names {head}::{rest}, which the crate root doesn't define itself"
+                    return sources, f"{path} names {display}, which the crate root doesn't define itself"
                 continue
             if not scoped(target):
-                return sources, f"{path} names {head}::{rest} ({target})"
+                return sources, f"{path} names {display} ({target})"
     for path in outside:
-        text = rust_code((ROOT / path).read_text(encoding="utf-8", errors="replace"))
+        raw = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        text = rust_code(raw)
         defined = set(RUST_MACRO_DEFINITION.findall(text)) & used_macros
         if defined:
             return sources, f"the scope uses macro {sorted(defined)[0]}! defined in {path}"
@@ -589,6 +827,65 @@ def narrow_rust_sources(sources, scope):
             touched = impl_targets(header, text, set(crates)) & defined_types
             if touched:
                 return sources, f"{path} implements something for {sorted(touched)[0]}, defined in the scope"
+        # A module the scope covers but an outside file declares: that file is dropped, so a
+        # change to the declaration (its #[path], cfg or visibility) would go unnoticed. A plain
+        # declaration's child sits under the declaring file's stem, so only an ancestor module
+        # file of a scope prefix (or a #[path] declaration, which can point anywhere) can do it.
+        if path not in declaring_candidates and not PATH_ATTRIBUTE.search(text) \
+                and not CFG_PATH_ATTRIBUTE.search(text):
+            continue
+        nesting = inline_modules(text) if re.search(r"\bmod\s+\w+\s*\{", text) else lambda offset: []
+        declarations, problem = module_declarations(path, raw, text, nesting)
+        if problem and CFG_PATH_ATTRIBUTE.search(text):
+            # module_declarations gives up on a cfg_attr path, but narrowing drops this file,
+            # so reject only if one of its cfg_attr targets is in the scope (or unreadable):
+            # a blanket rejection would disable narrowing whenever such a file exists outside.
+            for attribute in re.finditer(r"#\s*\[\s*cfg_attr\s*\([^]]*?\bpath\s*=", text):
+                literal = PATH_LITERAL.match(raw[attribute.end():])
+                target = _path_literal_value(literal) if literal else None
+                if target is None:
+                    return sources, f"{path} {problem}"
+                nested = nesting(attribute.start())
+                base = (ROOT / path).parent
+                if nested and Path(path).stem not in ("mod", "lib", "main"):
+                    base = base / Path(path).stem
+                try:
+                    child = base.joinpath(*nested, target).resolve() \
+                        .relative_to(ROOT.resolve()).as_posix()
+                except (ValueError, OSError):
+                    continue  # outside the repository, so not in the scope
+                if scoped(child):
+                    return sources, f"{path} declares a module in the scope by cfg_attr ({child})"
+        for name, child, offset in declarations:
+            if child is None:
+                parts = module_path(path) + nesting(offset) + [name]
+                crate_dir = PurePosixPath(path).parts[1]
+                candidates = [f"crates/{crate_dir}/src/{'/'.join(parts)}.rs",
+                              f"crates/{crate_dir}/src/{'/'.join(parts)}/mod.rs"]
+                child = next((candidate for candidate in candidates if scoped(candidate)), None)
+            if child is not None and scoped(child):
+                return sources, f"{path} declares module {name} in the scope ({child})"
+    for path in rust:
+        if not path.endswith("/src/lib.rs"):
+            continue
+        raw = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        text = rust_code(raw)
+        declarations, problem = module_declarations(path, raw, text, inline_modules(text))
+        if problem:  # the narrowed root drops such a declaration from its hash unseen
+            return sources, f"{path} {problem}"
+        crate_name = PurePosixPath(path).parts[1].replace("-", "_")
+        kept = kept_modules.setdefault(crate_name, set())
+        for name, child, _ in declarations:
+            if child is None:
+                continue
+            if scoped(child):
+                # Keep the declaration (and its #[path]) in the narrowed root: the module's
+                # name need not match the scoped file's first path component.
+                kept.add(name)
+            elif name in kept:
+                # The scope keeps a module of this name, but the root declares it from a
+                # file outside the scope, which narrowing would drop.
+                return sources, f"{path} declares module {name} by #[path] outside the scope ({child})"
     kept = [path for path in sources if path not in outside and not path.endswith("/src/lib.rs")]
     for path in sources:
         if path.endswith("/src/lib.rs"):
