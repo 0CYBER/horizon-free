@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 /// The typed payload token check both sides share, reached through [`Host`]: what
 /// [`ToServer::send`] and [`ToClient::send`] run before they encode.

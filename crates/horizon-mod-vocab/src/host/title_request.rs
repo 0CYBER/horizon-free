@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 
 /// The client host's methods of the `title_request` area, implemented by the game and reached through [`crate::ClientHost`].

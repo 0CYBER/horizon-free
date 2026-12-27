@@ -228,7 +228,7 @@ def scaffold(entry, plan):
         plan.created.discard(target)
     plan.append(API / 'exports' / f'{topic}.rs', f'pub use crate::{domain}::{topic}::{name};\n')
     if entry.get('methods'):
-        header = '//! Host method declarations; access defaults and game forwarders are generated.\n#![allow(unused_variables)]\nuse crate::*;\n\n'
+        header = '//! Host method declarations; access defaults and game forwarders are generated.\nuse crate::*;\n\n'
         plan.append(API / 'host' / f'{topic}.rs', backend_source(entry, name), header)
     conv = CONV / f'{topic}.rs'
     plan.append(conv, conversion_source(entry, name),

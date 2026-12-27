@@ -1,5 +1,4 @@
 //! Process-lifetime math selection, shared by native and wasm hosts.
-#![allow(unused_variables)]
 use crate::*;
 /// Math selection reads available through [`Host`] on both sides.
 #[horizon_mod_api_macros::host_area]

@@ -1,5 +1,4 @@
 //! The client narrator, reached by mods.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Lines a client mod hands the player's narrator (`Minecraft.getNarrator()`).

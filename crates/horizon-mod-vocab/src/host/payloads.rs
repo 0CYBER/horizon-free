@@ -1,5 +1,4 @@
 //! Registered raw payload sends; compatibility and pressure are connection-owned.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Player-targeted payload reads, exposed naturally through [`PlayerRef::connection_type`].

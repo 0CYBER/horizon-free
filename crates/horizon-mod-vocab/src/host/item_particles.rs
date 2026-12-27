@@ -1,5 +1,4 @@
 //! Stack-resolved client particle reads.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Item particle model resolution on the client.

@@ -1,5 +1,4 @@
 //! The client's toasts, reached by mods.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Toasts a client mod shows (`ToastManager`).

@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 
 /// The server host's methods of the `mod_slots` area, implemented by the game

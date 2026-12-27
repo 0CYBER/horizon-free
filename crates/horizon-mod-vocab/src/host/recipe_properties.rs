@@ -1,5 +1,4 @@
 //! Membership queries for mod-created recipe input sets.
-#![allow(unused_variables)]
 use crate::ItemKey;
 /// The host's read-only mod recipe property membership service.
 #[horizon_mod_api_macros::host_area]

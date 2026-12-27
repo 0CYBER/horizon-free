@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 pub use crate::StorageSlot;
 use crate::*;
 /// The host's methods both sides share of the `items` area, implemented by the game and reached through [`Host`].

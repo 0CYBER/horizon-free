@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Fixed-clock video export methods reached through [`crate::ClientHost`].

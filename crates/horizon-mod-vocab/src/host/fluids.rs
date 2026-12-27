@@ -1,5 +1,4 @@
 //! Reads of the current registered cauldron fluid contents.
-#![allow(unused_variables)]
 use crate::{BlockKey, BlockState, CauldronContent, FluidKey};
 /// The host's current cauldron content table, including mod registrations.
 #[horizon_mod_api_macros::host_area]

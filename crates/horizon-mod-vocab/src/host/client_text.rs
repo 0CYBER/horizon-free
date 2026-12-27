@@ -1,5 +1,4 @@
 //! Client text resolution and styled measurements, outside drawing.
-#![allow(unused_variables)]
 use crate::*;
 
 /// Read-only component resolution and access to the client tooltip font.

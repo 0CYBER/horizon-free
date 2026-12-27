@@ -460,6 +460,10 @@ pub fn host_area(_attribute: TokenStream, input: TokenStream) -> TokenStream {
         if method.default.is_some() {
             continue;
         }
+        // Generated defaults never read the caller's arguments.
+        method
+            .attrs
+            .push(syn::parse_quote!(#[allow(unused_variables)]));
         let operation = method.sig.ident.to_string();
         let label = format!("{union}::{operation}");
         method.default = Some(if let Some(func) = published {

@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 /// The host's registry-wide key reads of the `keys` area, implemented by the game
 /// and reached through [`Host`].

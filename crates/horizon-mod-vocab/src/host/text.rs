@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 /// The methods of the `text` area on both sides, implemented by the game and reached through [`Host`].
 #[horizon_mod_api_macros::host_area]

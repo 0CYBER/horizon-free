@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 /// The handles' server mutations of the `level_features` area, implemented by the game and reached through [`BackendMut`].
 // hidden: a handle's backend, reached through `BackendMut`; mods call the handle, never this trait

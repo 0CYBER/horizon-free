@@ -1,5 +1,4 @@
 //! Host method declarations; access defaults and game forwarders are generated.
-#![allow(unused_variables)]
 use crate::*;
 use std::path::PathBuf;
 /// The host's methods both sides share of the `config` area, implemented by the game and reached through [`Host`].
