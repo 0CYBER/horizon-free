@@ -163,8 +163,8 @@ fn install_version_in(
     // A mod the pack's last version listed keeps the player's on/off choice from the Mods
     // page. A mod this version adds starts at the pack's `on`.
     let before = read(work).map(|p| p.mods).unwrap_or_default();
-    // The one-time native-consent migration runs before this install turns anything on:
-    // mods already enabled are grandfathered, the ones this pack brings are not.
+    // Retire the legacy global-permission migration before adding new packages.
+    // No package, existing or new, can authorize a build on its own.
     crate::native_status::migrate_native_consents_on_disk()?;
     let consents = crate::backend::Settings::load();
     let _lock = crate::browser::lock_home(&home).map_err(|e| e.to_string())?;

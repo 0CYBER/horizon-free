@@ -3,8 +3,6 @@ use super::*;
 pub(super) fn native_permission(trust: bool) -> Result<(), String> {
     if trust {
         backend::Settings::load().allow_native_mods()?;
-        // This invocation's explicit trust, bound to the mods it builds as they stand.
-        native_mods::trust_native_code();
     }
     native_mods::require_consent().map_err(String::from)
 }
@@ -53,6 +51,6 @@ pub(super) fn github_native(
 
 pub(super) fn registry_consent(inventory: &native_mods::RegistryInventory) -> bool {
     eprintln!("{}\n{}", inventory.label(), inventory.detail());
-    // The headless native route has already required explicit native-code permission.
+    // A changed graph reaches this callback only with this build's explicit flag.
     true
 }

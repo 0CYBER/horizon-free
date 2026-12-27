@@ -550,12 +550,19 @@ impl Launcher {
                                         self.native_mod_named(id, manifest_name)
                                     })
                                     .collect();
-                                if !named.is_empty() {
-                                    self.native_consent_build = (self.native_along.is_some())
-                                        .then(|| request.map(|(_, base, back_up)| (base, back_up)))
-                                        .flatten();
-                                    self.pending_consent =
-                                        Some(PendingConsent::build(named, home.clone()));
+                                if let Some((instance, request)) = self
+                                    .selected_instance()
+                                    .zip(request)
+                                    .filter(|(instance, request)| {
+                                        !named.is_empty() && instance.id == request.0
+                                    })
+                                {
+                                    self.pending_consent = Some(PendingConsent::build_for(
+                                        named,
+                                        home.clone(),
+                                        instance.home.clone(),
+                                        request,
+                                    ));
                                     no_consent = true;
                                 } else if let Some(id) = self.native_for.clone() {
                                     no_consent = self.refuse_unreadable(&id, home);

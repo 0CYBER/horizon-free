@@ -378,9 +378,6 @@ struct Launcher {
     storage_visit: u64,
     /// Why Turn off didn't finish, shown at the Native mods row.
     storage_revoke_error: Option<String>,
-    /// The build asked for (its base and back-up choice) while the permission question is open:
-    /// Allow resumes it, not a plain build.
-    native_consent_build: Option<(Option<String>, native_mods::BackUp)>,
     /// The native update whose mods change with it: builds of its instance on its base use them.
     native_along: Option<native_build::Along>,
     disk_for: Vec<String>,

@@ -189,46 +189,26 @@ pub fn digest_of_mod(home: &Path, id: &str) -> Option<String> {
 /// (`id`, digest), where a mod that can't be read has no digest and so can never match a
 /// recorded consent.
 pub fn enabled_consents(home: &Path) -> Vec<(String, Option<String>)> {
-    enabled(home)
+    // Never authorize code from the redraw cache: a file can change
+    // without a corresponding change in its size or timestamp.
+    read_enabled(home, &java::mods_list(home))
+        .0
         .into_iter()
-        .map(|(id, _, digest)| (id, digest))
+        .map(|((id, _, digest), _)| (id, digest))
         .collect()
 }
 
-/// The one-time migration from the global native permission to per-mod consent: the native
-/// mods turned on in every instance and registry pack profile right now are grandfathered,
-/// recorded as consented as they stand, when that permission was already granted. Runs once
-/// (`native_consents_migrated`); true when `settings` changed and the caller should save.
-/// A mod turned on afterwards — a pack installing one, say — is not grandfathered, because
-/// the migration already ran before it arrived.
+/// Mark the previous permission format as migrated, without granting
+/// anything based on which packs or files happen to be installed.
 pub fn migrate_native_consents(settings: &mut backend::Settings) -> bool {
-    if settings.native_consents_migrated {
-        return false;
-    }
-    let instances = crate::instances::list_with_removed()
-        .into_iter()
-        .map(|i| i.home);
-    let packs = crate::browser::horizon::pack::list()
-        .into_iter()
-        .map(|p| crate::browser::horizon::pack::home(&p.work));
-    let mods: Vec<_> = instances
-        .chain(packs)
-        .flat_map(|home| enabled_consents(&home))
-        .filter_map(|(id, digest)| digest.map(|digest| (id, digest)))
-        .collect();
-    settings.grandfather_native_mods(&mods);
-    true
+    !std::mem::replace(&mut settings.native_consents_migrated, true)
 }
 
-/// [`migrate_native_consents`] on the saved settings, saving when it changed: for the paths
-/// that never hold a `Settings` in memory (a pack install, the command line). A failed save
-/// is reported, not swallowed: the disk would still say the migration never ran, so a later
-/// run would grandfather mods turned on since, which nobody consented to.
+/// Persist the migration marker for older launchers sharing this home.
 pub fn migrate_native_consents_on_disk() -> Result<(), String> {
-    if backend::Settings::load().native_consents_migrated {
-        return Ok(());
+    if !backend::Settings::load().native_consents_migrated {
+        backend::Settings::edit(|settings| Ok(migrate_native_consents(settings)))?;
     }
-    backend::Settings::edit(|settings| Ok(migrate_native_consents(settings)))?;
     Ok(())
 }
 
@@ -246,15 +226,20 @@ pub fn unreadable_enabled(home: &Path) -> Vec<String> {
 /// The native mods turned on in game folder `home` that `settings` holds no consent for as
 /// they now stand (see [`enabled_consents`]).
 pub fn unconsented_enabled(settings: &backend::Settings, home: &Path) -> Vec<String> {
-    enabled_consents(home)
-        .into_iter()
-        .filter(|(id, digest)| {
-            digest
-                .as_deref()
-                .is_none_or(|digest| !settings.native_mod_consented(id, digest))
-        })
-        .map(|(id, _)| id)
-        .collect()
+    unconsented_build(settings, home, home)
+}
+
+/// A staged update and its final build share the same destination instance.
+pub fn unconsented_build(settings: &backend::Settings, source: &Path, home: &Path) -> Vec<String> {
+    let mods = enabled_consents(source);
+    let granted = settings.native_mods_allowed_at.is_some()
+        && native_mods::installed_build_grant(home, &mods)
+            .is_some_and(|(key, digest)| settings.native_mod_consented(&key, &digest));
+    if granted {
+        Vec::new()
+    } else {
+        mods.into_iter().map(|(id, _)| id).collect()
+    }
 }
 
 /// The native mods turned on in game folder `home`, read from their `.hmod`s as a build that
@@ -477,7 +462,9 @@ fn all_compiled_mods_enabled(home: &Path, build: &serde_json::Value) -> bool {
 /// The native mods turned on in game folder `home` as `(id, display_name)` pairs.
 /// Uses each readable manifest's `name` when non-empty, falling back to its `id`.
 pub fn enabled_names(home: &Path) -> Vec<(String, String)> {
-    enabled_entries(home)
+    // Names on the permission sheet must be as fresh as its package digests.
+    read_enabled(home, &java::mods_list(home))
+        .0
         .into_iter()
         .map(|((id, _, _), name)| (id, name))
         .collect()

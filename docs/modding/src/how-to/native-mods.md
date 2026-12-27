@@ -5,9 +5,16 @@ toolchain, against the prebuilt game of the exact Horizon build the mod pins in 
 rebuilt for a mod: the mods are compiled and linked against that prebuilt game, and the instance then plays the
 result.
 
-Native code runs with the player's rights, outside any sandbox. The first install shows a trust notice, and the
-launcher builds native mods only on an install that allows native code (`--trust-native-code`, revocable in
-**Settings > Storage**). A mod that must run in a sandbox is a [WebAssembly mod](wasm-mods.md).
+Native mods and their build scripts can run with your computer account's permissions. The launcher asks
+before building a group of mods for an instance, even if you allowed its members individually. It checks
+the files that will be compiled. A changed file or a new group member needs another review, even when
+the version numbers stay the same. The launcher also asks before compiling newly resolved registry
+dependencies, build scripts or procedural macros. Cancelling a build leaves your mod selection intact.
+
+On the command line, pass `--trust-native-code` to `horizon-launcher native-build` only after reviewing
+the sources and dependencies. An unchanged build remembers the decision. Installed mods, a source folder
+you supply and a server export have separate approvals. Revoke them in **Settings > Storage**.
+For a sandboxed mod, use [WebAssembly](wasm-mods.md).
 
 In the launcher's Mods browser, open a project and select a release under **Versions** to see
 which builds it fits. Install and Update take the newest release that fits the selected build.

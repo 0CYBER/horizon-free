@@ -187,7 +187,6 @@ impl Launcher {
             storage_counting: None,
             storage_visit: 0,
             storage_revoke_error: None,
-            native_consent_build: None,
             native_along: None,
             disk_for: Vec::new(),
             disk_total: 0,

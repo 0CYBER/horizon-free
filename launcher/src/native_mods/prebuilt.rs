@@ -882,7 +882,7 @@ pub(super) fn compile(
     projects: &[api::Project<'_>],
     declared: &[Vec<dependencies::Dependency>],
     resolution: &dependencies::Resolution,
-    consent: Option<&dyn Fn(&super::RegistryInventory) -> bool>,
+    consent: &super::approval::DependencyConsent<'_>,
     diagnostics: super::Diagnostics,
     on_timings: &dyn Fn(Option<PathBuf>),
     // Each mod is its own library: told which one starts, and how far through them.

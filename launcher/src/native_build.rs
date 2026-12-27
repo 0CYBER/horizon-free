@@ -103,13 +103,20 @@ impl Launcher {
     }
 
     /// Goes on with the build the permission question was about.
-    pub(super) fn build_native_allowed(&mut self) {
-        let (base, back_up) = self.native_consent_build.take().unwrap_or_default();
-        // An update got its mods first, for the instance as it was then: another one can have been
-        // selected since, and a change of this one is refused below.
-        let along = (self.native_along.as_ref())
-            .filter(|along| base.as_deref() == Some(along.base.as_str()));
-        let instance = along.map_or_else(instances::selected, |along| along.instance.clone());
+    pub(super) fn build_native_allowed(&mut self, build: native_consent::Build) {
+        let (id, base, back_up) = build.request;
+        let instance = match instances::find_id(&id) {
+            Ok(instance) => instance,
+            Err(error) => return self.refuse_native_build(id, error),
+        };
+        if instance.home != build.home
+            || self.native_home(&instance, base.as_deref()) != build.source
+        {
+            return self.refuse_native_build(
+                id,
+                tr("The instance changed. Review its mods again before building.").into(),
+            );
+        }
         self.build_native_for(instance, base, back_up);
     }
 
@@ -134,8 +141,9 @@ impl Launcher {
     /// of the Horizon the instance plays; `back_up` is what the player agreed to about
     /// the worlds saved with mods the build switches off.
     pub(super) fn build_native_on(&mut self, base: Option<String>, back_up: BackUp) {
-        let instance = instances::selected();
-        self.build_native_for(instance, base, back_up);
+        if let Some(instance) = self.selected_instance().cloned() {
+            self.build_native_for(instance, base, back_up);
+        }
     }
 
     /// [`Self::build_native_on`] for `instance` itself, whichever is selected now: the build
@@ -170,19 +178,21 @@ impl Launcher {
         if self.refuse_unreadable(&instance.id, &home) {
             return;
         }
-        // Consent binds to each native mod as it now stands: a mod never consented to (a
-        // new one, say one a modpack turned on, or one whose files changed since) asks by
-        // name first, even when native mods were allowed before. The card stays under the
-        // question: Cancel goes back to it and turns just those mods off.
-        let unconsented = native_status::unconsented_enabled(&self.settings, &home);
+        // The whole group runs together. A new member, dependency or edit
+        // needs a fresh decision, without changing the selection on Cancel.
+        let unconsented = native_status::unconsented_build(&self.settings, &home, &instance.home);
         if !unconsented.is_empty() {
             let mods = native_status::enabled_names(&home)
                 .into_iter()
                 .filter(|(id, _)| unconsented.contains(id))
                 .map(|(id, manifest_name)| self.native_mod_named(&id, Some(&manifest_name)))
                 .collect();
-            self.pending_consent = Some(PendingConsent::build(mods, home));
-            self.native_consent_build = Some((base, back_up));
+            self.pending_consent = Some(PendingConsent::build_for(
+                mods,
+                home,
+                instance.home,
+                (instance.id, base, back_up),
+            ));
             return;
         }
         self.pending_consent = None;
@@ -327,7 +337,8 @@ impl Launcher {
     ) -> Snapshot {
         let plays = self.version_of(instance).cloned();
         let home = self.native_home(instance, Some(&base));
-        let consent = native_status::unconsented_enabled(&self.settings, &home).is_empty();
+        let consent =
+            native_status::unconsented_build(&self.settings, &home, &instance.home).is_empty();
         Snapshot::of(instance, plays, base, back_up, consent)
     }
 
@@ -603,6 +614,22 @@ mod tests {
             this.remove_unreadable(&twin);
             assert!(good.exists() && !twin.exists());
             assert_eq!(Installed::load(&home).unwrap().entries[0].project, "a");
+
+            // Another window selects a different instance during review.
+            // Preflight on resume must still report the original one's file.
+            this.request_native_build_consent();
+            let Some(PendingConsent::Build(build)) = this.pending_consent.take() else {
+                panic!("expected a build question");
+            };
+            let other = instances::create("Other", None).unwrap();
+            instances::select(&other.id).unwrap();
+            assert_eq!(instances::selected().id, other.id);
+            std::fs::write(&broken, "not a zip").unwrap();
+            this.native_for = None;
+            this.native_error = None;
+            this.build_native_allowed(*build);
+            assert_eq!(this.native_for.as_ref(), Some(&id));
+            assert!(this.native_error.as_ref().unwrap().contains("broken"));
         });
     }
 

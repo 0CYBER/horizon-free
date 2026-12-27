@@ -397,13 +397,11 @@ impl Launcher {
     }
 
     pub(crate) fn request_native_build_consent(&mut self) {
-        self.native_consent_build = None;
-        let home = self.mods.home();
-        let id = self.selected_instance().map(|i| i.id.clone());
-        if id
-            .as_deref()
-            .is_some_and(|id| self.refuse_unreadable(id, &home))
-        {
+        let Some(instance) = self.selected_instance() else {
+            return;
+        };
+        let (id, home) = (instance.id.clone(), instance.home.clone());
+        if self.refuse_unreadable(&id, &home) {
             return;
         }
         // Name the mods never consented to as they now stand; a build refused for having
@@ -415,14 +413,18 @@ impl Launcher {
             .filter(|(id, _)| unconsented.is_empty() || unconsented.contains(id))
             .map(|(id, manifest_name)| self.native_mod_named(&id, Some(&manifest_name)))
             .collect();
-        self.pending_consent = Some(PendingConsent::build(mods, home));
+        self.pending_consent = Some(PendingConsent::build_for(
+            mods,
+            home.clone(),
+            home,
+            (id, None, native_mods::BackUp::Ask),
+        ));
     }
 
     /// Cancel and Escape share the transition; neither can execute a pending action.
     pub(crate) fn cancel_native_consent(&mut self) {
         self.play_after_build = None;
-        self.native_consent_build = None;
-        // An update's: only its own copies of the mods are turned off, not the installed ones.
+        // Release any staged update, leaving the installed selection unchanged.
         let _along = self.native_along.take();
         if let Err(error) = native_consent::resolve(
             &mut self.pending_consent,
@@ -461,6 +463,42 @@ impl Launcher {
             })
             .filter(|name| !name.is_empty());
         let build = matches!(self.pending_consent, Some(PendingConsent::Build(..)));
+        // The ordinary buttons participate in Tab and controller navigation.
+        // A mouse-only scroll region would hide part of the approved group.
+        let pages = match &self.pending_consent {
+            Some(PendingConsent::Build(group)) if group.pages() > 1 => {
+                let page = group.page;
+                let total = group.pages();
+                let step = |id: &'static str, label: &'static str, next: Option<usize>| {
+                    let button = button(id, label, Kind::Secondary, &t);
+                    let Some(index) = next else {
+                        return disabled(button);
+                    };
+                    button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(PendingConsent::Build(group)) = &mut this.pending_consent {
+                            if index < group.pages() {
+                                group.page = index;
+                                cx.notify();
+                            }
+                        }
+                    }))
+                };
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(step("native-previous", "Previous", page.checked_sub(1)))
+                        .child(format!("{} / {total}", page + 1))
+                        .child(step(
+                            "native-next",
+                            "Next",
+                            (page + 1 < total).then_some(page + 1),
+                        )),
+                )
+            }
+            _ => None,
+        };
         let bytes = horizon_launcher::rust_toolchain::host().map(|host| host.download_bytes());
         let size = bytes
             .map(storage::format_bytes)
@@ -470,7 +508,9 @@ impl Launcher {
                 .child(div().size(px(48.)).rounded(px(12.)).bg(t.warn.opacity(0.12)).flex().items_center().justify_center().child(crate::glass_ui::icon("information-circle", 26., t.warn)))
                 .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(tr("Allow native mods?")))
                 .children(name.map(|name| div().w_full().font_weight(FontWeight::BOLD).child(name)))
+                .children(pages)
                 .child(tr("These mods are programs that run inside your game. Like any program you install, they can read and change your files. Allow them only if you trust who made them."))
+                .children(build.then(|| tr("Registry dependencies are native code. Their build scripts and proc macros run during compilation, before the game starts.")))
                 .children(horizon_launcher::rust_toolchain::installed().is_none().then(|| trf("Horizon will first download a compiler ({size}) to build them.", &[("size", &size)])))
                 .children(bytes.is_some().then(|| {
                     div().flex().flex_col().gap(px(4.))
@@ -491,16 +531,20 @@ impl Launcher {
                             disabled(allow)
                         } else {
                             allow.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let target = match &this.pending_consent {
+                            Some(PendingConsent::Build(build)) => Some(build.request.0.clone()),
+                            _ => None,
+                        };
                         match native_consent::resolve(&mut this.pending_consent, true, true, &mut this.settings, &this.mods.home()) {
                             Err(error) if this.pending_consent.is_none() => {
                                 this.cancel_native_consent();
-                                if let Some(id) = this.selected_instance().map(|i| i.id.clone()) {
+                                if let Some(id) = target {
                                     this.refuse_native_build(id, error);
                                 }
                             }
                             Err(error) => this.consent_error = Some(error),
                             Ok(Some(action)) => { this.consent_error = None; this.storage_revoke_error = None; match action {
-                                PendingConsent::Build(..) => this.build_native_allowed(),
+                                PendingConsent::Build(build) => this.build_native_allowed(*build),
                                 PendingConsent::Toggle(entry) => this.mods_switch(&entry),
                                 PendingConsent::Install(request) => this.mods_install(request),
                                 PendingConsent::Github(found, only) => this.github_install(found, only),
