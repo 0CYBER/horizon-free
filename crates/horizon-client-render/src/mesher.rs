@@ -4922,40 +4922,25 @@ mod quarter_tests {
         assert_eq!(mesh.sprite_layers, [7, 3, 12]);
     }
 
+    fn terrain_quad([x, y, z]: [f32; 3], layer: u16, color: u32) -> [TerrainVertex; 4] {
+        let vertex = |x, z, uv| TerrainVertex {
+            pos: [x, y, z],
+            uv,
+            layer,
+            light: 0xF000,
+            color,
+        };
+        [
+            vertex(x, z, [0, 0]),
+            vertex(x + 1.0, z, [32768, 0]),
+            vertex(x + 1.0, z + 1.0, [32768, 32768]),
+            vertex(x, z + 1.0, [0, 32768]),
+        ]
+    }
+
     #[test]
     fn greedy_merge_solid_merges_coplanar_opaque_and_preserves_overlay_pairs() {
-        let make_quad = |x: f32, z: f32, layer: u16, color: u32| {
-            [
-                TerrainVertex {
-                    pos: [x, 1.0, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x, 1.0, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-            ]
-        };
+        let make_quad = |x, z, layer, color| terrain_quad([x, 1.0, z], layer, color);
         // Two adjacent opaque faces merge into a single 1x2 (u=z, w=x) greedy quad.
         let mut mesh = SectionMesh::default();
         mesh.solid
@@ -4992,38 +4977,7 @@ mod quarter_tests {
 
     #[test]
     fn greedy_merge_min_area_prevents_narrow_vram_regression_and_merges_2x2() {
-        let make_quad = |x: f32, y: f32, z: f32, layer: u16| {
-            [
-                TerrainVertex {
-                    pos: [x, y, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, y, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, y, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-                TerrainVertex {
-                    pos: [x, y, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color: 0xFFFF_FFFF,
-                },
-            ]
-        };
+        let make_quad = |x, y, z, layer| terrain_quad([x, y, z], layer, 0xFFFF_FFFF);
         let add_checkerboard_background = |mesh: &mut SectionMesh| {
             for x in 0..8 {
                 for z in 0..8 {
@@ -5166,38 +5120,7 @@ mod quarter_tests {
 
     #[test]
     fn greedy_merge_handles_both_overlay_orders_and_preserves_adjacent_strips() {
-        let make_quad = |x: f32, z: f32, layer: u16, color: u32| {
-            [
-                TerrainVertex {
-                    pos: [x, 1.0, z],
-                    uv: [0, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z],
-                    uv: [32768, 0],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x + 1.0, 1.0, z + 1.0],
-                    uv: [32768, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-                TerrainVertex {
-                    pos: [x, 1.0, z + 1.0],
-                    uv: [0, 32768],
-                    layer,
-                    light: 0xF000,
-                    color,
-                },
-            ]
-        };
+        let make_quad = |x, z, layer, color| terrain_quad([x, 1.0, z], layer, color);
 
         // Overlay emitted BEFORE base must exclude cell (0, 0) identically to base-before-overlay.
         for overlay_first in [false, true] {

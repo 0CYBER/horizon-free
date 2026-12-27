@@ -1,7 +1,7 @@
 use crate::{
     block_entity_render::{
         AnimKind, BlockAnim, BlockEntityRenderer, BlockEntityShapes, CacheOptions, ChestPart,
-        FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene,
+        FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene, SceneDefaults,
         StaticSectionRevision, classify, collect_part_quads, diffuse_lights, draw_part,
         emit_flag_layer, is_baked_lights, vertex_light,
     },
@@ -12,50 +12,13 @@ use crate::{
     signs::{SignData, SignText},
     world::World,
 };
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 use horizon_world::registry::BlockStateId;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-
-#[derive(Default)]
-struct SceneDefaults {
-    emissive: horizon_optifine::emissive::Emissive,
-    translucent_sprites: HashSet<String>,
-}
-
-impl SceneDefaults {
-    fn scene<'a>(&'a self, world: &'a World, sprites: &'a HashMap<String, Rect>) -> Scene<'a> {
-        Scene {
-            camera: DVec3::new(2.25, 64.5, -3.75),
-            spyglass_outline: false,
-            orientation: Quat::IDENTITY,
-            anim: &|_, _| BlockAnim::default(),
-            texts: None,
-            partial: 1.0,
-            game_time: 0,
-            max_y: 320,
-            world,
-            sprites,
-            emissive: &self.emissive,
-            translucent_sprites: &self.translucent_sprites,
-            atlas_revision: 1,
-            nether: false,
-            lid: &|_| 0.0,
-            sign: &|_| None,
-            sign_revision: None,
-            banner: &|_, _| {},
-            skull: &|_| None,
-            glyph: &|_| Glyph::default(),
-            glyphs: (0, 0),
-            font: None,
-            dynamic_visible: None,
-            simple_from: 0,
-        }
-    }
-}
 
 fn unit_pose() -> [f32; 9] {
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
@@ -2215,31 +2178,15 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
     // and bumping `rev` or passing `None` immediately re-compares.
     let pos = [10, 64, 10];
     let (a_fn, b_fn) = (|_: [i32; 3]| Some(&sign_a), |_: [i32; 3]| Some(&sign_b));
+    let scene_defaults = SceneDefaults::default();
     let mut direct_scene = Scene {
         camera: DVec3::new(10.5, 64.5, 13.0),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &|_, _| BlockAnim::default(),
-        texts: None,
         partial: 0.0,
         game_time: 10,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
         sign: &a_fn,
         sign_revision: Some(777),
-        banner: &|_, _| {},
-        skull: &|_| None,
         glyph: &glyph,
-        glyphs: (0, 0),
-        font: None,
-        dynamic_visible: None,
-        simple_from: 0,
+        ..scene_defaults.scene(&world, &sprites)
     };
     let mut out_a = Vec::new();
     renderer.render(&direct_scene, [(pos, 0u32)].iter(), &mut out_a);
