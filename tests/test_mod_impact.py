@@ -1,0 +1,109 @@
+"""Registry-wide warnings for native mod API changes."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+from tools.ci import mod_impact as impact
+
+
+def package(source):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("src/lib.rs", source)
+    return data
+
+
+class ModImpactTests(unittest.TestCase):
+    def test_version_only_change_is_reported(self):
+        before = {"hook:tick": {"hash": "same", "version": 1}}
+        after = {"hook:tick": {"hash": "same", "version": 2}}
+        self.assertEqual(impact.changes(before, after), {"hook:tick": "changed"})
+
+    def test_lost_supertrait_matches_reached_from(self):
+        before = {"trait:Host": {"hash": "same", "role": "call", "bounds": ["trait:Players"]}}
+        after = {"trait:Host": {"hash": "same", "role": "call", "bounds": []}}
+        data = package("host.player();")
+        with zipfile.ZipFile(data, "a") as archive:
+            archive.writestr("uses.json", json.dumps({"schema": 1, "entries": [
+                {"id": "method:Players::player", "reached_from": ["trait:Host"]}]}))
+        changed = impact.changes(before, after)
+        self.assertEqual(changed, {"trait:Host": "supertrait changed"})
+        self.assertEqual(impact.matches(data, changed), {"trait:Host"})
+
+    def test_a_second_reason_is_not_hidden_by_a_field_change(self):
+        reader = '{"schema":1,"entries":[{"id":"type:Screen","built":"none"}]}'
+        data = package("fn draw(screen: &Screen) {}")
+        changed = {"type:Screen": "fields changed; lost path or implementation"}
+        self.assertEqual(impact.matches(data, changed), {"type:Screen"})
+        with zipfile.ZipFile(data, "a") as archive:
+            archive.writestr("uses.json", reader)
+        self.assertEqual(impact.matches(data, changed), {"type:Screen"})
+
+    def test_source_fallback_matches_tuple_constructors_and_values(self):
+        changed = {"type:BlockStateId": "no longer constructible"}
+        self.assertEqual(list(impact.source_matches("let x = BlockStateId(7);", changed)), ["type:BlockStateId"])
+        self.assertEqual(list(impact.source_matches("values.map(BlockStateId);", changed)), ["type:BlockStateId"])
+        self.assertEqual(list(impact.source_matches("fn read(x: BlockStateId) {}", changed)), [])
+
+    def test_only_full_literals_break_on_a_new_field(self):
+        screen = {"hash": "type", "kind": "struct", "fields_hash": "old"}
+        changes = impact.changes({"type:Screen": screen}, {"type:Screen": dict(screen, fields_hash="new")})
+        self.assertEqual(impact.matches(package("Screen { width: w }"), changes), {"type:Screen"})
+        self.assertFalse(impact.matches(package("Screen { width: w, ..base }"), changes))
+        self.assertFalse(impact.matches(package("fn draw(screen: &Screen) {}"), changes))
+
+    def test_removed_and_changed_but_not_added(self):
+        before = {"hook:enter": {"hash": "a"}, "method:Host::draw": {"hash": "b"}}
+        after = {"hook:leave": {"hash": "a"}, "method:Host::draw": {"hash": "c"}}
+        changes = impact.changes(before, after)
+        self.assertEqual(impact.matches(package("fn enter() { host.draw(); }"), changes), set(before))
+        self.assertFalse(impact.matches(package('// enter\n let redraw = "draw";'), changes))
+
+    def test_usage_table_distinguishes_same_named_methods_and_struct_reads(self):
+        data = package("other.draw();")
+        with zipfile.ZipFile(data, "a") as archive:
+            archive.writestr("uses.json", '{"schema":1,"entries":[{"id":"method:Other::draw"},'
+                                          '{"id":"type:Screen","built":"none"}]}')
+        changed = {"method:Host::draw": "removed", "method:Other::draw": "changed", "type:Screen": "fields changed"}
+        self.assertEqual(impact.matches(data, changed), {"method:Other::draw"})
+
+    def test_newest_available_version_and_a_damaged_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mods").mkdir()
+            (root / "revoked.toml").write_text('[[revoked]]\nid="good"\nsha256="' + "a" * 64 + '"')
+            for name, data in [("good", package("fn enter() {}").getvalue()), ("broken", b"invalid")]:
+                digest = hashlib.sha256(data).hexdigest()
+                (root / f"{digest}.hmod").write_bytes(data)
+                versions = [("1", "b" * 64, False), ("4", "a" * 64, False), ("2", digest, False), ("3", "c" * 64, True)]
+                if name == "broken":
+                    versions = [versions[2]]
+                (root / "mods" / f"{name}.toml").write_text(
+                    f'id="{name}"\nkind="native-mod"\n' + "".join(
+                        f'[[versions]]\nversion="{v}"\npublished="2026-01-0{v}"\nfile="mod.hmod"\n'
+                        f'sha256="{sha}"\nyanked={str(yanked).lower()}\n' for v, sha, yanked in versions))
+            mods = list(impact.packages(root))
+            self.assertTrue(mods[1]["url"].endswith("/good-2/mod.hmod"))
+            text = impact.scan(mods, root, {"hook:enter": "removed"})
+            self.assertIn("removed hook:enter — good", text)
+            self.assertIn("unchecked packages (1) — broken", text)
+
+    def test_repository_versions_use_recorded_https_url_and_bad_entry_is_unchecked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mods").mkdir()
+            (root / "versions").mkdir()
+            digest = "a" * 64
+            (root / "mods" / "repo.toml").write_text('id="repo"\nkind="native-mod"\nrepo="owner/repo"\n')
+            (root / "versions" / "repo.json").write_text(json.dumps({"versions": [{
+                "version": "1", "published": "2026-01-01", "file": {
+                    "url": "https://downloads.example/repo.hmod", "sha256": digest}}]}))
+            (root / "mods" / "bad.toml").write_text('id="bad"\nkind="native-mod"\nrepo="owner/bad"\n')
+            mods = list(impact.packages(root))
+            self.assertEqual(mods[1], {"id": "repo", "url": "https://downloads.example/repo.hmod", "sha256": digest})
+            self.assertEqual(mods[0]["id"], "bad")
+            self.assertIn("unchecked packages (1) — bad", impact.scan([mods[0]], root, {}))

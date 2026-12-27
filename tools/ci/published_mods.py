@@ -29,7 +29,7 @@ SDK_PATH = re.compile(r"""(["'])[^"'\n]*?crates/(horizon-[a-z0-9-]+)/?\1""")
 SHOWN = 12
 
 
-def download(mod: dict, packages: Path) -> Path | None:
+def download(mod: dict, packages: Path, *, limit: int | None = None) -> Path | None:
     """The mod's package, from `packages` or its URL, or None when it can't be had. A file of another hash is refused."""
     path = packages / f"{mod['sha256']}.hmod"
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == mod["sha256"]:
@@ -37,7 +37,9 @@ def download(mod: dict, packages: Path) -> Path | None:
     for _ in range(3):
         try:
             with urllib.request.urlopen(mod["url"], timeout=60) as answer:
-                data = answer.read()
+                data = answer.read(limit + 1) if limit else answer.read()
+                if limit and len(data) > limit:
+                    return None
         except OSError:
             continue
         if hashlib.sha256(data).hexdigest() != mod["sha256"]:

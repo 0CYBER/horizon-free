@@ -1,0 +1,236 @@
+"""Advisory native mod impact, run as python3 -m tools.ci.mod_impact DIR on surface_report exports.
+
+Read the uses tables shipped with packages. For older packages and exact-build mods
+without tables, look for Rust identifiers in source. Neither is a compiler: the scan
+can confuse unrelated names and miss aliases, generated names and mixin targets.
+"""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from urllib.parse import quote
+import zipfile
+
+from tools.check_health import mask_rust
+from tools.ci import published_mods, surface_report
+
+REGISTRY = "https://github.com/horizon-rust/horizon-mods"
+MAX_BYTES = 64 << 20
+
+
+def changes(base, head):
+    """The parts of a uses entry checked by horizon-stage fits that the PR could invalidate."""
+    result = {}
+    def add(key, reason):
+        previous = result.get(key)
+        if previous is None:
+            result[key] = reason
+        elif reason not in previous.split("; "):
+            result[key] = f"{previous}; {reason}"
+
+    for key, old in base.items():
+        new = head.get(key)
+        if new is None:
+            add(key, "removed")
+            continue
+        if (old.get("version") is not None or new.get("version") is not None) \
+                and old.get("version") != new.get("version"):
+            add(key, "changed")
+        elif old.get("hash") != new.get("hash"):
+            add(key, "changed")
+        elif old.get("constructible") and not new.get("constructible"):
+            add(key, "no longer constructible")
+        elif old.get("fields_hash") != new.get("fields_hash"):
+            add(key, "fields changed")
+        if key.startswith("trait:") and old.get("role") == "call" \
+                and set(old.get("bounds", [])) - set(new.get("bounds", [])):
+            add(key, "supertrait changed")
+        for field in ("paths", "impls"):
+            if new and set(old.get(field, [])) - set(new.get(field, [])):
+                add(key, "lost path or implementation")
+    return result
+
+
+def relevant(entry, reason):
+    built = {"fields changed": ("full",), "no longer constructible": ("full", "base")}
+    return any(one not in built or entry.get("built") in built[one] for one in reason.split("; "))
+
+
+DELIMITERS = re.compile(r"[{(\[}\])]|\.\.")
+
+
+def full_literal(text, start):
+    """A struct literal/pattern without a top-level '..'. Ignore nested bases and ranges."""
+    depth = 0
+    for token in DELIMITERS.finditer(text, start):
+        if token[0] == "..":
+            if depth == 1:
+                return False
+        elif token[0] in "({[":
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                return True
+    return False
+
+
+def source_matches(source, changed):
+    text = mask_rust(source)
+    names = set(re.findall(r"\w+", text))
+    for key, reason in changed.items():
+        leaf = re.split(r"[:.]", key)[-1]
+        if leaf not in names:
+            continue
+        reasons = set(reason.split("; "))
+        if reasons <= {"fields changed", "no longer constructible"}:
+            literals = re.finditer(r"\b" + re.escape(leaf) + r"\s*\{", text)
+            tuple_constructor = re.search(r"\b" + re.escape(leaf) + r"\s*\(", text)
+            constructor_value = re.search(r"(?:\(|,)\s*" + re.escape(leaf) + r"\s*(?=[,)])", text)
+            constructible = any("no longer constructible" in reasons or full_literal(text, m.end() - 1)
+                                for m in literals)
+            if "no longer constructible" in reasons:
+                constructible |= bool(tuple_constructor or constructor_value)
+            if not constructible:
+                continue
+        yield key
+
+
+def matches(path, changed):
+    """Read data in place, never extract or run package files. None means no native source."""
+    with zipfile.ZipFile(path) as archive:
+        sources = [entry for entry in archive.infolist() if entry.filename.endswith(".rs")]
+        if not sources or "mod.wasm" in archive.namelist():
+            return None
+        if "uses.json" in archive.namelist():
+            if archive.getinfo("uses.json").file_size > MAX_BYTES:
+                raise ValueError("oversized uses table")
+            table = json.loads(archive.read("uses.json"))
+            if table["schema"] == 1:
+                found = set()
+                for entry in table["entries"]:
+                    ids = {entry["id"], *entry.get("reached_from", [])}
+                    found.update(key for key in ids if key in changed and relevant(entry, changed[key]))
+                return found
+        if sum(entry.file_size for entry in sources) > MAX_BYTES:
+            raise ValueError("oversized source")
+        return {key for entry in sources for key in source_matches(archive.read(entry).decode(), changed)}
+
+
+def packages(registry):
+    """Prefer the latest publication day, preserving file order on ties as the registry does."""
+    try:
+        revoked = tomllib.loads((registry / "revoked.toml").read_text()).get("revoked", [])
+    except (OSError, tomllib.TOMLDecodeError):
+        revoked = []
+    for path in sorted((registry / "mods").glob("*.toml")):
+        name = path.stem
+        try:
+            mod = tomllib.loads(path.read_text())
+            name = mod["id"]
+            versions = list(mod.get("versions", []))
+            if mod.get("repo"):
+                cache = json.loads((registry / "versions" / f"{name}.json").read_text())
+                versions.extend(cache["versions"])
+        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError):
+            yield {"id": name, "url": "", "sha256": ""}
+            continue
+        if mod.get("kind") not in ("native-mod", "mod"):
+            continue
+        for version in sorted(versions, key=lambda v: v["published"], reverse=True):
+            file = version.get("file", {}) if isinstance(version.get("file", {}), dict) else {}
+            digest = file.get("sha256", version.get("sha256"))
+            if version.get("yanked") or any(r["id"] == name and r.get("sha256", digest) == digest for r in revoked):
+                continue
+            if not re.fullmatch("[a-zA-Z0-9_.-]+", name) or not isinstance(digest, str) \
+                    or not re.fullmatch("[a-f0-9]{64}", digest):
+                yield {"id": name, "url": "", "sha256": ""}
+                break
+            url = file.get("url")
+            if not url:
+                tag = quote(f"{name}-{version['version']}", safe="")
+                url = f"{REGISTRY}/releases/download/{tag}/{quote(version['file'], safe='')}"
+            if not isinstance(url, str) or not url.startswith("https://"):
+                yield {"id": name, "url": "", "sha256": ""}
+                break
+            yield {"id": name, "url": url, "sha256": digest}
+            break
+
+
+def scan(mods, cache, changed):
+    def check(mod):
+        try:
+            if not mod["url"].startswith("https://") or not re.fullmatch("[a-f0-9]{64}", mod["sha256"]):
+                return False
+            path = published_mods.download(mod, cache, limit=MAX_BYTES)
+            return matches(path, changed) if path else False
+        except (SystemExit, Exception):
+            # One unreadable package must not discard other mods' results.
+            return False
+
+    hits = defaultdict(list)
+    skipped = []
+    count = 0
+    with ThreadPoolExecutor(12) as pool:
+        for mod, found in zip(mods, pool.map(check, mods)):
+            if found is False:
+                skipped.append(mod["id"])
+            elif found is not None:
+                count += 1
+                for item in found:
+                    hits[item].append(mod["id"])
+    lines = [f"Checked {count} native packages. Static matches need confirmation by compilation."]
+    if hits:
+        lines.append("WARNING: published mods may need changes")
+        for key in sorted(hits):
+            lines.append(f"{changed[key]} {key} — {', '.join(hits[key])}")
+    if skipped:
+        lines.append(f"WARNING: unchecked packages ({len(skipped)}) — {', '.join(skipped)}")
+    if not count:
+        lines.append("WARNING: no native packages could be checked.")
+    elif not hits and not skipped:
+        lines.append("No matching uses found.")
+    return "\n".join(lines)
+
+
+def compare(base, head):
+    def items(path):
+        return surface_report.surface_items(json.loads(path.read_bytes()))
+    return changes(items(base), items(head))
+
+
+def report(work, surfaces):
+    changed = compare(surfaces / "base.json", surfaces / "head.json")
+    if not changed:
+        return "No removals or incompatible API changes found."
+    registry = work / "registry"
+    subprocess.run(["git", "clone", "--quiet", "--depth=1", "--filter=blob:none", "--sparse", REGISTRY, registry],
+                   check=True)
+    subprocess.run(["git", "-C", registry, "sparse-checkout", "set", "mods", "versions"], check=True)
+    mods = list(packages(registry))
+    if not mods:
+        raise ValueError("no published packages in registry")
+    revision = subprocess.check_output(["git", "-C", registry, "rev-parse", "HEAD"], text=True).strip()
+    return f"Registry {revision}\n" + scan(mods, work, changed)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory:
+        text = report(Path(directory), Path(sys.argv[1]))
+    text = text.replace("`", "'").replace("\r", " ")
+    print(text)
+    if "WARNING:" in text:
+        print("::warning::See the published native mod impact summary.")
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as out:
+            out.write(surface_report.summary(text + "\n").replace("Mod API surface", "Published native mod impact", 1))
+
+
+if __name__ == "__main__":
+    main()

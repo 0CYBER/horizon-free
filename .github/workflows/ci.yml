@@ -753,12 +753,23 @@ jobs:
       - name: The mod API keeps what mods built before it use
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
+          MOD_IMPACT_DIR: ${{ runner.temp }}/mod-impact-${{ github.run_id }}-${{ github.run_attempt }}
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }} # Reads which SDKs are published.
         run: |
           cargo build --locked --quiet -p horizon-stage --bin horizon-stage
           HORIZON_STAGE_TOOL="${CARGO_TARGET_DIR:-$PWD/target}/debug/horizon-stage" \
             WIRE_LAYOUTS_STORE="${CARGO_TARGET_DIR:-$PWD/target}/wire-layouts" python3 tools/ci/surface_report.py
+      # Reuse the two static exports, even when the compatibility gate found a break.
+      # No package files are extracted, compiled or cached.
+      - name: Which published native mods use a changed item?
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        run: |
+          if ! timeout -k 5 150 python3 -m tools.ci.mod_impact "$RUNNER_TEMP/mod-impact-${{ github.run_id }}-${{ github.run_attempt }}"; then
+            echo '::warning::Published mod impact could not be determined.'
+            echo '**Warning** Published mod impact could not be determined.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Load probe
         if: always()
         continue-on-error: true

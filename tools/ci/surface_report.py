@@ -428,6 +428,15 @@ def report(tool: str | os.PathLike[str] | Sequence[str], base: Path, head: Path,
         return 1, f"The surface export of this tree failed: {last_line(results['head'][1])}.\n"
     if exports["base"].returncode != 0:
         return unchecked(gate_on, f"the head's horizon-stage cannot read the base tree ({last_line(results['base'][1])})")
+    # The advisory step runs separately, without the SDK token. A missing export only
+    # makes its warning inconclusive and must never affect the surface gate.
+    if dest := os.environ.get("MOD_IMPACT_DIR"):
+        try:
+            Path(dest).mkdir()
+            for name in ("base.json", "head.json"):
+                (Path(dest) / name).write_bytes((work / name).read_bytes())
+        except OSError as error:
+            print(f"::warning::Could not keep surfaces for published mods: {error}")
     compiled, said = False, ""
     if layouts is not None:
         try:

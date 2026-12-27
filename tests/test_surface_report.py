@@ -193,6 +193,15 @@ exit {diff_exit}
             code, text = surface_report.report(tool, work / "base", work / "head", work, gate_on, layouts)
             return code, text, (work / "calls").read_text()
 
+    def test_breaking_gate_still_leaves_both_surfaces_for_mod_warnings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory, "impact")
+            with patched_environment({"MOD_IMPACT_DIR": str(dest)}):
+                code, _, _ = self.run_report(diff_exit=1, gate_on=True)
+            self.assertEqual(code, 1)
+            for name in ("base.json", "head.json"):
+                self.assertEqual((dest / name).read_text().strip(), "{}")
+
     def test_a_stub_path_with_shell_metacharacters_runs_without_cmd_splitting(self):
         code, text, calls = self.run_report(subdir="a&b")
         self.assertEqual(code, 0)
