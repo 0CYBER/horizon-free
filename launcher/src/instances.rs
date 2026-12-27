@@ -199,15 +199,16 @@ fn saved_channel<'de, D: serde::Deserializer<'de>>(
 /// What keeps an instance that follows its channel from moving to a new build its mods weren't
 /// checked with, or that the player said no to (`crate::held_update`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Held {
     /// The build it plays meanwhile, while that is installed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
     /// The build the player chose not to move to: not asked about again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stayed: Option<String>,
     /// The mods the player went on without, as `id version`: not asked about again.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub without: Vec<String>,
 }
 
@@ -222,52 +223,47 @@ fn saved_held<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Held,
 
 /// The player's choices about one instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Meta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Icon>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// The Horizon version this instance plays, kept when newer ones are installed. None follows
     /// its channel's Latest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// The builds "latest" means for it; missing is [`Channel::Nightly`].
     #[serde(
-        default,
         deserialize_with = "saved_channel",
         skip_serializing_if = "Option::is_none"
     )]
     pub channel: Option<Channel>,
-    #[serde(
-        default,
-        deserialize_with = "saved_held",
-        skip_serializing_if = "holds_nothing"
-    )]
+    #[serde(deserialize_with = "saved_held", skip_serializing_if = "holds_nothing")]
     pub held: Held,
     /// This instance's saved native build choice; missing or unknown starts at Optimized.
     #[serde(
-        default,
         deserialize_with = "saved_profile",
         skip_serializing_if = "Option::is_none"
     )]
     pub native_profile: Option<crate::native_mods::Profile>,
     /// Seconds played in it, every run started by the launcher (the window or `play`) added up.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub played_secs: u64,
     /// When its last run ended, in seconds since 1970.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_played: Option<u64>,
     /// What runs around the game: a pre-launch command, a wrapper, variables (`launch`).
-    #[serde(default, skip_serializing_if = "Launch::is_empty")]
+    #[serde(skip_serializing_if = "Launch::is_empty")]
     pub launch: Launch,
     /// Set for a Minecraft: Java Edition instance: it plays the real game, not Horizon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub java: Option<JavaGame>,
     /// A Java instance's own settings while it plays Horizon, back when it plays Java again
     /// ([`switch`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub java_kept: Option<JavaGame>,
 }
 
@@ -322,15 +318,15 @@ fn is_zero(n: &u64) -> bool {
 
 /// `instances.json`: each instance's choices, by id.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Store {
-    #[serde(default)]
     instances: BTreeMap<String, Meta>,
     /// Whether the player removed the default "Horizon" instance from the list.
     /// Ignored when no other instances exist, so the launcher always has at least one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     default_hidden: bool,
     /// Seconds played in instances that are gone, so the total doesn't go down ([`total_played`]).
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "is_zero")]
     gone_secs: u64,
 }
 
