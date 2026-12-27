@@ -2046,9 +2046,7 @@ impl Loader<'_> {
         })
     }
 
-    /// Reads the full vertex and fragment configuration of program `name` without compiling it,
-    /// matching [`Self::load`]'s configuration reads when `name` is present and enabled.
-    fn read_program_config(&mut self, name: &str) {
+    fn config_stages(&self, name: &str) -> Option<(String, String)> {
         let path = |ext: &str| match self.folder {
             "" => format!("{name}.{ext}"),
             f => format!("{f}/{name}.{ext}"),
@@ -2061,9 +2059,15 @@ impl Loader<'_> {
             &self.options,
             &self.switches,
         );
-        if !on || !self.pack.exists(&fsh) || !self.pack.exists(&vsh) {
+        (on && self.pack.exists(&fsh) && self.pack.exists(&vsh)).then_some((vsh, fsh))
+    }
+
+    /// Reads the full vertex and fragment configuration of program `name` without compiling it,
+    /// matching [`Self::load`]'s configuration reads when `name` is present and enabled.
+    fn read_program_config(&mut self, name: &str) {
+        let Some((vsh, fsh)) = self.config_stages(name) else {
             return;
-        }
+        };
         let vertex = self.preprocess(&vsh);
         let fragment = self.preprocess(&fsh);
         self.post.config.read_vertex(&vertex);
@@ -2074,21 +2078,9 @@ impl Loader<'_> {
     /// enabled: those of its fragment shader, as [`Self::load`] reads them; with `shadow`, its
     /// shadow settings too.
     fn read_formats(&mut self, name: &str, shadow: bool) {
-        let path = |ext: &str| match self.folder {
-            "" => format!("{name}.{ext}"),
-            f => format!("{f}/{name}.{ext}"),
-        };
-        let (vsh, fsh) = (path("vsh"), path("fsh"));
-        let on = enabled(
-            self.properties,
-            self.folder,
-            name,
-            &self.options,
-            &self.switches,
-        );
-        if !on || !self.pack.exists(&fsh) || !self.pack.exists(&vsh) {
+        let Some((_, fsh)) = self.config_stages(name) else {
             return;
-        }
+        };
         let fragment = self.preprocess(&fsh);
         if shadow {
             self.post.config.read_formats_and_shadow(&fragment);
