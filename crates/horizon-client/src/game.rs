@@ -10029,6 +10029,7 @@ impl Game<'_> {
         let glowing = std::mem::take(self.glowing_vertices.get_mut());
         let shadow_only = std::mem::take(self.shadow_only_vertices.get_mut());
         let skin = std::mem::take(self.skin_frame.get_mut());
+        let outline_radius = self.ask_outline_radius(&glowing, skin.outline_vertices);
         let shader_game_time =
             horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
         let frame = Frame {
@@ -10217,6 +10218,7 @@ impl Game<'_> {
                 renderer.stage_prepared_draws(&prepared_draws);
                 renderer.stage_block_instances(&mut self.block_instances.borrow_mut());
                 renderer.stage_particle_quads(&mut self.particle_quads);
+                renderer.set_outline_radius(outline_radius);
                 consume(renderer, &frame)
             }
             None => Err("renderer".into()),

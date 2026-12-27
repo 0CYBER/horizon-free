@@ -6545,6 +6545,11 @@ impl Renderer {
         self.hud.pack_item = Some(gui);
         sprites
     }
+    /// The `Radius` of the glowing outline's blur passes from the next frame on (vanilla's
+    /// is 2).
+    pub fn set_outline_radius(&mut self, radius: f32) {
+        self.entity_outline.radius = radius;
+    }
     /// LevelRenderer.submitBlockOutline: the buffer holds `edges` per stroke, the black
     /// secondary stroke first when high contrast is on.
     #[horizon_mod_api_macros::replaceable]

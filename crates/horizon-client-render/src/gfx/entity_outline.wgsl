@@ -2,6 +2,8 @@
 // the glowing entities, then RenderTarget.blitAndBlendToTexture onto the frame.
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
+// BlurConfig.Radius in x, for the two blur passes.
+@group(0) @binding(2) var<uniform> blur_config: vec4<f32>;
 
 struct PostOut {
     @builtin(position) clip: vec4<f32>,
@@ -37,11 +39,20 @@ fn tap(uv: vec2<f32>) -> vec4<f32> {
     return vec4(color * 0.2, total);
 }
 
-// entity_outline_box_blur.fsh at Radius 2: bilinear taps at -1.5 and 0.5 texels and half
-// a tap at 2; the colour averaged, the alpha summed.
+// entity_outline_box_blur.fsh: bilinear taps two texels apart from 0.5 - Radius up to
+// Radius and half a tap at Radius; the colour averaged, the alpha summed. At vanilla's
+// Radius 2 the taps are at -1.5 and 0.5, half a tap at 2. The average is over the taps
+// taken: vanilla divides by Radius + 0.5, which is their weight only at a whole Radius.
 fn blur(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
-    let blurred = tap(uv + step * -1.5) + tap(uv + step * 0.5) + tap(uv + step * 2.0) / 2.0;
-    return vec4(blurred.rgb / 2.5, blurred.a);
+    let radius = blur_config.x;
+    var blurred = vec4<f32>(0.0);
+    var weight = 0.5;
+    for (var a = -radius + 0.5; a <= radius; a += 2.0) {
+        blurred += tap(uv + step * a);
+        weight += 1.0;
+    }
+    blurred += tap(uv + step * radius) / 2.0;
+    return vec4(blurred.rgb / weight, blurred.a);
 }
 
 // BlurDir (1, 0).

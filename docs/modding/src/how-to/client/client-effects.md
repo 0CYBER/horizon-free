@@ -342,3 +342,17 @@ fn item_activation(&self, _: &dyn ClientHost, event: &mut ItemActivationEvent<'_
 `ClientHost::sound_source_stop(source)` stops every sound of the source, paused ones included, as `/stopsound @s <source>` does. A delayed sound that hasn't started yet is left alone. Stopping `SoundSource::Music` skips the current track: the music manager waits its usual delay, 5 seconds with Music Frequency set to Constant, and starts the next one.
 
 Both calls take `&self`, so any client hook can make them. They apply at the next audio update (once a client tick), before the `play_local_sound` plays asked for in the same tick: a sound played right after a stop of its source keeps playing, and one played on a paused source starts paused or not at all, as above. They act on this client's sounds; in splitscreen that is the calling player's, and the music is the first player's. Both return `false` on a server.
+
+## The glowing outline's width
+
+`entity_outline_radius(radius)` is asked once a frame in which glowing outlines are drawn. `radius` comes in as 2, the
+`Radius` of vanilla's `entity_outline_box_blur`. Set it from 0 to 8: 1 is a thinner outline than
+vanilla's and 8 a wide one. At 0 the edge is not spread and is left so faint it can hardly be seen. Anything else keeps
+2. It applies to every outline on screen: which entities glow and their colours are `entity_outline`'s.
+A resource pack that replaces the `entity_outline` chain keeps the pack's own radius.
+
+```rust,ignore
+fn entity_outline_radius(&self, _: &dyn ClientHost, event: &mut EntityOutlineRadiusEvent) {
+    event.radius = 1.0; // thinner, for crowded rooms
+}
+```

@@ -1,0 +1,2 @@
+# The entity_outline_radius hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::entity_outline_radius::tests::a_mod_sets_the_outline_radius_within_its_range lib daily resources

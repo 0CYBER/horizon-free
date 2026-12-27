@@ -1,0 +1,3 @@
+ids = ["hook:entity_outline_radius", "type:EntityOutlineRadiusEvent"]
+why = "Adds a client hook asked once a frame that draws glowing outlines, for the radius of vanilla's entity_outline_box_blur (#29989), so a mod can make the outline thinner or wider."
+migrate = "Additive. Register entity_outline_radius(radius) and set a radius from 0 to 8; anything else keeps vanilla's 2. With no listener nothing changes."
