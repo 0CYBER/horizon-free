@@ -894,10 +894,10 @@ pub(crate) fn marked(root: &Path) -> Result<Vec<MarkedFunction>, String> {
         }
         Ok(())
     }
-    let mut out = Vec::new();
+    let mut files = Vec::new();
     let crates = root.join("crates");
     if !crates.exists() {
-        return Ok(out);
+        return Ok(Vec::new());
     }
     for entry in fs::read_dir(&crates).map_err(|e| e.to_string())? {
         let package = entry.map_err(|e| e.to_string())?.path();
@@ -926,22 +926,25 @@ pub(crate) fn marked(root: &Path) -> Result<Vec<MarkedFunction>, String> {
         if !lib.exists() {
             continue;
         }
-        for file in source::module_files(
+        files.extend(source::module_files(
             name.clone(),
             lib.clone(),
             lib.parent().unwrap().to_owned(),
             true,
-        )? {
-            let text = fs::read_to_string(&file.path).map_err(|e| e.to_string())?;
-            if !text.contains("replaceable") {
-                continue;
-            }
+        )?);
+    }
+    let marked = source::side_by_side(&files, |file| {
+        let mut found = Vec::new();
+        let text = fs::read_to_string(&file.path).map_err(|e| e.to_string())?;
+        if text.contains("replaceable") {
             // What a file marks follows from its text and module path alone.
             let parsed =
                 syn::parse_file(&text).map_err(|e| format!("{}: {e}", file.path.display()))?;
-            scan(&file.module, &parsed.items, &mut out)?;
+            scan(&file.module, &parsed.items, &mut found)?;
         }
-    }
+        Ok(found)
+    })?;
+    let mut out: Vec<_> = marked.into_iter().flatten().collect();
     out.sort();
     out.dedup();
     Ok(out)

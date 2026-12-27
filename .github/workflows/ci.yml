@@ -634,9 +634,10 @@ jobs:
   # crates and their dependencies, not the game. A pull request runs it when tools/ci/rust_changes.py says its change
   # can reach the mod API (`mod_api`: the game module, the generator's crates, the check, manifests, or a Rust file
   # that mentions `replaceable` before or after; verify-scope asks); the rest never start it.
-  # 4 vCPU: the generator and the comparison run on one core (2-10 min of a run), and only the compiles use more (a
-  # missing base snapshot's ~55 s, the surface report's horizon-stage and layouts). 8 vCPU ran at ~13%, and the wire
-  # loopback, its longest many-core compile, left with the injection points (#19576).
+  # 4 vCPU: the generator (about 10 s for each tree) and the compiles use them all (a missing base snapshot's ~55 s, the
+  # surface report's horizon-stage and layouts), and the comparison runs on one core. 8 vCPU ran at ~13% while the
+  # generator ran on one core too, and the wire loopback, its longest many-core compile, left with the injection points
+  # (#19576).
   # It is its own job beside verify-test, with a build folder of its own, so it adds no time to the slowest job (as a
   # step of verify-test it came after the tests and added ~2.5 min to every pull request that touches game/). Like
   # verify-test it runs on every event, because only main's pushes and the merge queue save a build folder's disk:

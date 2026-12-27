@@ -3,6 +3,7 @@
 
 use quote::ToTokens;
 use std::{
+    borrow::Borrow,
     fs,
     path::{Path, PathBuf},
 };
@@ -41,17 +42,18 @@ pub fn test_only(attrs: &[syn::Attribute]) -> bool {
 type Pending = (String, PathBuf, PathBuf, Vec<String>);
 
 /// The files of the module `module`, read from `path` (its children in `dir`), following `mod`
-/// declarations (and `#[path]`s, and inline modules that declare files), each read with `parse`.
+/// declarations (and `#[path]`s, and inline modules that declare files), each read with `parse`
+/// (which may answer with a shared file it has parsed before).
 /// With `every_build`, a module behind a `cfg` is left out with everything under it; without, it
 /// is kept with its conditions. Unless `include_tests`, test-only modules are left out, including
 /// files gated by inner attributes.
-pub fn walk_module_files(
+pub fn walk_module_files<F: Borrow<syn::File>>(
     module: String,
     path: PathBuf,
     dir: PathBuf,
     every_build: bool,
     include_tests: bool,
-    mut parse: impl FnMut(&Path, &str) -> Result<syn::File, String>,
+    mut parse: impl FnMut(&Path, &str) -> Result<F, String>,
 ) -> Result<Vec<ModuleFile>, String> {
     let mut files = Vec::new();
     let mut pending = vec![(module, path, dir, Vec::new())];
@@ -62,7 +64,8 @@ pub fn walk_module_files(
             continue;
         }
         let source = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let file = parse(&path, &source)?;
+        let parsed = parse(&path, &source)?;
+        let file: &syn::File = parsed.borrow();
         if (!include_tests && test_only(&file.attrs)) || (every_build && gated(&file.attrs)) {
             continue;
         }

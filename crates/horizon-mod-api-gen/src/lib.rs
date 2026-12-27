@@ -16,6 +16,7 @@ mod hook_targets;
 mod host;
 mod layout;
 mod named_hooks;
+mod outline;
 mod parts;
 pub use catalog::DECLARATIONS;
 use catalog::{Catalog, Contract, DrawContext, Hook, HostAccess, PartKind, PhaseContext, Side};

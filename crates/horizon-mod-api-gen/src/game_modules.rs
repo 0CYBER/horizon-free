@@ -1,6 +1,6 @@
 //! Physical game areas share one logical module scope; compiler and source tools use this list.
 use crate::catalog::Catalog;
-use std::{fs, path::Path};
+use std::{cell::RefCell, collections::HashMap, fs, path::Path, rc::Rc};
 
 pub(crate) const INCLUDE: &str = "include!(concat!(env!(\"OUT_DIR\"), \"/game_modules.rs\"));";
 
@@ -109,9 +109,52 @@ pub(crate) fn parse(path: &Path, source: &str) -> Result<syn::File, String> {
     syn::parse_file(&expand(path, source)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// [`parse`], for a module walk.
+/// The sources one pass has parsed, by their text: a file rewritten between two reads has another
+/// text and is parsed again, so nothing here goes stale.
+#[derive(Default)]
+pub(crate) struct Parses(RefCell<HashMap<String, Rc<syn::File>>>);
+
+impl Parses {
+    /// [`parse`], each expanded text once.
+    pub(crate) fn parse(&self, path: &Path, source: &str) -> Result<Rc<syn::File>, String> {
+        self.expanded(path, expand(path, source)?)
+    }
+
+    /// The file `path` with the text `source`, which [`expand`] returned.
+    pub(crate) fn expanded(&self, path: &Path, source: String) -> Result<Rc<syn::File>, String> {
+        let known = self.0.borrow().get(&source).cloned();
+        if let Some(file) = known {
+            return Ok(file);
+        }
+        let file =
+            Rc::new(syn::parse_file(&source).map_err(|e| format!("{}: {e}", path.display()))?);
+        self.0.borrow_mut().insert(source, Rc::clone(&file));
+        Ok(file)
+    }
+}
+
+/// [`parse`], for a module walk: a walk reads a file's inner attributes, its `mod` declarations
+/// and its `include!`s, so a file whose own items hold none of them is answered without parsing it.
 pub(crate) fn parse_layout(path: &Path, source: &str) -> Result<syn::File, String> {
-    parse(path, source)
+    let source = expand(path, source)?;
+    let outline = crate::outline::outline(&source);
+    if (outline.as_deref()).is_some_and(|outline| !crate::outline::shapes_a_walk(outline)) {
+        return Ok(syn::File {
+            shebang: None,
+            attrs: Vec::new(),
+            items: Vec::new(),
+        });
+    }
+    // A source without an outline ends early: parsing it whole says where.
+    let source = outline.unwrap_or(source);
+    syn::parse_file(&source).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// [`parse`] without function bodies ([`crate::outline::outline`]), for a reader of declarations.
+pub(crate) fn parse_outline(path: &Path, source: &str) -> Result<syn::File, String> {
+    let source = expand(path, source)?;
+    let source = crate::outline::outline(&source).unwrap_or(source);
+    syn::parse_file(&source).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]

@@ -2,11 +2,13 @@
 //! and the `cfg`s they are compiled under, following `mod` declarations, `#[path]`s and inline
 //! modules.
 
+use crate::game_modules::Parses;
 use mod_source::modules::{ModuleFile, walk_module_files};
 use quote::ToTokens;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use syn::Type;
 
@@ -28,6 +30,77 @@ pub(crate) fn module_files(
         crate::game_modules::parse_layout,
     )?;
     Ok(files)
+}
+
+/// [`module_files`], in every build they exist in, parsed through `parses` for a caller that reads
+/// the files again.
+pub(crate) fn shared_module_files(
+    module: String,
+    path: PathBuf,
+    dir: PathBuf,
+    parses: &Parses,
+) -> Result<Vec<ModuleFile>, String> {
+    walk_module_files(module, path, dir, false, false, |path, source| {
+        parses.parse(path, source)
+    })
+}
+
+/// Sources nest deep, so a thread that parses them gets a deep stack.
+const READER_STACK: usize = 64 << 20;
+
+/// `read` of every item, in their order, on every core. A thread drops each syntax tree and its
+/// spans before the next item, so what `read` returns holds text, never spans. Of several errors,
+/// the first item's is returned, as a plain loop would.
+pub(crate) fn side_by_side<I: Sync, T: Send>(
+    items: &[I],
+    read: impl Fn(&I) -> Result<T, String> + Sync,
+) -> Result<Vec<T>, String> {
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(at) else {
+                return done;
+            };
+            done.push((at, read(item)));
+            proc_macro2::extra::invalidate_current_thread_spans();
+        }
+    };
+    let mut done = std::thread::scope(|scope| {
+        let mut threads = Vec::new();
+        for _ in 0..reader_count().min(items.len()) {
+            let reader = std::thread::Builder::new()
+                .name("source reader".to_owned())
+                .stack_size(READER_STACK)
+                .spawn_scoped(scope, worker);
+            match reader {
+                Ok(thread) => threads.push(thread),
+                Err(error) => {
+                    // Joined here: the scope would panic over a reader's panic and lose the error.
+                    for thread in threads {
+                        let _ = thread.join();
+                    }
+                    return Err(format!("a source reader: {error}"));
+                }
+            }
+        }
+        let mut done = Vec::with_capacity(items.len());
+        for thread in threads {
+            match thread.join() {
+                Ok(read) => done.extend(read),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        Ok::<_, String>(done)
+    })?;
+    done.sort_unstable_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// How many files [`side_by_side`] reads at once.
+pub(crate) fn reader_count() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
 }
 
 /// The files of `horizon_client::game`; see [`module_files`] for `every_build`.
@@ -99,6 +172,21 @@ pub(crate) fn marker<'a>(attrs: &'a [syn::Attribute], name: &str) -> Option<&'a 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_by_side_keeps_the_order_and_returns_the_first_error() {
+        let items: Vec<usize> = (0..200).collect();
+        assert_eq!(
+            side_by_side(&items, |item| Ok(item * 2)).unwrap(),
+            items.iter().map(|item| item * 2).collect::<Vec<_>>()
+        );
+        let error = side_by_side(&items, |item| match item {
+            7 | 150 => Err(format!("item {item}")),
+            _ => Ok(()),
+        });
+        assert_eq!(error.unwrap_err(), "item 7");
+        assert!(side_by_side(&[] as &[u8], |_| Ok(())).unwrap().is_empty());
+    }
 
     /// A module whose file each target names with `cfg_attr(…, path = …)` is read from each
     /// target's file under its condition; it has no default file, and none is needed.

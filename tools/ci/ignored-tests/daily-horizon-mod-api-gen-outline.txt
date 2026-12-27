@@ -1,0 +1,2 @@
+# The daily test that reads every Rust file of the repository in outline and in full (README.md).
+horizon-mod-api-gen outline::tests::the_repositorys_sources_read_the_same_in_outline lib daily slow
