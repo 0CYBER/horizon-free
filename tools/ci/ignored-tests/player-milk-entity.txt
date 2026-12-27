@@ -1,2 +1,3 @@
-# The milking hook test needs prepared resources.
+# The milking tests need prepared resources.
 horizon-client game::creatures::mob_milk_hook_tests::milking_with_a_bucket_is_heard_with_the_species lib daily resources
+horizon-client game::creatures::mob_milk_hook_tests::milking_with_the_offhand_and_no_room_swings_the_offhand_last lib daily resources

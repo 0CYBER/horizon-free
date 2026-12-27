@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""How an item leaves a hanging entity or a mob on a dedicated server, against vanilla's, seen by a vanilla client.
+"""How an item leaves a hanging entity, a mob or a full inventory on a dedicated server, against vanilla's, seen by a
+vanilla client.
 
 Alice, in survival, hits frames, paintings and cushions and shears equipment off mobs, and a zombie villager is cured.
 `HangingEntity.spawnAtLocation` and `Entity.spawnAtLocation` drop an item with `ItemEntity`'s own motion: 0.2 up and up
 to 0.1 to the side.
+
+Then, with a full inventory, she milks mobs, fills bowls, buckets, bottles, maps and compasses, and feeds and drinks what
+leaves a container. `ItemUtils.createFilledResult` and `Player.drop` throw what doesn't fit along the view, and a creative
+player drops nothing. After each click the held stack, the results in the inventory and the thrown item are read.
 
 The motion to the side is random, so only its kind is compared (still, pop, other), with the place the item started
 from; `check` pins that every case drops its items that way in vanilla. Horizon announces an item after its first tick,
@@ -24,6 +29,8 @@ HOME = 'tp @s 0.5 -60 0.5 0 0'
 DIAMOND = 'Item:{id:"minecraft:diamond",count:1}'
 
 CASES = []  # (name, setup commands, client actions)
+THROWS = {}  # case of a full inventory: vanilla's drop, or None
+READS = {}  # case of a full inventory: the commands that count what the player holds after it
 
 
 def hang(name, entity, pos, data, walls, *, hits=1):
@@ -79,28 +86,137 @@ shear('shear-wolf-baby', 'wolf', OWNED + ',Age:-24000')
 CASES.append(('villager-cured', [], [
     'send-cmd Alice summon minecraft:zombie_villager 0.5 -60 2.5 {NoAI:1b,Silent:1b,ConversionTime:1,'
     'equipment:{mainhand:{id:"minecraft:stick",count:1}},drop_chances:{mainhand:2.0f}}']))
+HOPS = [name for name, _, _ in CASES]
+
+
+def full(name, held, result, mob=None, data='', *, at='0.5 -60 2.5', throw='z+', look='0 0', creative=False, free=False, offhand='air',
+         block=None, use=None, clicks=1, off=False, keep=False):
+    """Alice holds `held` (in the offhand with `off`), and stone in every other slot, and clicks `mob`, the block at
+    0 -60 2 (`use='on'`) or the air at the pitch `use`. `free` empties one slot; `keep` leaves what the case before put
+    there, and empties the next one."""
+    setup = [*([f'setblock {block}'] if block else []), f'tp @s 0.5 -60 0.5 {look}',
+             f'gamemode {"creative" if creative else "survival"} @s', f'item replace entity @s hotbar.0 with {"minecraft:stone 64" if off else held}',
+             *([] if keep else [f'item replace entity @s hotbar.1 with minecraft:{"air" if free else "stone 64"}']),
+             f'item replace entity @s hotbar.2 with minecraft:{"air" if keep else "stone 64"}',
+             f'item replace entity @s weapon.offhand with {held if off else f"minecraft:{offhand}"}']
+    if mob:
+        setup.append(f'summon minecraft:{mob} {at} {{NoAI:1b,Silent:1b{data}}}')
+    click = f'click-entity{"-off" if off else ""} Alice minecraft:{mob}' if mob else 'use-on Alice 0 -60 2' if use == 'on' else f'use Alice {use}'
+    CASES.append((name, setup, [click] * clicks))
+    THROWS[name] = None if creative or free else throw
+    stack = 'equipment.offhand' if off else 'Inventory[{Slot:0b}]'
+    READS[name] = [f'data get entity @s {stack}.count', f'data get entity @s {stack}.id',
+                   f'execute if items entity @s container.* minecraft:{result}',
+                   *(f'data get entity @e[type=minecraft:item,limit=1] {path}' for path in ('Item', 'Thrower'))]
+
+
+FULL = [f'hotbar.{i}' for i in range(1, 9)] + [f'inventory.{i}' for i in range(27)]
+MILK, STEW, STACKS = 'milk_bucket', 'mushroom_stew', '[minecraft:max_stack_size=16] 3'
+full('milk-cow', 'minecraft:bucket 3', MILK, 'cow')
+full('milk-cow-left', 'minecraft:bucket 3', MILK, 'cow', at='-1.5 -60 0.5', look='90 20', throw='x-')
+full('milk-cow-last-bucket', 'minecraft:bucket 1', MILK, 'cow', throw=None)
+full('milk-cow-offhand', 'minecraft:bucket 3', MILK, 'cow', off=True)
+full('milk-calf', 'minecraft:bucket 3', MILK, 'cow', ',Age:-24000', throw=None)
+full('milk-goat', 'minecraft:bucket 3', MILK, 'goat')
+full('milk-mooshroom', 'minecraft:bucket 3', MILK, 'mooshroom')
+full('stew-mooshroom', 'minecraft:bowl 3', STEW, 'mooshroom')
+full('stew-suspicious', 'minecraft:bowl 3', 'suspicious_stew', 'mooshroom',
+     ',stew_effects:[{id:"minecraft:saturation",duration:7}]')
+full('milk-creative', 'minecraft:bucket 3', MILK, 'cow', creative=True)
+full('milk-creative-twice', 'minecraft:bucket 3', MILK, 'cow', creative=True, free=True, clicks=2)
+full('milk-creative-has-one', 'minecraft:bucket 3', MILK, 'cow', creative=True, free=True, offhand=MILK)
+full('stew-creative', 'minecraft:bowl 3', STEW, 'mooshroom', creative=True)
+full('stew-creative-has-one', 'minecraft:bowl 3', STEW, 'mooshroom', creative=True, free=True, offhand=STEW)
+full('bucket-axolotl-creative', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True)
+full('bucket-axolotl-creative-free', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True, free=True)
+full('bucket-axolotl-creative-second', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True, keep=True)
+full('bucket-axolotl-stack', f'minecraft:water_bucket{STACKS}', 'axolotl_bucket', 'axolotl')
+full('feed-axolotl-stack', f'minecraft:tropical_fish_bucket{STACKS}', 'water_bucket', 'axolotl')
+full('feed-axolotl-creative', 'minecraft:tropical_fish_bucket 1', 'water_bucket', 'axolotl', creative=True)
+full('feed-axolotl-creative-free', 'minecraft:tropical_fish_bucket 1', 'water_bucket', 'axolotl', creative=True, free=True)
+full('feed-axolotl-creative-has-one', 'minecraft:tropical_fish_bucket 1', 'water_bucket', 'axolotl', creative=True,
+     free=True, offhand='water_bucket')
+full('feed-nautilus-stack', f'minecraft:pufferfish_bucket{STACKS}', 'water_bucket', 'nautilus')
+full('feed-nautilus-last', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', throw=None)
+full('feed-nautilus-creative', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', creative=True)
+full('feed-nautilus-creative-free', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', creative=True, free=True)
+CUBE = ('minecraft:bucket 3', 'sulfur_cube_bucket', 'sulfur_cube', ',Size:0')
+full('bucket-sulfur-cube', *CUBE)
+full('bucket-sulfur-cube-creative', *CUBE, creative=True)
+full('bucket-sulfur-cube-creative-free', *CUBE, creative=True, free=True)
+full('bucket-sulfur-cube-creative-second', *CUBE, creative=True, keep=True)
+full('map', 'minecraft:map 3', 'filled_map', use=0)
+full('map-look-left-up', 'minecraft:map 3', 'filled_map', use=-45, look='90 -45', throw='x-')
+full('map-creative', 'minecraft:map 3', 'filled_map', use=0, creative=True)
+full('map-creative-free', 'minecraft:map 3', 'filled_map', use=0, creative=True, free=True)
+LODESTONE = '0 -60 2 minecraft:lodestone'
+full('compass', 'minecraft:compass 3', 'compass', use='on', block=LODESTONE)
+full('compass-creative', 'minecraft:compass 3', 'compass', use='on', block=LODESTONE, creative=True)
+full('drink-stack', 'minecraft:potion[minecraft:max_stack_size=16,minecraft:potion_contents={potion:"minecraft:water"},'
+     'minecraft:consumable={consume_seconds:0.1,animation:"drink"}] 3', 'glass_bottle', use=0)
+full('drink-honey', 'minecraft:honey_bottle[minecraft:consumable={consume_seconds:0.1,animation:"drink"}] 3',
+     'glass_bottle', use=0)
+full('bottle-cauldron', 'minecraft:glass_bottle 3', 'potion', use='on', block='0 -60 2 minecraft:water_cauldron[level=3]')
+full('bottle-water', 'minecraft:glass_bottle 3', 'potion', use=90, block='0 -61 0 minecraft:water', look='0 90', throw='down')
+full('bottle-creative-has-one', 'minecraft:glass_bottle 3', 'potion', use='on', creative=True, free=True,
+     offhand='potion[minecraft:potion_contents={potion:"minecraft:water"}]',
+     block='0 -60 2 minecraft:water_cauldron[level=3]')
+
 TWO_ITEMS = {'frame-both', 'frame-blast'}
 WALL_CASES = {name for name, setup, _ in CASES if f'setblock {WALL[0]} minecraft:stone' in setup}
 
 
 def script():
-    steps = [('prepare', ['motions on', 'send-cmd Alice gamerule spawn_mobs false', f'send-cmd Alice {HOME}'])]
+    steps = [('prepare', ['chat on', 'motions on', 'send-cmd Alice gamerule spawn_mobs false', f'send-cmd Alice {HOME}'])]
     clean = ['gamemode survival @s', 'kill @e[type=!minecraft:player,type=!minecraft:item]', 'kill @e[type=minecraft:item]',
              'item replace entity @s hotbar.0 with minecraft:air', 'setblock 0 -61 0 minecraft:grass_block',
              'fill -2 -60 1 3 -56 4 minecraft:air', HOME]
     for name, setup, actions in CASES:
+        if name in READS and HOPS[-1] in steps[-1][0]:
+            steps.append(('full', [f'send-cmd Alice item replace entity @s {slot} with minecraft:stone 64' for slot in FULL]))
         steps.append((f'{name}:setup', [f'send-cmd Alice {c}' for c in clean + setup]))
         steps.append((f'{name}:act', actions))
+        if name in READS:
+            steps.append((f'{name}:read', [f'send-cmd Alice {c}' for c in READS[name]]))
     return steps
 
 
 ITEM = re.compile(r'Alice step=(\S+):act item (\S+) (\S+) (\S+) moving (\S+) (\S+) (\S+)')
 
 
+EYES = (0.5, -58.68, 0.5)  # `createItemStackToDrop`: 0.3 below them
+
+
+def thrown(at, motion):
+    """The kind and start of an item that left a full inventory. Its motion is partly random, about 0.3 along the view."""
+    x, y, z = motion
+    before = [p - v / 0.98 for p, v in zip(at, motion)]  # taken back by its first tick, when that ran
+    start = any(all(abs(p - eye) < 0.01 for p, eye in zip(place, EYES)) for place in (at, before))
+    side = max(abs(x), abs(z))
+    kind = ('down' if y < -0.1 else 'still' if side < 0.0005 else 'other') if side < 0.11 else (
+        ('x' if abs(x) > abs(z) else 'z') + ('+' if (x if abs(x) > abs(z) else z) > 0 else '-'))
+    return f'drop {kind}{"" if start else " from elsewhere"}'
+
+
 def shown(lines):
     out = []
-    for match in filter(None, map(ITEM.match, lines)):
+    for line in lines:
+        if ':read chat' in line:
+            # A value of `data get`, or how many `execute if items` found. The words of an item's data are sorted: only
+            # the order of its components in the message, and how it nests their quotes, differ in Horizon.
+            found = re.search(r'conditional\.pass_count","with":\[(\d+)', line)
+            told = (found.group(1) if found else 'none' if line.endswith('"color":"red"}')
+                    else ' '.join(sorted(re.findall(r'"text":"([^"\\]+)"', re.split(r'"insertion":"[^"]*"', line)[-1]))))
+            out.append(f'{line.split(" ")[1].removeprefix("step=")} {told}')
+            continue
+        match = ITEM.match(line)
+        if not match:
+            continue
         case = match.group(1)
+        if case in THROWS:
+            values = [float(v) for v in match.groups()[1:]]
+            out.append(f'{case} {thrown(values[:3], values[3:])}')
+            continue
         x, y, z, vx, vy, vz = (float(v) for v in match.groups()[1:])
         ticked = vy < 0.19  # ItemEntity.tick: 0.04 gravity, the move, then 0.98 drag
         # The client never sees the speed of a hop the block above stopped; the other frame cases compare it.
@@ -121,7 +237,14 @@ def shown(lines):
 
 
 def check(vanilla, vanilla_all):
-    for case, _, _ in CASES:
+    for case, throw in THROWS.items():
+        drops = [line.split(' ', 1)[1] for line in vanilla if line.startswith(f'{case} drop')]
+        reads = [line for line in vanilla if line.startswith(f'{case}:read')]
+        result = READS[case][2].split()[-1]
+        if (drops != ([f'drop {throw}'] if throw else []) or len(reads) != len(READS[case])
+                or (result in reads[3]) != bool(throw)):
+            return f'{case} does not leave what it should: {drops} {reads}'
+    for case in HOPS:
         drops = [line for line in vanilla if line.startswith(f'{case} from')]
         if len(drops) != 1 + (case in TWO_ITEMS) or not all(line.endswith(' pop') for line in drops):
             return f'{case} does not drop as it should: {drops}'

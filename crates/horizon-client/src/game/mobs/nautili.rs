@@ -20,16 +20,7 @@ impl Game<'_> {
             self.use_player_item();
             return;
         }
-        self.consume_held();
-        if !self.creative {
-            let water = ItemStack::new("minecraft:water_bucket", 1);
-            if self.held().is_none() {
-                *self.held_mut() = Some(water);
-            } else if let Some(rest) = self.add_stack_to_inventory(water) {
-                let at = self.eye_position().unwrap_or([0.0; 3]);
-                self.spawn_item(rest, at, [0.0; 3], 40);
-            }
-        }
+        self.fill_held(ItemStack::new("minecraft:water_bucket", 1));
     }
     fn nautilus_sound(&mut self, index: usize, sound: &str) {
         let at = self.mobs[index].center();

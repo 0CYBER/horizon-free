@@ -1149,31 +1149,16 @@ impl Game<'_> {
         Ok(true)
     }
     /// `ItemUtils.createFilledResult`: replace one of the held stack.
-    fn fill_held(&mut self, filled: ItemStack) {
+    pub(super) fn fill_held(&mut self, filled: ItemStack) {
         if self.creative {
-            // Creative keeps its bottle and gains the filled copy only when
-            // it carries none like it (`Inventory.contains`: same item and
-            // components).
-            let contains = self
-                .inventory
-                .iter()
-                .flatten()
-                .chain(self.offhand.iter())
-                .chain(self.armor.iter().flatten())
-                .any(|s| s.same_item_same_components(&filled));
-            if !contains {
-                let _ = self.add_stack_to_inventory(filled);
-            }
+            self.filled_result(filled);
             return;
         }
         self.consume_held();
         if self.held().is_none() {
             *self.held_mut() = Some(filled);
-        } else if let Some(rest) = self.add_stack_to_inventory(filled)
-            && let Some(eye) = self.eye_position()
-        {
-            // `player.drop(stack, false)`.
-            self.throw_from_eyes(rest, eye, false, false);
+        } else {
+            self.add_or_drop(filled);
         }
     }
     /// Drinking a potion while right-click is held; true when handled.
@@ -1219,7 +1204,6 @@ impl Game<'_> {
     }
     /// `Consumable.onConsume` of the potion or ominous bottle `stack` in `slot`.
     pub(super) fn drink(&mut self, slot: usize, stack: &ItemStack) {
-        let eye = self.eye_position().unwrap_or_default();
         // Consumable.onConsume: the used statistic and the consume_item
         // trigger, with the stack as drunk (before it shrinks).
         self.award_stat("used", &stack.item, 1);
@@ -1251,8 +1235,8 @@ impl Game<'_> {
             let bottle = ItemStack::new("minecraft:glass_bottle", 1);
             if self.stack_in(slot).is_none() {
                 *self.stack_in_mut(slot) = Some(bottle);
-            } else if let Some(rest) = self.add_stack_to_inventory(bottle) {
-                self.spawn_item(rest, eye, [0.0, 0.1, 0.0], 40);
+            } else {
+                self.add_or_drop(bottle);
             }
         }
     }

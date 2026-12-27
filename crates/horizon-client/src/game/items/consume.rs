@@ -148,8 +148,9 @@ impl Game<'_> {
         if let Some(remainder) = remainder {
             if self.held().is_none() {
                 *self.held_mut() = Some(remainder);
-            } else if let Some(rest) = self.add_stack_to_inventory(remainder) {
-                self.player_drop(rest);
+            } else {
+                // ServerPlayer.handleExtraItemsCreatedOnUse: not a drop of the player's own.
+                self.add_or_drop(remainder);
             }
         }
     }

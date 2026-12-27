@@ -71,3 +71,33 @@ fn milking_with_a_bucket_is_heard_with_the_species() {
         });
     });
 }
+
+/// `ItemUtils.createFilledResult` drops the milk that doesn't fit, which swings the main hand
+/// (`LivingEntity.drop`); then the click swings the hand that milked, and others see that one.
+#[test]
+#[ignore = "daily"]
+fn milking_with_the_offhand_and_no_room_swings_the_offhand_last() {
+    use crate::first_person::{Hand, SwingAnimation};
+    use horizon_client::motion::PlayerMotion;
+    with_game(|game| {
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        game.set_mode_id(0);
+        game.selected = 0;
+        game.inventory
+            .fill(Some(ItemStack::new("minecraft:stone", 64)));
+        game.offhand = Some(ItemStack::new("minecraft:bucket", 3));
+        let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+        game.mobs.clear();
+        game.mobs
+            .push(Mob::new(31, cow, Vec3::new(2.5, 64.0, 2.5), 0.0));
+        game.click_animations = Some([SwingAnimation::DEFAULT; 2]);
+        let target = Some(InteractTarget {
+            id: 31,
+            location: [0.0, 0.0, 0.0],
+        });
+        let used = game.with_hand(Hand::Off, |game| game.interact_mob(target).unwrap());
+        assert!(used);
+        assert_eq!(game.offhand.as_ref().map(|s| s.count), Some(2));
+        assert_eq!(game.swing.current.map(|swing| swing.hand), Some(Hand::Off));
+    });
+}

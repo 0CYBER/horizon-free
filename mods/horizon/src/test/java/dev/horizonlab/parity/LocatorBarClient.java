@@ -110,7 +110,7 @@ import net.minecraft.world.phys.Vec3;
  * {@code events on|off} records each level event: its id, block and data;
  * {@code motions on|off} records where each item entity starts and how it moves;
  * {@code click-entity NAME TYPE} and {@code hit-entity NAME TYPE} use and hit the
- * entity of that type added to the level last;
+ * entity of that type added to the level last, {@code click-entity-off} with the offhand;
  * {@code spawns on|off} records each entity other than a player added to the
  * level, by type and position; {@code damage on|off} records each
  * ClientboundDamageEventPacket's entity id, so a harness can tell a hit
@@ -230,8 +230,9 @@ public final class LocatorBarClient {
                         players.get(w[1]).useOn(new net.minecraft.core.BlockPos(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2])));
                     }
                     case "use" -> players.get(w[1]).use(Float.parseFloat(w[2]));
-                    case "click-entity" -> players.get(w[1]).entity(w[2], false);
-                    case "hit-entity" -> players.get(w[1]).entity(w[2], true);
+                    case "click-entity" -> players.get(w[1]).click(w[2], net.minecraft.world.InteractionHand.MAIN_HAND);
+                    case "click-entity-off" -> players.get(w[1]).click(w[2], net.minecraft.world.InteractionHand.OFF_HAND);
+                    case "hit-entity" -> players.get(w[1]).hit(w[2]);
                     case "motions" -> motions = w[1].equals("on");
                     case "stab" -> players.get(w[1]).stab();
                     case "arc" -> players.get(w[1]).arc(Integer.parseInt(w[2]));
@@ -579,12 +580,14 @@ public final class LocatorBarClient {
 
         private final Map<String, Integer> latest = new java.util.concurrent.ConcurrentHashMap<>();
 
-        /** Right-clicks or hits the entity of `type` that was added to the level last. */
-        void entity(String type, boolean hit) throws Exception {
-            int target = latest.get(type);
-            send(hit ? new net.minecraft.network.protocol.game.ServerboundAttackPacket(target)
-                : new net.minecraft.network.protocol.game.ServerboundInteractPacket(target,
-                    net.minecraft.world.InteractionHand.MAIN_HAND, Vec3.ZERO, false));
+        /** Right-clicks the entity of `type` that was added to the level last. */
+        void click(String type, net.minecraft.world.InteractionHand hand) throws Exception {
+            send(new net.minecraft.network.protocol.game.ServerboundInteractPacket(latest.get(type), hand, Vec3.ZERO, false));
+        }
+
+        /** Hits the entity of `type` that was added to the level last. */
+        void hit(String type) throws Exception {
+            send(new net.minecraft.network.protocol.game.ServerboundAttackPacket(latest.get(type)));
         }
 
         void stab() throws Exception {

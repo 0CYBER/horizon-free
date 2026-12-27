@@ -24,7 +24,7 @@ impl Default for ResidentEntities {
 
 impl Game<'_> {
     /// `Player.drop(stack, false)`, as `ItemUtils.createFilledResult` drops what no longer fits
-    /// in the inventory: thrown from the eyes, with no thrower, statistic or drop hook.
+    /// in the inventory: thrown from the eyes, with no thrower or statistic. A mod may cancel it (`item_toss`).
     pub(super) fn drop_plain(&mut self, stack: ItemStack) -> Option<u32> {
         self.drop_stack_from_eyes(stack, false)
     }

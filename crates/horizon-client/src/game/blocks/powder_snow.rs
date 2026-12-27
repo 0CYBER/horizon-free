@@ -110,13 +110,35 @@ impl Game<'_> {
     }
     /// `ItemUtils.createFilledResult(held, player, filled)` for the held stack.
     pub(super) fn filled_result(&mut self, filled: ItemStack) {
+        self.filled_result_in(self.held_slot(), filled, true);
+    }
+    /// `ItemUtils.createFilledResult(held, player, filled, limit_creative)` for the stack in
+    /// `slot` (`stack_in_mut`'s numbers).
+    pub(super) fn filled_result_in(
+        &mut self,
+        slot: usize,
+        filled: ItemStack,
+        limit_creative: bool,
+    ) {
+        let mut held = HeldSlot {
+            game: self,
+            slot,
+            dropper: None,
+        };
+        cauldron::create_filled_result(&mut held, filled, limit_creative);
+    }
+    /// `Inventory.add`, and `Player.drop(stack, false)` for what it refuses: thrown along the
+    /// view, or gone in creative.
+    pub(super) fn add_or_drop(&mut self, mut stack: ItemStack) {
         let slot = self.held_slot();
         let mut held = HeldSlot {
             game: self,
             slot,
             dropper: None,
         };
-        cauldron::create_filled_result(&mut held, filled, true);
+        if !cauldron::Player::add(&mut held, &mut stack) {
+            cauldron::Player::drop_stack(&mut held, stack);
+        }
     }
     /// `BeehiveBlock.useItemOn`'s glass-bottle branch, as the server copy
     /// runs it (`use_beehive`): the bottle shrinks unconditionally — vanilla
@@ -180,10 +202,13 @@ impl cauldron::Player for HeldSlot<'_, '_> {
         let rest = self.game.add_stack_to_inventory(stack.clone());
         added(stack, rest, self.game.creative)
     }
+    /// `Inventory.contains`, which looks at the offhand and the armour too.
     fn contains(&self, stack: &ItemStack) -> bool {
         self.game
             .inventory
             .iter()
+            .chain([&self.game.offhand])
+            .chain(&self.game.armor)
             .flatten()
             .any(|have| have.same_item_same_components(stack))
     }

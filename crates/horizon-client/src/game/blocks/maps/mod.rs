@@ -1526,12 +1526,12 @@ impl Game<'_> {
         let mut filled = ItemStack::new("minecraft:filled_map", 1);
         filled.data_mut().map_id = Some(id);
         if self.creative {
-            self.give_or_drop_stack(filled);
+            self.add_or_drop(filled);
         } else if stack.count == 1 {
             *self.held_mut() = Some(filled);
         } else {
             self.consume_held();
-            self.give_or_drop_stack(filled);
+            self.add_or_drop(filled);
         }
         // EmptyMapItem.use: consumed, then counted.
         self.award_stat("used", "minecraft:map", 1);
@@ -1640,7 +1640,7 @@ impl Game<'_> {
                 .data_mut()
                 .set_other("minecraft:lodestone_tracker", Some(target));
             self.consume_held();
-            self.give_or_drop_stack(locked);
+            self.add_or_drop(locked);
         }
         self.award_stat("used", &stack.item, 1);
         self.swing_arm();
@@ -1654,13 +1654,6 @@ impl Game<'_> {
         let stacks = self.inventory.iter_mut().chain([&mut self.offhand]);
         for stack in stacks.chain(self.armor.iter_mut()).flatten() {
             super::inventory_tick::compass_inventory_tick(world, facts, dim, stack);
-        }
-    }
-    fn give_or_drop_stack(&mut self, stack: ItemStack) {
-        if let Some(rest) = self.add_stack_to_inventory(stack)
-            && let Some(eye) = self.eye_position()
-        {
-            self.spawn_item(rest, [eye[0], eye[1] - 0.3, eye[2]], [0.0, 0.1, 0.0], 40);
         }
     }
     /// `MapItemSavedData.hasMapInvisibilityItemEquipped`: a piece of

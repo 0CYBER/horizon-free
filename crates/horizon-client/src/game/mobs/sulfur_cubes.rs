@@ -244,8 +244,7 @@ impl Game<'_> {
         // Leashable.dropLeash, then discard.
         self.break_leash(id, true, false);
         self.mobs[index].removed = true;
-        // ItemUtils.createFilledResult.
-        self.filled_result(filled);
+        self.filled_result_in(self.held_slot(), filled, false);
         if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
             self.native_player_bucket_entity(player, &name, id as i32, "minecraft:sulfur_cube");
         }
