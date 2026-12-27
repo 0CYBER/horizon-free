@@ -461,9 +461,7 @@ fn decode_component_depth(id: &str, t: &Tag, reg: &Registries, depth: usize) -> 
         "minecraft:enchantments" | "minecraft:stored_enchantments" => enchantment_map(t, reg),
         "minecraft:tooltip_display" => tooltip_display(t, reg).map(|_| ()),
         // DataComponents.ENCHANTMENT_GLINT_OVERRIDE: Codec.BOOL through NbtOps.
-        "minecraft:enchantment_glint_override" => horizon_items::item_data::component_bool(t)
-            .map(|_| ())
-            .ok_or_else(|| "Not a number".into()),
+        "minecraft:enchantment_glint_override" => bool_value(t),
         "minecraft:custom_name" | "minecraft:item_name" => super::component::decode(t),
         "minecraft:item_model" | "minecraft:tooltip_style" => identifier_value(t).map(|_| ()),
         "minecraft:damage_resistant" => component_values::damage_resistant(t, reg).map(|_| ()),
@@ -1782,15 +1780,7 @@ fn decode_predicate_depth(id: &str, t: &Tag, reg: &Registries, depth: usize) -> 
     }
     match id {
         "minecraft:count" => int_bounds(t),
-        "minecraft:custom_data" => match t {
-            Tag::Compound(_) => Ok(()),
-            Tag::String(s) => match super::snbt::parse_fully(&s.to_string_lossy()) {
-                Ok(Tag::Compound(_)) => Ok(()),
-                Ok(other) => Err(not_map(&other)),
-                Err(e) => Err(e.message.plain()),
-            },
-            _ => Err(either(not_map(t), "Not a string".into())),
-        },
+        "minecraft:custom_data" => custom_data_component(t),
         "minecraft:damage" => {
             let Tag::Compound(c) = t else {
                 return Err(not_map(t));
