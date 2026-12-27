@@ -364,7 +364,7 @@ impl Game<'_> {
     /// `DebugScreenOverlay.extractRenderState`: the enabled entries' lines
     /// (`debug-profile.json`), at the debug GUI scale, and the charts while
     /// the overlay is open. F1 hides it unless a screen is open. Horizon paints
-    /// it 20 times a second and copies those vertices in between.
+    /// it 20 times a second and draws that copy in between.
     pub(super) fn draw_debug_overlay_under(&self, batch: &mut HudBatch, size: [u32; 2]) {
         if !self.debug_overlay_visible() {
             self.debug_columns.borrow_mut().clear();
@@ -376,8 +376,7 @@ impl Game<'_> {
         }
         let now = Instant::now();
         let layout = (size, batch.scale.to_bits(), self.gui.atlas.font.epoch());
-        if let Some(vertices) = self.debug_paint.borrow().fresh(now, layout) {
-            batch.vertices.extend_from_slice(vertices);
+        if self.debug_paint.borrow().replay(now, layout, batch) {
             return;
         }
         let first_vertex = batch.vertices.len();
@@ -430,7 +429,7 @@ impl Game<'_> {
         hud_layout::paint(batch, atlas, &draws);
         self.debug_paint
             .borrow_mut()
-            .store(now, layout, &batch.vertices[first_vertex..]);
+            .store(now, layout, batch, first_vertex);
     }
     /// Whether the overlay is listing GPU pass times (its `system_specs` lines), the only reason
     /// it has to time passes.

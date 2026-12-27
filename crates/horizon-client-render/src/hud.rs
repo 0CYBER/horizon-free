@@ -2854,7 +2854,9 @@ impl HudBatch {
     }
     /// Draw the vertices added since `start` with `blend`.
     pub fn blend_since(&mut self, start: usize, blend: Blend) {
-        let range = start as u32..self.vertices.len() as u32;
+        self.blend_range(start as u32..self.vertices.len() as u32, blend);
+    }
+    fn blend_range(&mut self, range: std::ops::Range<u32>, blend: Blend) {
         if range.is_empty() || blend == Blend::Alpha {
             return;
         }
@@ -2865,6 +2867,28 @@ impl HudBatch {
                 last.end = range.end
             }
             _ => self.blends.push((range, blend)),
+        }
+    }
+    /// The blend runs of the vertices added since `start`, counted from it: with those vertices,
+    /// what [`Self::replay`] needs to draw them again in a later frame.
+    pub fn blends_since(
+        &self,
+        start: usize,
+    ) -> impl Iterator<Item = (std::ops::Range<u32>, Blend)> + '_ {
+        let start = start as u32;
+        self.blends
+            .iter()
+            .filter(move |(run, _)| run.end > start)
+            .map(move |(run, blend)| (run.start.max(start) - start..run.end - start, *blend))
+    }
+    /// Adds kept `vertices` with their `blends` ([`Self::blends_since`]), as drawing them would.
+    /// Not for pictures or depth scenes: their runs also need the batch's picture list or a scene
+    /// pass of their own.
+    pub fn replay(&mut self, vertices: &[HudVertex], blends: &[(std::ops::Range<u32>, Blend)]) {
+        let start = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(vertices);
+        for (run, blend) in blends {
+            self.blend_range(start + run.start..start + run.end, *blend);
         }
     }
     /// `GuiGraphicsExtractor.textHighlight`: with `invert_text` the area's

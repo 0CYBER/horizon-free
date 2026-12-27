@@ -1034,3 +1034,5 @@ horizon_client::game::persist::save_index::Game<'_>::end_save_index  kind=method
 horizon_client::game::armor_stands::overlaps  kind=fn  #29816
 # Unused `BakedModel::cube` precomputation and `models::cube` removed; `face_shade` is inlined in `models`.
 horizon_client_render::models::cube::CubeStyle  kind=struct  #29829
+# The F3 overlay's copy is drawn with its blend runs (`PaintCache::replay`), not handed out as bare vertices.
+horizon_client_lib::debug_overlay::PaintCache::fresh  kind=method  #29925

@@ -2,7 +2,7 @@
 //! `debug_layout`, which draws it last, over any screen, at the debug GUI scale.
 use crate::{
     debug_layout::{Displayer, Fact, Group},
-    hud::HudVertex,
+    hud::{Blend, HudBatch, HudVertex},
     text::Text,
 };
 use horizon_client_render::gfx::pack_timing::{Counters, DetailSupport, PartsMode, PassCounters};
@@ -17,11 +17,13 @@ const REPAINT: Duration = Duration::from_millis(50);
 pub const GPU_TIMING_GAP: Duration = Duration::from_millis(100);
 
 /// The overlay's painted vertices between rebuilds: copying them is far cheaper than formatting
-/// its lines and laying out their glyphs each frame.
+/// its lines and laying out their glyphs each frame. Their blend runs are kept too: a resource
+/// pack's `core/gui` draws the boxes behind the lines only through them.
 #[derive(Default)]
 pub struct PaintCache {
     vertices: Vec<HudVertex>,
-    /// When they were painted, and for what layout (see [`PaintCache::fresh`]).
+    blends: Vec<(std::ops::Range<u32>, Blend)>,
+    /// When they were painted, and for what layout (see [`PaintCache::replay`]).
     painted: Option<(Instant, PaintLayout)>,
 }
 
@@ -30,14 +32,24 @@ pub struct PaintCache {
 pub type PaintLayout = ([u32; 2], u32, u64);
 
 impl PaintCache {
-    /// The vertices, while they are recent and painted for this `layout`.
-    pub fn fresh(&self, now: Instant, layout: PaintLayout) -> Option<&[HudVertex]> {
-        let (at, painted) = self.painted?;
-        (painted == layout && now.duration_since(at) < REPAINT).then_some(&self.vertices)
+    /// Draws the kept overlay into `batch`, while it is recent and painted for this `layout`.
+    /// `false`: it is to be painted again.
+    #[must_use]
+    pub fn replay(&self, now: Instant, layout: PaintLayout, batch: &mut HudBatch) -> bool {
+        let fresh = self
+            .painted
+            .is_some_and(|(at, painted)| painted == layout && now.duration_since(at) < REPAINT);
+        if fresh {
+            batch.replay(&self.vertices, &self.blends);
+        }
+        fresh
     }
-    pub fn store(&mut self, now: Instant, layout: PaintLayout, vertices: &[HudVertex]) {
+    /// Keeps what was painted into `batch` from vertex `first` on.
+    pub fn store(&mut self, now: Instant, layout: PaintLayout, batch: &HudBatch, first: usize) {
         self.vertices.clear();
-        self.vertices.extend_from_slice(vertices);
+        self.vertices.extend_from_slice(&batch.vertices[first..]);
+        self.blends.clear();
+        self.blends.extend(batch.blends_since(first));
         self.painted = Some((now, layout));
     }
 }
@@ -580,36 +592,102 @@ mod tests {
     }
 
     #[test]
-    fn painted_vertices_are_reused_until_stale_or_laid_out_again() {
-        let vertex = HudVertex {
-            pos: [1.0, 2.0],
-            uv: [0.0; 2],
-            color: 7,
-            depth: 0.0,
-            glint_uv: [0.0; 2],
-            cit_tint: u32::MAX,
-            text: 1,
-        };
+    fn a_painted_overlay_is_replayed_until_stale_or_laid_out_again() {
         let layout = ([1920, 1080], 2.0f32.to_bits(), 5);
         let start = Instant::now();
         let mut cache = PaintCache::default();
-        assert!(cache.fresh(start, layout).is_none());
-        cache.store(start, layout, &[vertex]);
+        assert!(!cache.replay(start, layout, &mut HudBatch::scratch([4, 2])));
+        let mut painted = HudBatch::scratch([4, 2]);
+        quads(&mut painted, 1, Blend::Alpha);
+        cache.store(start, layout, &painted, 0);
         let just_before = start + Duration::from_millis(49);
-        assert_eq!(cache.fresh(just_before, layout).map(<[_]>::len), Some(1));
+        let replayed = |cache: &PaintCache, now, layout| {
+            let mut batch = HudBatch::scratch([4, 2]);
+            let fresh = cache.replay(now, layout, &mut batch);
+            fresh.then_some(batch.vertices.len())
+        };
+        assert_eq!(replayed(&cache, just_before, layout), Some(6));
         // Stale after a twentieth of a second, so the stats keep moving.
-        assert!(cache.fresh(start + REPAINT, layout).is_none());
+        assert_eq!(replayed(&cache, start + REPAINT, layout), None);
         // Another window size, GUI scale or glyph layout repaints at once.
         for other in [
             ([1280, 720], layout.1, layout.2),
             (layout.0, 3.0f32.to_bits(), layout.2),
             (layout.0, layout.1, 6),
         ] {
-            assert!(cache.fresh(just_before, other).is_none());
+            assert_eq!(replayed(&cache, just_before, other), None);
         }
         // A smaller repaint leaves nothing of the last one behind.
-        cache.store(start, layout, &[]);
-        assert_eq!(cache.fresh(start, layout).map(<[_]>::len), Some(0));
+        cache.store(start, layout, &HudBatch::scratch([4, 2]), 0);
+        assert_eq!(replayed(&cache, start, layout), Some(0));
+    }
+
+    fn quads(batch: &mut HudBatch, count: usize, blend: Blend) {
+        let start = batch.vertices.len();
+        for i in 0..count * 6 {
+            batch.vertices.push(HudVertex {
+                pos: [(start + i) as f32, 2.0],
+                uv: [0.0; 2],
+                color: 7,
+                depth: 0.0,
+                glint_uv: [0.0; 2],
+                cit_tint: u32::MAX,
+                text: 0,
+            });
+        }
+        batch.blend_since(start, blend);
+    }
+
+    /// With a pack's `core/gui`, the boxes behind the lines are `GuiFill` runs. A replayed frame
+    /// has the runs of a painted one, whatever the HUD before the overlay ends with (#29925).
+    #[test]
+    fn a_replayed_overlay_keeps_its_blend_runs() {
+        let gui = Blend::GuiFill(crate::hud::GuiFill::Alpha, None);
+        let layout = ([1920, 1080], 2.0f32.to_bits(), 5);
+        let now = Instant::now();
+        let overlay = |batch: &mut HudBatch| {
+            quads(batch, 2, gui);
+            quads(batch, 3, Blend::Alpha);
+            quads(batch, 1, gui);
+            quads(batch, 1, Blend::Invert);
+        };
+        let huds: [&[(usize, Blend)]; 4] = [
+            &[],
+            &[(2, Blend::Alpha)],
+            // The overlay's first box joins this run.
+            &[(1, Blend::Alpha), (1, gui)],
+            &[(1, gui), (1, Blend::Invert)],
+        ];
+        let hud = |runs: &[(usize, Blend)]| {
+            let mut batch = HudBatch::scratch([4, 2]);
+            for &(count, blend) in runs {
+                quads(&mut batch, count, blend);
+            }
+            batch
+        };
+        for before in huds {
+            let mut painted = hud(before);
+            let first = painted.vertices.len();
+            overlay(&mut painted);
+            let mut cache = PaintCache::default();
+            cache.store(now, layout, &painted, first);
+            // The HUD may have changed since.
+            for after in huds {
+                let mut expected = hud(after);
+                overlay(&mut expected);
+                let mut replayed = hud(after);
+                assert!(cache.replay(now, layout, &mut replayed));
+                assert_eq!(
+                    replayed.blends, expected.blends,
+                    "{before:?} then {after:?}"
+                );
+                let kept = &replayed.vertices[hud(after).vertices.len()..];
+                assert_eq!(
+                    bytemuck::cast_slice::<_, u8>(kept),
+                    bytemuck::cast_slice::<_, u8>(&painted.vertices[first..])
+                );
+            }
+        }
     }
 
     #[test]
