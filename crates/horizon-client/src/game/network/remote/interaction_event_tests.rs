@@ -359,6 +359,17 @@ fn with_interaction_game_at(
     });
 }
 
+fn place_stone(game: &mut Game<'_>) -> horizon_world::registry::BlockStateId {
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:stone")
+        .unwrap();
+    game.world.set(0, 64, 0, stone).unwrap();
+    stone
+}
+
 fn hit() -> Hit {
     Hit {
         pos: [0, 64, 0],
@@ -746,13 +757,7 @@ fn canceled_item_results_keep_the_stack_wrappers_side_effects() {
         for client in [false, true] {
             with_interaction_game(client, |game| {
                 game.set_mode_id(0);
-                let stone = game
-                    .pack
-                    .assets
-                    .registry
-                    .default_state("minecraft:stone")
-                    .unwrap();
-                game.world.set(0, 64, 0, stone).unwrap();
+                place_stone(game);
                 game.forced_hit = Some(hit());
                 for answer in [
                     Answer::Success,
@@ -831,13 +836,7 @@ fn canceled_item_results_keep_the_stack_wrappers_side_effects() {
 #[ignore = "daily"]
 fn remote_bucket_use_starts_a_patched_use_cooldown() {
     with_interaction_game(true, |game| {
-        let stone = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:stone")
-            .unwrap();
-        game.world.set(0, 64, 0, stone).unwrap();
+        place_stone(game);
         let cooling_bucket = || {
             let mut stack = ItemStack::new("minecraft:water_bucket", 1);
             stack.data_mut().set_other(
@@ -879,13 +878,7 @@ fn item_part_use_on_awards_the_used_statistic_once() {
     let (observer, mods) = observer_mod("use_on_stat_observer");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
-            let stone = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:stone")
-                .unwrap();
-            game.world.set(0, 64, 0, stone).unwrap();
+            place_stone(game);
             game.forced_hit = Some(hit());
             for expected in 1..=2 {
                 *observer.0.lock().unwrap() = Controls::default();
@@ -913,13 +906,7 @@ fn a_spectator_fires_right_click_block_on_the_client_and_its_cancel_answers() {
         with_interaction_game(true, |game| {
             game.set_mode_id(3);
             assert!(game.spectator());
-            let stone = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:stone")
-                .unwrap();
-            game.world.set(0, 64, 0, stone).unwrap();
+            place_stone(game);
             game.forced_hit = Some(hit());
             // Nobody answers: the event fired, and the spectator's click ends there, no swing.
             *observer.0.lock().unwrap() = Controls::default();
@@ -956,13 +943,7 @@ fn a_spectators_passing_block_click_skips_item_use_for_both_hands() {
             game.set_mode_id(3);
             assert!(game.spectator());
             game.offhand = Some(ItemStack::new("minecraft:shield", 1));
-            let stone = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:stone")
-                .unwrap();
-            game.world.set(0, 64, 0, stone).unwrap();
+            place_stone(game);
             game.forced_hit = Some(hit());
             *observer.0.lock().unwrap() = Controls {
                 click_answer: Some(Answer::Pass),
@@ -1088,13 +1069,7 @@ fn air_event_skips_the_item_and_consuming_results_end_the_click() {
                     );
                 }
                 *observer.0.lock().unwrap() = Controls::default();
-                let stone = game
-                    .pack
-                    .assets
-                    .registry
-                    .default_state("minecraft:stone")
-                    .unwrap();
-                game.world.set(0, 64, 0, stone).unwrap();
+                place_stone(game);
                 game.forced_hit = Some(hit());
                 // A passing target permits the same hand's Item.use hook.
                 assert!(
@@ -1662,13 +1637,7 @@ fn item_use_overlap_matrix_on_the_server() {
     let (observer, mods) = observer_mod("overlap");
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
-            let stone = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:stone")
-                .unwrap();
-            game.world.set(0, 64, 0, stone).unwrap();
+            place_stone(game);
             game.forced_hit = Some(hit());
             item_used_on_block_tests::install_criteria(game, &[0], "minecraft:air");
             for hand in [Hand::Main, Hand::Off] {
@@ -1771,13 +1740,7 @@ fn resource_gated_unknown_held_item_forced_use_predicts_pass_without_a_swing() {
     mod_platform::testing::with_mods(mods, || {
         for client in [true, false] {
             with_interaction_game(client, |game| {
-                let stone = game
-                    .pack
-                    .assets
-                    .registry
-                    .default_state("minecraft:stone")
-                    .unwrap();
-                game.world.set(0, 64, 0, stone).unwrap();
+                let stone = place_stone(game);
                 game.forced_hit = Some(hit());
                 // Keep the API key resolvable so RightClickBlock really runs,
                 // but remove its gameplay data to exercise the unknown-item
@@ -2153,13 +2116,7 @@ fn mining_destroy_delay_reads_five_after_a_creative_attack_then_counts_down() {
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
         assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 0);
 
-        let stone = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:stone")
-            .unwrap();
-        game.world.set(0, 64, 0, stone).unwrap();
+        let stone = place_stone(game);
         game.forced_hit = Some(hit());
 
         game.remote_start_attack();

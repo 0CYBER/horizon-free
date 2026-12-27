@@ -9,7 +9,7 @@ use horizon_core::geometry::Vec3;
 use horizon_protocol::{
     connection::Pipe,
     entity_data::{Value, serializer},
-    packets::play::{Clientbound as C, SpawnInfo},
+    packets::play::{self, Clientbound as C, SpawnInfo},
 };
 use std::sync::Arc;
 
@@ -191,7 +191,7 @@ fn menu_title_snapshot_tracks_open_replacement_and_close() {
 #[test]
 #[ignore = "daily"]
 fn a_menu_the_server_opens_closes_an_open_dialog() {
-    use horizon_protocol::packets::play::{self, DialogHolder};
+    use horizon_protocol::packets::play::DialogHolder;
 
     with_client_game(|game| {
         let (client, _server) = Pipe::pair();
@@ -237,8 +237,6 @@ fn a_menu_the_server_opens_closes_an_open_dialog() {
 #[test]
 #[ignore = "daily"]
 fn menu_title_snapshot_follows_packet_and_close_paths() {
-    use horizon_protocol::packets::play::{self};
-
     with_client_game(|game| {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "menu-title-paths").unwrap();
@@ -361,7 +359,6 @@ fn menu_title_snapshot_follows_packet_and_close_paths() {
 #[ignore = "daily"]
 fn a_vetoed_container_close_keeps_a_mod_screens_menu_reads_but_refuses_submits() {
     use horizon_client::menu::Input;
-    use horizon_protocol::packets::play::{self};
     use mod_api::{ClientHost, Hooks, ModEntry, ScreenOpening, ScreenOpeningEvent};
     use mod_platform::testing::with_mods;
     use std::sync::Mutex;
@@ -668,10 +665,7 @@ fn remote_player_use_animation_dispatches_once() {
 #[test]
 #[ignore = "daily"]
 fn update_attributes_answers_the_local_players_living_reads() {
-    use horizon_protocol::{
-        buf::Reader,
-        packets::play::{self},
-    };
+    use horizon_protocol::buf::Reader;
 
     with_client_game(|game| {
         let (client, _server) = Pipe::pair();
@@ -759,10 +753,7 @@ fn update_attributes_answers_the_local_players_living_reads() {
 #[test]
 #[ignore = "daily"]
 fn client_sleep_metadata_and_tick_preserve_shape_and_authoritative_positions() {
-    use horizon_protocol::{
-        buf::Reader,
-        packets::play::{self},
-    };
+    use horizon_protocol::buf::Reader;
 
     let deliver = |game: &mut super::super::Game<'_>, packet: C| {
         let body = packet.encode();
@@ -952,8 +943,6 @@ fn client_sleep_metadata_and_tick_preserve_shape_and_authoritative_positions() {
 #[test]
 #[ignore = "daily"]
 fn mods_replace_and_cancel_received_chat() {
-    use horizon_protocol::packets::play::{self};
-
     struct Censor;
     #[mod_api::__subscriptions]
     impl mod_api::Hooks for Censor {
@@ -1045,8 +1034,6 @@ fn mods_replace_and_cancel_received_chat() {
 #[test]
 #[ignore = "daily"]
 fn hide_matched_names_drops_hidden_players_system_chat() {
-    use horizon_protocol::packets::play::{self};
-
     with_client_game(|game| {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "hide-matched-names").unwrap();
@@ -1342,7 +1329,7 @@ fn a_demo_server_opens_the_intro_and_adds_its_help_lines() {
 #[test]
 #[ignore = "daily"]
 fn a_rejected_open_screen_retires_the_previous_menu_but_a_rejected_mount_does_not() {
-    use horizon_protocol::packets::play::{self, MountScreenOpen, OpenScreen};
+    use horizon_protocol::packets::play::{MountScreenOpen, OpenScreen};
 
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
@@ -1928,7 +1915,7 @@ pub(crate) fn spawn_menu_test(
 #[test]
 #[ignore = "daily"]
 fn a_player_who_joins_dead_gets_the_death_screen_or_asks_to_respawn() {
-    use horizon_protocol::packets::play::{self, Serverbound as S};
+    use horizon_protocol::packets::play::Serverbound as S;
 
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
@@ -2002,7 +1989,6 @@ fn a_player_who_joins_dead_gets_the_death_screen_or_asks_to_respawn() {
 #[ignore = "daily"]
 fn an_empty_hand_right_click_on_the_crafting_result_is_sent() {
     use horizon_client::menu::Input;
-    use horizon_protocol::packets::play;
 
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
@@ -2040,10 +2026,7 @@ fn an_empty_hand_right_click_on_the_crafting_result_is_sent() {
 #[ignore = "daily"]
 fn stock_click_predictions_match_loopback_packets_with_or_without_listener() {
     use horizon_client::menu::Input;
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self, Serverbound as S},
-    };
+    use horizon_protocol::{item::Stack, packets::play::Serverbound as S};
     use mod_api::{
         ClientHost, ContainerClickSentEvent, ContainerClickSnapshot, Hooks, ModEntry,
         PredictedClickStack,
@@ -2208,10 +2191,7 @@ fn stock_click_predictions_match_loopback_packets_with_or_without_listener() {
 #[test]
 #[ignore = "daily"]
 fn client_menu_reads_follow_packets_and_lifetimes() {
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self},
-    };
+    use horizon_protocol::item::Stack;
 
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
@@ -2533,8 +2513,6 @@ fn client_menu_reads_follow_packets_and_lifetimes() {
 #[test]
 #[ignore = "daily"]
 fn client_menu_close_and_button_click_reach_the_server() {
-    use horizon_protocol::packets::play::{self};
-
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
         spawn_menu_test(game);
@@ -2626,8 +2604,6 @@ fn client_menu_close_and_button_click_reach_the_server() {
 #[test]
 #[ignore = "daily"]
 fn client_menu_destroy_carried_only_clears_creative_cursor() {
-    use horizon_protocol::packets::play::{self};
-
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
         spawn_menu_test(game);
@@ -2716,7 +2692,7 @@ fn client_menu_destroy_carried_only_clears_creative_cursor() {
 fn a_server_container_close_takes_down_any_screen() {
     use super::super::books::BookScreen;
     use horizon_client::signs::SignData;
-    use horizon_protocol::packets::play::{self, Serverbound as S};
+    use horizon_protocol::packets::play::Serverbound as S;
 
     with_game(|game| {
         let (mut reader, _writer) = connect_menu_test(game);
@@ -3046,7 +3022,6 @@ fn client_handles_reach_a_custom_level() {
 #[ignore = "daily"]
 fn client_handle_reads_answer_from_the_clients_copy() {
     use horizon_client::first_person::Hand;
-    use horizon_protocol::packets::play::{self};
     use mod_api::{EntityRef, EquipmentSlot, GlobalPos};
 
     with_game(|game| {
@@ -3264,7 +3239,6 @@ fn client_handle_reads_answer_from_the_clients_copy() {
 #[test]
 #[ignore = "daily"]
 fn client_day_time_reads_overworld_clock_across_packets_and_levels() {
-    use horizon_protocol::packets::play::{self};
     use mod_api::LevelRef;
 
     with_game(|game| {
@@ -3530,7 +3504,6 @@ fn the_camera_entitys_name_tag_shows_only_once_the_view_detaches() {
 #[ignore = "daily"]
 fn client_camera_entity_returns_to_player_after_removal() {
     use super::super::{Game, native_lifecycle::NativeLifecycle};
-    use horizon_protocol::packets::play::{self};
     use mod_api::ClientHost;
 
     with_client_game(|game| {
@@ -3666,7 +3639,7 @@ fn client_camera_entity_returns_to_player_after_removal() {
 #[ignore = "daily"]
 fn add_entity_refuses_a_player_with_no_player_info_entry() {
     use super::super::native_lifecycle::NativeLifecycle;
-    use horizon_protocol::packets::play::{self, MoveEntity};
+    use horizon_protocol::packets::play::MoveEntity;
     use mod_api::ClientHost;
 
     with_client_game(|game| {
@@ -3844,7 +3817,6 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
 #[ignore = "daily"]
 fn add_entity_spawns_a_known_but_unlisted_player() {
     use super::super::native_lifecycle::NativeLifecycle;
-    use horizon_protocol::packets::play::{self};
 
     with_client_game(|game| {
         game.native_lifecycle = NativeLifecycle::default();
@@ -3919,7 +3891,6 @@ fn add_entity_spawns_a_known_but_unlisted_player() {
 #[test]
 #[ignore = "daily"]
 fn client_player_reads_answer_from_the_local_players_copy() {
-    use horizon_protocol::packets::play::{self};
     use mod_api::{EntityRef, GameMode};
 
     with_game(|game| {
@@ -4201,46 +4172,46 @@ fn connection_and_dimension_replacement_clear_every_particle_group() {
     });
 }
 
+fn air_chunk_packet(air: i32) -> impl Fn(i32, i32) -> C {
+    use horizon_protocol::chunk::{ChunkData, LightData, Paletted, Section, Strategy};
+
+    let sections: Vec<_> = (0..24)
+        .map(|_| Section {
+            non_empty: 0,
+            fluids: 0,
+            states: Paletted::from_values(&vec![air; 4096], Strategy::Blocks, 16),
+            biomes: Paletted::from_values(&[0; 64], Strategy::Biomes, 2),
+        })
+        .collect();
+    move |x, z| {
+        C::LevelChunkWithLight(play::LevelChunkWithLight {
+            x,
+            z,
+            chunk: ChunkData {
+                heightmaps: Vec::new(),
+                buffer: ChunkData::from_sections(&sections),
+                block_entities: Vec::new(),
+            },
+            light: LightData {
+                sky_mask: Vec::new(),
+                block_mask: Vec::new(),
+                empty_sky_mask: Vec::new(),
+                empty_block_mask: Vec::new(),
+                sky: Vec::new(),
+                block: Vec::new(),
+            },
+        })
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn transient_old_cache_center_keeps_the_destination_column() {
-    use horizon_protocol::{
-        chunk::{ChunkData, LightData, Paletted, Section, Strategy},
-        packets::play::{self},
-    };
-
     with_game(|game| {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "ProxySwitch").unwrap();
-        let air = game.res.facts().air.0 as i32;
-        let sections: Vec<_> = (0..24)
-            .map(|_| Section {
-                non_empty: 0,
-                fluids: 0,
-                states: Paletted::from_values(&vec![air; 4096], Strategy::Blocks, 16),
-                biomes: Paletted::from_values(&[0; 64], Strategy::Biomes, 2),
-            })
-            .collect();
-        let chunk_pkt = |x, z| {
-            C::LevelChunkWithLight(play::LevelChunkWithLight {
-                x,
-                z,
-                chunk: ChunkData {
-                    heightmaps: Vec::new(),
-                    buffer: ChunkData::from_sections(&sections),
-                    block_entities: Vec::new(),
-                },
-                light: LightData {
-                    sky_mask: Vec::new(),
-                    block_mask: Vec::new(),
-                    empty_sky_mask: Vec::new(),
-                    empty_block_mask: Vec::new(),
-                    sky: Vec::new(),
-                    block: Vec::new(),
-                },
-            })
-        };
+        let chunk_pkt = air_chunk_packet(game.res.facts().air.0 as i32);
         let center = |x, z| C::SetChunkCacheCenter(play::SetChunkCacheCenter { x, z });
         let radius = |distance| C::SetChunkCacheRadius(play::Distance { distance });
         let forget = |x, z| C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [x, z] });
@@ -4285,10 +4256,6 @@ fn transient_old_cache_center_keeps_the_destination_column() {
 #[ignore = "daily"]
 fn replay_playback_keeps_columns_until_their_slot_is_reused() {
     use horizon_client::studio::{McprWriter, Metadata, ReplayDriver};
-    use horizon_protocol::{
-        chunk::{ChunkData, LightData, Paletted, Section, Strategy},
-        packets::play::{self},
-    };
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let dir = std::env::temp_dir().join(format!(
@@ -4337,34 +4304,7 @@ fn replay_playback_keeps_columns_until_their_slot_is_reused() {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "ReplayCenter").unwrap();
         game.replay.driver = Some(Box::new(driver));
-        let air = game.res.facts().air.0 as i32;
-        let sections: Vec<_> = (0..24)
-            .map(|_| Section {
-                non_empty: 0,
-                fluids: 0,
-                states: Paletted::from_values(&vec![air; 4096], Strategy::Blocks, 16),
-                biomes: Paletted::from_values(&[0; 64], Strategy::Biomes, 2),
-            })
-            .collect();
-        let chunk_pkt = |x, z| {
-            C::LevelChunkWithLight(play::LevelChunkWithLight {
-                x,
-                z,
-                chunk: ChunkData {
-                    heightmaps: Vec::new(),
-                    buffer: ChunkData::from_sections(&sections),
-                    block_entities: Vec::new(),
-                },
-                light: LightData {
-                    sky_mask: Vec::new(),
-                    block_mask: Vec::new(),
-                    empty_sky_mask: Vec::new(),
-                    empty_block_mask: Vec::new(),
-                    sky: Vec::new(),
-                    block: Vec::new(),
-                },
-            })
-        };
+        let chunk_pkt = air_chunk_packet(game.res.facts().air.0 as i32);
 
         game.handle_packet(C::SetChunkCacheRadius(play::Distance { distance: 2 }))
             .unwrap();
@@ -4417,11 +4357,6 @@ fn replay_playback_keeps_columns_until_their_slot_is_reused() {
 #[test]
 #[ignore = "daily"]
 fn client_chunk_storage_parity_fixture() {
-    use horizon_protocol::{
-        chunk::{ChunkData, LightData, Paletted, Section, Strategy},
-        packets::play::{self},
-    };
-
     #[derive(Clone, Copy)]
     enum Op {
         Radius(i32),
@@ -4479,34 +4414,7 @@ fn client_chunk_storage_parity_fixture() {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "ChunkStorageParity").unwrap();
-        let air = game.res.facts().air.0 as i32;
-        let sections: Vec<_> = (0..24)
-            .map(|_| Section {
-                non_empty: 0,
-                fluids: 0,
-                states: Paletted::from_values(&vec![air; 4096], Strategy::Blocks, 16),
-                biomes: Paletted::from_values(&[0; 64], Strategy::Biomes, 2),
-            })
-            .collect();
-        let chunk_pkt = |x, z| {
-            C::LevelChunkWithLight(play::LevelChunkWithLight {
-                x,
-                z,
-                chunk: ChunkData {
-                    heightmaps: Vec::new(),
-                    buffer: ChunkData::from_sections(&sections),
-                    block_entities: Vec::new(),
-                },
-                light: LightData {
-                    sky_mask: Vec::new(),
-                    block_mask: Vec::new(),
-                    empty_sky_mask: Vec::new(),
-                    empty_block_mask: Vec::new(),
-                    sky: Vec::new(),
-                    block: Vec::new(),
-                },
-            })
-        };
+        let chunk_pkt = air_chunk_packet(game.res.facts().air.0 as i32);
 
         for op in ops {
             match op {
@@ -4747,7 +4655,6 @@ fn tracking_emitters_follow_the_packet_target() {
         totem::TOTEM_EVENT,
     };
     use horizon_client::{particles::ParticleType, pose::Pose};
-    use horizon_protocol::packets::play::{self};
 
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let settings = Settings::default();
@@ -5250,7 +5157,6 @@ fn mod_open_chat_fills_the_box_only_over_the_world() {
 fn plugin_player_stack_follows_network_moves_and_local_carriers() {
     use super::super::Game;
     use horizon_client::sprint::Keys;
-    use horizon_protocol::packets::play::{self};
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let mut resources = None;
     let mut game = crate::game::game_tests::tests::loaded_game(
@@ -5513,7 +5419,6 @@ fn a_reconfiguring_client_plays_menu_music_and_never_indexes_past_the_biomes() {
 #[ignore = "daily"]
 fn a_standalone_replay_resolves_the_recorded_world_clock() {
     use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
-    use horizon_protocol::packets::play::{self};
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources required"),
     );
@@ -6000,8 +5905,6 @@ fn look_at_turns_towards_the_target() {
 #[test]
 #[ignore = "daily"]
 fn look_at_turns_to_a_boats_live_anchor_and_snaps_the_old_look() {
-    use horizon_protocol::packets::play::{self};
-
     with_client_game(|game| {
         let _connection = connect_menu_test(game);
         game.handle_packet(C::Login(play::Login {
@@ -6929,7 +6832,6 @@ fn flint_and_steel_use_on_ends_the_click() {
 #[test]
 #[ignore = "daily"]
 fn own_damage_rumbles_before_health_and_only_once() {
-    use horizon_protocol::packets::play::{self};
     mod_platform::testing::with_mods(Vec::new().into(), || {
         with_client_game(|game| {
             let (client, _server) = Pipe::pair();
@@ -6984,7 +6886,6 @@ fn own_damage_rumbles_before_health_and_only_once() {
 #[test]
 #[ignore = "daily"]
 fn a_damage_event_plays_the_hurt_sound_at_the_player_randoms_pitch() {
-    use horizon_protocol::packets::play::{self};
     mod_platform::testing::with_mods(Vec::new().into(), || {
         with_client_game(|game| {
             let (client, _server) = Pipe::pair();
@@ -7112,7 +7013,6 @@ fn leaving_a_realm_returns_to_realms_and_a_server_to_its_list() {
 #[ignore = "daily"]
 fn a_servers_mannequin_is_drawn_in_its_pose() {
     use horizon_client::pose::Pose;
-    use horizon_protocol::packets::play::{self};
     let data = |game: &mut Game<'_>, values: Vec<(u8, i32, Value)>| {
         game.handle_packet(C::SetEntityData(play::SetEntityData { id: 66, values }))
             .unwrap();
@@ -7223,10 +7123,7 @@ fn a_servers_mannequin_is_drawn_in_its_pose() {
 #[test]
 #[ignore = "daily"]
 fn dropped_item_no_gravity_metadata_reaches_the_client() {
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self},
-    };
+    use horizon_protocol::item::Stack;
     with_game(|game| {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
@@ -7271,7 +7168,6 @@ fn dropped_item_no_gravity_metadata_reaches_the_client() {
 #[ignore = "daily"]
 fn npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather() {
     use horizon_client::skins::Textures;
-    use horizon_protocol::packets::play::{self};
     with_game(|game| {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
@@ -7368,10 +7264,7 @@ fn npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather() 
 #[ignore = "daily"]
 fn open_screen_replacement_clears_station_and_separates_container_state_ids() {
     use horizon_client::menu::Input;
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self},
-    };
+    use horizon_protocol::item::Stack;
     with_game(|game| {
         game.options.execution_role = ExecutionRole::Client;
         let (mut reader, _writer) = connect_menu_test(game);
@@ -7691,7 +7584,6 @@ fn a_remote_mobs_use_with_particles_overridden_off_draws_no_crumbs() {
 #[test]
 #[ignore = "daily"]
 fn a_remote_minecart_wobbles_from_its_synched_hurt_counters() {
-    use horizon_protocol::packets::play::{self};
     with_client_game(|game| {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "cart-wobble").unwrap();
@@ -7808,10 +7700,6 @@ fn listed_player_skins_read_the_resolved_and_default_models() {
 fn world_snapshot_keeps_retained_columns_and_the_view_radius() {
     use crate::game::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
     use horizon_client::studio::{McprReader, Metadata, StudioRecorder};
-    use horizon_protocol::{
-        chunk::{ChunkData, LightData, Paletted, Section, Strategy},
-        packets::play::{self},
-    };
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let dir = std::env::temp_dir().join(format!(
@@ -7829,34 +7717,7 @@ fn world_snapshot_keeps_retained_columns_and_the_view_radius() {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "SnapshotWindow").unwrap();
-        let air = game.res.facts().air.0 as i32;
-        let sections: Vec<_> = (0..24)
-            .map(|_| Section {
-                non_empty: 0,
-                fluids: 0,
-                states: Paletted::from_values(&vec![air; 4096], Strategy::Blocks, 16),
-                biomes: Paletted::from_values(&[0; 64], Strategy::Biomes, 2),
-            })
-            .collect();
-        let chunk_pkt = |x, z| {
-            C::LevelChunkWithLight(play::LevelChunkWithLight {
-                x,
-                z,
-                chunk: ChunkData {
-                    heightmaps: Vec::new(),
-                    buffer: ChunkData::from_sections(&sections),
-                    block_entities: Vec::new(),
-                },
-                light: LightData {
-                    sky_mask: Vec::new(),
-                    block_mask: Vec::new(),
-                    empty_sky_mask: Vec::new(),
-                    empty_block_mask: Vec::new(),
-                    sky: Vec::new(),
-                    block: Vec::new(),
-                },
-            })
-        };
+        let chunk_pkt = air_chunk_packet(game.res.facts().air.0 as i32);
 
         game.handle_packet(C::SetChunkCacheRadius(play::Distance { distance: 2 }))
             .unwrap();
@@ -7913,7 +7774,7 @@ fn world_snapshot_keeps_retained_columns_and_the_view_radius() {
 #[ignore = "daily"]
 fn client_five_reads_window_tick_count_bar_facts_and_channel() {
     use horizon_protocol::packets::play::{
-        self, TrackedWaypoint, WaypointId, WaypointTarget, waypoint_operation,
+        TrackedWaypoint, WaypointId, WaypointTarget, waypoint_operation,
     };
     use mod_api::{ClientHost, PayloadId};
 
@@ -8171,7 +8032,7 @@ fn client_chat_clear_can_keep_the_chat() {
 #[test]
 #[ignore = "daily"]
 fn a_relative_teleport_after_a_client_position_write_counts_from_the_servers_position() {
-    use horizon_protocol::packets::play::{self, relative as rel};
+    use horizon_protocol::packets::play::relative as rel;
     use horizon_protocol::player_displacement::{self, Displacement};
 
     with_client_game(|game| {
@@ -8290,10 +8151,7 @@ fn a_relative_teleport_after_a_client_position_write_counts_from_the_servers_pos
 #[test]
 #[ignore = "daily"]
 fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self},
-    };
+    use horizon_protocol::item::Stack;
     use mod_api::{ClientHost, ClientMenuContentsSyncedEvent, Hooks, MenuRef, ModEntry};
     use mod_platform::testing::with_mods;
     use std::sync::Mutex;
@@ -8409,10 +8267,7 @@ fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
 #[test]
 #[ignore = "daily"]
 fn an_emptied_dropped_item_reads_no_stack() {
-    use horizon_protocol::{
-        item::Stack,
-        packets::play::{self},
-    };
+    use horizon_protocol::item::Stack;
 
     with_game(|game| {
         game.options.execution_role = ExecutionRole::Client;
