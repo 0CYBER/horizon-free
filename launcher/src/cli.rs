@@ -133,7 +133,7 @@ enum AccountCmd {
     },
     /// Renew an account's session now, even when its access token is still fresh
     Refresh { who: String },
-    /// Sign out: the account's tokens leave the keychain (and the secrets file, where it kept them)
+    /// Sign out and remove this account's tokens from the launcher's secrets file on macOS or its credential store on other systems
     SignOut {
         /// Its name or UUID
         who: String,
@@ -2254,7 +2254,12 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                     } else {
                         " "
                     };
-                    // Why it couldn't be checked (a keyring that didn't answer, #12179).
+                    if cfg!(target_os = "macos")
+                        && status.state == account::session::State::SignInRequired
+                    {
+                        println!("{mark} {}  {}  {}", a.name, a.uuid, status.message);
+                        continue;
+                    }
                     let why = match status.state {
                         account::session::State::Retry => format!(": {}", status.message),
                         _ => String::new(),

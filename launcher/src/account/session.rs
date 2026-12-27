@@ -24,6 +24,9 @@ impl Phase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Queued => "Waiting for account access…",
+            Self::Keychain if cfg!(target_os = "macos") => {
+                crate::i18n::tr("Reading saved sign-in…")
+            }
             Self::Keychain => "Reading keychain…",
             Self::Microsoft => "Renewing Microsoft sign-in…",
             Self::Xbox => "Signing in to Xbox Live…",
@@ -107,6 +110,9 @@ impl Status {
             message: String::new(),
         };
         status.message = match state {
+            State::SignInRequired if cfg!(target_os = "macos") && secrets.is_none() => {
+                mac_sign_in_again().into()
+            }
             State::SignInRequired => "Sign in again in your browser.".into(),
             State::OwnershipRequired => {
                 "Check Minecraft: Java Edition ownership and your profile at minecraft.net.".into()
@@ -202,12 +208,13 @@ pub(super) fn lock_within(
 
 fn parse_secret(result: Result<Option<String>, String>) -> Result<Option<Secrets>, String> {
     result
-        .map_err(|why| {
-            // This one says what the player can do about it.
-            if why == macos_keychain_refused() {
-                return why;
+        .map_err(|_| {
+            if cfg!(target_os = "macos") {
+                crate::i18n::tr("Could not read the secrets file. Check the launcher folder.")
+                    .into()
+            } else {
+                "Could not read the keychain. Unlock it and retry.".to_string()
             }
-            "Could not read the keychain. Unlock it and retry.".to_string()
         })?
         .map(|text| serde_json::from_str(&text).map_err(|_| DAMAGED_SIGN_IN.into()))
         .transpose()
@@ -466,11 +473,14 @@ pub(super) fn refresh_account_tracked(
         if before != after {
             progress(Phase::Saving);
         }
-        if before != after && keep_renewed(store, &account.uuid, &account.name, &after).is_err() {
+        if before != after && store.set(&account.uuid, &after).is_err() {
             status.state = State::Retry;
-            status.message =
+            status.message = if cfg!(target_os = "macos") {
+                crate::i18n::tr("Could not save the sign-in. Check the launcher folder.").into()
+            } else {
                 "The renewed sign-in could not be saved in the keychain. Unlock it and retry."
-                    .into();
+                    .into()
+            };
         }
         Ok::<_, String>(status)
     })();

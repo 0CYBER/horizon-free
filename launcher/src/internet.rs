@@ -32,7 +32,7 @@ pub(super) struct Internet {
     state: Option<State>,
     reading: bool,
     read: Option<Instant>,
-    /// The access token, once read from the keychain (None: not read yet; Some(None): none).
+    /// The access token, once read from storage (None: not read yet; Some(None): none).
     token: Option<Option<String>>,
     asking_token: bool,
     invites: Option<Result<Vec<Invite>, String>>,
@@ -72,6 +72,22 @@ impl Internet {
             tx,
             rx,
         }
+    }
+
+    fn forget_token(&mut self, store: &dyn account::SecretStore) {
+        if let Err(error) = store.delete(tailscale::TOKEN_KEY) {
+            self.message = Some(Err(error));
+            return;
+        }
+        self.token = Some(None);
+        self.invites = None;
+        self.policy = None;
+        self.fresh = None;
+        self.message = Some(Ok(
+            "The access token is forgotten. Delete it in Tailscale's admin \
+                             console too (Settings, Keys) if you won't use it again."
+                .into(),
+        ));
     }
 
     fn node(&self) -> Option<&tailscale::Node> {
@@ -195,7 +211,7 @@ impl Launcher {
         self.servers.text(Field::Token).set(String::new());
         self.internet.asking_token = false;
         self.internet.message = match account::keychain().set(tailscale::TOKEN_KEY, &token) {
-            Ok(()) if account::keychain().keeps(tailscale::TOKEN_KEY) => None,
+            Ok(()) if account::keychain().persistent() => None,
             Ok(()) => Some(Ok(
                 "No keychain here: the token is kept until the launcher closes.".into(),
             )),
@@ -203,20 +219,6 @@ impl Launcher {
         };
         self.internet.token = Some(Some(token));
         self.internet_load();
-    }
-
-    fn forget_token(&mut self) {
-        let _ = account::keychain().delete(tailscale::TOKEN_KEY);
-        let i = &mut self.internet;
-        i.token = Some(None);
-        i.invites = None;
-        i.policy = None;
-        i.fresh = None;
-        i.message = Some(Ok(
-            "The access token is forgotten. Delete it in Tailscale's admin \
-                             console too (Settings, Keys) if you won't use it again."
-                .into(),
-        ));
     }
 
     pub(super) fn invite_friend(&mut self) {
@@ -607,8 +609,12 @@ impl Launcher {
                             .child(link("ts-keys", "Make a token", tailscale::KEYS)),
                     )
                     .child(line(
-                        tr("Settings, Keys, Generate access token. It's kept in this computer's keychain and only sent to Tailscale.")
-                            .into(),
+                        if cfg!(target_os = "macos") {
+                            tr("Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.")
+                        } else {
+                            tr("Settings, Keys, Generate access token. It's kept in this computer's keychain and only sent to Tailscale.")
+                        }
+                        .into(),
                     ));
             } else {
                 d = d.child(div().flex().gap(px(8.)).child(machines).child(
@@ -851,10 +857,22 @@ impl Launcher {
         d.child(div().flex().child(
             button("ts-forget", tr("Forget the access token"), Kind::Ghost, &t).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.forget_token();
+                    this.internet.forget_token(account::keychain());
                     cx.notify();
                 }),
             ),
         ))
     }
+}
+
+#[test]
+fn failed_token_deletion_shows_the_error_and_keeps_forget_available() {
+    let dir = tempfile::tempdir().unwrap();
+    // A directory in place of the lock file makes deletion fail.
+    std::fs::create_dir(dir.path().join("secrets.lock")).unwrap();
+    let mut panel = Internet::new();
+    panel.token = Some(Some("saved".into()));
+    panel.forget_token(&account::FileStore::new(dir.path().join("secrets.json")));
+    assert!(matches!(panel.message, Some(Err(_))));
+    assert_eq!(panel.token().as_deref(), Some("saved"));
 }

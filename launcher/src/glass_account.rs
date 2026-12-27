@@ -41,7 +41,15 @@ impl Launcher {
             Some(a) => (
                 Some(a.uuid.clone()),
                 a.name.clone(),
-                (Tone::Live, tr("Microsoft account · online servers too")),
+                match self.auth_status.get(&a.uuid) {
+                    Some(status)
+                        if cfg!(target_os = "macos")
+                            && status.state == account::session::State::SignInRequired =>
+                    {
+                        (Tone::Off, tr(status.label()))
+                    }
+                    _ => (Tone::Live, tr("Microsoft account · online servers too")),
+                },
             ),
             None => (
                 None,

@@ -1,7 +1,7 @@
 //! Microsoft account sign-in (docs/microsoft-account.md): the OAuth device-code flow, then Xbox
 //! Live, XSTS and the Minecraft services, the game ownership check and the profile. Secrets (the
 //! Microsoft refresh token, the Minecraft access token, the last ownership answer) live in the OS
-//! keychain, or in a file only the player can read where there is none; accounts.json keeps only
+//! keychain or a private file (macOS and systems without a keychain); accounts.json keeps only
 //! names and UUIDs. The game gets the session in a file it
 //! reads once (`--session-file`), never on its command line. Tokens never reach logs, errors or
 //! output.
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The keychain service name every secret is stored under.
+/// The service name for credentials in the system keychain.
 pub const SERVICE: &str = "dev.playhorizon.launcher";
 const SCOPE: &str = "XboxLive.signin offline_access";
 pub const NOT_CONFIGURED: &str = "This build of the launcher has no Microsoft sign-in (HORIZON_MSA_CLIENT_ID), so it can't start the game.";
@@ -868,7 +868,7 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError>
     }))
 }
 
-/// What the keychain keeps for one account.
+/// What the launcher saves for one account.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Secrets {
     refresh_token: String,
@@ -1076,8 +1076,7 @@ fn check_with(
 
 // ----- The keychain --------------------------------------------------------------------------------
 
-/// Where secrets are kept: the OS keychain, a file of the launcher's own when there is none, or
-/// memory in tests.
+/// Credential storage in the system keychain, the encrypted file or memory.
 pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
     /// Reads several secrets, in order, from one snapshot where the store can. The default asks
@@ -1098,10 +1097,6 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), String>;
     /// False for memory: secrets are gone when the launcher closes.
     fn persistent(&self) -> bool;
-    /// Whether what [`Self::set`] last took for `key` outlasts the launcher.
-    fn keeps(&self, _key: &str) -> bool {
-        self.persistent()
-    }
     /// Whether `error`, from a call here, only says the answer is still to come (an unlock prompt
     /// left open), not that the store refused.
     fn still_waiting(&self, _error: &str) -> bool {
@@ -1332,11 +1327,11 @@ impl SecretStore for Bounded {
     }
 }
 
-/// The secrets file in the launcher's data folder, when no keychain answers (#5095): many Linux
+/// The secrets file in the launcher's data folder on macOS and when no wallet answers (#5095): many Linux
 /// systems run no Secret Service, and sign-ins would otherwise last one run. One JSON object, key
 /// to secret, encrypted with a key of this computer's ([`seal`]), readable and writable by the
 /// player only (0600 on Unix), replaced whole on every write. A lock file beside it keeps each read-modify-replace whole across every launcher and CLI
-/// process. The keychain takes its secrets back at the first start it answers ([`Layered`]).
+/// process. On Linux and FreeBSD the wallet takes its secrets back when available ([`Layered`]).
 pub struct FileStore {
     path: PathBuf,
 }
@@ -1385,10 +1380,10 @@ impl FileStore {
             return false;
         }
         self.locked(|| {
-            Ok(self
-                .read_snapshot()?
-                .values()
-                .any(|secret| secret != SIGNED_OUT))
+            Ok(self.read_snapshot()?.iter().any(|(key, secret)| {
+                secret != SIGNED_OUT
+                    && (!cfg!(target_os = "macos") || key != crate::tailscale::TOKEN_KEY)
+            }))
         })
         .unwrap_or(false)
     }
@@ -1715,6 +1710,10 @@ impl SecretStore for FileStore {
     fn persistent(&self) -> bool {
         true
     }
+    // Serialize the entire renewal on Mac, including the network call between reads and writes.
+    fn lock_file(&self) -> Option<PathBuf> {
+        Some(self.path.with_file_name("account-session.lock"))
+    }
 }
 
 /// The Secret Service (GNOME Keyring, KWallet) through oo7, as gpui itself uses it.
@@ -1795,20 +1794,16 @@ impl SecretStore for SystemStore {
     }
 }
 
-/// Keychain on macOS, Credential Manager on Windows (the keyring crate). Credential Manager takes at
-/// most 2560 bytes of UTF-16 per item and a sign-in's secrets are longer, so on Windows a secret is
-/// kept in pieces: the first under the account's key, the rest under `key.1`, `key.2`... The
-/// Keychain has no such limit, and every item is a consent prompt for a launcher signature it
-/// doesn't know yet — pieces meant several prompts after every self-update (#4912) — so on macOS a
-/// secret is one item, and pieces an older launcher left fold into it as they are read.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Windows Credential Manager takes at most 2560 bytes of UTF-16 per item. Longer
+/// secrets use the account key for the first piece, then `key.1`, `key.2`, ...
+#[cfg(target_os = "windows")]
 pub struct SystemStore;
 
 /// Bytes of UTF-8 per keychain item: at most twice as many in UTF-16, well under 2560.
 #[cfg(any(target_os = "windows", test))]
 const PIECE: usize = 1000;
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 fn piece_key(key: &str, n: usize) -> String {
     if n == 0 {
         key.to_string()
@@ -1835,7 +1830,7 @@ fn split_secret(mut secret: &str) -> Vec<&str> {
 }
 
 /// One keychain item per key: what a secret's pieces are kept in.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 trait Items {
     fn read(&self, key: &str) -> Result<Option<String>, String>;
     fn write(&self, key: &str, piece: &str) -> Result<(), String>;
@@ -1843,17 +1838,9 @@ trait Items {
     fn remove(&self, key: &str) -> Result<bool, String>;
 }
 
-/// Items that can be looked for without opening them: no consent prompt, and an answer also for an
-/// item this launcher may not read.
-#[cfg(any(target_os = "macos", test))]
-trait SeenItems: Items {
-    fn holds(&self, key: &str) -> Result<bool, String>;
-}
-
 /// Held for the whole of each read, write and removal of a secret, which take several items: a read
-/// beside another thread's write would otherwise find some of the old pieces, or, on macOS, put
-/// them back over the new secret. It is this process's; for another launcher see [`fold`].
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+/// beside another thread's write would otherwise find some of the old pieces.
+#[cfg(any(target_os = "windows", test))]
 fn lock_items() -> std::sync::MutexGuard<'static, ()> {
     static ITEMS: Mutex<()> = Mutex::new(());
     ITEMS.lock().unwrap_or_else(|e| e.into_inner())
@@ -1936,112 +1923,6 @@ fn remove_pieces(items: &dyn Items, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Where a secret waits while its item is made anew ([`set_item`]).
-#[cfg(any(target_os = "macos", test))]
-fn spare_key(key: &str) -> String {
-    format!("{key}.new")
-}
-
-/// One item per key, the whole secret in it (macOS). A secret an older launcher split over `key.1`,
-/// `key.2`, ... reads whole and folds into the one item, so a read touches a single item — and asks
-/// once — from then on. A merged item also reads fine as "piece 0" to launchers that still split.
-/// With no item, the spare [`set_item`] left is the secret.
-#[cfg(any(target_os = "macos", test))]
-fn get_item(items: &dyn SeenItems, key: &str) -> Result<Option<String>, String> {
-    let _items = lock_items();
-    let Some(mut secret) = items.read(key)? else {
-        return match items.read(&spare_key(key))? {
-            Some(secret) => Ok(Some(secret)),
-            // Another launcher may have finished making the item between the two reads.
-            None => items.read(key),
-        };
-    };
-    let mut split = false;
-    for n in 1.. {
-        match items.read(&piece_key(key, n))? {
-            Some(piece) => {
-                secret.push_str(&piece);
-                split = true;
-            }
-            None => break,
-        }
-    }
-    if split {
-        fold(items, key, &secret);
-    }
-    Ok(Some(secret))
-}
-
-/// Puts a secret read from pieces into the one item. Not when it isn't whole: another launcher
-/// process may have removed the last pieces between two reads. Only sign-ins were ever long enough
-/// to split, and they are JSON objects, which don't parse with their end missing.
-#[cfg(any(target_os = "macos", test))]
-fn fold(items: &dyn SeenItems, key: &str, secret: &str) {
-    if serde_json::from_str::<serde::de::IgnoredAny>(secret).is_ok() {
-        let _ = remake_item(items, key, secret);
-    }
-}
-
-/// Makes `key`'s item anew with `secret`, without the `key.1`, `key.2`, ... pieces an older, split
-/// secret left: they would read back as part of this one.
-///
-/// The old item is never read. Another build of the launcher may have written it, and macOS then
-/// refuses the read (every ad hoc signed update is a new app to it): a read before each write made
-/// every new sign-in fail with the same error as the old one (#26207). Nor is it written over, which
-/// macOS allows but which leaves an item neither build can read.
-///
-/// The new secret is stored as the spare before the old item goes, so at every step one of the two
-/// is whole and [`get_item`] finds it. An error means the old secret is still the one kept.
-#[cfg(any(target_os = "macos", test))]
-fn set_item(items: &dyn SeenItems, key: &str, secret: &str) -> Result<(), String> {
-    let _items = lock_items();
-    remake_item(items, key, secret)
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn remake_item(items: &dyn SeenItems, key: &str, secret: &str) -> Result<(), String> {
-    let spare = spare_key(key);
-    let held = items.holds(key)?;
-    if held {
-        items.remove(&spare)?;
-        items.write(&spare, secret)?;
-        if let Err(e) = items.remove(key) {
-            let _ = items.remove(&spare);
-            return Err(e);
-        }
-    }
-    match remove_rest(items, key).and_then(|()| items.write(key, secret)) {
-        Ok(()) => {
-            // Left behind it does no harm: the item is read first, and the next write removes it.
-            let _ = items.remove(&spare);
-            Ok(())
-        }
-        // The spare keeps the new secret until the next write.
-        Err(_) if held => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
-/// Removes `key.1`, `key.2`, ...
-#[cfg(any(target_os = "macos", test))]
-fn remove_rest(items: &dyn SeenItems, key: &str) -> Result<(), String> {
-    for n in 1.. {
-        if !items.remove(&piece_key(key, n))? {
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// Removes `key`'s secret. The spare first: with the item gone it would be read as the secret.
-#[cfg(any(target_os = "macos", test))]
-fn delete_item(items: &dyn SeenItems, key: &str) -> Result<(), String> {
-    let _items = lock_items();
-    items.remove(&spare_key(key))?;
-    items.remove(key)?;
-    remove_rest(items, key)
-}
-
 /// Credential Manager's error 8 (`ERROR_NOT_ENOUGH_MEMORY`) on a write: not the computer's memory,
 /// the player's credential store is full (an undocumented limit of its total size). The Xbox app
 /// and the Minecraft Launcher are known to leave hundreds of items there (#4313, #4366).
@@ -2060,58 +1941,21 @@ fn credential_manager_says(code: u32) -> Option<&'static str> {
     (code == ERROR_NOT_ENOUGH_MEMORY).then_some(CREDENTIAL_MANAGER_FULL)
 }
 
-/// A launcher whose files were replaced or removed while it runs can't create Keychain
-/// credentials. The window shows a restart button beside it ([`needs_launcher_restart`]).
-/// In English, translated where it is shown: the launcher tells it by its text, and the language can
-/// change while it is on screen.
+/// The running launcher was replaced by another build. Offer to restart before sign-in.
 pub const MACOS_LAUNCHER_RESTART: &str = "The launcher was updated while it was running. Restart the launcher, then sign in with Microsoft again.";
-
-/// macOS can't match the running launcher to its signature and refuses to keep a sign-in for it.
-/// What [`ThisRun`] keeps instead, and what the player can do.
-/// In English, as [`MACOS_LAUNCHER_RESTART`].
-pub const MACOS_LAUNCHER_UNVERIFIED: &str = "macOS couldn't verify the launcher, so your sign-in lasts only until you close it. To keep it, restart your Mac and sign in again.";
 
 /// Whether a failed sign-in works again only once the launcher is restarted.
 pub fn needs_launcher_restart(error: &str) -> bool {
     error == MACOS_LAUNCHER_RESTART
 }
 
-/// The saved sign-in is another build's: macOS knows an app without a Developer ID by its exact
-/// build, so each update asks, and a dismissed or wrong password refuses the read (#26207).
-pub fn macos_keychain_refused() -> &'static str {
-    crate::i18n::tr(
-        "macOS didn't let the launcher read your saved sign-in, which can happen after a launcher update. Try again, enter the password that unlocks your Mac (not your Microsoft password) and choose Always Allow. Or sign in with Microsoft again.",
-    )
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn macos_keychain_says(code: i32) -> Option<&'static str> {
-    match code {
-        // CSSM's Unix ENOENT and errSecCSStaticCodeNotFound: the executable is gone.
-        100002 | -67068 => Some(MACOS_LAUNCHER_RESTART),
-        // errSecCSStaticCodeChanged and errSecCSInfoPlistFailed: what macOS finds at the running
-        // launcher's path isn't one whole launcher. Opening it again didn't help the player of
-        // #27130, whose app on disk verified; restarting the Mac did.
-        -67034 | -67030 => Some(MACOS_LAUNCHER_UNVERIFIED),
-        // errSecAuthFailed, whose own text blames a user name or passphrase nobody entered.
-        -25293 => Some(macos_keychain_refused()),
-        _ => None,
-    }
+fn mac_sign_in_again() -> &'static str {
+    crate::i18n::tr("Sign in again because the launcher now saves sign-ins differently on Mac.")
 }
 
 /// The keyring crate's error as the player reads it.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 fn keyring_error(e: keyring::Error) -> String {
-    #[cfg(target_os = "macos")]
-    if let keyring::Error::PlatformFailure(inner) = &e {
-        if let Some(said) = inner
-            .downcast_ref::<security_framework::base::Error>()
-            .and_then(|error| macos_keychain_says(error.code()))
-        {
-            return said.to_string();
-        }
-    }
-    #[cfg(target_os = "windows")]
     if let keyring::Error::PlatformFailure(inner) = &e {
         if let Some(said) = inner
             .downcast_ref::<keyring::windows::Error>()
@@ -2124,10 +1968,10 @@ fn keyring_error(e: keyring::Error) -> String {
 }
 
 /// The OS keychain's items, under [`SERVICE`].
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 struct KeyringItems;
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 impl Items for KeyringItems {
     fn read(&self, key: &str) -> Result<Option<String>, String> {
         match keyring::Entry::new(SERVICE, key).and_then(|e| e.get_password()) {
@@ -2136,22 +1980,11 @@ impl Items for KeyringItems {
             Err(e) => Err(keyring_error(e)),
         }
     }
-    #[cfg(target_os = "windows")]
     fn write(&self, key: &str, piece: &str) -> Result<(), String> {
         keyring::Entry::new(SERVICE, key)
             .and_then(|e| e.set_password(piece))
             .map_err(keyring_error)
     }
-    /// Adds an item, for a key that has none ([`set_item`]). Not through the keyring crate, which
-    /// reads a key's item before it writes or removes one: macOS refuses that read, or asks for the
-    /// player's password, when another build of the launcher made the item (#26207).
-    #[cfg(target_os = "macos")]
-    fn write(&self, key: &str, piece: &str) -> Result<(), String> {
-        user_keychain()
-            .and_then(|keychain| keychain.add_generic_password(SERVICE, key, piece.as_bytes()))
-            .map_err(keychain_error)
-    }
-    #[cfg(target_os = "windows")]
     fn remove(&self, key: &str) -> Result<bool, String> {
         match keyring::Entry::new(SERVICE, key).and_then(|e| e.delete_credential()) {
             Ok(()) => Ok(true),
@@ -2159,84 +1992,16 @@ impl Items for KeyringItems {
             Err(e) => Err(e.to_string()),
         }
     }
-    #[cfg(target_os = "macos")]
-    fn remove(&self, key: &str) -> Result<bool, String> {
-        found(item_search(key).and_then(|search| search.delete()))
-    }
 }
 
-#[cfg(target_os = "macos")]
-impl SeenItems for KeyringItems {
-    fn holds(&self, key: &str) -> Result<bool, String> {
-        found(item_search(key).and_then(|mut search| search.load_attributes(true).search()))
-    }
-}
-
-/// The one keychain every operation here works in, the player's default one: what the keyring crate
-/// reads from. Without naming it, a search or a removal goes through every keychain in the
-/// player's search list, and could reach a copy in another one.
-#[cfg(target_os = "macos")]
-fn user_keychain(
-) -> security_framework::base::Result<security_framework::os::macos::keychain::SecKeychain> {
-    use security_framework::os::macos::keychain::{SecKeychain, SecPreferencesDomain};
-    SecKeychain::default_for_domain(SecPreferencesDomain::User)
-}
-
-/// `key`'s item in [`user_keychain`].
-#[cfg(target_os = "macos")]
-fn item_search(
-    key: &str,
-) -> security_framework::base::Result<security_framework::item::ItemSearchOptions> {
-    use security_framework::item::{ItemClass, ItemSearchOptions};
-    let mut search = ItemSearchOptions::new();
-    search
-        .keychains(&[user_keychain()?])
-        .class(ItemClass::generic_password())
-        .service(SERVICE)
-        .account(key);
-    Ok(search)
-}
-
-/// Whether there was an item to act on.
-#[cfg(target_os = "macos")]
-fn found<T>(answer: security_framework::base::Result<T>) -> Result<bool, String> {
-    const ITEM_NOT_FOUND: i32 = -25300;
-    match answer {
-        Ok(_) => Ok(true),
-        Err(e) if e.code() == ITEM_NOT_FOUND => Ok(false),
-        Err(e) => Err(keychain_error(e)),
-    }
-}
-
-/// A Keychain error as the player reads it.
-#[cfg(target_os = "macos")]
-fn keychain_error(e: security_framework::base::Error) -> String {
-    macos_keychain_says(e.code()).map_or_else(|| e.to_string(), str::to_owned)
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 impl SecretStore for SystemStore {
-    #[cfg(target_os = "macos")]
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        get_item(&KeyringItems, key)
-    }
-    #[cfg(target_os = "windows")]
     fn get(&self, key: &str) -> Result<Option<String>, String> {
         get_pieces(&KeyringItems, key)
     }
-    #[cfg(target_os = "macos")]
-    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
-        set_item(&KeyringItems, key, secret)
-    }
-    #[cfg(target_os = "windows")]
     fn set(&self, key: &str, secret: &str) -> Result<(), String> {
         set_pieces(&KeyringItems, key, secret)
     }
-    #[cfg(target_os = "macos")]
-    fn delete(&self, key: &str) -> Result<(), String> {
-        delete_item(&KeyringItems, key)
-    }
-    #[cfg(target_os = "windows")]
     fn delete(&self, key: &str) -> Result<(), String> {
         delete_pieces(&KeyringItems, key)
     }
@@ -2253,100 +2018,15 @@ pub const NO_KEYCHAIN: &str = "No keychain available: you are signed in until th
 /// What the keychain answered when [`store`] fell back to memory.
 static NO_KEYCHAIN_WHY: OnceLock<String> = OnceLock::new();
 
-/// What the window and the CLI say when the sign-ins of `accounts` last only this run:
-/// [`NO_KEYCHAIN`] and why, or that macOS refused some of them ([`ThisRun`]). None while the
-/// keychain keeps them.
-pub fn no_keychain(accounts: &[Account]) -> Option<String> {
+/// Why sign-ins last only this run, if the store is in memory.
+pub fn no_keychain(_accounts: &[Account]) -> Option<String> {
     if store().persistent() {
-        return this_run_only(store(), accounts);
+        return None;
     }
     Some(match NO_KEYCHAIN_WHY.get() {
         Some(why) => format!("{NO_KEYCHAIN} The keychain said: {why}"),
         None => NO_KEYCHAIN.into(),
     })
-}
-
-/// [`MACOS_LAUNCHER_UNVERIFIED`] when `store` has a sign-in of `accounts` only for this run, after
-/// the names it is about if there are others.
-fn this_run_only(store: &dyn SecretStore, accounts: &[Account]) -> Option<String> {
-    let names: Vec<&str> = accounts
-        .iter()
-        .filter(|a| !store.keeps(&a.uuid))
-        .map(|a| a.name.as_str())
-        .collect();
-    let said = crate::i18n::tr(MACOS_LAUNCHER_UNVERIFIED);
-    match names.len() {
-        0 => None,
-        _ if accounts.len() == 1 => Some(said.into()),
-        _ => Some(format!("{}: {said}", names.join(", "))),
-    }
-}
-
-/// The Keychain, with memory for the sign-ins macOS refuses to keep because it can't verify the
-/// launcher ([`MACOS_LAUNCHER_UNVERIFIED`], #27130): they last until the launcher closes, as
-/// without a keychain, and are never written to disk. Every other refusal stays an error.
-#[cfg(any(target_os = "macos", test))]
-struct ThisRun {
-    keychain: Box<dyn SecretStore>,
-    kept: Mutex<HashMap<String, String>>,
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl ThisRun {
-    fn new(keychain: Box<dyn SecretStore>) -> Self {
-        Self {
-            keychain,
-            kept: Mutex::default(),
-        }
-    }
-    fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.kept.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-impl SecretStore for ThisRun {
-    /// The copy kept here first: the Keychain may still hold the one before it.
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        let kept = self.kept().get(key).cloned();
-        match kept {
-            Some(secret) => Ok(Some(secret)),
-            None => self.keychain.get(key),
-        }
-    }
-    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
-        match self.keychain.set(key, secret) {
-            Ok(()) => {
-                self.kept().remove(key);
-                Ok(())
-            }
-            Err(why) if why == MACOS_LAUNCHER_UNVERIFIED => {
-                self.kept().insert(key.into(), secret.into());
-                Ok(())
-            }
-            Err(why) => Err(why),
-        }
-    }
-    fn delete(&self, key: &str) -> Result<(), String> {
-        self.keychain.delete(key)?;
-        self.kept().remove(key);
-        Ok(())
-    }
-    fn persistent(&self) -> bool {
-        self.keychain.persistent()
-    }
-    fn keeps(&self, key: &str) -> bool {
-        !self.kept().contains_key(key)
-    }
-    fn still_waiting(&self, error: &str) -> bool {
-        self.keychain.still_waiting(error)
-    }
-    fn lock_file(&self) -> Option<PathBuf> {
-        self.keychain.lock_file()
-    }
-    fn operations(&self) -> &Mutex<()> {
-        self.keychain.operations()
-    }
 }
 
 /// What a keychain this run stopped asking answers.
@@ -2618,12 +2298,7 @@ fn keychain_or_why() -> Result<Box<dyn SecretStore>, String> {
     // Unit tests never reach the player's keychain.
     #[cfg(all(
         not(test),
-        any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "macos",
-            target_os = "windows"
-        )
+        any(target_os = "linux", target_os = "freebsd", target_os = "windows")
     ))]
     {
         if std::env::var_os("HORIZON_NO_KEYCHAIN").is_some() {
@@ -2631,25 +2306,18 @@ fn keychain_or_why() -> Result<Box<dyn SecretStore>, String> {
         }
         let keychain = Bounded::new(SystemStore, KEYCHAIN_WAIT);
         keychain.get("probe")?;
-        #[cfg(target_os = "macos")]
-        let keychain = ThisRun::new(Box::new(keychain));
         Ok(Box::new(keychain))
     }
     #[cfg(not(all(
         not(test),
-        any(
-            target_os = "linux",
-            target_os = "freebsd",
-            target_os = "macos",
-            target_os = "windows"
-        )
+        any(target_os = "linux", target_os = "freebsd", target_os = "windows")
     )))]
     Err("This system has no keychain.".into())
 }
 
 /// Microsoft sign-ins. Linux and FreeBSD: the Secret Service with the secrets file beside it
-/// ([`Layered`], #5095). macOS and Windows: the keychain if it answers. Memory with
-/// `HORIZON_NO_KEYCHAIN` (the launcher's own tests) or no keychain on macOS and Windows (said in the
+/// ([`Layered`], #5095). macOS uses only the file. Memory with
+/// `HORIZON_NO_KEYCHAIN` (the launcher's own tests) or no keychain on Windows (said in the
 /// UI with [`no_keychain`]).
 pub fn store() -> &'static dyn SecretStore {
     static STORE: OnceLock<Box<dyn SecretStore>> = OnceLock::new();
@@ -2666,6 +2334,10 @@ pub fn store() -> &'static dyn SecretStore {
                     FileStore::launcher(),
                 ));
             }
+            #[cfg(all(not(test), target_os = "macos"))]
+            if std::env::var_os("HORIZON_NO_KEYCHAIN").is_none() {
+                return Box::new(FileStore::launcher());
+            }
             keychain_or_why().unwrap_or_else(|why| {
                 let _ = NO_KEYCHAIN_WHY.set(why);
                 Box::<MemoryStore>::default()
@@ -2674,9 +2346,8 @@ pub fn store() -> &'static dyn SecretStore {
         .as_ref()
 }
 
-/// Secrets never written to a file of the launcher's own, the Tailscale access token (it
-/// administers the player's whole tailnet): the keychain if it answers, else memory for this run.
-/// [`store`] itself on macOS and Windows, where that is what it is.
+/// Tailscale access token. Linux and FreeBSD keep it out of the fallback file.
+/// On macOS and Windows it uses the same store as sign-ins.
 pub fn keychain() -> &'static dyn SecretStore {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
@@ -2689,11 +2360,13 @@ pub fn keychain() -> &'static dyn SecretStore {
     store()
 }
 
-/// Whether sign-ins sit in the secrets file now, the keychain having refused them (#5095): sign-out
-/// marks alone, or a file that can't be read, don't count.
+/// Whether the file holds sign-ins. Sign-out marks and the Tailscale token don't count.
 pub fn in_secrets_file() -> bool {
-    cfg!(any(target_os = "linux", target_os = "freebsd"))
-        && store().persistent()
+    cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "freebsd"
+    )) && store().persistent()
         && FileStore::launcher().holds_secrets()
 }
 
@@ -2857,7 +2530,7 @@ impl Accounts {
     /// request): what Play needs.
     pub fn has_owner(&self, store: &dyn SecretStore) -> bool {
         // The selected account first: it owning the game ends the search after one account's
-        // item — every account's item read can ask for the keychain (macOS, #4912).
+        // item, without waiting for any other keychain reads.
         let selected = self.selected();
         if let Some(account) = selected {
             if secrets_in(store, &account.uuid).is_some_and(|s| s.owns) {
@@ -3003,27 +2676,14 @@ fn note_unsaved(said: String) {
     }
 }
 
-/// Keeps a renewed sign-in. One the keychain kept until now and `store` has only for this run from
-/// here on is said once ([`take_unsaved`]), with the account's `name`.
-fn keep_renewed(
-    store: &dyn SecretStore,
-    uuid: &str,
-    name: &str,
-    secrets: &str,
-) -> Result<(), String> {
-    let kept = store.keeps(uuid);
-    store.set(uuid, secrets)?;
-    if kept && !store.keeps(uuid) {
-        let said = crate::i18n::tr(MACOS_LAUNCHER_UNVERIFIED);
-        note_unsaved(format!("{name}: {said}"));
-    }
-    Ok(())
-}
-
 fn unsaved_notice(name: &str, error: &str) -> String {
     crate::i18n::trf(
-        "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may \
-         have to sign in again next time.",
+        if cfg!(target_os = "macos") {
+            "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time."
+        } else {
+            "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may \
+         have to sign in again next time."
+        },
         &[("account", name), ("error", error)],
     )
 }
@@ -3097,6 +2757,13 @@ fn launch_inner(
         // Another operation holds the keychain: what this gate learns isn't saved over its own.
         let beside = busy(&operation);
         let read = match kept {
+            // Neither game may fall back to another owner while the selected Mac
+            // account awaits sign-in. Downloads (fresh) may still use any owner.
+            Ok(None) if cfg!(target_os = "macos") && plays && !fresh && store.persistent() => {
+                return Err(NoOwner {
+                    keyring: Some(mac_sign_in_again().into()),
+                });
+            }
             Ok(text) => text.and_then(|s| serde_json::from_str::<Secrets>(&s).ok()),
             Err(why) => {
                 // Not "signed out": the keyring didn't say (#12179). With no owner, the refusal
@@ -3160,7 +2827,7 @@ fn launch_inner(
         if after != before && !beside {
             if let Some(text) = after {
                 // The game still starts; the player hears why the next launch may ask again.
-                if let Err(e) = keep_renewed(store, &account.uuid, &account.name, &text) {
+                if let Err(e) = store.set(&account.uuid, &text) {
                     let said = unsaved_notice(&account.name, &e.to_string());
                     note_unsaved(said.clone());
                     pass.unsaved = Some(said);
@@ -3698,7 +3365,7 @@ fn account_sessions_until(
         // silently stop being offered next launch.
         let after = serde_json::to_string(&secrets).ok();
         if let (true, Some(text)) = (after != before, after) {
-            if let Err(e) = keep_renewed(store, &uuid, &partner_name, &text) {
+            if let Err(e) = store.set(&uuid, &text) {
                 let said = unsaved_notice(&partner_name, &e.to_string());
                 log_line(format_args!("Horizon: {said}"));
                 note_unsaved(said);

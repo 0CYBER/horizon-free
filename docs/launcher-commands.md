@@ -214,7 +214,7 @@ MCP: `account_refresh`.
 
 ## `horizon-launcher account sign-out`
 
-Sign out: the account's tokens leave the keychain (and the secrets file, where it kept them).
+Sign out and remove this account's tokens from the launcher's secrets file on macOS or its credential store on other systems.
 
     horizon-launcher account sign-out <WHO>
 

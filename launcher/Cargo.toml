@@ -96,7 +96,7 @@ cap-fs-ext = "3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 # Microsoft account secrets in the OS keychain: the Secret Service on Linux through oo7 (the same
-# build gpui uses), Keychain and Credential Manager through keyring.
+# build gpui uses), and Windows Credential Manager through keyring.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 # The GPU's texture limit, which caps the pictures made for GPUI's atlas (`pictures::gpu_limit`): the
 # wgpu GPUI itself uses on Linux.
@@ -107,9 +107,6 @@ futures-lite = "2"
 # x11rb GPUI itself uses.
 x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3", features = ["apple-native"] }
-# Decode Keychain OSStatus errors without matching localized error strings (account.rs).
-security-framework = "3"
 # Painting the window's title bar dark or light (titlebar::apply_appearance), and the system's
 # reduced motion (sky::moves): crates already in the lockfile through gpui and wgpu.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSView", "NSWindow", "NSWorkspace"] }

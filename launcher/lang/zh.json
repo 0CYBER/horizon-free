@@ -1949,8 +1949,6 @@
   "its index names build {commit}, not {version}'s": "其索引指向构建 {commit}，而非 {version}",
   "its package doesn't say what it uses": "其包没有说明它使用什么",
   "its release lists no checksum for it": "其发布版本没有为它列出校验和",
-  "macOS couldn't verify the launcher, so your sign-in lasts only until you close it. To keep it, restart your Mac and sign in again.": "macOS 无法验证启动器，因此你的登录只会保留到关闭启动器为止。若要保留登录，请重启 Mac，然后重新登录。",
-  "macOS didn't let the launcher read your saved sign-in, which can happen after a launcher update. Try again, enter the password that unlocks your Mac (not your Microsoft password) and choose Always Allow. Or sign in with Microsoft again.": "macOS 不允许启动器读取你保存的登录信息，启动器更新后可能会出现这种情况。请重试，输入用于解锁 Mac 的密码（不是你的 Microsoft 密码），然后选择“始终允许”。也可以重新使用 Microsoft 登录。",
   "missing SDK assets for build {commit}: {archives}": "构建 {commit} 缺少 SDK 文件：{archives}",
   "missing SDK assets: {archives}": "缺少 SDK 文件：{archives}",
   "mod_api::{path} is no longer exported under that path": "mod_api::{path} 不再通过该路径导出",
@@ -2279,5 +2277,11 @@
   "Expected a folder.": "应为文件夹。",
   "Cannot export this symbolic link or junction.": "无法导出此符号链接或目录联接。",
   "Only regular files and folders can be exported.": "只能导出普通文件和文件夹。",
-  "Finding the mod that stops the build": "正在查找导致构建失败的模组"
+  "Finding the mod that stops the build": "正在查找导致构建失败的模组",
+  "Sign in again because the launcher now saves sign-ins differently on Mac.": "启动器在 Mac 上保存登录信息的方式已更改，请重新登录。",
+  "Reading saved sign-in…": "正在读取已保存的登录信息…",
+  "Could not read the secrets file. Check the launcher folder.": "无法读取凭据文件。请检查启动器文件夹。",
+  "Could not save the sign-in. Check the launcher folder.": "无法保存登录信息。请检查启动器文件夹。",
+  "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "无法将 {account} 更新后的登录信息保存到凭据文件（{error}）。下次可能需要重新登录。",
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "依次选择“设置”、“密钥”、“生成访问令牌”。Horizon 会将令牌保存到加密的凭据文件中，并且只发送给 Tailscale。"
 }

@@ -1773,8 +1773,6 @@
   "magic": "magic",
   "management": "management",
   "minigame": "minigame",
-  "macOS couldn't verify the launcher, so your sign-in lasts only until you close it. To keep it, restart your Mac and sign in again.": "macOS couldn't verify the launcher, so your sign-in lasts only until you close it. To keep it, restart your Mac and sign in again.",
-  "macOS didn't let the launcher read your saved sign-in, which can happen after a launcher update. Try again, enter the password that unlocks your Mac (not your Microsoft password) and choose Always Allow. Or sign in with Microsoft again.": "macOS didn't let the launcher read your saved sign-in, which can happen after a launcher update. Try again, enter the password that unlocks your Mac (not your Microsoft password) and choose Always Allow. Or sign in with Microsoft again.",
   "missing SDK assets for build {commit}: {archives}": "missing SDK assets for build {commit}: {archives}",
   "missing SDK assets: {archives}": "missing SDK assets: {archives}",
   "mobs": "mobs",
@@ -2166,5 +2164,11 @@
   "Expected a folder.": "Expected a folder.",
   "Cannot export this symbolic link or junction.": "Cannot export this symbolic link or junction.",
   "Only regular files and folders can be exported.": "Only regular files and folders can be exported.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Sign in again because the launcher now saves sign-ins differently on Mac.": "Sign in again because the launcher now saves sign-ins differently on Mac.",
+  "Reading saved sign-in…": "Reading saved sign-in…",
+  "Could not read the secrets file. Check the launcher folder.": "Could not read the secrets file. Check the launcher folder.",
+  "Could not save the sign-in. Check the launcher folder.": "Could not save the sign-in. Check the launcher folder.",
+  "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.",
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale."
 }

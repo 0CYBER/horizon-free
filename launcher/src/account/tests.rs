@@ -741,8 +741,11 @@ fn a_renewed_sign_in_the_keychain_refuses_still_plays_and_says_so() {
     let refusing = Refusing(store);
     let pass = launch(&ep, Some("test-client"), &refusing, &mut accounts).unwrap();
     assert_eq!(pass.session.unwrap().1.minecraft_token, "mc-token");
+    #[cfg(not(target_os = "macos"))]
     let said = "Notch's renewed sign-in couldn't be saved in the keychain (the keyring is \
                 locked): you may have to sign in again next time.";
+    #[cfg(target_os = "macos")]
+    let said = "Notch's renewed sign-in couldn't be saved in the secrets file (the keyring is locked). You may have to sign in again next time.";
     assert_eq!(pass.unsaved.as_deref(), Some(said));
     assert_eq!(take_unsaved().as_deref(), Some(said));
     assert_eq!(take_unsaved(), None, "said once");
@@ -1085,10 +1088,8 @@ fn accounts_keep_secrets_in_the_store_only() {
     assert!(!store.persistent());
 }
 
-/// The OS keychain itself: Credential Manager and the Keychain take one secret per item, and a
-/// sign-in's secrets are longer than one item holds. Ignored by default: it writes to the keychain
-/// (a test key, removed again).
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// Credential Manager can require several items for one sign-in. Uses a disposable test key.
+#[cfg(target_os = "windows")]
 #[test]
 #[ignore = "writes to the OS keychain"]
 fn system_keychain_keeps_long_secrets() {
@@ -1136,11 +1137,6 @@ impl Items for FullItems {
         Ok(self.items.lock().unwrap().remove(key).is_some())
     }
 }
-impl SeenItems for FullItems {
-    fn holds(&self, key: &str) -> Result<bool, String> {
-        Ok(self.items.lock().unwrap().contains_key(key))
-    }
-}
 
 #[test]
 fn a_secret_the_keychain_cant_finish_keeps_the_old_one() {
@@ -1175,97 +1171,6 @@ fn a_secret_the_keychain_cant_finish_keeps_the_old_one() {
     assert_eq!(items.items.lock().unwrap().len(), 1);
 }
 
-#[test]
-fn a_split_secret_folds_into_one_item() {
-    // The layout launchers before #4912 wrote, in memory.
-    let items = FullItems {
-        items: Mutex::default(),
-        room: 99,
-    };
-    let secret = format!("{{\"refresh_token\":\"{}\"}}", "s".repeat(2 * PIECE));
-    set_pieces(&items, UUID, &secret).unwrap();
-    assert_eq!(items.items.lock().unwrap().len(), 3);
-    // Without its last piece it isn't written over the others: another launcher is at work on it.
-    let last = items.items.lock().unwrap().remove(&piece_key(UUID, 2));
-    get_item(&items, UUID).unwrap();
-    assert_eq!(items.items.lock().unwrap().len(), 2);
-    items.write(&piece_key(UUID, 2), &last.unwrap()).unwrap();
-    // The first read answers the whole secret and leaves a single item behind.
-    assert_eq!(get_item(&items, UUID).unwrap(), Some(secret.clone()));
-    assert_eq!(items.items.lock().unwrap().len(), 1);
-    assert_eq!(items.read(UUID).unwrap(), Some(secret));
-    // A rewrite stays one item; a shorter secret leaves no pieces behind.
-    set_item(&items, UUID, "short").unwrap();
-    assert_eq!(items.items.lock().unwrap().len(), 1);
-    assert_eq!(get_item(&items, UUID).unwrap(), Some("short".into()));
-    delete_item(&items, UUID).unwrap();
-    assert_eq!(get_item(&items, UUID).unwrap(), None);
-}
-
-/// The first reader to reach the last piece gives the other reader half a second to
-/// finish, which it can't while this one holds the lock.
-struct Interleaved {
-    items: FullItems,
-    waited: std::sync::atomic::AtomicBool,
-    finished: (Mutex<bool>, std::sync::Condvar),
-}
-impl Items for Interleaved {
-    fn read(&self, key: &str) -> Result<Option<String>, String> {
-        if key == piece_key(UUID, 2) && !self.waited.swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            let (finished, told) = &self.finished;
-            let _ = told
-                .wait_timeout_while(
-                    finished.lock().unwrap(),
-                    Duration::from_millis(500),
-                    |finished| !*finished,
-                )
-                .unwrap();
-        }
-        self.items.read(key)
-    }
-    fn write(&self, key: &str, piece: &str) -> Result<(), String> {
-        self.items.write(key, piece)
-    }
-    fn remove(&self, key: &str) -> Result<bool, String> {
-        self.items.remove(key)
-    }
-}
-impl SeenItems for Interleaved {
-    fn holds(&self, key: &str) -> Result<bool, String> {
-        self.items.holds(key)
-    }
-}
-
-#[test]
-fn two_readers_at_the_start_both_get_a_split_sign_in_whole() {
-    let items = Interleaved {
-        items: FullItems {
-            items: Mutex::default(),
-            room: 99,
-        },
-        waited: false.into(),
-        finished: Default::default(),
-    };
-    let secret = format!("{{\"refresh_token\":\"{}\"}}", "s".repeat(2 * PIECE));
-    set_pieces(&items.items, UUID, &secret).unwrap();
-    std::thread::scope(|readers| {
-        for _ in 0..2 {
-            readers.spawn(|| {
-                let read = get_item(&items, UUID).unwrap();
-                *items.finished.0.lock().unwrap() = true;
-                items.finished.1.notify_all();
-                assert!(read.as_ref() == Some(&secret), "a sign-in cut short");
-            });
-        }
-    });
-    assert!(
-        items.items.read(UUID).unwrap() == Some(secret),
-        "kept cut short"
-    );
-    assert_eq!(items.items.items.lock().unwrap().len(), 1);
-}
-
 /// Items that answer `left` removals, then refuse them, as a keychain denying a delete does.
 struct RefusedDeletes {
     items: Mutex<HashMap<String, String>>,
@@ -1289,171 +1194,6 @@ impl Items for RefusedDeletes {
     }
 }
 
-/// A login keychain as macOS keeps it for apps without a Developer ID: an item is readable only by
-/// the build that made it, and any build may remove it (measured on macOS 15 and 26 with two ad hoc
-/// signed builds). Adding an item that is there is an error.
-struct BuildItems<'a> {
-    build: u32,
-    /// The build that made each item, and its secret.
-    items: &'a Mutex<HashMap<String, (u32, String)>>,
-    /// Changes still allowed before `refuses` more are refused.
-    allows: std::cell::Cell<usize>,
-    refuses: std::cell::Cell<usize>,
-}
-impl<'a> BuildItems<'a> {
-    fn new(build: u32, items: &'a Mutex<HashMap<String, (u32, String)>>) -> Self {
-        Self {
-            build,
-            items,
-            allows: usize::MAX.into(),
-            refuses: 0.into(),
-        }
-    }
-    fn change(&self) -> Result<(), String> {
-        if let Some(left) = self.allows.get().checked_sub(1) {
-            self.allows.set(left);
-        } else if let Some(left) = self.refuses.get().checked_sub(1) {
-            self.refuses.set(left);
-            return Err("the keychain refused".into());
-        }
-        Ok(())
-    }
-}
-impl Items for BuildItems<'_> {
-    fn read(&self, key: &str) -> Result<Option<String>, String> {
-        match self.items.lock().unwrap().get(key) {
-            Some((build, _)) if *build != self.build => Err(macos_keychain_refused().into()),
-            item => Ok(item.map(|(_, piece)| piece.clone())),
-        }
-    }
-    fn write(&self, key: &str, piece: &str) -> Result<(), String> {
-        self.change()?;
-        let mut items = self.items.lock().unwrap();
-        if items.contains_key(key) {
-            return Err("the item already exists".into());
-        }
-        items.insert(key.into(), (self.build, piece.into()));
-        Ok(())
-    }
-    fn remove(&self, key: &str) -> Result<bool, String> {
-        self.change()?;
-        Ok(self.items.lock().unwrap().remove(key).is_some())
-    }
-}
-impl SeenItems for BuildItems<'_> {
-    fn holds(&self, key: &str) -> Result<bool, String> {
-        Ok(self.items.lock().unwrap().contains_key(key))
-    }
-}
-
-/// The old build's sign-in "old": in one item, or in the pieces of a launcher from before #4912.
-fn old_sign_in(old: &BuildItems, split: bool) {
-    if split {
-        old.write(UUID, "o").unwrap();
-        old.write(&piece_key(UUID, 1), "l").unwrap();
-        old.write(&piece_key(UUID, 2), "d").unwrap();
-    } else {
-        old.write(UUID, "old").unwrap();
-    }
-}
-
-#[test]
-fn a_new_sign_in_replaces_one_macos_wont_let_an_updated_launcher_read() {
-    for split in [false, true] {
-        let items = Mutex::default();
-        let old = BuildItems::new(1, &items);
-        let updated = BuildItems::new(2, &items);
-        old_sign_in(&old, split);
-        // The refused read is an error, not a missing sign-in, and loses nothing.
-        assert_eq!(
-            get_item(&updated, UUID).unwrap_err(),
-            macos_keychain_refused()
-        );
-        assert_eq!(items.lock().unwrap().len(), if split { 3 } else { 1 });
-        set_item(&updated, UUID, "new").unwrap();
-        assert_eq!(get_item(&updated, UUID).unwrap(), Some("new".into()));
-        assert_eq!(items.lock().unwrap().len(), 1);
-        // Signing out needs no read either.
-        delete_item(&old, UUID).unwrap();
-        assert_eq!(get_item(&updated, UUID).unwrap(), None);
-    }
-}
-
-#[test]
-fn a_keychain_refusing_any_step_of_a_sign_in_never_loses_both_secrets() {
-    // `build` 1 renews its own sign-in, 2 replaces another build's. One refusal, or a keychain
-    // that refuses everything from some step on (it locked meanwhile).
-    for (build, split, refuses, allows) in [1, 2]
-        .into_iter()
-        .flat_map(|build| [false, true].map(|split| (build, split)))
-        .flat_map(|(build, split)| [1, usize::MAX].map(|refuses| (build, split, refuses)))
-        .flat_map(|(build, split, refuses)| {
-            (0..9).map(move |allows| (build, split, refuses, allows))
-        })
-    {
-        let case = format!("build {build}, split {split}, {refuses} refused after {allows}");
-        let items = Mutex::default();
-        let old = BuildItems::new(1, &items);
-        old_sign_in(&old, split);
-        let writer = BuildItems::new(build, &items);
-        writer.allows.set(allows);
-        writer.refuses.set(refuses);
-        match set_item(&writer, UUID, "new") {
-            Ok(()) => assert_eq!(get_item(&writer, UUID), Ok(Some("new".into())), "{case}"),
-            Err(_) => assert_eq!(get_item(&old, UUID), Ok(Some("old".into())), "{case}"),
-        }
-        // Whatever it left behind, the next sign-in and sign-out work.
-        writer.refuses.set(0);
-        set_item(&writer, UUID, "newer").unwrap();
-        assert_eq!(get_item(&writer, UUID), Ok(Some("newer".into())), "{case}");
-        delete_item(&writer, UUID).unwrap();
-        assert_eq!(get_item(&writer, UUID), Ok(None), "{case}");
-    }
-}
-
-#[test]
-fn a_sign_out_the_keychain_refuses_never_brings_an_older_sign_in_back() {
-    let items = Mutex::default();
-    let launcher = BuildItems::new(1, &items);
-    // A sign-in that only got as far as the spare, beside a whole older one.
-    launcher.write(UUID, "current").unwrap();
-    launcher.write(&spare_key(UUID), "stale").unwrap();
-    for allows in 0..3 {
-        launcher.allows.set(allows);
-        launcher.refuses.set(1);
-        assert!(delete_item(&launcher, UUID).is_err());
-        let read = get_item(&launcher, UUID).unwrap();
-        assert!(
-            matches!(read.as_deref(), None | Some("current")),
-            "{read:?}"
-        );
-    }
-    delete_item(&launcher, UUID).unwrap();
-    assert!(items.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_refused_keychain_read_tells_the_player_what_to_do() {
-    struct Refused;
-    impl SecretStore for Refused {
-        fn get(&self, _: &str) -> Result<Option<String>, String> {
-            Err(macos_keychain_refused().into())
-        }
-        fn set(&self, _: &str, _: &str) -> Result<(), String> {
-            unreachable!("a status read writes nothing")
-        }
-        fn delete(&self, _: &str) -> Result<(), String> {
-            unreachable!("a status read removes nothing")
-        }
-        fn persistent(&self) -> bool {
-            true
-        }
-    }
-    let status = session::status(&Refused, UUID);
-    assert_eq!(status.state, session::State::Retry);
-    assert_eq!(status.message, macos_keychain_refused());
-}
-
 #[test]
 fn a_refused_delete_puts_the_split_secret_back() {
     let old = "o".repeat(2 * PIECE + 1);
@@ -1473,7 +1213,7 @@ fn a_refused_delete_puts_the_split_secret_back() {
     assert_eq!(get_pieces(&items, UUID).unwrap(), Some(old));
 }
 
-/// The keys `has_owner` asked for, in order (each read can ask for the keychain on macOS).
+/// The keys `has_owner` asked for, in order.
 struct Reading<'a>(&'a MemoryStore, Mutex<Vec<String>>);
 impl SecretStore for Reading<'_> {
     fn get(&self, key: &str) -> Result<Option<String>, String> {
@@ -1555,122 +1295,6 @@ fn credential_manager_error_8_says_the_store_is_full() {
     assert_eq!(credential_manager_says(1312), None);
 }
 
-#[test]
-fn macos_removed_launcher_errors_request_a_restart_and_new_sign_in() {
-    for code in [100002, -67068] {
-        let said = macos_keychain_says(code).unwrap();
-        assert!(said.contains("Restart the launcher"), "OSStatus {code}");
-        assert!(said.contains("sign in with Microsoft again"));
-        assert!(needs_launcher_restart(said));
-    }
-    assert!(!needs_launcher_restart(macos_keychain_refused()));
-    assert!(!needs_launcher_restart(MACOS_LAUNCHER_UNVERIFIED));
-    for code in [0, 2, -25300, -25291, 100001, 100003, -67061, -67063] {
-        assert_eq!(macos_keychain_says(code), None, "OSStatus {code}");
-    }
-}
-
-/// Refuses writes with the OSStatus in `.1`; 0 takes them.
-struct MacKeychain(std::sync::Arc<MemoryStore>, std::sync::Arc<Mutex<i32>>);
-impl SecretStore for MacKeychain {
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        self.0.get(key)
-    }
-    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
-        match *self.1.lock().unwrap() {
-            0 => self.0.set(key, secret),
-            code => Err(macos_keychain_says(code).unwrap().into()),
-        }
-    }
-    fn delete(&self, key: &str) -> Result<(), String> {
-        self.0.delete(key)
-    }
-    fn persistent(&self) -> bool {
-        true
-    }
-}
-
-/// errSecCSInfoPlistFailed and errSecCSStaticCodeChanged (#27130): the player can play now, and
-/// nothing else the Keychain refuses is taken for that.
-#[test]
-fn a_sign_in_macos_cannot_verify_the_launcher_for_lasts_this_run() {
-    let items = std::sync::Arc::new(MemoryStore::default());
-    let code = std::sync::Arc::new(Mutex::new(0));
-    let store = ThisRun::new(Box::new(MacKeychain(items.clone(), code.clone())));
-    let get = |key: &str| store.get(key).unwrap();
-    store.set("a", "old").unwrap();
-    assert!(store.keeps("a"));
-
-    for refusal in [-67030, -67034] {
-        *code.lock().unwrap() = refusal;
-        store.set("a", "new").unwrap();
-        assert_eq!(get("a").as_deref(), Some("new"));
-        assert_eq!(items.get("a").unwrap().as_deref(), Some("old"));
-        assert!(!store.keeps("a"), "the player is told");
-        assert!(store.keeps("token"), "only about this one");
-        *code.lock().unwrap() = 0;
-        store.set("a", "old").unwrap();
-        assert!(store.keeps("a"), "the Keychain has it again");
-    }
-
-    *code.lock().unwrap() = -67030;
-    store.set("a", "new").unwrap();
-    store.delete("a").unwrap();
-    assert_eq!(get("a"), None, "signed out of both");
-
-    *code.lock().unwrap() = -25293;
-    assert!(store.set("b", "secret").is_err());
-    assert_eq!(get("b"), None);
-}
-
-#[test]
-fn only_the_account_macos_refused_is_said_to_last_this_run() {
-    let code = std::sync::Arc::new(Mutex::new(-67030));
-    let store = ThisRun::new(Box::new(MacKeychain(Default::default(), code.clone())));
-    let alex = Account {
-        uuid: "alex".into(),
-        name: "Alex".into(),
-        ..notch()
-    };
-    store.set(&alex.uuid, "secret").unwrap();
-    *code.lock().unwrap() = 0;
-    store.set(UUID, "secret").unwrap();
-    assert_eq!(this_run_only(&store, &[notch()]), None);
-    let said = this_run_only(&store, &[notch(), alex.clone()]).unwrap();
-    assert!(said.starts_with("Alex: "), "{said}");
-    assert!(this_run_only(&store, &[alex]).is_some());
-}
-
-/// A sign-in the Keychain had, renewed while macOS can't verify the launcher.
-#[test]
-fn a_renewal_that_lasts_only_this_run_is_said_once() {
-    let _guard = unsaved_guard();
-    let _ = take_unsaved();
-    let (_, ep) = mock(|_| {});
-    let items = std::sync::Arc::new(MemoryStore::default());
-    signed_in(&items, &secrets("old-token", true));
-    let code = std::sync::Arc::new(Mutex::new(-67030));
-    let store = ThisRun::new(Box::new(MacKeychain(items, code)));
-    let status = session::refresh_with(&ep, Some("test-client"), &store, &notch(), &nowhere());
-    assert_eq!(status.state, session::State::Ready);
-    let said = take_unsaved().expect("the player is told");
-    assert!(said.contains("lasts only until you close it"), "{said}");
-    // The next renewal starts from the renewed token, not the one still in the Keychain.
-    let kept = secrets_in(&store, UUID).unwrap();
-    assert_eq!(kept.refresh_token, "ms-refresh-2");
-    keep_renewed(&store, UUID, "Notch", "renewed again").unwrap();
-    assert_eq!(take_unsaved(), None, "said once");
-    // Two accounts at once are both named.
-    for name in ["Alex", "Steve"] {
-        keep_renewed(&store, name, name, "renewed").unwrap();
-    }
-    let said = take_unsaved().unwrap();
-    assert!(
-        said.contains("Alex: ") && said.contains("Steve: "),
-        "{said}"
-    );
-}
-
 /// `account refresh` ends right after, and a renewed sign-in only in its memory with it.
 #[test]
 fn a_command_is_not_ready_with_a_sign_in_nobody_can_use_after_it() {
@@ -1688,58 +1312,6 @@ fn a_command_is_not_ready_with_a_sign_in_nobody_can_use_after_it() {
     assert_eq!(needs.message, "before\nAlex: not kept");
     let kept = status(session::State::Ready).after_this_process(None);
     assert_eq!(kept.state, session::State::Ready);
-}
-
-/// Play renews the sign-in, then the game doesn't start.
-#[test]
-fn a_launch_that_fails_still_says_the_sign_in_lasts_only_this_run() {
-    let _guard = unsaved_guard();
-    let _ = take_unsaved();
-    let (_, ep) = mock(|_| {});
-    let items = std::sync::Arc::new(MemoryStore::default());
-    let stale = Secrets {
-        minecraft_expires_at: now() + 60,
-        ..secrets("old-token", true)
-    };
-    let mut accounts = signed_in(&items, &stale);
-    let code = std::sync::Arc::new(Mutex::new(-67030));
-    let store = ThisRun::new(Box::new(MacKeychain(items, code)));
-    launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
-    let said = with_unsaved(Some("The game's files are missing.".into())).unwrap();
-    assert!(
-        said.starts_with("The game's files are missing.\n"),
-        "{said}"
-    );
-    assert!(said.contains("lasts only until you close it"), "{said}");
-    let next = with_unsaved(Some("Another error.".into()));
-    assert_eq!(next.as_deref(), Some("Another error."), "said once");
-}
-
-/// Constructs native errors, without creating or reading any Keychain entry.
-#[cfg(target_os = "macos")]
-#[test]
-fn only_the_typed_macos_removed_executable_failure_gets_the_restart_message() {
-    let failure = |code| {
-        keyring::Error::PlatformFailure(Box::new(security_framework::base::Error::from_code(code)))
-    };
-    assert_eq!(keyring_error(failure(100002)), MACOS_LAUNCHER_RESTART);
-    assert_eq!(keyring_error(failure(-67030)), MACOS_LAUNCHER_UNVERIFIED);
-    assert_eq!(keyring_error(failure(-25293)), macos_keychain_refused());
-    for code in [-25300, -25291, 100003] {
-        let error = failure(code);
-        let original = error.to_string();
-        assert_ne!(original, MACOS_LAUNCHER_RESTART);
-        assert_eq!(keyring_error(error), original);
-    }
-    let unrelated = keyring::Error::PlatformFailure(Box::new(std::io::Error::other(
-        "OSStatus 100002: unrelated provider",
-    )));
-    let original = unrelated.to_string();
-    assert_eq!(keyring_error(unrelated), original, "not a string match");
-    assert_eq!(
-        keyring_error(keyring::Error::NoEntry),
-        keyring::Error::NoEntry.to_string()
-    );
 }
 
 #[test]
@@ -1897,7 +1469,8 @@ fn the_secrets_file_keeps_sign_ins_across_starts() {
         [
             "account-secrets.json",
             "account-secrets.key",
-            "account-secrets.lock"
+            "account-secrets.lock",
+            "account-session.lock",
         ]
     );
     // Signing the last account out removes the file.
@@ -3036,7 +2609,7 @@ fn a_late_answer_waits_for_a_read_not_given_up_on_yet() {
 
 #[test]
 fn only_the_wallet_counts_late_answers_and_keeps_a_late_refusal() {
-    // The macOS and Windows keychains, and the Tailscale token's: each call stands alone there.
+    // The Windows keychain, and the Tailscale token's: each call stands alone there.
     let keychain = Arc::new(Prompts::default());
     let run = Bounded::new(SharedPrompts(keychain.clone()), SILENT_WAIT);
     let before = late_answers();
@@ -4659,4 +4232,99 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
             .count(),
         2
     );
+}
+
+mod mac_file {
+    use super::*;
+    use session::State;
+
+    #[test]
+    fn sign_in_and_renewal_survive_a_new_build_without_keychain() {
+        let path = secrets_file("mac-update");
+        let store = FileStore::new(path.clone());
+        let token = crate::tailscale::TOKEN_KEY;
+        assert_eq!(store.get(token), Ok(None));
+        let mut accounts = Accounts::default();
+        accounts
+            .add(&store, notch(), &secrets("first", true))
+            .unwrap();
+        store.set(token, "api-token").unwrap();
+        let next = FileStore::new(path.clone());
+        assert_eq!(session::status(&next, UUID).state, State::Ready);
+        assert_eq!(next.get(token).unwrap().as_deref(), Some("api-token"));
+        let (_, ep) = mock(|_| {});
+        assert_eq!(
+            session::refresh_with(&ep, Some("test-client"), &next, &notch(), &nowhere()).state,
+            State::Ready
+        );
+        assert_eq!(
+            secrets_in(&store, UUID).unwrap().minecraft_token,
+            "mc-token"
+        );
+        next.delete(token).unwrap();
+        accounts.remove(&next, UUID).unwrap();
+        assert_eq!(store.get(UUID), Ok(None));
+        assert_eq!(store.get(token), Ok(None));
+        remove_secrets_dir(&path);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn listed_account_without_a_file_entry_needs_its_own_sign_in() {
+        let path = secrets_file("mac-missing");
+        let store = FileStore::new(path.clone());
+        let mut accounts = signed_in(&MemoryStore::default(), &secrets("old", true));
+        let status = &session::statuses(&store, &[UUID.into()])[0];
+        assert_eq!(status.state, State::SignInRequired);
+        assert_eq!(
+            status.message,
+            "Sign in again because the launcher now saves sign-ins differently on Mac."
+        );
+        assert!(!accounts.has_owner(&store));
+        let ep = offline();
+        assert_eq!(
+            launch_for_game(&ep, None, &store, &mut accounts)
+                .unwrap_err()
+                .to_string(),
+            status.message
+        );
+        let other = Account {
+            uuid: "other".into(),
+            name: "Alex".into(),
+            ..notch()
+        };
+        accounts
+            .add(&store, other, &secrets("other", true))
+            .unwrap();
+        accounts.play_as(UUID).unwrap();
+        assert!(accounts.has_owner(&store));
+        assert_eq!(
+            launch_as(&ep, None, &store, &mut accounts, UUID).unwrap_err(),
+            status.message
+        );
+        assert_eq!(
+            java_player_with(&ep, None, &store, &mut accounts).unwrap_err(),
+            status.message
+        );
+        accounts
+            .add(
+                &store,
+                notch(),
+                &Secrets {
+                    owns_checked_at: now(),
+                    ..secrets("new", true)
+                },
+            )
+            .unwrap();
+        let next = FileStore::new(path.clone());
+        assert_eq!(accounts.accounts.len(), 2);
+        assert_eq!(session::status(&next, UUID).state, State::Ready);
+        let session = launch_for_game(&ep, None, &next, &mut accounts)
+            .unwrap()
+            .session
+            .unwrap();
+        assert_eq!(session.0.uuid, UUID);
+        assert_eq!(session.1.minecraft_token, "new");
+        remove_secrets_dir(&path);
+    }
 }

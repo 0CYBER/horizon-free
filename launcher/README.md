@@ -106,7 +106,8 @@ The opening, then Play ([clip](docs/opening.webm)):
   installed and signed in (with Install, Sign in and Check again; signing in is always yours, in
   Tailscale's own app or page), shows this computer's Tailscale name and address with **Copy**,
   and invites a friend to this one computer: in the admin console, or here with an access token
-  you make there (kept in the system keychain), which also lists invitations with Withdraw /
+  you make there. Horizon saves the token in its encrypted secrets file on macOS and uses the
+  system keychain elsewhere. The panel also lists invitations with Withdraw /
   Stop sharing and offers **Limit them to Minecraft**: when your tailnet has Tailscale's default
   access controls, one click changes them so friends you share with reach only the server's
   port (Remove the limit undoes it); custom access controls are never rewritten, the page gives
@@ -558,14 +559,20 @@ microsoft.com/link, and the launcher checks that the account owns the game. It a
 Play, with the token renewal; with no network the last answer stands, and a "doesn't own" blocks
 at once. The account that plays must own the game itself, and it plays online-mode servers under
 your own name and skin, LAN and offline-mode servers too. The game binary started directly (`horizon-client`,
-`horizon-ctl launch`), the harnesses and the servers don't go through this check. Tokens live in the system keychain (Keychain,
-Credential Manager, or the Secret Service on Linux), never in a log or the command line;
-`accounts.json` in the data folder keeps only names and UUIDs. On Linux without a keychain they go
-to `account-secrets.json` in the data folder, encrypted and readable by you only, and back to the keychain once it
-answers; on macOS and Windows without one you stay signed in until the launcher closes. The
-Tailscale access token never goes to that file: without a keychain it lasts until the launcher
-closes. When the game starts, it gets the session in a private file it
-deletes as soon as it has read it. Sign out removes the tokens.
+`horizon-ctl launch`), the harnesses and the servers don't go through this check. The launcher keeps tokens
+out of logs, command lines and `accounts.json`. The game gets its session in a private file it
+deletes as soon as it has read it.
+
+- **Mac** — If your account used Keychain, choose **Sign in again** in Settings → Accounts once
+  for each account. Enter your Tailscale token again if you use it. Later updates keep both in
+  the encrypted `account-secrets.json` in the launcher data folder. It and `account-secrets.key`
+  have mode 0600. Programs running as you and anyone with a backup of both files can read the
+  credentials. Sign out removes the saved sign-in from the file. Horizon leaves old Keychain
+  entries untouched, so older versions may still have access.
+- **Windows** uses Credential Manager. **Linux and FreeBSD** use Secret Service. If it is
+  unavailable, Microsoft sign-ins stay in the encrypted file until the wallet answers again.
+  Without a keychain, Windows sign-ins and the Tailscale token on these systems last only
+  until the launcher closes.
 
 Sign-in needs Horizon's own Azure app registration: its client ID is built in from
 `HORIZON_MSA_CLIENT_ID` (and `HORIZON_MSA_CLIENT_ID` at run time overrides it; empty = not

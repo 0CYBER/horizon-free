@@ -90,8 +90,8 @@ possible; the launcher just doesn't offer it on its own.
   launchers"), and Sign in, which shows
   the device code on the same screen. It comes back whenever Play is refused; Not now closes it,
   and Home keeps a Sign in row (`launcher/src/owner_page.rs`).
-- **The answer lives with the tokens.** Each account's keychain item keeps the last answer
-  (`owns`), so accounts.json can't say yes. Where there is no keychain the answer sits in the
+- **The answer lives with the tokens.** Each account’s saved sign-in keeps the last answer
+  (`owns`), so accounts.json can't say yes. On macOS or where there is no keychain the answer sits in the
   secrets file with the tokens; a player can edit that file, as they can write keychain items with
   `secret-tool` or Keychain Access. With no network (or a sign-in that can't be renewed) the
   last answer stands: being offline never blocks a player who passed before, and the game starts
@@ -133,22 +133,23 @@ game. An older answer, or a token that needs renewing, is asked at Play as befor
 is the same one the offline rule already allows (with no network the last answer stands), shortened
 to a day when the services can be reached; the CLI's `play` uses it too. A refused
 refresh token (`invalid_grant`) asks the player to sign in again. Several accounts can be signed in;
-one is selected. "Sign out" deletes the account's secrets from the keychain.
+one is selected. "Sign out" removes the account's saved secrets.
 
 ## Token storage
 
-- Secrets (the Microsoft refresh token, the Minecraft access token and its expiry, the last
-  ownership answer) go to the OS
-  keychain, one item per account: Keychain on macOS, Credential Manager on Windows, the Secret
-  Service (GNOME Keyring, KWallet) on Linux. Service name `dev.playhorizon.launcher`, account = the
-  Minecraft UUID. Credential Manager takes at most 2560 bytes per item, which the secrets of a sign-in
-  exceed: on Windows a longer secret is split over the items `<uuid>`, `<uuid>.1`, `<uuid>.2`... The
-  Keychain has no such limit, and every item is a consent prompt for a launcher signature it doesn't
-  know yet, so on macOS a secret is one item (#4912); pieces older launchers left fold into it on the
-  first read, and launchers that still split read a merged item as its first piece. A write or a
-  clean-up delete the store refuses puts the old secret back: on Windows new pieces in front of old
-  ones would read back as no secret, and the account would be signed out at the next start; on macOS
-  a merged item beside leftover pieces would read as a longer secret that doesn't parse.
+- Windows, Linux and FreeBSD store the Microsoft refresh token, Minecraft access token and expiry,
+  and last ownership answer under service `dev.playhorizon.launcher` and the Minecraft UUID.
+  Windows Credential Manager takes at most 2560 bytes per item. Longer secrets use `<uuid>`,
+  `<uuid>.1`, `<uuid>.2`, etc. Linux and FreeBSD use Secret Service (GNOME Keyring, KWallet).
+- macOS uses only the encrypted `account-secrets.json` described below for Microsoft sign-ins and
+  the Tailscale API access token. Ad hoc signatures change with updates, so trying to open old
+  Keychain entries could prompt the player again. The launcher leaves those entries untouched,
+  including on sign-out. Older versions can still use them. Choose **Sign in again** for each
+  listed account and enter the Tailscale token again once. Later updates use the same file.
+  On a typical Mac there is no machine ID in the paths checked by the launcher. A Time Machine
+  backup or cloud copy of the folder can contain both the secrets and the key to read them.
+  Other programs running as the same user can read both files. The Tailscale token grants
+  administrative access to the tailnet.
 - **Windows: "Windows Credential Manager is full" (Windows error 8, #4313, #4366).** Credential
   Manager refuses every new item with `ERROR_NOT_ENOUGH_MEMORY` once the player's store reaches an
   undocumented total size, whatever the item's size; it is not the computer's memory. The Xbox app
@@ -184,17 +185,11 @@ one is selected. "Sign out" deletes the account's secrets from the keychain.
   hands the keychain what the file kept, one secret at a time up to the first it refuses; the rest
   stays in the file, which goes once it is empty. Signing out while the keychain is away leaves an empty entry for the
   account, which hides the keychain's copy until it can be deleted. A broken file is an error naming
-  only its line and column, never what it holds. Only sign-ins go there: the Tailscale access token
+  only its line and column, never what it holds. On these systems only sign-ins go there. The Tailscale access token
   (Internet servers) administers the player's whole tailnet, so without a keychain it stays in
   memory for the run (`account::keychain`). MCP's `account_list` says `secrets_file: true` while
   the file holds a sign-in (sign-out marks alone, or a file that can't be read, don't count).
-- macOS refusing a write because it can't match the running launcher to its signature (OSStatus
-  -67030 or -67034, #27130): that sign-in stays in memory for the run and the launcher says so. The
-  Keychain checks the program and the `Info.plist` it finds at the process's path, so a launcher
-  copied out of its bundle, or one whose two files are of different versions there, gets -67030.
-  A command ends right after, so `account sign-in` fails with the reason and `account refresh` says
-  `retry` instead of `ready`.
-- No keychain on macOS or Windows, or `HORIZON_NO_KEYCHAIN` (the launcher's own tests): secrets
+- No keychain on Windows, or `HORIZON_NO_KEYCHAIN` (the launcher's own tests): secrets
   stay in memory for the run, and the launcher says "No keychain available: you are signed in until
   the launcher closes".
 - Tokens never appear in logs, errors, `horizon-launcher` CLI output, MCP results or crash reports.
@@ -223,8 +218,8 @@ needs attention; callers inspect `state` rather than treating transport success 
 session. Inspection, refresh and sign-out run off the window's drawing thread. Credential
 operations are serialized in-process and between launchers using the same launcher data folder.
 
-The reusable `account::session` API has no GPUI dependency. The launcher handles keychain reads
-and browser sign-in. Account commands do not export session files. Play hands sessions to the
+The reusable `account::session` API has no GPUI dependency. The launcher reads saved sign-ins
+and handles browser sign-in. Account commands do not export session files. Play hands sessions to the
 game as it starts, including sessions for splitscreen players. To use a renewed session in a
 running game, restart the game through the launcher.
 
@@ -239,7 +234,7 @@ under `profile-heads/` in launcher data. Changing the skin invalidates that imag
 image uses the UUID's default skin from installed resources, or a neutral placeholder when
 those resources are absent. The cache contains public images, never authentication tokens.
 
-Account operations report the actual stage: waiting for account access, reading the keychain,
+Account operations report the actual stage: waiting for account access, reading the saved sign-in,
 renewing the Microsoft sign-in, Xbox Live, getting a Minecraft session, checking ownership,
 loading the profile, and saving. A browser flow separately says it is waiting for the player.
 Progress is public metadata and does not expose credentials through the UI or MCP.
