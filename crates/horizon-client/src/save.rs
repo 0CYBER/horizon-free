@@ -4750,16 +4750,20 @@ impl SaveDir {
             .is_ok_and(|pending| !pending.contains_key(&(Folder::Region, x, z)));
         let mut root = None;
         if written && self.backend.is_none() {
-            root = read_region_file(&self.root, &self.regions, "region", x, z, |record| {
+            let read = read_region_file(&self.root, &self.regions, "region", x, z, |record| {
                 record.nbt_entries(Limits::saved(), &["DataVersion", "structures"])
-            })
-            .ok()
-            .flatten()
-            // An older record's fixes read the whole of it.
-            .filter(|root| {
-                number(root.tag.get("DataVersion"))
-                    .is_some_and(|version| version >= i64::from(WORLD_DATA_VERSION))
             });
+            root = match read {
+                // Not saved: nothing for `raw_chunk` to look up again.
+                Ok(None) => return None,
+                // An older record's fixes read the whole of it.
+                Ok(root) => root.filter(|root| {
+                    number(root.tag.get("DataVersion"))
+                        .is_some_and(|version| version >= i64::from(WORLD_DATA_VERSION))
+                }),
+                // `raw_chunk` reads it again and reports the failure.
+                Err(_) => None,
+            };
         }
         let mut root = root.or_else(|| self.raw_chunk(x, z))?;
         match root.tag.get_mut("structures")?.get_mut("starts")? {

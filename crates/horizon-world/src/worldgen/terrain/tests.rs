@@ -636,7 +636,7 @@ fn fill_air_section_matches_single_writes() {
     let mut taken = chunk();
     taken.set_block_raw(32, 5, -16, BlockStateId(2)).unwrap();
     assert!(!taken.fill_air_section(0, &[2; 4096]));
-    assert!(!taken.fill_air_section(8, &[2; 4096]));
+    assert!(!chunk().fill_air_section(8, &[2; 4096]));
     assert!(!taken.fill_air_section(320, &[2; 4096]));
     assert!(!taken.fill_air_section(16, &[4; 4096]));
     assert_eq!(taken.block(32, 16, -16), BlockStateId(0));

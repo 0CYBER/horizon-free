@@ -7964,7 +7964,11 @@ fn a_world_left_before_its_spawn_was_found_has_none() {
 fn saved_starts_are_the_whole_records() {
     use super::*;
     let world = tempfile::tempdir().unwrap();
-    let save = SaveDir::new(world.path().into(), LevelShape::OVERWORLD);
+    // Only a dimension's folder has its older records upgraded.
+    let save = SaveDir::new(
+        dimension_dir(world.path(), "minecraft:overworld"),
+        LevelShape::OVERWORLD,
+    );
     let record = |version: Option<i32>, structures: Option<Tag>| {
         let mut root = Compound::new();
         if let Some(version) = version {
@@ -7990,6 +7994,9 @@ fn saved_starts_are_the_whole_records() {
         ("starts", Tag::compound([("minecraft:mineshaft", start)])),
     ]);
     let empty = Tag::compound([("starts", Tag::Compound(Compound::new()))]);
+    // 1.18.2 (2975) gave the starts their configured names: `fortress` was the key before.
+    let fortress = Tag::compound([("id", Tag::String("fortress".into()))]);
+    let old = Tag::compound([("starts", Tag::compound([("fortress", fortress)]))]);
     let whole = |x: i32| match save.raw_chunk(x, 0)?.tag.get("structures")?.get("starts")? {
         Tag::Compound(starts) => Some(starts.clone()),
         _ => None,
@@ -8002,6 +8009,7 @@ fn saved_starts_are_the_whole_records() {
         record(Some(current), Some(Tag::Int(1))),
         record(Some(current - 1), Some(structures.clone())),
         record(None, Some(structures.clone())),
+        record(Some(2900), Some(old)),
     ];
     let count = records.len() as i32;
     let records = (0..).map(|x| (x, 0)).zip(records.map(Some)).collect();
@@ -8012,6 +8020,14 @@ fn saved_starts_are_the_whole_records() {
     assert_eq!(save.saved_starts(0, 0).map(|starts| starts.len()), Some(1));
     assert_eq!(save.saved_starts(1, 0).map(|starts| starts.len()), Some(0));
     assert_eq!(save.saved_starts(4, 0).map(|starts| starts.len()), Some(1));
+    let upgraded = save.saved_starts(6, 0).unwrap();
+    assert_eq!(
+        upgraded
+            .keys()
+            .map(|k| k.to_string_lossy())
+            .collect::<Vec<_>>(),
+        ["minecraft:fortress"]
+    );
     assert_eq!(save.saved_starts(count, 0), None);
 
     // A newer record not yet in the region file is the one read.

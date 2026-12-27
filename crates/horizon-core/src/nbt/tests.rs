@@ -298,6 +298,31 @@ fn writer_depth_counts_the_synthetic_layer_a_mixed_list_adds() {
         }
     }
 }
+/// A list past the node limit is refused at its length, read or skipped, not after walking up to
+/// the limit.
+#[test]
+fn a_skipped_list_past_the_node_limit_is_refused_at_its_length() {
+    // {a: [{}, {}, {}, {}, {}]}
+    let mut bytes = vec![10, 0, 0, 9, 0, 1, b'a', 10, 0, 0, 0, 5];
+    let header = bytes.len();
+    bytes.extend([0; 6]);
+    let limits = |max_nodes| Limits {
+        max_nodes,
+        ..Limits::default()
+    };
+    let skipped = |limits| {
+        let mut file = Cursor::file(&bytes, limits)?.expect("a compound root");
+        let (_, id) = file.next_key()?.expect("one entry");
+        file.skip(id, 1)
+    };
+    let refused = skipped(limits(4)).unwrap_err();
+    assert_eq!(
+        (refused.offset, refused.reason),
+        (header, "node limit exceeded")
+    );
+    assert_eq!(read_named(&bytes, limits(4)).unwrap_err(), refused);
+    assert_eq!(skipped(limits(64)), Ok(()));
+}
 #[test]
 fn malformed_lengths_truncation_limits_and_utf_are_rejected() {
     for data in [

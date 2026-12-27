@@ -805,12 +805,7 @@ impl<'a> Reader<'a, '_> {
             }
             8 => self.skip_string()?,
             9 => {
-                let element_id = self.byte()?;
-                let len = self.count(0)?;
-                if len > 0 && (element_id == 0 || element_id > 12) {
-                    return Err(self.error("invalid list element type"));
-                }
-                self.list_fits(element_id, len)?;
+                let (element_id, len) = self.list_header()?;
                 for _ in 0..len {
                     self.skip(element_id, depth + 1)?;
                 }
