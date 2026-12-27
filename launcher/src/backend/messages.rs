@@ -58,7 +58,7 @@ pub enum Msg {
     /// Boxed: two releases, the largest message by far.
     Updates(Result<Box<Updates>, String>),
     LauncherProgress(f32),
-    LauncherUpdated(Result<Option<Staged>, String>),
+    LauncherUpdated(Result<Option<PendingUpdate>, String>),
     /// The restarted launcher could not start, and why.
     LauncherRestartFailed(String),
     /// `reuse_prepared_everywhere` prepared these versions.

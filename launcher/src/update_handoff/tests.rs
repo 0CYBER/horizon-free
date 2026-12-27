@@ -151,28 +151,86 @@ fn the_installer_reads_the_command_line_the_window_gives_it() {
     );
 }
 
+fn pending(work: &Path) -> (PendingUpdate, PathBuf) {
+    let mut payload = PathBuf::new();
+    let update = PendingUpdate::prepare(work, |dir| {
+        payload = dir.join("download.zip");
+        fs::write(&payload, NEW_LAUNCHER).unwrap();
+        Ok(Staged {
+            payload: payload.clone(),
+            ..staged()
+        })
+    })
+    .unwrap();
+    (update, payload)
+}
+
+#[test]
+fn closing_the_receiver_before_or_after_send_removes_the_stage() {
+    let work = tempfile::tempdir().unwrap();
+    for before_send in [true, false] {
+        let (update, payload) = pending(work.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let msg = backend::Msg::LauncherUpdated(Ok(Some(update)));
+        if before_send {
+            drop(rx);
+            let _ = tx.send(msg);
+        } else {
+            tx.send(msg).unwrap();
+            assert!(payload.exists());
+            drop(rx);
+        }
+        assert!(!payload.parent().unwrap().exists());
+    }
+}
+
+#[test]
+fn only_a_successful_installer_spawn_keeps_the_stage() {
+    let work = tempfile::tempdir().unwrap();
+    let (failed, payload) = pending(work.path());
+    let result = failed.hand_over(|_| {
+        Command::new(work.path().join("missing-installer"))
+            .status()
+            .map(drop)
+            .map_err(|e| e.to_string())
+    });
+    assert!(result.is_err());
+    assert!(!payload.parent().unwrap().exists());
+
+    let (update, payload) = pending(work.path());
+    update.hand_over(|_| Ok(())).unwrap();
+    assert_eq!(fs::read(payload).unwrap(), NEW_LAUNCHER);
+}
+
 /// Closing installs a staged update, without the restart, only where this copy replaces
 /// itself; elsewhere it is dropped. A data move drops it before the window quits.
 #[test]
 fn closing_installs_a_staged_update_only_where_the_launcher_updates_itself() {
-    assert_eq!(close_with(None, true), Close::Nothing);
-    assert_eq!(close_with(Some(staged()), true), Close::Install(staged()));
+    let work = tempfile::tempdir().unwrap();
+    let (install, payload) = pending(work.path());
+    let install = close_with(Some(install), true).unwrap();
+    assert!(payload.exists());
+    drop(install);
     let args = installer_args(&staged(), false, os(&["play"]));
     assert!(!args.iter().any(|a| a == RESTART));
     assert_eq!(parse(args, "abc".into()).unwrap().restart, None);
-    assert_eq!(close_with(Some(staged()), false), Close::Drop(staged()));
+    let (discard, payload) = pending(work.path());
+    assert!(close_with(Some(discard), false).is_none());
+    assert!(!payload.parent().unwrap().exists());
     assert!(installs_when(true, false));
     for (allowed, package_managed) in [(false, false), (true, true), (false, true)] {
         assert!(!installs_when(allowed, package_managed));
     }
     // The data move: `forget` empties what the close would hand over.
-    set_pending(Some(Staged {
-        payload: std::env::temp_dir().join("horizon-no-stage"),
-        ..staged()
-    }));
+    let (old, old_payload) = pending(work.path());
+    set_pending(Some(old));
+    let (new, payload) = pending(work.path());
+    set_pending(Some(new));
+    assert!(!old_payload.exists());
+    assert!(payload.exists());
     forget();
-    let left = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
-    assert_eq!(close_with(left, true), Close::Nothing);
+    assert!(!payload.parent().unwrap().exists());
+    assert!(PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_none());
 }
 
 fn env_of(cmd: &Command, name: &str) -> Option<Option<String>> {
