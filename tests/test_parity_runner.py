@@ -27,6 +27,50 @@ def untimed(line):
 
 
 class ParityRunnerTests(unittest.TestCase):
+    def test_overlapping_checkpoints_publish_only_complete_files(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+                parity, STATE_DIR=Path(tmp), STATE=Path(tmp, "state.json")):
+            other = {"harnesses": {}, "hashes": {"other": 1}}
+
+            class Overlap(dict):
+                def __iter__(self):
+                    # The second save completes while the first is still writing its records.
+                    parity.save_state(other)
+                    return super().__iter__()
+
+            first = {"harnesses": Overlap(food={"status": "pass", "dependencies": ["a.rs"]}), "hashes": {}}
+            parity.save_state(first, {})
+            self.assertEqual(parity.load_state(), first)
+            with self.assertRaises(TypeError):
+                parity.save_state({"harnesses": Overlap(food={"status": object()})}, {})
+            self.assertEqual(parity.load_state(), other)
+            self.assertEqual(list(Path(tmp).iterdir()), [parity.STATE])
+
+    def test_checkpoints_include_edited_dependencies_and_diagnostic_retries(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+                parity, STATE_DIR=Path(tmp), STATE=Path(tmp, "state.json")):
+            record = {"status": "pass", "dependencies": ["a.rs", "b.rs"], "tests": [["--lib"]]}
+            state = {"harnesses": {"alias": {}, "é": record}, "hashes": {}}
+            encoded = {}
+
+            def checkpoint():
+                parity.save_state(state, encoded)
+                self.assertEqual(parity.load_state(), state)
+
+            checkpoint()
+            record["dependencies"][0] = 'new "path".rs'
+            checkpoint()
+            record["tests"][0].append("--locked")
+            checkpoint()
+            record.update(status="fail", retry_status="pass", oracle_reuse=False)
+            state["hashes"]["b.rs"] = [[1, 2], "digest"]
+            del state["harnesses"]["alias"]
+            checkpoint()
+            del record["dependencies"]
+            checkpoint()
+            record["dependencies"] = []
+            checkpoint()
+
     def test_dep_info_keeps_escaped_spaces(self):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / "probe"

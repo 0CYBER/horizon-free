@@ -169,12 +169,60 @@ def load_state():
     return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"harnesses": {}, "hashes": {}}
 
 
-def save_state(state):
+def checkpoint_json(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
+
+def checkpoint_record(record, previous):
+    """Reuse the encoding only while every path and all other fields still match.
+
+    A trace can hold thousands of path strings. Copy the list so in-place edits invalidate it too.
+    Encode the small remainder afresh because even a diagnostic retry can change nested fields.
+    """
+    fields = record.copy()
+    paths = fields.pop("dependencies", None)
+    if not isinstance(paths, list):
+        return None, None, checkpoint_json(record)
+    metadata = checkpoint_json(fields)
+    if previous and previous[0] == paths and previous[1] == metadata:
+        return previous
+    return paths.copy(), metadata, checkpoint_json(record)
+
+
+def save_state(state, encoded=None):
+    """Replace the entire checkpoint after each result. Keep encoded records only during a batch."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = STATE.with_suffix(".tmp")
-    # This checkpoint includes every previous trace and is rewritten after each harness.
-    temporary.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True))
-    temporary.replace(STATE)
+    # A simultaneous --list or --status can also save. Give each writer a private file
+    # so another writer cannot publish it while we are still streaming records.
+    stream = tempfile.NamedTemporaryFile(dir=STATE_DIR, prefix="state-", suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            write_checkpoint(stream, state, encoded)
+        temporary.replace(STATE)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_checkpoint(stream, state, encoded):
+    # Stream one object at a time instead of making another full copy of the state.
+    def write_object(mapping, write_value):
+        stream.write(b"{")
+        for index, key in enumerate(sorted(mapping)):
+            if index:
+                stream.write(b",")
+            stream.write(checkpoint_json(key) + b":")
+            write_value(key, mapping[key])
+        stream.write(b"}")
+    def write_record(name, record):
+        encoded[name] = checkpoint_record(record, encoded.get(name))
+        stream.write(encoded[name][2])
+    def write_field(key, value):
+        if key == "harnesses" and encoded is not None:
+            write_object(value, write_record)
+        else:
+            stream.write(checkpoint_json(value))
+    write_object(state, write_field)
 
 
 class Hasher:
@@ -2203,6 +2251,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
     queue = sorted((name if index == 1 else f"{name}~{index}" for name in selected for index in range(1, rounds.get(name, 1) + 1)),
                    key=lambda label: (-records.get(harness_of(label), {}).get("seconds", 1e9), label))
     results, retried, busy, done = {}, set(), {}, {}
+    encoded = {}
     retry_status, cleared_reuse = {}, set()
     home = {}  # where a harness's first round ran: its later rounds run there too, reusing its oracle results
     started_all = time.monotonic()
@@ -2262,7 +2311,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                     results[name]["retry_status"] = retry_status[name]
                     if passed:
                         results[name]["oracle_reuse"] = False
-                    save_state(state)
+                    save_state(state, encoded)
                 continue
             if name in second_chance:
                 # Diagnostic second run for a known flaky harness: never replaces the failure with a pass.
@@ -2271,7 +2320,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 retry_status[name] = "pass" if passed else "fail"
                 results[name]["retried"] = "known flaky"
                 results[name]["retry_status"] = retry_status[name]
-                save_state(state)
+                save_state(state, encoded)
                 continue
             prev_status = records.get(name, {}).get("status")
             flaky_retry = rounds.get(name, 1) == 1 and base_name(name) in known_flaky
@@ -2321,7 +2370,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 if target == name:
                     records.pop(alias, None)
             results[name] = record
-            save_state(state)
+            save_state(state, encoded)
             publish(name, record)
     return results, time.monotonic() - started_all
 
