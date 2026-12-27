@@ -2671,6 +2671,13 @@ impl Game<'_> {
                     .push((s.id, s.join_seq(), tag));
             }
         }
+        let stored_or_random = |id: u32| {
+            self.persist
+                .uuids
+                .get(&id)
+                .copied()
+                .unwrap_or_else(random_uuid)
+        };
         for f in &self.item_frames {
             let (lo, hi) = f.bounds();
             let at = Vec3::new(
@@ -2679,12 +2686,7 @@ impl Game<'_> {
                 (lo[2] + hi[2]) / 2.0,
             );
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = self
-                    .persist
-                    .uuids
-                    .get(&f.id)
-                    .copied()
-                    .unwrap_or_else(random_uuid);
+                let uuid = stored_or_random(f.id);
                 let mut tag = entity_nbt::item_frame_to_nbt(f, uuid, self.persist.raw.get(&f.id));
                 write_attachments(&mut tag, f.id, &self.entity_attachments);
                 roots
@@ -2695,12 +2697,7 @@ impl Game<'_> {
         }
         for c in &self.cushions {
             if keys.contains(&self.world.chunks.canonical(chunk_of(c.position))) {
-                let uuid = self
-                    .persist
-                    .uuids
-                    .get(&c.id)
-                    .copied()
-                    .unwrap_or_else(random_uuid);
+                let uuid = stored_or_random(c.id);
                 let mut tag = entity_nbt::cushion_to_nbt(c, uuid, self.persist.raw.get(&c.id));
                 write_attachments(&mut tag, c.id, &self.entity_attachments);
                 roots
@@ -2712,12 +2709,7 @@ impl Game<'_> {
         for p in &self.paintings {
             let at = painting_center(p);
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = self
-                    .persist
-                    .uuids
-                    .get(&p.id)
-                    .copied()
-                    .unwrap_or_else(random_uuid);
+                let uuid = stored_or_random(p.id);
                 let mut tag = entity_nbt::painting_to_nbt(p, uuid, self.persist.raw.get(&p.id));
                 write_attachments(&mut tag, p.id, &self.entity_attachments);
                 roots
@@ -2729,12 +2721,7 @@ impl Game<'_> {
         for f in &self.fangs.list {
             let at = Vec3::new(f.pos[0], f.pos[1], f.pos[2]);
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = self
-                    .persist
-                    .uuids
-                    .get(&f.id)
-                    .copied()
-                    .unwrap_or_else(random_uuid);
+                let uuid = stored_or_random(f.id);
                 let mut tag = self.fangs_to_nbt(f, uuid);
                 write_attachments(&mut tag, f.id, &self.entity_attachments);
                 roots
@@ -2751,12 +2738,7 @@ impl Game<'_> {
             if c.potion.is_none() || !keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
                 continue;
             }
-            let uuid = self
-                .persist
-                .uuids
-                .get(&c.id)
-                .copied()
-                .unwrap_or_else(random_uuid);
+            let uuid = stored_or_random(c.id);
             let mut tag = super::potions::potion_cloud_to_nbt(c, uuid, self.persist.raw.get(&c.id));
             write_attachments(&mut tag, c.id, &self.entity_attachments);
             roots
@@ -2769,12 +2751,7 @@ impl Game<'_> {
             if keys.contains(&self.world.chunks.canonical(chunk_of(o.position)))
                 && o.kind.as_str() != "minecraft:leash_knot"
             {
-                let uuid = self
-                    .persist
-                    .uuids
-                    .get(&o.id)
-                    .copied()
-                    .unwrap_or_else(random_uuid);
+                let uuid = stored_or_random(o.id);
                 let tag = if super::general::quarantined_kind(&o.kind)
                     && let Some(raw) = self.persist.raw.get(&o.id)
                 {

@@ -549,10 +549,7 @@ impl Store {
         let mut changed = false;
         for (uuid, generation) in tombstones {
             if self.tombstones_absent_at_open.contains(&(uuid, generation))
-                && !self
-                    .data
-                    .join(format!("horizon_carrier_{uuid:032x}-{generation}.nbt"))
-                    .exists()
+                && !self.carrier_path(uuid, generation).exists()
             {
                 self.journal.tombstones.retain(|t| *t != (uuid, generation));
                 changed = true;
