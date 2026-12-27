@@ -2033,33 +2033,15 @@ impl Behaviours {
     /// ([`Ticks::begin_handling_tick`]).
     pub fn tick_scheduled<L: LevelAccess + ?Sized>(&self, level: &mut L, ticks: &mut Ticks) {
         let time = level.game_time();
-        {
-            let level_ref: &L = level;
-            if ticks
-                .blocks
-                .begin_tick(time, 65536, |chunk: ChunkPos| {
-                    level_ref.is_ticking_chunk(chunk)
-                })
-                .is_err()
-            {
-                return;
-            }
+        if !Self::scheduled_begin_at(level, ticks, false, time) {
+            return;
         }
         while let Ok(Some(tick)) = ticks.blocks.next_tick() {
             self.sim(level, ticks).run_due_block_tick(tick);
         }
         let _ = ticks.blocks.finish_tick();
-        {
-            let level_ref: &L = level;
-            if ticks
-                .fluids
-                .begin_tick(time, 65536, |chunk: ChunkPos| {
-                    level_ref.is_ticking_chunk(chunk)
-                })
-                .is_err()
-            {
-                return;
-            }
+        if !Self::scheduled_begin_at(level, ticks, true, time) {
+            return;
         }
         while let Ok(Some(tick)) = ticks.fluids.next_tick() {
             self.dispatch_due_fluid_tick(level, ticks, tick, |b, level, ticks, pos, _| {
@@ -2081,17 +2063,22 @@ impl Behaviours {
         ticks: &mut Ticks,
         fluids: bool,
     ) -> bool {
-        let time = level.game_time();
-        let level_ref: &L = level;
+        Self::scheduled_begin_at(level, ticks, fluids, level.game_time())
+    }
+
+    fn scheduled_begin_at<L: LevelAccess + ?Sized>(
+        level: &L,
+        ticks: &mut Ticks,
+        fluids: bool,
+        time: i64,
+    ) -> bool {
         let queue = if fluids {
             &mut ticks.fluids
         } else {
             &mut ticks.blocks
         };
         queue
-            .begin_tick(time, 65536, |chunk: ChunkPos| {
-                level_ref.is_ticking_chunk(chunk)
-            })
+            .begin_tick(time, 65536, |chunk: ChunkPos| level.is_ticking_chunk(chunk))
             .is_ok()
     }
     /// Run the next due tick; false when none is left.
