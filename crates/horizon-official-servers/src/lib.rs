@@ -86,13 +86,13 @@ pub fn add_official_server(game_dir: &Path) -> std::io::Result<()> {
     }
     let file = game_dir.join("servers.dat");
     let _guard = servers::lock();
-    let mut list = servers::load(&file);
+    let mut list = servers::ServerList::load_for_update(&file)?;
     let previous = horizon_addresses::OFFICIAL_SERVER_PREVIOUS;
-    if move_official(&mut list, address, previous) {
-        servers::save(&file, &list)?;
-    }
-    if offered.is_none()
+    if move_official(&mut list.shown, address, previous) {
+        list.save()?;
+    } else if offered.is_none()
         && !list
+            .shown
             .iter()
             .any(|s| address_key(&s.ip) == address_key(address))
     {
@@ -262,6 +262,12 @@ mod tests {
             servers::save(&file, list).unwrap();
             std::fs::write(&marker, "horizon.bunchy7s.dev\n").unwrap();
         };
+        // An unreadable list must not advance the marker and lose the migration.
+        offered_before(&[]);
+        std::fs::write(&file, b"not nbt").unwrap();
+        assert!(add_official_server(&dir).is_err());
+        assert_eq!(std::fs::read(&marker).unwrap(), b"horizon.bunchy7s.dev\n");
+        assert_eq!(std::fs::read(&file).unwrap(), b"not nbt");
         // The old address under the player's own name and spelling: moved, name and place kept.
         let mut old = ServerEntry::new("Our SMP", "Horizon.Bunchy7s.dev:25565");
         old.icon = Some("AAAA".into());

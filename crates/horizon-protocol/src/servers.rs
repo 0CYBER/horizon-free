@@ -84,13 +84,17 @@ pub fn load(path: &Path) -> Vec<ServerEntry> {
 /// ServerList.load: the shown entries (`serverList`) and the hidden ones
 /// (`hiddenServerList`, `hidden` set), each in the file's order.
 pub fn load_all(path: &Path) -> (Vec<ServerEntry>, Vec<ServerEntry>) {
-    let (mut shown, mut hidden) = (Vec::new(), Vec::new());
     let Ok(bytes) = std::fs::read(path) else {
-        return (shown, hidden);
+        return Default::default();
     };
     let Ok((root, _)) = nbt::read_named(&bytes, nbt::Limits::default()) else {
-        return (shown, hidden);
+        return Default::default();
     };
+    entries(&root)
+}
+
+fn entries(root: &NamedTag) -> (Vec<ServerEntry>, Vec<ServerEntry>) {
+    let (mut shown, mut hidden) = (Vec::new(), Vec::new());
     if let Some(Tag::List(list)) = root.tag.get("servers") {
         for t in list {
             let Some(entry) = ServerEntry::from_tag(t) else {
@@ -113,10 +117,74 @@ pub fn load_all(path: &Path) -> (Vec<ServerEntry>, Vec<ServerEntry>) {
     }
     (shown, hidden)
 }
+
+/// Only a missing file starts a new list. Never rewrite a partial display
+/// result (including a well-formed NBT tree with unreadable server rows).
+fn read_for_update(path: &Path) -> std::io::Result<NamedTag> {
+    use std::io::{Error, ErrorKind};
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Ok(NamedTag {
+                name: JavaString::from(""),
+                tag: Tag::compound([("servers", Tag::List(Vec::new()))]),
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let (root, used) = nbt::read_named(&bytes, nbt::Limits::default())
+        .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    let Some(Tag::List(list)) = root.tag.get("servers") else {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "servers.dat has no server list",
+        ));
+    };
+    if used != bytes.len()
+        || list
+            .iter()
+            .any(|t| !matches!(t.get("ip"), Some(Tag::String(_))))
+    {
+        return Err(Error::new(ErrorKind::InvalidData, "invalid servers.dat"));
+    }
+    Ok(root)
+}
+
+/// A checked snapshot to modify under [`lock`], including direct joins.
+pub struct ServerList<'a> {
+    path: &'a Path,
+    pub shown: Vec<ServerEntry>,
+    pub hidden: Vec<ServerEntry>,
+}
+
+impl<'a> ServerList<'a> {
+    pub fn load_for_update(path: &'a Path) -> std::io::Result<Self> {
+        let (shown, hidden) = entries(&read_for_update(path)?);
+        Ok(Self {
+            path,
+            shown,
+            hidden,
+        })
+    }
+
+    pub fn save(self) -> std::io::Result<()> {
+        write_all(self.path, &self.shown, &self.hidden)
+    }
+
+    pub fn save_shown(self, servers: &[ServerEntry]) -> std::io::Result<()> {
+        write_all(self.path, servers, &self.hidden)
+    }
+
+    pub fn add_hidden(mut self, entry: ServerEntry) -> std::io::Result<()> {
+        self.hidden.insert(0, entry);
+        self.hidden.truncate(16);
+        self.save()
+    }
+}
+
 /// ServerList.save for the shown entries, keeping the hidden ones the file has.
 pub fn save(path: &Path, servers: &[ServerEntry]) -> std::io::Result<()> {
-    let (_, hidden) = load_all(path);
-    save_all(path, servers, &hidden)
+    ServerList::load_for_update(path)?.save_shown(servers)
 }
 /// ServerList.save: the shown entries with `hidden: false`, then the hidden
 /// ones with `hidden: true`, written to a temporary file, then replaced.
@@ -125,6 +193,11 @@ pub fn save_all(
     servers: &[ServerEntry],
     hidden: &[ServerEntry],
 ) -> std::io::Result<()> {
+    read_for_update(path)?;
+    write_all(path, servers, hidden)
+}
+
+fn write_all(path: &Path, servers: &[ServerEntry], hidden: &[ServerEntry]) -> std::io::Result<()> {
     let flagged = |entry: &ServerEntry, flag: bool| {
         let mut tag = entry.to_tag();
         if let Tag::Compound(c) = &mut tag {
@@ -146,30 +219,25 @@ pub fn save_all(
 /// ServerList.add(server, true): a hidden entry goes first, and only the 16
 /// newest hidden entries are kept (`MAX_HIDDEN_SERVERS`); then saved.
 pub fn add_hidden(path: &Path, entry: ServerEntry) -> std::io::Result<()> {
-    let (shown, mut hidden) = load_all(path);
-    hidden.insert(0, entry);
-    hidden.truncate(16);
-    save_all(path, &shown, &hidden)
+    ServerList::load_for_update(path)?.add_hidden(entry)
 }
 /// Puts `entry` first, keeping every other entry and field as the file has them (the hidden
 /// ones too). A file that is there but can't be read is left as it is.
 pub fn prepend(path: &Path, entry: &ServerEntry) -> std::io::Result<()> {
-    insert(path, entry, |_| None)
+    let mut root = read_for_update(path)?;
+    let Some(Tag::List(list)) = root.tag.get_mut("servers") else {
+        unreachable!("validated server list")
+    };
+    list.insert(0, entry.to_tag());
+    write(path, &root)
 }
 /// Removes every entry `matches` accepts (given its name and address), keeping the other
 /// entries and every field as the file has them (the hidden ones too). Whether any went; a
 /// missing file has none, and the file is only written when something went.
 pub fn remove_where(path: &Path, matches: impl Fn(&str, &str) -> bool) -> std::io::Result<bool> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
-    };
-    let mut root = nbt::read_named(&bytes, nbt::Limits::default())
-        .map_err(std::io::Error::other)?
-        .0;
+    let mut root = read_for_update(path)?;
     let Some(Tag::List(list)) = root.tag.get_mut("servers") else {
-        return Ok(false);
+        unreachable!("validated server list")
     };
     let text = |t: &Tag, key: &str| match t.get(key) {
         Some(Tag::String(s)) => s.to_string_lossy(),
@@ -182,39 +250,6 @@ pub fn remove_where(path: &Path, matches: impl Fn(&str, &str) -> bool) -> std::i
     }
     write(path, &root)?;
     Ok(true)
-}
-/// Inserts `entry` at the index `at` picks in the file's list (`None`: first).
-fn insert(
-    path: &Path,
-    entry: &ServerEntry,
-    at: impl Fn(&[Tag]) -> Option<usize>,
-) -> std::io::Result<()> {
-    let mut root = match std::fs::read(path) {
-        Ok(bytes) => {
-            nbt::read_named(&bytes, nbt::Limits::default())
-                .map_err(std::io::Error::other)?
-                .0
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => NamedTag {
-            name: JavaString::from(""),
-            tag: Tag::Compound(Default::default()),
-        },
-        Err(e) => return Err(e),
-    };
-    let Tag::Compound(top) = &mut root.tag else {
-        return Err(std::io::Error::other("servers.dat is not a compound"));
-    };
-    match top
-        .entry(JavaString::from("servers"))
-        .or_insert_with(|| Tag::List(Vec::new()))
-    {
-        Tag::List(list) => {
-            let index = at(list).unwrap_or(0);
-            list.insert(index, entry.to_tag());
-        }
-        _ => return Err(std::io::Error::other("servers.dat has no server list")),
-    }
-    write(path, &root)
 }
 fn write(path: &Path, root: &NamedTag) -> std::io::Result<()> {
     let bytes = nbt::write_named(root, nbt::Limits::default()).map_err(std::io::Error::other)?;
@@ -900,6 +935,53 @@ mod tests {
             nbt::read_named(&std::fs::read(&path).unwrap(), nbt::Limits::default()).unwrap();
         assert_eq!(root.name, JavaString::from(""));
         assert!(matches!(root.tag.get("servers"), Some(Tag::List(l)) if l.len() == 2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn server_list_mutations_require_a_complete_read() {
+        let dir = std::env::temp_dir().join(format!("horizon-checked-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.dat");
+        let entry = ServerEntry::new("Mine", "example.org");
+        let rejected = || {
+            assert!(save(&path, &[]).is_err());
+            assert!(save_all(&path, &[], &[]).is_err());
+            assert!(add_hidden(&path, entry.clone()).is_err());
+            assert!(prepend(&path, &entry).is_err());
+            assert!(remove_where(&path, |_, _| true).is_err());
+        };
+
+        // A directory gives a real read error even with elevated permissions.
+        std::fs::create_dir(&path).unwrap();
+        rejected();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"not nbt").unwrap();
+        assert!(load(&path).is_empty());
+        rejected();
+        assert_eq!(std::fs::read(&path).unwrap(), b"not nbt");
+
+        // A displayable subset isn't a safe basis for a rewrite either.
+        for servers in [
+            Tag::Int(1),
+            Tag::List(vec![entry.to_tag(), Tag::compound([("ip", Tag::Int(1))])]),
+        ] {
+            let root = NamedTag {
+                name: JavaString::from(""),
+                tag: Tag::compound([("servers", servers)]),
+            };
+            write(&path, &root).unwrap();
+            let original = std::fs::read(&path).unwrap();
+            rejected();
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
+        assert_eq!(load(&path), std::slice::from_ref(&entry));
+
+        std::fs::remove_file(&path).unwrap();
+        add_hidden(&path, entry.clone()).unwrap();
+        let shown = ServerEntry::new("Other", "localhost");
+        save(&path, std::slice::from_ref(&shown)).unwrap();
+        assert_eq!(load_all(&path), (vec![shown], vec![entry]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

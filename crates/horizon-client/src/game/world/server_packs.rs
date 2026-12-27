@@ -357,11 +357,19 @@ fn save_server_pack_setting(
     setting: Option<bool>,
 ) {
     let _guard = servers::lock();
-    let (mut list, mut hidden) = servers::load_all(servers_file);
-    if let Some(accept) = setting {
-        save_pack_setting(&mut list, &mut hidden, server_name, address, Some(accept));
-    }
-    if let Err(e) = servers::save_all(servers_file, &list, &hidden) {
+    let result = servers::ServerList::load_for_update(servers_file).and_then(|mut list| {
+        if let Some(accept) = setting {
+            save_pack_setting(
+                &mut list.shown,
+                &mut list.hidden,
+                server_name,
+                address,
+                Some(accept),
+            );
+        }
+        list.save()
+    });
+    if let Err(e) = result {
         log::warn!("Horizon: could not save {}: {e}", servers_file.display());
     }
 }
@@ -925,6 +933,17 @@ mod tests {
         assert_eq!(shown[0].accept_textures, Some(false));
         assert_eq!(shown[1].accept_textures, Some(true));
         assert_eq!(shown[2].accept_textures, Some(false));
+    }
+
+    #[test]
+    fn server_list_corruption_survives_pack_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("servers.dat");
+        std::fs::write(&file, b"not nbt").unwrap();
+        for setting in [None, Some(true), Some(false)] {
+            save_server_pack_setting(&file, None, "example.org", setting);
+            assert_eq!(std::fs::read(&file).unwrap(), b"not nbt");
+        }
     }
 
     #[test]
