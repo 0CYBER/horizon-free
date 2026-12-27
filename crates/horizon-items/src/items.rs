@@ -4559,6 +4559,13 @@ mod tests {
     use horizon_core::random::LegacyRandom;
     use serde_json::json;
 
+    fn empty_loot_inputs() -> (Items, horizon_world::chunk::BlockProperties) {
+        (
+            Items::for_tests(HashMap::new()),
+            horizon_world::chunk::BlockProperties::new(),
+        )
+    }
+
     /// `BinomialDistributionGenerator.getIntUnsafe` reads `n` as an int: a uniform 0 to 1 is `Mth.nextInt`'s,
     /// which gives both. A chance of 1 makes every trial count, so the result is `n`.
     #[test]
@@ -5951,8 +5958,7 @@ mod tests {
     /// `IntValueCheck` and `FloatValueCheck` test a number against a range.
     #[test]
     fn value_checks_test_their_range() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         for (condition, holds) in [
             (
                 json!({"type":"minecraft:int_value_check","value":3,"test":3}),
@@ -6046,8 +6052,7 @@ mod tests {
 
     #[test]
     fn location_context_keeps_unbound_and_unsupported_legacy_behavior() {
-        let items = Items::for_tests(HashMap::new());
-        let properties = horizon_world::chunk::BlockProperties::new();
+        let (items, properties) = empty_loot_inputs();
         let condition = json!({"type":"minecraft:location_check","predicate":{"block":{"blocks":"minecraft:stone"}}});
         let table = json!({"pools":[{"rolls":1,"condition":condition,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]});
         let unbound = ctx(&items, None, &properties, "minecraft:stone");
@@ -6072,8 +6077,7 @@ mod tests {
     /// requires a block entity, but a nonempty matcher does.
     #[test]
     fn match_block_empty_components_need_no_block_entity() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         assert!(items.matches_block_state(
             &json!({"blocks":"minecraft:stone","components":{}}),
             "minecraft:stone",
@@ -6096,8 +6100,7 @@ mod tests {
     /// entity does not carry, does not match.
     #[test]
     fn match_block_reads_the_block_entity_components() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let collected = || {
             horizon_core::nbt::parse_snbt(
                 r#"{"minecraft:container":[{slot:4,item:{id:"minecraft:stone",count:5}}],"minecraft:custom_name":"Loot"}"#,
@@ -6143,8 +6146,7 @@ mod tests {
     /// other value stays exact.
     #[test]
     fn match_block_custom_data_json_and_snbt_decode_alike() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let matched = |collected: &str, custom_data: Value| {
             let place = LootPlace {
                 block_entity_components: Some(horizon_core::nbt::parse_snbt(collected).unwrap().0),
@@ -6329,8 +6331,7 @@ mod tests {
     /// and fails too.
     #[test]
     fn an_unclaimed_condition_of_a_mods_kind_fails() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = |condition: Value| {
             json!({"pools":[{"rolls":1,"entries":[
                 {"type":"minecraft:item","name":"minecraft:stone","condition":condition}]}]})
@@ -6352,8 +6353,7 @@ mod tests {
     /// through the conversion the block-drop path uses.
     #[test]
     fn a_mod_function_changes_the_stack_the_items_engine_drops() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut random = LegacyRandom::new(7);
         let block = ctx(&items, None, &props, "minecraft:stone");
         let native = block.native_loot_context(&mut random);
@@ -6481,8 +6481,7 @@ mod tests {
     /// trip through the loot engine's stack changes nothing.
     #[test]
     fn a_mod_function_that_changes_nothing_keeps_the_stacks_form() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut random = LegacyRandom::new(7);
         let block = ctx(&items, None, &props, "minecraft:stone");
         let native = block.native_loot_context(&mut random);
@@ -6507,8 +6506,7 @@ mod tests {
     /// none. The hook is unclaimed here, so the drop keeps its count.
     #[test]
     fn a_mod_function_kind_reaches_the_items_engines_roll() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let vanilla = json!({"pools":[{"rolls":1,"entries":[
             {"type":"minecraft:item","name":"minecraft:stone"}]}]});
         let modded = json!({"pools":[{"rolls":1,"entries":[
@@ -6535,8 +6533,7 @@ mod tests {
     /// A pool's functions run on each stack a `dynamic` entry emits.
     #[test]
     fn functions_run_on_each_dynamic_drop() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,
             "modifier":{"type":"minecraft:set_count","count":1,"add":true},
             "entries":[{"type":"minecraft:dynamic","name":"minecraft:sherds"}]}]});
@@ -6566,8 +6563,7 @@ mod tests {
 
     #[test]
     fn fortune_silk_touch_and_looting() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut pick = ItemStack::new("minecraft:diamond_pickaxe", 1);
         pick.enchant("minecraft:fortune", 3);
         let ore = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:alternatives","children":[
@@ -6638,8 +6634,7 @@ mod tests {
 
     #[test]
     fn set_potion_gives_the_potion_its_contents() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:splash_potion",
             "modifier":{"type":"minecraft:set_potion","id":"minecraft:fire_resistance"}}]}]});
         let drops = ctx(&items, None, &props, "").evaluate(&table, &mut LegacyRandom::new(1));
@@ -6670,8 +6665,7 @@ mod tests {
     /// no player at all; a level left alone rolls as if nobody were asked.
     #[test]
     fn the_answered_level_drives_a_kills_count_and_chance() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let reads = std::cell::RefCell::new(Vec::new());
         let levels = |_: &mut LegacyRandom, id: &str, level: u32| {
             reads.borrow_mut().push((id.to_owned(), level));
@@ -6716,8 +6710,7 @@ mod tests {
     /// A draw the answer makes on the roll's random is a draw of the roll.
     #[test]
     fn a_kills_answer_draws_on_the_rolls_own_random() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let drawing = |random: &mut LegacyRandom, _: &str, level: u32| {
             random.next_int();
             level
@@ -6737,8 +6730,7 @@ mod tests {
     /// A mod may answer any level, and it counts as `MAX_LOOT_LEVEL`.
     #[test]
     fn a_kills_largest_level_counts_as_the_most_a_table_reads() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let huge = |_: &mut LegacyRandom, _: &str, _: u32| u32::MAX;
         let context = LootContext {
             entity_levels: Some(&huge),
@@ -6756,8 +6748,7 @@ mod tests {
 
     #[test]
     fn unrelated_entity_reader_does_not_ask_the_block_listener() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let reads = std::cell::Cell::new(0);
         let levels = |_: &str, _: u32| {
             reads.set(reads.get() + 1);
@@ -6781,8 +6772,7 @@ mod tests {
 
     #[test]
     fn unrelated_block_reader_does_not_ask_the_entity_listener() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let reads = std::cell::Cell::new(0);
         let levels = |_: &mut LegacyRandom, _: &str, _: u32| {
             reads.set(reads.get() + 1);
@@ -6805,8 +6795,7 @@ mod tests {
     /// use; the tool keeps its own, and the table's draws stay the formula's.
     #[test]
     fn a_game_level_replaces_the_tools_in_a_block_table() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut pick = ItemStack::new("minecraft:iron_pickaxe", 1);
         pick.enchant("minecraft:fortune", 1);
         let reads = std::cell::RefCell::new(Vec::new());
@@ -6847,8 +6836,7 @@ mod tests {
     /// up to there, so its loop stays short.
     #[test]
     fn the_largest_level_counts_as_the_most_a_table_reads() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let levels = |_: &mut LegacyRandom, _: &str, _: u32| u32::MAX;
         let context = LootContext {
             block_levels: Some(&levels),
@@ -6882,8 +6870,7 @@ mod tests {
     /// draws in full.
     #[test]
     fn the_largest_vanilla_level_is_read_in_full() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut pick = ItemStack::new("minecraft:iron_pickaxe", 1);
         pick.enchant("minecraft:fortune", 255);
         let binomial = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:wheat_seeds","modifier":[{"type":"minecraft:apply_bonus","enchantment":"minecraft:fortune","formula":"minecraft:binomial_with_bonus_count","parameters":{"extra":3,"probability":1.0}}]}]}]});
@@ -6935,8 +6922,7 @@ mod tests {
     /// `LimitCount`: one number is both bounds, and a bound may be a provider.
     #[test]
     fn limit_count_reads_exact_and_provider_bounds() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let constant = |n: i32| json!({"type":"minecraft:constant","value":n});
         for (limit, expected) in [
             (json!(3), 3),
@@ -6960,8 +6946,7 @@ mod tests {
     /// attribute and id; `replace` starts from no modifiers.
     #[test]
     fn set_attributes_replaces_matching_entry() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let roll = |replace: Option<bool>| {
             let mut table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond_sword",
             "modifier":[
@@ -7159,8 +7144,7 @@ mod tests {
     /// entity the place captured, the include filter applied.
     #[test]
     fn copy_from_the_block_entity_place() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:chest",
         "modifier":[
             {"type":"minecraft:copy_name","source":"block_entity"},
@@ -7186,8 +7170,7 @@ mod tests {
     /// modifier over what the stack already holds.
     #[test]
     fn set_and_modify_contents_rewrite_the_container_components() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:shulker_box",
         "modifier":[
             {"type":"minecraft:set_contents","component":"minecraft:container","entries":[
@@ -7209,8 +7192,7 @@ mod tests {
 
     #[test]
     fn nested_set_contents_emits_in_order_and_propagates_a_roll_abort() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let nested_roll = json!({"rolls":1,"entries":[
             {"type":"minecraft:item","name":"minecraft:diamond"}
         ]});
@@ -7262,8 +7244,7 @@ mod tests {
     /// stack size.
     #[test]
     fn modify_contents_without_contents_preserves_slots_and_limits() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:bundle",
             "modifier":{"type":"minecraft:modify_contents","component":"minecraft:bundle_contents",
              "modifier":{"type":"minecraft:set_count","count":5}}}]}]});
@@ -7309,8 +7290,7 @@ mod tests {
     /// any enchantment in a level range.
     #[test]
     fn item_predicates_read_lists_counts_and_any_enchantment() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let mut tool = ItemStack::new("minecraft:iron_axe", 1);
         tool.enchant("minecraft:sharpness", 3);
         tool.data_mut()
@@ -7349,8 +7329,7 @@ mod tests {
     /// `SetRandomDyesFunction`/`SetRandomPotionFunction` pick as vanilla's.
     #[test]
     fn container_loot_fireworks_dyes_and_potion() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:firework_rocket",
         "modifier":[
             {"type":"minecraft:set_loot_table","loot_table_id":"minecraft:chests/simple_dungeon","seed":42},
@@ -7399,8 +7378,7 @@ mod tests {
     /// a loot context the check fails either way round.
     #[test]
     fn enchantment_active_check_never_holds_in_loot() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         for active in [true, false] {
             let table = json!({"pools":[{"rolls":1,
                 "condition":{"type":"minecraft:enchantment_active_check","active":active},
@@ -7413,8 +7391,7 @@ mod tests {
     /// A count may be computed from other providers.
     #[test]
     fn a_count_reads_an_arithmetic_provider() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick",
             "modifier":{"type":"minecraft:set_count","count":
                 {"type":"minecraft:add","inputs":[2, {"type":"minecraft:from_float","input":
@@ -7430,8 +7407,7 @@ mod tests {
     /// lands.
     #[test]
     fn a_strict_invalid_set_components_patch_reverts_whole() {
-        let items = Items::for_tests(HashMap::new());
-        let props = horizon_world::chunk::BlockProperties::new();
+        let (items, props) = empty_loot_inputs();
         let roll = |patch: serde_json::Value| {
             let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:ender_pearl",
                 "modifier":[
