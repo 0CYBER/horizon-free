@@ -4,15 +4,16 @@
 //! projected into the GUI with their own depth, as the smithing screen draws
 //! its armour stand.
 use super::Game;
-use super::native_block_entity_draw::{BlockEntityDraw, place_turning};
+use super::native_block_entity_draw::{BlockEntityDraw, place_turning, terrain_model_normal};
 use super::native_scene_live::LiveBlockEntity;
 use glam::{Affine3A, DVec3, EulerRot, Mat4, Quat, Vec3};
 use horizon_client::{
     block_entity_render::{
-        BlockAnim, END_GATEWAY_LAYER, END_PORTAL_LAYER, Scene as BlockEntityScene, diffuse_lights,
-        vertex_light,
+        BlockAnim, END_GATEWAY_LAYER, END_PORTAL_LAYER, Scene as BlockEntityScene, diffuse,
+        diffuse_lights, vertex_light,
     },
     containers::BlockEntity,
+    gfx,
     hud::{HudAtlas, HudBatch, OverlayDepth},
     hud_layout::abgr,
     mesher::Vertex,
@@ -376,10 +377,13 @@ fn scene_block_entity_context<'a>(
         banner,
         skull,
         glyph,
-        glyphs: (game.gui.atlas.font.epoch(), horizon_client::lang::generation()),
+        glyphs: (
+            game.gui.atlas.font.epoch(),
+            horizon_client::lang::generation(),
+        ),
         font: Some(&game.gui.atlas.font),
         dynamic_visible: None,
-            simple_from: 0,
+        simple_from: 0,
     }
 }
 
@@ -636,12 +640,7 @@ fn push_block_model_faces<'a>(
         }
         quads.push(SceneQuad {
             corners: face.quad.positions.map(|p| point(at + Vec3::from_array(p))),
-            uv: face.quad.uv.map(|uv| {
-                [
-                    sprite.u0 + uv[0] * (sprite.u1 - sprite.u0),
-                    sprite.v0 + uv[1] * (sprite.v1 - sprite.v0),
-                ]
-            }),
+            uv: face.quad.uv.map(|uv| on_atlas(sprite, uv)),
             color,
             light: None,
             normal,
@@ -679,6 +678,8 @@ fn append_entity_quads(
     vertices: &[Vertex],
     point: &impl Fn(Vec3) -> Vec3,
     direction: &impl Fn(Vec3) -> Vec3,
+    sprite_for: &impl Fn(u32) -> Option<horizon_client::hud::Rect>,
+    atlas: (u32, u32),
 ) {
     for q in vertices.as_chunks::<4>().0 {
         // Beacon-style beams (6) and the End portal and gateway cubes need the entity
@@ -687,6 +688,11 @@ fn append_entity_quads(
             q[0].layer & 0xFFFF,
             6 | END_PORTAL_LAYER | END_GATEWAY_LAYER
         ) {
+            continue;
+        }
+        let terrain = terrain_sprite(&q[0]);
+        let sprite = terrain.and_then(sprite_for);
+        if terrain.is_some() && sprite.is_none() {
             continue;
         }
         let local = q.each_ref().map(|v| Vec3::from_array(v.pos));
@@ -699,23 +705,73 @@ fn append_entity_quads(
             normal = Vec3::new(f32::from(nx), f32::from(ny), f32::from(nz)).normalize_or_zero();
         }
         let normal = direction(normal);
-        let unbaked = w.unsigned_abs() >= 64;
+        let shade = match terrain {
+            // By its own normal, as the world lights it: a mirrored model's corners don't give it.
+            Some(_) => terrain_model_normal(&q[0])
+                .map(|n| diffuse(direction(n).normalize_or_zero(), diffuse_lights(false))),
+            None => (w.unsigned_abs() >= 64).then(|| face_shade(normal)),
+        };
         quads.push(SceneQuad {
             corners,
-            uv: q.each_ref().map(|v| v.uv),
-            color: if unbaked {
-                shaded(q[0].color, face_shade(normal))
-            } else {
-                q[0].color
+            uv: {
+                let uv = q.each_ref().map(|v| v.uv);
+                sprite.map_or(uv, |r| in_sprite(r, uv, atlas).map(|uv| on_atlas(r, uv)))
             },
+            color: shade.map_or(q[0].color, |shade| shaded(q[0].color, shade)),
             light: Some([
                 (q[0].light & 0xFF).min(240) as u8 / 16,
                 (q[0].light >> 8 & 0xFF).min(240) as u8 / 16,
             ]),
             normal,
-            cull: horizon_client::mesher::culls_back(q[0].normal),
+            cull: terrain.is_some() || horizon_client::mesher::culls_back(q[0].normal),
         });
     }
+}
+
+/// The sprite layer of a quad drawn from the terrain's sprite arrays: `terrain_model` and
+/// `fluid_box` give UVs within one sprite, and keep the layer in a field of their own. `None`
+/// for a quad with UVs on the shared atlas.
+fn terrain_sprite(v: &Vertex) -> Option<u32> {
+    if !gfx::is_native_terrain(v.layer) {
+        None
+    } else if v.layer & 0xFFFF == gfx::FLUID_OVERLAY {
+        Some(v.glint_uv[0] as u32)
+    } else {
+        Some(v.layer >> 16)
+    }
+}
+
+/// The `uv` of a face with a moved texture, ending at the edges of `sprite`. A face wholly past
+/// an edge gets the middle of the last texel there: the edge itself belongs to what is next to
+/// the sprite on an atlas of size `atlas`.
+fn in_sprite(
+    sprite: horizon_client::hud::Rect,
+    mut uv: [[f32; 2]; 4],
+    atlas: (u32, u32),
+) -> [[f32; 2]; 4] {
+    let (w, h) = sprite.texels(atlas);
+    for (axis, texels) in [w, h].into_iter().enumerate() {
+        let half = 0.5 / texels.max(1) as f32;
+        let (low, high) = if uv.iter().all(|c| c[axis] >= 1.0) {
+            (1.0 - half, 1.0 - half)
+        } else if uv.iter().all(|c| c[axis] <= 0.0) {
+            (half, half)
+        } else {
+            (0.0, 1.0)
+        };
+        for corner in &mut uv {
+            corner[axis] = corner[axis].clamp(low, high);
+        }
+    }
+    uv
+}
+
+/// `uv` within `sprite` as a place on the atlas.
+fn on_atlas(sprite: horizon_client::hud::Rect, uv: [f32; 2]) -> [f32; 2] {
+    [
+        sprite.u0 + uv[0] * (sprite.u1 - sprite.u0),
+        sprite.v0 + uv[1] * (sprite.v1 - sprite.v0),
+    ]
 }
 
 impl Game<'_> {
@@ -777,6 +833,14 @@ impl Game<'_> {
             .as_ref()
             .map(|r| &r.lightmap_pixels)
             .filter(|p| p[3] != 0);
+        let atlas = (self.gui.atlas.width, self.gui.atlas.height);
+        let sprite_for = |layer| {
+            self.pack
+                .layer_names
+                .get(&layer)
+                .and_then(|name| self.gui.atlas.sprites.get(name))
+                .copied()
+        };
         let mut quads = Vec::new();
         let (tick, partial, kept) = animation.unwrap_or((0, 0.0, &[]));
         let mut kept = kept.iter().peekable();
@@ -922,13 +986,7 @@ impl Game<'_> {
                 transform,
                 models.iter().flat_map(|(_, model)| &model.faces),
                 solid,
-                |layer| {
-                    self.pack
-                        .layer_names
-                        .get(&layer)
-                        .and_then(|name| self.gui.atlas.sprites.get(name))
-                        .copied()
-                },
+                sprite_for,
                 |tint_index| tables.default_tint(block.state, tint_index, grass),
             );
             if let Some(seed) = block.entity {
@@ -965,7 +1023,14 @@ impl Game<'_> {
                         packed_light(block.light),
                         &mut vertices,
                     );
-                    append_entity_quads(&mut quads, &vertices, &point, &direction);
+                    append_entity_quads(
+                        &mut quads,
+                        &vertices,
+                        &point,
+                        &direction,
+                        &sprite_for,
+                        atlas,
+                    );
                     if batch.vertices.len() + quads.len() * 6 > SCENE_MAX_VERTICES {
                         return Err(SceneError::TooManyBlocks);
                     }
@@ -1013,7 +1078,14 @@ impl Game<'_> {
                     let (drawn, spins) = draw.into_turning();
                     let mut placed: Vec<Vertex> = Vec::with_capacity(drawn.len());
                     place_turning(&drawn, &spins, time, at, &mut placed);
-                    append_entity_quads(&mut quads, &placed, &point, &direction);
+                    append_entity_quads(
+                        &mut quads,
+                        &placed,
+                        &point,
+                        &direction,
+                        &sprite_for,
+                        atlas,
+                    );
                 }
             }
             // A block with no light of its own is full bright, its entity's quads too.
@@ -1115,6 +1187,86 @@ mod tests {
         assert!(tilted.transform_vector3(Vec3::NEG_Y).z < 0.0);
         let turned = scene_matrix([0.0, 0.0, 100.0, 100.0], view(90.0, 0.0));
         assert!(turned.transform_vector3(Vec3::X).z > 0.99);
+    }
+
+    /// A quad of the terrain's sprite arrays: its sprite, UVs and normal in their own fields.
+    fn terrain_quad(layer: u32, glint_uv: [f32; 2], z: f32) -> [Vertex; 4] {
+        let corners = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+        corners.map(|[x, z_pos]| Vertex {
+            pos: [x, 0.0, z_pos],
+            uv: [x + 0.5, z_pos],
+            layer,
+            color: u32::MAX,
+            light: 0,
+            normal: z.to_ne_bytes().map(|b| b as i8),
+            glint_uv,
+        })
+    }
+
+    /// The scene quad made of `vertices` whose sprite is layer 279 at (0.25, 0.5)-(0.5, 1), from
+    /// a resource pack with 64 texels where the default one has 16.
+    fn scene_quad(vertices: &[Vertex; 4]) -> SceneQuad {
+        let sprite = horizon_client::hud::Rect {
+            u0: 0.25,
+            v0: 0.5,
+            u1: 0.5,
+            v1: 1.0,
+            w: 16,
+            h: 16,
+        };
+        let mut quads = Vec::new();
+        let sprite_for = |layer| (layer == 279).then_some(sprite);
+        let atlas = (256, 128);
+        append_entity_quads(&mut quads, vertices, &|p| p, &|n| n, &sprite_for, atlas);
+        quads.pop().unwrap()
+    }
+
+    /// A model drawn from the terrain's sprite arrays is shaded by the normal it carries, as in
+    /// the world, whichever way its corners go round; a fluid and an unshaded model are not.
+    #[test]
+    fn a_terrain_model_is_shaded_by_its_own_normal() {
+        let model = gfx::TERRAIN_MODEL_CUTOUT_OVERLAY | 279 << 16;
+        let red = |layer, xy, z| scene_quad(&terrain_quad(layer, xy, z)).color & 0xFF;
+        let up = terrain_quad(model, [0.0, 1.0], 0.0);
+        let mut mirrored = up;
+        mirrored.reverse();
+        assert_eq!(scene_quad(&up).color & 0xFF, 255);
+        assert_eq!(scene_quad(&mirrored).color & 0xFF, 255);
+        assert_eq!(red(model, [0.0, -1.0], 0.0), 102);
+        // Turned 45 degrees about Z, where the block formula gives 0.8.
+        let slant = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(red(model, [slant, slant], 0.0), 255);
+        assert_eq!(red(model, [0.0; 2], 0.0), 255);
+        assert_eq!(red(gfx::FLUID_OVERLAY, [279.0, 0.0], 0.0), 255);
+    }
+
+    /// UVs within a sprite are moved to its place on the atlas, and stop at its edge.
+    #[test]
+    fn a_moved_texture_stays_in_its_sprite() {
+        let quad = terrain_quad(
+            gfx::TERRAIN_MODEL_SOLID_OVERLAY | 279 << 16,
+            [0.0, 1.0],
+            0.0,
+        );
+        assert_eq!(
+            scene_quad(&quad).uv,
+            [[0.375, 0.5], [0.375, 1.0], [0.5, 1.0], [0.5, 0.5]]
+        );
+        // The middle of the first and last of its 64 texels: a face wholly past the edge, and
+        // one that lies on it.
+        let (first, last) = (0.5 + 0.5 / 128.0, 0.5 - 0.25 / 128.0);
+        let moved = |u, v| {
+            scene_quad(&quad.map(|c| Vertex {
+                uv: [c.uv[0] + u, c.uv[1] + v],
+                ..c
+            }))
+        };
+        assert_eq!(moved(1.0, -2.0).uv, [[last, first]; 4]);
+        let on_edge = quad.map(|c| Vertex {
+            uv: [1.0, 0.0],
+            ..c
+        });
+        assert_eq!(scene_quad(&on_edge).uv, [[last, first]; 4]);
     }
 
     #[test]

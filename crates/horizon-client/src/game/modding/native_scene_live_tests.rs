@@ -1140,3 +1140,112 @@ fn a_scene_mod_particle_draws_its_own_sprite_set() {
         &uvs[..uvs.len().min(4)]
     );
 }
+
+/// A model with a moved texture and a fluid, which come with UVs within one sprite, show that
+/// sprite in a scene as in the world, not the whole atlas.
+#[test]
+#[ignore = "daily"]
+fn a_block_entitys_shifted_model_and_fluid_show_their_own_sprites() {
+    use crate::game::execution_role::ExecutionRole;
+    use crate::game::native_entity_refs::tests::{run_fresh_cases, with_game_role};
+    use horizon_client::hud::HudBatch;
+    use mod_api::{
+        BlockEntityPart, BlockEntitySubmitEvent, BlockPart, BlocksEvent, ClientHost,
+        FluidBoxOptions, FluidStack, GuiLayerPostEvent, Hooks, Identifier, Registrar,
+        RegistrationContext, SceneBlockEntity, TerrainModelOptions, TerrainUvShift,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    const BLOCK: &str = "scene_belt:casing";
+    const KIND: &str = "scene_belt:belt";
+    static STONE: AtomicU32 = AtomicU32::new(0);
+
+    struct Belt;
+    #[mod_api::horizon_part]
+    impl BlockPart for Belt {}
+    #[mod_api::horizon_part]
+    impl BlockEntityPart for Belt {
+        fn block_entity_submit(
+            &self,
+            host: &dyn ClientHost,
+            event: &mut BlockEntitySubmitEvent<'_>,
+        ) {
+            let stone = mod_api::BlockStateId(STONE.load(Relaxed));
+            let model = host.render_assets().block_state_model(stone).unwrap();
+            let mut options = TerrainModelOptions::default();
+            options.uv_shift = Some(TerrainUvShift::new(
+                "minecraft:block/stone",
+                "minecraft:block/gold_block",
+                [0.5; 2],
+                [0.25; 2],
+            ));
+            event.draw.terrain_model(model, options).unwrap();
+            let water = host.fluid_key("minecraft:water").unwrap();
+            event
+                .draw
+                .fluid_box(
+                    &FluidStack::new(water, 1000),
+                    [0.0, 1.0, 0.0, 1.0, 2.0, 1.0],
+                    FluidBoxOptions::new(false, 0.0),
+                )
+                .unwrap();
+        }
+    }
+
+    struct Machine;
+    #[mod_api::__subscriptions]
+    impl Hooks for Machine {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let kind = r.block_entity_type("belt").blocks(&[BLOCK]).build();
+            r.block_entity_part(&kind, Belt).unwrap();
+        }
+        fn blocks(&self, _: &RegistrationContext, event: &mut BlocksEvent<'_>) {
+            event
+                .blocks
+                .push(mod_api::Block::new(BLOCK, "minecraft:stone"));
+        }
+        fn gui_layer_post(&self, host: &dyn ClientHost, event: &mut GuiLayerPostEvent<'_>) {
+            let block = host.block_key(BLOCK).unwrap();
+            let entity =
+                SceneBlockEntity::new(Identifier::parse(KIND).unwrap(), Default::default());
+            let scene = Scene::new(vec![mod_api::SceneBlock::new(
+                [0; 3],
+                host.block_state_default(block).unwrap(),
+                Some(entity),
+            )]);
+            let view = SceneView::new([0.5, 1.0, 0.5], 30.0, 30.0, 40.0);
+            event.draw.draw_scene(RECT, &scene, view).unwrap();
+        }
+    }
+
+    if run_fresh_cases(
+        "game::native_scene_live_tests::a_block_entitys_shifted_model_and_fluid_show_their_own_sprites",
+        "HORIZON_SCENE_SHIFTED_MODEL_CHILD",
+        &["game"],
+    ) {
+        return;
+    }
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("scene_belt", Box::new(Machine))].into();
+    mod_platform::__private::install(mods.clone());
+    crate::game::api_values::install_parts(&mods).unwrap();
+    let base = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let root = crate::game::mods::content_root(&base, &Default::default())
+        .unwrap()
+        .prepared()
+        .to_path_buf();
+    with_game_role(root, ExecutionRole::Client, |game| {
+        let stone = game.pack.assets.registry.default_state("minecraft:stone");
+        STONE.store(stone.unwrap().0, Relaxed);
+        let sprite = |name: &str| game.gui.atlas.sprites[name];
+        let (gold, water) = (sprite("block/gold_block"), sprite("block/water_still"));
+        let mut batch = HudBatch::scratch([320, 240]);
+        game.native_gui_layer_post("scene_belt", &mut batch);
+        let within = |r: horizon_client::hud::Rect, uv: [f32; 2]| {
+            (r.u0 - 1e-5..=r.u1 + 1e-5).contains(&uv[0])
+                && (r.v0 - 1e-5..=r.v1 + 1e-5).contains(&uv[1])
+        };
+        let count = |r| batch.vertices.iter().filter(|v| within(r, v.uv)).count();
+        // Three visible faces each, of two triangles.
+        assert_eq!((count(gold), count(water)), (18, 18));
+    });
+}

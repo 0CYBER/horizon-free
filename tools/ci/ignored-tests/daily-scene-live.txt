@@ -11,3 +11,4 @@ horizon-client game::native_scene_live_tests::scene_entities_are_drawn_and_refus
 horizon-client game::native_scene_live_tests::textured_faces_use_the_real_atlas_and_share_the_scene_clip_and_depth lib daily game-boot
 horizon-client game::native_scene_live_tests::two_mods_scenes_of_the_same_id_keep_their_own_state lib daily game-boot
 horizon-client game::native_scene_live_tests::a_scene_draws_a_chest_with_the_built_in_renderer lib daily game-boot
+horizon-client game::native_scene_live_tests::a_block_entitys_shifted_model_and_fluid_show_their_own_sprites lib daily game-boot
