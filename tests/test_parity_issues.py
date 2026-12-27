@@ -81,10 +81,31 @@ class ParityIssuesTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_mass_issues_close_only_after_a_finished_audit_with_history(self):
-        self.assertFalse(issues.should_close_mass(None, True))
-        self.assertFalse(issues.should_close_mass({"a": "fail"}, False))
-        self.assertTrue(issues.should_close_mass({"a": "fail"}, True))
+        now, expected = {"a": "pass", "b": "fail"}, {"a", "b"}
+        self.assertFalse(issues.should_close_mass(None, True, now, expected))
+        self.assertFalse(issues.should_close_mass({"a": "fail"}, False, now, expected))
+        self.assertTrue(issues.should_close_mass({"a": "fail"}, True, now, expected))
 
+    def test_mass_issues_stay_open_until_every_harness_of_this_machine_has_a_result(self):
+        since = "2026-10-15T03:00:00"
+        passed = {"status": "pass", "finished": since}
+        listed = [{"number": 777, "title": "Nightly audit: 57 harnesses newly fail"}]
+        for case, records, closed in (("nothing ran", {}, 0), ("one is missing", {"food": passed}, 0),
+                                      ("all but the skipped one", {"food": passed, "light": passed}, 1)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                state, audit = Path(folder) / "state.json", Path(folder) / "audit.json"
+                state.write_text(json.dumps({"harnesses": records}))
+                audit.write_text(json.dumps({"food": "pass", "light": "pass"}))
+                with mock.patch.object(issues, "STATE", state), mock.patch.object(issues, "AUDIT", audit), \
+                        mock.patch.object(issues.parity, "harnesses", return_value=["food", "light", "mac_only"]), \
+                        mock.patch.object(issues.parity, "platform_skips", return_value={"mac_only": "needs a Mac"}), \
+                        mock.patch.object(issues, "gh", side_effect=[json.dumps(listed), ""]) as gh, \
+                        mock.patch.object(sys, "argv", ["parity_issues.py", "--since", since, "--complete"]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(issues.main(), 0)
+                # Closed for real, not as a dry run.
+                self.assertEqual([(*call.args[:3], call.kwargs["dry_run"]) for call in gh.call_args_list[1:]],
+                                 [("issue", "close", "777", False)] * closed)
 
     def test_log_tail_matches_exact_harness_and_its_shards_and_retries(self):
         with tempfile.TemporaryDirectory() as folder:

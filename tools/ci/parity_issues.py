@@ -19,8 +19,9 @@ one issue titled "Nightly audit: N harnesses newly fail" instead of one each (20
 compile opened 421), and their previous results are kept so the next audit compares them again. When an audit has no
 mass failure, every open "Nightly audit: " issue is closed: two duplicates were open at once (#17343 and #17794, for
 the same 57 harnesses), so the audit closes all of them instead of leaving one to be closed by hand. Only an audit that
-ran to the end (--complete) and has a previous audit to compare with closes them: a first audit opens nothing, and a
-cancelled or timed-out one did not run the harnesses that still fail.
+ran to the end (--complete), has a result for every harness this machine runs and has a previous audit to compare with
+closes them: a first audit opens nothing, a cancelled or timed-out one did not run the harnesses that still fail, and
+one that broke before its first harness saw nothing.
 
 The first audit only records the results. Needs the gh CLI; --dry-run prints what it would do.
 """
@@ -98,10 +99,16 @@ def mass_issue(listed):
     return min(mass_issues(listed), default=None)
 
 
-def should_close_mass(previous, complete):
+def audited_harnesses(entries):
+    """The harnesses `parity.py --all` runs on this machine: all of them but those its host's configuration skips."""
+    return {parity.base_name(name) for name in entries} - set(parity.platform_skips(parity.host_config()))
+
+
+def should_close_mass(previous, complete, now, expected):
     """Whether an audit without a mass failure shows the mass failure is over: it compared against a previous audit
-    and every harness ran (a first audit opens nothing; a cancelled or timed-out one skipped harnesses)."""
-    return previous is not None and complete
+    and every harness ran (a first audit opens nothing; a cancelled or timed-out one skipped harnesses). The exit code
+    behind --complete is also written when parity.py stops before any harness, so each one in expected needs a result."""
+    return previous is not None and complete and bool(expected) and expected <= now.keys()
 
 
 def close_mass_issues(listed, commit, run, call=None, dry_run=False):
@@ -216,7 +223,7 @@ def main():
                "--body", f"{len(mass)} harnesses passed in the previous nightly audit, or are new, and fail in the "
                f"audit of `{commit[:12]}` ({run}): usually a commit that does not build or a broken runner, so they "
                f"get this one issue instead of one each.\n\n{listing}", dry_run=args.dry_run)
-    elif should_close_mass(previous, args.complete):
+    elif should_close_mass(previous, args.complete, now, audited_harnesses(entries)):
         # No mass failure in a finished audit: every open mass issue is stale, so close them all (two duplicates can be
         # open at once, and closing only the lowest-numbered one would leave the other for a human).
         for number in close_mass_issues(listed, commit, run, dry_run=args.dry_run):
