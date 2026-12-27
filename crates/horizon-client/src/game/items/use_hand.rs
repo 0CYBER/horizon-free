@@ -631,13 +631,13 @@ impl Game<'_> {
         if self.use_ender_eye(&stack, block_hit.is_some())? {
             return Ok(true);
         }
-        // PlaceOnWaterBlockItem.use: the lily pad and frogspawn aim at the block
-        // or water source the SOURCE_ONLY ray meets and are placed on the
-        // position above it.
+        // PlaceOnFluidBlockItem.use: the lily pad and frogspawn aim at the block
+        // or water source the SOURCE_ONLY ray meets, a waterlogged block too,
+        // and are placed on the position above it.
         let water_placement = matches!(&*stack.item, "minecraft:lily_pad" | "minecraft:frogspawn");
         let water_hit;
         let hit = if water_placement {
-            let Some(h) = self.pick_fluid() else {
+            let Some(h) = self.bucket_hit() else {
                 return Ok(false);
             };
             water_hit = Hit {

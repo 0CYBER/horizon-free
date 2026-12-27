@@ -69,3 +69,48 @@ fn a_lily_pad_places_on_the_water_above_a_kelp_plant() {
         assert_ne!(game.world.block(0, y, 0), pad, "a pad was placed at y={y}");
     }
 }
+
+/// `LilyPadBlock.mayPlaceOn` and `FrogspawnBlock.mayPlaceOn` ask for a source
+/// at the block below, which a waterlogged stair, slab or leaves block is, so
+/// both go on top of it. A dry one takes neither and nothing is used up.
+#[test]
+#[ignore = "daily"]
+fn lily_pads_and_frogspawn_go_on_top_of_waterlogged_blocks() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.set_mode(GameMode::Survival);
+    let registry = game.pack.assets.registry;
+    let air = registry.default_state("minecraft:air").unwrap();
+    let dirt = registry.default_state("minecraft:dirt").unwrap();
+    game.world.set(0, 62, 0, dirt).unwrap();
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 66.0, 0.5)).unwrap());
+    game.yaw = 0.0;
+    game.pitch = 90.0;
+    for item in ["minecraft:lily_pad", "minecraft:frogspawn"] {
+        let plant = registry.default_state(item).unwrap();
+        for (block, wet) in [
+            ("minecraft:oak_stairs", true),
+            ("minecraft:oak_slab", true),
+            ("minecraft:oak_leaves", true),
+            ("minecraft:oak_stairs", false),
+        ] {
+            let case = format!("{item} on {block}, waterlogged: {wet}");
+            let default = registry.default_state(block).unwrap();
+            let mut state = registry.state(default).unwrap().clone();
+            state
+                .properties
+                .insert("waterlogged".into(), wet.to_string());
+            let state = registry.resolve(&state).unwrap();
+            game.world.set(0, 63, 0, state).unwrap();
+            game.world.set(0, 64, 0, air).unwrap();
+            game.forced_hit = None;
+            let hit = game.pick().unwrap();
+            assert_eq!(hit.pos, [0, 63, 0], "{case}: the crosshair");
+            click(&mut game, hit, ItemStack::new(item, 2));
+            let (above, left) = if wet { (plant, 1) } else { (air, 2) };
+            assert_eq!(game.world.block(0, 64, 0), above, "{case}");
+            assert_eq!(game.world.block(0, 63, 0), state, "{case}: it stays");
+            assert_eq!(game.held().map(|s| s.count), Some(left), "{case}");
+        }
+    }
+}
