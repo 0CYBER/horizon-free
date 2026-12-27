@@ -1336,7 +1336,7 @@ impl PartialEq for PreparedParts {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
-/// What a [`SpecialPart`] draws: a resource model of the packs or a nested item stack.
+/// What a [`SpecialPart`] draws: a resource model of the packs, a nested item stack or quads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SpecialPartKind {
     /// The model's id (`mymod:item/skillet_pan`), drawn as the model resource itself.
@@ -1347,8 +1347,10 @@ pub enum SpecialPartKind {
         stack: StackView,
         display: DisplayContext,
     },
+    /// The renderer's own quads.
+    Quads(Vec<crate::bake::ModelQuad>),
 }
-/// One resource model or nested item stack a mod's special model renderer draws.
+/// One resource model, list of quads or nested item stack a mod's special model renderer draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecialPart {
     /// What this part draws: a resource model of the packs or a nested item stack.

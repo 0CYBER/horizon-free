@@ -349,10 +349,22 @@ fn checked(parts: &[SpecialModelPart]) -> Result<Vec<SpecialPart>, PartError> {
             parts.len()
         )));
     }
+    let quads: usize = parts
+        .iter()
+        .flat_map(|part| &part.quads)
+        .map(Vec::len)
+        .sum();
+    if quads > mod_api::MAX_SPECIAL_MODEL_QUADS {
+        return Err(PartError::Renderer(format!(
+            "{quads} quads, more than {}",
+            mod_api::MAX_SPECIAL_MODEL_QUADS
+        )));
+    }
     parts
         .iter()
         .map(|part| {
             let label = match &part.content {
+                _ if part.quads.is_some() => "quads",
                 SpecialPartContent::Model(model) => model.as_str(),
                 SpecialPartContent::Stack { .. } => "nested stack",
             };
@@ -385,9 +397,16 @@ fn checked(parts: &[SpecialModelPart]) -> Result<Vec<SpecialPart>, PartError> {
                 }
                 None => None,
             };
-            let kind = match &part.content {
-                SpecialPartContent::Model(model) => SpecialPartKind::Model(model.clone()),
-                SpecialPartContent::Stack { stack, display } => {
+            let kind = match (&part.quads, &part.content) {
+                (Some(quads), _) => SpecialPartKind::Quads(
+                    quads
+                        .iter()
+                        .map(model_quad)
+                        .collect::<Result<_, _>>()
+                        .map_err(PartError::Renderer)?,
+                ),
+                (None, SpecialPartContent::Model(model)) => SpecialPartKind::Model(model.clone()),
+                (None, SpecialPartContent::Stack { stack, display }) => {
                     let display = display_context(*display).map_err(PartError::Renderer)?;
                     let engine_stack = super::api_values::stack_value(stack)
                         .map_err(|e| PartError::Unreadable(format!("nested stack: {e:?}")))?;
@@ -411,6 +430,70 @@ fn checked(parts: &[SpecialModelPart]) -> Result<Vec<SpecialPart>, PartError> {
             })
         })
         .collect()
+}
+
+/// A renderer's quad as a baked model's, shaded by the side it faces as an element's face is.
+fn model_quad(quad: &mod_api::SpecialModelQuad) -> Result<horizon_assets::bake::ModelQuad, String> {
+    let finite = quad.positions.iter().flatten().all(|v| v.is_finite())
+        && quad.uv.iter().flatten().all(|v| v.is_finite());
+    if !finite {
+        return Err(format!("a quad of {} isn't finite", quad.sprite));
+    }
+    if quad.light_emission > 15 {
+        return Err(format!(
+            "a quad of {} has light {}",
+            quad.sprite, quad.light_emission
+        ));
+    }
+    // An index past any list of tints draws white, as no index does.
+    let tint_index = quad
+        .tint_index
+        .and_then(|index| i32::try_from(index).ok())
+        .unwrap_or(-1);
+    Ok(horizon_assets::bake::ModelQuad {
+        positions: quad.positions,
+        uv: quad.uv,
+        facing: quad_facing(&quad.positions),
+        cull: None,
+        material: horizon_assets::model::Material {
+            sprite: quad.sprite.clone(),
+            force_translucent: quad.force_translucent,
+        },
+        tint_index,
+        shade_direction_override: None,
+        light_emission: quad.light_emission,
+        light: [0; 2],
+        color: None,
+        ambient_occlusion: None,
+        render_type: None,
+        shade: true,
+    })
+}
+
+/// The side a renderer's quad faces, by all four corners (its diagonals' cross product): three of
+/// them in a line, or coordinates whose product is past an `f32`, still leave it a side. Up for a
+/// quad with no area.
+fn quad_facing(corners: &[[f32; 3]; 4]) -> horizon_assets::model::Direction {
+    use horizon_assets::model::Direction;
+    let across = |to: usize, from: usize| -> [f64; 3] {
+        std::array::from_fn(|i| f64::from(corners[to][i]) - f64::from(corners[from][i]))
+    };
+    let (a, b) = (across(2, 0), across(3, 1));
+    let normal = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let mut best = (0.0, Direction::Up);
+    // The first of two equal sides wins, as in `horizon_assets::bake::facing`.
+    for (direction, dot) in Direction::ALL.into_iter().zip([
+        -normal[1], normal[1], -normal[2], normal[2], -normal[0], normal[0],
+    ]) {
+        if dot > best.0 {
+            best = (dot, direction);
+        }
+    }
+    best.1
 }
 
 fn display_context(display: ItemDisplayContext) -> Result<DisplayContext, String> {
@@ -451,6 +534,74 @@ mod tests {
 
     fn renderer() -> Resolved<dyn SpecialModelRenderer> {
         Resolved::new(Arc::new(Unused))
+    }
+
+    /// A renderer's quads reach the resolver with the side they face; one that isn't finite, or
+    /// too many of them, refuses the answer.
+    #[test]
+    fn quads_reach_the_resolver_checked() {
+        let mut quad = mod_api::SpecialModelQuad::new(
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, 0.0],
+            ],
+            [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+            "t:block/a",
+        );
+        quad.tint_index = Some(1);
+        quad.light_emission = 15;
+        quad.force_translucent = true;
+        let answer = |quads: Vec<mod_api::SpecialModelQuad>| {
+            guarded("t:quads", "t:quads", &renderer(), || {
+                Ok(vec![SpecialModelPart::from_quads(quads)])
+            })
+        };
+        let parts = answer(vec![quad.clone()]).unwrap();
+        let SpecialPartKind::Quads(quads) = &parts[0].kind else {
+            panic!("{:?}", parts[0].kind);
+        };
+        assert_eq!(quads[0].facing, horizon_assets::model::Direction::Up);
+        assert_eq!(quads[0].material.sprite, "t:block/a");
+        assert_eq!((quads[0].positions, quads[0].uv), (quad.positions, quad.uv));
+        assert_eq!((quads[0].tint_index, quads[0].light_emission), (1, 15));
+        assert!(quads[0].material.force_translucent);
+
+        let mut broken = quad.clone();
+        broken.positions[2][1] = f32::NAN;
+        assert!(answer(vec![broken]).is_none());
+        let mut broken = quad.clone();
+        broken.light_emission = 16;
+        assert!(answer(vec![broken]).is_none());
+        let mut broken = quad.clone();
+        broken.tint_index = Some(u32::MAX);
+        let parts = answer(vec![broken]).unwrap();
+        let SpecialPartKind::Quads(quads) = &parts[0].kind else {
+            panic!("{:?}", parts[0].kind);
+        };
+        assert_eq!(quads[0].tint_index, -1, "past every tint: white");
+        assert!(answer(vec![quad.clone(); mod_api::MAX_SPECIAL_MODEL_QUADS]).is_some());
+        assert!(answer(vec![quad; mod_api::MAX_SPECIAL_MODEL_QUADS + 1]).is_none());
+    }
+
+    /// A quad with three corners in a line, or very large, is shaded by the side it faces.
+    #[test]
+    fn a_quad_faces_by_all_its_corners() {
+        use horizon_assets::model::Direction;
+        let east = [[0.0; 3], [0.0, 1.0, 0.0], [0.0, 2.0, 0.0], [0.0, 2.0, 1.0]];
+        assert_eq!(quad_facing(&east), Direction::East);
+        let [a, b, c, d] = east;
+        assert_eq!(quad_facing(&[d, c, b, a]), Direction::West);
+        let large = f32::MAX;
+        let south = [
+            [-large, large, 0.0],
+            [-large, -large, 0.0],
+            [large, -large, 0.0],
+            [large, large, 0.0],
+        ];
+        assert_eq!(quad_facing(&south), Direction::South);
+        assert_eq!(quad_facing(&[[1.0; 3]; 4]), Direction::Up, "no area");
     }
 
     /// A renderer's parts reach the resolver posed by their row-major transform and tinted.

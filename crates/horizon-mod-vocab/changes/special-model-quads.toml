@@ -1,0 +1,3 @@
+ids = ["type:SpecialModelPart"]
+why = "Adds SpecialModelPart::quads and SpecialModelPart::from_quads, SpecialModelQuad and MAX_SPECIAL_MODEL_QUADS, so a special model renderer can draw an item whose shape or textures come from its stack, as vanilla's renderer submits its own geometry."
+migrate = "Nothing to do: a mod built before answers parts without quads."

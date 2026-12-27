@@ -1,9 +1,19 @@
 use super::*;
 use mod_api::__private::game::RegistrationContextNew;
 use mod_api::{
-    ClientHost, ItemDisplayContext, ItemStack, SpecialModelPart, SpecialModelRenderer,
-    SpecialModelRendererRegistry, SpecialModelRenderers, Tag,
+    ClientHost, ItemDisplayContext, ItemStack, SpecialModelPart, SpecialModelQuad,
+    SpecialModelRenderer, SpecialModelRendererRegistry, SpecialModelRenderers, Tag,
 };
+
+/// A quad with a value of its own in every field.
+fn quad() -> SpecialModelQuad {
+    let mut quad = SpecialModelQuad::new([[0.5; 3]; 4], [[0.25; 2]; 4], "wire_test:block/a");
+    quad.tint_index = Some(1);
+    quad.light_emission = 7;
+    quad.force_translucent = true;
+    quad
+}
+
 /// Draws `model` once per item of the stack, a block apart, tinted by the config's `tint`;
 /// refuses a stack of more than 8.
 struct Row(&'static str);
@@ -27,6 +37,9 @@ impl SpecialModelRenderer for Row {
                     .with_tints(vec![*tint as u32])
             })
             .collect();
+        if stack.count() == 3 {
+            parts.push(SpecialModelPart::from_quads(vec![quad()]));
+        }
         if stack.count() == 2 {
             parts.push(
                 SpecialModelPart::stack(stack.clone(), ItemDisplayContext::Fixed)
@@ -116,6 +129,14 @@ fn wire_loopback_special_model_renderers_register_and_answer_alike_for_native_an
                     ],
                     "guest {guest}"
                 );
+                let parts = renderers["wire_test:pan"]
+                    .extract(&Client, &stack(3), &config)
+                    .unwrap();
+                assert_eq!(
+                    parts[3],
+                    SpecialModelPart::from_quads(vec![quad()]),
+                    "guest {guest}"
+                );
                 let refused = renderers["minecraft:bell"].extract(&Client, &stack(9), &config);
                 assert_eq!(refused, Err("too many".into()), "guest {guest}");
                 if guest {
@@ -147,5 +168,33 @@ impl SpecialModelRenderersHooks {
         event: &mut mod_api::RegisterSpecialModelRendererEvent<'_>,
     ) {
         self::register(event.renderers);
+    }
+}
+
+/// A mod built with the last SDK before quads (revision 5) writes and reads a part as that SDK had
+/// it: the four fields, with no quads.
+#[test]
+fn a_mod_built_before_quads_still_answers_its_parts() {
+    let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+    install_counter();
+    let stack = ItemStack::new(REGISTERED_ITEM.get().unwrap(), 2).unwrap();
+    let parts = [
+        SpecialModelPart::new("wire_test:item/pan")
+            .translated([1.0, 0.0, 0.0])
+            .with_tints(vec![7]),
+        SpecialModelPart::stack(stack, ItemDisplayContext::Fixed),
+    ];
+    for part in parts {
+        let mut published = Writer::for_revision(5);
+        published.put(&part.content);
+        published.put(&part.transform);
+        published.put(&part.tints);
+        published.put(&part.item_transform);
+        let mut now = Writer::for_revision(5);
+        now.put(&part);
+        assert_eq!(now.bytes(), published.bytes());
+        let read: SpecialModelPart = Reader::for_revision(published.bytes(), 5).take().unwrap();
+        assert_eq!(read, part);
+        assert_eq!(read.quads, None);
     }
 }

@@ -3,3 +3,4 @@ pub use client::special_model_renderers::{
     ReplacedSpecialModelRenderer, SpecialModelContext, SpecialModelPart, SpecialModelRenderer,
     SpecialModelRendererRegistry, SpecialModelRenderers, SpecialPartContent,
 };
+pub use client::special_model_renderers::{MAX_SPECIAL_MODEL_QUADS, SpecialModelQuad};

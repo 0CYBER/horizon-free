@@ -39,6 +39,15 @@ impl ItemEnv for Pan<'_> {
             tints: Vec::new(),
             item_transform: None,
         };
+        const IDENTITY: horizon_assets::math::Mat4 = horizon_assets::math::Mat4::IDENTITY;
+        let own = |quads| SpecialPart {
+            kind: SpecialPartKind::Quads(quads),
+            ..part("spt:item/a")
+        };
+        let full = || {
+            let quad = self.0.bake("spt:item/a").quads[0].clone();
+            own(vec![quad; mod_api::MAX_SPECIAL_MODEL_QUADS])
+        };
         let parts = match stack.count {
             1 => vec![part("spt:item/a")],
             3 => vec![part("spt:item/a"), part("spt:item/nope")],
@@ -105,6 +114,24 @@ impl ItemEnv for Pan<'_> {
                 stack.clone(),
                 horizon_assets::math::Mat4::IDENTITY,
             )],
+            // A's own quads, handed over as the renderer's.
+            16 => vec![own(self.0.bake("spt:item/a").quads.clone())],
+            // As many quads as one draw may have, then a nested stack that brings one more A.
+            17 => vec![full(), stack_part(self::stack("spt:pan", 16), IDENTITY)],
+            18 => vec![full()],
+            // The same nested, within the limit, beside a model file's quads.
+            19 => vec![
+                part("spt:item/a"),
+                stack_part(self::stack("spt:pan", 18), IDENTITY),
+            ],
+            // A sprite no atlas has, of a new name for each count.
+            n @ 100.. => {
+                let mut quads = self.0.bake("spt:item/a").quads.clone();
+                for quad in &mut quads {
+                    quad.material.sprite = format!("spt:item/gone_{n}");
+                }
+                vec![own(quads)]
+            }
             _ => vec![part("spt:item/b")],
         };
         Some(self.0.prepare_parts(base, &parts))
@@ -238,6 +265,109 @@ fn quads(renderer: &ItemRenderer, state: &ItemRenderState) -> Vec<ItemQuad> {
     let mut quads = Vec::new();
     state.submit(renderer, &sprites(), &NoHost, Mat4::IDENTITY, &mut quads);
     quads
+}
+
+/// Quads a renderer makes itself draw as the same quads of a model file do, in every way a layer
+/// can: posed, tinted and under the base's display transform.
+#[test]
+fn a_renderers_own_quads_draw_as_a_models_do() {
+    let root = std::env::temp_dir().join(format!("horizon-special-quads-{}", std::process::id()));
+    register_special_model_types(vec!["spt:pan".into()]);
+    let renderer = renderer(&root, 2);
+    for display in [DisplayContext::Gui, DisplayContext::FirstPersonRightHand] {
+        let drawn = |count| {
+            let state = renderer.resolve(
+                &stack("spt:pan", count),
+                display,
+                None,
+                None,
+                0,
+                &Pan(&renderer),
+            );
+            quads(&renderer, &state)
+                .iter()
+                .map(|q| format!("{q:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(1).len(), 6, "{display:?}");
+        assert_eq!(drawn(16), drawn(1), "{display:?}");
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The renderers' quads of one draw count together over its nested stacks, model files' not; the
+/// next draw starts at none.
+#[test]
+fn one_draw_has_one_limit_of_renderers_quads() {
+    let root = std::env::temp_dir().join(format!("horizon-quad-limit-{}", std::process::id()));
+    register_special_model_types(vec!["spt:pan".into()]);
+    let renderer = renderer(&root, 2);
+    let layers = |count| {
+        let env = Pan(&renderer);
+        let stack = stack("spt:pan", count);
+        let state = renderer.resolve(&stack, DisplayContext::Gui, None, None, 0, &env);
+        state
+            .layers
+            .iter()
+            .map(|layer| match &layer.geometry {
+                LayerGeometry::Quads(baked) => baked.quads.len(),
+                LayerGeometry::Special { .. } => panic!("not quads"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let missing = renderer.bake(MISSING_MODEL).quads.len();
+    for _ in 0..2 {
+        assert_eq!(layers(18), [mod_api::MAX_SPECIAL_MODEL_QUADS]);
+        assert_eq!(layers(19), [6, mod_api::MAX_SPECIAL_MODEL_QUADS]);
+        assert_eq!(layers(17), [missing], "past the limit: the missing model");
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A renderer that names a new sprite for every draw, none of them in the atlas, draws the missing
+/// sprite, and no table grows with the names. What it draws is never kept as a static GUI item.
+#[test]
+fn sprites_no_atlas_has_are_not_kept_by_name() {
+    let root = std::env::temp_dir().join(format!("horizon-gone-sprites-{}", std::process::id()));
+    register_special_model_types(vec!["spt:pan".into()]);
+    let renderer = renderer(&root, 2);
+    let mut atlas = sprites();
+    let missing = Rect {
+        u0: 0.5,
+        ..atlas["spt:item/grey"]
+    };
+    atlas.insert(crate::hud::MISSING_SPRITE.to_owned(), missing);
+    let kept = || {
+        (
+            renderer.sprites.cache.lock().unwrap().len(),
+            renderer.sprites.translucent.read().unwrap().len(),
+        )
+    };
+    let draw = |count| {
+        let state = renderer.resolve(
+            &stack("spt:pan", count),
+            DisplayContext::Gui,
+            None,
+            None,
+            0,
+            &Pan(&renderer),
+        );
+        assert!(!gui::is_static(&state, &renderer, &atlas));
+        let mut quads = Vec::new();
+        state.submit(&renderer, &atlas, &NoHost, Mat4::IDENTITY, &mut quads);
+        assert_eq!(quads.len(), 6);
+        assert!(quads.iter().flat_map(|q| q.uv).all(|[u, _]| u >= 0.5));
+        assert!(quads.iter().all(|q| !q.translucent));
+        let mut models = crate::mobs::skin::SkinModels::default();
+        let mut frame = crate::gfx::entity_skin::SkinFrame::default();
+        let mut skin = crate::mobs::skin::Skin::new(&mut models, &mut frame);
+        assert!(state.skin_plan(&renderer, &atlas, &mut skin).is_some());
+    };
+    draw(100);
+    let after_one = kept();
+    (101..120).for_each(draw);
+    assert_eq!(kept(), after_one);
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
