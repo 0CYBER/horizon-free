@@ -782,7 +782,7 @@ fn dispatch_after_done_waits_for_readiness_then_answers() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     let shared = Shared::with_install(&dir, None);
-    let note_rx = crate::management::test_outbox(&shared);
+    let (_client, note_rx) = crate::management::test_outbox(&shared);
     let pid = std::process::id();
     shared.state.lock().unwrap().engine_pid = Some(pid);
     // The probe's retry, then the dispatch's `players` (`server-status`).
@@ -819,7 +819,10 @@ fn dispatch_after_done_waits_for_readiness_then_answers() {
 
     gate_tx.send(()).unwrap();
     assert_eq!(
-        note_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        note_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .as_str(),
         r#"{"jsonrpc":"2.0","method":"minecraft:notification/server/started"}"#
     );
     let reply = reply_rx
@@ -845,7 +848,7 @@ fn dispatch_after_done_fails_when_the_run_ends_before_readiness() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     let shared = Shared::with_install(&dir, None);
-    let note_rx = crate::management::test_outbox(&shared);
+    let (_client, note_rx) = crate::management::test_outbox(&shared);
     let pid = std::process::id();
     shared.state.lock().unwrap().engine_pid = Some(pid);
     let (error_rx, gate_tx, server) = startup_stub(&dir, &[]);

@@ -183,6 +183,10 @@ const PING_EVERY: Duration = Duration::from_secs(60);
 pub struct Socket {
     link: Link,
     reading: Mutex<()>,
+    /// The writer echoes this after any replies already queued, never from the reader.
+    peer_close: Mutex<Option<Vec<u8>>>,
+    /// Serialize the final Close with all writes, including keep-alive frames.
+    closed: Mutex<bool>,
     ping_every: Duration,
     idle_timeout: Duration,
     /// When the last inbound bytes arrived.
@@ -213,6 +217,8 @@ impl Socket {
         Ok(Self {
             link,
             reading: Mutex::new(()),
+            peer_close: Mutex::new(None),
+            closed: Mutex::new(false),
             ping_every,
             idle_timeout,
             last_seen: Mutex::new(Instant::now()),
@@ -359,7 +365,8 @@ impl Socket {
             }
             match opcode {
                 CLOSE => {
-                    let _ = self.send(CLOSE, &payload[..payload.len().min(2)]);
+                    payload.truncate(2);
+                    *self.peer_close.lock().unwrap() = Some(payload);
                     return Ok(None);
                 }
                 PING => self.send(0x0a, &payload)?,
@@ -390,7 +397,8 @@ impl Socket {
 
     /// Closes with a status code (1000: normal).
     pub fn close(&self, code: u16) {
-        let _ = self.send(CLOSE, &code.to_be_bytes());
+        let echo = self.peer_close.lock().unwrap().take();
+        let _ = self.send(CLOSE, echo.as_deref().unwrap_or(&code.to_be_bytes()));
         self.link.shutdown();
     }
 
@@ -408,6 +416,11 @@ impl Socket {
             }
         }
         frame.extend_from_slice(payload);
+        let mut closed = self.closed.lock().unwrap();
+        if *closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        *closed = opcode == CLOSE;
         self.link.write_all(&frame)
     }
 }
@@ -461,15 +474,14 @@ mod tests {
         assert_eq!(socket.read_text().unwrap().as_deref(), Some("{\"a\":1}"));
         assert_eq!(socket.read_text().unwrap(), Some(long));
         assert_eq!(socket.read_text().unwrap(), None);
+        // A pipelined Close must follow the outstanding reply and be the final frame.
         socket.send_text("ok").unwrap();
-        let mut got = [0u8; 8];
-        client.read_exact(&mut got).unwrap();
-        // The pong, then the close's echo; the text after it.
-        assert_eq!(&got[..4], &[0x8a, 2, b'h', b'i']);
-        assert_eq!(&got[4..8], &[0x88, 2, 0x03, 0xe8]);
-        let mut text = [0u8; 4];
-        client.read_exact(&mut text).unwrap();
-        assert_eq!(&text, &[0x81, 2, b'o', b'k']);
+        socket.close(1001);
+        assert!(socket.send_text("late").is_err());
+        assert_eq!(server_frame(&mut client), (0x0a, b"hi".to_vec()));
+        assert_eq!(server_frame(&mut client), (TEXT, b"ok".to_vec()));
+        assert_eq!(server_frame(&mut client), (CLOSE, vec![0x03, 0xe8]));
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
     }
 
     #[test]

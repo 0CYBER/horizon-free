@@ -25,13 +25,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The connections that have upgraded, and the queue that carries notifications to them, which
-/// `JsonRpcNotificationService.broadcastNotification` does to every `Connection` of the `ManagementServer`.
-/// A queue and a thread, so that a caller (the game's output pump, the supervisor) never waits on a slow client.
+/// Per connection, not per producer. Replies and notifications share this FIFO.
+const QUEUE_DEPTH: usize = 64;
+
+struct Client {
+    id: u32,
+    queue: mpsc::SyncSender<Arc<String>>,
+    /// Interrupt both halves without taking a WebSocket/TLS lock held by a blocked writer.
+    stream: TcpStream,
+}
+
+/// The connections that have upgraded. The registry serializes enqueue order, never socket writes.
 #[derive(Default)]
 pub struct Clients {
-    sockets: Mutex<Vec<(u32, Arc<Socket>)>>,
-    outbox: Mutex<Option<mpsc::Sender<String>>>,
+    sockets: Mutex<Vec<Client>>,
     /// `server/stopping` went out for this run of the game: a stop comes from the supervisor and from the
     /// game's own `stop`, and one run says it once.
     stopping_told: AtomicBool,
@@ -75,38 +82,74 @@ pub fn set_heartbeat_seconds(shared: &Shared, seconds: i32) -> bool {
 const ACTIVITY_EVERY: Duration = Duration::from_secs(30);
 
 /// A connection in `Clients` for as long as this lives.
-struct Registered<'a>(&'a Shared, u32);
+struct Registered<'a>(&'a Clients, u32);
 
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
-        let id = self.1;
-        self.0
-            .management
-            .sockets
+        self.0.sockets.lock().unwrap().retain(|c| c.id != self.1);
+    }
+}
+
+impl Clients {
+    fn register(&self, stream: TcpStream) -> (Registered<'_>, mpsc::Receiver<Arc<String>>) {
+        // `Connection`'s `ClientInfo`: numbered from 1, as the log lines show them.
+        let id = CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+        let (queue, rx) = mpsc::sync_channel(QUEUE_DEPTH);
+        self.sockets
             .lock()
             .unwrap()
-            .retain(|(client, _)| *client != id);
+            .push(Client { id, queue, stream });
+        (Registered(self, id), rx)
+    }
+
+    /// Enqueue for one client (a reply) or everyone (a notification). A client that misses
+    /// a frame must reconnect rather than continue with an incomplete view of the game.
+    fn deliver(&self, to: Option<u32>, text: String) -> bool {
+        let mut sockets = self.sockets.lock().unwrap();
+        if sockets.is_empty() {
+            return false;
+        }
+        let text = Arc::new(text);
+        let mut delivered = false;
+        let failed: Vec<_> = sockets
+            .extract_if(.., |client| {
+                if to.is_some_and(|id| id != client.id) {
+                    return false;
+                }
+                if client.queue.try_send(text.clone()).is_err() {
+                    return true;
+                }
+                delivered = true;
+                false
+            })
+            .collect();
+        drop(sockets);
+        for client in failed {
+            let _ = client.stream.shutdown(std::net::Shutdown::Both);
+        }
+        delivered
     }
 }
 
 /// A notification to every connected client: `short` is the method without `minecraft:` and `params` its one
 /// parameter, as `JsonRPCUtils.createRequest` writes a request without an `id`.
 pub fn notify(shared: &Shared, short: &str, params: Option<Value>) {
+    if shared.management.sockets.lock().unwrap().is_empty() {
+        return;
+    }
     let mut message = json!({ "jsonrpc": "2.0", "method": format!("minecraft:{short}") });
     if let Some(params) = params {
         message["params"] = json!([params]);
     }
-    if let Some(outbox) = shared.management.outbox.lock().unwrap().as_ref() {
-        let _ = outbox.send(message.to_string());
-    }
+    shared.management.deliver(None, message.to_string());
 }
 
-/// Test hook: capture what `notify` sends instead of broadcasting it to sockets.
+/// Observe the same bounded queue as a connected writer.
 #[cfg(test)]
-pub(crate) fn test_outbox(shared: &Shared) -> mpsc::Receiver<String> {
-    let (tx, rx) = mpsc::channel();
-    *shared.management.outbox.lock().unwrap() = Some(tx);
-    rx
+pub(crate) fn test_outbox(shared: &Shared) -> (impl Drop + '_, mpsc::Receiver<Arc<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    shared.management.register(stream)
 }
 
 /// `NotificationService.serverStarted`: a new run of the game. Sent by the supervisor's readiness
@@ -344,35 +387,11 @@ fn serve(
     settings: Arc<Settings>,
     listener: TcpListener,
 ) -> std::io::Result<()> {
-    let (outbox, queue) = mpsc::channel::<String>();
-    *shared.management.outbox.lock().unwrap() = Some(outbox);
     shared
         .management
         .heartbeat_seconds
         .store(settings.heartbeat, Ordering::Relaxed);
     heartbeat(shared.clone())?;
-    let carrier = shared.clone();
-    std::thread::Builder::new()
-        .name("management-notify".into())
-        .spawn(move || {
-            for text in queue {
-                let sockets: Vec<_> = carrier
-                    .management
-                    .sockets
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .map(|(_, socket)| socket.clone())
-                    .collect();
-                for socket in sockets {
-                    // A write that timed out: that client is closed, its reader ends and
-                    // unregisters it.
-                    if socket.send_text(&text).is_err() {
-                        socket.close(1008);
-                    }
-                }
-            }
-        })?;
     std::thread::Builder::new()
         .name("management".into())
         .spawn(move || {
@@ -387,7 +406,7 @@ fn serve(
                     .name("management-client".into())
                     .spawn(move || {
                         let _slot = slot;
-                        connection(&shared, &settings, &stream)
+                        connection(&shared, &settings, stream)
                     });
             }
         })?;
@@ -396,12 +415,16 @@ fn serve(
 
 static CONNECTIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn connection(shared: &Arc<Shared>, settings: &Settings, stream: &TcpStream) {
-    // A client that stops reading must not block the notification thread every client shares.
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+fn connection(shared: &Arc<Shared>, settings: &Settings, stream: TcpStream) {
+    if stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .is_err()
+    {
+        return;
+    }
     let link = match &settings.tls {
-        Some(tls) => Link::tls(stream, tls.config.clone()),
-        None => Link::plain(stream),
+        Some(tls) => Link::tls(&stream, tls.config.clone()),
+        None => Link::plain(&stream),
     };
     let Ok(link) = link else {
         return;
@@ -423,25 +446,44 @@ fn connection(shared: &Arc<Shared>, settings: &Settings, stream: &TcpStream) {
     let Ok(socket) = Socket::new(link) else {
         return;
     };
-    // `Connection`'s `ClientInfo`: the connections are numbered from 1, as the log lines show them.
-    let client = CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
-    let socket = Arc::new(socket);
-    shared
-        .management
-        .sockets
-        .lock()
-        .unwrap()
-        .push((client, socket.clone()));
-    let _registered = Registered(shared, client);
-    while let Ok(Some(text)) = socket.read_text() {
-        match receive(shared, client, &text) {
-            Some(Ok(reply)) => {
-                if socket.send_text(&reply.to_string()).is_err() {
-                    return;
-                }
+    let Ok(abort) = stream.try_clone() else {
+        return;
+    };
+    std::thread::scope(|scope| {
+        let (registered, queue) = shared.management.register(stream);
+        let (finished, done) = mpsc::channel::<()>();
+        let client = registered.1;
+        let writer = std::thread::Builder::new()
+            .name("management-writer".into())
+            .spawn_scoped(scope, || {
+                write_frames(&socket, queue);
+                drop(finished);
+            });
+        if writer.is_err() {
+            socket.close(1011);
+            return;
+        }
+        while let Ok(Some(text)) = socket.read_text() {
+            match receive(shared, client, &text) {
+                Some(Ok(reply)) if shared.management.deliver(Some(client), reply.to_string()) => {}
+                Some(_) => break,
+                None => {}
             }
-            Some(Err(())) => break,
-            None => {}
+        }
+        // Allow replies and the Close echo to drain, but don't let partial writes
+        // keep resetting the socket timeout after the reader has gone away.
+        drop(registered);
+        if done.recv_timeout(Duration::from_secs(10)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let _ = abort.shutdown(std::net::Shutdown::Both);
+        }
+    });
+}
+
+fn write_frames(socket: &Socket, queue: mpsc::Receiver<Arc<String>>) {
+    for text in queue {
+        if socket.send_text(&text).is_err() {
+            socket.close(1008);
+            return;
         }
     }
     socket.close(1000);
@@ -1371,11 +1413,51 @@ mod tests {
     }
 
     #[test]
-    fn without_a_management_server_a_notification_goes_nowhere() {
+    fn a_stalled_writer_disconnects_without_delaying_other_clients() {
         let shared = shared();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connect = || {
+            let reader = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            reader
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let socket = Socket::new(Link::plain(&stream).unwrap()).unwrap();
+            let (registered, queue) = shared.management.register(stream);
+            (reader, socket, registered, queue)
+        };
+        let (mut slow, blocked, _slow_client, slow_queue) = connect();
+        let (mut fast, active, fast_client, fast_queue) = connect();
+        let (release, gate) = mpsc::channel();
+        let slow_writer = std::thread::spawn(move || {
+            if gate.recv().is_ok() {
+                write_frames(&blocked, slow_queue);
+            }
+        });
+        let fast_writer = std::thread::spawn(move || write_frames(&active, fast_queue));
+        for n in 0..QUEUE_DEPTH {
+            notify(&shared, "notification/test", Some(json!(n)));
+            let message: Value = serde_json::from_str(&next_text(&mut fast)).unwrap();
+            assert_eq!(message["params"], json!([n]));
+        }
+        assert_eq!(shared.management.sockets.lock().unwrap().len(), 2);
         started(&shared);
-        stopping(&shared);
-        assert!(shared.management.outbox.lock().unwrap().is_none());
+        assert!(
+            shared
+                .management
+                .deliver(Some(fast_client.1), r#"{"id":7}"#.into())
+        );
+        assert_eq!(
+            next_text(&mut fast),
+            r#"{"jsonrpc":"2.0","method":"minecraft:notification/server/started"}"#
+        );
+        assert_eq!(next_text(&mut fast), r#"{"id":7}"#);
+        assert_eq!(shared.management.sockets.lock().unwrap().len(), 1);
+        assert_eq!(slow.read(&mut [0]).unwrap(), 0);
+        release.send(()).unwrap();
+        drop(fast_client);
+        slow_writer.join().unwrap();
+        fast_writer.join().unwrap();
     }
 
     #[test]
