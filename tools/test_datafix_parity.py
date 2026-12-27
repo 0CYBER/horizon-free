@@ -29,9 +29,11 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import datafix_worlds  # noqa: E402
 import anvil_dump  # noqa: E402
 import parity_shard  # noqa: E402
 
@@ -54,24 +56,6 @@ PARITY_RUST_SCOPE = [
 IGNORED = {
     r'^level\.dat\.Data\.LastPlayed$': 'wall-clock time of the upgrade',
 }
-
-
-def world_path(name):
-    return (LOCAL / 'worlds-pre-1.17' if (LOCAL / 'worlds-pre-1.17' / name).is_dir() else WORLDS) / name
-
-
-def missing_sources(generator, versions):
-    """Generate only the missing worlds this run will compare."""
-    missing = []
-    for version in versions:
-        if (world_path(version) / 'level.dat').is_file():
-            continue
-        if version not in generator.WORLDS:
-            raise SystemExit(f'no generated source world or generator for {version}')
-        name = generator.MADE_WITH.get(version, version)
-        if name not in missing:
-            missing.append(name)
-    return missing
 
 
 def coverage_26_4(world):
@@ -269,51 +253,48 @@ def main():
     args = p.parse_args()
     if args.band and not args.versions and os.environ.get('PARITY_SHARD'):
         p.error('--band picks its worlds from all of them: run it without PARITY_SHARD')
-    import datafix_worlds
-    import file_lock
-    requested = parity_shard.shard(args.versions) if args.versions else None
-    if requested == []:
-        p.error('PARITY_SHARD selects none of the explicitly requested source worlds')
-    WORLDS.parent.mkdir(parents=True, exist_ok=True)
-    with open(WORLDS.parent / 'generate.lock', 'w') as handle:
-        file_lock.lock(handle)  # another process may be generating them
-        # A shard makes only its own worlds: on a fresh runner that is a sixth of them.
-        wanted = requested if requested is not None else parity_shard.shard(datafix_worlds.WORLDS)
-        missing = missing_sources(datafix_worlds, wanted)
-        if missing:
-            print('generating sample worlds:', ' '.join(missing), flush=True)
-            subprocess.run([sys.executable, str(ROOT / 'tools' / 'datafix_worlds.py'), *missing], cwd=ROOT, check=True)
-    present = {p.name for d in (WORLDS, LOCAL / 'worlds-pre-1.17') if d.is_dir() for p in d.iterdir()
-               if (p / 'datafix-source.json').is_file()}
-    band = args.band
-    if requested is not None:
-        versions = requested
-    elif band:  # worlds in the layout of before 1.16, saved before the target
-        versions = [w for w in sorted(present)
-                    if not (world_path(w) / 'dimensions').is_dir()
-                    and json.loads((world_path(w) / 'datafix-source.json').read_text())['data_version'] < band]
+    if args.versions:
+        versions = parity_shard.shard(args.versions)
+        if not versions:
+            p.error('PARITY_SHARD selects none of the explicitly requested source worlds')
     else:
-        # The shard's part of the list, not of what is there: a shard that made only its own must check exactly those.
-        # Worlds put there by hand are checked with the first ones.
-        versions = parity_shard.shard(
-            [*datafix_worlds.WORLDS, *sorted(present - set(datafix_worlds.WORLDS))])
+        # A concurrent generator may already have copied its metadata into a .partial
+        # directory. Only completed, additional hand-supplied saves extend the list.
+        extra = {path.name for directory in (WORLDS, LOCAL / 'worlds-pre-1.17') if directory.is_dir()
+                 for path in directory.iterdir() if not path.name.endswith('.partial')
+                 and path.name not in datafix_worlds.WORLDS and (path / 'datafix-source.json').is_file()}
+        versions = parity_shard.shard([*datafix_worlds.WORLDS, *sorted(extra)])
+    # Consistent lock order for overlapping manual runs. The six shards are disjoint.
+    with ExitStack() as stack:
+        worlds = {name: stack.enter_context(datafix_worlds.source(name)) for name in sorted(set(versions))}
+        total, count = upgrade(p, args, versions, worlds)
+    if not args.vanilla_only:
+        print('datafix parity', 'FAILED' if total else 'ok', f'({total} differences over {count} worlds)')
+        sys.exit(1 if total else 0)
+
+
+def upgrade(p, args, versions, worlds):
+    band = args.band
+    if band and not args.versions:
+        versions = [w for w in sorted(worlds) if not (worlds[w] / 'dimensions').is_dir()
+                    and read_json(worlds[w] / 'datafix-source.json')['data_version'] < band]
     if band:
-        modern = [w for w in versions if (world_path(w) / 'dimensions').is_dir()]
+        modern = [w for w in versions if (worlds[w] / 'dimensions').is_dir()]
         if modern:
             p.error('--band only reads the legacy dimension layout: ' + ', '.join(modern))
         if not versions:
             p.error('--band selects no source worlds in the legacy dimension layout')
     if '26.4' in versions:
-        coverage = coverage_26_4(world_path('26.4'))
+        coverage = coverage_26_4(worlds['26.4'])
         print('26.4 source heightmap chunk coverage:', ', '.join(f'{name}={count}' for name, count in coverage.items()), flush=True)
     classpath = java_classpath()
     binary = None if args.vanilla_only else Path(args.binary) if args.binary else build_rust()
     RUN.mkdir(parents=True, exist_ok=True)
     if versions and not band:
-        run_vanilla(classpath, [(world_path(v), RUN / f'{v}-vanilla') for v in versions])
+        run_vanilla(classpath, [(worlds[v], RUN / f'{v}-vanilla') for v in versions])
     total = 0
     for version in versions:
-        world = world_path(version)
+        world = worlds[version]
         source = json.loads((world / 'datafix-source.json').read_text())
         print(f'{version} (DataVersion {source["data_version"]})')
         tag = f'{version}-band{band}' if band else version
@@ -325,12 +306,10 @@ def main():
         failures = summarize(compare(RUN / f'{tag}-vanilla', RUN / f'{tag}-horizon'))
         print(f'  {version}: {"ok" if not failures else f"{failures} differences"}')
         total += failures
-    if binary is not None:
-        print('datafix parity', 'FAILED' if total else 'ok', f'({total} differences over {len(versions)} worlds)')
-        if not total and not args.keep:
-            for version in versions:  # vanilla outputs stay, for reuse
-                shutil.rmtree(RUN / f'{version}-band{band}-horizon' if band else RUN / f'{version}-horizon', ignore_errors=True)
-        sys.exit(1 if total else 0)
+    if binary is not None and not total and not args.keep:
+        for version in versions:  # vanilla outputs stay, for reuse
+            shutil.rmtree(RUN / f'{version}-band{band}-horizon' if band else RUN / f'{version}-horizon', ignore_errors=True)
+    return total, len(versions)
 
 
 if __name__ == '__main__':

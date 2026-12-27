@@ -2503,6 +2503,25 @@ class OracleCacheCreationTests(unittest.TestCase):
 
 
 class LargeOutputTests(unittest.TestCase):
+    def test_completed_datafix_shard_cannot_sweep_live_sources_or_other_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / ".local"
+            for root in (local / "datafix", local / "datafix-private"):
+                shared = [root / path for path in (
+                    "servers/1.14.4/server.jar", "java/runtime/lib/modules", "gen/1.14.4/world/region/r.0.0.mca",
+                    "worlds/26.4/region/r.0.0.mca", "worlds-pre-1.17/1.14.4.partial/level.dat",
+                    "run/26.4-vanilla/region/r.0.0.mca", "run/1.14.4-horizon/region/r.0.0.mca")]
+                for path in shared:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"live input")
+                trace = {"commands": [["java", "-jar", str(shared[0])],
+                                      ["world_probe", "datafix_world", str(root / "worlds/26.4"),
+                                       str(root / "run/26.4-horizon")]]}
+                with mock.patch.multiple(parity, LOCAL=local, STATE_DIR=Path(tmp) / "state", LARGE_OUTPUT=8):
+                    parity.outputs_listing("datafix#1", fresh=True)
+                    parity.clear_large_outputs("datafix#1", trace)
+                self.assertEqual([path.read_bytes() for path in shared], [b"live input"] * len(shared))
+
     def test_a_pass_clears_only_its_own_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             local, state = Path(tmp) / ".local", Path(tmp) / "state"

@@ -13,6 +13,7 @@ so that player data exists. The saved world is kept in datafix/worlds/VERSION in
 import argparse
 import hashlib
 import json
+import os
 import queue
 import re
 import shutil
@@ -20,13 +21,42 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+# Include the lazy imports used only by older scenes and the spawn decoder.
+RECIPE_FILES = (
+    'tools/datafix_worlds.py', 'tools/datafix_scene.py', 'tools/datafix_scene_12.py', 'tools/datafix_scene_old.py',
+    'tools/anvil_dump.py', 'tools/modified_utf8.py', 'tools/lab.py', 'tools/datafix_paths.py', 'tools/file_lock.py',
+    'research-lock.json',
+)
+
+
+def recipe():
+    digest = hashlib.sha256()
+    for name in RECIPE_FILES:
+        digest.update(hashlib.sha256((ROOT / name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+# Pin the sources before loading the scenes and runtime pins. An edit on disk
+# won't update Python's imported modules, even between two builds in this process.
+INITIAL_RECIPE = recipe()
+
+
+def check_recipe():
+    if recipe() != INITIAL_RECIPE:
+        raise ValueError('datafix generator changed during this run, restart it')
+
 
 _saved_path = sys.path[:]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,9 +64,9 @@ import datafix_scene as scene  # noqa: E402
 import datafix_scene_12 as scene12  # noqa: E402
 import lab  # noqa: E402
 import datafix_paths  # noqa: E402
+import file_lock  # noqa: E402
 sys.path[:] = _saved_path  # importing must not leave tools/ shadowing unittest discovery
 
-ROOT = Path(__file__).resolve().parent.parent
 writable_root = datafix_paths.writable_root
 
 LOCAL = writable_root()
@@ -64,42 +94,61 @@ VARIANTS = {
                                  '{"chunk_generator":{"type":"minecraft:surface"},"biome_source":{"type":"minecraft:fixed","options":'
                                  '{"biomes":["minecraft:desert"]}}}'}),
 }
-# A world another one's build makes: name -> that one.
+# The standalone generator also makes the flat save when asked for 1.12.2.
 MADE_WITH = {'1.12.2-flat': '1.12.2'}
 WORLDS = sorted([*VERSIONS, *VARIANTS, *MADE_WITH])
 MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 LOCK = json.loads((ROOT / 'research-lock.json').read_text())['java_runtimes']
 BOT = 'Upgrader'
 UUID_BASE = 0x6000
+LEGACY_ORIGIN = scene12.BX, scene12.BZ
+
+
+@contextmanager
+def locked(key):
+    directory = LOCAL / 'locks'
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / (key + '.lock')).open('a') as handle:
+        file_lock.lock(handle)
+        yield
+
+
+def publish(path, data):
+    partial = path.with_name(path.name + '.partial')
+    partial.write_bytes(data)
+    partial.replace(path)
+
+
+@cache
+def manifest():
+    return {entry['id']: entry for entry in json.load(urllib.request.urlopen(MANIFEST))['versions']}
+
+
+def download(path, entry):
+    with locked('download-' + path.parent.name + '-' + path.name):
+        if path.is_file() and lab.digest(path, 'sha1') == entry['sha1']:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = urllib.request.urlopen(entry['url']).read()
+        if hashlib.sha1(data).hexdigest() != entry['sha1']:
+            sys.exit(f'{path}: checksum mismatch')
+        publish(path, data)
 
 
 def version_meta(version):
     path = LOCAL / 'servers' / version / 'version.json'
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        manifest = json.load(urllib.request.urlopen(MANIFEST))
-        entry = next(v for v in manifest['versions'] if v['id'] == version)
-        data = urllib.request.urlopen(entry['url']).read()
-        if hashlib.sha1(data).hexdigest() != entry['sha1']:
-            sys.exit(f'{version}: version metadata checksum mismatch')
-        path.write_bytes(data)
+    download(path, manifest()[version])
     return json.loads(path.read_text())
 
 
 def server_jar(version):
     """The server jar, its DataVersion (None before 1.9: no DataVersion) and protocol."""
     path = LOCAL / 'servers' / version / 'server.jar'
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        download = version_meta(version)['downloads']['server']
-        data = urllib.request.urlopen(download['url']).read()
-        if hashlib.sha1(data).hexdigest() != download['sha1']:
-            sys.exit(f'{version}: server.jar checksum mismatch')
-        path.write_bytes(data)
-    jar = zipfile.ZipFile(path)
-    if 'version.json' in jar.namelist():
-        info = json.loads(jar.read('version.json'))
-        return path, info['world_version'], info['protocol_version']
+    download(path, version_meta(version)['downloads']['server'])
+    with zipfile.ZipFile(path) as jar:
+        if 'version.json' in jar.namelist():
+            info = json.loads(jar.read('version.json'))
+            return path, info['world_version'], info['protocol_version']
     return path, OLD_VERSIONS[version][0], OLD_VERSIONS[version][1]
 
 
@@ -128,11 +177,16 @@ def java(version):
     if component not in runtimes:
         component = 'java-runtime-gamma'
     pin = runtimes[component]
-    home = LOCAL / 'java' / f'{component}-{platform()}'
-    stamp = home / '.complete'
-    if not stamp.exists() or stamp.read_text() != pin['manifest_sha1']:
-        install_runtime(pin, home)
-        stamp.write_text(pin['manifest_sha1'])
+    home = LOCAL / 'java' / f'{component}-{platform()}-{pin["manifest_sha1"]}'
+    # One 16-download pool at a time. Never replace a runtime a server is using.
+    with locked('runtime'):
+        if not home.exists():
+            partial = home.with_name(home.name + '.partial')
+            install_runtime(pin, partial)
+            (partial / '.complete').write_text(pin['manifest_sha1'])
+            partial.rename(home)
+        if (home / '.complete').read_text() != pin['manifest_sha1']:
+            raise ValueError(f'{home}: incomplete Java runtime')
     exe = next(home.glob('**/bin/java'))
     return str(exe)
 
@@ -141,7 +195,8 @@ def install_runtime(pin, home):
     data = urllib.request.urlopen(pin['manifest_url']).read()
     if hashlib.sha1(data).hexdigest() != pin['manifest_sha1']:
         sys.exit(f'{pin["manifest_url"]}: checksum mismatch')
-    shutil.rmtree(home, ignore_errors=True)
+    if home.exists():
+        shutil.rmtree(home)
     links, files = [], []
     for name, entry in sorted(json.loads(data)['files'].items()):
         target = home / name
@@ -222,12 +277,18 @@ class Server:
         return [re.sub(r'^\[[0-9:]+\] \[[^\]]*\]: ', '', l) for l in out[:-1]]
 
     def stop(self):
+        if self.process.stdin.closed:  # scene12.populate already killed and reaped it after save-all
+            return
         try:
             self.process.stdin.write('stop\n')
             self.process.stdin.flush()
-            self.process.wait(120)
+            status = self.process.wait(120)
         except Exception:
             self.process.kill()
+            self.process.wait()
+            raise
+        if status:
+            raise RuntimeError(f'server stopped with exit {status}')
 
 
 def failed(lines):
@@ -414,17 +475,21 @@ def build_scene(server, run, Bot, port, protocol, props, era, data_version):
     return bot
 
 
-def build(name, force=False):
+def build(name):
+    # Older protocols probe the spawn and the available items into module
+    # globals. 1.12.2 relies on the defaults; build_flat sets its own origin.
+    scene12.VALID_ITEMS = None
+    scene12.set_origin(*LEGACY_ORIGIN)
+    if name == '1.12.2-flat':
+        return scene12.build_flat(sys.modules[__name__], force=True)
     version, props = VARIANTS.get(name, (name, None))
     jar, data_version, protocol = server_jar(version)
     data_version = data_version or 0   # 1.8 saves have no DataVersion
     target = worlds_dir(name) / name
-    if target.exists() and not force:
-        print(f'{version}: kept {target}')
-        return []
     era = scene.era(data_version)
     work = LOCAL / 'gen' / name
-    shutil.rmtree(work, ignore_errors=True)
+    if work.exists():
+        shutil.rmtree(work)
     port = lab.free_port()
     server = Server(work, jar, port, scene.experiments(data_version), java(version), props)
     problems = []
@@ -436,13 +501,15 @@ def build(name, force=False):
             problems.append((command[:160], bad[:2]))
         return out
 
-    if data_version < 1631 and not props:   # 1.12 and older: tools/datafix_scene_12.py builds the scene and saves the world itself
-        bot = scene12.populate(server, Bot, port, protocol, BOT, problems)
-    else:
-        bot = build_scene(server, run, Bot, port, protocol, props, era, data_version)
-    bot.leave()
-    time.sleep(2)
-    server.stop()
+    try:
+        if data_version < 1631 and not props:   # 1.12 and older: tools/datafix_scene_12.py builds the scene and saves the world itself
+            bot = scene12.populate(server, Bot, port, protocol, BOT, problems)
+        else:
+            bot = build_scene(server, run, Bot, port, protocol, props, era, data_version)
+        bot.leave()
+        time.sleep(2)
+    finally:
+        server.stop()
     if data_version < 1631 and not props:
         scene12.fixtures(work / 'world')   # the few statistics a passive bot cannot cause, written by hand
     # Copy aside, then rename: an interrupted copy must not look like a finished world.
@@ -460,15 +527,88 @@ def build(name, force=False):
     return problems
 
 
+def source_digest(world):
+    """Include every file, even metadata and files ignored by the upgrade comparison."""
+    def fail(error):
+        raise error
+
+    if world.is_symlink() or not all((world / name).is_file() for name in ('level.dat', 'datafix-source.json')):
+        raise ValueError(f'{world}: incomplete datafix source')
+    digest = hashlib.sha256()
+    for root, dirs, files in os.walk(world, onerror=fail):
+        dirs.sort()
+        for name in [*dirs, *sorted(files)]:
+            path = Path(root) / name
+            if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                raise ValueError(f'{path}: link or special file in datafix source')
+            digest.update(os.fsencode(path.relative_to(world)) + b'\0')
+            digest.update(b'D' if path.is_dir() else b'F' + bytes.fromhex(lab.digest(path, 'sha256')))
+    return digest.hexdigest()
+
+
+def prepared_source(name, stamp, force):
+    """Called under the source lock. The receipt lives outside the vanilla input."""
+    world = worlds_dir(name) / name
+    prefix = f'{name}:{INITIAL_RECIPE}:'.encode()
+    if world.exists() and (not force or not stamp.is_file()):
+        saved = stamp.read_bytes() if stamp.is_file() else b''
+        if saved.startswith(prefix):
+            return world, saved[len(prefix):].decode('ascii')
+        # An old recipe, an unstamped save or a stop between rename and stamp.
+        # Keep it outside discovery and the hosted oracle archive (gen is disposable there).
+        scratch = LOCAL / 'gen'
+        scratch.mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix='unverified-', dir=scratch)) / name
+        world.rename(backup)
+        print(f'{name}: kept unverified source at {backup}')
+    # Even outside WORLDS a failed replacement must remain recognizable as
+    # generated. Only a genuinely hand-supplied save has no receipt.
+    publish(stamp, b'pending')
+    build(name)  # both builders rename a complete .partial tree into place
+    expected = source_digest(world)
+    check_recipe()
+    publish(stamp, prefix + expected.encode())
+    return world, expected
+
+
+@contextmanager
+def source(name, force=False, generate=False):
+    """Pin one save through both upgrades. The standalone generator takes the same lock."""
+    if not name or Path(name).name != name or name == '..' or name.endswith('.partial'):
+        raise ValueError(f'invalid datafix source name: {name!r}')
+    with locked('source-' + name):
+        check_recipe()
+        stamp = LOCAL / 'locks' / (name + '.sha256')
+        if generate or name in WORLDS or stamp.exists():
+            world, before = prepared_source(name, stamp, force)
+            if source_digest(world) != before:
+                raise ValueError(f'{world}: damaged datafix source, run tools/datafix_worlds.py --force {name}')
+        else:
+            # Additional worlds supplied by hand have no generator.
+            legacy = LOCAL / 'worlds-pre-1.17' / name
+            world = legacy if legacy.is_dir() else LOCAL / 'worlds' / name
+            if not world.is_dir():
+                raise SystemExit(f'no generated source world or generator for {name}')
+            before = source_digest(world)
+        check_recipe()
+        try:
+            yield world
+        finally:
+            if source_digest(world) != before:
+                raise ValueError(f'{world}: datafix source changed during upgrade')
+            check_recipe()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('versions', nargs='*')
     p.add_argument('--force', action='store_true')
     args = p.parse_args()
     for version in args.versions or [*VERSIONS, *VARIANTS]:
-        build(version, args.force)
-        if version == '1.12.2':
-            scene12.build_flat(sys.modules[__name__], args.force)   # and the flat world 1.12.2-flat
+        for name in (version, *(also for also, by in MADE_WITH.items() if by == version)):
+            with source(name, args.force, generate=True):
+                pass
+            print(f'{name}: ready')
 
 
 if __name__ == '__main__':

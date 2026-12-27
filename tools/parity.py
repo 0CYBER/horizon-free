@@ -1856,6 +1856,11 @@ def clear_large_outputs(name, trace):
     oracle outputs under KEPT_ORACLE_OUTPUT are kept, since reusing an oracle
     run needs them in place; everything else large under the harness's .local
     directories (`<name>...` or `rust-<name>-parity`) is rebuilt on its next run."""
+    if base_name(name) == "datafix":
+        # Sources, downloads, runtimes and other shards' live worlds all share one
+        # root. The harness removes its own disposable copies under the source
+        # locks. By now even those paths may belong to a new run.
+        return
     local = LOCAL.resolve()
     keep = {os.path.realpath(line) for line in outputs_listing(name).read_text(encoding="utf-8").splitlines() if line}
     own = name.split("#")[0].replace("_", "-")

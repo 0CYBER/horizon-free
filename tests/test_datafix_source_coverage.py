@@ -64,25 +64,92 @@ class DatafixSourceCoverage(unittest.TestCase):
         self.world = self.private / 'worlds' / '26.4'
 
     def source(self, level_version=5136, chunks=()):
-        self.world.mkdir(parents=True)
-        (self.world / 'datafix-source.json').write_text(json.dumps({'version': '26.4', 'data_version': 5136}))
-        level = compound('', compound('Data', int_tag('DataVersion', level_version)))
-        (self.world / 'level.dat').write_bytes(gzip.compress(level))
-        region(self.world / 'dimensions/minecraft/overworld/region/r.0.0.mca', *chunks)
+        def generate(name):
+            self.world.mkdir(parents=True)
+            (self.world / 'datafix-source.json').write_text(json.dumps({'version': '26.4', 'data_version': 5136}))
+            level = compound('', compound('Data', int_tag('DataVersion', level_version)))
+            (self.world / 'level.dat').write_bytes(gzip.compress(level))
+            region(self.world / 'dimensions/minecraft/overworld/region/r.0.0.mca', *chunks)
+
+        with mock.patch.object(self.generator, 'build', generate), self.generator.source('26.4'):
+            pass
 
     def test_selected_source_does_not_require_unrelated_downloads(self):
-        self.assertEqual(self.harness.missing_sources(self.generator, ['26.4']), ['26.4'])
-        self.source()
-        self.assertEqual(self.harness.missing_sources(self.generator, ['26.4']), [])
-        missing = self.harness.missing_sources(self.generator, self.generator.WORLDS)
-        self.assertIn('1.8.9', missing)
-        self.assertIn('26.3', missing)
-        self.assertNotIn('26.4', missing)
-        self.assertEqual(self.harness.missing_sources(self.generator, ['1.12.2-flat', '1.12.2']), ['1.12.2'])
+        self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
+        upgraded = []
+        with (mock.patch.object(sys, 'argv', ['datafix', '26.4', '--vanilla-only']),
+              mock.patch.object(self.generator, 'build', side_effect=AssertionError('unexpected generation')),
+              mock.patch.object(self.harness, 'java_classpath', return_value=''),
+              mock.patch.object(self.harness, 'run_vanilla', lambda _, pairs: upgraded.extend(pairs)),
+              contextlib.redirect_stdout(io.StringIO())):
+            self.harness.main()
+        self.assertEqual(upgraded, [(self.world, self.private / 'run/26.4-vanilla')])
+
+    def test_upgrade_cannot_change_its_input_even_when_it_fails(self):
+        self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
+
+        def corrupt(_, pairs):
+            (pairs[0][0] / 'session.lock').write_bytes(b'changed')
+            raise SystemExit(1)
+
+        with (mock.patch.object(sys, 'argv', ['datafix', '26.4', '--vanilla-only']),
+              mock.patch.object(self.harness, 'java_classpath', return_value=''),
+              mock.patch.object(self.harness, 'run_vanilla', corrupt),
+              contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'source changed')):
+            self.harness.main()
+
+    def test_damaged_source_is_refused_before_upgrades(self):
+        self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
+        region(self.world / 'dimensions/minecraft/overworld/region/r.0.0.mca', (5136, dict.fromkeys(MAPS, [2])))
+        with (mock.patch.object(sys, 'argv', ['datafix', '26.4']),
+              mock.patch.object(self.harness, 'java_classpath', side_effect=AssertionError('unexpected oracle')),
+              self.assertRaisesRegex(ValueError, 'damaged datafix source')):
+            self.harness.main()
+
+    def test_equal_upgrade_outputs_cannot_hide_a_write_to_the_original(self):
+        self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
+
+        def write_result(out):
+            out.mkdir()
+            (out / 'result.json').write_text('{"same":true}')
+
+        def probe(_, world, out, band):
+            write_result(out)
+            (world / 'level.dat_old').write_bytes(b'changed')
+
+        with (mock.patch.object(sys, 'argv', ['datafix', '26.4', '--binary', 'unused']),
+              mock.patch.object(self.harness, 'java_classpath', return_value=''),
+              mock.patch.object(self.harness, 'run_vanilla', lambda _, pairs: write_result(pairs[0][1])),
+              mock.patch.object(self.harness, 'run_horizon', probe),
+              contextlib.redirect_stdout(io.StringIO()) as log, self.assertRaisesRegex(ValueError, 'source changed')):
+            self.harness.main()
+        self.assertNotIn('datafix parity ok', log.getvalue())
+
+    def test_passing_shard_removes_only_its_disposable_probe_copy(self):
+        self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
+        run = self.private / 'run'
+        other = run / '26.3-horizon'
+        other.mkdir(parents=True)
+        (other / 'live').write_text('upgrading')
+
+        def write_result(out):
+            out.mkdir()
+            (out / 'result.json').write_text('{}')
+
+        with (mock.patch.object(sys, 'argv', ['datafix', '26.4', '--binary', 'unused']),
+              mock.patch.object(self.harness, 'java_classpath', return_value=''),
+              mock.patch.object(self.harness, 'run_vanilla', lambda _, pairs: write_result(pairs[0][1])),
+              mock.patch.object(self.harness, 'run_horizon', lambda _, world, out, band: write_result(out)),
+              contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result):
+            self.harness.main()
+        self.assertEqual(result.exception.code, 0)
+        self.assertFalse((run / '26.4-horizon').exists())
+        self.assertTrue((run / '26.4-vanilla/result.json').is_file())
+        self.assertEqual((other / 'live').read_text(), 'upgrading')
 
     def test_empty_explicit_shard_is_not_success(self):
         with patched_environment(PARITY_SHARD='2/6'), mock.patch.object(sys, 'argv', ['datafix', '26.4']), \
-                mock.patch.object(self.harness.subprocess, 'run', side_effect=AssertionError('unexpected generation')), \
+                mock.patch.object(self.generator, 'build', side_effect=AssertionError('unexpected generation')), \
                 mock.patch.object(self.harness, 'java_classpath', side_effect=AssertionError('unexpected oracle')), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             with self.assertRaises(SystemExit) as failure:
@@ -102,7 +169,7 @@ class DatafixSourceCoverage(unittest.TestCase):
     def test_preupgraded_level_is_rejected_before_upgrades(self):
         self.source(level_version=5141)
         with mock.patch.object(sys, 'argv', ['datafix', '26.4']), \
-                mock.patch.object(self.harness.subprocess, 'run', side_effect=AssertionError('unexpected generation')), \
+                mock.patch.object(self.generator, 'build', side_effect=AssertionError('unexpected generation')), \
                 mock.patch.object(self.harness, 'java_classpath', side_effect=AssertionError('unexpected oracle')):
             with self.assertRaisesRegex(ValueError, 'DataVersion 5136'):
                 self.harness.main()
@@ -118,11 +185,15 @@ class DatafixSourceCoverage(unittest.TestCase):
 
     def test_automatic_band_compares_legacy_terrain_only(self):
         self.source(chunks=[(5136, dict.fromkeys(MAPS, [1]))])
-        legacy = self.world.with_name('1.12.2')
-        region(legacy / 'region/r.0.0.mca', (1343, {}))
-        level = compound('', compound('Data', int_tag('DataVersion', 1343)))
-        (legacy / 'level.dat').write_bytes(gzip.compress(level))
-        (legacy / 'datafix-source.json').write_text(json.dumps({'version': '1.12.2', 'data_version': 1343}))
+
+        def generate(name):
+            legacy = self.private / 'worlds-pre-1.17' / name
+            region(legacy / 'region/r.0.0.mca', (1343, {}))
+            level = compound('', compound('Data', int_tag('DataVersion', 1343)))
+            (legacy / 'level.dat').write_bytes(gzip.compress(level))
+            (legacy / 'datafix-source.json').write_text(json.dumps({'version': '1.12.2', 'data_version': 1343}))
+
+        self.enterContext(mock.patch.object(self.generator, 'build', generate))
         checked = []
         with mock.patch.object(self.generator, 'WORLDS', ['1.12.2', '26.4']), \
                 mock.patch.object(sys, 'argv', ['datafix', '--band', '5138', '--vanilla-only']), \
