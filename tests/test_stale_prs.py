@@ -120,6 +120,9 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual(decide(pr(mergeable="MERGEABLE", idle=20, review=(7.1, HEAD))), "warn")
         self.assertEqual(decide(pr(mergeable="MERGEABLE", idle=20, review=(6.9, HEAD))), "skip")
 
+    def test_a_ci_rerun_does_not_reset_the_changes_requested_clock(self):
+        self.assertEqual(decide(pr(mergeable="MERGEABLE", idle=20, review=(10, HEAD), suite_updated=1)), "warn")
+
     def test_a_push_after_the_review_waits_for_the_reviewer(self):
         # reviewDecision stays CHANGES_REQUESTED until the reviewer looks again: that's not on the author.
         self.assertEqual(decide(pr(mergeable="MERGEABLE", idle=20, review=(10, OTHER))), "skip")
@@ -293,6 +296,9 @@ class NoticeTests(unittest.TestCase):
     def test_bot_comments_after_the_notice_dont_stop_the_close(self):
         p = pr(labels=["stale"], comments=[notice(ago(4)), comment(ago(1), login="coderabbitai", bot=True)])
         self.assertEqual(decide(p), "close")
+
+    def test_a_ci_rerun_after_the_notice_doesnt_stop_the_close(self):
+        self.assertEqual(decide(pr(labels=["stale"], comments=[notice(ago(4))], suite_updated=1)), "close")
 
     def test_only_the_reason_named_closes(self):
         # Warned for the conflict, which went away; the review clock never had its own notice.

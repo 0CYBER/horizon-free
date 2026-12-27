@@ -68,7 +68,7 @@ FIELDS = """
   author { login }
   headRepository { nameWithOwner }
   reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
-  commits(last: 1) { nodes { commit { pushedDate checkSuites(first: 20) { nodes { createdAt updatedAt } } } } }
+  commits(last: 1) { nodes { commit { pushedDate checkSuites(first: 20) { nodes { createdAt } } } } }
   reviewThreads(last: 50) { nodes { comments(last: 5) { nodes { publishedAt author { login __typename } } } } }
   mergeQueueEntry { id }
   labels(first: 100) { nodes { name } }
@@ -103,16 +103,14 @@ def is_bot(node: dict) -> bool:
     return ((node.get("author") or {}).get("__typename")) == "Bot"
 
 
-def pushed_at(pr: dict, *, reruns: bool = True) -> list[str]:
-    """When the head arrived: `pushedDate` and check-suite timestamps (`updatedAt` updates even when GitHub reuses a
-    suite from another branch for an older SHA). A commit's own date can be days before a push. `reruns=False`
-    leaves out `updatedAt`, which a CI rerun or a reused suite also moves without the author doing anything."""
+def pushed_at(pr: dict) -> list[str]:
+    """When the head arrived: `pushedDate` and when its check suites were created. A commit's own date can be days
+    before a push. A suite's `updatedAt` is left out: a CI rerun moves it without anyone pushing."""
     head = (pr["commits"]["nodes"] or [{}])[-1].get("commit") or {}
     out = [head["pushedDate"]] if head.get("pushedDate") else []
     for suite in (head.get("checkSuites") or {}).get("nodes", []):
-        for key in ("createdAt", "updatedAt") if reruns else ("createdAt",):
-            if suite.get(key):
-                out.append(suite[key])
+        if suite.get("createdAt"):
+            out.append(suite["createdAt"])
     return out
 
 
@@ -126,7 +124,7 @@ def author_activity(pr: dict) -> datetime:
     a CI rerun does not reset this clock: otherwise a PR that conflicts after the author has gone quiet is never
     swept (#19327)."""
     author = login_of(pr)
-    times = [pr["createdAt"], *pushed_at(pr, reruns=False)]
+    times = [pr["createdAt"], *pushed_at(pr)]
     for thread in pr["reviewThreads"]["nodes"]:
         times += [c["publishedAt"] for c in thread["comments"]["nodes"]
                   if not is_bot(c) and login_of(c) == author]
@@ -163,7 +161,7 @@ def other_activity(pr: dict) -> datetime | None:
 
 def last_activity(pr: dict) -> datetime:
     """The newest of: opened, a commit, the head's push, a push over the branch, a reopen, ready for review, a
-    person's comment, review or reply in a review thread."""
+    person's comment, review or reply in a review thread. A CI rerun is none of them."""
     times = [pr["createdAt"], *pushed_at(pr)]
     for thread in pr["reviewThreads"]["nodes"]:
         times += [c["publishedAt"] for c in thread["comments"]["nodes"] if not is_bot(c)]
