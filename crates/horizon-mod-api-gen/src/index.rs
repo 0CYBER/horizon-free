@@ -37,6 +37,13 @@ pub(super) enum Found {
     External(Vec<String>),
 }
 
+/// Imports on the current branch of a single lookup. A glob may revisit a
+/// module for a different name, so only an identical binding is a cycle.
+#[derive(Default)]
+struct Lookup {
+    active: Vec<(usize, String)>,
+}
+
 /// The indexed crates' modules, parsed as they are first reached.
 pub(super) struct Index<'a> {
     root: &'a Path,
@@ -44,8 +51,6 @@ pub(super) struct Index<'a> {
     included: Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     pub(super) modules: Vec<Module>,
     by_path: HashMap<(&'static str, Vec<String>), usize>,
-    /// How deep `resolve` is in following imports.
-    depth: usize,
     /// Every source file read, for the build script to track.
     pub(super) read: std::cell::RefCell<Vec<std::path::PathBuf>>,
     /// Successful [`Index::resolve`] answers by `(module, name)`. Modules are only
@@ -54,11 +59,6 @@ pub(super) struct Index<'a> {
     resolved: HashMap<(usize, String), Found>,
     /// Successful top-level [`Index::resolve_path`] answers by `(module, path)`.
     resolved_paths: HashMap<(usize, Vec<String>), Found>,
-    /// How many times resolution ran out of depth (see [`Index::resolve`]). An answer
-    /// built from the truncated external path that follows is not cached, so callers
-    /// compare this before and after a lookup; `depth` alone cannot tell, because it
-    /// resets to zero when the limit is hit.
-    depth_fallbacks: usize,
     /// Crates added for one consumer beside [`CRATES`] ([`Index::add_crate`]).
     extra: Vec<(&'static str, &'static str)>,
 }
@@ -113,11 +113,9 @@ impl<'a> Index<'a> {
                 .collect(),
             modules: Vec::new(),
             by_path: HashMap::new(),
-            depth: 0,
             read: Default::default(),
             resolved: HashMap::new(),
             resolved_paths: HashMap::new(),
-            depth_fallbacks: 0,
             extra: Vec::new(),
         }
     }
@@ -247,13 +245,34 @@ impl<'a> Index<'a> {
     /// What `name` means in `module`: an item defined there, a `use` of it, or a glob import
     /// that provides it.
     pub(super) fn resolve(&mut self, module: usize, name: &str) -> Result<Found, String> {
-        if let Some(found) = self.resolved.get(&(module, name.to_owned())) {
-            return Ok(found.clone());
+        self.resolve_in(module, name, &mut Lookup::default())
+    }
+
+    fn resolve_in(
+        &mut self,
+        module: usize,
+        name: &str,
+        query: &mut Lookup,
+    ) -> Result<Found, String> {
+        self.binding(module, name, query)?.ok_or_else(|| {
+            let m = &self.modules[module];
+            format!("{name} not found in {}::{}", m.krate, m.path.join("::"))
+        })
+    }
+
+    /// Only an absent binding can be an external crate. A broken or recursive
+    /// import must propagate its error through every alias that depends on it.
+    fn binding(
+        &mut self,
+        module: usize,
+        name: &str,
+        query: &mut Lookup,
+    ) -> Result<Option<Found>, String> {
+        let key = (module, name.to_owned());
+        if let Some(found) = self.resolved.get(&key) {
+            return Ok(Some(found.clone()));
         }
-        self.depth += 1;
-        if self.depth > 64 {
-            self.depth = 0;
-            self.depth_fallbacks += 1;
+        if query.active.contains(&key) {
             let m = &self.modules[module];
             return Err(format!(
                 "{name} in {}::{} imports itself",
@@ -261,20 +280,16 @@ impl<'a> Index<'a> {
                 m.path.join("::")
             ));
         }
-        let fallbacks = self.depth_fallbacks;
-        let found = self.lookup(module, name, &mut Vec::new());
-        self.depth = self.depth.saturating_sub(1);
-        let found = found?.ok_or_else(|| {
-            let m = &self.modules[module];
-            format!("{name} not found in {}::{}", m.krate, m.path.join("::"))
-        })?;
-        // An answer built from a depth-limit fallback must not be cached: a later
-        // lookup would return the truncated path instead of resolving in full.
-        if self.depth_fallbacks == fallbacks {
-            self.resolved
-                .insert((module, name.to_owned()), found.clone());
+        if query.active.len() >= 64 {
+            return Err(format!("import depth limit exceeded resolving {name}"));
         }
-        Ok(found)
+        query.active.push(key);
+        let result = self.lookup(module, name, &mut Vec::new(), query);
+        let key = query.active.pop().unwrap();
+        if let Ok(Some(found)) = &result {
+            self.resolved.insert(key, found.clone());
+        }
+        result
     }
 
     /// Drops cached resolutions after module items are replaced (macro expansion
@@ -289,6 +304,7 @@ impl<'a> Index<'a> {
         module: usize,
         name: &str,
         seen: &mut Vec<usize>,
+        query: &mut Lookup,
     ) -> Result<Option<Found>, String> {
         if seen.contains(&module) {
             return Ok(None);
@@ -314,12 +330,22 @@ impl<'a> Index<'a> {
             }
         }
         if let Some(path) = named {
-            return self.resolve_path(module, &path).map(Some);
+            if let [root] = path.as_slice() {
+                // `use std;` binds the crate itself, not a recursive alias. A
+                // rename can instead refer to another binding, including a cycle.
+                if root != name
+                    && let Some(found) = self.binding(module, root, query)?
+                {
+                    return Ok(Some(found));
+                }
+                return Ok(Some(Found::External(path)));
+            }
+            return self.resolve_path_inner(module, &path, query).map(Some);
         }
         for glob in globs {
             if let Some((krate, path)) = self.absolute(module, &glob)
                 && let Ok(target) = self.module(krate, &path)
-                && let Some(found) = self.lookup(target, name, seen)?
+                && let Some(found) = self.lookup(target, name, seen, query)?
             {
                 return Ok(Some(found));
             }
@@ -329,44 +355,36 @@ impl<'a> Index<'a> {
 
     /// What the path `path`, written in `module`, names.
     pub(super) fn resolve_path(&mut self, module: usize, path: &[String]) -> Result<Found, String> {
-        // Only a top-level answer is cached: nested ones may have taken the
-        // external fallback because resolution ran out of depth, below.
-        if self.depth == 0
-            && let Some(found) = self.resolved_paths.get(&(module, path.to_vec()))
-        {
+        let key = (module, path.to_vec());
+        if let Some(found) = self.resolved_paths.get(&key) {
             return Ok(found.clone());
         }
-        let fallbacks = self.depth_fallbacks;
-        let found = self.resolve_path_inner(module, path);
-        if self.depth == 0
-            && self.depth_fallbacks == fallbacks
-            && let Ok(answer) = &found
-        {
-            self.resolved_paths
-                .insert((module, path.to_vec()), answer.clone());
-        }
-        found
+        let found = self.resolve_path_inner(module, path, &mut Lookup::default())?;
+        self.resolved_paths.insert(key, found.clone());
+        Ok(found)
     }
 
-    fn resolve_path_inner(&mut self, module: usize, path: &[String]) -> Result<Found, String> {
+    fn resolve_path_inner(
+        &mut self,
+        module: usize,
+        path: &[String],
+        query: &mut Lookup,
+    ) -> Result<Found, String> {
         if path.len() == 1 {
-            return self.resolve(module, &path[0]);
+            return self.resolve_in(module, &path[0], query);
         }
         let (last, parent) = path.split_last().unwrap();
         match self.absolute(module, parent) {
             Some((krate, parent)) => {
                 // A path through a type (`Enum::Variant`) is not a module.
                 let target = self.module(krate, &parent)?;
-                self.resolve(target, last)
+                self.resolve_in(target, last, query)
             }
             None => {
                 // The first segment may be a name `use`d into `module` (a module alias).
-                if let Ok(Found::External(prefix)) = self.resolve(module, &path[0])
-                    && prefix.len() > 1
-                {
-                    let mut full = prefix;
-                    full.extend(path[1..].iter().cloned());
-                    return Ok(Found::External(full));
+                if let Some(Found::External(mut prefix)) = self.binding(module, &path[0], query)? {
+                    prefix.extend(path[1..].iter().cloned());
+                    return Ok(Found::External(prefix));
                 }
                 Ok(Found::External(path.to_vec()))
             }
@@ -508,8 +526,7 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("seventy re-exports should run out of depth"),
         };
-        assert!(deep.contains("imports itself"), "{deep}");
-        assert!(index.depth_fallbacks > 0);
+        assert!(deep.contains("depth limit"), "{deep}");
         // ...and refusing it again proves no truncated answer was cached.
         assert!(index.resolve(head, "Target").is_err());
         // The same name from the shallow end resolves to the struct, twice
@@ -535,6 +552,89 @@ mod tests {
             Found::Item(found) if found == id
         ));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn single_segment_crate_imports_resolve_without_masking_alias_cycles() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("crates/horizon-core/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("lib.rs"),
+            "use std; use std::collections::HashMap as Map;
+             use core as c; use c::fmt::Debug as Trait;
+             use B as A; use A as B;",
+        )
+        .unwrap();
+        let mut index = Index::new(root.path(), &[]);
+        let module = index.module("horizon_core", &[]).unwrap();
+        assert!(matches!(
+            index.resolve(module, "Map"),
+            Ok(Found::External(path)) if path == ["std", "collections", "HashMap"]
+        ));
+        assert!(matches!(
+            index.resolve(module, "Trait"),
+            Ok(Found::External(path)) if path == ["core", "fmt", "Debug"]
+        ));
+        assert!(matches!(
+            index.resolve(module, "A"),
+            Err(error) if error.contains("imports itself")
+        ));
+    }
+
+    #[test]
+    fn recursive_prefix_is_not_an_external_crate_or_a_cached_alias() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("crates/horizon-core/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("lib.rs"),
+            "use other::a as cycle; use cycle::b as other;
+             use std::collections as good; use good::HashMap as Map;",
+        )
+        .unwrap();
+        let mut index = Index::new(root.path(), &[]);
+        let module = index.module("horizon_core", &[]).unwrap();
+        let path = ["cycle".into(), "Thing".into()];
+        assert!(matches!(
+            index.resolve_path(module, &path),
+            Err(error) if error.contains("imports itself")
+        ));
+        assert!(matches!(
+            index.resolve(module, "Map"),
+            Ok(Found::External(path)) if path == ["std", "collections", "HashMap"]
+        ));
+        assert!(index.resolve(module, "other").is_err());
+        assert!(index.resolve(module, "cycle").is_err());
+        assert!(index.resolve_path(module, &path).is_err());
+    }
+
+    #[test]
+    fn depth_limited_prefix_resolves_fully_from_a_shallower_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("crates/horizon-core/src");
+        fs::create_dir_all(&src).unwrap();
+        let mut lib = String::new();
+        for i in 0..64 {
+            lib.push_str(&format!("use A{} as A{i};\n", i + 1));
+        }
+        lib.push_str("use std::collections as A64; use A64::HashSet as Set;");
+        fs::write(src.join("lib.rs"), lib).unwrap();
+        let mut index = Index::new(root.path(), &[]);
+        let module = index.module("horizon_core", &[]).unwrap();
+        let path = ["A0".into(), "HashMap".into()];
+        assert!(matches!(
+            index.resolve_path(module, &path),
+            Err(error) if error.contains("depth limit")
+        ));
+        assert!(matches!(
+            index.resolve(module, "Set"),
+            Ok(Found::External(path)) if path == ["std", "collections", "HashSet"]
+        ));
+        assert!(matches!(
+            index.resolve_path(module, &path),
+            Ok(Found::External(path)) if path == ["std", "collections", "HashMap"]
+        ));
     }
 
     #[test]
