@@ -524,23 +524,30 @@ fn the_tag_filter_offers_the_kinds_tags_most_used_first() {
     assert!(tags_of(&index, Kind::DataPack).is_empty());
 }
 
-/// A data pack zip with one function, and the registry project that lists it.
-fn data_pack(index: &mut Index, dir: &Path) -> Project {
+fn write_archive(path: &Path, files: &[(&str, &str)]) {
     use std::io::Write;
-    let path = dir.join("lanterns-1.0.0.zip");
-    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
-    for (name, text) in [
-        (
-            "pack.mcmeta",
-            r#"{"pack": {"description": "Lanterns", "pack_format": 94}}"#,
-        ),
-        ("data/lanterns/function/light.mcfunction", "say lit"),
-    ] {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for &(name, text) in files {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
         zip.write_all(text.as_bytes()).unwrap();
     }
     zip.finish().unwrap();
+}
+
+/// A data pack zip with one function, and the registry project that lists it.
+fn data_pack(index: &mut Index, dir: &Path) -> Project {
+    let path = dir.join("lanterns-1.0.0.zip");
+    write_archive(
+        &path,
+        &[
+            (
+                "pack.mcmeta",
+                r#"{"pack": {"description": "Lanterns", "pack_format": 94}}"#,
+            ),
+            ("data/lanterns/function/light.mcfunction", "say lit"),
+        ],
+    );
     let base = index.project("glow").unwrap().clone();
     let mut version = base.versions[0].clone();
     version.version = "1.0.0".into();
@@ -622,31 +629,27 @@ fn screenshots_are_the_gallery_from_the_registry_only() {
 
 #[test]
 fn installs_combined_native_content_as_one_hmod() {
-    use std::io::Write;
     let home = scratch("native-content-install");
     let archive = home.join("source.hmod");
     let a = "a".repeat(40);
     let b = "b".repeat(40);
-    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-    for (name, text) in [
-        (
-            "Cargo.toml",
-            "[package]\nname='coords_hud'\nversion='0.1.0'\n".into(),
-        ),
-        ("src/lib.rs", "fn hook() {}".into()),
-        (
-            "horizon-mod.toml",
-            format!(
-                "id='coords_hud'\nname='Sound proof'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{GAME}'\nhorizon='{a}'\nmixins='{b}'\n"
+    write_archive(
+        &archive,
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname='coords_hud'\nversion='0.1.0'\n",
             ),
-        ),
-        ("assets/coords_hud/sounds.json", "{}".into()),
-    ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(text.as_bytes()).unwrap();
-    }
-    zip.finish().unwrap();
+            ("src/lib.rs", "fn hook() {}"),
+            (
+                "horizon-mod.toml",
+                &format!(
+                    "id='coords_hud'\nname='Sound proof'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{GAME}'\nhorizon='{a}'\nmixins='{b}'\n"
+                ),
+            ),
+            ("assets/coords_hud/sounds.json", "{}"),
+        ],
+    );
     let bytes = fs::read(&archive).unwrap();
     let mut index = sample();
     let p = &mut index.projects[0];
@@ -930,25 +933,21 @@ fn offers_its_newest_version_for_the_games_shader_api() {
 /// A registry shader pack made for shader API 0.1 on disk, as the registry's 13 packs are:
 /// `glow`'s only version, or its newest above the sample's 0.2 one.
 fn glow_for_0_1(index: &mut Index, dir: &Path, only: bool) {
-    use std::io::Write;
     let path = dir.join("glow-0.9.0.hshader");
-    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
-    for (name, text) in [
-        (
-            horizon_shader_api::MANIFEST,
-            "schema = 1\nid = \"glow\"\nname = \"Soft Glow\"\nversion = \"0.9.0\"\napi = \"0.1\"\n\
+    write_archive(
+        &path,
+        &[
+            (
+                horizon_shader_api::MANIFEST,
+                "schema = 1\nid = \"glow\"\nname = \"Soft Glow\"\nversion = \"0.9.0\"\napi = \"0.1\"\n\
              [[post]]\nfile = \"post.wgsl\"\n",
-        ),
-        (
-            "post.wgsl",
-            "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
-        ),
-    ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(text.as_bytes()).unwrap();
-    }
-    zip.finish().unwrap();
+            ),
+            (
+                "post.wgsl",
+                "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
+            ),
+        ],
+    );
     let glow = index.projects.iter_mut().find(|p| p.id == "glow").unwrap();
     let mut version = glow.versions[0].clone();
     version.version = "0.9.0".into();
@@ -1437,18 +1436,14 @@ fn a_project_is_starred_on_the_repository_its_source_is_in() {
 
 /// A zip in the native format this Horizon retired (`horizon-native.json`, as `zoom` 2.0.0 was).
 fn retired_native(path: &Path) {
-    use std::io::Write;
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    for name in [
-        "horizon-native.json",
-        "mixins/coords_hud/horizon-mixin.toml",
-    ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"{}").unwrap();
-    }
-    zip.finish().unwrap();
+    write_archive(
+        path,
+        &[
+            ("horizon-native.json", "{}"),
+            ("mixins/coords_hud/horizon-mixin.toml", "{}"),
+        ],
+    );
 }
 
 /// The browser's list holding `coords_hud` at `version` in `file`, turned on.
@@ -1508,11 +1503,7 @@ fn a_stale_native_entry_is_replaced_by_the_mod_the_id_became() {
 /// A zip at `path` holding `name` with `text`: an archive this Horizon can't read as a mod.
 fn outdated(path: &Path, name: &str, text: &str) -> Vec<u8> {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    zip.start_file(name, zip::write::SimpleFileOptions::default())
-        .unwrap();
-    std::io::Write::write_all(&mut zip, text.as_bytes()).unwrap();
-    zip.finish().unwrap();
+    write_archive(path, &[(name, text)]);
     assert!(horizon_platform::mod_package::Package::read(path).is_err());
     fs::read(path).unwrap()
 }
@@ -2507,18 +2498,16 @@ fn a_refresh_commits_only_after_the_copy_is_written() {
 
 #[test]
 fn a_published_mod_installs_its_required_manifest_dependency_first() {
-    use std::io::Write;
     let home = scratch("published-dependency");
     let archive = home.join("overlay.hmod");
-    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-    zip.start_file("horizon-mod.toml", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    zip.write_all(
-        b"id='overlay'\nname='Overlay'\nversion='0.1.0'\napi='0.2'\nside='client'\n\
+    write_archive(
+        &archive,
+        &[(
+            "horizon-mod.toml",
+            "id='overlay'\nname='Overlay'\nversion='0.1.0'\napi='0.2'\nside='client'\n\
           capabilities=['registries']\n[dependencies]\ncoords_hud='*'\nextra={version='*',optional=true}",
-    )
-    .unwrap();
-    zip.finish().unwrap();
+        )],
+    );
     let mut index = sample();
     let mut overlay = index.project("coords_hud").unwrap().clone();
     overlay.id = "overlay".into();
