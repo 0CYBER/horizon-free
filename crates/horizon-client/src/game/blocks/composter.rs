@@ -55,9 +55,9 @@ impl Game<'_> {
         }
         s.properties.get("level")?.parse().ok()
     }
-    /// The item's `compostable` layers provider.
+    /// `ItemStack.get(COMPOSTABLE)`'s layers provider for `stack`.
     fn compostable(&self, stack: &ItemStack) -> Option<serde_json::Value> {
-        self.items().get(&stack.item)?.compostable.clone()
+        horizon_client::providers::compostable_layers(self.items(), stack)
     }
     /// The shared `ComposterBlock.addLayer` block-interaction loot context and level random.
     fn composter_layers(&mut self, pos: [i32; 3], provider: &serde_json::Value) -> i32 {
@@ -126,12 +126,7 @@ impl Game<'_> {
     /// compostable and the composter at `pos` below level 8 (SUCCESS).
     pub(super) fn composter_takes(&self, pos: [i32; 3], held: Option<&ItemStack>) -> bool {
         self.composter_level(pos).is_some_and(|level| level < 8)
-            && held.is_some_and(|stack| {
-                self.res
-                    .items()
-                    .get(&stack.item)
-                    .is_some_and(|i| i.compostable.is_some())
-            })
+            && held.is_some_and(|stack| self.compostable(stack).is_some())
     }
     /// `HopperBlockEntity.addItem` into the composter's `InputContainer`
     /// (levels 0 to 6; one item, compostable, from above): the remainder.

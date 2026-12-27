@@ -101,6 +101,34 @@ def cases(facts, items, count, seed):
         case['action'] = mode
         yield case
 
+    # Fixed component-patch cases: ItemStack.get(COMPOSTABLE) on the stack, not just the item default.
+    override = '{id:"minecraft:stick",count:1,components:{"minecraft:compostable":{layers:3}}}'
+    removed = '{id:"minecraft:wheat_seeds",count:2,components:{"!minecraft:compostable":{}}}'
+    for level, held in [(0, override), (4, override), (0, removed), (8, removed)]:
+        case = {**h.environment(rng), 'pos': [0, 0, 0]}
+        case.pop('raining', None)
+        case.pop('thundering', None)
+        case['cells'] = [[0, 0, 0, states.get('composter', level=str(level))]]
+        case['use'] = {'item': held, 'creative': False}
+        case['items'] = []
+        case['mode'] = 'dispense'
+        case['action'] = 'use'
+        yield case
+    hopper_stack = '{id:"minecraft:stick",count:2,components:{"minecraft:compostable":{layers:3}}}'
+    for level, pushed in [(1, hopper_stack), (7, hopper_stack), (1, removed)]:
+        case = {**h.environment(rng), 'pos': [0, 0, 0]}
+        case.pop('raining', None)
+        case.pop('thundering', None)
+        case['cells'] = [
+            [0, 0, 0, states.get('hopper', facing='down', enabled='true')],
+            [0, -1, 0, states.get('composter', level=str(level))],
+        ]
+        case['hopper'] = True
+        case['items'] = [[0, 0, 0, 0, pushed]]
+        case['mode'] = 'dispense'
+        case['action'] = 'hopper_in'
+        yield case
+
 
 def main():
     parser = h.argument_parser(__doc__)

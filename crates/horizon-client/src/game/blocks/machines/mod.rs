@@ -541,10 +541,7 @@ impl Containers<'_> {
             Kind::Composter(level) => {
                 level < 7
                     && slot == 0
-                    && self
-                        .items
-                        .get(&stack.item)
-                        .is_some_and(|i| i.compostable.is_some())
+                    && horizon_client::providers::compostable_layers(self.items, stack).is_some()
             }
             // ShulkerBoxBlockEntity.canPlaceItemThroughFace.
             Kind::Shulker => horizon_client::menu::fits_inside_container_items(
