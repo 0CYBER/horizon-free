@@ -284,7 +284,7 @@ impl Launcher {
             prepare_error: None,
             prepare_fix: None,
             client: None,
-            client_error: None,
+            client_error: cli::steam_error(),
             client_started: None,
             client_home: None,
             client_build: None,

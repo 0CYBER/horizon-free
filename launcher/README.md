@@ -189,6 +189,22 @@ The opening, then Play ([clip](docs/opening.webm)):
   (`horizon_launcher::shortcut`). **Remove shortcut** moves it to the trash; it is found by the
   instance id inside it, so a rename doesn't lose it. `horizon-launcher instance shortcut
   [instance] [--remove]`; `HORIZON_LAUNCHER_DESKTOP` points it at another folder.
+- **Steam shortcuts on Linux**. Edit an instance and choose **Add to Steam** for that
+  instance or for Horizon Launcher. In the blocky look, use the Instance row on Home.
+  The shortcut uses the selected [Microsoft account](../docs/microsoft-account.md).
+  On SteamOS with one Steam account, Horizon asks the running client to import new
+  shortcuts through the same desktop action as Dolphin. Check the library to confirm.
+  For other native Linux installations, multiple profiles, or any change to an existing
+  shortcut, exit Steam in Desktop Mode first. Pick the Steam account number if asked.
+  Open Steam again after editing. Leave compatibility tools off.
+  **Add to Steam** again updates a renamed instance. **Remove from Steam** removes its
+  entry. Remove shortcuts before deleting an instance. You can also remove them in Steam.
+  A shortcut uses the exact instance folder ID. A new instance reusing that ID can take
+  its place. Keep the launcher at the same path through updates.
+  Offline edits preserve the Steam app ID, artwork references and other fields. They save
+  a private `shortcuts.horizon-*.bak` beside each existing `shortcuts.vdf` before replacing
+  it. Don't start Steam or run another shortcut editor during the change. To restore,
+  exit Steam and copy the matching backup over `shortcuts.vdf`.
 - **Accounts and quick switch**: the top bar's account chip opens a menu of the signed-in
   Microsoft accounts. Picking one plays as it from the next Play; that account must own the game
   ([Microsoft accounts](#microsoft-accounts)). There are no offline names: the project decided

@@ -1462,7 +1462,9 @@ fn listed_asset<'a>(
 }
 
 mod developer_play;
-pub use developer_play::{client_as, client_as_with_recheck, client_leaving_unsaved};
+pub use developer_play::{
+    client_as, client_as_with_recheck, client_leaving_unsaved, client_with_refusal,
+};
 
 /// Downloads `release`'s archive for this platform, checks it against `sha256` (its signed
 /// checksum), and unpacks it as the installed version `tag`.

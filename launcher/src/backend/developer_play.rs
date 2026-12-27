@@ -26,11 +26,27 @@ pub fn client_leaving_unsaved(
     tag: &str,
     who: Option<&str>,
 ) -> Result<(Command, Option<String>), String> {
+    client_with_refusal(tag, who, |refused| match refused.keyring {
+        Some(why) => why,
+        None => hint(refused.to_string()),
+    })
+}
+
+fn hint(refused: String) -> String {
+    format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT))
+}
+
+/// Like [`client_leaving_unsaved`], but let a graphical caller explain a
+/// failed sign-in without sending the player to the terminal.
+pub fn client_with_refusal(
+    tag: &str,
+    who: Option<&str>,
+    explain: impl FnOnce(account::NoOwner) -> String,
+) -> Result<(Command, Option<String>), String> {
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
     }
     let sign_in_step = PlayStepTimer::start("reading the sign-in");
-    let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
     let session = if crate::developer_offline::enabled(tag) && who.is_none() {
         match crate::developer_offline::require_capability(tag) {
             Ok(()) => {
@@ -51,11 +67,7 @@ pub fn client_leaving_unsaved(
                     PlayStepFailure::Account
                 };
                 // A keyring that didn't answer isn't a missing sign-in (#12179).
-                let msg = match refused.keyring {
-                    Some(why) => why,
-                    None => hint(refused.to_string()),
-                };
-                (category, msg)
+                (category, explain(refused))
             }),
             Some(who) => account::session_for_game_as(&game_home(), who)
                 .map_err(|refused| (PlayStepFailure::Account, hint(refused))),
