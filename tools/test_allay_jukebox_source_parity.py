@@ -20,6 +20,7 @@ console steps one tick per phase. The transcripts, every console answer and the 
 are kept; the derived dance timelines and the raw transcripts are compared.
 """
 import argparse
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -30,14 +31,18 @@ import time
 
 try:
     from . import fast_bins, lab, test_rust_parity as base
-    from .test_dedicated_server_parity import Server, free_port, game_time
+    from .test_dedicated_server_parity import Server, free_port
+    from .test_locator_bar_parity import ClientOutput
     from .test_server_world_gen_parity import escape
+    from .test_tick_order_parity import Console
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
-    from test_dedicated_server_parity import Server, free_port, game_time
+    from test_dedicated_server_parity import Server, free_port
+    from test_locator_bar_parity import ClientOutput
     from test_server_world_gen_parity import escape
+    from test_tick_order_parity import Console
 
 PLAYER = 'Tester'
 MESSAGE = re.compile(r'\[Server thread/INFO\]: (?:System chat: )?(.*)$')
@@ -72,6 +77,27 @@ TIMELINE = [
 ]
 
 
+@contextmanager
+def dance_client(command, log_path, label):
+    with log_path.open('w') as log, subprocess.Popen(
+            command, cwd=lab.ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding='utf-8', errors='replace') as client:
+        output = ClientOutput(client, log, f'{label} allay client')
+        try:
+            yield client, output
+            client.wait(timeout=180)
+        except BaseException:
+            # Even a failed startup can leave diagnostics in the reader queue.
+            # Don't replace the scene failure with a timeout draining the pipe.
+            if client.poll() is None:
+                client.kill()
+            client.wait()
+            with suppress(AssertionError, OSError):
+                output.drain(10)
+            raise
+        output.drain(10)
+
+
 def run_side(label, command, client_command, out):
     directory = out / label
     if directory.exists():
@@ -88,24 +114,16 @@ def run_side(label, command, client_command, out):
     (directory / 'eula.txt').write_text('eula=true\n')
     transcript = out / f'{label}-packets.txt'
     server = Server(command, directory, label)
-    client = None
-    serial = 0
-    console = []
+    console = Console(server)
+    console_log = []
     clocks = []
     phase = 'setup'
     base = None
 
     def reply(text):
-        nonlocal serial
-        serial += 1
-        marker = f'ajs_barrier_{serial}'
-        start = len(server.lines)
-        server.console(text)
-        server.console(f'say {marker}')
-        server.wait_for(re.escape(f'[Server] {marker}') + '$', timeout=180)
-        said = [m.group(1) for line in server.lines[start:] if (m := MESSAGE.search(line))
-                and not m.group(1).endswith(f'[Server] {marker}')]
-        console.append({'phase': phase, 'command': text, 'said': said})
+        lines = console.run([text], timeout=180)[0]
+        said = [m.group(1) for line in lines if (m := MESSAGE.search(line))]
+        console_log.append({'phase': phase, 'command': text, 'said': said})
         return said
 
     def passed(text):
@@ -115,9 +133,20 @@ def run_side(label, command, client_command, out):
         nonlocal phase
         phase = name
         server.console(f'say allay_dance_{name}')
-        server.wait_for(rf'<{PLAYER}> allay dance phase {name}$', timeout=120)
-        # Each answer adds 20 to the client's chat spam count, which falls by 1 a server tick (200 kicks it).
-        time.sleep(1.05)
+        # Wait for the client to consume the phase packet before advancing the scene.
+        output.expect(f'allay dance phase {name}', timeout=120)
+
+    def advance(start=None):
+        if start is None:
+            start = console.game_time()
+        reply('tick step 1')
+        deadline = time.monotonic() + 300
+        now = console.game_time()
+        while now < start + 1:
+            assert time.monotonic() < deadline, f'{label}: tick step stalled'
+            now = console.game_time()
+        assert now == start + 1, (label, start, now)
+        return now
 
     def read_state(tag):
         for name, pos in JUKEBOXES.items():
@@ -130,12 +159,11 @@ def run_side(label, command, client_command, out):
 
     try:
         server.wait_for(r'Done \(')
-        with (out / f'{label}-client.log').open('w') as log:
-            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), PLAYER,
-                                       str(transcript), 'allay-dance'], cwd=lab.ROOT,
-                                      stdout=log, stderr=subprocess.STDOUT)
+        command_line = [*map(str, client_command), '127.0.0.1', str(port), PLAYER, str(transcript), 'allay-dance']
+        with dance_client(command_line, out / f'{label}-client.log', label) as (_, output):
             server.wait_for(rf'<{PLAYER}> summon the scene', timeout=180)
             reply('tick freeze')
+            reply('tick rate 200')
             for rule in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'advance_weather false'):
                 reply(f'gamerule minecraft:{rule}')
             reply('kill @e[type=!minecraft:player]')
@@ -164,25 +192,20 @@ def run_side(label, command, client_command, out):
             # A new allay's listeners join within its first ticks.
             announce('settle')
             for _ in range(12):
-                reply('tick step 1')
+                advance()
             read_state('before')
             for step in TIMELINE:
                 if step[0] == 'ticks':
                     for _ in range(step[1]):
-                        start = game_time(server)
+                        start = console.game_time()
                         # Named by the tick after A started: absolute times differ between runs and servers.
                         announce(f'r{start + 1 - base:03d}')
-                        reply('tick step 1')
-                        deadline = time.monotonic() + 300
-                        while game_time(server) < start + 1:
-                            assert time.monotonic() < deadline, f'{label}: tick step stalled'
-                        now = game_time(server)
-                        assert now == start + 1, (label, start, now)
+                        now = advance(start)
                         clocks.append({'phase': phase, 'game_time': now, 'relative': now - base})
                 else:
                     name, commands = step
                     announce(name)
-                    now = game_time(server)
+                    now = console.game_time()
                     if name == 'a_start':
                         base = now
                     clocks.append({'phase': name, 'game_time': now, 'relative': now - base})
@@ -190,16 +213,12 @@ def run_side(label, command, client_command, out):
                         reply(c)
                     read_state(name)
             server.console('say allay_dance_done')
-            client.wait(timeout=180)
     finally:
-        if client is not None and client.poll() is None:
-            client.kill()
-            client.wait()
         server.stop()
     lines = transcript.read_text().splitlines()
     assert not any(line.startswith('error ') for line in lines), lines[-10:]
     records = [line[len('play-allay-dance '):] for line in lines if line.startswith('play-allay-dance ')]
-    return {'transcript': records, 'console': console, 'clocks': clocks}
+    return {'transcript': records, 'console': console_log, 'clocks': clocks}
 
 
 # Allay.DATA_DANCING: after Mob's flags (15).

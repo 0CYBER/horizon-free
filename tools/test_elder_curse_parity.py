@@ -26,12 +26,14 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .test_dedicated_server_parity import Server, free_port, game_time
     from .test_server_world_gen_parity import escape
+    from .test_tick_order_parity import Console
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
     from test_dedicated_server_parity import Server, free_port, game_time
     from test_server_world_gen_parity import escape
+    from test_tick_order_parity import Console
 
 PLAYER = 'Tester'
 # The phase, the elder's Silent flag, the parameter its curse is sent with (None
@@ -66,20 +68,11 @@ def run_side(label, command, client_command, out):
     transcript = out / f'{label}-packets.txt'
     server = Server(command, directory, label)
     client = None
-    serial = 0
+    console = Console(server)
 
     def reply(text):
-        nonlocal serial
-        serial += 1
-        # Not an `elder_curse_` marker: the transcript reads that prefix as a phase
-        # change, and a barrier say must not relabel the curse it precedes.
-        marker = f'tickbarrier_{serial}'
-        start = len(server.lines)
-        server.console(text)
-        server.console(f'say {marker}')
-        server.wait_for(re.escape(f'[Server] {marker}') + '$', timeout=180)
-        return [m.group(1) for line in server.lines[start:] if (m := MESSAGE.search(line))
-                and not m.group(1).endswith(f'[Server] {marker}')]
+        lines = console.run([text], timeout=180)[0]
+        return [m.group(1) for line in lines if (m := MESSAGE.search(line))]
 
     def advance(ticks):
         start = game_time(server)

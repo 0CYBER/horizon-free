@@ -8,9 +8,10 @@ import platform
 import subprocess
 import random
 try:
-    from . import lab, test_rust_parity as base
+    from . import lab, oracle_folders, test_rust_parity as base
 except ImportError:
     import lab
+    import oracle_folders
     import test_rust_parity as base
 
 
@@ -60,6 +61,7 @@ def main():
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaInventoryPickupOracle.java'
     sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/inventory_pickup_fixture.rs']
+    sources.append(lab.ROOT/'tools/oracle_folders.py')
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
     def run(command,name):
@@ -75,7 +77,12 @@ def main():
     binary=Path(metadata['target_directory'])/'fast/examples'/('world_probe.exe' if os.name=='nt' else 'world_probe')
     run([binary,'inventory_pickup_fixture',build],'rust');references=[]
     for side,jar in jars.items():
-        java(side,side,build);reference=build/f'{side}.txt';matched=base.compare(reference,build/'rust.txt')
+        # Keep logs, the Rust trace and the other jar's output outside this call's replay inputs.
+        (build/f'{side}.txt').unlink(missing_ok=True)
+        folder = oracle_folders.folder(build/f'oracle-{side}', inputs, call=(classes, jar, side))
+        java(side, side, folder)
+        reference = folder/f'{side}.txt'
+        matched = base.compare(reference, build/'rust.txt')
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} inventory pickup output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)

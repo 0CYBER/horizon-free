@@ -1,5 +1,9 @@
 package dev.horizonlab.parity;
 
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,13 +24,14 @@ import net.minecraft.world.entity.EntityTypes;
  * index, serializer and value, so Allay.DATA_DANCING among them) and its removal, named by the block it was
  * added in; and every level event (a jukebox's 1010 start and 1011 stop). The console says
  * "allay_dance_NAME" to start a phase and "allay_dance_done" at the end; the client answers each phase with
- * "allay dance phase NAME".
+ * "allay dance phase NAME" on stdout, keeping the per-tick barrier off the chat spam limiter.
  */
 final class AllayDanceTranscript implements PhasedTranscript {
     private final List<String> lines = new ArrayList<>();
     private final Map<Integer, String> allays = new HashMap<>();
     private String phase = "setup";
-    private String pendingAck;
+    // Bootstrap redirects System.out to the logger, as in LocatorBarClient.
+    private final PrintStream stdout = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
     private boolean done;
 
     @Override
@@ -41,7 +46,7 @@ final class AllayDanceTranscript implements PhasedTranscript {
                 if (name.equals("done")) done = true;
                 else if (name.matches("[a-z0-9_]+")) {
                     phase = name;
-                    pendingAck = "allay dance phase " + name;
+                    stdout.println("allay dance phase " + name);
                 }
             }
         }
@@ -70,12 +75,7 @@ final class AllayDanceTranscript implements PhasedTranscript {
         }
     }
 
-    @Override
-    public String acknowledgement() {
-        String ack = pendingAck;
-        pendingAck = null;
-        return ack;
-    }
+    @Override public String acknowledgement() { return null; }
 
     @Override public boolean done() { return done; }
     @Override public List<String> lines() { return lines; }

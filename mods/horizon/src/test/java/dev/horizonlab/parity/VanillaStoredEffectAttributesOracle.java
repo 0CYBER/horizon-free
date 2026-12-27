@@ -16,7 +16,7 @@ public final class VanillaStoredEffectAttributesOracle {
     static Constructor<AttributeSupplier> supplierConstructor;
     static Field field(Class<?> c, String name) throws Exception { var f=c.getDeclaredField(name); f.setAccessible(true); return f; }
     static double number(JsonElement v) { return Double.longBitsToDouble(Long.parseUnsignedLong(v.getAsString(),16)); }
-    static String bits(double v) { return String.format("%016x",Double.doubleToLongBits(v)); }
+    static String bits(double v) { return HexFormat.of().toHexDigits(Double.doubleToLongBits(v)); }
     static final class Stop extends RuntimeException {}
     static final class Basic extends Attribute {
         Data d; int id, hash;

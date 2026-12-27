@@ -35,7 +35,9 @@ TARGETS = [
     ('marker', 'minecraft:armor_stand', f'minecraft:armor_stand {TARGET} {{Marker:1b}}'),
     ('boat', 'minecraft:oak_boat', f'minecraft:oak_boat {TARGET}'),
 ]
-SCRIPT = [('setup', ['hooks on', 'chat on', 'cmd Alice give @s minecraft:fishing_rod'])]
+# one_player waits on game time. Keep the minimum ticks per step and run them faster.
+SCRIPT = [('setup', ['cmd Alice tick rate 80', 'hooks on', 'chat on',
+                     'cmd Alice give @s minecraft:fishing_rod'])]
 for name, kind, summon in TARGETS:
     SCRIPT += [
         (f'{name}-summon', [f'cmd Alice kill @e[type={kind}]', f'cmd Alice summon {summon}']),

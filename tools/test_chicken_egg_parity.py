@@ -17,12 +17,14 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .test_dedicated_server_parity import Server, free_port, game_time
     from .test_server_world_gen_parity import escape
+    from .test_tick_order_parity import Console
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
     from test_dedicated_server_parity import Server, free_port, game_time
     from test_server_world_gen_parity import escape
+    from test_tick_order_parity import Console
 
 CASES = [(scene, no_ai) for scene in ('countdown', 'lay', 'baby', 'jockey') for no_ai in (0, 1)]
 MESSAGE = re.compile(r'\[Server thread/INFO\]: (?:System chat: )?(.*)$')
@@ -42,18 +44,12 @@ def run_side(command, out, label):
         ''.join(f'{k}={escape(v)}\n' for k, v in props.items()), encoding='iso-8859-1')
     (directory / 'eula.txt').write_text('eula=true\n')
     server = Server(command, directory, label)
-    serial, records = 0, []
+    records = []
+    console = Console(server)
 
     def reply(text, timeout=180):
-        nonlocal serial
-        serial += 1
-        marker = f'chicken_egg_end_{serial}'
-        start = len(server.lines)
-        server.console(text)
-        server.console(f'say {marker}')
-        server.wait_for(re.escape(f'[Server] {marker}') + '$', timeout=timeout)
-        return [m.group(1) for line in server.lines[start:] if (m := MESSAGE.search(line))
-                and not m.group(1).endswith(f'[Server] {marker}')]
+        lines = console.run([text], timeout=timeout)[0]
+        return [m.group(1) for line in lines if (m := MESSAGE.search(line))]
 
     def advance(ticks):
         start = game_time(server)

@@ -18,14 +18,22 @@ public final class VanillaInventoryPickupOracle {
  static final class Actor extends net.minecraft.world.entity.player.Player {Data d;Actor(){super(null,null);}@Override public net.minecraft.world.level.GameType gameMode(){return net.minecraft.world.level.GameType.SURVIVAL;}@Override public boolean isSpectator(){return false;}@Override public boolean isCreative(){return false;}@Override public boolean hasInfiniteMaterials(){d.event("infinite");return d.op.get("infinite").getAsBoolean();}}
  static final class Inv extends Inventory {Data d;Inv(Actor actor,EntityEquipment equipment){super(actor,equipment);}@Override public int getMaxStackSize(){d.event("max");return n(d.op,"max");}}
  static final class Data { JsonObject op;int calls,active;
-  void event(String name){calls++;out.println("event "+name+" "+calls);var c=inv[active];out.println("active "+c.getSelectedSlot()+" "+c.getTimesChanged());for(int i=0;i<refs.length;i++)out.println("active-ref "+i+" "+snapshot(refs[i]));var slots=new StringJoiner(" | ");for(int j=0;j<43;j++)slots.add(snapshot(c.getItem(j)));out.println("active-slots "+slots);if(calls==n(op,"fail_at"))throw new Stop();if(calls==n(op,"mutate_at")){refs[n(op,"mutate_ref")].setCount(n(op,"after_count"));refs[n(op,"mutate_ref")].set(DataComponents.MAX_STACK_SIZE,n(op,"after_max"));if(n(op,"mutate_slot")>=0)c.setItem(n(op,"mutate_slot"),refs[n(op,"replace_ref")]);if(n(op,"after_selected")>=0)c.setSelectedSlot(n(op,"after_selected"));}}
+  void event(String name){calls++;out.println("event "+name+" "+calls);var c=inv[active];out.println("active "+c.getSelectedSlot()+" "+c.getTimesChanged());for(int i=0;i<refs.length;i++)out.println("active-ref "+i+" "+snapshot(refs[i]));out.println("active-slots "+slots(c));if(calls==n(op,"fail_at"))throw new Stop();if(calls==n(op,"mutate_at")){refs[n(op,"mutate_ref")].setCount(n(op,"after_count"));refs[n(op,"mutate_ref")].set(DataComponents.MAX_STACK_SIZE,n(op,"after_max"));if(n(op,"mutate_slot")>=0)c.setItem(n(op,"mutate_slot"),refs[n(op,"replace_ref")]);if(n(op,"after_selected")>=0)c.setSelectedSlot(n(op,"after_selected"));}}
 
   PrintWriter out;ItemStack[] refs;Inventory[] inv;EntityEquipment[] equipment;IdentityHashMap<ItemStack,Integer> ids=new IdentityHashMap<>();
   int id(ItemStack s){return ids.computeIfAbsent(s,k->ids.size());}
   String snapshot(ItemStack s){try{var raw=(PatchedDataComponentMap)components.get(s);var p=new StringJoiner(",");for(var e:((Map<?,?>)patchMap.get(raw.asPatch())).entrySet())p.add(key(e.getKey())+"="+text(key(e.getKey()),e.getValue()));var v=new StringJoiner(",");for(int k=0;k<keys.length;k++)v.add(text(k,s.get(keys[k])));return id(s)+":"+item(s.getItem())+":"+count.getInt(s)+":"+s.getCount()+":"+s.getPopTime()+":"+s.isEmpty()+":"+s.isDamaged()+":"+s.isEnchanted()+":"+v+":"+p;}catch(Exception e){throw new AssertionError(e);}}
+  String slots(Inventory inventory) {
+   // Slots often alias the very same stack (especially EMPTY). No mutations within this
+   // observation. Re-read all stacks on the next callback or operation, even EMPTY.
+   var seen = new IdentityHashMap<ItemStack,String>();
+   var slots = new StringJoiner(" | ");
+   for (int j = 0; j < 43; j++) slots.add(seen.computeIfAbsent(inventory.getItem(j), this::snapshot));
+   return slots.toString();
+  }
   void all()throws Exception {
    for(int i=0;i<refs.length;i++)out.println("ref "+i+" "+snapshot(refs[i]));
-   for(int i=0;i<2;i++){var c=inv[i];out.println("inventory "+i+" "+c.getSelectedSlot()+" "+c.getTimesChanged()+" "+c.getFreeSlot()+" "+c.getSuitableHotbarSlot()+" "+c.isEmpty()+" "+c.countItem(items[0])+" "+c.countItem(items[1])+" "+c.countItem(items[2]));var slots=new StringJoiner(" | ");for(int j=0;j<43;j++)slots.add(snapshot(c.getItem(j)));out.println("slots "+slots);var eq=new StringJoiner(" | ");for(var e:((EnumMap<EquipmentSlot,ItemStack>)equipmentItems.get(equipment[i])).entrySet())eq.add(e.getKey().name()+"="+snapshot(e.getValue()));out.println("equipment "+eq);for(int j=0;j<refs.length;j++)out.println("query "+j+" "+c.contains(refs[j])+" "+c.findSlotMatchingItem(refs[j])+" "+c.findSlotMatchingCraftingIngredient(items[1].builtInRegistryHolder(),refs[j]));}
+   for(int i=0;i<2;i++){var c=inv[i];out.println("inventory "+i+" "+c.getSelectedSlot()+" "+c.getTimesChanged()+" "+c.getFreeSlot()+" "+c.getSuitableHotbarSlot()+" "+c.isEmpty()+" "+c.countItem(items[0])+" "+c.countItem(items[1])+" "+c.countItem(items[2]));out.println("slots "+slots(c));var eq=new StringJoiner(" | ");for(var e:((EnumMap<EquipmentSlot,ItemStack>)equipmentItems.get(equipment[i])).entrySet())eq.add(e.getKey().name()+"="+snapshot(e.getValue()));out.println("equipment "+eq);for(int j=0;j<refs.length;j++)out.println("query "+j+" "+c.contains(refs[j])+" "+c.findSlotMatchingItem(refs[j])+" "+c.findSlotMatchingCraftingIngredient(items[1].builtInRegistryHolder(),refs[j]));}
    out.println("empty "+snapshot(ItemStack.EMPTY));
   }
  }
