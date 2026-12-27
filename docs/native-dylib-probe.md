@@ -89,7 +89,6 @@ from the shared fixture: rustc correctly demanded unavailable rlibs. Adding the
 required game reference and SDK dylib extern fixed the harness; no SDK, profile,
 crate type or dependency architecture was changed.
 
-Windows GNU runs in `.github/workflows/native-dylib-probe.yml`; its result is
-recorded from that job's log, not here. Gameplay,
+Gameplay,
 launcher readiness, library descriptors, malicious/stale mod refusal before OS
 loading and performance acceptance are outside this probe's scope.

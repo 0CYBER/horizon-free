@@ -1,6 +1,6 @@
 //! The hook a dedicated server's chat filter fills: the hub asks a [`ChatGuard`] about each text a player
 //! sends before it relays it, and carries out what it decides. The engine has no filter of its own; the
-//! platform's `horizon-chat-filter` ([docs/chat-filter.md]) installs one ([`install`]) and the dedicated
+//! platform's `horizon-chat-filter` ([docs/mutes.md]) installs one ([`install`]) and the dedicated
 //! server loads it from `server.toml` ([`load`]). Without one the hub relays every text, as vanilla's does.
 use std::path::Path;
 use std::sync::OnceLock;

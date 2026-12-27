@@ -4,7 +4,7 @@ The design behind #15304. The contract, meaning the `.proto` schema and the fixt
 any other code (no CODEOWNERS).
 
 It supersedes the output side of spec H (HTML report, PR 4b viewer), the `memory-diff` command and `.hzap` file of
-spec D, `tools/bench_stats.py` of spec A, and every ad-hoc perf script. Producers stay as their specs define them (H
+spec D, and every ad-hoc perf script. Producers stay as their specs define them (H
 sampler, C GPU detail, D counters, A scenarios, B scene corpus).
 
 The rule it serves (user, 2026-11-07): few good tools, not many. There is one file format and one dev tool that answers
@@ -148,7 +148,6 @@ known to build for wasm32. A dev-dependency test checks that a report written by
 
 The conversion from `horizon_threads::Profile` to the `samples` message lives in horizon-client-render. It replaces
 `profile/viewer.rs`, which today builds the same columnar data inside horizon-threads
-(`perf/sampler-viewer:crates/horizon-threads/src/profile/viewer.rs:77-206`).
 
 `horizon-ctl` and `horizon-server` gain no reading code. They trigger captures, and the game prints the written path
 and the web UI's address.
@@ -511,8 +510,7 @@ Notes on fields:
 - **Where:** a dedicated server writes to `reports/` in its folder, as documented today (`docs/hosting.md:358-368`).
   A client writes to `<game home>/reports/`, beside `logs/` and `crash-reports/`. The game home is `--home`, else
   `HORIZON_HOME`, else the platform data folder (`crates/horizon-client-render/src/logging.rs:111-121`). Today the
-  sampler branch writes into the working directory
-  (`perf/sampler-viewer:crates/horizon-client/src/game/profile_control.rs:10-12`). Moving to the game home also keeps
+  sampler branch writes into the working directory. Moving to the game home also keeps
   agent runs isolated by their scratch `HORIZON_HOME`. `HORIZON_PROFILE=DIR` overrides the folder.
 - **Names:** `profile-<YYYYMMDD-HHMMSS>Z.hzperf` (UTC).
 - **On finish:** saving is local, Open is local, Share is the only upload, and none of the three reads the telemetry switches. An in-game `/profiler stop` saves the file and prints its name (a click opens the folder). Only a build with a captures part (`horizon-official`: `Hooks::captures`, `horizon-perf-share`) adds `[Open]` and `[Share]` to that line; they run `/profiler open <id>` and `/profiler share <id>`, `<id>` being the file's stem (no id: the last capture this player saved). Only the client's own buttons and the player's typing reach the local `/profiler`: a server's `run_command` click is sent to the server like any other, and on a server whose command tree has its own `profiler` a typed `/profiler` and its completion are the server's. Open serves the file once on 127.0.0.1 behind a random token and opens the viewer on it (`<viewer>#local=http://127.0.0.1:<port>/<token>`); Share uploads it (§7.3) and prints the link. A build without the part replies "not available in this build" and `profile stop` has no `open_at`. Control-socket, environment and dedicated-console captures print the local path; `horizon-ctl profile open|share FILE` and `horizon-perf open|share FILE` do the same from outside. A server capture a Horizon client asks for arrives in the client's `reports/` and gets the same buttons; a Java client on a Horizon server gets none, and a plain dedicated server (no captures part, by design) prints the file's path in its log. The viewer and upload addresses are `horizon-addresses`' `PERF_VIEWER` and `PERF_CAPTURES` (`HORIZON_PERF_VIEWER`, `HORIZON_PERF_CAPTURES` override them).
@@ -901,7 +899,7 @@ Numbers are computed unrounded and printed rounded to 3 significant decimals, as
 
 ### 6.4 Exports
 
-- `--pprof`: the hand-encoded writer from `perf/sampler-viewer:crates/horizon-threads/src/profile/pprof.rs`, moved to
+- `--pprof`: the sampler branch's hand-encoded writer, moved to
   `horizon_perf::export`. It carries labels `span`, `entity`, `block`, `chunk`, `dim`, `slow` and `state`, and one
   sample type per kind.
   Samples also carry `side` and `thread` labels, and both sides share one function table.

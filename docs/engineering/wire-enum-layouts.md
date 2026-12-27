@@ -80,8 +80,7 @@ cargo test --locked -p horizon-mod-vocab --lib existing_fieldless_enum_layouts_m
 ```
 
 Omit `--check` only to regenerate the ordinary Rust file from the frozen pins.
-CI runs this discovery/generated-file check and the Rust test in the existing
-wasm-mods fixture job. These verify the 148 pins and same-source HookId guard,
+Run this discovery/generated-file check and the Rust test with the wasm fixture. These verify the 148 pins and same-source HookId guard,
 not the capture producer's compiler invocation. Expansion alone supplies no rlib;
 the fixture does not add an extra library build solely for a producer check.
 Producer invocation on a new source revision requires matching compiled artifacts

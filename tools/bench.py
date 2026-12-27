@@ -14,7 +14,7 @@ server, lets `horizon-bots` join one every --join-every seconds, warms up, then 
 - bandwidth: `bytes_in`/`bytes_out` from the bots' report, per player and second online (each bot's whole time
   on the server, its join included), when the bots report them (they do not yet: the field is null until S-6); join time: the bots' `joined_after_ms`.
 
-It writes one JSON report (--out) and prints the Markdown table of the design (docs/design.md, section 1).
+It writes one JSON report (--out) and prints the Markdown table.
 
 Vanilla is the owner's own server.jar (--jar): nothing of Mojang's is fetched or committed. Pumpkin is a released
 binary run as a black box (--exe); its Bedrock listeners, LAN broadcast and telemetry are turned off in the

@@ -83,13 +83,14 @@ building. A new item's `///` doc is its reference.
 ## A catalog point and the wasm fixture
 
 A new or changed catalog point is proven by the wasm fixture: real wasm mods (`crates/horizon-mod-wasm/tests/fixture`,
-`library-fixture` and `groups`) built with `cargo horizon-mod build --wasm` and loaded by the real loader. The
-`wasm-mods` CI job does all of it on pushes to main and on manual dispatch; it does not run on pull requests. Main
-pushes coalesce: a started run finishes and only the newest waiting push runs next, so the newest finished main run
-proves every commit before it. A red is attributed by reading the error, with a manual dispatch on a suspect commit
-(through a branch pointing at it) when needed. A maintainer dispatches it on a PR branch that changes what it builds. That job is the answer; you don't
-need a local build.
+`library-fixture` and `groups`) built with `cargo horizon-mod build --wasm` and loaded by the real loader. No CI
+workflow builds these fixtures, so build them locally and run the tests that load them yourself. Tests of
+`fixture` are ignored by default and listed in `tools/ci/ignored-tests/wasm-fixture.txt`. The `real_library` and
+`groups` tests aren't ignored, but pass without checking anything unless their variables are set:
 
-To run it yourself, on Linux or Windows, follow the steps of `.github/workflows/wasm-mods.yml` from the repository
-root; the tool installs its pinned toolchain through rustup. To check one change, build only the member that uses
-it and run its test. The build rewrites files in the fixture folders; don't commit them.
+- `real_library` (three `library-fixture` packages): `HORIZON_WASM_LIBRARY`, `HORIZON_WASM_DEPENDENT` and
+  `HORIZON_WASM_OBSERVER` (each a built `.hmod`), and `HORIZON_WASM_STD`.
+- `groups` (five `groups` packages): `HORIZON_WASM_GROUPS` (the `groups` folder) and `HORIZON_WASM_STD`.
+
+`cargo horizon-mod wasm-std <file>` builds the file `HORIZON_WASM_STD` points to. To check one change, build only
+the packages its test loads and run that test. The build rewrites files in the fixture folders; don't commit them.

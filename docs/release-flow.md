@@ -528,7 +528,7 @@ silent (no ping and Discord's @silent flag). Launcher releases post without a pi
 
 Before 2026-10-28 game releases were `vX.Y.Z` (numbering: [versioning.md](versioning.md)), each published by this
 workflow as the release and GitHub's *latest*. From 2026-10-23 there was one channel (the Alpha pre-releases and the
-daily promotion at 20:00 UTC ended: `promote.yml` and `tools/release_channels.py` are gone), and from 2026-10-27 the
+daily promotion at 20:00 UTC ended: `promote.yml` and its script are gone), and from 2026-10-27 the
 Nightly was opt-in beside it. Since 2026-10-28 the one channel is the Nightly ([Nightly only](#nightly-only)).
 
 ### Signed checksums

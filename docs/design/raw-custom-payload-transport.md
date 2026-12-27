@@ -142,9 +142,10 @@ exercise the real transport. Measure allocations for a 1 MiB wasm transfer; do n
 claim zero-copy across Wire. The author supplies prepared-data self-check evidence;
 review is static. The lane lead separately orders independent network test commands.
 
-The `wasm-mods` fixture job runs
-`game::payload_transport::wasm_config_tests::compiled_guest_runs_on_configuration_connection_thread`
-by exact name and requires one passing test. It loads this run's compiled fixture,
+With the compiled wasm fixture, set `HORIZON_TEST_RESOURCES`, `HORIZON_WASM_FIXTURE` and
+`HORIZON_WASM_STD`, then run the ignored test by exact name and require one passing test:
+`cargo test -p horizon-client --lib -- --ignored --exact game::payload_transport::wasm_config_tests::compiled_guest_runs_on_configuration_connection_thread`.
+It loads this run's compiled fixture,
 negotiates payloads over TCP with the actual LAN connection, and holds known packs
 and the serving Game thread while requiring two transformed, guest-counted replies.
 This keeps dispatch in CONFIGURATION on `horizon-lan-conn`, before the Play I/O pool:
