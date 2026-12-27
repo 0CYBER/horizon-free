@@ -56,6 +56,54 @@ fn a_packet_waits_for_the_ruling_and_the_next_is_asked_only_after_it() {
     assert!(matches!(packet, S::ClientTickEnd(_)));
 }
 
+/// `Minecraft.startUseItem` tries the main hand, then the off hand, in one client tick: a
+/// listener ruling on the off-hand use hands it back to the same turn, not the next one
+/// (#29184). The move behind both still waits.
+#[test]
+fn a_click_split_by_a_ruling_keeps_both_hands_in_the_same_turn() {
+    let use_on = S::UseItemOn(play::UseItemOn {
+        hand: 0,
+        pos: [0, 64, 0],
+        face: 1,
+        cursor: [0.5, 1.0, 0.5],
+        inside: false,
+        world_border: false,
+        sequence: 1,
+    });
+    let use_item = S::UseItem(play::UseItem {
+        hand: 1,
+        sequence: 2,
+        yaw: 0.0,
+        pitch: 0.0,
+    });
+    let mut hub = listening(vec![use_on, use_item, turned(30.0)]);
+    let conn = hub.guests[0].conn;
+    let handed = |events: &[HostEvent], what: fn(&S) -> bool| {
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::Packet(_, p) if what(p)))
+    };
+    assert_eq!(heard(&drain(&mut hub)), [conn], "the main hand is held");
+    hub.rule_packet(conn, true);
+    let events = drain(&mut hub);
+    assert_eq!(heard(&events), [conn], "the off hand is held");
+    assert!(
+        handed(&events, |p| matches!(p, S::UseItemOn(_))),
+        "the approved main hand was not handled"
+    );
+    hub.rule_packet(conn, true);
+    let events = drain(&mut hub);
+    assert!(
+        handed(&events, |p| matches!(p, S::UseItem(_))),
+        "the approved off hand waited for the next tick"
+    );
+    assert_eq!(
+        hub.guests[0].inbox.len(),
+        1,
+        "the move behind the click did not wait"
+    );
+}
+
 #[test]
 fn a_cancelled_packet_is_dropped_and_the_ones_behind_it_go_on() {
     let mut hub = listening(vec![walking(1.0), turned(30.0)]);
