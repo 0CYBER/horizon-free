@@ -6005,6 +6005,64 @@ fn mod_attachments_save_in_horizons_namespace_only_when_some() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn mod_attachments_keep_both_corrupt_files_and_reopen_the_replacement() {
+    use horizon_mod_runtime::attachments::Attachments;
+    let root = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(root.path().to_owned(), LevelShape::OVERWORLD);
+    let save = open();
+    let file = save.attachments_path();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for bytes in [b"bad one", b"bad two"] {
+        fs::write(&file, bytes).unwrap();
+        assert!(save.load_attachments().to_nbt().is_empty());
+    }
+    let data = Compound::from_iter([("example:count".into(), Tag::Int(7))]);
+    save.save_attachments(&Attachments::from_nbt(data.clone()))
+        .unwrap();
+    assert_eq!(open().load_attachments().to_nbt(), data);
+    assert_eq!(
+        fs::read(file.with_extension("dat.corrupt")).unwrap(),
+        b"bad one"
+    );
+    assert_eq!(
+        fs::read(file.with_extension("dat.corrupt.1")).unwrap(),
+        b"bad two"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn mod_attachments_non_directory_is_not_an_unused_recovery_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("not-a-directory");
+    fs::write(&blocker, b"blocked").unwrap();
+    assert!(unused_corrupt_name(&blocker.join("attachments.dat")).is_err());
+}
+
+#[test]
+fn mod_attachments_failed_quarantine_blocks_replacement_until_reopened() {
+    use horizon_mod_runtime::attachments::Attachments;
+    let root = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(root.path().to_owned(), LevelShape::OVERWORLD);
+    let file = save.attachments_path();
+    fs::create_dir_all(&file).unwrap();
+    assert!(save.load_attachments().to_nbt().is_empty());
+    // Even if the path becomes replaceable before the next save, its contents weren't loaded.
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, b"unreadable").unwrap();
+    assert!(save.save_attachments(&Attachments::default()).is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"unreadable");
+    let reopened = SaveDir::new(root.path().to_owned(), LevelShape::OVERWORLD);
+    let attachments = reopened.load_attachments();
+    reopened.save_attachments(&attachments).unwrap();
+    assert!(!file.exists());
+    assert_eq!(
+        fs::read(file.with_extension("dat.corrupt")).unwrap(),
+        b"unreadable"
+    );
+}
+
 /// A level id never names a folder outside the world's `dimensions` folder, and no two ids
 /// share a folder.
 #[test]

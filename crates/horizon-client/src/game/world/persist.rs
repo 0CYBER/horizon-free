@@ -64,10 +64,24 @@ impl std::fmt::Display for TicketSaveError {
 
 impl std::error::Error for TicketSaveError {}
 
+/// A failed attachment write leaves the level's other files safe to save.
+#[derive(Debug)]
+pub(super) struct AttachmentSaveError(pub String);
+
+impl std::fmt::Display for AttachmentSaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "failed to save mod attachments: {}", self.0)
+    }
+}
+
+impl std::error::Error for AttachmentSaveError {}
+
 /// Whether a level's save failed only in part: what doesn't depend on it is still to be saved
 /// before the error is surfaced.
 pub(super) fn is_partial_save(error: &(dyn std::error::Error + 'static)) -> bool {
-    error.is::<LimboEntityReadError>() || error.is::<TicketSaveError>()
+    error.is::<LimboEntityReadError>()
+        || error.is::<TicketSaveError>()
+        || error.is::<AttachmentSaveError>()
 }
 
 use super::{FallingBlock, Game};
@@ -749,7 +763,10 @@ pub(super) fn read_inhabited_time(
 /// global maps in one pass. Each list keeps the order of its global map.
 #[derive(Default)]
 struct ChunkSaveMachineData {
-    attachments: Vec<((i32, i32, i32), horizon_mod_runtime::attachments::Attachments)>,
+    attachments: Vec<(
+        (i32, i32, i32),
+        horizon_mod_runtime::attachments::Attachments,
+    )>,
     comparators: Vec<(BlockPos, i32)>,
     hoppers: Vec<((i32, i32, i32), super::machines::HopperState)>,
     moving_pistons: Vec<(BlockPos, MovingPiston)>,
@@ -820,11 +837,7 @@ impl Game<'_> {
         let mut batch: horizon_client::fast_hash::FxHashMap<(i32, i32), ChunkSaveMachineData> =
             horizon_client::fast_hash::FxHashMap::default();
         batch.reserve(keys.len());
-        for (key, attachments) in self
-            .world
-            .block_entities
-            .chunk_attachments_by_chunk(keys)
-        {
+        for (key, attachments) in self.world.block_entities.chunk_attachments_by_chunk(keys) {
             batch.entry(key).or_default().attachments = attachments;
         }
         for (p, output) in &self.block_ticks.comparator_outputs {
@@ -858,7 +871,10 @@ impl Game<'_> {
     fn attach_save_data_with(
         &self,
         chunk: &mut Chunk,
-        attachments: Vec<((i32, i32, i32), horizon_mod_runtime::attachments::Attachments)>,
+        attachments: Vec<(
+            (i32, i32, i32),
+            horizon_mod_runtime::attachments::Attachments,
+        )>,
         comparators: impl Iterator<Item = (BlockPos, i32)>,
         hoppers: impl Iterator<Item = ((i32, i32, i32), super::machines::HopperState)>,
         moving_pistons: impl Iterator<Item = (BlockPos, MovingPiston)>,
@@ -924,7 +940,10 @@ impl Game<'_> {
             {
                 continue;
             }
-            let index = extras.block_entity_sources.iter().position(|(q, _)| *q == p);
+            let index = extras
+                .block_entity_sources
+                .iter()
+                .position(|(q, _)| *q == p);
             let tag = match index {
                 Some(i) => &mut extras.block_entity_sources[i].1,
                 None => {

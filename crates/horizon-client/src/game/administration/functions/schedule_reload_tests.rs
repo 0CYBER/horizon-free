@@ -5,6 +5,27 @@
 //! one is still read from the world's saved file when the world is opened.
 use super::*;
 
+#[test]
+fn clearing_the_last_scheduled_event_retries_after_a_write_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scheduled_events.dat");
+    let blocker = dir.path().join("scheduled_events.dat_new");
+    let mut queue = TimerQueue::default();
+    queue.schedule("hs:hello", 42);
+    queue.save(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(queue.remove("hs:hello"), 1);
+    std::fs::create_dir(&blocker).unwrap();
+    queue.save(&path).unwrap_err();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_dir(blocker).unwrap();
+    queue.save(&path).unwrap();
+    let root = save::read_saved_dat(&path).unwrap();
+    assert!(
+        matches!(root.get("data").and_then(|d| d.get("events")), Some(Tag::List(events)) if events.is_empty())
+    );
+}
+
 /// A server game whose world is a fresh folder with one pack holding
 /// `hs:hello`, which counts its runs in the `hs` objective.
 fn schedule_game<'a>(

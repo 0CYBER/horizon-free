@@ -46,7 +46,9 @@ enum Stage {
     /// holds for the whole stage.
     Chunks(VecDeque<(i32, i32)>, FxHashSet<(i32, i32)>),
     Entities(VecDeque<(i32, i32)>),
-    Writes,
+    Writes {
+        retry_attachments: bool,
+    },
     Server,
     Quit,
 }
@@ -271,6 +273,14 @@ impl Game<'_> {
             super::persist::TicketSaveError(format!("{}: {error}", self.dim.id())).into()
         })
     }
+    fn save_level_attachments(&self) -> Result<()> {
+        self.save
+            .save_attachments(&self.world.attachments)
+            .map_err(|error| {
+                super::persist::AttachmentSaveError(format!("{}: {error}", self.dim.id())).into()
+            })
+    }
+
     /// Drop the history of released mod tickets a save has taken in.
     fn forget_saved_ticket_releases(&mut self) {
         if let Some(carried) = self.save.carries_mod_tickets() {
@@ -513,7 +523,7 @@ impl Game<'_> {
                     if keys.is_empty() {
                         self.prune_entity_memory();
                         self.save_raids();
-                        self.save.save_attachments(&self.world.attachments)?;
+                        let attachments = self.save_level_attachments();
                         let tickets = self.save_chunk_tickets();
                         // Nothing ticks during this save. It writes the level in place alone.
                         if self.levels.parked.is_empty() {
@@ -522,11 +532,13 @@ impl Game<'_> {
                         }
                         self.save_game_metadata(false)?;
                         tickets?;
-                        save.stage = Stage::Writes;
+                        save.stage = Stage::Writes {
+                            retry_attachments: attachments.is_err(),
+                        };
                     }
                     Ok(false)
                 }
-                Stage::Writes => {
+                Stage::Writes { retry_attachments } => {
                     let players = self.finish_player_autosaves(false)?;
                     let chunks = self.save.writes_finished()?;
                     let metadata = self.world_writes.writes_finished()?;
@@ -541,6 +553,9 @@ impl Game<'_> {
                         return Ok(false);
                     }
                     self.check_portal_arrivals_saved()?;
+                    if *retry_attachments {
+                        self.save_level_attachments()?;
+                    }
                     self.message = Some(("Saved the game".into(), Instant::now()));
                     Ok(true)
                 }
@@ -652,7 +667,7 @@ impl Game<'_> {
         let progress = match save.stage {
             Stage::Chunks(..) => Some(0.25),
             Stage::Entities(_) => Some(0.5),
-            Stage::Writes => Some(0.9),
+            Stage::Writes { .. } => Some(0.9),
             _ => None,
         };
         let mut replacement = None;
@@ -671,7 +686,7 @@ impl Game<'_> {
                 Stage::Generation => ClosingSaveStage::Generation,
                 Stage::Chunks(..) => ClosingSaveStage::Chunks,
                 Stage::Entities(_) => ClosingSaveStage::Entities,
-                Stage::Writes => ClosingSaveStage::Writes,
+                Stage::Writes { .. } => ClosingSaveStage::Writes,
                 Stage::Server => ClosingSaveStage::Server,
                 Stage::Quit => unreachable!("quit without a saving screen"),
             };
@@ -843,6 +858,7 @@ impl Game<'_> {
         }
         self.regions.entities_before_save = None;
         let mut partial_error = None;
+        let mut attachments_failed = false;
         if !region {
             self.save_border();
             partial_error = self.save_chunk_tickets().err();
@@ -883,8 +899,9 @@ impl Game<'_> {
         let keys: Vec<_> = self.world.modified.iter().copied().collect();
         let census = self.collect_chunk_provenance(keys.iter().copied());
         // The level's attachments stay with the server's game (`World::lend` leaves them).
-        if !region {
-            self.save.save_attachments(&self.world.attachments)?;
+        if !region && let Err(error) = self.save_level_attachments() {
+            attachments_failed = true;
+            partial_error.get_or_insert(error);
         }
         if !self.region_write_allowed() {
             return Err(super::region_saves::RegionAbandoned.into());
@@ -956,7 +973,10 @@ impl Game<'_> {
                 self.save.ensure_durable()?;
             }
         }
-        if !region && mod_api::__private::listened(mod_api::HookId::LevelSave) {
+        if !region
+            && !attachments_failed
+            && mod_api::__private::listened(mod_api::HookId::LevelSave)
+        {
             self.native_level_save(self.dim.id());
         }
         // Only after the server's own write succeeds, advance the save round and notify resident

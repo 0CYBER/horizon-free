@@ -3923,6 +3923,8 @@ pub struct SaveDir {
     /// never enter the level's active or validated set. Unset until the saved
     /// file has been read, so a failed read is not taken for no tickets.
     inactive_mod_tickets: Mutex<Option<Vec<Tag>>>,
+    /// Never replace attachments we could neither load nor move aside. A fresh load can recover.
+    attachments_blocked: Mutex<bool>,
     professions: std::sync::RwLock<Option<Arc<crate::mobs::villager::ResolvedProfessions>>>,
     /// Tickets taken on each POI position (`PoiRecord.freeTickets`), installed
     /// by the game before it queues a save; `None` until the first install, when
@@ -4068,30 +4070,31 @@ fn is_portal_ticket(ticket: &Tag) -> bool {
 }
 impl SaveDir {
     /// This dimension's server-owned mod attachments: `data/horizon/attachments.dat`, Horizon's
-    /// own namespace. A file that doesn't read is moved aside to `attachments.dat.corrupt`, with
-    /// a warning, and the level opens without them (as vanilla's `SavedDataStorage` starts a
-    /// saved data over when its file is broken), so the next save can't overwrite it.
+    /// own namespace. A broken file is moved aside under an unused `.dat.corrupt` name before
+    /// the level starts over without its attachments. If that fails, protect the original.
     pub fn load_attachments(&self) -> horizon_mod_runtime::attachments::Attachments {
+        let mut blocked = self.attachments_blocked.lock().unwrap();
         let path = self.attachments_path();
-        let data = match try_read_dat(&path) {
+        *blocked = false;
+        let why = match try_read_dat(&path) {
             Err(DatIssue::Missing) => return Default::default(),
-            Ok(root) => match root.get("data") {
-                Some(Tag::Compound(data)) => Ok(data.clone()),
-                _ => Err("no data compound".to_owned()),
+            Ok(Tag::Compound(mut root)) => match root.remove(&JavaString::from("data")) {
+                Some(Tag::Compound(data)) => {
+                    return horizon_mod_runtime::attachments::Attachments::from_nbt(data);
+                }
+                _ => "no data compound".to_owned(),
             },
-            Err(DatIssue::Unreadable(why)) => Err(why),
+            Ok(_) => "no data compound".to_owned(),
+            Err(DatIssue::Unreadable(why)) => why,
         };
-        data.map(horizon_mod_runtime::attachments::Attachments::from_nbt)
-            .unwrap_or_else(|why| {
-                let aside = path.with_extension("dat.corrupt");
-                log::warn!(
-                    "{}: {why}; mod attachments start over, the file is kept as {}",
-                    path.display(),
-                    aside.display()
-                );
-                let _ = fs::rename(&path, &aside);
-                Default::default()
-            })
+        if let Err(error) = set_aside_unreadable(&path, &why) {
+            *blocked = true;
+            log::error!(
+                "{}: cannot set aside mod attachments: {error}",
+                path.display()
+            );
+        }
+        Default::default()
     }
 
     /// Save this dimension's server-owned mod attachments; nothing while it has none and never had.
@@ -4099,9 +4102,18 @@ impl SaveDir {
         &self,
         attachments: &horizon_mod_runtime::attachments::Attachments,
     ) -> Result<()> {
-        let path = self.attachments_path();
+        // Encode before taking the file lock: a mod's codec may run here.
         let data = attachments.to_nbt();
-        if data.is_empty() && !path.exists() {
+        let blocked = self.attachments_blocked.lock().unwrap();
+        let path = self.attachments_path();
+        if *blocked {
+            return Err(format!(
+                "{}: unreadable mod attachments not set aside",
+                path.display()
+            )
+            .into());
+        }
+        if data.is_empty() && !path.try_exists()? {
             return Ok(());
         }
         write_dat(
@@ -4201,6 +4213,7 @@ impl SaveDir {
             outstanding: Default::default(),
             tables: OnceLock::new(),
             inactive_mod_tickets: Mutex::new(None),
+            attachments_blocked: Mutex::new(false),
             professions: Default::default(),
             poi_taken: Default::default(),
             trusted_fluid_load: false,
@@ -6790,6 +6803,9 @@ fn stage_dat_bytes(path: &Path, bytes: &[u8], durable: bool) -> Result<PathBuf> 
 
 /// The unreadable file `path` moved to an unused `.dat.corrupt` name, so that a new one can take its place.
 pub fn set_aside_unreadable(path: &Path, why: &str) -> Result<()> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(format!("{}: {why}; it is not a file", path.display()).into());
+    }
     let aside = unused_corrupt_name(path)?;
     fs::rename(path, &aside).map_err(|e| format!("{}: {why}; {e}", path.display()))?;
     log::warn!(
@@ -6801,13 +6817,18 @@ pub fn set_aside_unreadable(path: &Path, why: &str) -> Result<()> {
 }
 
 fn unused_corrupt_name(bad: &Path) -> Result<PathBuf> {
-    Ok((0u32..)
-        .map(|n| match n {
+    for n in 0..=u32::MAX {
+        let candidate = match n {
             0 => bad.with_extension("dat.corrupt"),
             _ => bad.with_extension(format!("dat.corrupt.{n}")),
-        })
-        .find(|candidate| fs::symlink_metadata(candidate).is_err())
-        .ok_or("no unused name for an unreadable file")?)
+        };
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("no unused name for an unreadable file".into())
 }
 
 fn stage_dat_bytes_at(temporary: &Path, bytes: &[u8], durable: bool) -> Result<()> {

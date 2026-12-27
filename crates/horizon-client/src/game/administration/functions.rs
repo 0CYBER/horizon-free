@@ -1148,12 +1148,19 @@ impl Game<'_> {
         if !self.fns.loaded || self.remote.is_some() {
             return;
         }
-        if self.fns.schedule.is_empty() && !self.schedule_path().exists() {
-            return;
+        let path = self.schedule_path();
+        if let Err(error) = self.fns.schedule.save(&path) {
+            log::warn!("{}: cannot save scheduled events: {error}", path.display());
+        }
+    }
+}
+
+impl TimerQueue {
+    fn save(&self, path: &std::path::Path) -> horizon_client::Result<()> {
+        if self.is_empty() && !path.try_exists()? {
+            return Ok(());
         }
         let list = self
-            .fns
-            .schedule
             .iter()
             .map(|(id, time, _)| {
                 let (kind, name) = match id.strip_prefix('#') {
@@ -1173,15 +1180,17 @@ impl Game<'_> {
                 ])
             })
             .collect();
-        let _ = save::write_dat(
-            &self.schedule_path(),
+        save::write_dat(
+            path,
             Tag::compound([
                 ("data", Tag::compound([("events", Tag::List(list))])),
                 ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
             ]),
-        );
+        )
     }
+}
 
+impl Game<'_> {
     // ---- ticking -----------------------------------------------------------------
 
     /// `ServerFunctionManager.tick`: the `#minecraft:load` functions after a
