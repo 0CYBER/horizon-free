@@ -2556,7 +2556,7 @@ mod ender_mint_tests {
 
 #[cfg(test)]
 mod stand_equip_event_tests {
-    use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
+    use crate::game::Game;
     use horizon_client::{chunk::Chunk, containers::BlockEntity, mobs::Who, sculk::Info};
     use horizon_core::position::ChunkPos;
     use std::sync::Arc;
@@ -2572,37 +2572,11 @@ mod stand_equip_event_tests {
     #[ignore = "daily"]
     fn commands_post_stand_equipment_events_after_its_first_tick() {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir =
-            Some(std::env::temp_dir().join(format!("horizon-h130-unit-{}", std::process::id())));
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
+            std::env::temp_dir().join(format!("horizon-h130-unit-{}", std::process::id()))
+        );
         game.build_registries();
         game.set_allow_commands(true);
         let registry = game.pack.assets.registry;
@@ -2661,47 +2635,20 @@ mod stand_equip_event_tests {
 
 #[cfg(test)]
 mod mob_equipment_command_tests {
+    use crate::game::Game;
     use crate::game::commands::{Target, data::DataRef};
-    use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
     use horizon_client::chunk::Chunk;
     use horizon_core::position::ChunkPos;
     use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h025-{:?}", std::thread::current().id())),
+                .join(format!("h025-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
 
@@ -3204,47 +3151,20 @@ mod mob_equipment_command_tests {
 
 #[cfg(test)]
 mod mob_equipment_stack_tests {
+    use crate::game::Game;
     use crate::game::commands::{Target, data::DataRef};
-    use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
     use horizon_client::{chunk::Chunk, mobs::finalize};
     use horizon_core::nbt::Tag;
     use horizon_core::position::ChunkPos;
     use std::sync::Arc;
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h023-{:?}", std::thread::current().id())),
+                .join(format!("h023-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
 

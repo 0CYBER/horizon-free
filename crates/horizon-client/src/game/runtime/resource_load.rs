@@ -8,6 +8,53 @@ use std::borrow::Cow;
 #[path = "incoming_tests/resource_load_scope.rs"]
 mod scope_tests;
 
+#[cfg(test)]
+pub(super) fn test_server_setup(root: &std::path::Path) -> (Loaded, Settings, Options) {
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
+        Vec::new(),
+        None,
+        root,
+        &settings,
+        Instant::now(),
+        false,
+        execution_role::ExecutionRole::IntegratedServer,
+        &Progress::new(),
+        &mut |_, _| unreachable!(),
+    )
+    .unwrap();
+    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+    options.resources = root.to_path_buf();
+    (loaded, settings, options)
+}
+
+// Keep the loaded resources in the test's scope. Game borrows them for its lifetime.
+#[cfg(test)]
+macro_rules! integrated_test_game {
+    ($game:ident, $root:ident, $dir:expr $(, $name:literal)? $(,)?) => {
+        let (loaded, settings, mut options) =
+            $crate::game::resource_load::test_server_setup(&$root);
+        options.game_dir = Some($dir);
+        $(options.player_name = Some($name.into());)?
+        options.execution_role = $crate::game::execution_role::ExecutionRole::IntegratedServer;
+        let mut $game = $crate::game::Game::new(
+            &loaded.resources,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            $crate::game::Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                $root.clone(),
+            )),
+            None,
+        )
+        .unwrap();
+    };
+}
+#[cfg(test)]
+pub(super) use integrated_test_game;
+
 pub(super) const STAGE_LINES: [&str; 10] = [
     "Loading menu",
     "Loading assets",
