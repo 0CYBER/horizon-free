@@ -7612,7 +7612,9 @@ impl Level {
             ..Self::default()
         };
         // 26.3: spawn {pos: [I; x, y, z], dimension, yaw, pitch}; older: SpawnX/Y/Z.
-        level.read_world_spawn(data);
+        if number(data.get("initialized")) != Some(0) {
+            level.read_world_spawn(data);
+        }
         if let Some(d) = data.get("difficulty_settings") {
             level.difficulty = text(d.get("difficulty")).unwrap_or_else(|| "normal".into());
             level.hardcore = n(d.get("hardcore")) != 0;
@@ -8419,7 +8421,11 @@ impl Level {
                 ]),
             ),
             ("difficulty_settings", difficulty),
-            ("initialized", Tag::Byte(1)),
+            // `setInitialSpawn` has run. A world left before its spawn was found searches again.
+            (
+                "initialized",
+                Tag::Byte(i8::from(self.world_spawn.is_some())),
+            ),
             ("ServerBrands", Tag::List(brands)),
         ] {
             put(&mut data, key, value);

@@ -7865,3 +7865,20 @@ fn dropping_an_accepted_terrain_batch_reports_a_stopped_writer() {
     assert_eq!(save.active_chunk_writes(), 0);
     assert!(save.writes_finished().is_err());
 }
+
+/// A world saved before its spawn was found (the player quit during the search) looks for it
+/// again; it does not open at the placeholder written for the missing position.
+#[test]
+fn a_world_left_before_its_spawn_was_found_has_none() {
+    let world = tempfile::tempdir().unwrap();
+    let mut level = Level::default();
+    level.write(world.path()).unwrap();
+    let back = Level::read(world.path()).unwrap();
+    assert_eq!((back.world_spawn, back.spawn), (None, None));
+
+    let mut found = back;
+    found.spawn = Some([-6.0, 78.0, -3.0]);
+    found.write(world.path()).unwrap();
+    let back = Level::read(world.path()).unwrap();
+    assert_eq!(back.world_spawn, Some([-6, 78, -3]));
+}
