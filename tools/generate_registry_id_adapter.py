@@ -322,6 +322,24 @@ def rust_table(name, values):
     return lines
 
 
+def rust_names(name, names, canonical=None):
+    declaration = f"pub const {name}_NAMES: &[&str] = "
+    # Only dense item registries have the same wire indices as the cooldown table.
+    if canonical is not None and len(names) == len(canonical):
+        if names == canonical:
+            return [declaration + "ITEM_NAMES;"]
+        lines = [declaration + "&{",
+                 f"    let mut names = *ITEM_NAMES.as_array::<{len(names)}>().unwrap();"]
+        for index, value in enumerate(names):
+            if value != canonical[index]:
+                lines.append(f"    names[{index}] = {json.dumps(value)};")
+        return lines + ["    names", "};"]
+    lines = ["#[rustfmt::skip]", declaration + "&["]
+    for i in range(0, len(names), 6):
+        lines.append("    " + ", ".join(json.dumps(value) for value in names[i:i + 6]) + ",")
+    return lines + ["];"]
+
+
 def const_name(registry):
     return registry.split(":", 1)[1].upper()
 
@@ -470,14 +488,12 @@ def main():
         lines.extend(rust_table(f"{name}_UP", table(o, n, forward, forced)))
         reverse = reverse_table(o, n, forward, forced) if forced else table(n, o, backward)
         lines.extend(rust_table(f"{name}_DOWN", reverse))
+    canonical = None
     if args.item_names:
-        names = item_names(entries(old_reg, "minecraft:item"), entries(new_reg, "minecraft:item"),
-                           renames.get("minecraft:item"))
-        lines.extend(["/// Canonical item identifiers for item-based cooldowns, indexed by old id.",
-                      "#[rustfmt::skip]", "pub const ITEM_NAMES: &[&str] = &["])
-        for i in range(0, len(names), 6):
-            lines.append("    " + ", ".join(json.dumps(name) for name in names[i:i + 6]) + ",")
-        lines.append("];")
+        canonical = item_names(entries(old_reg, "minecraft:item"), entries(new_reg, "minecraft:item"),
+                               renames.get("minecraft:item"))
+        lines.append("/// Canonical item identifiers for item-based cooldowns, indexed by old id.")
+        lines.extend(rust_names("ITEM", canonical))
     for spec in dict.fromkeys(args.registry_names):
         registry, _, override = spec.partition("=")
         name = override or const_name(registry)
@@ -486,11 +502,8 @@ def main():
         if name == "ITEM" and args.item_names:
             parser.error("--item-names already emits ITEM_NAMES")
         names = registry_names(entries(old_reg, registry))
-        lines.extend([f"/// `{registry}` identifiers, indexed by old id (before registry sync).",
-                      "#[rustfmt::skip]", f"pub const {name}_NAMES: &[&str] = &["])
-        for i in range(0, len(names), 6):
-            lines.append("    " + ", ".join(json.dumps(name) for name in names[i:i + 6]) + ",")
-        lines.append("];")
+        lines.append(f"/// `{registry}` identifiers, indexed by old id (before registry sync).")
+        lines.extend(rust_names(name, names, canonical if registry == "minecraft:item" else None))
     if args.name_aliases:
         lines.append("/// Explicit old/current registry spellings for legacy NBT name lookups.")
         lines.append("pub const NAME_ALIASES: &[(&str, &str, &str)] = &[")
