@@ -509,6 +509,15 @@ fn run_in_home(root: &Path, test: &str, key: &str, value: impl AsRef<std::ffi::O
         .success());
 }
 
+fn ran_in_fresh_home(test: &str, key: &str) -> bool {
+    if std::env::var_os(key).is_some() {
+        return false;
+    }
+    let root = tempfile::tempdir().unwrap();
+    run_in_home(root.path(), test, key, "1");
+    true
+}
+
 #[test]
 fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     let Some(root) = std::env::var_os("HORIZON_TEST_USE_VERSION") else {
@@ -729,14 +738,10 @@ fn migration_keeps_a_legacy_follower_on_latest_as_new_builds_arrive() {
 
 #[test]
 fn a_manual_install_for_java_does_not_create_an_instance_identity() {
-    if std::env::var_os("HORIZON_TEST_JAVA_INSTALL").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::a_manual_install_for_java_does_not_create_an_instance_identity",
-            "HORIZON_TEST_JAVA_INSTALL",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::a_manual_install_for_java_does_not_create_an_instance_identity",
+        "HORIZON_TEST_JAVA_INSTALL",
+    ) {
         return;
     }
     let java = create_java("Java", "26.3").unwrap();
@@ -747,14 +752,10 @@ fn a_manual_install_for_java_does_not_create_an_instance_identity() {
 
 #[test]
 fn pack_play_uses_its_pin_and_refuses_an_unreadable_manifest() {
-    if std::env::var_os("HORIZON_TEST_PACK_PLAY").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::pack_play_uses_its_pin_and_refuses_an_unreadable_manifest",
-            "HORIZON_TEST_PACK_PLAY",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::pack_play_uses_its_pin_and_refuses_an_unreadable_manifest",
+        "HORIZON_TEST_PACK_PLAY",
+    ) {
         return;
     }
     let game = backend::game_home();
@@ -818,9 +819,7 @@ fn pack_play_uses_its_pin_and_refuses_an_unreadable_manifest() {
 
 #[test]
 fn creating_with_a_stale_pin_does_not_publish_an_instance_or_copy_its_worlds() {
-    if std::env::var_os("HORIZON_TEST_CREATE_PIN").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(root.path(), "instances::tests::creating_with_a_stale_pin_does_not_publish_an_instance_or_copy_its_worlds", "HORIZON_TEST_CREATE_PIN", "1");
+    if ran_in_fresh_home("instances::tests::creating_with_a_stale_pin_does_not_publish_an_instance_or_copy_its_worlds", "HORIZON_TEST_CREATE_PIN") {
         return;
     }
     let game = backend::game_home();
@@ -859,9 +858,10 @@ fn creating_with_a_stale_pin_does_not_publish_an_instance_or_copy_its_worlds() {
 
 #[test]
 fn installation_edit_refuses_a_deleted_build_unless_a_download_is_ready() {
-    if std::env::var_os("HORIZON_TEST_INSTALLATION_EDIT").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(root.path(), "instances::tests::installation_edit_refuses_a_deleted_build_unless_a_download_is_ready", "HORIZON_TEST_INSTALLATION_EDIT", "1");
+    if ran_in_fresh_home(
+        "instances::tests::installation_edit_refuses_a_deleted_build_unless_a_download_is_ready",
+        "HORIZON_TEST_INSTALLATION_EDIT",
+    ) {
         return;
     }
     let older = backend::version_dir(NOV_21);
@@ -1240,9 +1240,10 @@ fn default_with_choices() {
 
 #[test]
 fn the_removed_default_comes_back_with_its_version_name_and_launch_options() {
-    if std::env::var_os("HORIZON_TEST_RESTORE").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(root.path(), "instances::tests::the_removed_default_comes_back_with_its_version_name_and_launch_options", "HORIZON_TEST_RESTORE", "1");
+    if ran_in_fresh_home(
+        "instances::tests::the_removed_default_comes_back_with_its_version_name_and_launch_options",
+        "HORIZON_TEST_RESTORE",
+    ) {
         return;
     }
     default_with_choices();
@@ -1371,14 +1372,10 @@ fn migration_pins_a_default_removed_before_it_ran() {
 
 #[test]
 fn play_starts_after_a_deletion_was_cut_off() {
-    if std::env::var_os("HORIZON_TEST_CUT_OFF_DELETE").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::play_starts_after_a_deletion_was_cut_off",
-            "HORIZON_TEST_CUT_OFF_DELETE",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::play_starts_after_a_deletion_was_cut_off",
+        "HORIZON_TEST_CUT_OFF_DELETE",
+    ) {
         return;
     }
     default_with_choices();
@@ -1447,14 +1444,10 @@ fn a_new_instances_id_is_never_the_removed_defaults_name() {
 
 #[test]
 fn deleting_by_id_takes_the_folder_with_exactly_that_id() {
-    if std::env::var_os("HORIZON_TEST_EXACT_ID").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::deleting_by_id_takes_the_folder_with_exactly_that_id",
-            "HORIZON_TEST_EXACT_ID",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::deleting_by_id_takes_the_folder_with_exactly_that_id",
+        "HORIZON_TEST_EXACT_ID",
+    ) {
         return;
     }
     let own = backend::game_home().join(OWN);
@@ -1475,14 +1468,10 @@ fn deleting_by_id_takes_the_folder_with_exactly_that_id() {
 
 #[test]
 fn a_name_two_instances_answer_to_deletes_neither() {
-    if std::env::var_os("HORIZON_TEST_SHARED_NAME").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::a_name_two_instances_answer_to_deletes_neither",
-            "HORIZON_TEST_SHARED_NAME",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::a_name_two_instances_answer_to_deletes_neither",
+        "HORIZON_TEST_SHARED_NAME",
+    ) {
         return;
     }
     let trash = |_: &Path| -> Result<(), String> { panic!("nothing is trashed") };
@@ -1507,14 +1496,10 @@ fn a_name_two_instances_answer_to_deletes_neither() {
 
 #[test]
 fn unreadable_settings_stop_a_deletion_and_are_kept() {
-    if std::env::var_os("HORIZON_TEST_BAD_SETTINGS").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::unreadable_settings_stop_a_deletion_and_are_kept",
-            "HORIZON_TEST_BAD_SETTINGS",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::unreadable_settings_stop_a_deletion_and_are_kept",
+        "HORIZON_TEST_BAD_SETTINGS",
+    ) {
         return;
     }
     default_with_choices();
@@ -1533,14 +1518,10 @@ fn unreadable_settings_stop_a_deletion_and_are_kept() {
 
 #[test]
 fn play_starts_the_default_once_the_last_modpack_is_removed() {
-    if std::env::var_os("HORIZON_TEST_LAST_PACK").is_none() {
-        let root = tempfile::tempdir().unwrap();
-        run_in_home(
-            root.path(),
-            "instances::tests::play_starts_the_default_once_the_last_modpack_is_removed",
-            "HORIZON_TEST_LAST_PACK",
-            "1",
-        );
+    if ran_in_fresh_home(
+        "instances::tests::play_starts_the_default_once_the_last_modpack_is_removed",
+        "HORIZON_TEST_LAST_PACK",
+    ) {
         return;
     }
     let work = modpacks::ports_dir().join("family");
