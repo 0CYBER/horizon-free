@@ -14,7 +14,7 @@ pub mod callgrind;
 mod eh;
 #[cfg(target_os = "macos")]
 pub mod file_acl;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "freebsd"))]
 pub mod file_publish;
 pub mod heap_census;
 /// Which heap, that is which thread, holds the memory: measuring only (#19332).
@@ -773,7 +773,12 @@ static STOP_REQUESTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU3
 /// (`Main.java`) halts the integrated server when the JVM shuts down, and the JVM does that on
 /// these signals, so a killed game still saves. The caller's event loop turns the first request
 /// into a normal quit; a second one (the save is stuck) ends the process at once.
-#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "android"
+))]
 pub fn catch_stop_signals() {
     extern "C" fn handle(_: libc::c_int) {
         if STOP_REQUESTS.fetch_add(1, Ordering::SeqCst) >= 1 {
@@ -795,7 +800,12 @@ pub fn catch_stop_signals() {
 }
 
 /// Windows and the other systems keep their default: a closed window is a `CloseRequested`.
-#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "android"
+)))]
 pub fn catch_stop_signals() {}
 
 /// The game's global allocator (`#[global_allocator]` in `horizon-client`'s library).

@@ -222,13 +222,13 @@ pub fn prepare_main() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 fn prepare() -> std::io::Result<()> {
     // Executable link settings reserve the same stack on Windows and macOS.
     inspect_current().map_err(std::io::Error::other)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn prepare() -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     let required = (GUEST_STACK_BYTES + HOST_HEADROOM) as libc::rlim_t;
@@ -284,8 +284,8 @@ fn prepare() -> std::io::Result<()> {
     if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    // Linux chooses its mmap base at exec using RLIMIT_STACK. Re-exec keeps the
-    // enlarged stack's address range clear before libraries and workers start.
+    // Linux and FreeBSD size the initial main stack from RLIMIT_STACK at exec. Re-exec keeps
+    // the enlarged stack's address range clear before libraries and workers start.
     Err(std::process::Command::new(std::env::current_exe()?)
         .arg0(std::env::args_os().next().unwrap_or_default())
         .args(std::env::args_os().skip(1))
@@ -312,7 +312,12 @@ const REQUIRED: usize = GUEST_STACK_BYTES + HOST_HEADROOM;
 
 /// A refusal naming what was measured. Leaked once per refusing thread: `check_current` keeps it
 /// for the thread's life.
-#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_vendor = "apple",
+    windows
+))]
 fn refuse(why: String) -> Result<(), &'static str> {
     Err(Box::leak(
         format!("GuestStackUnavailable: {why}").into_boxed_str(),
@@ -325,7 +330,12 @@ fn unmeasured(why: &str) -> Result<(), &'static str> {
     refuse(format!("{why}; needs {} KiB", REQUIRED / 1024))
 }
 
-#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_vendor = "apple",
+    windows
+))]
 fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {
     refuse(format!(
         "the calling thread has {} KiB of stack, needs {} KiB ({measured_by})",
@@ -405,6 +415,59 @@ fn inspect_current() -> Result<(), &'static str> {
             }
         }
     }
+    #[cfg(target_os = "freebsd")]
+    {
+        let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
+        // SAFETY: attr is writable; pthread_attr_init initializes it when it returns 0.
+        let init = unsafe { libc::pthread_attr_init(attr.as_mut_ptr()) };
+        if init != 0 {
+            return refuse(format!(
+                "cannot inspect the calling thread stack: pthread_attr_init failed ({init})"
+            ));
+        }
+        // SAFETY: attr was initialized by pthread_attr_init and is not used after destroy.
+        let mut attr = unsafe { attr.assume_init() };
+        // SAFETY: pthread_self names the live calling thread and attr is initialized.
+        let get = unsafe { libc::pthread_attr_get_np(libc::pthread_self(), &mut attr) };
+        if get != 0 {
+            // SAFETY: attr was initialized above and is destroyed once.
+            unsafe { libc::pthread_attr_destroy(&mut attr) };
+            return refuse(format!(
+                "cannot inspect the calling thread stack: pthread_attr_get_np failed ({get})"
+            ));
+        }
+        let mut start: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut size: libc::size_t = 0;
+        // SAFETY: attr is initialized and both output pointers are writable.
+        let stack = unsafe { libc::pthread_attr_getstack(&attr, &mut start, &mut size) };
+        // SAFETY: attr was initialized above and is destroyed once.
+        unsafe { libc::pthread_attr_destroy(&mut attr) };
+        if stack != 0 {
+            return refuse(format!(
+                "cannot inspect the calling thread stack: pthread_attr_getstack failed ({stack})"
+            ));
+        }
+        let start = start.addr();
+        let end = start.saturating_add(size);
+        let anchor = 0u8;
+        let anchor = std::hint::black_box(&raw const anchor).addr();
+        // The main thread's stack grows on demand up to its reservation, so count the room below
+        // this frame; a worker already has its whole reservation and Linux checks its total size.
+        // SAFETY: pthread_main_np only reads the calling thread's identity.
+        if unsafe { libc::pthread_main_np() } != 0 {
+            if !(start..end).contains(&anchor) {
+                return refuse(format!(
+                    "the calling thread's stack range {start:#x}..{end:#x} does not hold this frame at {anchor:#x}"
+                ));
+            }
+            let room = anchor - start;
+            if room < REQUIRED {
+                return too_small(room, "pthread_attr_get_np");
+            }
+        } else if size < REQUIRED {
+            return too_small(size, "pthread_attr_get_np");
+        }
+    }
     #[cfg(target_vendor = "apple")]
     {
         // SAFETY: pthread_self names the live calling thread.
@@ -454,9 +517,19 @@ fn inspect_current() -> Result<(), &'static str> {
             return too_small(high - low, "GetCurrentThreadStackLimits");
         }
     }
-    #[cfg(not(any(target_os = "linux", target_vendor = "apple", windows)))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_vendor = "apple",
+        windows
+    )))]
     return Err("GuestStackUnavailable: stack inspection is unsupported on this platform");
-    #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_vendor = "apple",
+        windows
+    ))]
     Ok(())
 }
 

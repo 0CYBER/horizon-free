@@ -3,6 +3,10 @@ use super::*;
 
 /// Exclusive namespace ownership, acquired without creating or upgrading a gate.
 pub struct Cleanup {
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     pub(crate) data: Dir,
     _gate: Locked,
 }

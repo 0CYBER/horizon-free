@@ -24,7 +24,7 @@ const TICK: Duration = Duration::from_secs(1);
 const SLEEP_GAP: Duration = Duration::from_secs(30);
 
 /// Where the kernel lists the machine's power supplies.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
 const SYSFS: &str = "/sys/class/power_supply";
 
 /// `BatteryFlag`'s "no system battery" bit (`GetSystemPowerStatus`). A flag of 255 means every
@@ -335,7 +335,16 @@ fn read_os(probe: &mut OsProbe) -> Reading {
     {
         probe.reading()
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "freebsd")]
+    {
+        let _ = probe;
+        Reading {
+            source: freebsd_source(),
+            saver: false,
+            thermal: Thermal::Unknown,
+        }
+    }
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "freebsd"))))]
     {
         let _ = probe;
         Reading {
@@ -375,6 +384,16 @@ fn power_supply_source(root: &Path) -> Source {
         Source::Battery
     } else {
         Source::Unknown
+    }
+}
+
+/// FreeBSD: `hw.acpi.acline` is 1 on mains power and 0 on battery.
+#[cfg_attr(not(target_os = "freebsd"), allow(dead_code))]
+fn freebsd_source() -> Source {
+    match crate::command_output("sysctl", &["-n", "hw.acpi.acline"]).as_deref() {
+        Some("1") => Source::Ac,
+        Some("0") => Source::Battery,
+        _ => Source::Unknown,
     }
 }
 

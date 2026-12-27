@@ -1,13 +1,13 @@
 //! The machine a report was measured on. CPU, RAM and OS are detected here; the GPU and the display
 //! come from the program that rendered (the game knows its adapter, the launcher its window).
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "freebsd"))]
 use horizon_system::command_output as output;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hardware {
-    /// `macos`, `linux`, `windows`.
+    /// `macos`, `linux`, `freebsd`, `windows`.
     pub os: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_version: Option<String>,
@@ -148,13 +148,24 @@ fn key_value<'a>(text: &'a str, key: &str, sep: char) -> Option<&'a str> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "freebsd")]
+fn os_version() -> Option<String> {
+    output("uname", &["-sr"])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(target_os = "windows")]
 fn os_version() -> Option<String> {
     horizon_system::windows_version()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "windows"
+)))]
 fn os_version() -> Option<String> {
     None
 }
@@ -169,7 +180,11 @@ mod tests {
         let hw = Hardware::detect();
         assert_eq!(hw.os, std::env::consts::OS);
         assert!(hw.cpu_threads.unwrap() >= 1);
-        if cfg!(any(target_os = "macos", target_os = "linux")) {
+        if cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "freebsd"
+        )) {
             assert!(hw.cpu.is_some(), "{hw:?}");
             assert!(hw.ram_mb.unwrap() > 256, "{hw:?}");
             assert!(hw.os_version.is_some(), "{hw:?}");

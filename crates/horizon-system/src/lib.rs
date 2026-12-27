@@ -226,6 +226,8 @@ fn os_version() -> Option<String> {
         read("/etc/os-release").and_then(|t| field(&t, "PRETTY_NAME"))
     } else if cfg!(target_os = "macos") {
         command_output("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}"))
+    } else if cfg!(target_os = "freebsd") {
+        command_output("uname", &["-sr"])
     } else if cfg!(windows) {
         windows_version()
     } else {
@@ -239,6 +241,8 @@ pub fn cpu() -> Option<String> {
         read("/proc/cpuinfo").and_then(|t| linux_cpu_name(&t))
     } else if cfg!(target_os = "macos") {
         command_output("sysctl", &["-n", "machdep.cpu.brand_string"])
+    } else if cfg!(target_os = "freebsd") {
+        command_output("sysctl", &["-n", "hw.model"])
     } else if cfg!(windows) {
         windows_cpu()
     } else {
@@ -323,6 +327,11 @@ pub fn ram_bytes() -> Option<u64> {
             command_output("sysctl", &["-n", "hw.memsize"])?
                 .parse()
                 .ok()
+        } else if cfg!(target_os = "freebsd") {
+            command_output("sysctl", &["-n", "hw.physmem"])?
+                .trim()
+                .parse()
+                .ok()
         } else if cfg!(windows) {
             windows_ram_bytes()
         } else {
@@ -344,6 +353,10 @@ fn threads() -> u16 {
                 })
                 .count() as u16
         })
+    } else if cfg!(target_os = "freebsd") {
+        command_output("sysctl", &["-n", "hw.ncpu"])
+            .and_then(|t| t.trim().parse::<u16>().ok())
+            .unwrap_or(0)
     } else {
         0
     };
@@ -360,6 +373,11 @@ fn cores() -> Option<u16> {
             command_output("sysctl", &["-n", "hw.physicalcpu"])?
                 .parse()
                 .ok()
+        } else if cfg!(target_os = "freebsd") {
+            let sysctl = |key: &str| {
+                command_output("sysctl", &["-n", key]).and_then(|t| t.trim().parse::<u16>().ok())
+            };
+            sysctl("kern.smp.cores").or_else(|| sysctl("hw.ncpu"))
         } else if cfg!(windows) {
             windows_cores()
         } else {
@@ -416,6 +434,10 @@ fn cpu_mhz() -> (Option<u32>, Option<u32>) {
                 .map(|hz| (hz / 1_000_000) as u32)
         };
         (hz("hw.cpufrequency"), hz("hw.cpufrequency_max"))
+    } else if cfg!(target_os = "freebsd") {
+        let base = command_output("sysctl", &["-n", "hw.clockrate"])
+            .and_then(|t| t.trim().parse::<u32>().ok());
+        (base, None)
     } else if cfg!(windows) {
         let base =
             powershell("(Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed")
@@ -581,6 +603,13 @@ fn form() -> Option<&'static str> {
         } else {
             "desktop"
         })
+    } else if cfg!(target_os = "freebsd") {
+        let units = command_output("sysctl", &["-n", "hw.acpi.battery.units"])?;
+        Some(if units.trim().parse::<u32>().ok()? > 0 {
+            "laptop"
+        } else {
+            "desktop"
+        })
     } else if cfg!(windows) {
         let n = powershell("@(Get-CimInstance Win32_Battery).Count")?;
         Some(if n.trim() == "0" { "desktop" } else { "laptop" })
@@ -742,7 +771,7 @@ impl Machine {
 
 /// The one-minute load average: above about the number of threads the machine was busy.
 pub fn load_average() -> Option<f64> {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "freebsd")) {
         // "{ 1.23 1.10 1.00 }"
         command_output("sysctl", &["-n", "vm.loadavg"])?
             .trim_start_matches('{')
@@ -768,7 +797,7 @@ pub fn rss_bytes(pid: u32) -> Option<u64> {
     }
     #[cfg(not(windows))]
     {
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "freebsd")) {
             return command_output("ps", &["-o", "rss=", "-p", &pid.to_string()])?
                 .parse::<u64>()
                 .ok()
@@ -792,8 +821,8 @@ pub fn cpu_seconds(pid: u32) -> Option<f64> {
     }
     #[cfg(not(windows))]
     {
-        if cfg!(target_os = "macos") {
-            // "[[dd-]hh:]mm:ss.cc"
+        if cfg!(any(target_os = "macos", target_os = "freebsd")) {
+            // macOS and FreeBSD: "[[dd-]hh:]mm:ss.cc"
             let time = command_output("ps", &["-o", "time=", "-p", &pid.to_string()])?;
             let (rest, days) = match time.split_once('-') {
                 Some((d, rest)) => (rest.to_owned(), d.parse::<f64>().ok()?),

@@ -2637,9 +2637,9 @@ fn cards_changed(seen: Option<&str>, cards: Option<&str>) -> bool {
     }
 }
 
-/// The buffer size to request for `open_device`. On Linux the ALSA backend's
-/// `BufferSize::Default` means a ~100 ms buffer, so sound effects come out
-/// about 100 ms late: request a short fixed buffer (1024 frames) by default,
+/// The buffer size to request for `open_device`. On Linux and FreeBSD the ALSA
+/// backend's `BufferSize::Default` means a ~100 ms buffer, so sound effects come
+/// out about 100 ms late: request a short fixed buffer (1024 frames) by default,
 /// doubled for each of the `steps` times it stopped on underruns this session
 /// (`buffer_frames`). An environment override `HORIZON_AUDIO_BUFFER` can
 /// specify `default` or a custom frame count (e.g. 2048) when the default short
@@ -2662,22 +2662,22 @@ fn target_buffer_size(
             return Some(cpal::BufferSize::Fixed(frames.clamp(range.0, range.1)));
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
         Some(cpal::BufferSize::Fixed(
             buffer_frames(steps).clamp(range.0, range.1),
         ))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     {
         let _ = steps;
         None
     }
 }
 
-/// The cpal `StreamConfig` to open an output stream with. On Linux the ALSA
-/// backend's `BufferSize::Default` means a ~100 ms buffer, so sound effects
-/// come out about 100 ms late: request a short fixed buffer there. Other
+/// The cpal `StreamConfig` to open an output stream with. On Linux and FreeBSD
+/// the ALSA backend's `BufferSize::Default` means a ~100 ms buffer, so sound
+/// effects come out about 100 ms late: request a short fixed buffer there. Other
 /// platforms keep cpal's default behaviour. `steps`: `target_buffer_size`.
 #[cfg(feature = "audio")]
 fn audio_stream_config(config: &cpal::SupportedStreamConfig, steps: u32) -> cpal::StreamConfig {

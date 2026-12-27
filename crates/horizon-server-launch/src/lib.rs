@@ -1,6 +1,15 @@
 //! The dedicated engine's configuration, install layout and command description.
 //! Shared by the supervisor and launcher without starting either or loading supervisor services.
 
+// `config`'s FreeBSD publication path calls `libc::renameat2`; keep that spelling but resolve the
+// symbol through this crate's FreeBSD helper so older releases without it still link and start.
+#[cfg(target_os = "freebsd")]
+extern crate self as libc;
+#[cfg(target_os = "freebsd")]
+mod freebsd_rename;
+#[cfg(target_os = "freebsd")]
+pub(crate) use freebsd_rename::{AT_FDCWD, RENAME_NOREPLACE, renameat2};
+
 pub mod config;
 mod install;
 pub mod prune;

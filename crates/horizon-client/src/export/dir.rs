@@ -397,11 +397,29 @@ impl StagedFile<'_> {
                 Err(err) => return Err(err.into()),
             }
         }
+        #[cfg(target_os = "freebsd")]
+        {
+            match horizon_threads::file_publish::rename_noreplace(
+                self.staging,
+                destination,
+                self.name,
+            ) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "export filesystem does not support atomic no-replace rename",
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
         #[cfg(not(any(
             windows,
             target_os = "linux",
             target_os = "android",
-            target_vendor = "apple"
+            target_vendor = "apple",
+            target_os = "freebsd"
         )))]
         return Err(io::ErrorKind::Unsupported.into());
 

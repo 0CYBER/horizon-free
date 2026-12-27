@@ -1571,9 +1571,19 @@ fn publish_new(tmp: &Path, path: &Path) -> io::Result<bool> {
 
     // Some filesystems lack hard links. The fallback must still introduce the complete file in
     // one step, since even a briefly empty server.toml can be read as defaults.
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
+    ))]
     let published = rename_new(tmp, path);
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
+    )))]
     let published: io::Result<()> = Err(link_error);
 
     match published {
@@ -1587,6 +1597,33 @@ fn publish_new(tmp: &Path, path: &Path) -> io::Result<bool> {
 fn rename_new(tmp: &Path, path: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, tmp, CWD, path, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+/// FreeBSD has `renameat2` with `RENAME_NOREPLACE`, so the staged file is introduced in one step.
+#[cfg(target_os = "freebsd")]
+fn rename_new(tmp: &Path, path: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| {
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
+    };
+    let (from, to) = (c(tmp)?, c(path)?);
+    // SAFETY: both paths are NUL-terminated and live for the call.
+    let done = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Moves between two names in the same directory, including on filesystems without hard links.
@@ -1891,7 +1928,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        windows
+    ))]
     #[test]
     fn exclusive_rename_publishes_the_staged_file_without_clobbering() {
         let dir = std::env::temp_dir().join(format!("horizon-rename-new-{}", std::process::id()));

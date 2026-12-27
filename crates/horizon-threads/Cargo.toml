@@ -11,7 +11,7 @@ horizon-guest-stack = { path = "../horizon-guest-stack" }
 mimalloc = { version = "0.1.52", default-features = false }
 libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 
-[target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "freebsd", target_os = "android"))'.dependencies]
 libc = "0.2"
 rustc-demangle = "0.1"
 

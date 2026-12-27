@@ -491,17 +491,53 @@ fn missing_parents(parent: &Path) -> Vec<&Path> {
     missing
 }
 
+/// FreeBSD 15.1 added `renameat2` to libc. Resolve it at run time so a binary still links and
+/// starts on older releases; an absent symbol is reported as `ENOSYS` for the claim fallback.
+#[cfg(target_os = "freebsd")]
+fn renameat2_no_replace(from: &std::ffi::CStr, to: &std::ffi::CStr) -> std::io::Result<()> {
+    type RenameAt2 = unsafe extern "C" fn(
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_int,
+        *const libc::c_char,
+        libc::c_uint,
+    ) -> libc::c_int;
+    // SAFETY: `dlsym` with `RTLD_DEFAULT` searches the loaded libc for the symbol.
+    let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"renameat2".as_ptr()) };
+    if symbol.is_null() {
+        return Err(std::io::Error::from_raw_os_error(libc::ENOSYS));
+    }
+    // SAFETY: `dlsym` returned the address of `renameat2` from libc.
+    let renameat2: RenameAt2 = unsafe { std::mem::transmute(symbol) };
+    // SAFETY: both are valid NUL-terminated paths for the whole call.
+    let done = unsafe {
+        renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Moves the staged folder to `dir` without replacing anything that is there. Where the system has
-/// a rename that refuses an existing name (Linux `renameat2`, macOS `renamex_np`) that is the
-/// publication. Elsewhere on Unix a rename replaces an empty folder, so `dir` is claimed first with
-/// `create_dir` (which fails when the name is taken) and the rename only replaces that claim, failing
-/// if anything was put in it meanwhile. On Windows `dir` is looked for first: std's rename there
-/// replaces an existing empty folder too (Windows 10 1607+ on a file system with POSIX rename
-/// semantics), so an empty folder made between the look and the rename would be replaced; one with
-/// anything in it never is.
+/// a rename that refuses an existing name (Linux and FreeBSD `renameat2`, macOS `renamex_np`) that
+/// is the publication. FreeBSD resolves `renameat2` at run time and uses the claim below on older
+/// releases that do not export it. Elsewhere on Unix a rename replaces an empty folder, so `dir`
+/// is claimed first with `create_dir` (which fails when the name is taken) and the rename only
+/// replaces that claim, failing if anything was put in it meanwhile. On Windows `dir` is looked for
+/// first: std's rename there replaces an existing empty folder too (Windows 10 1607+ on a file
+/// system with POSIX rename semantics), so an empty folder made between the look and the rename
+/// would be replaced; one with anything in it never is.
 fn publish(staging: &Path, dir: &Path) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
     match rename_no_replace(staging, dir) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(fail(e)),
@@ -529,7 +565,7 @@ fn publish(staging: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// `rename` that fails with `AlreadyExists` instead of replacing `to`, in one step.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "freebsd"))]
 fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -549,6 +585,11 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
             to.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
+    };
+    #[cfg(target_os = "freebsd")]
+    let done = {
+        renameat2_no_replace(from.as_c_str(), to.as_c_str())?;
+        0
     };
     #[cfg(target_os = "macos")]
     // SAFETY: both are valid NUL-terminated paths for the whole call.
