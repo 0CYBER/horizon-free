@@ -25,6 +25,7 @@ Two servers, each run on vanilla then on Horizon:
 Compared: every player's transcript, the status' `enforcesSecureChat`, and
 the servers' log lines about chat.
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -314,14 +315,26 @@ def main():
 
     def client(port, scenario, out):
         oh.run_logged([*java, '127.0.0.1', port, build / 'services-private.der', out, scenario, services.url],
-                      build, out.stem, timeout=300)
+                      build, out.stem + '-client', timeout=300)
+
+    def play(label, scenario):
+        return run_side(label, scenario, servers[label], build / f'{label}-{scenario}', client)
 
     differences = []
     try:
+        # Only one online server may use the mock's join records at a time. Pair it
+        # with the other engine's offline run, keeping one server per engine.
+        runs = {}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for vanilla, horizon in [('offline', 'online'), ('online', 'offline')]:
+                first = pool.submit(play, 'vanilla', vanilla)
+                second = pool.submit(play, 'horizon', horizon)
+                runs['vanilla', vanilla] = first.result()
+                runs['horizon', horizon] = second.result()
         for scenario in SCENARIOS:
             results = {}
-            for label, command in servers.items():
-                results[label] = run_side(label, scenario, command, build / f'{label}-{scenario}', client)
+            for label in servers:
+                results[label] = runs[label, scenario]
                 transcript, log = results[label]
                 (build / f'{label}-{scenario}-all.txt').write_text('\n'.join(transcript + ['--- log'] + log) + '\n',
                                                                    encoding='utf-8')
