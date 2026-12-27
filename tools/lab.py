@@ -157,13 +157,19 @@ def free_port():
     The OS hands out a port when we bind to 0, but we close it before the server binds it, and a harness running
     beside this one (another worktree, the parallel job queue) can be handed the same number in that gap. So each port
     is also claimed with a lock file in the temp dir, held until this process exits; a port another harness has
-    claimed is skipped. Windows has no flock (nor os.getuid): there the port is the OS's answer alone, as before."""
-    if sys.platform == "win32":
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return s.getsockname()[1]
-    import fcntl
-    locks = Path(tempfile.gettempdir()) / f"horizon-harness-ports-{os.getuid()}"
+    claimed is skipped, as is one this process already has."""
+    if sys.platform == "win32":  # no flock, and its temp dir is the user's own
+        import msvcrt
+        locks = Path(tempfile.gettempdir()) / "horizon-harness-ports"
+
+        def claim(handle):
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        locks = Path(tempfile.gettempdir()) / f"horizon-harness-ports-{os.getuid()}"
+
+        def claim(handle):
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     locks.mkdir(exist_ok=True)
     for _ in range(100):
         with socket.socket() as s:
@@ -171,7 +177,7 @@ def free_port():
             port = s.getsockname()[1]
         handle = open(locks / str(port), "w")
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            claim(handle)
         except OSError:
             handle.close()
             continue

@@ -409,6 +409,46 @@ class ScratchCleanupTests(unittest.TestCase):
             self.assertIn(path, stderr.getvalue())
             self.assertIn("locked", stderr.getvalue())
         shutil.rmtree(path)
+class FreePortTests(unittest.TestCase):
+    def test_a_port_the_system_hands_out_twice_is_given_once(self):
+        class Socket:
+            answers = iter([])
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return None
+
+            def bind(self, _):
+                self.port = next(self.answers)
+
+            def getsockname(self):
+                return "127.0.0.1", self.port
+
+        held = []
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(lab.tempfile, "gettempdir", return_value=directory), \
+                mock.patch.object(lab, "_PORT_LOCKS", held), \
+                mock.patch.object(lab.socket, "socket", Socket):
+            try:
+                Socket.answers = iter([50001, 50001, 50002])
+                self.assertEqual([lab.free_port(), lab.free_port()], [50001, 50002])
+                # Another harness, in a process of its own, is refused the port too.
+                script = ("import sys, tempfile\nfrom unittest import mock\nfrom tools import lab\n"
+                          "class S:\n    ports = iter([50001, 50003])\n    __enter__ = lambda s: s\n"
+                          "    __exit__ = lambda s, *a: None\n    bind = lambda s, a: setattr(s, 'p', next(s.ports))\n"
+                          "    getsockname = lambda s: ('', s.p)\n"
+                          "lab.tempfile.gettempdir = lambda: sys.argv[1]\nlab.socket.socket = S\n"
+                          "print(lab.free_port())\n")
+                other = subprocess.run([sys.executable, "-c", script, directory], cwd=lab.ROOT, text=True,
+                                       capture_output=True)
+                self.assertEqual(other.stdout.strip(), "50003", other.stderr)
+            finally:
+                for handle in held:
+                    handle.close()
+
+
 class VarIntTests(unittest.TestCase):
     def test_overlong_varint_is_rejected(self):
         # Five bytes with the continuation bit still set followed by 0x01: no
