@@ -24,6 +24,8 @@ file per package, sorted, so two pull requests that each move a test rarely touc
 a test it cannot place (a `fn` that is not there, a name that is a macro's, no test attribute on a line of its own)
 is reported and skipped for a hand fix, and so is a test that is already `#[ignore]`d for another reason or listed
 in another policy file. Running it again changes nothing: a test already marked `daily` only gets its missing row.
+Before it writes anything it refuses a list whose rows the policy reader (tools/ci/ignored_tests.py) would reject: an
+unknown REASON, or one test of a package on two lines.
 """
 
 import csv
@@ -32,7 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.ci import check_game_boot_tests, rust_tests  # noqa: E402
+from tools.ci import check_game_boot_tests, ignored_tests, rust_tests  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = Path(__file__).with_name("ignored-tests")
@@ -85,10 +87,23 @@ def read_list(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != 5 or not re.fullmatch(r"lib|(?:bin|test):[\w-]+", fields[1]) or ":" not in fields[3]:
+        if len(fields) != 5 or not re.fullmatch(r"lib|(?:bin|test):[\w-]+", fields[1]) or \
+                not re.fullmatch(r".+:[0-9]+", fields[3]) or any(not re.fullmatch(r"\S+", fields[i]) for i in (0, 2)):
             sys.exit(f"{path}:{number}: expected PACKAGE<TAB>TARGET<TAB>TEST<TAB>file:line<TAB>REASON")
         rows.append(tuple(fields))
     return rows
+
+
+def unlistable(rows):
+    """Why the policy reader would reject the rows `apply` writes for this list: one line per problem."""
+    problems, seen = [], {}
+    for package, target, test, _source, reason in rows:
+        if reason not in ignored_tests.DAILY_REASONS:
+            problems.append(f"{package} {test}: REASON {reason!r} is not one of {', '.join(ignored_tests.DAILY_REASONS)}")
+        if (package, test) in seen:
+            problems.append(f"{package} {test}: listed for {seen[package, test]} and {target}, a test has one row")
+        seen[package, test] = target
+    return problems
 
 
 def policy_rows(folder):
@@ -204,6 +219,9 @@ def restore(rows, root=ROOT, folder=POLICY):
         by_file.setdefault(row[3].rpartition(":")[0], []).append(row)
     for path, file_rows in sorted(by_file.items()):
         source = root / path
+        if not source.is_file():
+            skipped.extend((row, f"{path} does not exist") for row in file_rows)
+            continue
         text = source.read_text(encoding="utf-8")
         lines = text.splitlines()
         placed = []
@@ -257,7 +275,10 @@ def main(argv):
         print(f"{len(rows)} tests selected, {len(skipped)} skipped", file=sys.stderr)
         return 0
     if len(argv) == 2 and argv[0] == "apply":
-        moved, already, skipped = apply(read_list(argv[1]))
+        rows = read_list(argv[1])
+        if problems := unlistable(rows):
+            sys.exit("\n".join([*problems, f"{argv[1]}: nothing written"]))
+        moved, already, skipped = apply(rows)
         for row, why in skipped:
             print(f"skipped {row[0]} {row[2]}: {why}")
         print(f"{len(moved)} tests moved to the daily run, {len(already)} already there, {len(skipped)} skipped")

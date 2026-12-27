@@ -233,9 +233,35 @@ class MoveToDaily(unittest.TestCase):
         listing = self.root / "list.tsv"
         listing.write_text("# comment\n" + "\t".join(self.row("slow_one")) + "\n")
         self.assertEqual(move_to_daily.read_list(listing), [self.row("slow_one")])
-        listing.write_text("pkg\tlib\ttests::slow_one\n")
-        with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
-            move_to_daily.read_list(listing)
+        path = "crates/pkg/src/lib.rs"
+        for fields in (("pkg", "lib", "tests::slow_one"), ("pkg", "lib", "tests::slow_one", f"{path}:two", "slow"),
+                       ("pkg", "lib", "tests::slow one", f"{path}:7", "slow"), ("", "lib", "slow", f"{path}:7", "slow")):
+            with self.subTest(fields=fields):
+                listing.write_text("\t".join(fields) + "\n")
+                with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+                    move_to_daily.read_list(listing)
+
+    def test_apply_writes_nothing_when_the_policy_reader_would_reject_a_row(self):
+        good, listing = self.row("async_one"), self.root / "list.tsv"
+        for bad, named in ((self.row("slow_one", reason="needs data"), "'needs data'"),
+                           (self.row("async_one", target="test:extra"), "listed for lib and test:extra")):
+            # The real writer, on this test's tree.
+            with self.subTest(named=named), patch.object(move_to_daily, "apply", self.apply):
+                listing.write_text("\t".join(good) + "\n" + "\t".join(bad) + "\n")
+                with self.assertRaises(SystemExit) as stopped:
+                    move_to_daily.main(["apply", str(listing)])
+                self.assertIn(named, str(stopped.exception))
+                self.assertEqual(self.source.read_text(), SOURCE)
+                self.assertEqual({path.name: path.read_text() for path in self.policy.iterdir()},
+                                 {"flaky.txt": "pkg tests::listed #1 flaky\n"})
+
+    def test_restore_skips_a_file_that_is_gone_and_restores_the_rest(self):
+        row = self.row("slow_one")
+        self.apply([row])
+        gone = ("pkg", "lib", "gone", "crates/pkg/src/gone.rs:3", "slow")
+        restored, skipped = move_to_daily.restore([gone, row], root=self.root, folder=self.policy)
+        self.assertEqual((restored, skipped), ([row], [(gone, "crates/pkg/src/gone.rs does not exist")]))
+        self.assertEqual(self.source.read_text(), SOURCE)
 
 
 if __name__ == "__main__":
