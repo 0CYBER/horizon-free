@@ -11,7 +11,7 @@
 //! built.
 use super::{
     Mob, MobEvent, MobWorld, Species, Who, allay,
-    brain::Timed,
+    brain::{Timed, block_of, dist_sqr, door_open, manhattan, pos, same_path, who},
     path::{Path, PathNode},
     sniffer,
 };
@@ -152,9 +152,6 @@ impl Tracker {
             Tracker::Block(p) => Some(p),
         }
     }
-}
-fn block_of(p: Vec3) -> [i32; 3] {
-    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
 }
 
 /// `WalkTarget`.
@@ -1192,7 +1189,7 @@ impl B {
                 true
             }
             B::Swim(t) => {
-                if !swim_condition(m) {
+                if !m.floats() {
                     return false;
                 }
                 t.begin(cx.level.random(), cx.now);
@@ -1610,7 +1607,7 @@ impl B {
             B::Gate(g) => g.tick_or_stop(m, cx),
             B::Mod(e) => e.tick_or_stop(m, cx.w, cx.now),
             B::Swim(t) => {
-                if t.timed_out(now) || !swim_condition(m) {
+                if t.timed_out(now) || !m.floats() {
                     self.do_stop(m, cx);
                 } else if m.random.next_float() < 0.8 {
                     m.ai.jump = true;
@@ -1992,24 +1989,6 @@ impl B {
     }
 }
 
-fn same_path(a: Option<&Path>, b: Option<&Path>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.nodes == b.nodes && a.target == b.target,
-        _ => false,
-    }
-}
-fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
-    let d = |i: usize| i64::from(a[i] - b[i]);
-    d(0) * d(0) + d(1) * d(1) + d(2) * d(2)
-}
-fn manhattan(a: [i32; 3], b: [i32; 3]) -> i32 {
-    (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
-}
-/// `Swim`: deeper than the jump threshold, or in lava.
-fn swim_condition(m: &Mob) -> bool {
-    m.floats()
-}
 /// `PositionTracker.isVisibleBy`.
 fn tracker_visible(m: &mut Mob, w: &MobWorld, t: Tracker) -> bool {
     match t {
@@ -3017,15 +2996,6 @@ fn axolotl_package(seed: i64) -> Vec<Entry> {
 
 // ---- Debug output (the mob AI harness) ------------------------------------
 
-fn pos(p: [i32; 3]) -> String {
-    format!("{},{},{}", p[0], p[1], p[2])
-}
-fn who(w: Who) -> String {
-    match w {
-        Who::Player => "player".into(),
-        Who::Mob(id) => format!("e{id}"),
-    }
-}
 fn tracker(t: Tracker) -> String {
     match t {
         Tracker::Entity { who: e, .. } => who(e),
@@ -3365,13 +3335,6 @@ fn interact_with_doors(m: &mut Mob, cx: &mut Bx, from: PathNode, to: PathNode) {
         }
     }
     close_doors(m, cx, from, to);
-}
-/// Whether the block at `p` is a door mobs open (`MOB_INTERACTABLE_DOORS`),
-/// and then whether it is open.
-fn door_open(w: &MobWorld, p: [i32; 3]) -> Option<bool> {
-    let name = w.block_name(p[0], p[1], p[2]);
-    (name.ends_with("_door") && w.has_tag("minecraft:mob_interactable_doors", name))
-        .then(|| w.prop(p[0], p[1], p[2], "open") == Some("true"))
 }
 /// `InteractWithDoor.closeDoorsThatIHaveOpenedOrPassedThrough`: the remembered
 /// doors other than the two of the step being taken are forgotten, and closed

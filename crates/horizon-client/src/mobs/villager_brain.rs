@@ -155,7 +155,7 @@ impl Tracker {
     }
 }
 fn block_of(p: Vec3) -> [i32; 3] {
-    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+    super::brain::block_of(p)
 }
 /// `WalkTarget`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1197,7 +1197,7 @@ pub(super) fn closer_to_center(p: [i32; 3], at: Vec3, d: f64) -> bool {
     c.distance_squared(at) < d * d
 }
 fn manhattan(a: [i32; 3], b: [i32; 3]) -> i32 {
-    (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
+    super::brain::manhattan(a, b)
 }
 /// The village sections: sections holding a taken village POI.
 pub(super) fn village_sections(m: &Mob, w: &MobWorld) -> super::village_index::Villages {
@@ -3424,19 +3424,10 @@ fn crossed_period(t: i64, delta: i64, period: i64) -> bool {
     t.div_euclid(period) != t.saturating_sub(delta).div_euclid(period)
 }
 fn manhattan_sq(a: [i32; 3], b: [i32; 3]) -> i64 {
-    let d = [
-        i64::from(a[0] - b[0]),
-        i64::from(a[1] - b[1]),
-        i64::from(a[2] - b[2]),
-    ];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    super::brain::dist_sqr(a, b)
 }
 fn same_path(a: Option<&Path>, b: Option<&Path>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.nodes == b.nodes && a.target == b.target,
-        _ => false,
-    }
+    super::brain::same_path(a, b)
 }
 /// `Swim`: deeper than the jump threshold, or in lava.
 fn swim_condition(m: &Mob) -> bool {
@@ -3950,9 +3941,7 @@ fn interact_with_doors(m: &mut Mob, cx: &mut Bx, from: PathNode, to: PathNode) {
 /// Whether the block at `p` is a door mobs open (`MOB_INTERACTABLE_DOORS`), and
 /// then whether it is open.
 fn door_open(w: &MobWorld, p: [i32; 3]) -> Option<bool> {
-    let name = w.block_name(p[0], p[1], p[2]);
-    (name.ends_with("_door") && w.has_tag("minecraft:mob_interactable_doors", name))
-        .then(|| w.prop(p[0], p[1], p[2], "open") == Some("true"))
+    super::brain::door_open(w, p)
 }
 fn remember_door(m: &mut Mob, p: [i32; 3]) {
     let doors = &mut mem(m).doors_to_close;
@@ -4567,23 +4556,16 @@ pub fn entry_keys(m: &Mob) -> Option<Vec<(i32, Act, bool)>> {
 // ---- The probe's view ---------------------------------------------------
 
 fn who(w: Who) -> String {
-    match w {
-        Who::Player => "player".into(),
-        Who::Mob(id) => format!("e{id}"),
-    }
+    super::brain::who(w)
 }
 fn pos(p: [i32; 3]) -> String {
-    format!("{},{},{}", p[0], p[1], p[2])
+    super::brain::pos(p)
 }
 fn tracker(t: Tracker) -> String {
     match t {
         Tracker::Entity(e, _) => who(e),
         Tracker::Block(p) => pos(p),
-        Tracker::Point(v) => pos([
-            v[0].floor() as i32,
-            v[1].floor() as i32,
-            v[2].floor() as i32,
-        ]),
+        Tracker::Point(v) => pos(v.map(|c| c.floor() as i32)),
     }
 }
 /// The active activities and the memories with values, as the oracle

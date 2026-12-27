@@ -14,7 +14,7 @@
 //! shuffle seed.
 use super::{
     Mob, MobEvent, MobWorld, TargetChange, Who,
-    brain::Timed,
+    brain::{Timed, block_of, dist_sqr, pos, same_path, tracker, who},
     goals::Cx,
     path::Path,
     villager_brain::{Slot, Tracker, Visible, WalkTarget, compute_path, reached},
@@ -626,12 +626,6 @@ fn find_closest(m: &mut Mob, w: &MobWorld, filter: impl Fn(&Mob, Who) -> bool) -
 
 // ---- Shared warden actions ------------------------------------------------
 
-fn block_of(p: Vec3) -> [i32; 3] {
-    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
-}
-fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
-    (0..3).map(|i| i64::from(a[i] - b[i]).pow(2)).sum()
-}
 /// `WardenAi.setDigCooldown`.
 pub(super) fn set_dig_cooldown(m: &mut Mob) {
     let mm = mem(m);
@@ -680,13 +674,6 @@ fn tracker_visible(m: &mut Mob, w: &MobWorld, t: Tracker) -> bool {
             w.target_info(who).is_some_and(|i| i.alive) && visible_contains(m, w, who)
         }
         _ => true,
-    }
-}
-fn same_path(a: Option<&Path>, b: Option<&Path>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.nodes == b.nodes && a.target == b.target,
-        _ => false,
     }
 }
 /// `Entity.playSound`: nothing from a silent warden.
@@ -779,7 +766,7 @@ impl B {
         match self {
             B::Mod(e) => e.try_start(m, cx.w, cx.level.random(), cx.now),
             B::Swim(t) => {
-                if !swim_condition(m) {
+                if !m.floats() {
                     return false;
                 }
                 t.begin(cx.level.random(), cx.now);
@@ -1148,7 +1135,7 @@ impl B {
         match self {
             B::Mod(e) => e.tick_or_stop(m, cx.w, cx.now),
             B::Swim(t) => {
-                if now > t.end || !swim_condition(m) {
+                if now > t.end || !m.floats() {
                     self.do_stop(m, cx);
                 } else if m.random.next_float() < 0.8 {
                     m.ai.jumping = true;
@@ -1354,10 +1341,6 @@ fn one(running: &mut bool, f: impl FnOnce() -> bool) -> bool {
         false
     }
 }
-/// `Swim`: deeper than the jump threshold, or in lava.
-fn swim_condition(m: &Mob) -> bool {
-    m.floats()
-}
 /// The `Cx` the mob library's attacks take.
 pub(super) fn cx<'a, 'w, 'l>(
     w: &'a MobWorld<'w>,
@@ -1369,26 +1352,6 @@ pub(super) fn cx<'a, 'w, 'l>(
 
 // ---- Printing ---------------------------------------------------------------
 
-fn who(w: Who) -> String {
-    match w {
-        Who::Player => "player".into(),
-        Who::Mob(id) => format!("e{id}"),
-    }
-}
-fn pos(p: [i32; 3]) -> String {
-    format!("{},{},{}", p[0], p[1], p[2])
-}
-fn tracker(t: Tracker) -> String {
-    match t {
-        Tracker::Entity(e, _) => who(e),
-        Tracker::Block(p) => pos(p),
-        Tracker::Point(v) => pos([
-            v[0].floor() as i32,
-            v[1].floor() as i32,
-            v[2].floor() as i32,
-        ]),
-    }
-}
 /// The active activities and the memories with values, as the mob AI oracle
 /// prints them (`act core|idle`, `mem name=value...` sorted).
 pub fn describe(m: &Mob) -> Option<(String, String)> {

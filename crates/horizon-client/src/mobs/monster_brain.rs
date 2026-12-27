@@ -11,7 +11,7 @@
 //! seeded when the brain is built.
 use super::{
     Mob, MobEvent, MobWorld, Species, Who,
-    brain::{Timed, living_near},
+    brain::{Timed, block_of, dist_sqr, living_near, pos, same_path, tracker, who},
     goals::Cx,
     path::Path,
     villager_brain::{NEVER, Slot, Tracker, Visible, WalkTarget, compute_path, reached},
@@ -626,7 +626,7 @@ impl B {
             B::RunOne(g) => g.try_start(m, cx),
             B::Mod(e) => e.try_start(m, cx.w, cx.level.random(), cx.now),
             B::Swim { t, creaking } => {
-                if *creaking && !super::creaking::can_move(m) || !swim_condition(m) {
+                if *creaking && !super::creaking::can_move(m) || !m.floats() {
                     return false;
                 }
                 t.begin(cx.level.random(), cx.now);
@@ -981,7 +981,7 @@ impl B {
             | B::SetWalkTargetFromAttackTarget(r)
             | B::MeleeAttack(r) => *r = false,
             B::Swim { t, .. } => {
-                if now > t.end || !swim_condition(m) {
+                if now > t.end || !m.floats() {
                     self.do_stop(m, cx);
                 } else if m.random.next_float() < 0.8 {
                     m.ai.jump = true;
@@ -1026,7 +1026,7 @@ impl B {
                     && let Some(walk) = mem(m).walk_target.value()
                     && let Some(now_target) = walk.target.block(cx.w)
                 {
-                    let d = manhattan_sq(now_target, last);
+                    let d = dist_sqr(now_target, last);
                     if d > 4 && compute_path(m, cx.w, cx.now, &walk, path, speed, cant_reach) {
                         *last_target = Some(now_target);
                         mem(m).path.set_opt(path.clone());
@@ -1130,28 +1130,6 @@ impl B {
     }
 }
 
-fn manhattan_sq(a: [i32; 3], b: [i32; 3]) -> i64 {
-    let d = [
-        i64::from(a[0] - b[0]),
-        i64::from(a[1] - b[1]),
-        i64::from(a[2] - b[2]),
-    ];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-}
-fn same_path(a: Option<&Path>, b: Option<&Path>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.nodes == b.nodes && a.target == b.target,
-        _ => false,
-    }
-}
-fn block_of(p: Vec3) -> [i32; 3] {
-    [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
-}
-/// `Swim`: deeper than the jump threshold, or in lava.
-fn swim_condition(m: &Mob) -> bool {
-    m.floats()
-}
 /// `PositionTracker.isVisibleBy`.
 fn tracker_visible(m: &mut Mob, w: &MobWorld, t: Tracker) -> bool {
     match t {
@@ -1586,26 +1564,6 @@ fn creaking_packages(seed: i64) -> Vec<Entry> {
 
 // ---- The probe's view ---------------------------------------------------
 
-fn who(w: Who) -> String {
-    match w {
-        Who::Player => "player".into(),
-        Who::Mob(id) => format!("e{id}"),
-    }
-}
-fn pos(p: [i32; 3]) -> String {
-    format!("{},{},{}", p[0], p[1], p[2])
-}
-fn tracker(t: Tracker) -> String {
-    match t {
-        Tracker::Entity(e, _) => who(e),
-        Tracker::Block(p) => pos(p),
-        Tracker::Point(v) => pos([
-            v[0].floor() as i32,
-            v[1].floor() as i32,
-            v[2].floor() as i32,
-        ]),
-    }
-}
 /// The active activities and the memories with values, as the mob AI
 /// oracle prints them.
 pub fn describe(m: &Mob) -> Option<(String, String)> {
