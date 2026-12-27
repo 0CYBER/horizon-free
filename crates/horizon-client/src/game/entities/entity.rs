@@ -1745,6 +1745,34 @@ macro_rules! load_with_transfer {
     }};
 }
 
+// Kinds with a single ID whose loaders take just the tag, UUID and optional transfer.
+macro_rules! fixed_entity_nbt {
+    ($id:literal, $save:ident, $load:ident, $transfer:ident $(,)?) => {
+        fn save_nbt(
+            game: &mut Game<'_>,
+            index: usize,
+            keys: &HashSet<ChunkKey>,
+        ) -> Option<(ChunkKey, Tag)> {
+            game.$save(index, keys)
+        }
+
+        fn load_nbt(
+            game: &mut Game<'_>,
+            kind: &str,
+            uuid: Option<[i32; 4]>,
+            _player_uuid: Option<[i32; 4]>,
+            tag: Tag,
+            transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
+        ) -> Result<(), Tag> {
+            if kind != $id {
+                return Err(tag);
+            }
+            load_with_transfer!(game, transferred, $load, $transfer, tag, uuid);
+            Ok(())
+        }
+    };
+}
+
 macro_rules! load_lists {
     (($game:expr, $kind:expr, $uuid:expr, $player:expr, $tag:expr, $transferred:expr)
      $($kind_name:ident($ty:ty) $field:ident: $($list:ident).+,)*) => {{
@@ -2414,34 +2442,12 @@ impl Entity for ItemEntity {
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:item".into()
     }
-    fn save_nbt(
-        game: &mut Game<'_>,
-        index: usize,
-        keys: &HashSet<ChunkKey>,
-    ) -> Option<(ChunkKey, Tag)> {
-        game.save_item(index, keys)
-    }
-    fn load_nbt(
-        game: &mut Game<'_>,
-        kind: &str,
-        uuid: Option<[i32; 4]>,
-        _player_uuid: Option<[i32; 4]>,
-        tag: Tag,
-        transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
-    ) -> Result<(), Tag> {
-        if !(kind == "minecraft:item") {
-            return Err(tag);
-        }
-        load_with_transfer!(
-            game,
-            transferred,
-            load_item,
-            load_item_transferred,
-            tag,
-            uuid
-        );
-        Ok(())
-    }
+    fixed_entity_nbt!(
+        "minecraft:item",
+        save_item,
+        load_item,
+        load_item_transferred
+    );
     stored_motion!(fall_distance, stuck);
     fn portal_size(&self) -> Option<(f32, f32)> {
         let [w, h, _] = self.dims();
@@ -2495,27 +2501,12 @@ impl Entity for ExperienceOrb {
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:experience_orb".into()
     }
-    fn save_nbt(
-        game: &mut Game<'_>,
-        index: usize,
-        keys: &HashSet<ChunkKey>,
-    ) -> Option<(ChunkKey, Tag)> {
-        game.save_orb(index, keys)
-    }
-    fn load_nbt(
-        game: &mut Game<'_>,
-        kind: &str,
-        uuid: Option<[i32; 4]>,
-        _player_uuid: Option<[i32; 4]>,
-        tag: Tag,
-        transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
-    ) -> Result<(), Tag> {
-        if !(kind == "minecraft:experience_orb") {
-            return Err(tag);
-        }
-        load_with_transfer!(game, transferred, load_orb, load_orb_transferred, tag, uuid);
-        Ok(())
-    }
+    fixed_entity_nbt!(
+        "minecraft:experience_orb",
+        save_orb,
+        load_orb,
+        load_orb_transferred
+    );
     stored_motion!(fall_distance);
     fn portal_size(&self) -> Option<(f32, f32)> {
         let [w, h, _] = self.dims();
@@ -2761,34 +2752,12 @@ impl Entity for ArmorStand {
     fn native_type(&self) -> Cow<'static, str> {
         super::armor_stands::TYPE_ID.into()
     }
-    fn save_nbt(
-        game: &mut Game<'_>,
-        index: usize,
-        keys: &HashSet<ChunkKey>,
-    ) -> Option<(ChunkKey, Tag)> {
-        game.save_armor_stand(index, keys)
-    }
-    fn load_nbt(
-        game: &mut Game<'_>,
-        kind: &str,
-        uuid: Option<[i32; 4]>,
-        _player_uuid: Option<[i32; 4]>,
-        tag: Tag,
-        transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
-    ) -> Result<(), Tag> {
-        if !(kind == "minecraft:armor_stand") {
-            return Err(tag);
-        }
-        load_with_transfer!(
-            game,
-            transferred,
-            load_armor_stand,
-            load_armor_stand_transferred,
-            tag,
-            uuid
-        );
-        Ok(())
-    }
+    fixed_entity_nbt!(
+        "minecraft:armor_stand",
+        save_armor_stand,
+        load_armor_stand,
+        load_armor_stand_transferred
+    );
     stored_motion!(enchantment_fall_distance, stuck);
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Stand(self.id))
@@ -2995,34 +2964,12 @@ impl Entity for Box<FallingBlock> {
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:falling_block".into()
     }
-    fn save_nbt(
-        game: &mut Game<'_>,
-        index: usize,
-        keys: &HashSet<ChunkKey>,
-    ) -> Option<(ChunkKey, Tag)> {
-        game.save_falling(index, keys)
-    }
-    fn load_nbt(
-        game: &mut Game<'_>,
-        kind: &str,
-        uuid: Option<[i32; 4]>,
-        _player_uuid: Option<[i32; 4]>,
-        tag: Tag,
-        transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
-    ) -> Result<(), Tag> {
-        if !(kind == "minecraft:falling_block") {
-            return Err(tag);
-        }
-        load_with_transfer!(
-            game,
-            transferred,
-            load_falling,
-            load_falling_transferred,
-            tag,
-            uuid
-        );
-        Ok(())
-    }
+    fixed_entity_nbt!(
+        "minecraft:falling_block",
+        save_falling,
+        load_falling,
+        load_falling_transferred
+    );
     stored_motion!(fall_distance, stuck);
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Falling(self.id))
@@ -3313,34 +3260,12 @@ impl Entity for ThrownTrident {
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:trident".into()
     }
-    fn save_nbt(
-        game: &mut Game<'_>,
-        index: usize,
-        keys: &HashSet<ChunkKey>,
-    ) -> Option<(ChunkKey, Tag)> {
-        game.save_trident(index, keys)
-    }
-    fn load_nbt(
-        game: &mut Game<'_>,
-        kind: &str,
-        uuid: Option<[i32; 4]>,
-        _player_uuid: Option<[i32; 4]>,
-        tag: Tag,
-        transferred: &mut Option<super::entity_initialization::TransferredEntityState>,
-    ) -> Result<(), Tag> {
-        if !(kind == "minecraft:trident") {
-            return Err(tag);
-        }
-        load_with_transfer!(
-            game,
-            transferred,
-            load_trident,
-            load_trident_transferred,
-            tag,
-            uuid
-        );
-        Ok(())
-    }
+    fixed_entity_nbt!(
+        "minecraft:trident",
+        save_trident,
+        load_trident,
+        load_trident_transferred
+    );
     stored_motion!(fall_distance);
     fn portal_size(&self) -> Option<(f32, f32)> {
         let [w, h, _] = self.dims();
