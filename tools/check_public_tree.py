@@ -57,8 +57,9 @@ def copied_tables():
     """Tracked files (in the index) that hold vanilla's retired data fixer tables."""
     found = {path for path in paths_in_repository() if path in RETIRED_TABLES}
     for pattern in TABLE_FINGERPRINTS:
-        # Every match, not matching lines: a minified JSON file is one line.
-        result = subprocess.run(["git", "grep", "--cached", "-I", "-z", "-o", "-E", "-e", pattern],
+        # Every match, not matching lines: a minified JSON file is one line. --text, not -I:
+        # a table hidden behind a NUL byte is still a table, whatever its format.
+        result = subprocess.run(["git", "grep", "--cached", "--text", "-z", "-o", "-E", "-e", pattern],
                                 capture_output=True, text=True)
         if result.returncode not in (0, 1):
             raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
@@ -237,8 +238,7 @@ def table_blobs(shas):
                         raise RuntimeError(f"git cat-file: unterminated record for {sha}")
                     if len(content) != size:
                         raise RuntimeError(f"git cat-file: short read for {sha}")
-                    if b"\0" in content:  # git grep -I skips binary files too
-                        continue
+                    # No binary skip: a table behind a NUL byte is still a table.
                     # Both fingerprints require this literal; the C-level search skips most blobs
                     # before any decoding or regex work, without changing which blobs can match.
                     if b"minecraft:" not in content:

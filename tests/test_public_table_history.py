@@ -79,6 +79,25 @@ class PublicTableHistoryTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("fixtures/new_table.json", result.stderr)
 
+    def test_nul_prefixed_table_is_rejected_in_index_and_history(self):
+        self.git("init", "-q", "-b", "main")
+        base = self.commit("README.md", "public fixture\n")
+        # One leading NUL makes git call the file binary; the fingerprint must still count.
+        (self.repo / "fixtures").mkdir()
+        (self.repo / "fixtures" / "hidden.bin").write_bytes(b"\0" + table_text(60).encode())
+        self.git("add", "-f", "fixtures/hidden.bin")
+        index = self.check()
+        self.assertEqual(index.returncode, 1, index.stderr)
+        self.assertIn("fixtures/hidden.bin", index.stderr)
+        self.git("commit", "-q", "-m", "add hidden table")
+        self.git("rm", "-q", "fixtures/hidden.bin")
+        self.git("commit", "-q", "-m", "delete hidden table")
+        for mode in (["--range", f"{base}..HEAD"], ["--history"]):
+            with self.subTest(mode=mode):
+                result = self.check(*mode)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("fixtures/hidden.bin", result.stderr)
+
     def test_merge_only_table_then_delete_is_rejected_by_publication_modes(self):
         self.git("init", "-q", "-b", "main")
         base = self.commit("README.md", "public fixture\n")
