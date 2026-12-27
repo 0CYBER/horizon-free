@@ -23,7 +23,6 @@ use horizon_assets::resource_source::ResourceSource;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc;
-use wgpu::util::DeviceExt;
 
 /// `PostChain.MAIN_TARGET_ID`.
 const MAIN: &str = "minecraft:main";
@@ -566,8 +565,8 @@ pub struct PostEffects {
     #[cfg(test)]
     test_workers: Vec<std::thread::JoinHandle<()>>,
     pending: HashSet<String>,
-    /// This frame's `Extras::blocks`.
-    extra_blocks: BTreeMap<String, Vec<u8>>,
+    /// Per-view uniforms must be copied in draw order, even within a single submission.
+    uploads: crate::gfx::upload::Uploads,
     /// The frame's depth with GL's rows, for the passes that read `minecraft:main`'s: the
     /// pipeline, and the texture at the frame's size.
     gl_depth: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
@@ -710,7 +709,7 @@ impl PostEffects {
             test_workers: Vec::new(),
             pending: HashSet::new(),
             root: empty_source().clone(),
-            extra_blocks: BTreeMap::new(),
+            uploads: crate::gfx::upload::Uploads::with_chunk(device, 4096),
             gl_depth: None,
             gl_depth_target: None,
             work: None,
@@ -1300,7 +1299,6 @@ impl PostEffects {
     ) -> bool {
         self.use_root(req.root);
         self.collect_preloaded();
-        self.extra_blocks = req.extras.map(|e| e.blocks.clone()).unwrap_or_default();
         let format = frame.format().remove_srgb_suffix();
         let mut applied = Vec::new();
         for effect in req.effects {
@@ -1340,7 +1338,8 @@ impl PostEffects {
         }) {
             self.staging = Some(Self::texture(device, format, size));
         }
-        queue.write_buffer(
+        self.uploads.buffer(
+            encoder,
             &self.globals,
             0,
             &req.globals.bytes(size, req.menu_blur_radius as i32),
@@ -1371,7 +1370,6 @@ impl PostEffects {
         );
         self.run_pass(
             device,
-            queue,
             encoder,
             &blit,
             [(&staging.1, size), (&staging.1, size)],
@@ -1386,51 +1384,25 @@ impl PostEffects {
         }
         let gl_depth = self.gl_depth_target.take();
         let depth = depth.and(gl_depth.as_ref().map(|(_, v)| v));
-        for id in &applied {
-            let mut chain = self.chains.remove(id).flatten().expect("loaded above");
-            let params = req
-                .extras
-                .and_then(|e| e.mod_effects.get(id))
-                .copied()
-                .unwrap_or_default();
-            // Encode the upload before the draw. Two views can use different
-            // values for the same chain within a single queue submission.
-            let mut upload = None;
-            for (_, block) in chain
-                .passes
-                .iter()
-                .filter_map(|p| p.translated.as_ref())
-                .flat_map(|t| &t.blocks)
-            {
-                if let Block::ModEffect(buffer) = block {
-                    let source = upload.get_or_insert_with(|| {
-                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Mod effect frame values"),
-                            contents: bytemuck::bytes_of(&params),
-                            usage: wgpu::BufferUsages::COPY_SRC,
-                        })
-                    });
-                    encoder.copy_buffer_to_buffer(source, 0, buffer, 0, 16);
-                }
-            }
+        for id in applied {
+            let mut chain = self.chains.remove(&id).flatten().expect("loaded above");
             self.run_chain(
                 device,
-                queue,
                 encoder,
                 &work.1,
                 &mut chain,
                 size,
                 depth,
-                req.menu_blur_radius,
+                &id,
+                req,
                 format,
                 timing.as_deref_mut(),
             );
-            self.chains.insert(id.clone(), Some(chain));
+            self.chains.insert(id, Some(chain));
         }
         // The frame, as the chains left it.
         self.run_pass(
             device,
-            queue,
             encoder,
             &blit,
             [(&work.1, size), (&work.1, size)],
@@ -1442,6 +1414,7 @@ impl PostEffects {
         self.blit = Some(blit);
         self.work = Some(work);
         self.gl_depth_target = gl_depth;
+        self.uploads.finish(encoder);
         true
     }
 
@@ -1556,13 +1529,13 @@ impl PostEffects {
     fn run_chain(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         main: &wgpu::TextureView,
         chain: &mut Chain,
         size: [u32; 2],
         main_depth: Option<&wgpu::TextureView>,
-        menu_radius: f32,
+        id: &str,
+        req: &Request,
         format: wgpu::TextureFormat,
         mut timing: Option<&mut crate::gfx::pack_timing::PassTiming>,
     ) {
@@ -1695,10 +1668,11 @@ impl PostEffects {
                     .collect();
                 self.draw_translated(
                     device,
-                    queue,
                     encoder,
                     pass,
                     translated,
+                    id,
+                    req.extras,
                     &inputs,
                     (view(pass.output), sizes[pass.output]),
                     format,
@@ -1709,12 +1683,11 @@ impl PostEffects {
             let [a, b] = pass.inputs.map(|(t, _)| (view(t), sizes[t]));
             self.run_pass(
                 device,
-                queue,
                 encoder,
                 pass,
                 [a, b],
                 (view(pass.output), sizes[pass.output]),
-                menu_radius,
+                req.menu_blur_radius,
                 format,
                 timing.as_deref_mut(),
             );
@@ -1723,12 +1696,13 @@ impl PostEffects {
 
     /// `PostPass.addToFrame`'s execution for a translated pass.
     fn draw_translated(
-        &self,
+        &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pass: &Pass,
         translated: &Translated,
+        id: &str,
+        extras: Option<&Extras>,
         inputs: &[(&wgpu::TextureView, [u32; 2])],
         output: (&wgpu::TextureView, [u32; 2]),
         format: wgpu::TextureFormat,
@@ -1739,26 +1713,34 @@ impl PostEffects {
         };
         // SamplerInfo: OutSize, then each input's size.
         let sizes = std::iter::once(output.1).chain(inputs.iter().map(|i| i.1));
-        let info: Vec<u8> = sizes
-            .flat_map(|s| s.map(|v| (v as f32).to_le_bytes()))
-            .flatten()
-            .collect();
-        queue.write_buffer(
-            &pass.info,
-            0,
-            &info[..info.len().min(UNIFORM_BYTES as usize)],
-        );
+        let mut info = [[0u32; 2]; UNIFORM_BYTES as usize / 8];
+        let count = (inputs.len() + 1).min(info.len());
+        for (slot, size) in info.iter_mut().zip(sizes) {
+            *slot = size.map(|v| (v as f32).to_bits().to_le());
+        }
+        self.uploads
+            .buffer(encoder, &pass.info, 0, bytemuck::cast_slice(&info[..count]));
         let mut entries = Vec::new();
         for (binding, block) in &translated.blocks {
             let buffer = match block {
                 Block::Info => &pass.info,
                 Block::Globals => &self.globals,
-                Block::Custom(buffer) | Block::ModEffect(buffer) => buffer,
+                Block::Custom(buffer) => buffer,
+                Block::ModEffect(buffer) => {
+                    let params = extras
+                        .and_then(|e| e.mod_effects.get(id))
+                        .unwrap_or(&[0.0; 4]);
+                    self.uploads
+                        .buffer(encoder, buffer, 0, bytemuck::bytes_of(params));
+                    buffer
+                }
                 Block::Dynamic(name, buffer) => {
-                    if let Some(bytes) = self.extra_blocks.get(name) {
-                        let n = bytes.len().min(UNIFORM_BYTES as usize) & !3;
-                        queue.write_buffer(buffer, 0, &bytes[..n]);
+                    let mut block = [0; UNIFORM_BYTES as usize];
+                    if let Some(bytes) = extras.and_then(|e| e.blocks.get(name)) {
+                        let n = bytes.len().min(block.len()) & !3;
+                        block[..n].copy_from_slice(&bytes[..n]);
                     }
+                    self.uploads.buffer(encoder, buffer, 0, &block);
                     buffer
                 }
             };
@@ -1811,7 +1793,6 @@ impl PostEffects {
     fn run_pass(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pass: &Pass,
         inputs: [(&wgpu::TextureView, [u32; 2]); 2],
@@ -1831,7 +1812,12 @@ impl PostEffects {
             menu_radius,
             0.0,
         ];
-        queue.write_buffer(&pass.info, 0, &info.map(f32::to_le_bytes).concat());
+        self.uploads.buffer(
+            encoder,
+            &pass.info,
+            0,
+            bytemuck::bytes_of(&info.map(f32::to_le_bytes)),
+        );
         self.pipeline(device, (pass.vs, pass.fs), format);
         let Some(pipeline) = self.pipelines.get(&(pass.vs, pass.fs, format)) else {
             return;
@@ -2134,17 +2120,16 @@ mod tests {
         root: &ResourceSource,
         names: &[String],
     ) -> (bool, [u8; 4]) {
-        run_with_params(device, queue, effects, root, names, None)
+        run_views(device, queue, effects, root, [(names, None)])[0]
     }
 
-    fn run_with_params(
+    fn run_views<const N: usize>(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         effects: &mut PostEffects,
         root: &ResourceSource,
-        names: &[String],
-        extras: Option<&Extras>,
-    ) -> (bool, [u8; 4]) {
+        views: [(&[String], Option<&Extras>); N],
+    ) -> [(bool, [u8; 4]); N] {
         let frame = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -2163,51 +2148,60 @@ mod tests {
         let view = frame.create_view(&Default::default());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut encoder = device.create_command_encoder(&Default::default());
-        // The frame drawn so far: (0.2, 0.4, 0.6).
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.2,
-                        g: 0.4,
-                        b: 0.6,
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
+        let readbacks = views.map(|(names, extras)| {
+            // The frame drawn so far: (0.2, 0.4, 0.6).
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.2,
+                            g: 0.4,
+                            b: 0.6,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let ran = effects.apply(
+                device,
+                queue,
+                &mut encoder,
+                &frame,
+                &view,
+                [8, 4],
+                None,
+                &Request {
+                    effects: names,
+                    root,
+                    menu_blur_radius: 5.0,
+                    globals: Globals::default(),
+                    extras,
                 },
-            })],
-            ..Default::default()
+                None,
+            );
+            (
+                ran,
+                crate::gfx::copy_frame(device, &mut encoder, &frame, [8, 4]),
+            )
         });
-        let ran = effects.apply(
-            device,
-            queue,
-            &mut encoder,
-            &frame,
-            &view,
-            [8, 4],
-            None,
-            &Request {
-                effects: names,
-                root,
-                menu_blur_radius: 5.0,
-                globals: Globals::default(),
-                extras,
-            },
-            None,
-        );
-        let buffer = crate::gfx::copy_frame(device, &mut encoder, &frame, [8, 4]);
         queue.submit([encoder.finish()]);
         if let Some(error) = pollster::block_on(scope.pop()) {
             panic!("{error}");
         }
-        buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+        for (_, buffer) in &readbacks {
+            buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+        }
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let data = buffer.get_mapped_range(..).unwrap();
-        (ran, [data[0], data[1], data[2], data[3]])
+        readbacks.map(|(ran, buffer)| {
+            let data = buffer.get_mapped_range(..).unwrap();
+            (ran, [data[0], data[1], data[2], data[3]])
+        })
     }
 
     /// The chain runs over the frame and the result lands on it: invert into
@@ -2584,7 +2578,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(assets.join("shaders/post/mod_tint.fsh"),
-            "#version 330\nuniform sampler2D InSampler;\nlayout(std140) uniform HorizonModEffect { vec4 Cue; };\nlayout(location=0) in vec2 texCoord;\nlayout(location=0) out vec4 fragColor;\nvoid main(){ vec4 c=texture(InSampler, texCoord); fragColor=vec4(c.rgb*Cue.x+Cue.y, c.a); }").unwrap();
+            "#version 330\nuniform sampler2D InSampler;\nlayout(std140) uniform HorizonModEffect { vec4 Cue; };\nlayout(std140) uniform Tint { vec4 Offset; };\nlayout(location=0) in vec2 texCoord;\nlayout(location=0) out vec4 fragColor;\nvoid main(){ vec4 c=texture(InSampler, texCoord); fragColor=vec4(c.rgb*Cue.x+Cue.y+Offset.rgb, c.a); }").unwrap();
         let source = ResourceSource::directory(root.clone());
         let mut post = PostEffects::new(&device);
         let ids = [
@@ -2598,18 +2592,55 @@ mod tests {
         extras
             .mod_effects
             .insert(ids[1].clone(), [1.0, 0.2, 0.0, 0.0]);
-        for (ids, expected) in [
-            (&ids[..], [77u8, 102, 128, 255]),
-            (&ids[1..], [102, 153, 204, 255]),
+        extras.blocks.insert("Tint".into(), vec![0; 16]);
+        // A second view changes both the mod's parameters and a pack block
+        // before submission. Neither change may leak into the first view.
+        let mut other = Extras::default();
+        other
+            .mod_effects
+            .insert(ids[1].clone(), [1.0, 0.0, 0.0, 0.0]);
+        other.blocks.insert(
+            "Tint".into(),
+            bytemuck::bytes_of(&[0.4f32, 0.2, 0.0, 0.0]).to_vec(),
+        );
+        let [first, second] = run_views(
+            &device,
+            &queue,
+            &mut post,
+            &source,
+            [(&ids[..], Some(&extras)), (&ids[1..], Some(&other))],
+        );
+        let mut short = Extras::default();
+        short
+            .blocks
+            .insert("Tint".into(), 0.2f32.to_le_bytes().to_vec());
+        short
+            .mod_effects
+            .insert(ids[1].clone(), [1.0, 0.0, 0.0, 0.0]);
+        extras.blocks.clear();
+        let [partial, later, omitted] = run_views(
+            &device,
+            &queue,
+            &mut post,
+            &source,
+            [
+                (&ids[1..], Some(&short)),
+                (&ids[1..], Some(&extras)),
+                (&[], Some(&extras)),
+            ],
+        );
+        for ((ran, px), expected) in [
+            (first, [77u8, 102, 128, 255]),
+            (second, [153, 153, 153, 255]),
+            (partial, [102, 102, 153, 255]),
+            (later, [102, 153, 204, 255]),
         ] {
-            let (ran, px) =
-                run_with_params(&device, &queue, &mut post, &source, ids, Some(&extras));
             assert!(
                 ran && px.iter().zip(expected).all(|(p, e)| p.abs_diff(e) <= 2),
                 "{px:?}"
             );
         }
-        assert!(!run_with_params(&device, &queue, &mut post, &source, &[], Some(&extras)).0);
+        assert!(!omitted.0);
         std::fs::remove_dir_all(root).unwrap();
     }
 
