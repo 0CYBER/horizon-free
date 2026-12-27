@@ -1188,15 +1188,18 @@ impl Game<'_> {
         }
         let lerp = |a: f64, b: f64| a + f64::from(alpha) * (b - a);
         let lerpf = |a: f32, b: f32| a + alpha * (b - a);
+        let at = |previous: Vec3, now: Vec3| {
+            [
+                lerp(previous.x, now.x),
+                lerp(previous.y, now.y),
+                lerp(previous.z, now.z),
+            ]
+        };
         for m in self.mobs.iter() {
             if m.removed || m.is_invisible() {
                 continue;
             }
-            let pos = [
-                lerp(m.previous.x, m.position.x),
-                lerp(m.previous.y, m.position.y),
-                lerp(m.previous.z, m.position.z),
-            ];
+            let pos = at(m.previous, m.position);
             let view = (
                 lerpf(m.previous_head_pitch, m.head_pitch),
                 lerpf(m.previous_head_yaw, m.head_yaw),
@@ -1243,24 +1246,13 @@ impl Game<'_> {
             ((w, h), e)
         };
         for item in &self.dropped {
-            let pos = [
-                lerp(item.previous.x, item.position.x),
-                lerp(item.previous.y, item.position.y),
-                lerp(item.previous.z, item.position.z),
-            ];
+            let pos = at(item.previous, item.position);
             // EntityType.ITEM: 0.25 by 0.25, eyes at 0.2125.
             let (size, eye) = copy_dims(item.id, [0.25, 0.25, 0.2125]);
             hitbox!(item.id, pos, size, eye, false, (0.0, 0.0));
         }
         // The other entities (EntityTypes sizes; eyes at 0.85 of the height
-        // unless the type sets one). `at` is the interpolated position.
-        let at = |previous: Vec3, now: Vec3| {
-            [
-                lerp(previous.x, now.x),
-                lerp(previous.y, now.y),
-                lerp(previous.z, now.z),
-            ]
-        };
+        // unless the type sets one).
         for p in &self.paintings {
             let (min, max) = p.bounds();
             let centre = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
