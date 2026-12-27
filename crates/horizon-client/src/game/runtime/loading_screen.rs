@@ -56,6 +56,17 @@ pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {
     result
 }
 
+/// Ends the loop on a loading error, which its caller then reports. ios: `Loading::about_to_wait`
+/// ends it, once the player has read the error.
+fn stop_for_error(event_loop: &ActiveEventLoop) {
+    #[cfg(not(target_os = "ios"))]
+    event_loop.exit();
+    #[cfg(target_os = "ios")]
+    event_loop.set_control_flow(ControlFlow::WaitUntil(
+        Instant::now() + std::time::Duration::from_millis(100),
+    ));
+}
+
 /// The loading screen's state while the worker loads the resources.
 pub(super) struct Loading {
     pub(super) window: Option<Arc<Window>>,
@@ -87,6 +98,8 @@ pub(super) struct Loading {
     /// How often this start has rebuilt its renderer after a device loss (`recover_device`).
     pub(super) device_recoveries: u8,
     pub(super) error: Option<Box<dyn std::error::Error>>,
+    #[cfg(target_os = "ios")]
+    pub(super) error_logged: bool,
 }
 /// How long the handoff waits for the first title frame before building the
 /// world renderer anyway (a hidden window may never be asked to redraw).
@@ -140,8 +153,14 @@ fn create_window(
         attributes, "horizon", "horizon",
     );
     // `--offscreen` renders into a texture: its window would only show white.
+    // iOS: the window is the screen; a requested size larger than it (in points) gives a
+    // surface whose top-left corner alone shows.
+    let attributes = if cfg!(target_os = "ios") {
+        attributes
+    } else {
+        attributes.with_inner_size(size)
+    };
     let attributes = attributes
-        .with_inner_size(size)
         .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
         .with_visible(!offscreen);
     let window = Arc::new(event_loop.create_window(attributes)?);
@@ -218,7 +237,7 @@ impl Loading {
             Ok(w) => w,
             Err(e) => {
                 self.error = Some(e);
-                event_loop.exit();
+                stop_for_error(event_loop);
                 return;
             }
         };
@@ -295,7 +314,7 @@ impl Loading {
             }
             Err(e) => {
                 self.error = Some(e);
-                event_loop.exit();
+                stop_for_error(event_loop);
             }
         }
         drop(boot_step);
@@ -323,7 +342,7 @@ impl Loading {
         follow_keymap(&mut event);
         if let Err(error) = self.menu_event(event_loop, event) {
             self.error = Some(error);
-            event_loop.exit();
+            stop_for_error(event_loop);
         }
     }
     /// Rebuilds the renderer on a new device after its own was lost, as `Game::recover_device`
@@ -470,10 +489,28 @@ impl Loading {
         // The title frame's wait starts once its renderer is built.
         self.ui_at = Some(Instant::now());
     }
+    /// ios: logs why loading failed and shows it until the player has read it. The process ends with
+    /// the loop there, so no caller gets the error.
+    #[cfg(target_os = "ios")]
+    fn failure_shown(&mut self) -> bool {
+        let Some(error) = &self.error else {
+            return false;
+        };
+        let error = error.to_string();
+        if !std::mem::replace(&mut self.error_logged, true) {
+            log::error!("Horizon: {error}");
+            horizon_client::logging::flush();
+        }
+        crate::entry::failure_shown(&error)
+    }
     pub(super) fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // The loop may run once more after exit(): keep the first error, the
         // one that ended loading.
         if self.error.is_some() {
+            #[cfg(target_os = "ios")]
+            if self.failure_shown() {
+                return;
+            }
             event_loop.exit();
             return;
         }
@@ -492,7 +529,7 @@ impl Loading {
             .and_then(|()| self.recover_device(event_loop))
         {
             self.error = Some(error);
-            event_loop.exit();
+            stop_for_error(event_loop);
             return;
         }
         self.poll_menu_realms(event_loop);
@@ -761,7 +798,7 @@ impl ApplicationHandler for App {
             App::Loading(loading) => {
                 loading.about_to_wait(event_loop);
                 if loading.error.is_some() {
-                    event_loop.exit();
+                    stop_for_error(event_loop);
                     return;
                 }
                 #[cfg(target_os = "android")]
@@ -794,7 +831,7 @@ impl ApplicationHandler for App {
                 if let App::Loading(loading) = self {
                     loading.error = Some(e);
                 }
-                event_loop.exit();
+                stop_for_error(event_loop);
             }
         }
     }

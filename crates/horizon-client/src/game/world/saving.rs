@@ -37,6 +37,12 @@ impl ClosingSave {
     pub(super) fn disconnecting(&self) -> bool {
         self.disconnect_reason.is_some()
     }
+
+    /// The integrated server is saving the world as it stops.
+    #[cfg(target_os = "ios")]
+    pub(super) fn server_stopping(&self) -> bool {
+        matches!(self.stage, Stage::Server)
+    }
 }
 
 enum Stage {

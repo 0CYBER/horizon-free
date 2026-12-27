@@ -432,6 +432,8 @@ pub(super) fn run_loading(
         menu,
         device_recoveries: 0,
         error: None,
+        #[cfg(target_os = "ios")]
+        error_logged: false,
     };
     // As in `run_event_loop`, which only automated runs go through: before AppKit's loop runs.
     #[cfg(target_os = "macos")]

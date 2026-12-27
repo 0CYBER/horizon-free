@@ -2940,6 +2940,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-ios"
+version = "0.1.0"
+dependencies = [
+ "horizon-client",
+ "horizon-game",
+ "horizon-mod-host",
+ "horizon-mod-package",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "horizon-items"
 version = "0.1.0"
 dependencies = [

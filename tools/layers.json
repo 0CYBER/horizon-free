@@ -114,6 +114,7 @@
     "horizon-modding-examples": "tool",
     "horizon-hooks": "engine",
     "horizon-game": "platform",
+    "horizon-ios": "platform",
     "horizon-mod-host": "platform",
     "horizon-telemetry": "horizon",
     "horizon-telemetry-server": "horizon",

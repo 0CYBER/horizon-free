@@ -456,6 +456,51 @@ impl Game<'_> {
         }
     }
 
+    /// ios: the world to disk before the app sits in the background (`touch_input.rs` has the
+    /// rest of the iOS layer). The integrated server holds a single-player world, so its thread
+    /// saves it; another machine's server keeps its own. iOS gives an app about five seconds
+    /// here: a save that needs longer goes on for as long as the app is let run.
+    #[cfg(target_os = "ios")]
+    fn save_for_background(&mut self) {
+        const WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+        let Some(server) = &self.integrated else {
+            return;
+        };
+        let started = Instant::now();
+        if self
+            .pending_save
+            .as_ref()
+            .is_some_and(|save| save.server_stopping())
+        {
+            // The world is closing: its server saves it on its own thread, with no frame of this
+            // one needed, and takes no other save. Give it the time to end.
+            while !server.stopped() && started.elapsed() < WAIT {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !server.stopped() {
+                log::warn!("Horizon: the world is not closed after {WAIT:?}");
+            }
+            return;
+        }
+        // A save the server is already running ends before it takes this one.
+        let (done, saved) = std::sync::mpsc::sync_channel(1);
+        let asked = server.post(move |game| {
+            let _ = done.send(game.save_game_with(true).map_err(|e| e.to_string()));
+        });
+        if !asked {
+            return;
+        }
+        match saved.recv_timeout(WAIT) {
+            Ok(Ok(())) => {
+                log::info!(
+                    "Horizon: saved for the background in {:?}",
+                    started.elapsed()
+                );
+            }
+            Ok(Err(e)) => log::warn!("Horizon: background save failed: {e}"),
+            Err(_) => log::warn!("Horizon: the background save is not done after {WAIT:?}"),
+        }
+    }
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
     pub(super) fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
@@ -672,9 +717,15 @@ impl ApplicationHandler for Game<'_> {
         self.unclaimed_window = agent_started && !self.options.offscreen;
         // `--offscreen` renders into a texture: its window would only show white.
         let window_step = startup::step("window.create");
+        // iOS: the window is the screen; a requested size larger than it (in points) gives a
+        // surface whose top-left corner alone shows.
+        let attributes = if cfg!(target_os = "ios") {
+            attributes
+        } else {
+            attributes.with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
+        };
         let window = match event_loop.create_window(
             attributes
-                .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
                 .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
                 .with_visible(!self.options.offscreen)
                 .with_active(!agent_started),
@@ -740,6 +791,11 @@ impl ApplicationHandler for Game<'_> {
             }
             self.touch_event(event_loop, touch);
             return;
+        }
+        // ios: the app went to the background, where iOS may end it without a word: save now.
+        #[cfg(target_os = "ios")]
+        if let WindowEvent::Occluded(true) = event {
+            self.save_for_background();
         }
         let key = if self.window.as_ref().is_some_and(|w| w.id() == id)
             && !self.scripted_run()
