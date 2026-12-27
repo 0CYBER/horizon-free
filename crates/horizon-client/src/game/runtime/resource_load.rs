@@ -657,12 +657,10 @@ pub(super) fn take_modified_attribute_rows(
 
 /// Load a prepared root without a mod selection. Keep this entry point available
 /// to native mods even when the game itself uses the source-aware loader.
-#[cfg_attr(
-    not(any(test, feature = "commands-bench", feature = "mob-tick-bench")),
-    expect(
-        dead_code,
-        reason = "native mods can declare this loader as an internal"
-    )
+// `allow`, not `expect`: the SDK build makes this reachable, so an expectation goes unfulfilled there.
+#[allow(
+    dead_code,
+    reason = "native mods can declare this loader as an internal"
 )]
 pub(super) fn load_resources(
     resolved: horizon_assets::resource_source::ResourceRoot,
