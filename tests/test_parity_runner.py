@@ -403,6 +403,8 @@ class ParityRunnerTests(unittest.TestCase):
         cargo.write_text(textwrap.dedent("""
             import os, sys, pathlib, time
             name = sys.argv[1]
+            if name.startswith("jobs-"):
+                sys.argv.append(os.environ["CARGO_BUILD_JOBS"])
             open(os.environ["FAKE_CARGO_ARGV"], "a").write(repr(sys.argv[1:]) + "\\n")
             if name == "sleep":
                 time.sleep(60)
@@ -560,6 +562,20 @@ class ParityRunnerTests(unittest.TestCase):
                     ["cargo", "build", "--profile", "dev", "-p", "a"], ["cargo", "build", "--profile", "fast", "-p", "a"]]
         self.assertEqual(parity.prebuild_lanes(commands),
                          [[(1, commands[0]), (3, commands[2])], [(2, commands[1]), (4, commands[3])]])
+
+    def test_last_profile_can_use_both_jobs_after_the_other_finishes(self):
+        # Force the first lane to finish before the delayed lane starts, even on a busy runner.
+        class OrderedThread(parity.threading.Thread):
+            def start(self):
+                super().start()
+                self.join()
+
+        (built, _), runs, *_ = self.prebuild_with_fake_cargo(
+            ["jobs-fast", "jobs-test", "jobs-dev"], switch=False,
+            patches=[mock.patch.object(parity.compile_lock, "active", return_value=False),
+                     self.lanes_of([1], [2, 3]), mock.patch.object(parity.threading, "Thread", OrderedThread)])
+        self.assertTrue(built)
+        self.assertEqual(runs, [["jobs-fast", "1"], ["jobs-test", "2"], ["jobs-dev", "2"]])
 
     def test_lanes_side_by_side_keep_their_own_reports_and_errors(self):
         (built, errors), runs, events, state, _ = self.prebuild_with_fake_cargo(

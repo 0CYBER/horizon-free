@@ -1261,7 +1261,7 @@ def prebuild_lanes(commands):
 def prebuild(artifacts, jobs, tests=()):
     """Build the recorded probes and test selections (prebuild_commands) before the harnesses start, so they don't
     serialise on Cargo's lock or compile within their own time limits. The profile folders' runs go side by side
-    (prebuild_lanes) and share `jobs`.
+    (prebuild_lanes) and share `jobs`. Once only one profile remains, its next build can use all the jobs.
 
     On the self-hosted Mac the Cargo runs go one after another and wait for a turn on the machine (tools/compile_lock.py), as the job's
     HORIZON_COMPILE_LOCK_ROLE says: `main` for parity-main, else `pr`. A `pr` job gives the turn back between its runs
@@ -1271,7 +1271,8 @@ def prebuild(artifacts, jobs, tests=()):
     commands = prebuild_commands(artifacts, packages, tests)
     lanes = [list(enumerate(commands, 1))] if compile_lock.active(os.environ, sys.platform) \
         else prebuild_lanes(commands) or [[]]
-    environment["CARGO_BUILD_JOBS"] = str(max(1, math.ceil(jobs / len(lanes))))
+    remaining = len(lanes)
+    environment["CARGO_BUILD_JOBS"] = str(max(1, math.ceil(jobs / remaining)))
     role = os.environ.get("HORIZON_COMPILE_LOCK_ROLE") or "pr"
     timings = PrebuildTimings(environment) if os.environ.get(PREBUILD_TIMINGS) == "1" else None
     expired, stopping = threading.Event(), threading.Event()
@@ -1300,7 +1301,8 @@ def prebuild(artifacts, jobs, tests=()):
                 with lock:
                     if stopping.is_set():
                         raise SystemExit(1)
-                    process = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.DEVNULL,
+                    env = dict(environment, CARGO_BUILD_JOBS=str(max(1, jobs))) if remaining == 1 else environment
+                    process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
                                                stderr=subprocess.PIPE, text=True,
                                                encoding=locale.getpreferredencoding(False), errors="replace",
                                                start_new_session=os.name != "nt")
@@ -1379,12 +1381,17 @@ def prebuild(artifacts, jobs, tests=()):
                             timings.after_call(number, len(commands), summary, lines, dated, keep=not retried)
 
             def run_beside(lane, delay):
+                nonlocal remaining
                 try:
                     # Cargo names its timing report after the millisecond it starts in.
                     if not stopping.wait(delay):
                         run_lane(lane)
                 except BaseException as failure:  # raised again in the main thread
                     failures.append(failure)
+                finally:
+                    # A lane between two commands (or about to retry) still needs its share.
+                    with lock:
+                        remaining -= 1
 
             # Python runs signal handlers in the main thread only, and neither a signal that another thread receives
             # nor one that comes just before a wait ends that wait. So the main thread runs no lane, whose reads and
