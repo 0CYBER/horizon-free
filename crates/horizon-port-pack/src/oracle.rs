@@ -280,11 +280,16 @@ impl Block {
     /// (it is abstract); glazed terracotta adds the least to it, and faces the player when placed.
     /// Nor a plain `BaseRailBlock` (abstract too): the plain rail is the one that adds nothing to
     /// it but curves, and only a rail with its states (curves included) matches it.
+    /// Nor a plain `DirectionalBlock` (abstract): it adds nothing to `Block` but the name of its `facing`,
+    /// and every vanilla block on it does something of its own, so a plain block is the template.
     fn template_class(&self) -> String {
         let class = self.vanilla_class();
         match class.strip_prefix(VANILLA_PACKAGE) {
             Some(c) if c.ends_with("HorizontalDirectionalBlock") => {
                 class.replace("HorizontalDirectionalBlock", "GlazedTerracottaBlock")
+            }
+            Some(c) if c.ends_with(".DirectionalBlock") => {
+                class.replace("DirectionalBlock", "Block")
             }
             Some(c) if c.ends_with(".BaseRailBlock") => class.replace("BaseRailBlock", "RailBlock"),
             _ => class.to_owned(),
@@ -1401,6 +1406,9 @@ mod tests {
                 "m:bridge": block(&["m.Bridge", horizontal],
                     json!({"facing": ["north", "south"], "joined": ["false", "true"]}),
                     json!({"facing=north,joined=false": s(1.0), "facing=south,joined=true": s(1.0)})),
+                "m:post": block(&["m.Post", "net.minecraft.world.level.block.DirectionalBlock"],
+                    json!({"facing": ["north", "up"], "waterlogged": ["false", "true"]}),
+                    json!({"facing=north,waterlogged=false": s(3.0), "facing=up,waterlogged=true": s(3.0)})),
                 "m:bad": block(&["m.Bad", ore[0]], json!({"Mode": ["A"]}), json!({"Mode=A": s(3.0)})),
             },
             "items": {}
@@ -1433,6 +1441,17 @@ mod tests {
             json!({"joined": {"type": "boolean"}})
         );
         assert_eq!(bridge.properties["push_reaction"], "PUSH_PULL");
+        // Nor a plain directional one, which faces up and down too.
+        let post = facts.template("m:post", &any).unwrap();
+        assert_eq!(post.template, "minecraft:stone");
+        assert_eq!(
+            Value::Object(post.state_properties),
+            json!({"facing": {"type": "enum", "values": ["north", "up"]}, "waterlogged": {"type": "boolean"}})
+        );
+        assert_eq!(
+            Value::Object(post.default_state),
+            json!({"facing": "north", "waterlogged": "false"})
+        );
         // A name the content format cannot spell is still left out.
         assert_eq!(facts.template("m:bad", &any), None);
     }
