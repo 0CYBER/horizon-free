@@ -1,29 +1,7 @@
 use super::*;
-use crate::lan::{Joined, PlayerSender};
+use crate::lan::menu::tests::guest;
 use crate::save::read_dat;
-use horizon_protocol::packets::configuration::ClientInformation;
-use std::sync::{Arc, atomic::AtomicI32, mpsc};
-
-fn guest() -> Guest {
-    let (tx, _rx) = mpsc::channel();
-    Guest::new(
-        Joined {
-            conn: 2,
-            uuid: 2,
-            name: "Alex".into(),
-            properties: Vec::new(),
-            info: ClientInformation::new(8),
-            brand: "test".into(),
-            sender: PlayerSender::new(tx, Arc::default()),
-            latency: Arc::new(AtomicI32::new(0)),
-            address: "127.0.0.1:25565".parse().unwrap(),
-            expected: false,
-        },
-        2,
-        [0.0, 64.0, 0.0],
-        8,
-    )
-}
+use std::sync::Arc;
 
 /// An autosave of many players whose files land but one: each landed player gets its seal with
 /// its own census, in order, and the one whose file isn't on the disk gets none.
