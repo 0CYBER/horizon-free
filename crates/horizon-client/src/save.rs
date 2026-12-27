@@ -3759,6 +3759,20 @@ fn read_region_record(
     if let Some(backend) = backend {
         return backend.read_tag(folder, x, z);
     }
+    read_region_file(root, cache, folder, x, z, |record| {
+        record.nbt(Limits::saved())
+    })
+}
+
+/// [`read_region_record`] from the region file, read by `decode`.
+fn read_region_file(
+    root: &Path,
+    cache: &RegionCache,
+    folder: &str,
+    x: i32,
+    z: i32,
+    decode: impl FnOnce(ChunkRecord) -> std::io::Result<NamedTag>,
+) -> Result<Option<NamedTag>> {
     let chunk = ChunkPos::new(x, z);
     if cache
         .lock()
@@ -3772,7 +3786,7 @@ fn read_region_record(
     let Some(region) = cached_region(cache, key, &path, false)? else {
         return Ok(None);
     };
-    read_anvil_record(&region, chunk, |record| record.nbt(Limits::saved()))
+    read_anvil_record(&region, chunk, decode)
 }
 
 fn read_anvil_record(
@@ -4714,6 +4728,33 @@ impl SaveDir {
     /// fields that `load` does not decode (`blending_data`).
     pub fn raw_chunk(&self, x: i32, z: i32) -> Option<NamedTag> {
         self.read_record("region", x, z)
+    }
+    /// The structure starts of a saved chunk (`structures.starts`), as [`raw_chunk`](Self::raw_chunk)
+    /// has them. Resuming the chunks at the edge of a view asks this of every chunk within 8, so
+    /// the blocks, light and entities of a current record are read past, not decoded.
+    pub fn saved_starts(&self, x: i32, z: i32) -> Option<Compound> {
+        let written = self
+            .pending
+            .lock()
+            .is_ok_and(|pending| !pending.contains_key(&(Folder::Region, x, z)));
+        let mut root = None;
+        if written && self.backend.is_none() {
+            root = read_region_file(&self.root, &self.regions, "region", x, z, |record| {
+                record.nbt_entries(Limits::saved(), &["DataVersion", "structures"])
+            })
+            .ok()
+            .flatten()
+            // An older record's fixes read the whole of it.
+            .filter(|root| {
+                number(root.tag.get("DataVersion"))
+                    .is_some_and(|version| version >= i64::from(WORLD_DATA_VERSION))
+            });
+        }
+        let mut root = root.or_else(|| self.raw_chunk(x, z))?;
+        match root.tag.get_mut("structures")?.get_mut("starts")? {
+            Tag::Compound(starts) => Some(std::mem::take(starts)),
+            _ => None,
+        }
     }
     /// The references a saved chunk keeps for its structure start `name`
     /// (`StructureStart.getReferences`, saved as `references`): 0 for a chunk
@@ -8953,13 +8994,8 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
     type Worker = G::Worker;
     fn worker(&self) -> G::Worker {
         let save = self.save.clone();
-        self.inner.set_saved_starts(Arc::new(move |pos| {
-            let root = save.raw_chunk(pos.x, pos.z)?;
-            match root.tag.get("structures")?.get("starts")? {
-                Tag::Compound(starts) => Some(starts.clone()),
-                _ => None,
-            }
-        }));
+        self.inner
+            .set_saved_starts(Arc::new(move |pos| save.saved_starts(pos.x, pos.z)));
         self.inner.worker()
     }
     fn lod_sampler(self: Arc<Self>) -> Box<dyn crate::streaming::LodSampler> {

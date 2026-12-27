@@ -88,13 +88,44 @@ impl ChunkRecord {
     /// `RegionFileStorage.read`: the root read straight off the decompressing
     /// stream, so bytes after it, and a damaged stream past it, are never read.
     pub fn nbt(&self, limits: Limits) -> io::Result<NamedTag> {
+        self.decoded(limits, |bytes| {
+            nbt::read_named(bytes, limits).map(|(root, _)| root)
+        })
+    }
+    /// [`nbt`](Self::nbt) with only the root's entries named in `keys`; the others are read past
+    /// with the same checks, not built. It reads and refuses the same records.
+    pub fn nbt_entries(&self, limits: Limits, keys: &[&str]) -> io::Result<NamedTag> {
+        self.decoded(limits, |bytes| {
+            let Some(mut file) = nbt::Cursor::file(bytes, limits)? else {
+                return nbt::read_named(bytes, limits).map(|(root, _)| root);
+            };
+            let mut root = nbt::Compound::new();
+            while let Some((key, id)) = file.next_key()? {
+                match keys.iter().find(|name| key.is(name)) {
+                    Some(&name) => {
+                        root.insert(name.into(), file.tag(id, 1)?);
+                    }
+                    None => file.skip(id, 1)?,
+                }
+            }
+            Ok(NamedTag {
+                name: Default::default(),
+                tag: nbt::Tag::Compound(root),
+            })
+        })
+    }
+    fn decoded(
+        &self,
+        limits: Limits,
+        read: impl FnOnce(&[u8]) -> Result<NamedTag, nbt::Error>,
+    ) -> io::Result<NamedTag> {
         NBT_DECODE_BUFFER.with_borrow_mut(|bytes| {
             bytes.clear();
             let decoded = self
                 .compression
                 .decode_into(&self.compressed, limits.max_bytes, bytes);
-            let result = match nbt::read_named(bytes, limits) {
-                Ok((root, _)) => Ok(root),
+            let result = match read(bytes) {
+                Ok(root) => Ok(root),
                 Err(e) => Err(decoded.err().unwrap_or_else(|| invalid(e.to_string()))),
             };
             // The decoded bytes are no longer needed; do not retain a large

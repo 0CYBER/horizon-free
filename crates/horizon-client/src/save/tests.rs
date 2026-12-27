@@ -7957,3 +7957,68 @@ fn a_world_left_before_its_spawn_was_found_has_none() {
     let back = Level::read(world.path()).unwrap();
     assert_eq!(back.world_spawn, Some([-6, 78, -3]));
 }
+
+/// `saved_starts` is `structures.starts` of the whole record: of a current one read past its other
+/// entries, of an older one upgraded first, and of one still waiting for the disk.
+#[test]
+fn saved_starts_are_the_whole_records() {
+    use super::*;
+    let world = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(world.path().into(), LevelShape::OVERWORLD);
+    let record = |version: Option<i32>, structures: Option<Tag>| {
+        let mut root = Compound::new();
+        if let Some(version) = version {
+            root.insert("DataVersion".into(), Tag::Int(version));
+        }
+        if let Some(structures) = structures {
+            root.insert("structures".into(), structures);
+        }
+        root.insert("status".into(), Tag::String("minecraft:full".into()));
+        root.insert("sections".into(), Tag::List(Vec::new()));
+        NamedTag {
+            name: "".into(),
+            tag: Tag::Compound(root),
+        }
+    };
+    let start = Tag::compound([
+        ("id", Tag::String("minecraft:mineshaft".into())),
+        ("references", Tag::Int(2)),
+        ("Children", Tag::List(Vec::new())),
+    ]);
+    let structures = Tag::compound([
+        ("References", Tag::Compound(Compound::new())),
+        ("starts", Tag::compound([("minecraft:mineshaft", start)])),
+    ]);
+    let empty = Tag::compound([("starts", Tag::Compound(Compound::new()))]);
+    let whole = |x: i32| match save.raw_chunk(x, 0)?.tag.get("structures")?.get("starts")? {
+        Tag::Compound(starts) => Some(starts.clone()),
+        _ => None,
+    };
+    let current = WORLD_DATA_VERSION;
+    let records = [
+        record(Some(current), Some(structures.clone())),
+        record(Some(current), Some(empty)),
+        record(Some(current), None),
+        record(Some(current), Some(Tag::Int(1))),
+        record(Some(current - 1), Some(structures.clone())),
+        record(None, Some(structures.clone())),
+    ];
+    let count = records.len() as i32;
+    let records = (0..).map(|x| (x, 0)).zip(records.map(Some)).collect();
+    save.write_records("region", records, true).unwrap();
+    for x in 0..=count {
+        assert_eq!(save.saved_starts(x, 0), whole(x), "record {x}");
+    }
+    assert_eq!(save.saved_starts(0, 0).map(|starts| starts.len()), Some(1));
+    assert_eq!(save.saved_starts(1, 0).map(|starts| starts.len()), Some(0));
+    assert_eq!(save.saved_starts(4, 0).map(|starts| starts.len()), Some(1));
+    assert_eq!(save.saved_starts(count, 0), None);
+
+    // A newer record not yet in the region file is the one read.
+    let pending = Record::Tag(Arc::new(record(Some(current), Some(structures))));
+    save.pending
+        .lock()
+        .unwrap()
+        .insert((Folder::Region, 1, 0), (1, pending));
+    assert_eq!(save.saved_starts(1, 0).map(|starts| starts.len()), Some(1));
+}

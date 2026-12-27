@@ -1683,12 +1683,23 @@ impl ChunkGenerator for VanillaTerrain {
             chunk.terrain.min_y().max(column.min_y()),
             (chunk.terrain.min_y() + chunk.terrain.height()).min(column.max_y()),
         );
-        for y in lo..hi {
-            for z in 0..16 {
-                for x in 0..16 {
-                    let state = column.block(x, y, z);
-                    if chunk.block(bx + x, y, bz + z) != state {
-                        let _ = chunk.terrain.set_block_raw(bx + x, y, bz + z, state);
+        let mut states = [0u32; 4096];
+        for (section, bottom) in column.sections.iter().zip((column.min_y()..).step_by(16)) {
+            let whole = bottom >= lo && bottom + 16 <= hi;
+            if whole {
+                section.unpack(&mut states);
+                if chunk.terrain.fill_air_section(bottom, &states) {
+                    continue;
+                }
+            }
+            // Over generated terrain, or a section the level only covers in part.
+            for y in bottom.max(lo)..(bottom + 16).min(hi) {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let state = column.block(x, y, z);
+                        if chunk.block(bx + x, y, bz + z) != state {
+                            let _ = chunk.terrain.set_block_raw(bx + x, y, bz + z, state);
+                        }
                     }
                 }
             }

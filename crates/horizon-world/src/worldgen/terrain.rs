@@ -858,6 +858,34 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         }
         Ok(old)
     }
+    /// [`Self::set_block_raw`] for every block of the section starting at block `y`, in
+    /// [`Self::section_states`] order, when that section is still all air. False (and nothing
+    /// written) when it isn't, or when a state is outside the registry.
+    pub fn fill_air_section(&mut self, y: i32, states: &[u32; 4096]) -> bool {
+        let Some(index) = self.blocks.section_index(y).filter(|_| y & 15 == 0) else {
+            return false;
+        };
+        let air = self.blocks.air;
+        if self.blocks.sections[index].uniform_state() != Some(air) {
+            return false;
+        }
+        let Some(section) = BlockSection::from_states(states, air, self.blocks.registry) else {
+            return false;
+        };
+        let non_air = match section.packed_palette() {
+            Some((_, _, palette, counts)) => palette
+                .iter()
+                .zip(counts)
+                .filter(|&(&state, _)| !self.block_properties(state).is_air())
+                .map(|(_, &count)| count)
+                .sum(),
+            None if self.block_properties(BlockStateId(states[0])).is_air() => 0,
+            None => 4096,
+        };
+        self.blocks.sections[index] = section;
+        self.blocks.non_air[index] = non_air;
+        true
+    }
     /// `set_block_raw` for `len` blocks from `y` up, which all hold `old`.
     pub(crate) fn replace_run(
         &mut self,

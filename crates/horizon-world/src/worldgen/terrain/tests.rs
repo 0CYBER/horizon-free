@@ -586,3 +586,58 @@ fn terrain_blocks_dead_palette_slot_heightmap_prime_matches_scalar() {
         );
     }
 }
+
+#[test]
+fn fill_air_section_matches_single_writes() {
+    let registry = test_registry();
+    let chunk =
+        || TerrainChunk::new(ChunkPos::new(2, -1), -64, 384, &registry, Properties).unwrap();
+    let kinds = HeightmapType::ALL;
+    // Air alone, the other air alone, one solid state, and mixes of them.
+    for (what, pattern) in [
+        ("air", vec![0u32]),
+        ("void air", vec![1]),
+        ("stone", vec![2]),
+        ("airs", vec![0, 1, 1]),
+        ("no air", vec![2, 3]),
+        ("mixed", vec![2, 0, 3, 1, 2]),
+    ] {
+        let states: [u32; 4096] = std::array::from_fn(|i| pattern[(i / 3) % pattern.len()]);
+        let (mut filled, mut written) = (chunk(), chunk());
+        for y in [-64, 0, 304] {
+            assert!(filled.fill_air_section(y, &states), "{what} at {y}");
+            for (i, &state) in states.iter().enumerate() {
+                let i = i as i32;
+                written
+                    .set_block_raw(
+                        32 + (i & 15),
+                        y + (i >> 8),
+                        -16 + (i >> 4 & 15),
+                        BlockStateId(state),
+                    )
+                    .unwrap();
+            }
+        }
+        assert_eq!(filled.blocks.non_air, written.blocks.non_air, "{what}");
+        for (a, b) in filled.blocks.sections.iter().zip(&written.blocks.sections) {
+            assert_eq!(a.to_nbt().unwrap(), b.to_nbt().unwrap(), "{what}");
+        }
+        filled.prime_heightmaps(&kinds).unwrap();
+        written.prime_heightmaps(&kinds).unwrap();
+        for kind in kinds {
+            assert_eq!(
+                filled.heightmap(kind).unwrap().raw_data(),
+                written.heightmap(kind).unwrap().raw_data(),
+                "{what}: {kind:?}"
+            );
+        }
+    }
+    // Not over blocks, off a section's start, outside the chunk, or for an unknown state.
+    let mut taken = chunk();
+    taken.set_block_raw(32, 5, -16, BlockStateId(2)).unwrap();
+    assert!(!taken.fill_air_section(0, &[2; 4096]));
+    assert!(!taken.fill_air_section(8, &[2; 4096]));
+    assert!(!taken.fill_air_section(320, &[2; 4096]));
+    assert!(!taken.fill_air_section(16, &[4; 4096]));
+    assert_eq!(taken.block(32, 16, -16), BlockStateId(0));
+}

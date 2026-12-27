@@ -830,6 +830,65 @@ impl<'r> BlockSection<'r> {
             extra: None,
         })
     }
+    /// The section [`set`](Self::set) leaves after writing `states` in index order over a
+    /// section of `base` alone, built in one pass; `None` for a state outside the registry.
+    pub(crate) fn from_states(
+        states: &[u32; 4096],
+        base: BlockStateId,
+        registry: &'r BlockRegistry,
+    ) -> Option<Self> {
+        if states.iter().any(|&state| state as usize >= registry.len()) {
+            return None;
+        }
+        let first = states[0];
+        if states.iter().all(|&state| state == first) {
+            return Self::uniform(BlockStateId(first), registry).ok();
+        }
+        let mut palette = vec![base];
+        let mut counts = vec![0u16];
+        let mut ids = [0u32; 4096];
+        let (mut state, mut id) = (base.0, 0u32);
+        for (slot, &next) in ids.iter_mut().zip(states) {
+            if next != state {
+                state = next;
+                id = match palette.iter().position(|v| v.0 == next) {
+                    Some(id) => id as u32,
+                    None => {
+                        palette.push(BlockStateId(next));
+                        counts.push(0);
+                        palette.len() as u32 - 1
+                    }
+                };
+            }
+            *slot = id;
+            counts[id as usize] += 1;
+        }
+        let mut free = None;
+        if counts[0] == 0 {
+            // The last write took the last `base` block. A state new to the section takes over its
+            // slot; any other leaves the slot free.
+            let last = counts.len() - 1;
+            if counts[last] == 1 && ids[4095] as usize == last {
+                palette[0] = palette[last];
+                counts[0] = 1;
+                palette.pop();
+                counts.pop();
+                ids[4095] = 0;
+            } else {
+                free = Some(Box::new(vec![0]));
+            }
+        }
+        let storage = PackedStorage::pack_from(bits_for_palette(palette.len(), 4), &ids).ok()?;
+        Some(Self {
+            palette,
+            last: u32::MAX,
+            counts,
+            free,
+            storage: Some(Box::new(storage)),
+            registry,
+            extra: None,
+        })
+    }
     pub fn from_nbt(tag: &Tag, registry: &'r BlockRegistry) -> io::Result<Self> {
         let Tag::Compound(map) = tag else {
             return Err(invalid("palette container is not a compound"));

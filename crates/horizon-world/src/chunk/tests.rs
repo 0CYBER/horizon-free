@@ -1217,3 +1217,40 @@ fn paletted_container_to_nbt_4bit_fast_paths_match_baseline() {
     assert_eq!(biome.bits(), 4);
     assert_eq!(biome.to_nbt(), reference_to_nbt(&biome));
 }
+
+/// `from_states` against the writes it stands for, at every palette width, with and without `base`
+/// blocks left, and with a state first seen at the last block.
+#[test]
+fn from_states_matches_one_write_per_block() {
+    let registry = benchmark_registry(4100);
+    let base = BlockStateId(0);
+    for distinct in [1u32, 2, 3, 15, 16, 17, 33, 200, 257, 4096] {
+        for run in [1u32, 5, 700] {
+            for lowest in [0u32, 1] {
+                for last in [None, Some(0), Some(1), Some(4099)] {
+                    let mut states: [u32; 4096] = std::array::from_fn(|i| {
+                        lowest + (i as u32 / run).wrapping_mul(2654435761) % distinct
+                    });
+                    states[4095] = last.unwrap_or(states[4095]);
+                    let what = format!("{distinct} states, runs of {run}, from {lowest}, {last:?}");
+                    let mut reference = BlockSection::uniform(base, &registry).unwrap();
+                    for (index, &state) in states.iter().enumerate() {
+                        reference.set(index, BlockStateId(state)).unwrap();
+                    }
+                    // A cleared list and none are both empty.
+                    reference.free = reference.free.filter(|free| !free.is_empty());
+                    let mut section = BlockSection::from_states(&states, base, &registry).unwrap();
+                    assert_fields(&section, &reference, &what);
+                    for (index, state) in [(7, 4098), (4095, 0), (0, 2), (9, 4097)] {
+                        section.set(index, BlockStateId(state)).unwrap();
+                        reference.set(index, BlockStateId(state)).unwrap();
+                    }
+                    assert_fields(&section, &reference, &format!("{what}, written to"));
+                }
+            }
+        }
+    }
+    let mut states = [0u32; 4096];
+    states[12] = 4100;
+    assert!(BlockSection::from_states(&states, base, &registry).is_none());
+}
