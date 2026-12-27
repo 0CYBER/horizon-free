@@ -660,6 +660,8 @@ impl MeshSlab {
     }
 }
 
+type UploadPriority = std::cmp::Reverse<(u32, (i32, i32, i32))>;
+
 /// Section meshes queued for budgeted or frame-paced GPU upload, indexed by a
 /// compact 16-byte `(key, slot)` hash map backed by a swap-free chunked slab
 /// (`O(1)` dedup/membership without copying large `SectionMesh` values during
@@ -670,7 +672,7 @@ impl MeshSlab {
 pub struct PendingUploads {
     index: FxHashMap<(i32, i32, i32), u32>,
     slots: MeshSlab,
-    heap: BinaryHeap<std::cmp::Reverse<(u32, (i32, i32, i32))>>,
+    heap: BinaryHeap<UploadPriority>,
     origin: Option<((i32, i32), i32)>,
     chunks_revision: u64,
 }
@@ -832,60 +834,17 @@ impl PendingUploads {
         prune_existing: bool,
         spent: &mut Vec<((i32, i32, i32), SectionMesh)>,
     ) {
-        let origin_changed = self.origin != Some(origin);
-        if origin_changed {
-            // Pruning and rebuilding both scan every queued key; collect the
-            // survivors' heap entries during the prune scan (and the batch's
-            // new keys as they land) instead of scanning the map a second
-            // time to rebuild the heap.
-            let mut entries = std::mem::take(&mut self.heap).into_vec();
-            entries.clear();
-            let needed = self.index.len().saturating_add(uploads.len());
-            if entries.capacity() > 4096 && entries.capacity() > needed.saturating_mul(4) {
-                entries.shrink_to(needed.max(256));
-            }
-            entries.reserve(needed);
-            if !self.index.is_empty() {
-                let slots = &mut self.slots;
-                self.index.retain(|&k, &mut slot| {
-                    if loaded(&k) {
-                        entries.push(std::cmp::Reverse((section_distance_sq(origin, k), k)));
-                        true
-                    } else {
-                        if let Some(mesh) = slots.take(slot) {
-                            spent.push((k, mesh));
-                        }
-                        false
-                    }
-                });
-            }
-            for (key, mesh) in uploads {
-                if loaded(&key) {
-                    match self.index.entry(key) {
-                        std::collections::hash_map::Entry::Occupied(entry) => {
-                            if let Some(old) = self.slots.replace(*entry.get(), mesh) {
-                                spent.push((key, old));
-                            }
-                        }
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let slot = self.slots.insert(mesh);
-                            entry.insert(slot);
-                            entries
-                                .push(std::cmp::Reverse((section_distance_sq(origin, key), key)));
-                        }
-                    }
-                } else {
-                    spent.push((key, mesh));
-                }
-            }
-            self.origin = Some(origin);
-            self.heap = BinaryHeap::from(entries);
-            return;
-        }
-        if prune_existing && !self.index.is_empty() {
+        // When the origin moves, build the new heap during the prune and
+        // insert passes so we never have to scan the surviving keys again.
+        let mut rebuild = (self.origin != Some(origin))
+            .then(|| self.take_heap_storage(self.index.len().saturating_add(uploads.len())));
+        if (rebuild.is_some() || prune_existing) && !self.index.is_empty() {
             let slots = &mut self.slots;
             self.index.retain(|&k, &mut slot| {
                 if loaded(&k) {
+                    if let Some(entries) = &mut rebuild {
+                        entries.push(std::cmp::Reverse((section_distance_sq(origin, k), k)));
+                    }
                     true
                 } else {
                     if let Some(mesh) = slots.take(slot) {
@@ -896,25 +855,34 @@ impl PendingUploads {
             });
         }
         for (key, mesh) in uploads {
-            if loaded(&key) {
-                match self.index.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(entry) => {
-                        if let Some(old) = self.slots.replace(*entry.get(), mesh) {
-                            spent.push((key, old));
-                        }
-                    }
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        let slot = self.slots.insert(mesh);
-                        entry.insert(slot);
-                        self.heap
-                            .push(std::cmp::Reverse((section_distance_sq(origin, key), key)));
+            if !loaded(&key) {
+                spent.push((key, mesh));
+                continue;
+            }
+            match self.index.entry(key) {
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    if let Some(old) = self.slots.replace(*entry.get(), mesh) {
+                        spent.push((key, old));
                     }
                 }
-            } else {
-                spent.push((key, mesh));
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let slot = self.slots.insert(mesh);
+                    entry.insert(slot);
+                    let priority = std::cmp::Reverse((section_distance_sq(origin, key), key));
+                    if let Some(entries) = &mut rebuild {
+                        entries.push(priority);
+                    } else {
+                        self.heap.push(priority);
+                    }
+                }
             }
         }
-        self.maybe_compact_heap();
+        if let Some(entries) = rebuild {
+            self.origin = Some(origin);
+            self.heap = BinaryHeap::from(entries);
+        } else {
+            self.maybe_compact_heap();
+        }
     }
 
     /// Return the nearest live queued section and its mesh without removing it,
@@ -946,14 +914,19 @@ impl PendingUploads {
         None
     }
 
-    fn rebuild_heap(&mut self, origin: ((i32, i32), i32)) {
-        self.origin = Some(origin);
+    fn take_heap_storage(&mut self, needed: usize) -> Vec<UploadPriority> {
         let mut entries = std::mem::take(&mut self.heap).into_vec();
         entries.clear();
-        if entries.capacity() > 4096 && entries.capacity() > self.index.len().saturating_mul(4) {
-            entries.shrink_to(self.index.len().max(256));
+        if entries.capacity() > 4096 && entries.capacity() > needed.saturating_mul(4) {
+            entries.shrink_to(needed.max(256));
         }
-        entries.reserve(self.index.len());
+        entries.reserve(needed);
+        entries
+    }
+
+    fn rebuild_heap(&mut self, origin: ((i32, i32), i32)) {
+        self.origin = Some(origin);
+        let mut entries = self.take_heap_storage(self.index.len());
         entries.extend(
             self.index
                 .keys()
