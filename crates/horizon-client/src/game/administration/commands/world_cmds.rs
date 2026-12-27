@@ -1438,10 +1438,8 @@ impl Game<'_> {
 
     // ---- /attribute ---------------------------------------------------------------------
 
-    /// The attribute id without `minecraft:`, as the attribute map names it.
     fn attribute_description(attribute: &str) -> Text {
-        let short = attribute.trim_start_matches("minecraft:");
-        Text::translate(&format!("attribute.name.{short}"), &[])
+        Text::translate(&attribute_translation_key(attribute), &[])
     }
     /// Read arms follow `AttributeCommand.getAttributeValue` and
     /// `AttributeCommand.getAttributeModifier`: effective values include modeled
@@ -2969,9 +2967,30 @@ mod allay_owner_damage_tests {
     }
 }
 
+/// `attribute.name.<path>` for a vanilla attribute, `attribute.name.<ns>.<path>`
+/// for a mod's (`Registrar::declare_attribute`).
+fn attribute_translation_key(attribute: &str) -> String {
+    let short = attribute.trim_start_matches("minecraft:");
+    format!("attribute.name.{}", short.replace(':', "."))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{look_at, spread_position_safe, take_new_reinforcements};
+    use super::{
+        attribute_translation_key, look_at, spread_position_safe, take_new_reinforcements,
+    };
+
+    #[test]
+    fn attribute_translation_keys_drop_minecraft_and_dot_mod_namespaces() {
+        assert_eq!(
+            attribute_translation_key("minecraft:max_health"),
+            "attribute.name.max_health"
+        );
+        assert_eq!(
+            attribute_translation_key("mymod:spell_power"),
+            "attribute.name.mymod.spell_power"
+        );
+    }
     use horizon_client::mobs::{MobEvent, Who};
     use horizon_gameplay::commands::sound::playsound_placement;
 

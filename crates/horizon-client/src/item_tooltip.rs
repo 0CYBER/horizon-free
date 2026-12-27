@@ -52,7 +52,12 @@ fn modifier_line(
     display: Display,
 ) -> Option<String> {
     let text = |key: &str| translate(key).unwrap_or_else(|| key.to_owned());
-    let name = || crate::text::Text::literal(text(&format!("attribute.name.{attribute}")));
+    let name = || {
+        crate::text::Text::literal(text(&format!(
+            "attribute.name.{}",
+            attribute.replace(':', ".")
+        )))
+    };
     if display == Display::Boolean {
         let state = if amount.is_nan() {
             "invalid"
@@ -2836,9 +2841,9 @@ mod tests {
                     "attribute.modifier.equals.0" => "%s %s",
                     "horizon.attribute.modifier.enabled" => "%s: Enabled",
                     "horizon.attribute.modifier.disabled" => "%s: Disabled",
-                    "attribute.name.mymod:swim" => "Swim Speed",
-                    "attribute.name.mymod:glide" => "Gliding",
-                    "attribute.name.mymod:mana" => "Mana",
+                    "attribute.name.mymod.swim" => "Swim Speed",
+                    "attribute.name.mymod.glide" => "Gliding",
+                    "attribute.name.mymod.mana" => "Mana",
                     _ => return None,
                 }
                 .to_owned(),
@@ -2899,8 +2904,8 @@ mod tests {
                     "horizon.attribute.modifier.disabled" => "%s: Disabled",
                     "horizon.attribute.modifier.enabled" => "%s: Enabled",
                     "horizon.attribute.modifier.invalid" => "%s: not valid",
-                    "attribute.name.mymod:swim" => "Swim Speed",
-                    "attribute.name.mymod:glide" => "Gliding",
+                    "attribute.name.mymod.swim" => "Swim Speed",
+                    "attribute.name.mymod.glide" => "Gliding",
                     _ => return None,
                 }
                 .to_owned(),
@@ -2969,8 +2974,8 @@ mod tests {
                     "attribute.modifier.plus.0" => "+%s %s",
                     "attribute.modifier.plus.1" => "+%s%% %s",
                     "horizon.attribute.modifier.disabled" => "%s: Disabled",
-                    "attribute.name.mymod:swim" => "Swim Speed",
-                    "attribute.name.mymod:glide" => "Gliding",
+                    "attribute.name.mymod.swim" => "Swim Speed",
+                    "attribute.name.mymod.glide" => "Gliding",
                     _ => return None,
                 }
                 .to_owned(),
