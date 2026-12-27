@@ -335,14 +335,32 @@ fn handle(shared: &Arc<Shared>, address: SocketAddr, request: &Request) -> Respo
     api::route(shared, request)
 }
 
+#[must_use]
+pub struct Panel {
+    shared: Arc<Shared>,
+    _listener: http::Listener,
+}
+
+impl Drop for Panel {
+    fn drop(&mut self) {
+        self.shared.panel.lock().unwrap().address = None;
+    }
+}
+
 /// Starts the panel on `address`.
-pub fn start(shared: Arc<Shared>, address: SocketAddr) -> Result<(), String> {
+pub fn start(shared: Arc<Shared>, address: SocketAddr) -> Result<Panel, String> {
     let listener = TcpListener::bind(address).map_err(|e| e.to_string())?;
-    shared.panel.lock().unwrap().address = Some(address);
-    http::serve(listener, move |request| {
-        secure(handle(&shared, address, request))
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let served = shared.clone();
+    let listener = http::serve(listener, move |request| {
+        secure(handle(&served, address, request))
     })
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    shared.panel.lock().unwrap().address = Some(address);
+    Ok(Panel {
+        shared,
+        _listener: listener,
+    })
 }
 
 #[cfg(test)]
@@ -502,7 +520,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        start(shared.clone(), address).unwrap();
+        let _panel = start(shared.clone(), address).unwrap();
         let host = format!("Host: {address}\r\n");
         let get = |path: &str, extra: &str| {
             send(
@@ -584,7 +602,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        start(shared.clone(), address).unwrap();
+        let _panel = start(shared.clone(), address).unwrap();
         let request = |method: &str, path: &str, extra: &str| {
             send(
                 address,

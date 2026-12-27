@@ -453,7 +453,8 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let served = shared.clone();
-        crate::http::serve(listener, move |request| route(&served, request)).unwrap();
+        let _listener =
+            crate::http::serve(listener, move |request| route(&served, request)).unwrap();
         let mut stream = std::net::TcpStream::connect(address).unwrap();
         write!(
             stream,

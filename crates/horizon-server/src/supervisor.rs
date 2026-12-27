@@ -340,24 +340,33 @@ pub fn run(dir: &Path) -> Result<(), String> {
     }
     crate::rcon::start(shared.clone())?;
     crate::query::start(shared.clone())?;
-    match config.panel.address() {
+    let _panel = match config.panel.address() {
         Ok(Some(address)) => match crate::panel::start(shared.clone(), address) {
-            Ok(()) => note(
-                &shared,
-                "INFO",
-                &format!(
-                    "Web panel on http://{address} (`horizon-server panel` prints a login link)"
-                ),
-            ),
-            Err(e) => note(
-                &shared,
-                "WARN",
-                &format!("The web panel can't listen on {address}: {e}"),
-            ),
+            Ok(panel) => {
+                note(
+                    &shared,
+                    "INFO",
+                    &format!(
+                        "Web panel on http://{address} (`horizon-server panel` prints a login link)"
+                    ),
+                );
+                Some(panel)
+            }
+            Err(e) => {
+                note(
+                    &shared,
+                    "WARN",
+                    &format!("The web panel can't listen on {address}: {e}"),
+                );
+                None
+            }
         },
-        Ok(None) => {}
-        Err(e) => note(&shared, "WARN", &e),
-    }
+        Ok(None) => None,
+        Err(e) => {
+            note(&shared, "WARN", &e);
+            None
+        }
+    };
     sample(shared.clone());
     crate::events::poll_game(shared.clone());
     crate::discord::start(shared.clone(), config.discord.clone());

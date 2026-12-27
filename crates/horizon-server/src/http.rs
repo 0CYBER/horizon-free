@@ -315,20 +315,36 @@ fn finish_tls(
     stream.sock.flush()
 }
 
-/// Serves `handle` on `listener` until the process ends, a thread per connection.
+/// Only the accept loop is joined. Existing requests (including event streams) own their sockets.
+#[must_use]
+pub struct Listener {
+    stop: std::sync::mpsc::Sender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Serves `handle` while the returned guard lives, a thread per connection.
 pub fn serve(
     listener: TcpListener,
     handle: impl Fn(&Request) -> Response + Send + Sync + 'static,
-) -> std::io::Result<()> {
+) -> std::io::Result<Listener> {
     serve_with_tls(listener, None, WRITE_TIMEOUT, handle)
 }
 
-/// Serves `handle` over TLS on `listener` until the process ends, a thread per connection.
+/// Like [`serve`], over TLS.
 pub fn serve_tls(
     listener: TcpListener,
     tls: Arc<rustls::ServerConfig>,
     handle: impl Fn(&Request) -> Response + Send + Sync + 'static,
-) -> std::io::Result<()> {
+) -> std::io::Result<Listener> {
     serve_with_tls(listener, Some(tls), WRITE_TIMEOUT, handle)
 }
 
@@ -338,13 +354,29 @@ fn serve_with_tls(
     tls: Option<Arc<rustls::ServerConfig>>,
     write_timeout: Duration,
     handle: impl Fn(&Request) -> Response + Send + Sync + 'static,
-) -> std::io::Result<()> {
-    let handle = std::sync::Arc::new(handle);
-    std::thread::Builder::new()
+) -> std::io::Result<Listener> {
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError, channel};
+
+    listener.set_nonblocking(true)?;
+    let handle = Arc::new(handle);
+    let (stop, shutdown) = channel();
+    let thread = std::thread::Builder::new()
         .name("api".into())
         .spawn(move || {
-            let open = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for stream in listener.incoming().flatten() {
+            let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            while shutdown.try_recv() == Err(TryRecvError::Empty) {
+                let Ok((stream, _)) = listener.accept() else {
+                    if shutdown.recv_timeout(Duration::from_millis(10))
+                        != Err(RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                    continue;
+                };
+                // On some platforms accepted sockets inherit the listener's nonblocking flag.
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 let Some(slot) = Slot::take(&open, MAX_OPEN) else {
                     continue;
                 };
@@ -388,7 +420,10 @@ fn serve_with_tls(
                     });
             }
         })?;
-    Ok(())
+    Ok(Listener {
+        stop,
+        thread: Some(thread),
+    })
 }
 
 /// A client connection to the control API, plain TCP or TLS pinned by SHA-256 fingerprint.
@@ -539,7 +574,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let (done, finished) = std::sync::mpsc::channel();
         let done = std::sync::Mutex::new(done);
-        serve_with_tls(listener, None, Duration::from_millis(300), move |_| {
+        let _listener = serve_with_tls(listener, None, Duration::from_millis(300), move |_| {
             let done = done.lock().unwrap().clone();
             let mut response = Response::text(200, "application/octet-stream", "");
             response.stream = Some(Box::new(move |stream| {
@@ -568,7 +603,7 @@ mod tests {
     fn round_trip() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        serve(listener, |r| {
+        let _listener = serve(listener, |r| {
             Response::json(
                 200,
                 &serde_json::json!({
@@ -604,7 +639,7 @@ mod tests {
     fn a_line_past_the_limit_is_a_400() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        serve(listener, |_| Response::text(200, "text/plain", "ok")).unwrap();
+        let _listener = serve(listener, |_| Response::text(200, "text/plain", "ok")).unwrap();
         let mut stream = TcpStream::connect(address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
