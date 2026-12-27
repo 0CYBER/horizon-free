@@ -272,6 +272,11 @@ pub(super) struct Running {
     gains: Vec<(Key, Vec<Tag>, Vec<Tag>)>,
     /// Whole records whose own write failed, by their place in the queue: the edits were made to those.
     older: HashMap<Key, u64>,
+    originals: HashMap<Key, Arc<Vec<Tag>>>,
+    /// With a fallback in play we need the last successful version of each
+    /// record across both phases, even if its own loss was the final write.
+    written: HashMap<Key, Record>,
+    complete: Vec<Key>,
     failed: Option<String>,
     held: HashSet<Uuid>,
 }
@@ -283,6 +288,9 @@ impl Running {
             job,
             gains: Vec::new(),
             older: HashMap::new(),
+            originals: HashMap::new(),
+            written: HashMap::new(),
+            complete: Vec::new(),
             failed: None,
             held: HashSet::new(),
         }
@@ -346,9 +354,20 @@ impl Running {
                 }
             }
         }
-        let mut failed = write_entity_records(target, self.registered.sequence, &losses);
+        let failures = write_entity_records(
+            target,
+            self.registered.sequence,
+            &losses,
+            !self.originals.is_empty(),
+        );
+        let mut failed = failures.records;
         for key in failed.keys() {
             held.extend(&removals[key]);
+            if let Some(old) = self.originals.get(key) {
+                for tree in old.iter() {
+                    tree_uuids(tree, &mut held);
+                }
+            }
         }
         self.held = held;
         let more: HashSet<Key> = self.gains.iter().map(|(key, _, _)| *key).collect();
@@ -361,8 +380,10 @@ impl Running {
         if self.gains.len() < gains {
             self.wait();
         }
-        let whole = (losses.iter().map(|(key, _)| *key)).filter(|key| !more.contains(key));
-        self.on_disk(target, whole.collect(), &failed);
+        let whole = (losses.iter().map(|(key, _)| *key))
+            .filter(|key| !more.contains(key))
+            .collect();
+        self.wrote(target, losses, whole, &failed);
         let mut edits = target.edits.lock().unwrap_or_else(|e| e.into_inner());
         for (key, entities) in owed {
             // Tried again by the next job; nothing in this one waits for it.
@@ -407,6 +428,26 @@ impl Running {
         alone
     }
 
+    fn wrote(
+        &mut self,
+        target: &Target<'_>,
+        records: Vec<(Key, Record)>,
+        whole: Vec<Key>,
+        failed: &HashMap<Key, String>,
+    ) {
+        if self.originals.is_empty() {
+            self.on_disk(target, whole, failed);
+            return;
+        }
+        self.written.extend(
+            records
+                .into_iter()
+                .filter(|(key, _)| !failed.contains_key(key)),
+        );
+        self.complete
+            .extend(whole.into_iter().filter(|key| !failed.contains_key(key)));
+    }
+
     /// The records of `keys` are as this job leaves them, but for the `failed` ones.
     fn on_disk(&mut self, target: &Target<'_>, keys: Vec<Key>, failed: &HashMap<Key, String>) {
         for key in keys.into_iter().filter(|key| !failed.contains_key(key)) {
@@ -424,7 +465,12 @@ impl Running {
         let older = (target.queue.lock().unwrap_or_else(|e| e.into_inner()))
             .get(&record)
             .filter(|(sequence, _)| *sequence < self.registered.sequence)
-            .map(|(sequence, record)| (*sequence, record.tag()));
+            .map(|(sequence, record)| {
+                if let Record::Limbo(_, old) = record {
+                    self.originals.insert(key, old.clone());
+                }
+                (*sequence, record.tag())
+            });
         if let Some((sequence, record)) = older {
             // It is still there although its turn is over: its write failed.
             self.older.insert(key, sequence);
@@ -451,10 +497,52 @@ impl Running {
             if whole.len() < gains.len() {
                 self.wait();
             }
-            let failed = write_entity_records(target, self.registered.sequence, &gains);
-            self.on_disk(target, whole, &failed);
+            let failed = write_entity_records(
+                target,
+                self.registered.sequence,
+                &gains,
+                !self.originals.is_empty(),
+            )
+            .records;
+            self.wrote(target, gains, whole, &failed);
             self.go_on(failed.into_values().next().map_or(Ok(()), Err))
         });
+        if !self.originals.is_empty() {
+            // A transfer can move on from a refused destination to a third
+            // file. Account for gains skipped or held back as well as errors.
+            for (key, old) in self.originals.drain() {
+                if let Some(record) = self.written.get_mut(&key) {
+                    *record = Record::Limbo(record.tag(), old);
+                }
+            }
+            let added = self
+                .registered
+                .chunks
+                .values()
+                .flat_map(|(_, got)| got.iter().copied());
+            let mut failed = WriteFailures {
+                whole_files: true,
+                ..Default::default()
+            };
+            restore_transfers(
+                target,
+                None,
+                self.written.iter().map(|(key, record)| (*key, record)),
+                added,
+                &mut failed,
+            );
+            let complete = std::mem::take(&mut self.complete);
+            self.on_disk(target, complete, &failed.records);
+            // A refused whole record picked up by owed() can wait for the
+            // next job. It must not fail unrelated edits that reached disk.
+            if let Some((_, error)) = failed
+                .records
+                .into_iter()
+                .find(|(key, _)| self.registered.chunks.contains_key(key))
+            {
+                self.failed.get_or_insert(error);
+            }
+        }
         let Self {
             registered,
             mut job,
@@ -473,21 +561,60 @@ fn tree_uuids(tag: &Tag, out: &mut HashSet<Uuid>) {
     crate::entity_nbt::riders(tag).for_each(|rider| tree_uuids(rider, out));
 }
 
+impl Record {
+    /// A later merge may have seen only the pending trees. Preserve the
+    /// earlier ones too, without keeping two versions of the same entity.
+    pub(super) fn inherit_originals(self, prior: &Arc<Vec<Tag>>) -> Self {
+        let Self::Limbo(tag, mut old) = self else {
+            return Self::Limbo(self.tag(), prior.clone());
+        };
+        let mut seen = HashSet::new();
+        for tree in old.iter() {
+            tree_uuids(tree, &mut seen);
+        }
+        let trees = Arc::make_mut(&mut old);
+        for tree in prior.iter() {
+            let root = filter_tree(
+                tree.clone(),
+                &mut |id| id.is_some_and(|id| seen.insert(id)),
+                trees,
+                &mut Vec::new(),
+            );
+            trees.extend(root);
+        }
+        Self::Limbo(tag, old)
+    }
+}
+
 /// `tag` without the entities in `gone`, which go to `out`. What rode one of them goes to `freed`: it is still in the
 /// chunk.
 fn without(
-    mut tag: Tag,
+    tag: Tag,
     gone: &HashSet<Uuid>,
     freed: &mut Vec<Tag>,
     out: &mut Vec<Tag>,
 ) -> Option<Tag> {
-    let leaves = crate::entity_nbt::uuid(&tag).is_some_and(|uuid| gone.contains(&uuid));
+    filter_tree(
+        tag,
+        &mut |uuid| uuid.is_none_or(|id| !gone.contains(&id)),
+        freed,
+        out,
+    )
+}
+
+fn filter_tree(
+    mut tag: Tag,
+    keep: &mut impl FnMut(Option<Uuid>) -> bool,
+    freed: &mut Vec<Tag>,
+    out: &mut Vec<Tag>,
+) -> Option<Tag> {
+    let leaves = !keep(crate::entity_nbt::uuid(&tag));
     for &key in crate::entity_nbt::rider_keys(&tag) {
         if let Tag::Compound(fields) = &mut tag
             && let Some(Tag::List(list)) = fields.remove(&key.into())
         {
             let riders: Vec<Tag> = (list.into_iter())
-                .filter_map(|rider| without(rider, gone, freed, out))
+                .filter_map(|rider| filter_tree(rider, keep, freed, out))
                 .collect();
             if leaves {
                 freed.extend(riders);
@@ -608,14 +735,133 @@ fn stored_entities(target: &Target<'_>, (x, z): (i32, i32)) -> Result<Vec<Tag>> 
     })
 }
 
+/// A failed destination has no copy of a moved entity. Put only those entities back
+/// alongside the source's new arrivals. Keep both intended records pending so a retry
+/// removes the fallback as well. A successful transfer needs no cleanup write.
+pub(super) fn restore_transfers<'a>(
+    target: &Target<'_>,
+    backend: Option<&dyn Backend>,
+    records: impl Iterator<Item = (Key, &'a Record)> + Clone,
+    added: impl Iterator<Item = Uuid>,
+    failures: &mut WriteFailures,
+) {
+    if !records
+        .clone()
+        .any(|(_, record)| matches!(record, Record::Limbo(..)))
+    {
+        return;
+    }
+    // An empty barrier job can retry the source before the failed additions
+    // are resubmitted. Those UUIDs still need their fallback during the gap.
+    let edits = target
+        .edits
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unwritten();
+    let mut missing: HashSet<_> = edits.into_values().flatten().chain(added).collect();
+    // A reloaded source can be saved on its own while the destination is
+    // still waiting in the rejected queue. This batch wins for keys it covers.
+    let refused = target.outstanding.refused_snapshots(target.queue);
+    if failures.records.is_empty() && refused.is_empty() && missing.is_empty() {
+        return;
+    }
+    if !refused.is_empty() {
+        let current: HashSet<_> = records.clone().map(|(key, _)| key).collect();
+        for (key, record) in refused {
+            if !current.contains(&key)
+                && let Some(tag) = record.tag()
+                && let Some(Tag::List(entities)) = tag.tag.get("Entities")
+            {
+                for tree in entities {
+                    tree_uuids(tree, &mut missing);
+                }
+            }
+        }
+    }
+    // A repaired column can retain a stored copy of an entity that is also
+    // in the failed record. Never restore one that was written successfully.
+    let mut saved = HashSet::new();
+    for (key, record) in records.clone() {
+        if let Some(tag) = record.tag()
+            && let Some(Tag::List(entities)) = tag.tag.get("Entities")
+        {
+            let ids = if failures.records.contains_key(&key) {
+                &mut missing
+            } else {
+                &mut saved
+            };
+            for tree in entities {
+                tree_uuids(tree, ids);
+            }
+        }
+    }
+    missing.retain(|uuid| !saved.contains(uuid));
+    let mut restore = Vec::new();
+    for (key, record) in records {
+        let Record::Limbo(full, old) = record else {
+            continue;
+        };
+        if failures.records.contains_key(&key) {
+            continue;
+        }
+        let mut moved = Vec::new();
+        for tree in old.iter() {
+            if missing.is_empty() {
+                break;
+            }
+            let root = filter_tree(
+                tree.clone(),
+                &mut |uuid| uuid.is_some_and(|id| missing.remove(&id)),
+                &mut moved,
+                &mut Vec::new(),
+            );
+            moved.extend(root);
+        }
+        if !moved.is_empty() {
+            let mut entities = match full {
+                Some(tag) => {
+                    let Some(entities) = record_entities(&tag.tag) else {
+                        continue;
+                    };
+                    entities
+                }
+                None => Vec::new(),
+            };
+            entities.extend(moved);
+            restore.push((key, record_of(key, entities)));
+        }
+    }
+    let batch: Vec<_> = restore.iter().map(|(key, record)| (*key, record)).collect();
+    write_region_batch(
+        target.root,
+        target.cache,
+        "entities",
+        backend,
+        &batch,
+        failures,
+    );
+    for (key, _) in restore {
+        if !failures.records.contains_key(&key) {
+            target
+                .records
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key);
+            failures.deferred.insert(key);
+            failures.reject("entities", key, "waiting for a moved entity's destination");
+        }
+    }
+}
+
 /// Gives back the chunks whose record is not on the disk, with why.
 fn write_entity_records(
     target: &Target<'_>,
     sequence: u64,
     records: &[(Key, Record)],
-) -> HashMap<Key, String> {
+    transfers: bool,
+) -> WriteFailures {
     if records.is_empty() {
-        return HashMap::new();
+        return WriteFailures::default();
     }
     let mut failures = WriteFailures {
         whole_files: true,
@@ -650,7 +896,9 @@ fn write_entity_records(
         &batch,
         &mut failures,
     );
-    if let Some(error) = failures.batch.take() {
+    // Recovery needs the per-file result, including successful writes in
+    // other regions. Never discard that information before the gain phase.
+    if !transfers && let Some(error) = failures.batch.take() {
         failures.fail(records.iter().map(|(key, _)| *key), error);
     }
     // A newer whole record marks itself present at registration. Keep its
@@ -661,7 +909,7 @@ fn write_entity_records(
         if failures.records.contains_key(key) {
             continue;
         }
-        if matches!(record, Record::Delete) {
+        if record.deletes() {
             if pending
                 .get(&(Folder::Entities, key.0, key.1))
                 .is_none_or(|(at, _)| *at < sequence)
@@ -672,7 +920,7 @@ fn write_entity_records(
             present.insert(*key);
         }
     }
-    failures.records
+    failures
 }
 
 impl SaveDir {

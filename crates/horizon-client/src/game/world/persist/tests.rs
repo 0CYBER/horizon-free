@@ -1436,6 +1436,7 @@ fn a_discarded_failure_after_a_limbo_merge_does_not_skip_the_save() {
         &HashSet::new(),
         |(x, z)| save.try_load_entities(x, z),
         |_| false,
+        &mut HashMap::new(),
     );
     assert!(failed.is_empty());
     discard_failed_read(&save, &save.root.join("entities/r.0.0.mca"));

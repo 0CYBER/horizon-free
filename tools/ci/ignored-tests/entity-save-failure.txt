@@ -1,0 +1,2 @@
+horizon-client game::region_entities_tests::failed_destination_keeps_the_moved_entity_in_the_unloaded_source lib daily resources
+horizon-client game::region_entities_tests::a_fallback_item_counts_once_when_a_terminal_save_succeeds_after_reopening lib daily resources

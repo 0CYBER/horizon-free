@@ -7,6 +7,11 @@ use std::collections::{HashMap, HashSet};
 
 type Uuids = FxHashSet<[i32; 4]>;
 
+fn overlaps(tree: &Tag, written: &Uuids) -> bool {
+    entity_nbt::uuid(tree).is_some_and(|id| written.contains(&id))
+        || entity_nbt::riders(tree).any(|rider| overlaps(rider, written))
+}
+
 /// Merge stored trees into the selected columns. Match held columns against their
 /// own live trees and unloaded columns against the batch. Drop and return unreadable keys.
 ///
@@ -18,6 +23,7 @@ pub(super) fn merge(
     held: &HashSet<ChunkKey>,
     mut read: impl FnMut(ChunkKey) -> Result<Vec<Tag>>,
     skipped: impl Fn(ChunkKey) -> bool,
+    originals: &mut HashMap<ChunkKey, Vec<Tag>>,
 ) -> Vec<ChunkKey> {
     let mut stored: HashMap<ChunkKey, Vec<Tag>> = HashMap::new();
     let mut unread = Vec::new();
@@ -62,6 +68,11 @@ pub(super) fn merge(
                 }
                 without(record, &local)
             } else {
+                for tree in &record {
+                    if overlaps(tree, &written) {
+                        originals.entry(*key).or_default().push(tree.clone());
+                    }
+                }
                 without(record, &written)
             };
             merged.append(tags);
@@ -267,6 +278,7 @@ mod tests {
                 Ok(disk.get(&key).cloned().unwrap_or_default())
             },
             |key| broken == Some(key),
+            &mut HashMap::new(),
         );
         disk.extend(chunks.into_iter().filter(|(key, _)| broken != Some(*key)));
         disk
@@ -283,6 +295,7 @@ mod tests {
             &HashSet::from([B]),
             |key| Ok(if key == A { vec![cow.clone()] } else { vec![] }),
             |_| false,
+            &mut HashMap::new(),
         );
         assert!(failed.is_empty());
         assert_eq!(chunks[0], (A, vec![cow, horse]));
