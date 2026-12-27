@@ -269,7 +269,7 @@ def hosts(content):
         host = host.lower().rstrip(".")
         if "." not in host and ":" not in host:
             continue
-        if PLACEHOLDER.search(host) or ".example." in host or ip_skipped(host):
+        if PLACEHOLDER.search(host) or ip_skipped(host):
             continue
         out.append(host)
     return out

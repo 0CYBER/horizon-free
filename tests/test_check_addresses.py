@@ -70,6 +70,10 @@ class HostsTests(unittest.TestCase):
                      "https://map.example.net", "http://192.0.2.7:8100", "vertex.xyz * 2.0"]:
             self.assertEqual(check_addresses.hosts(text), [], text)
 
+    def test_a_real_domain_that_contains_example_is_not_a_placeholder(self):
+        self.assertEqual(check_addresses.hosts("https://x.example.evil.com/"), ["x.example.evil.com"])
+        self.assertEqual(check_addresses.hosts("https://map.example.com/"), [])
+
     def test_public_ip_in_a_url_counts(self):
         self.assertEqual(check_addresses.hosts("http://8.8.8.8/"), ["8.8.8.8"])
 
