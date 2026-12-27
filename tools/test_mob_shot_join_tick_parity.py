@@ -16,13 +16,14 @@ spread both draw from their random is not compared. vanilla's transcript is the 
 import math
 import re
 import sys
-import time
 
 try:
     from . import test_locator_bar_parity as locator
+    from .frozen_server_steps import force_load, freeze, step
     from .test_dedicated_server_parity import Server
 except ImportError:
     import test_locator_bar_parity as locator
+    from frozen_server_steps import force_load, freeze, step
     from test_dedicated_server_parity import Server
 
 NAME = 'mob-shot-join-tick-parity'
@@ -52,11 +53,8 @@ def run(label, command, world, build):
     lines = []
     try:
         server.wait_for(r'Done \(', timeout=600)
-        server.console('tick freeze')
-        server.console('forceload add 0 0 47 15')
-        server.console('say READY')
-        server.wait_for(r'READY', timeout=120)
-        time.sleep(3)
+        freeze(server)
+        force_load(server, 47, 15)
         for command_line in SETUP:
             server.console(command_line)
         seen_shots = 0
@@ -65,8 +63,7 @@ def run(label, command, world, build):
         for tick in range(1, MAX_TICKS + 1):
             if tick == 20:
                 server.console('setblock 39 -60 4 minecraft:redstone_block')
-            server.console('tick step 1')
-            time.sleep(0.15)
+            step(server)
             start = len(server.lines)
             server.console('data get entity @e[tag=shooter,limit=1] Pos')
             server.console('execute as @e[type=minecraft:breeze_wind_charge] run data get entity @s Pos')
@@ -109,7 +106,7 @@ def proves(vanilla):
 
 def main():
     lock, build, vanilla_server, horizon_server, _client = locator.sides(NAME)
-    world = locator.generate_world(vanilla_server, build)
+    world = locator.generate_world(vanilla_server, build, share=True)
     vanilla = run('vanilla', vanilla_server, world, build)
     why = proves(vanilla)
     if why:

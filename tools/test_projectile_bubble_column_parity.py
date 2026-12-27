@@ -19,14 +19,15 @@ pearl thrown up by the surface, and the thrown pearl caught by the clamp.
 """
 import re
 import sys
-import time
 
 try:
     from . import test_locator_bar_parity as locator
-    from .test_dedicated_server_parity import Server
+    from .frozen_server_steps import force_load, freeze, step
+    from .test_dedicated_server_parity import Server, wait_ticks
 except ImportError:
     import test_locator_bar_parity as locator
-    from test_dedicated_server_parity import Server
+    from frozen_server_steps import force_load, freeze, step
+    from test_dedicated_server_parity import Server, wait_ticks
 
 NAME = 'projectile-bubble-column-parity'
 TICKS = 8
@@ -61,21 +62,16 @@ def run(label, command, world, build):
     lines = []
     try:
         server.wait_for(r'Done \(', timeout=600)
-        server.console('forceload add 0 0 31 31')
-        server.console('say READY')
-        server.wait_for(r'READY', timeout=120)
-        time.sleep(3)
+        force_load(server, 31, 31)
         for command_line in SETUP:
             server.console(command_line)
-        time.sleep(4)
-        server.console('tick freeze')
-        time.sleep(1)
+        wait_ticks(server, 80)  # Four seconds of live ticks for the columns to form.
+        freeze(server)
         for command_line in SUMMON:
             server.console(command_line)
         for tick in range(TICKS + 1):
             if tick:
-                server.console('tick step 1')
-                time.sleep(1.0)
+                step(server)
             start = len(server.lines)
             for tag in TAGS:
                 for path in ('Pos', 'Motion'):
@@ -127,7 +123,7 @@ def proves(vanilla):
 
 def main():
     lock, build, vanilla_server, horizon_server, _client = locator.sides(NAME)
-    world = locator.generate_world(vanilla_server, build)
+    world = locator.generate_world(vanilla_server, build, share=True)
     vanilla = run('vanilla', vanilla_server, world, build)
     (build / 'vanilla.txt').write_text('\n'.join(vanilla) + '\n', encoding='utf-8')
     why = proves(vanilla)
