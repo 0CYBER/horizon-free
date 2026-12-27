@@ -3369,6 +3369,35 @@ fn island_of(game: &mut Game<'_>, name: &str) -> Option<(Option<([i32; 4], f32)>
     })
 }
 
+fn dragon_bots(game: &mut Game<'_>, port: u16, names: &[&'static str]) -> Vec<Bot> {
+    let bots: Vec<Bot> = names.iter().map(|&n| join_bot(game, port, n)).collect();
+    until(game, "the bots in the world", 120, |g| {
+        bots.iter()
+            .all(|b| find(g, b.name).is_some() && b.position().is_some())
+    });
+    let hub = &mut game.lan.as_mut().unwrap().hub;
+    for b in &bots {
+        hub.ops.insert(offline_uuid(b.name), 4);
+    }
+    hub.refresh_permissions();
+    bots
+}
+
+fn split_dragon_regions(game: &mut Game<'_>, port: u16) -> Vec<Bot> {
+    let bots = dragon_bots(game, port, &["Alpha", "Bravo", "Charlie"]);
+    // Bravo by the island, Charlie far out in the End: two regions of the End.
+    bots[1].command("execute in minecraft:the_end run tp @s 0.5 80 40.5");
+    bots[2].command("execute in minecraft:the_end run tp @s 4800.5 70 4800.5");
+    until(game, "two regions of the End", 300, |g| {
+        let end = Dim::End.id();
+        let (b, c) = (find(g, "Bravo"), find(g, "Charlie"));
+        b.zip(c).is_some_and(|(b, c)| {
+            b.dimension == end && c.dimension == end && b.region.is_some() && b.region != c.region
+        })
+    });
+    bots
+}
+
 /// Hurts the dragon of the region that holds the player `name` down to 100 of its 200 health, once its ten
 /// pillar crystals are there too; its UUID.
 fn hurt_the_dragon(game: &mut Game<'_>, name: &str) -> [i32; 4] {
@@ -3412,19 +3441,7 @@ fn the_dragon_and_crystals_come_back_after_the_islands_region_ended() {
     on_server_stack(|| {
         let mut resources = None;
         let (mut game, port) = serve_by_regions(&mut resources, "region-dragon-return", 4);
-        let bots: Vec<Bot> = ["Bravo", "Charlie"]
-            .into_iter()
-            .map(|n| join_bot(&mut game, port, n))
-            .collect();
-        until(&mut game, "the bots in the world", 120, |g| {
-            bots.iter()
-                .all(|b| find(g, b.name).is_some() && b.position().is_some())
-        });
-        let hub = &mut game.lan.as_mut().unwrap().hub;
-        for b in &bots {
-            hub.ops.insert(offline_uuid(b.name), 4);
-        }
-        hub.refresh_permissions();
+        let bots = dragon_bots(&mut game, port, &["Bravo", "Charlie"]);
         // Bravo by the island, Charlie far out in the End, which keeps the End ticked by regions throughout.
         bots[0].command("execute in minecraft:the_end run tp @s 0.5 80 40.5");
         bots[1].command("execute in minecraft:the_end run tp @s 4800.5 70 4800.5");
@@ -3451,31 +3468,7 @@ fn the_dragon_fight_goes_on_from_its_last_save_when_the_watchdog_lets_go_of_its_
     on_server_stack(|| {
         let mut resources = None;
         let (mut game, port) = serve_by_regions(&mut resources, "region-dragon-let-go", 4);
-        let bots: Vec<Bot> = ["Alpha", "Bravo", "Charlie"]
-            .into_iter()
-            .map(|n| join_bot(&mut game, port, n))
-            .collect();
-        until(&mut game, "the bots in the world", 120, |g| {
-            bots.iter()
-                .all(|b| find(g, b.name).is_some() && b.position().is_some())
-        });
-        let hub = &mut game.lan.as_mut().unwrap().hub;
-        for b in &bots {
-            hub.ops.insert(offline_uuid(b.name), 4);
-        }
-        hub.refresh_permissions();
-        bots[1].command("execute in minecraft:the_end run tp @s 0.5 80 40.5");
-        bots[2].command("execute in minecraft:the_end run tp @s 4800.5 70 4800.5");
-        until(&mut game, "two regions of the End", 300, |g| {
-            let end = Dim::End.id();
-            let (b, c) = (find(g, "Bravo"), find(g, "Charlie"));
-            b.zip(c).is_some_and(|(b, c)| {
-                b.dimension == end
-                    && c.dimension == end
-                    && b.region.is_some()
-                    && b.region != c.region
-            })
-        });
+        let bots = split_dragon_regions(&mut game, port);
         let uuid = hurt_the_dragon(&mut game, "Bravo");
         // What the save will hold: a flag the fight starts without.
         in_region(&mut game, "Bravo", |w| {
@@ -3550,32 +3543,7 @@ fn the_dragon_fight_runs_in_the_region_that_holds_the_island_with_no_landing() {
     on_server_stack(|| {
         let mut resources = None;
         let (mut game, port) = serve_by_regions(&mut resources, "region-dragon", 4);
-        let bots: Vec<Bot> = ["Alpha", "Bravo", "Charlie"]
-            .into_iter()
-            .map(|n| join_bot(&mut game, port, n))
-            .collect();
-        until(&mut game, "the bots in the world", 120, |g| {
-            bots.iter()
-                .all(|b| find(g, b.name).is_some() && b.position().is_some())
-        });
-        let hub = &mut game.lan.as_mut().unwrap().hub;
-        for b in &bots {
-            hub.ops.insert(offline_uuid(b.name), 4);
-        }
-        hub.refresh_permissions();
-        // Bravo by the island, Charlie far out in the End: two regions of the End.
-        bots[1].command("execute in minecraft:the_end run tp @s 0.5 80 40.5");
-        bots[2].command("execute in minecraft:the_end run tp @s 4800.5 70 4800.5");
-        until(&mut game, "two regions of the End", 300, |g| {
-            let end = Dim::End.id();
-            let (b, c) = (find(g, "Bravo"), find(g, "Charlie"));
-            b.zip(c).is_some_and(|(b, c)| {
-                b.dimension == end
-                    && c.dimension == end
-                    && b.region.is_some()
-                    && b.region != c.region
-            })
-        });
+        let bots = split_dragon_regions(&mut game, port);
         until(&mut game, "the dragon in Bravo's region", 300, |g| {
             in_region(g, "Bravo", |w| {
                 w.holds_fight() && w.dragon.as_ref().is_some()
