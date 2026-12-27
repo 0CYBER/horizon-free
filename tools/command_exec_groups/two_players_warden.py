@@ -40,7 +40,7 @@ def cases(cmd, setup):
     names = {'a': 'Player', 'b': 'Second'}
     # a, b: a step of Player or of Second. A, B: a hit. C, D: that player goes creative; S: both are back in
     # survival.
-    for seed, plan in enumerate(('abbb', 'aaab', 'ba', 'aabbC', 'bbaDaa', 'aaCbS'), 28901):
+    for seed, plan in enumerate(('abbb', 'aaab', 'aaabbbbb', 'ba', 'aabbC', 'bbaDaa', 'aBb', 'aaCbS'), 28901):
         ops += begin(seed)
         for at, action in enumerate(plan):
             if action in names:

@@ -227,6 +227,8 @@ pub(super) struct Parked {
     /// The hub's tracked entities of this level (`LanHost::states`), as its last tick described
     /// them: what its players' moves are checked against before this tick describes them again.
     lan_states: horizon_client::lan::entity::States,
+    /// The player each of this level's mobs is bound to (`LanHost::mob_players`).
+    mob_players: horizon_client::fast_hash::FxHashMap<u32, u32>,
     /// Only the per-level parts of these are used (`swap_level`).
     anims: BlockEntityAnims,
     pub(super) raiding: Raiding,
@@ -1141,6 +1143,7 @@ impl Game<'_> {
             lan_entity_events: Vec::new(),
             lan_critical_hits: Vec::new(),
             lan_states: Default::default(),
+            mob_players: Default::default(),
             anims: Default::default(),
             raiding: Default::default(),
             sculk: Default::default(),
@@ -1496,6 +1499,8 @@ impl Game<'_> {
             }
             if let Some(h) = self.lan.as_mut() {
                 std::mem::swap(&mut h.border_sent, &mut p.border_sent);
+                // A level's mob pass forgets the players of mobs it does not have.
+                std::mem::swap(&mut h.mob_players, &mut p.mob_players);
             }
             p.idle = 0;
             let left = std::mem::replace(&mut self.dim, target);
@@ -1601,6 +1606,11 @@ impl Game<'_> {
         let mut moved = Vec::new();
         for id in ordered {
             p.persist.move_object_to(id, &mut self.persist);
+            if let Some(conn) = p.mob_players.remove(&id)
+                && let Some(host) = self.lan.as_mut()
+            {
+                host.mob_players.insert(id, conn);
+            }
             if id == root {
                 continue;
             }
