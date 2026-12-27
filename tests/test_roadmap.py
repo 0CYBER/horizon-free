@@ -253,6 +253,20 @@ class Journal(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("2025-53.md", problems[0])
 
+    def test_weekly_summary_with_two_paragraphs_keeps_only_the_heading_as_title(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "2026-44.md").write_text(
+                "# This week\n\nFirst paragraph.\n\nSecond paragraph\nwith a wrap.\n\n## Technical\n\nTechnical detail.\n",
+                encoding="utf-8")
+            entries, problems = roadmap.weeks(folder)
+        self.assertEqual(problems, [])
+        self.assertEqual(entries, [{"week": "2026-44", "date": "2026-10-26", "title": "This week",
+                                    "plain": "First paragraph. Second paragraph with a wrap.",
+                                    "dev": "Technical detail."}])
+
 
 class Labels(unittest.TestCase):
     def test_creates_updates_and_adds_labels(self):

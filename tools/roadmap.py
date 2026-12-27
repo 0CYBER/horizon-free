@@ -276,7 +276,7 @@ def weeks(directory=JOURNAL):
             problems.append(f"journal/{path.name}: name it by its ISO week, like 2026-43.md")
             continue
         text = path.read_text(encoding="utf-8")
-        parts = re.match(r"# (.+)\n\n(.+?)\n\n## Technical\n\n(.+)", text.strip() + "\n", re.S)
+        parts = re.match(r"# ([^\n]+)\n\n(.+?)\n\n## Technical\n\n(.+)", text.strip() + "\n", re.S)
         if not parts:
             problems.append(f"journal/{path.name}: needs '# Title', the plain text, then '## Technical' and its text")
             continue
