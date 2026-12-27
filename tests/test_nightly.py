@@ -441,7 +441,8 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("macos-15", None))
         self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("macos-15", "x86_64-apple-darwin"))
         # The Linux legs on Blacksmith's Ubuntu 22.04 image: glibc 2.35 baseline kept.
-        self.assertEqual((legs["linux"]["os"], legs["linux-musl"]["os"]),
+        linux, = game["jobs"]["linux"]["strategy"]["matrix"]["include"]
+        self.assertEqual((linux["os"], legs["linux-musl"]["os"]),
                          ("blacksmith-16vcpu-ubuntu-2204", "blacksmith-16vcpu-ubuntu-2204"))
         for change in ({"runs-on": ["self-hosted", "macOS", "horizon-nightly"]}, {"runs-on": "${{ vars.MAC_RUNNER }}"}):
             with self.subTest(change=change):
@@ -475,7 +476,16 @@ class UntrustedBuildTests(unittest.TestCase):
         # The callers' publish job refuses a Nightly without a passing smoke-test.json (release_train.py gate).
         game = yaml.safe_load(self.game)
         smoke = game["jobs"]["smoke"]
-        self.assertEqual(smoke["needs"], ["plan", "build"])
+        self.assertEqual(smoke["needs"], ["plan", "linux"])
+        linux = game["jobs"]["linux"]
+        self.assertEqual(linux["needs"], ["exporters", "wasm-std"])
+        self.assertNotIn("continue-on-error", linux)
+        leg, = linux["strategy"]["matrix"]["include"]
+        self.assertEqual((leg["name"], leg["asset"], leg["server_asset"]),
+                         ("linux", "horizon-linux-x86_64.tar.gz", "horizon-server-linux-x86_64.tar.gz"))
+        self.assertNotIn("linux", [entry["name"] for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]])
+        for key in ("env", "defaults", "steps"):
+            self.assertEqual(linux[key], game["jobs"]["build"][key])
         steps = {step.get("name"): step for step in smoke["steps"]}
         self.assertEqual(steps["The game runs (offscreen, a new world, 1500 frames)"],
                          {"name": "The game runs (offscreen, a new world, 1500 frames)",

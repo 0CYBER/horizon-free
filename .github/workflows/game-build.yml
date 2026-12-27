@@ -359,16 +359,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux
-            os: blacksmith-16vcpu-ubuntu-2204
-            dir: horizon-linux-x86_64
-            asset: horizon-linux-x86_64.tar.gz
-            # The server build too: packaging/server/install.sh installs it on Linux.
-            server_dir: horizon-server-linux-x86_64
-            server_asset: horizon-server-linux-x86_64.tar.gz
           - name: linux-musl
             os: blacksmith-16vcpu-ubuntu-2204
             musl: true
+            # Keep the optional server fields in the shared steps' matrix schema.
+            server_dir: ''
+            server_asset: ''
             dir: horizon-linux-musl-x86_64
             asset: horizon-linux-musl-x86_64.tar.gz
           - name: windows
@@ -408,7 +404,7 @@ jobs:
     # cold on GitHub's 3-core Macs: the SDK's macOS leg, a bigger build, took 66 min there (run 45061110667).
     # The Intel Mac leg took 113 min on 2026-12-24 (run 51635567615), 84-90 on the two Nightlies before.
     timeout-minutes: ${{ matrix.name == 'macos-x64' && 180 || matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
-    env:
+    env: &game-env
       RUSTFLAGS: ${{ matrix.rustflags }}
       # The release's version, built in (horizon_core::release): --version, user agents, crash reports and
       # telemetry say it. No version-bump commits.
@@ -417,10 +413,10 @@ jobs:
       HORIZON_NIGHTLY: ${{ inputs.nightly }}
       # Where cargo puts the programs: target/release, or target/<target>/release for another target.
       BIN: ${{ matrix.target && format('target/{0}/release', matrix.target) || 'target/release' }}
-    defaults:
+    defaults: &game-defaults
       run:
         shell: bash
-    steps:
+    steps: &game-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
@@ -633,6 +629,33 @@ jobs:
         if: always() && runner.os == 'macOS' && vars.MACOS_SIGN_IDENTITY != '' && inputs.developer_id
         run: packaging/macos/keychain.sh lock
 
+  # Smoke needs the glibc archive only. Keep the same steps and artifact names as the other builds.
+  # The caller still waits for this whole workflow, including every platform and the smoke report.
+  linux:
+    needs: [exporters, wasm-std]
+    name: build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: linux
+            os: blacksmith-16vcpu-ubuntu-2204
+            # Shared step inputs used by the other platforms.
+            target: ''
+            rustflags: ''
+            exe: ''
+            pe_arch: ''
+            musl: false
+            dir: horizon-linux-x86_64
+            asset: horizon-linux-x86_64.tar.gz
+            # The server build too: packaging/server/install.sh installs it on Linux.
+            server_dir: horizon-server-linux-x86_64
+            server_asset: horizon-server-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env: *game-env
+    defaults: *game-defaults
+    steps: *game-steps
+
   # The release smoke test (smoke-test.json, which the callers' publish job checks before it publishes anything): the
   # Linux build draws a new world offscreen for 1500 frames on the CPU (Xvfb and Mesa's software Vulkan), with
   # resources its own preparer makes from the vanilla data, taken as in `exporters`. No Cargo runs here, and only
@@ -640,7 +663,7 @@ jobs:
   # their own, and the data's secret steps run on Linux only.
   # On 4 cores the world took 105 s to draw 1500 frames (Detroit, 2026-12-10); game_smoke.sh allows 600.
   smoke:
-    needs: [plan, build]
+    needs: [plan, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
