@@ -3608,6 +3608,70 @@ mod tests {
         );
     }
 
+    fn open_idle_world<'a>(
+        resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+        name: &str,
+        id: &str,
+    ) -> (Game<'a>, std::path::PathBuf, Dim) {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap()).join(name);
+        // A new world each run: nothing is in its region files yet.
+        let _ = std::fs::remove_dir_all(&home);
+        let world = home.join(format!("saves/{name}"));
+        let mut game = open_game(resources, &root, &home, &world);
+        let extra = idle_level(&mut game, id);
+        (game, world, extra)
+    }
+
+    // Queue the stone chunk's save and keep the replacement block for the later write.
+    fn queue_stone_save(game: &mut Game<'_>, extra: Dim) -> horizon_world::registry::BlockStateId {
+        game.enter_level(extra).unwrap();
+        let _ = game
+            .save
+            .tables
+            .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        let gold = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:gold_block")
+            .unwrap();
+        let mut chunk = Chunk::with_layout(0, 0, game.world.shape.column());
+        chunk.set(1, 70, 2, stone.0);
+        game.world.chunks.insert((0, 0), Arc::new(chunk));
+        game.world.mark_dirty((0, 0));
+        game.enter_level(Dim::Overworld).unwrap();
+        game.levels.parked_mut(extra).unwrap().idle = IDLE_TICKS - 1;
+        game.close_idle_levels().unwrap();
+        assert!(
+            game.levels.parked[&extra].closing,
+            "the level is not on its way out"
+        );
+        gold
+    }
+
+    fn write_parked_chunk(
+        game: &mut Game<'_>,
+        extra: Dim,
+        gold: horizon_world::registry::BlockStateId,
+    ) {
+        let changed = game
+            .levels
+            .parked_world_mut_of(extra.id())
+            .expect("the parked level");
+        let layout = changed.shape.column();
+        let mut chunk = Chunk::with_layout(0, 0, layout);
+        chunk.set(1, 70, 2, gold.0);
+        changed.chunks.insert((0, 0), Arc::new(chunk));
+        changed.mark_dirty((0, 0));
+    }
+
     /// An idle close takes two passes: the one that reaches the idle limit only queues the
     /// level's save and does not wait for the disk, and the level leaves memory once that save
     /// is on it.
@@ -3617,15 +3681,9 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-            .join("idle-level-close");
-        // A new world each run: nothing is in its region files yet.
-        let _ = std::fs::remove_dir_all(&home);
-        let world = home.join("saves/idle-level-close");
         let mut resources = None;
-        let mut game = open_game(&mut resources, &root, &home, &world);
-        let extra = idle_level(&mut game, "idle:close");
+        let (mut game, world, extra) =
+            open_idle_world(&mut resources, "idle-level-close", "idle:close");
         // A chunk of the extra level that only this level holds, and that nothing has written.
         game.enter_level(extra).unwrap();
         // The tables a save writes the heightmaps and block ticks with: nothing has decoded a
@@ -3685,14 +3743,9 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-            .join("idle-level-tickets");
-        let _ = std::fs::remove_dir_all(&home);
-        let world = home.join("saves/idle-level-tickets");
         let mut resources = None;
-        let mut game = open_game(&mut resources, &root, &home, &world);
-        let extra = idle_level(&mut game, "idle:tickets");
+        let (mut game, world, extra) =
+            open_idle_world(&mut resources, "idle-level-tickets", "idle:tickets");
         // A folder in the file's place can be neither read nor set aside.
         let file = horizon_client::save::dimension_dir(&world, extra.id())
             .join("data/horizon/mod_chunk_tickets.dat");
@@ -3719,52 +3772,12 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-            .join("idle-close-write");
-        let _ = std::fs::remove_dir_all(&home);
-        let world = home.join("saves/idle-close-write");
         let mut resources = None;
-        let mut game = open_game(&mut resources, &root, &home, &world);
-        let extra = idle_level(&mut game, "idle:write");
-        game.enter_level(extra).unwrap();
-        let _ = game
-            .save
-            .tables
-            .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
-        let stone = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:stone")
-            .unwrap();
-        let gold = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:gold_block")
-            .unwrap();
-        let mut chunk = Chunk::with_layout(0, 0, game.world.shape.column());
-        chunk.set(1, 70, 2, stone.0);
-        game.world.chunks.insert((0, 0), Arc::new(chunk));
-        game.world.mark_dirty((0, 0));
-        game.enter_level(Dim::Overworld).unwrap();
-        game.levels.parked_mut(extra).unwrap().idle = IDLE_TICKS - 1;
-        game.close_idle_levels().unwrap();
-        assert!(
-            game.levels.parked[&extra].closing,
-            "the level is not on its way out"
-        );
+        let (mut game, world, extra) =
+            open_idle_world(&mut resources, "idle-close-write", "idle:write");
+        let gold = queue_stone_save(&mut game, extra);
         // What a mod's handle does: a change through the level's world, without entering it.
-        let changed = game
-            .levels
-            .parked_world_mut_of(extra.id())
-            .expect("the parked level");
-        let layout = changed.shape.column();
-        let mut chunk = Chunk::with_layout(0, 0, layout);
-        chunk.set(1, 70, 2, gold.0);
-        changed.chunks.insert((0, 0), Arc::new(chunk));
-        changed.mark_dirty((0, 0));
+        write_parked_chunk(&mut game, extra, gold);
         assert!(
             !game.levels.parked[&extra].closing,
             "a write did not cancel the queued close"
@@ -3850,54 +3863,14 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-            .join("idle-close-listed");
-        let _ = std::fs::remove_dir_all(&home);
-        let world = home.join("saves/idle-close-listed");
         let mut resources = None;
-        let mut game = open_game(&mut resources, &root, &home, &world);
-        let extra = idle_level(&mut game, "idle:listed");
-        game.enter_level(extra).unwrap();
-        let _ = game
-            .save
-            .tables
-            .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
-        let stone = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:stone")
-            .unwrap();
-        let gold = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:gold_block")
-            .unwrap();
-        let mut chunk = Chunk::with_layout(0, 0, game.world.shape.column());
-        chunk.set(1, 70, 2, stone.0);
-        game.world.chunks.insert((0, 0), Arc::new(chunk));
-        game.world.mark_dirty((0, 0));
-        game.enter_level(Dim::Overworld).unwrap();
-        game.levels.parked_mut(extra).unwrap().idle = IDLE_TICKS - 1;
-        game.close_idle_levels().unwrap();
-        assert!(
-            game.levels.parked[&extra].closing,
-            "the level is not on its way out"
-        );
+        let (mut game, world, extra) =
+            open_idle_world(&mut resources, "idle-close-listed", "idle:listed");
+        let gold = queue_stone_save(&mut game, extra);
         game.levels.parked[&extra].save.flush().unwrap();
         // The pass has the level in its drop list now, and another level's save hook writes to
         // it through its parked world before the pass reaches the drop.
-        let changed = game
-            .levels
-            .parked_world_mut_of(extra.id())
-            .expect("the parked level");
-        let layout = changed.shape.column();
-        let mut chunk = Chunk::with_layout(0, 0, layout);
-        chunk.set(1, 70, 2, gold.0);
-        changed.chunks.insert((0, 0), Arc::new(chunk));
-        changed.mark_dirty((0, 0));
+        write_parked_chunk(&mut game, extra, gold);
         assert!(
             !game.levels.parked[&extra].closing,
             "a write did not cancel the queued close"
@@ -3931,14 +3904,9 @@ mod tests {
         if isolated_level_case() {
             return;
         }
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-            .join("idle-close-ticket");
-        let _ = std::fs::remove_dir_all(&home);
-        let world = home.join("saves/idle-close-ticket");
         let mut resources = None;
-        let mut game = open_game(&mut resources, &root, &home, &world);
-        let extra = idle_level(&mut game, "idle:ticket");
+        let (mut game, _world, extra) =
+            open_idle_world(&mut resources, "idle-close-ticket", "idle:ticket");
         game.enter_level(extra).unwrap();
         game.enter_level(Dim::Overworld).unwrap();
         game.levels.parked_mut(extra).unwrap().idle = IDLE_TICKS - 1;
