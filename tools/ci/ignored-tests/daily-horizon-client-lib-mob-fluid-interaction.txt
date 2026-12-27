@@ -1,0 +1,2 @@
+horizon-client-lib mobs::living::fluid_interaction_tests::a_mob_in_a_boat_on_water_is_not_in_the_water lib daily resources
+horizon-client-lib mobs::living::fluid_interaction_tests::a_strider_landing_in_lava_takes_no_fall_damage lib daily resources
