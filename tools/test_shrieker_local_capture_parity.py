@@ -19,6 +19,7 @@ import time
 import net_capture
 import test_hostile_sound_categories_parity as sound
 import test_locator_bar_parity as net
+from paired_captures import capture_all, stop_server
 from test_dedicated_server_parity import Server, game_time
 
 PLAYER = 'Alice'
@@ -27,7 +28,7 @@ SHRIEK = 'minecraft:block.sculk_shrieker.shriek'
 CONTROL = 'minecraft:block.note_block.pling'
 FIELDS = ['event', 'source', 'position', 'volume_bits', 'pitch_bits']
 CASES = [('dry', False), ('waterlogged', True)]
-HELPERS = ['tools/anvil_dump.py','tools/net_capture.py','tools/test_hostile_sound_categories_parity.py',
+HELPERS = ['tools/paired_captures.py','tools/anvil_dump.py','tools/net_capture.py','tools/test_hostile_sound_categories_parity.py',
            'tools/test_locator_bar_parity.py','tools/test_dedicated_server_parity.py',
            'mods/horizon/src/test/java/dev/horizonlab/parity/LocatorBarClient.java',
            'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaPacketCodecOracle.java']
@@ -47,12 +48,23 @@ def program():
                 sound_emission_time=None)
 
 
-def run(label, wet, command, client_command, build, world):
+def wait_for_movement(movement_count, initial_moves, tick, deadline, server, client, actor):
+    while movement_count() < initial_moves + tick:
+        actor.check_alive(ACTOR)
+        client.check_alive(PLAYER)
+        status = server.process.poll()
+        if status is not None:
+            raise AssertionError(f'{server.log_path}: server exited {status} during movement')
+        assert time.monotonic() < deadline, ('no actual movement input', tick)
+        time.sleep(.02)
+
+
+def run(label, wet, command, client_command, build, world, captures):
     directory = build / label
     port = net.server_dir(directory, world)
     server = Server(command, directory, label)
+    captures.track(server.process, 'server', server.log_path)
     commands = sound.Commands(server, build / (label+'-commands.json'))
-    listen = net.lab.free_port()
     capture = build / (label+'-packets.jsonl')
     client_log = (build / (label+'-client.log')).open('w')
     client = actor = stop = None
@@ -65,18 +77,17 @@ def run(label, wet, command, client_command, build, world):
         assert value-start == elapsed, clocks[-1]
     try:
         server.wait_for(r'Done \(')
+        listen = net.lab.free_port()  # The server has bound its port, including on Windows.
         stop = net_capture.start_background(listen, f'127.0.0.1:{port}', capture, full=True)
-        client = net.Client(client_command, listen, build/(label+'-wire.txt'), client_log)
-        for line in ['sounds on', 'events on', 'chat on', 'join Alice', 'fly Alice on']:
-            client.tell(line)
-        server.wait_for('Alice joined the game', timeout=120)
+        client = sound.CaptureClient(captures, client_command, listen, build/(label+'-wire.txt'), client_log)
+        client.join(server, PLAYER, ['sounds on', 'events on', 'chat on', 'join Alice', 'fly Alice on'])
         client.sync([PLAYER])
         commands.reply('tp Alice 2.5 100 2.5 0 0')
         commands.passed('execute if entity @a[name=Alice,type=player,nbt={UUID:[I;'+sound.uuid_words(PLAYER)+'],Health:20f,Pos:[2.5d,100d,2.5d],playerGameType:1}]')
         commands.reply('data get entity Alice')
-        actor=net.Client(client_command,listen,build/(label+'-actor-wire.txt'),actor_log)
-        for line in ['chat on','join Bob','fly Bob on']:actor.tell(line)
-        server.wait_for('Bob joined the game',timeout=120);actor.sync([ACTOR])
+        actor=sound.CaptureClient(captures, client_command,listen,build/(label+'-actor-wire.txt'),actor_log)
+        actor.join(server, ACTOR, ['chat on','join Bob','fly Bob on'], observer=client)
+        actor.sync([ACTOR])
         commands.reply('tick freeze')
         commands.reply('tp Bob 8.5 100.5 1.9 0 0')
         commands.passed('execute if entity @a[name=Bob,type=player,nbt={UUID:[I;'+sound.uuid_words(ACTOR)+'],Health:20f,Pos:[8.5d,100.5d,1.9d],playerGameType:1}]')
@@ -111,14 +122,14 @@ def run(label, wet, command, client_command, build, world):
                 actor.tell('arc Bob -1')
                 for tick in range(1,13):
                     deadline=time.monotonic()+45
-                    while movement_count()<initial_moves+tick:
-                        assert time.monotonic()<deadline,('no actual movement input',tick)
-                        time.sleep(.02)
+                    wait_for_movement(movement_count, initial_moves, tick, deadline, server, client, actor)
                     # Observe real input and pass a server receipt barrier while
                     # frozen, then advance exactly one measured world tick.
                     commands.reply('time query gametime')
                     commands.reply('tick step 1')
                     while game_time(server)<start+tick:
+                        actor.check_alive(ACTOR)
+                        client.check_alive(PLAYER)
                         assert time.monotonic()<deadline,('step stalled',tick)
                         time.sleep(.02)
                     clock('jump-'+str(tick),tick)
@@ -136,6 +147,8 @@ def run(label, wet, command, client_command, build, world):
                 assert f'{key} has 1 [h065]' in text,text
             deadline=time.monotonic()+30
             while True:
+                actor.check_alive(ACTOR)
+                client.check_alive(PLAYER)
                 client.sync([PLAYER]);sound.dump(client,phase)
                 found=[r for r in sound.raw_sounds(build/(label+'-wire.txt')) if r['stage']==phase and r['event']==CONTROL]
                 if found:break
@@ -149,20 +162,22 @@ def run(label, wet, command, client_command, build, world):
         commands.reply('data get entity Bob')
         commands.passed('execute if entity @a[name=Alice,type=player,nbt={UUID:[I;'+sound.uuid_words(PLAYER)+'],Health:20f,Pos:[2.5d,100d,2.5d],playerGameType:1}]')
         commands.reply('data get entity Alice')
-        actor.sync([ACTOR]);sound.dump(actor,'actor-final');actor.end();actor.kill();actor=None
+        actor.sync([ACTOR]);sound.dump(actor,'actor-final');actor.end();actor.close();actor=None
         client.sync([PLAYER]);sound.dump(client,'final')
         commands.reply('scoreboard objectives remove h065')
         commands.reply('tick unfreeze')
     finally:
         (build/(label+'-clocks.json')).write_text(json.dumps(clocks,indent=2))
         try:
-            if actor:actor.kill()
+            if actor:actor.close()
             if client:
-                try:sound.dump(client,'failure-or-final');client.end()
-                finally:client.kill()
+                client.finish()
         finally:
-            server.stop();client_log.close();actor_log.close()
-            if stop:stop.set()
+            try:
+                stop_server(server, captures)
+            finally:
+                client_log.close();actor_log.close()
+                if stop:stop.set()
     # The actual saved actor is authoritative for position and ground state;
     # retain the live command view separately rather than patching its projection.
     raw=bytearray(hashlib.md5(('OfflinePlayer:'+ACTOR).encode()).digest())
@@ -222,11 +237,23 @@ def main():
     subprocess.run(['javac','--release',str(lock['minecraft']['java_major']),'-proc:none','-cp',str(build/'classes')+os.pathsep+cp,'-d',build/'classes',oracle],check=True,capture_output=True)
     codec=['java','-cp',str(build/'classes')+os.pathsep+cp,'dev.horizonlab.parity.VanillaPacketCodecOracle']
     def side(prefix,command,world):
-        out=[]
-        for name,wet in CASES:
-            label=prefix+'-'+name;out.append(run(label,wet,command,client,build,world))
-            subprocess.run([*codec,build/(label+'-codec-input.jsonl'),build/(label+'-codec.txt'),'--verbose'],check=True)
-        return out
+        def capture(case, captures):
+            name,wet=case
+            label=prefix+'-'+name
+            result=run(label,wet,command,client,build,world,captures)
+            command_line = [*codec,build/(label+'-codec-input.jsonl'),build/(label+'-codec.txt'),'--verbose']
+            decoder = subprocess.Popen(command_line)
+            try:
+                captures.track(decoder)
+                if decoder.wait(timeout=180):
+                    raise subprocess.CalledProcessError(decoder.returncode, command_line)
+            finally:
+                decoder.kill()
+                decoder.wait()
+            return result
+        # Separate world copies and proxies. Keep observer then actor within each
+        # capture, and the declared case order in the reference and report.
+        return capture_all(CASES, capture)
     reference=args.reference_dir.resolve() if args.reference_dir else build
     if not args.reference_dir:
         world=sound.generate(java,build)

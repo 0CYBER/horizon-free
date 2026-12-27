@@ -11,7 +11,9 @@ try:
 except ImportError:
     import test_locator_bar_parity as net
 
-SCRIPT = [('setup', ['cmd Alice gamerule spawn_mobs false'])]
+# one_player waits for at least 20 server ticks per step. Speed up the long
+# stretches, but keep normal pacing around the short dips and their syncs.
+SCRIPT = [('setup', ['cmd Alice tick rate 80', 'cmd Alice gamerule spawn_mobs false'])]
 EXPECTED = []
 PROBES = []
 
@@ -38,15 +40,15 @@ for kind, water in [('oak_boat', 'water'), ('birch_chest_boat', 'water'),
     ]))
     for n in range(3):
         SCRIPT.append((f'{case}-surface-wait-{n}', []))
-    probe(case + '-surface', True)
+    probe(case + '-surface', True, actions=['cmd Alice tick rate 20'])
     # Each dip is one step (20 ticks, plus the ticks the client's syncs take) observed at its own end, far from
     # the 60 that eject: observed a step later, a loaded machine's syncs pushed a short dip past 60 (2026-11-02).
     probe(case + '-short', True, actions=[f'cmd Alice fill -3 81 -3 3 84 3 minecraft:{water}'])
     SCRIPT.append((case + '-surface-reset', ['cmd Alice fill -3 81 -3 3 84 3 minecraft:air']))
     probe(case + '-reset', True, actions=[f'cmd Alice fill -3 81 -3 3 84 3 minecraft:{water}'])
     # 20 + 40 + 20 ticks under water by the last observation: past 60 however fast the steps go.
-    for n in range(2):
-        SCRIPT.append((f'{case}-underwater-wait-{n}', []))
+    SCRIPT.append((case + '-underwater-wait-0', ['cmd Alice tick rate 80']))
+    SCRIPT.append((case + '-underwater-wait-1', []))
     probe(case + '-ejected', False)
 
 

@@ -10,7 +10,6 @@ must match vanilla's: the dragon where it was summoned, NoAI kept through the sa
 Mob.DATA_MOB_FLAGS_ID (15) sent to the client (EnderDragon.aiStep on the client stops there too).
 """
 import argparse
-import atexit
 import json
 import os
 from pathlib import Path
@@ -21,12 +20,14 @@ import time
 
 try:
     from . import fast_bins, lab, test_rust_parity as base
+    from .paired_captures import capture_all, stop_server
     from .test_dedicated_server_parity import Server, free_port, game_time
     from .test_server_world_gen_parity import escape
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
+    from paired_captures import capture_all, stop_server
     from test_dedicated_server_parity import Server, free_port, game_time
     from test_server_world_gen_parity import escape
 
@@ -36,7 +37,37 @@ DATA = re.compile(r'has the following entity data: (.*)$')
 STEPS = 100
 
 
-def run_side(label, command, client_command, out):
+def pair_dragon(label, client_command, port, out, captures, summon):
+    transcript = out / f'{label}-packets.txt'
+    transcript.unlink(missing_ok=True)
+    with (out / f'{label}-client.log').open('w') as log:
+        client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), PLAYER, str(transcript),
+                                   'entities'], cwd=lab.ROOT, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            captures.track(client)
+            # The client can finish while the server is still acknowledging
+            # the summon. A nonzero exit must interrupt that barrier.
+            captures.client(client, label, log.name, allow_success=True)
+            summon(client)
+            status = client.wait(timeout=180)
+            if status or not transcript.is_file():
+                raise AssertionError(f'{label}: client exited {status}, expected a fresh transcript (see {log.name})')
+        except BaseException as error:
+            error.add_note(f'{label}: see {log.name}')
+            captures.expect_exit(client)
+            client.kill()
+            client.wait()
+            raise
+        captures.expect_exit(client)
+    lines = [line for line in transcript.read_text().splitlines()
+             if line.startswith('play-entities entity minecraft:ender_dragon ')]
+    assert len(lines) == 1, (label, lines, log.name)
+    pairing = re.search(r'[|] pairing ([^|]*)[|]', lines[0])
+    flags = [kv.split('=', 1)[1] for kv in pairing.group(1).split() if kv.startswith('15=')] if pairing else []
+    return flags[0] if flags else None
+
+
+def run_side(label, command, client_command, out, captures):
     directory = out / label
     if directory.exists():
         shutil.rmtree(directory)
@@ -49,8 +80,6 @@ def run_side(label, command, client_command, out):
     (directory / 'server.properties').write_text(
         ''.join(f'{k}={escape(v)}\n' for k, v in props.items()), encoding='iso-8859-1')
     (directory / 'eula.txt').write_text('eula=true\n')
-    servers = []
-    atexit.register(lambda: [s.process.kill() for s in servers if s.process.poll() is None])
     serial = 0
 
     def reply(server, text):
@@ -74,10 +103,12 @@ def run_side(label, command, client_command, out):
 
     reads = {}
     server = Server(command, directory, label)
-    servers.append(server)
     try:
+        captures.track(server.process, 'server', server.log_path)
         server.wait_for(r'Done \(')
         reply(server, 'tick freeze')
+        # Only accelerate the frozen, counted steps. Restart at the default rate for pairing.
+        reply(server, 'tick rate 80')
         reply(server, 'gamerule minecraft:spawn_mobs false')
         reply(server, 'forceload add 0 0 15 15')
         deadline = time.monotonic() + 180
@@ -92,9 +123,10 @@ def run_side(label, command, client_command, out):
             assert time.monotonic() < deadline, f'{label}: tick step stalled'
         reads['stepped'] = read(server)
         reply(server, 'save-all flush')
-        server.stop()
+        first, server = server, None
+        stop_server(first, captures)
         server = Server(command, directory, f'{label}-restart')
-        servers.append(server)
+        captures.track(server.process, 'server', server.log_path)
         server.wait_for(r'Done \(')
         # A chunk's entities load a few ticks after it (PersistentEntitySectionManager).
         deadline = time.monotonic() + 60
@@ -105,23 +137,30 @@ def run_side(label, command, client_command, out):
         # What a client is told: the dragon's pairing data carries Mob.DATA_MOB_FLAGS_ID (15), NoAI its first bit.
         # The client records the entities added once it asks for them: a new dragon then.
         reply(server, 'kill @e[tag=no_ai]')
-        transcript = out / f'{label}-packets.txt'
-        with (out / f'{label}-client.log').open('w') as log:
-            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), PLAYER, str(transcript),
-                                       'entities'], cwd=lab.ROOT, stdout=log, stderr=subprocess.STDOUT)
-            servers.append(type('C', (), {'process': client})())
-            server.wait_for(rf'<{PLAYER}> summon the entities', timeout=180)
+
+        def summon(client):
+            deadline = time.monotonic() + 180
+            while not any(f'<{PLAYER}> summon the entities' in line for line in server.lines):
+                if server.process.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError(f'{label}: no summon request (see {server.log_path})')
+                try:
+                    status = client.wait(timeout=.1)
+                except subprocess.TimeoutExpired:
+                    continue
+                raise AssertionError(f'{label}: client exited {status} before requesting the dragon')
             reply(server, 'summon minecraft:ender_dragon 8.5 100 8.5 {NoAI:1b,Tags:["no_ai"]}')
-            client.wait(timeout=180)
-        lines = [line for line in transcript.read_text().splitlines()
-                 if line.startswith('play-entities entity minecraft:ender_dragon ')]
-        assert len(lines) == 1, (label, lines)
-        pairing = re.search(r'[|] pairing ([^|]*)[|]', lines[0])
-        flags = [kv.split('=', 1)[1] for kv in pairing.group(1).split() if kv.startswith('15=')] if pairing else []
-        reads['client_flags'] = flags[0] if flags else None
+
+        reads['client_flags'] = pair_dragon(label, client_command, port, out, captures, summon)
     finally:
-        server.stop()
+        if server is not None:
+            stop_server(server, captures)
     return reads
+
+
+def run_pair(commands, client, out):
+    def capture(label, captures):
+        return run_side(label, commands[label], client, out, captures)
+    return dict(zip(commands, capture_all(commands, capture), strict=True))
 
 
 def main():
@@ -150,7 +189,7 @@ def main():
                     '-sourcepath', source, '-cp', cp, '-d', classes,
                     source / 'dev/horizonlab/parity/VanillaProtocolClient.java'], check=True)
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + cp, 'dev.horizonlab.parity.VanillaProtocolClient']
-    results = {label: run_side(label, command, client, out) for label, command in commands.items()}
+    results = run_pair(commands, client, out)
     lab.write_json(out / 'records.json', results)
     for label, result in results.items():
         print(f'{label}: {result}', flush=True)
