@@ -1825,20 +1825,6 @@ impl Game<'_> {
         }
         with_raw(tag, None) // Entity.saveWithoutId's flags, as booleans.
     }
-    /// The root of a stack of riders (`Entity.getRootVehicle`).
-    fn mob_root(&self, mut object: MobObject) -> MobObject {
-        for _ in 0..self.mobs.len() + self.persist.off_level.len() {
-            let Some(vehicle) = self.mob_at(object).extra.mount else {
-                break;
-            };
-            let Some(parent) = self.mob_object_slot(vehicle) else {
-                break;
-            };
-            object = parent;
-        }
-        object
-    }
-
     /// `Entity.getVehicle` of entity `id`: the mob, boat or minecart a mob
     /// rides (only a mob rides another entity here).
     fn vehicle_of(&self, id: u32) -> Option<u32> {
@@ -1855,25 +1841,26 @@ impl Game<'_> {
         // A rider of any other kind: the vehicle whose slots name it.
         self.passenger_vehicle(id)
     }
-    /// The save-time mount of `id`: matches `save_mob`'s root-vehicle rule so a mob riding a
-    /// `GeneralSavePolicy::NoSave` general row is still accounted for as its own chunk root.
-    pub(super) fn save_vehicle_of(&self, id: u32) -> Option<u32> {
-        let v = self.vehicle_of(id)?;
+    pub(super) fn no_save_general(&self, id: u32) -> bool {
         if let Some(index) = self.save_index() {
-            return (!index.is_no_save_general(v)).then_some(v);
+            return index.is_no_save_general(id);
         }
-        if let Some(row) = self
-            .resident_entities
+        self.resident_entities
             .general
             .rows
             .iter()
-            .find(|r| r.id == v)
-            && crate::game::general::general_type_catalog().save_policy(row.type_slot)
-                != mod_api::GeneralSavePolicy::Save
-        {
-            return None;
-        }
-        Some(v)
+            .find(|r| r.id == id)
+            .is_some_and(|row| {
+                crate::game::general::general_type_catalog().save_policy(row.type_slot)
+                    == mod_api::GeneralSavePolicy::NoSave
+            })
+    }
+
+    /// The save-time mount of `id`: matches `save_mob`'s root-vehicle rule so a mob riding a
+    /// `GeneralSavePolicy::NoSave` general row is still accounted for as its own chunk root.
+    pub(super) fn save_vehicle_of(&self, id: u32) -> Option<u32> {
+        let vehicle = self.passenger_object_vehicle(id)?;
+        (!self.no_save_general(vehicle)).then_some(vehicle)
     }
     /// The actual root, using the existing per-kind data writers.
     pub(super) fn vehicle_tree_nbt(&mut self, root: u32) -> Option<Tag> {
@@ -2493,7 +2480,7 @@ impl Game<'_> {
         keys: &HashSet<(i32, i32)>,
         remove: bool,
     ) -> Vec<((i32, i32), Vec<Tag>)> {
-        self.entity_chunks_inner(keys, remove, false).0
+        self.entity_chunks_inner(keys, remove, remove).0
     }
 
     /// The entities of this game that stand in the chunks `keys`, whoever has those, as they are written.
@@ -2504,7 +2491,7 @@ impl Game<'_> {
         let active = self.save.provenance_on()
             || (self.lan.as_ref()).is_some_and(|host| host.hub.provenance_on());
         let (trees, _) = horizon_client::lan::provenance::maybe_disk_codec(active, || {
-            self.encode_entity_chunks(keys, false, false)
+            self.with_save_index(|game| game.encode_entity_chunks(keys, false, false))
         });
         trees.into_iter().collect()
     }
@@ -2533,7 +2520,7 @@ impl Game<'_> {
         horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
     ) {
         // Gate by live-region ownership (not `world.chunks` presence): a chunk owned by another
-        // resident region has its entities there, so writing from here would clobber them.
+        // resident region has its entities there, so writing or removing from here would clobber them.
         let kept: HashSet<(i32, i32)>;
         let keys = if keys.iter().any(|&k| self.chunk_owned_by_other_region(k)) {
             kept = keys
@@ -2545,6 +2532,26 @@ impl Game<'_> {
         } else {
             keys
         };
+        let (out, written_ids, unload) = self.with_save_index(|game| {
+            game.entity_chunks_inner_indexed(keys, remove, collect_written_ids)
+        });
+        if let Some((tree_ids, riders)) = unload {
+            self.unload_removed_entities(keys, &riders);
+            self.discard_passenger_entities(&tree_ids);
+        }
+        (out, written_ids)
+    }
+
+    fn entity_chunks_inner_indexed(
+        &mut self,
+        keys: &HashSet<(i32, i32)>,
+        remove: bool,
+        collect_written_ids: bool,
+    ) -> (
+        Vec<((i32, i32), Vec<Tag>)>,
+        horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
+        Option<(Vec<u32>, HashMap<u32, bool>)>,
+    ) {
         // The save's own switch too: a panic in the network tick saves with the hub out.
         let active = self.save.provenance_on()
             || self
@@ -2556,18 +2563,29 @@ impl Game<'_> {
         });
         if remove {
             // Remove the live trees after their disk snapshots are complete.
-            let tree_ids: Vec<u32> = out
+            let roots = out
                 .values()
                 .flatten()
                 .filter_map(entity_nbt::uuid)
                 .filter_map(|u| self.vehicle_by_uuid(u))
-                .filter(|id| Some(*id) != self.riding)
-                .flat_map(|id| self.passenger_tree(id))
-                .collect();
-            self.unload_removed_entities(keys);
-            self.discard_passenger_entities(&tree_ids);
+                .filter(|id| Some(*id) != self.riding);
+            let mut tree_ids = Vec::new();
+            for root in roots {
+                for member in self.passenger_tree(root) {
+                    if self.save_root(member) == root {
+                        tree_ids.push(member);
+                    }
+                }
+            }
+            let riders = self.unloading_riders(keys, &written_ids);
+            (
+                out.into_iter().collect(),
+                written_ids,
+                Some((tree_ids, riders)),
+            )
+        } else {
+            (out.into_iter().collect(), written_ids, None)
         }
-        (out.into_iter().collect(), written_ids)
     }
 
     fn encode_entity_chunks(
@@ -2582,7 +2600,6 @@ impl Game<'_> {
         use horizon_client::join_seq::{JoinSeq, Joined};
         // Nothing leaves the level until the trees of the vehicles leaving are found: what rides what, and who has
         // which UUID, is read from one index meanwhile.
-        let indexed = self.begin_save_index();
         // Each root with its id and join number, ordered once all are in.
         let mut roots: HashMap<(i32, i32), Vec<(u32, JoinSeq, Tag)>> = HashMap::new();
         // Every kind in `entity_lists!` saves itself (`Entity::save_nbt`).
@@ -2852,11 +2869,12 @@ impl Game<'_> {
             for (root_chunk, root_id) in written_roots {
                 written_ids.insert(root_id, root_chunk);
                 for passenger_id in self.passenger_tree(root_id) {
-                    written_ids.insert(passenger_id, root_chunk);
+                    if self.save_root(passenger_id) == root_id {
+                        written_ids.insert(passenger_id, root_chunk);
+                    }
                 }
             }
         }
-        self.end_save_index(indexed);
         (out, written_ids)
     }
     /// Write the entities of every resident chunk (an autosave or quit).
@@ -2890,41 +2908,44 @@ impl Game<'_> {
         }
         // Build the save index once so both the entity inventory (`save_vehicle_of`) and
         // `entity_chunks_with_ids` share the same O(1) lookup tables in a single O(N) pass.
-        let indexed = if regions_active || terminal {
-            self.begin_save_index()
-        } else {
-            false
-        };
-        let inventory = if regions_active || terminal {
-            self.collect_save_entity_inventory()
-        } else {
-            Vec::new()
-        };
-        let mut keys = held_keys.clone();
-        keys.retain(|key| {
-            self.world.chunks[key].entity_read != horizon_client::chunk::EntityRead::Unreadable
-        });
-        let mut merge_keys: HashSet<(i32, i32)> = HashSet::new();
-        if terminal {
-            for e in &inventory {
-                let stored = self.world.chunks.canonical(e.chunk);
-                if e.saveable
-                    && !keys.contains(&stored)
-                    && !self.chunk_owned_by_other_region(stored)
-                {
-                    keys.insert(stored);
-                    merge_keys.insert(stored);
-                }
-            }
-        }
-        self.name_item_holders(&keys);
-        let mut census = self.collect_entity_provenance(&keys);
-        let (mut chunks, mut written_ids) = if regions_active || terminal {
-            self.entity_chunks_with_ids(&keys, false)
-        } else {
-            (self.entity_chunks(&keys, false), Default::default())
-        };
-        self.end_save_index(indexed);
+        let (inventory, mut keys, merge_keys, mut census, (mut chunks, mut written_ids)) =
+            if regions_active || terminal {
+                self.with_save_index(|game| {
+                    let inventory = game.collect_save_entity_inventory();
+                    let mut keys = held_keys.clone();
+                    keys.retain(|key| {
+                        game.world.chunks[key].entity_read
+                            != horizon_client::chunk::EntityRead::Unreadable
+                    });
+                    let mut merge_keys: HashSet<(i32, i32)> = HashSet::new();
+                    if terminal {
+                        for e in &inventory {
+                            let stored = game.world.chunks.canonical(e.chunk);
+                            if e.saveable
+                                && !keys.contains(&stored)
+                                && !game.chunk_owned_by_other_region(stored)
+                            {
+                                keys.insert(stored);
+                                merge_keys.insert(stored);
+                            }
+                        }
+                    }
+                    game.name_item_holders(&keys);
+                    let census = game.collect_entity_provenance(&keys);
+                    let entities = game.entity_chunks_with_ids(&keys, false);
+                    (inventory, keys, merge_keys, census, entities)
+                })
+            } else {
+                let mut keys = held_keys.clone();
+                keys.retain(|key| {
+                    self.world.chunks[key].entity_read
+                        != horizon_client::chunk::EntityRead::Unreadable
+                });
+                self.name_item_holders(&keys);
+                let census = self.collect_entity_provenance(&keys);
+                let entities = (self.entity_chunks(&keys, false), Default::default());
+                (Vec::new(), keys, HashSet::new(), census, entities)
+            };
         let mut limbo_read_failures: Vec<(i32, i32)> = Vec::new();
         if !merge_keys.is_empty() {
             // A held column unreadable at admission also has no loaded trees.
@@ -3258,20 +3279,7 @@ impl Game<'_> {
         let m = &self.mobs[i];
         // `Entity.shouldBeSaved`: a passenger saves only under its root, even
         // when that root is a boat or cart retained off-level and never saved.
-        let saves = self.mob_root(MobObject::Resident(i)) == MobObject::Resident(i)
-            && m.extra
-                .mount
-                .is_none_or(|v| self.boat_object(v).is_none() && self.cart_object(v).is_none())
-            // A mob riding a saved general row saves inside that row's tag,
-            // not as a root (see GeneralRow::save_nbt).
-            && !m.extra.mount.is_some_and(|v| {
-                self.resident_entities.general.rows.iter().any(|r| {
-                    r.id == v
-                        && crate::game::general::general_type_catalog()
-                            .save_policy(r.type_slot)
-                            == mod_api::GeneralSavePolicy::Save
-                })
-            })
+        let saves = self.save_vehicle_of(m.id).is_none()
             && keys.contains(&self.world.chunks.canonical(chunk_of(m.position)))
             && !m.removed;
         saves.then(|| {
@@ -3587,17 +3595,41 @@ fn add_riders(tag: &mut Tag, key: &str, riders: Vec<Tag>) {
         }
     }
 }
-/// `Entity.getRootVehicle`: up the vehicles `vehicle_of` gives, from `id`.
-pub(super) fn root_vehicle(id: u32, vehicle_of: impl Fn(u32) -> Option<u32>) -> u32 {
-    let mut root = id;
-    // A bound against a loop of mounts.
-    for _ in 0..16 {
-        match vehicle_of(root) {
-            Some(v) if v != root => root = v,
-            _ => break,
+/// `Entity.getRootVehicle`, with a malformed cycle resolved to one stable id.
+#[derive(Default)]
+pub(super) struct VehicleRoots {
+    roots: horizon_core::fast_hash::FxHashMap<u32, u32>,
+}
+
+impl VehicleRoots {
+    pub(super) fn root(&mut self, id: u32, parent_of: impl Fn(u32) -> Option<u32>) -> u32 {
+        if let Some(&root) = self.roots.get(&id) {
+            return root;
         }
+        let mut path = Vec::new();
+        let mut current = id;
+        let root = loop {
+            if let Some(&root) = self.roots.get(&current) {
+                break root;
+            }
+            if let Some(at) = path.iter().position(|&seen| seen == current) {
+                break *path[at..].iter().min().unwrap();
+            }
+            path.push(current);
+            match parent_of(current) {
+                Some(parent) if parent != current => current = parent,
+                _ => break current,
+            }
+        };
+        for id in path {
+            self.roots.insert(id, root);
+        }
+        root
     }
-    root
+}
+
+pub(super) fn root_vehicle(id: u32, vehicle_of: impl Fn(u32) -> Option<u32>) -> u32 {
+    VehicleRoots::default().root(id, vehicle_of)
 }
 /// `ServerPlayer.saveParentVehicle`'s root: that of `vehicle`, while no
 /// other player rides its tree (`Entity.hasExactlyOnePlayerPassenger`);

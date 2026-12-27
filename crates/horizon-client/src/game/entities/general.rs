@@ -1495,7 +1495,7 @@ impl Entity for GeneralRow {
         }
         // A rider saves inside its root's record, never as its own — unless its
         // mount entity is gone (e.g. a vetoed dismount after vehicle removal).
-        if row.mount.is_some_and(|v| game.passenger_object_present(v)) {
+        if game.save_vehicle_of(row.id).is_some() {
             return None;
         }
         // Saved with its stored chunk, as the unload sweep removes it by that chunk.

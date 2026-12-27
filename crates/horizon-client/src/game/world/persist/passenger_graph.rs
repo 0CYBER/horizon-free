@@ -4,6 +4,32 @@ use super::{Game, PassengerSlot, Tag, entity_nbt, write_attachments};
 use crate::game::{commands::Target, native_entities::target_id};
 
 impl Game<'_> {
+    pub(in crate::game) fn rider_ids(&self) -> Vec<u32> {
+        let mut ids = std::collections::HashSet::new();
+        ids.extend(
+            self.mob_objects()
+                .filter_map(|m| m.extra.mount.map(|_| m.id)),
+        );
+        ids.extend(
+            self.resident_entities
+                .general
+                .rows
+                .iter()
+                .filter_map(|r| r.mount.map(|_| r.id)),
+        );
+        ids.extend(
+            self.persist
+                .passenger_slots
+                .values()
+                .flatten()
+                .filter_map(|slot| match slot {
+                    PassengerSlot::Live(id) => Some(*id),
+                    PassengerSlot::Saved(_) => None,
+                }),
+        );
+        ids.into_iter().collect()
+    }
+
     /// Object-backed vehicles load their entire ordered tree themselves.
     pub(super) fn take_unmodeled_passengers(&self, tag: &mut Tag, own_loader: bool) -> Option<Tag> {
         if own_loader {
@@ -641,7 +667,7 @@ impl Game<'_> {
             .and_then(target_id);
         // An entity a mod kept out of the saves (`entity_set_saved`) is not written.
         id.is_none_or(|id| {
-            !self.persist.unsaved.contains(&id) && self.passenger_vehicle(id).is_none()
+            !self.persist.unsaved.contains(&id) && self.save_vehicle_of(id).is_none()
         })
     }
 }

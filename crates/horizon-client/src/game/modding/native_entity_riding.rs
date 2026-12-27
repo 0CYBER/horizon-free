@@ -688,7 +688,9 @@ impl Game<'_> {
             | Target::General(id) => id,
             _ => return None,
         };
+        // Entity.startRiding refuses vehicles whose entity type is not serializable.
         if self.entity(vehicle_id).is_none()
+            || self.no_save_general(vehicle_id)
             || matches!(rider, Target::Mob(id) if self.mobs.iter().all(|m| m.id != id || m.removed))
             || matches!(rider, Target::General(id)
                 if self.level_entity(id as i32) != Some(rider)

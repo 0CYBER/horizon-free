@@ -963,7 +963,8 @@ impl Game<'_> {
     /// Resident and off-level mobs, and riders saved through their mount, all come here.
     fn put_riding(&mut self, tag: &mut Tag, object: MobObject, id: u32) {
         use crate::game::commands::Target;
-        if let Some([x, z]) = self.saved_passenger_horizontal_position(Target::Mob(id))
+        if self.save_vehicle_of(id).is_some()
+            && let Some([x, z]) = self.saved_passenger_horizontal_position(Target::Mob(id))
             && let Tag::Compound(compound) = tag
         {
             let pos = [x, self.mob_at(object).position.y, z];

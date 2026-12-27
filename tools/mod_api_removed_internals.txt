@@ -1021,3 +1021,7 @@ horizon_client::game::entity_sections::Game<'_>::tick_projectiles  kind=method  
 horizon_client::game::advancements::Game<'_>::player_entity  kind=method  #29227
 # Far terrain builds its generator from the level's own one, not from the preset's name.
 horizon_client_lib::vanillagen::VanillaTerrain::preset  #29058
+# `save_root` finds the vehicle a rider is saved with, and `with_save_index` also drops the index when a save unwinds.
+horizon_client::game::persist::Game<'_>::mob_root  kind=method  #29053
+horizon_client::game::persist::save_index::Game<'_>::begin_save_index  kind=method  #29053
+horizon_client::game::persist::save_index::Game<'_>::end_save_index  kind=method  #29053

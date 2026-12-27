@@ -124,10 +124,7 @@ impl Game<'_> {
 
     /// [`Game::item_holders_indexed`], with the save index so that the vehicles of many are found at once.
     fn item_holders(&mut self, pick: impl Fn(&Self, u32, ChunkKey) -> bool) -> Vec<Holder> {
-        let indexed = self.begin_save_index();
-        let out = self.item_holders_indexed(pick);
-        self.end_save_index(indexed);
-        out
+        self.with_save_index(|game| game.item_holders_indexed(pick))
     }
 
     /// The entities that are or hold items, of those `pick` wants by ID and chunk. A mob that was emptied stays one
@@ -138,7 +135,7 @@ impl Game<'_> {
         let mut out = Vec::new();
         let mut add = |id: u32, x: f64, z: f64, holds: bool| {
             let mut chunk = chunk_at(x, z);
-            let root = persist::root_vehicle(id, |v| self.save_vehicle_of(v));
+            let root = self.save_root(id);
             if root != id
                 && let Some(at) =
                     (self.level_entity(root as i32)).and_then(|t| self.target_position(t))

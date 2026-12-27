@@ -1,9 +1,13 @@
 //! Entities crossing between regions (region_entities.rs): the hand-off, far references and pearls.
 use super::Game;
+use super::region_map::{Claim, Kind};
 use super::regions::tests::{guest_conns, mob_ids, region_of_two_far_players};
+use super::regions::{ResidentSet, SetShared};
 use horizon_client::mobs::leash::{Holder, Pending};
 use horizon_client::mobs::{Mob, Who};
 use horizon_core::geometry::Vec3;
+use horizon_core::nbt::Tag;
+use std::sync::Arc;
 
 /// How far apart the test's two regions stand (`region_of_two_far_players`).
 const FAR: f64 = 4800.0;
@@ -22,6 +26,144 @@ fn census(game: &Game<'_>) -> [Vec<u32>; 6] {
         sorted(game.boats.iter().map(|b| b.id).collect()),
         sorted(game.armor_stands.iter().map(|s| s.id).collect()),
     ]
+}
+
+fn region_save_fixture(test: impl FnOnce(&mut Game<'_>)) {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        for key in [(0, 0), (4, 0)] {
+            game.world.chunks.insert(
+                key,
+                Arc::new(horizon_client::chunk::Chunk::empty(key.0, key.1)),
+            );
+        }
+        let shared = Arc::new(SetShared::default());
+        assert_eq!(shared.map.claim(1, (1, 0), Kind::Ticking), Claim::Held);
+        game.regions.resident.insert(
+            game.dim,
+            ResidentSet {
+                games: Vec::new(),
+                lent: Default::default(),
+                shared,
+            },
+        );
+        test(game);
+    });
+}
+
+fn region_save_entity_tag(kind: &str, uuid: [i32; 4], at: [f64; 3]) -> Tag {
+    Tag::compound([
+        ("id", Tag::String(kind.into())),
+        ("UUID", Tag::IntArray(uuid.to_vec())),
+        (
+            "Pos",
+            Tag::List(
+                at.into_iter()
+                    .map(|value| Tag::Double(value.to_bits()))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+fn add_region_save_entities(game: &mut Game<'_>) -> [([i32; 4], [i32; 4]); 3] {
+    let kinds = ["minecraft:armor_stand", "minecraft:item", "minecraft:pig"];
+    let mut uuids = [([0; 4], [0; 4]); 3];
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let local = [9, 8, 0, index as i32];
+        let foreign = [9, 8, 1, index as i32];
+        uuids[index] = (local, foreign);
+        for (key, uuid, at) in [
+            ((0, 0), local, [4.5, 64.0, 4.5]),
+            ((4, 0), foreign, [68.5, 64.0, 4.5]),
+        ] {
+            let mut fields = vec![];
+            if kind == "minecraft:item" {
+                fields.push((
+                    "Item",
+                    Tag::compound([
+                        ("id", Tag::String("minecraft:stone".into())),
+                        ("count", Tag::Int(1)),
+                    ]),
+                ));
+            }
+            if kind == "minecraft:pig" {
+                fields.push(("NoAI", Tag::Byte(1)));
+                fields.push(("NoGravity", Tag::Byte(1)));
+            }
+            let mut tag = region_save_entity_tag(kind, uuid, at);
+            if let Tag::Compound(compound) = &mut tag {
+                compound.extend(fields.into_iter().map(|(key, value)| (key.into(), value)));
+            }
+            game.spawn_loaded_entity(key, tag, None);
+        }
+    }
+    uuids
+}
+
+fn live_uuid(game: &Game<'_>, uuid: [i32; 4]) -> bool {
+    let live = game.live_entity_ids();
+    game.persist
+        .uuids
+        .iter()
+        .any(|(&id, &value)| value == uuid && live.contains(&id))
+}
+
+fn saved_uuids(chunks: &[((i32, i32), Vec<Tag>)]) -> Vec<[i32; 4]> {
+    chunks
+        .iter()
+        .flat_map(|(_, tags)| tags)
+        .filter_map(|tag| match tag.get("UUID") {
+            Some(Tag::IntArray(uuid)) => uuid.as_slice().try_into().ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "daily"]
+fn entity_unload_filters_foreign_chunks_before_writing_and_removing() {
+    region_save_fixture(|game| {
+        let uuids = add_region_save_entities(game);
+        let keys = [(0, 0), (4, 0)].into_iter().collect();
+        let chunks = game.entity_chunks(&keys, true);
+
+        assert_eq!(chunks.iter().map(|(_, tags)| tags.len()).sum::<usize>(), 3);
+        let mut saved = saved_uuids(&chunks);
+        let mut expected = uuids.iter().map(|(local, _)| *local).collect::<Vec<_>>();
+        saved.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(saved, expected);
+        for &(local, foreign) in &uuids {
+            assert!(
+                !live_uuid(game, local),
+                "local entity {local:?} stayed resident"
+            );
+            assert!(
+                live_uuid(game, foreign),
+                "foreign entity {foreign:?} was removed"
+            );
+        }
+        assert!(chunks.iter().all(|(key, _)| *key != (4, 0)));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn entity_unload_keeps_all_entities_when_every_chunk_is_foreign() {
+    region_save_fixture(|game| {
+        let uuids = add_region_save_entities(game);
+        let keys = [(4, 0)].into_iter().collect();
+        let chunks = game.entity_chunks(&keys, true);
+
+        assert!(chunks.is_empty());
+        for &(local, foreign) in &uuids {
+            assert!(live_uuid(game, local), "local entity {local:?} was removed");
+            assert!(
+                live_uuid(game, foreign),
+                "foreign entity {foreign:?} was removed"
+            );
+        }
+    });
 }
 
 /// Moves the entities `ids` of `game` by `dx` blocks along x.

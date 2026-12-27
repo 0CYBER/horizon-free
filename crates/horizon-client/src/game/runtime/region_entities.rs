@@ -655,18 +655,23 @@ impl Game<'_> {
                 .iter()
                 .find(|c| c.id == id)
                 .map(|c| (c.position.x, c.position.z))
+                .or_else(|| self.general_row(id).and_then(|row| v3(&row.position)))
         };
         for &id in index.keys() {
             let mut at = None;
             let mut pinned = false;
             let mut cur = id;
-            for _ in 0..8 {
+            let mut seen = FxHashSet::default();
+            loop {
+                if !seen.insert(cur) {
+                    break;
+                }
                 if ridden.contains(&cur) {
                     pinned = true;
                     break;
                 }
                 let Some(&i) = all.get(&cur) else {
-                    // A boat or cart at the bottom of the tree, or a mob this game does not hold.
+                    // A boat, cart or mod entity at the bottom of the tree, or a mob this game does not hold.
                     if ridden.contains(&cur) {
                         pinned = true;
                     }
@@ -876,63 +881,57 @@ impl Game<'_> {
             let mut present = FxHashSet::default();
             let mut plans = Vec::new();
             let mut register = |game: &mut Game<'_>, index: usize| {
-                let indexed = game.begin_save_index();
-                let root = |id| {
-                    super::persist::root_vehicle(id, |v| {
-                        if game.persist.off_level.contains_key(&v) {
-                            game.passenger_object_vehicle(v)
+                game.with_save_index(|game| {
+                    let ridden: FxHashSet<_> = game
+                        .lan
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|h| {
+                            game.ridden_by_others(&h.hub.guests, game.dim.id(), None, true)
+                        })
+                        .map(|id| game.save_root(id))
+                        .collect();
+                    let mut plan = Vec::new();
+                    // The root decides whether and where the whole tree saves.
+                    // Its passengers need neither a chunk save of their own nor residency.
+                    let inventory = game.collect_save_entity_inventory();
+                    let saveable: FxHashMap<_, _> = inventory
+                        .iter()
+                        .filter(|e| e.saveable)
+                        .map(|e| (e.id, e))
+                        .collect();
+                    for id in inventory
+                        .iter()
+                        .map(|e| e.id)
+                        .chain(game.persist.off_level.keys().copied())
+                    {
+                        let vehicle = game.save_root(id);
+                        let Some(entity) = saveable.get(&vehicle) else {
+                            continue;
+                        };
+                        let key = game.world.chunks.canonical(entity.chunk);
+                        let Some(to) = columns.get(&key).copied().or_else(|| writer(key, index))
+                        else {
+                            log::error!(
+                                "regions: no writer at stop for {} {} in unloaded chunk {:?} of {}",
+                                entity.kind,
+                                vehicle,
+                                key,
+                                game.dim.id()
+                            );
+                            continue;
+                        };
+                        let uuid = game.persist.uuids.get(&id).copied();
+                        if to == index || ridden.contains(&vehicle) {
+                            if let Some(uuid) = uuid {
+                                present.insert((to, uuid));
+                            }
                         } else {
-                            game.save_vehicle_of(v)
+                            plan.push((id, uuid, to));
                         }
-                    })
-                };
-                let ridden: FxHashSet<_> = game
-                    .lan
-                    .as_ref()
-                    .into_iter()
-                    .flat_map(|h| game.ridden_by_others(&h.hub.guests, game.dim.id(), None, true))
-                    .map(root)
-                    .collect();
-                let mut plan = Vec::new();
-                // The root decides whether and where the whole tree saves.
-                // Its passengers need neither a chunk save of their own nor residency.
-                let inventory = game.collect_save_entity_inventory();
-                let saveable: FxHashMap<_, _> = inventory
-                    .iter()
-                    .filter(|e| e.saveable)
-                    .map(|e| (e.id, e))
-                    .collect();
-                for id in inventory
-                    .iter()
-                    .map(|e| e.id)
-                    .chain(game.persist.off_level.keys().copied())
-                {
-                    let vehicle = root(id);
-                    let Some(entity) = saveable.get(&vehicle) else {
-                        continue;
-                    };
-                    let key = game.world.chunks.canonical(entity.chunk);
-                    let Some(to) = columns.get(&key).copied().or_else(|| writer(key, index)) else {
-                        log::error!(
-                            "regions: no writer at stop for {} {} in unloaded chunk {:?} of {}",
-                            entity.kind,
-                            vehicle,
-                            key,
-                            game.dim.id()
-                        );
-                        continue;
-                    };
-                    let uuid = game.persist.uuids.get(&id).copied();
-                    if to == index || ridden.contains(&vehicle) {
-                        if let Some(uuid) = uuid {
-                            present.insert((to, uuid));
-                        }
-                    } else {
-                        plan.push((id, uuid, to));
                     }
-                }
-                game.end_save_index(indexed);
-                plans.push(plan);
+                    plans.push(plan);
+                });
             };
             register(self, 0);
             for (index, w) in workers.iter_mut().enumerate() {
@@ -1063,20 +1062,19 @@ impl Game<'_> {
             // Recover a retained rider before deleting the vehicle's slots.
             // The next pass routes it by its own position.
             if moving.is_none() {
-                let indexed = self.begin_save_index();
-                let detached: Vec<_> = self
-                    .persist
-                    .off_level
-                    .keys()
-                    .copied()
-                    .filter(|id| {
-                        !dest.contains_key(id)
-                            && self
-                                .passenger_object_vehicle(*id)
-                                .is_some_and(|v| dest.contains_key(&v))
-                    })
-                    .collect();
-                self.end_save_index(indexed);
+                let detached: Vec<_> = self.with_save_index(|game| {
+                    game.persist
+                        .off_level
+                        .keys()
+                        .copied()
+                        .filter(|id| {
+                            !dest.contains_key(id)
+                                && game
+                                    .passenger_object_vehicle(*id)
+                                    .is_some_and(|v| dest.contains_key(&v))
+                        })
+                        .collect()
+                });
                 for id in detached {
                     use super::persist::OffLevel;
                     match self.persist.off_level.remove(&id).unwrap() {
@@ -1251,7 +1249,9 @@ impl Game<'_> {
         let cushions = take_from(&mut self.cushions, &route, |c| v3(&c.position));
         let others = take_resident(&mut self.others, &route, |o| v3(&o.position));
         let general = take_from(&mut self.resident_entities.general.rows, &route, |g| {
-            v3(&g.position)
+            (!pinned_vehicles.contains(&g.id))
+                .then_some(())
+                .and_then(|()| v3(&g.position))
         });
         let boats = take_from(&mut self.boats, &route, |b| {
             (!pinned_vehicles.contains(&b.id) && !gateway_waiting.contains(&b.id))
@@ -2428,4 +2428,205 @@ fn pet_replies_survive_another_level_pass_and_region_absorption() {
     let replies = server.take_pet_replies(Dim::Overworld);
     assert_eq!(replies[&611].try_recv().unwrap().0, 13);
     assert_eq!(replies[&612].try_recv().unwrap().0, 14);
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_mob_crosses_a_region_border_with_the_mods_entity_it_rides() {
+    use crate::game::{
+        general::save_load_tests::{record_tag, with_types},
+        region_teleport_tests::on_server_stack,
+        regions::tests::spare_game,
+    };
+    use horizon_client::items::ItemStack;
+
+    on_server_stack(|| {
+        with_types(|g| {
+            let mut other = spare_game(g);
+            other.save = Arc::clone(&g.save);
+            other.world_root = g.save.root.clone();
+            g.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            other
+                .world
+                .chunks
+                .insert((1, 0), Arc::new(horizon_client::chunk::Chunk::empty(1, 0)));
+            let tag = record_tag("mymod:robot", [1, 2, 3, 4], b"cargo", vec![]);
+            g.load_listed("mymod:robot", None, None, tag).unwrap();
+            let robot = g.resident_entities.general.rows[0].id;
+            let pig = g.take_entity_id();
+            let ty = g.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut mob = Mob::new(pig, ty, Vec3::new(15.9, 64.0, 1.0), 0.0);
+            mob.extra.equipment[0] = Some(ItemStack::new("minecraft:diamond", 1));
+            g.mobs.push(mob);
+            g.persist.uuids.insert(pig, [1, 2, 3, 5]);
+            assert!(g.entity_start_riding(g.entity(pig).unwrap(), g.entity(robot).unwrap(), true));
+            let owner = |key| (key == (1, 0)).then_some(2);
+            g.resident_entities.general.rows[0].position.x = 15.9;
+            g.mobs[0].position.x = 16.1;
+            assert!(g.take_strays(&owner).is_empty());
+            g.mobs[0].position.x = 15.9;
+            g.resident_entities.general.rows[0].position.x = 16.1;
+            for (dest, parcel) in g.take_strays(&owner) {
+                assert_eq!(dest, 2);
+                other.adopt_parcel(parcel);
+            }
+            assert!(g.mobs.is_empty() && g.resident_entities.general.rows.is_empty());
+            assert_eq!(other.resident_entities.general.rows[0].id, robot);
+            let chunk = other.world.chunks.remove(&(1, 0)).unwrap();
+            other.unload_entities(&[chunk]);
+            assert!(other.mobs.is_empty() && other.resident_entities.general.rows.is_empty());
+            other.save.flush().unwrap();
+            let disk = horizon_client::save::SaveDir::new(
+                other.world_root.clone(),
+                horizon_client::save::LevelShape::OVERWORLD,
+            );
+            let mut other = spare_game(g);
+            other
+                .world
+                .chunks
+                .insert((1, 0), Arc::new(horizon_client::chunk::Chunk::empty(1, 0)));
+            other
+                .world
+                .queue_entity_nbt((1, 0), disk.try_load_entities(1, 0).unwrap());
+            other.spawn_loaded_entities();
+            assert_eq!(other.resident_entities.general.rows.len(), 1);
+            let robot = &other.resident_entities.general.rows[0];
+            assert_eq!(robot.uuid, [1, 2, 3, 4]);
+            assert_eq!(other.mobs.len(), 1);
+            assert_eq!(
+                other.persist.uuids.get(&other.mobs[0].id),
+                Some(&[1, 2, 3, 5])
+            );
+            assert_eq!(other.mobs[0].extra.mount, Some(robot.id));
+            assert_eq!(
+                &*other.mobs[0].extra.equipment[0].as_ref().unwrap().item,
+                "minecraft:diamond"
+            );
+        })
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_guest_keeps_the_whole_mod_vehicle_in_its_region() {
+    use crate::game::general::save_load_tests::{record_tag, with_types};
+    with_types(|g| {
+        let _rx = crate::game::lan::world_spawn_sync_tests::host_for(g);
+        let tag = record_tag("mymod:robot", [1, 2, 3, 4], b"", vec![]);
+        g.load_listed("mymod:robot", None, None, tag).unwrap();
+        let robot = g.resident_entities.general.rows[0].id;
+        let pig = g.take_entity_id();
+        let ty = g.res.mob_types().get("minecraft:pig").unwrap().clone();
+        g.mobs
+            .push(Mob::new(pig, ty, Vec3::new(16.1, 64.0, 1.0), 0.0));
+        assert!(g.entity_start_riding(g.entity(pig).unwrap(), g.entity(robot).unwrap(), true));
+        g.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(1, |guest| {
+                guest.dimension = "minecraft:overworld".into();
+                guest.vehicle = Some(robot);
+            })
+            .unwrap();
+        g.resident_entities.general.rows[0].position.x = 16.1;
+        assert!(
+            g.take_strays(&|key| (key == (1, 0)).then_some(2))
+                .is_empty()
+        );
+        assert_eq!(
+            g.mobs[0].extra.mount,
+            Some(g.resident_entities.general.rows[0].id)
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_leashed_mob_and_its_rider_follow_the_knot_across_a_region_border() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        crate::game::native_entity_refs::tests::with_game(|g| {
+            let mut other = crate::game::regions::tests::spare_game(g);
+            g.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            other
+                .world
+                .chunks
+                .insert((1, 0), Arc::new(horizon_client::chunk::Chunk::empty(1, 0)));
+            let kind = g.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let root = g.take_entity_id();
+            let rider = g.take_entity_id();
+            let mut leashed = Mob::new(root, kind.clone(), Vec3::new(15.9, 64.0, 4.0), 0.0);
+            leashed.extra.leash = Some(Holder::Knot([16, 64, 4]));
+            let mut passenger = Mob::new(rider, kind, Vec3::new(16.1, 64.0, 4.0), 0.0);
+            passenger.extra.mount = Some(root);
+            passenger.extra.vehicle_order = i64::from(rider);
+            g.mobs.extend([leashed, passenger]);
+            g.persist.uuids.insert(root, [9, 5, 0, 0]);
+            g.persist.uuids.insert(rider, [9, 5, 1, 0]);
+
+            let parcels = g.take_strays(&|key| (key == (1, 0)).then_some(2));
+            assert_eq!(parcels.len(), 1);
+            let (destination, parcel) = parcels.into_iter().next().unwrap();
+            assert_eq!(destination, 2);
+            other.adopt_parcel(parcel);
+            assert!(g.mobs.is_empty());
+            let root = other.mobs.iter().find(|m| m.id == root).unwrap();
+            assert_eq!(root.extra.leash, Some(Holder::Knot([16, 64, 4])));
+            let rider = other.mobs.iter().find(|m| m.id == rider).unwrap();
+            assert_eq!(rider.extra.mount, Some(root.id));
+        });
+    });
+}
+
+#[cfg(test)]
+fn hand_over_chain(bottom: &'static [&'static str]) {
+    use horizon_core::nbt::Tag;
+    crate::game::region_teleport_tests::on_server_stack(move || {
+        crate::game::native_entity_refs::tests::with_game(|g| {
+            let mut other = crate::game::regions::tests::spare_game(g);
+            let mut tags = vec![];
+            let seats = bottom.len() as i32 + 10;
+            for n in (0..seats).rev() {
+                let kind = bottom.get(n as usize).copied().unwrap_or("minecraft:pig");
+                let x = if n == 0 { 16.1f64 } else { 15.9 };
+                tags = vec![Tag::compound([
+                    ("id", Tag::String(kind.into())),
+                    ("UUID", Tag::IntArray(vec![1, 2, 3, n])),
+                    (
+                        "Pos",
+                        Tag::List([x, 64.0, 1.0].map(|v| Tag::Double(v.to_bits())).to_vec()),
+                    ),
+                    ("Passengers", Tag::List(tags)),
+                ])];
+            }
+            g.world.queue_entity_nbt((0, 0), tags);
+            g.spawn_loaded_entities();
+            assert_eq!(g.mobs.len(), 10);
+            for (_, parcel) in g.take_strays(&|key| (key == (1, 0)).then_some(2)) {
+                other.adopt_parcel(parcel);
+            }
+            assert!(
+                g.mobs.is_empty()
+                    && g.boats.is_empty()
+                    && g.armor_stands.is_empty()
+                    && g.others.is_empty()
+            );
+            let mut vehicle = None;
+            for n in 0..seats {
+                let id = other.vehicle_by_uuid([1, 2, 3, n]).unwrap();
+                assert_eq!(other.passenger_vehicle(id), vehicle);
+                vehicle = Some(id);
+            }
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_region_hands_over_every_seat_above_a_boat() {
+    hand_over_chain(&["minecraft:oak_boat"]);
 }
