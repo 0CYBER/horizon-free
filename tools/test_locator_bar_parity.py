@@ -44,6 +44,7 @@ except ImportError:
 
 NAME = 'locator-bar-parity'
 PROPERTIES = {
+    'server-ip': '127.0.0.1',
     'online-mode': 'false',
     'white-list': 'false',
     'level-seed': '12345',
