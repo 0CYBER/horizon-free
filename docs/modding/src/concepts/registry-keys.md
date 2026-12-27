@@ -405,8 +405,9 @@ unknown items and empty tags return `Ok(None)`. Result objects retain their
 ## Checking an entity type id
 
 `host.entity_type_exists(id)` answers whether `id` is a registered entity type (`EntityType.byString`), with its
-namespace as written: `minecraft:zombie` is in, `zombie` and an unknown id are not. It reads the entity-type registry
-the world loads, so it answers `false` before a world has loaded it. Use it to check configured ids (for example
+namespace as written: `minecraft:zombie` is in, `zombie` and an unknown id are not. A general type a
+mod declared answers `true` once the mods' declarations are installed. The other answers come from the entity-type
+registry the world loads, so they are `false` before a world has loaded it. Use it to check configured ids (for example
 whitelist or blacklist entries, which the game drops when unknown) before a mod acts on them.
 
 `host.entity_type_is_enemy(id)` and `host.entity_type_is_animal(id)` answer `instanceof Enemy` and

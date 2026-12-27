@@ -45,10 +45,12 @@ pub trait EntitiesHost {
     /// Side: both.
     /// Whether `id` names an entity type in the game's registry (`EntityType.byString` finds it),
     /// such as `minecraft:zombie` or a mod's type. The check is literal: `id` is compared as
-    /// written, with its namespace (a bare `zombie` is not in the registry). The answer comes
-    /// from the loaded entity-type registry, which loads with the first world, so it is false
-    /// while no world has loaded it. Use it to validate a configured id before a mod acts on it,
-    /// for example whitelist or blacklist entries, which the game drops when unknown.
+    /// written, with its namespace (a bare `zombie` is not in the registry). A general
+    /// type a mod declared answers true from the time the mods' declarations are installed. Any
+    /// other answer comes from the loaded entity-type registry, which loads with the first world,
+    /// so it is false while no world has loaded it. Use it to validate a configured id before a
+    /// mod acts on it, for example whitelist or blacklist entries, which the game drops when
+    /// unknown.
     #[access(Metadata)]
     fn entity_type_exists(&self, id: &str) -> bool;
     /// Side: both.
