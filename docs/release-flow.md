@@ -879,7 +879,8 @@ Changes to the worker or its workflows run the same smoke test directly on the p
 the Nightly release workflow.
 
 The coordinator installs packages without building them. Every build attempt runs in a fresh non-root
-container on a disposable GitHub-hosted runner. The image contains the launcher and its verified Rust
+container on a disposable runner. The Nightly uses `blacksmith-32vcpu-ubuntu-2404` for the worker. Pull requests
+and standalone smoke runs stay on GitHub's `ubuntu-24.04`. The image contains the launcher and its verified Rust
 toolchain. The SDK mirror and staged packages are mounted read only. Each attempt gets its own writable
 launcher home and compiler caches, including when the smoke test uses the same SDK twice. The worker can
 reach public dependency hosts and has no checkout, GitHub token, release keys or writable host mounts.

@@ -778,6 +778,9 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(caller["uses"], "./.github/workflows/nightly-mod-compat.yml")
         self.assertNotIn("secrets", caller)
         job = worker["jobs"]["mod-compatibility"]
+        self.assertTrue(caller["with"]["candidate"])
+        self.assertEqual(worker[True]["workflow_call"]["inputs"]["candidate"]["default"], "")
+        self.assertEqual(job["runs-on"], "${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}")
         for step in job["steps"]:
             if "download-artifact@" in step.get("uses", ""):
                 self.assertEqual(step["if"], "inputs.candidate != '' && !inputs.smoke")

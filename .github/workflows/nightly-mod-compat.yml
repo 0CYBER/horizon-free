@@ -31,7 +31,8 @@ concurrency:
 jobs:
   mod-compatibility:
     name: Published native mod compatibility
-    runs-on: ubuntu-24.04
+    # Only the Nightly caller supplies a candidate. PR and standalone smoke runs stay on GitHub.
+    runs-on: ${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 100
     continue-on-error: ${{ inputs.candidate != '' }}
     permissions:
