@@ -3519,6 +3519,45 @@ impl<'a> Tints<'a> {
         if was_empty {
             cells.resize(dim * dim, UNSET);
         }
+        let mut cell_color = |cell: usize, wx: i32, wz: i32| {
+            let mut biome = layer.zoomed[cell];
+            if biome == NO_BIOME
+                && let Some(id) =
+                    Self::block_biome(sampling, self.region, self.plains, [cx, cz], [wx, by, wz])
+            {
+                biome = id;
+                layer.zoomed[cell] = biome;
+            }
+            if biome == NO_BIOME {
+                // BiomeManager.getBiome over the loaded chunks (plains
+                // where there is none): `quart_at_block`, its cell's
+                // corner jitter mixed once per layer.
+                let block = BlockPos::new(wx, by, wz);
+                let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
+                let at = (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
+                if layer.jitter.is_empty() {
+                    layer.jitter.resize(span * span, None);
+                }
+                let jitter = layer.jitter[at].get_or_insert_with(|| self.zoom.corner_jitter(base));
+                let corner = BiomeZoom::select_corner(block, jitter);
+                let q = [
+                    base[0].wrapping_add((corner >> 2 & 1) as i32),
+                    base[1].wrapping_add((corner >> 1 & 1) as i32),
+                    base[2].wrapping_add((corner & 1) as i32),
+                ];
+                biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
+                layer.zoomed[cell] = biome;
+            }
+            match resolver {
+                Resolver::Grass => self.biomes.grass(biome, f64::from(wx), f64::from(wz)),
+                Resolver::Foliage => self.biomes.get(biome).foliage,
+                Resolver::Dry => self.biomes.get(biome).dry_foliage,
+                Resolver::Water => self.biomes.get(biome).water,
+                Resolver::Mod(index) => {
+                    mod_tint::resolve(index, self.biomes.get(biome), f64::from(wx), f64::from(wz))
+                }
+            }
+        };
         if r > 0 && r <= 7 && !was_empty && !matches!(resolver, Resolver::Mod(_)) {
             let diam = (2 * r + 1) as usize;
             let n = (diam * diam) as u32;
@@ -3530,52 +3569,7 @@ impl<'a> Tints<'a> {
                     let cell = row + rx;
                     if cells[cell] == UNSET {
                         let wx = bx + rx as i32 - r;
-                        let mut biome = layer.zoomed[cell];
-                        if biome == NO_BIOME
-                            && let Some(id) = Self::block_biome(
-                                sampling,
-                                self.region,
-                                self.plains,
-                                [cx, cz],
-                                [wx, by, wz],
-                            )
-                        {
-                            biome = id;
-                            layer.zoomed[cell] = biome;
-                        }
-                        if biome == NO_BIOME {
-                            let block = BlockPos::new(wx, by, wz);
-                            let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
-                            let at =
-                                (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
-                            if layer.jitter.is_empty() {
-                                layer.jitter.resize(span * span, None);
-                            }
-                            let jitter = layer.jitter[at]
-                                .get_or_insert_with(|| self.zoom.corner_jitter(base));
-                            let corner = BiomeZoom::select_corner(block, jitter);
-                            let q = [
-                                base[0].wrapping_add((corner >> 2 & 1) as i32),
-                                base[1].wrapping_add((corner >> 1 & 1) as i32),
-                                base[2].wrapping_add((corner & 1) as i32),
-                            ];
-                            biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
-                            layer.zoomed[cell] = biome;
-                        }
-                        cells[cell] = match resolver {
-                            Resolver::Grass => {
-                                self.biomes.grass(biome, f64::from(wx), f64::from(wz))
-                            }
-                            Resolver::Foliage => self.biomes.get(biome).foliage,
-                            Resolver::Dry => self.biomes.get(biome).dry_foliage,
-                            Resolver::Water => self.biomes.get(biome).water,
-                            Resolver::Mod(index) => mod_tint::resolve(
-                                index,
-                                self.biomes.get(biome),
-                                f64::from(wx),
-                                f64::from(wz),
-                            ),
-                        };
+                        cells[cell] = cell_color(cell, wx, wz);
                     }
                 }
                 let mut sum = [0u32; 3];
@@ -3629,52 +3623,7 @@ impl<'a> Tints<'a> {
                     continue;
                 }
                 let wx = bx + x + dx;
-                let mut biome = layer.zoomed[cell];
-                if biome == NO_BIOME
-                    && let Some(id) = Self::block_biome(
-                        sampling,
-                        self.region,
-                        self.plains,
-                        [cx, cz],
-                        [wx, by, wz],
-                    )
-                {
-                    biome = id;
-                    layer.zoomed[cell] = biome;
-                }
-                if biome == NO_BIOME {
-                    // BiomeManager.getBiome over the loaded chunks (plains
-                    // where there is none): `quart_at_block`, its cell's
-                    // corner jitter mixed once per layer.
-                    let block = BlockPos::new(wx, by, wz);
-                    let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
-                    let at = (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
-                    if layer.jitter.is_empty() {
-                        layer.jitter.resize(span * span, None);
-                    }
-                    let jitter =
-                        layer.jitter[at].get_or_insert_with(|| self.zoom.corner_jitter(base));
-                    let corner = BiomeZoom::select_corner(block, jitter);
-                    let q = [
-                        base[0].wrapping_add((corner >> 2 & 1) as i32),
-                        base[1].wrapping_add((corner >> 1 & 1) as i32),
-                        base[2].wrapping_add((corner & 1) as i32),
-                    ];
-                    biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
-                    layer.zoomed[cell] = biome;
-                }
-                let c = match resolver {
-                    Resolver::Grass => self.biomes.grass(biome, f64::from(wx), f64::from(wz)),
-                    Resolver::Foliage => self.biomes.get(biome).foliage,
-                    Resolver::Dry => self.biomes.get(biome).dry_foliage,
-                    Resolver::Water => self.biomes.get(biome).water,
-                    Resolver::Mod(index) => mod_tint::resolve(
-                        index,
-                        self.biomes.get(biome),
-                        f64::from(wx),
-                        f64::from(wz),
-                    ),
-                };
+                let c = cell_color(cell, wx, wz);
                 cells[cell] = c;
                 red += c >> 16 & 255;
                 green += c >> 8 & 255;
