@@ -8,6 +8,8 @@ use std::{ops::Range, sync::Mutex};
 
 use wgpu::util::DeviceExt;
 
+use super::upload_cache::UploadCache;
+
 /// A sky vertex: a position and what it belongs to (`SKY`...).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -230,7 +232,9 @@ fn fan(out: &mut Vec<Vertex>) {
 pub(super) struct PackSky {
     vertices: wgpu::Buffer,
     celestial: wgpu::Buffer,
+    celestial_upload: UploadCache,
     uniform: wgpu::Buffer,
+    uniform_upload: UploadCache,
     pub layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
     celestial_scratch: Mutex<Vec<Celestial>>,
@@ -310,7 +314,9 @@ impl PackSky {
         Self {
             vertices,
             celestial,
+            celestial_upload: UploadCache::new(),
             uniform,
+            uniform_upload: UploadCache::new(),
             layout,
             group,
             celestial_scratch: Mutex::new(Vec::new()),
@@ -340,7 +346,7 @@ impl PackSky {
     /// and stars turn with it (7.1). In the End under the dragon fight's fog, only the End's fan,
     /// in the fog colour (`fogColor`), as stage SKY.
     pub fn prepare(
-        &self,
+        &mut self,
         queue: &wgpu::Queue,
         frame: &super::Frame,
         tilt: f32,
@@ -369,7 +375,10 @@ impl PackSky {
                 frame.detail_distance,
             ],
         };
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+        let uniform = bytemuck::bytes_of(&uniform);
+        if self.uniform_upload.changed(uniform) {
+            queue.write_buffer(&self.uniform, 0, uniform);
+        }
         // The sun's quad, then the moon's (Game::celestial_geometry), as triangles.
         let quads = frame
             .celestial
@@ -392,7 +401,10 @@ impl PackSky {
                     color: v.color,
                 }),
         );
-        queue.write_buffer(&self.celestial, 0, bytemuck::cast_slice(&triangles));
+        let triangles = bytemuck::cast_slice(&triangles);
+        if self.celestial_upload.changed(triangles) {
+            queue.write_buffer(&self.celestial, 0, triangles);
+        }
         parts(self.ranges.clone(), frame, quads.len(), visibility)
     }
 

@@ -10,6 +10,7 @@ use horizon_shaders::render_stage;
 
 use super::Vertex;
 use super::pack_draw::EntitySpan;
+use super::upload_cache::UploadCache;
 
 /// `HzDraw`'s size (pack_draw.rs).
 const SLOT: u64 = 32;
@@ -285,6 +286,7 @@ pub(super) struct PackEntities {
     motion: Motion,
     previous_motion: Motion,
     index_scratch: Vec<u32>,
+    previous_index_upload: UploadCache,
     /// Set 1: the vertices again, for the quads' corners; last frame's and the indices into them.
     pub table: wgpu::BindGroupLayout,
     pub table_group: wgpu::BindGroup,
@@ -296,6 +298,7 @@ pub(super) struct PackEntities {
     quads: u32,
     scratch: Vec<Vertex>,
     uniforms: Vec<u8>,
+    slots_upload: UploadCache,
     pub draws: Vec<Draw>,
 }
 
@@ -330,6 +333,7 @@ impl PackEntities {
             motion: Motion::default(),
             previous_motion: Motion::default(),
             index_scratch: Vec::new(),
+            previous_index_upload: UploadCache::new(),
             table,
             table_group,
             slots,
@@ -339,6 +343,7 @@ impl PackEntities {
             quads: 1024,
             scratch: Vec::new(),
             uniforms: Vec::new(),
+            slots_upload: UploadCache::new(),
             draws: Vec::new(),
         }
     }
@@ -654,12 +659,12 @@ impl PackEntities {
         }
         if need_vertices * 4 > self.previous_index.size() {
             self.previous_index = Self::index_buffer(device, need_vertices.next_power_of_two());
+            self.previous_index_upload.invalidate();
         }
-        queue.write_buffer(
-            &self.previous_index,
-            0,
-            bytemuck::cast_slice(&self.index_scratch),
-        );
+        let previous_index = bytemuck::cast_slice(&self.index_scratch);
+        if self.previous_index_upload.changed(previous_index) {
+            queue.write_buffer(&self.previous_index, 0, previous_index);
+        }
         self.table_group = Self::table_group(
             device,
             &self.table,
@@ -670,6 +675,7 @@ impl PackEntities {
         if need_slots > have_slots {
             (self.slots, self.group) =
                 Self::slot_buffer(device, layout, need_slots.next_power_of_two(), self.stride);
+            self.slots_upload.invalidate();
         }
         let quads = self.draws.iter().map(|d| d.quads).max().unwrap_or(0);
         if quads > self.quads {
@@ -683,7 +689,7 @@ impl PackEntities {
                 bytemuck::cast_slice(&self.scratch),
             );
         }
-        if !self.uniforms.is_empty() {
+        if !self.uniforms.is_empty() && self.slots_upload.changed(&self.uniforms) {
             queue.write_buffer(&self.slots, 0, &self.uniforms);
         }
     }

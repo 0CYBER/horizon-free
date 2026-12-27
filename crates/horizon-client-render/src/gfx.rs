@@ -916,6 +916,7 @@ mod sunrise_fan;
 mod timing;
 pub mod translucency;
 pub(crate) mod upload;
+mod upload_cache;
 mod upload_retry;
 use upload_retry::UploadRetries;
 pub mod cube_capture;

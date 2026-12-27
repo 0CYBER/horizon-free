@@ -5,6 +5,7 @@
 use glam::Mat4;
 
 use super::Vertex;
+use super::upload_cache::UploadCache;
 
 /// `MC_HAND_DEPTH`'s value (1.5): the hand's depth is scaled by it through its projection, so
 /// that it sits in front of the world in the shared depth buffer.
@@ -67,6 +68,9 @@ pub struct PackHand {
     pub runs: Vec<(u32, u32, u32)>,
     pub translucent_runs: Vec<(u32, u32, u32)>,
     order: Vec<Vertex>,
+    slots_upload: UploadCache,
+    vertices_upload: UploadCache,
+    uniform_upload: UploadCache,
 }
 
 impl PackHand {
@@ -133,6 +137,9 @@ impl PackHand {
             runs: Vec::new(),
             translucent_runs: Vec::new(),
             order: Vec::new(),
+            slots_upload: UploadCache::new(),
+            vertices_upload: UploadCache::new(),
+            uniform_upload: UploadCache::new(),
         }
     }
 
@@ -199,16 +206,25 @@ impl PackHand {
                 self.runs.push(run);
             }
         }
-        queue.write_buffer(&self.slots, 0, &contents);
+        if self.slots_upload.changed(&contents) {
+            queue.write_buffer(&self.slots, 0, &contents);
+        }
         if self.quads > self.capacity {
             self.capacity = self.quads.next_power_of_two();
             (self.vertices, self.group) =
                 Self::vertex_buffer(device, &self.layout, &self.uniform, self.capacity);
             self.indices = super::pack_entities::quad_indices(device, self.capacity);
+            self.vertices_upload.invalidate();
         }
-        queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&self.order));
+        let vertices = bytemuck::cast_slice(&self.order);
+        if self.vertices_upload.changed(vertices) {
+            queue.write_buffer(&self.vertices, 0, vertices);
+        }
         let matrices = [projection, projection.inverse()].map(|m| m.to_cols_array());
-        queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&matrices));
+        let matrices = bytemuck::cast_slice(&matrices);
+        if self.uniform_upload.changed(matrices) {
+            queue.write_buffer(&self.uniform, 0, matrices);
+        }
     }
 
     pub fn vertices(&self) -> wgpu::BufferSlice<'_> {
