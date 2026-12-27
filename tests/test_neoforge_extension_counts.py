@@ -22,6 +22,14 @@ class ExtensionCountsTest(unittest.TestCase):
                       render('<!-- extension-counts -->\n' + source))
         self.assertEqual(dict(result['IItemExtension']), {'Missing': 1})
 
+    def test_extension_without_leading_i_is_counted(self):
+        source = '''## `BlockItemExtension`
+| `onBlockPlacedBy(...)` | Covered | answer |
+'''
+        self.assertEqual(dict(counts(source)['BlockItemExtension']), {'Covered': 1})
+        self.assertIn('| `BlockItemExtension` | 1 | 1 | 0 | 0 | 0 |',
+                      render('<!-- extension-counts -->\n' + source))
+
     def test_state_section_before_block_section(self):
         source = '''## `IBlockStateExtension`
 | `one()` | Covered (only block) |
