@@ -199,7 +199,7 @@ def check(native, all_lines):
 
 def main():
     lines = net.one_player('spectator-transition-parity', SCRIPT, shown, check, __doc__,
-                           step_seconds=1.5)
+                           step_seconds=1.5, fast=True)
     print(f'spectator transitions: {len(lines)} results match vanilla')
 
 

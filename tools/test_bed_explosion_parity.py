@@ -128,7 +128,8 @@ CASES = {f'{f}-{p}': scene(i, f, p) for i, f in enumerate(FACINGS) for p in ('be
 SETUP = ['cmd Alice gamerule spawn_mobs false', 'cmd Alice gamerule advance_time false', 'cmd Alice gamerule natural_health_regeneration false', 'cmd Alice time set midnight',
          'cmd Alice execute in minecraft:the_nether run tp Alice 100.5 200 0.5', 'ticks 100',
          'cmd Alice attribute @s minecraft:max_health base set 200', *NETHERITE, 'cmd Alice effect give @s minecraft:fire_resistance infinite 0 true', 'cmd Alice gamemode survival',
-         'ticks 20']
+         # After arrival, the item's own Age pins the blast and both snapshots.
+         'ticks 20', 'cmd Alice tick rate 60']
 
 
 DATA = re.compile(r'has the following entity data: (\[.*\])$')
@@ -258,7 +259,7 @@ def main():
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.KnockbackClient']
     kb.CASES, kb.SETUP, kb.PLAYERS = CASES, SETUP, ('Alice',)
     kb.PROPERTIES['allow-flight'] = 'true'
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, share=True)
     vanilla_details, horizon_details = {}, {}
     vanilla = compared(kb.run_side('vanilla', vanilla_server, client, build, world), vanilla_details)
     horizon = compared(kb.run_side('horizon', horizon_server, client, build, world), horizon_details)

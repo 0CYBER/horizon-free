@@ -105,7 +105,7 @@ def check_vanilla(native, all_lines):
 
 def main():
     lines = net.one_player('brittle-ice-parity', SCRIPT, shown, check_vanilla, __doc__,
-                           step_seconds=STEP_SECONDS)
+                           step_seconds=STEP_SECONDS, fast=True)
     print(f'brittle ice: {len(lines)} results match vanilla')
 
 

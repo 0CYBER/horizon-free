@@ -69,6 +69,7 @@ def run_side(label, server_command, client_command, build, world):
     server = Server(server_command, directory, label)
     try:
         server.wait_for(r'Done \(')
+        server.console('tick rate 80')
         with (build / f'{label}-client.log').open('w') as log:
             client = Client(client_command, port, out, log)
             try:
@@ -76,7 +77,7 @@ def run_side(label, server_command, client_command, build, world):
                 client.tell('step joins')
                 for name, x in zip(PLAYERS, (0.5, 2.5)):
                     client.tell(f'join {name}')
-                    server.wait_for(rf'{name} joined the game', timeout=120)
+                    client.wait_join(server, name)
                     client.tell(f'fly {name} on')
                     client.tell(f'cmd {name} tp @s {x} 100 0.5')
                 client.wait(server, PLAYERS, STEP_TICKS)
@@ -142,7 +143,7 @@ def main():
     horizon_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.LocatorBarClient']
 
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, share=True)
     vanilla_all = run_side('vanilla', vanilla_server, client, build, world)
     horizon_all = run_side('horizon', horizon_server, client, build, world)
     errors = [l for l in vanilla_all + horizon_all if ' error ' in f' {l} ' or 'disconnected' in l]

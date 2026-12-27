@@ -29,14 +29,14 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .test_dedicated_server_parity import Server, game_time, wait_ticks
     from .test_locator_bar_parity import ClientOutput, generate_world
-    from .test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir
+    from .test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir, wait_step
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
     from test_dedicated_server_parity import Server, game_time, wait_ticks
     from test_locator_bar_parity import ClientOutput, generate_world
-    from test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir
+    from test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir, wait_step
 
 NAME = 'server-wool-vibration-parity'
 KNOWN = {}
@@ -109,7 +109,8 @@ def arena(floor):
     # item-carpet and item-slab flaked on vanilla's side, 2026-11-07). The second /kill removes the items, and 25
     # server ticks let the corpse go before the arena changes.
     return ['step setup', 'cmd Alice time set 1000', 'cmd Alice kill @e[type=!player]', 'cmd Alice kill @e[type=item]',
-            'ticks 25',
+            # Drain the previous case faster, then restore real time before setting up movement.
+            'cmd Alice tick rate 80', 'ticks 25', 'cmd Alice tick rate 20',
             'cmd Alice fill -3 -61 -3 8 -61 5 minecraft:stone', 'cmd Alice fill -3 -60 -3 8 -57 5 minecraft:air',
             *[f'cmd Alice {command}' for command in FLOORS[floor][1]]]
 
@@ -261,11 +262,16 @@ def run_side(label, server_command, client_command, build, world):
                 elif word == 'freeze':
                     sync()
                     server.console('tick freeze')
+                    # Speed up the frozen walk. One step still advances exactly
+                    # one world tick, including the 40 ticks after movement stops.
+                    server.console('tick rate 100')
                     clock[0] = frozen(server)
                 elif word == 'unfreeze':
                     # After the reads before it have run: `cmd` lines are only queued on the client.
                     sync()
+                    server.console('tick rate 20')
                     server.console('tick unfreeze')
+                    game_time(server)
                     sync()
                     clock[0] = None
                 elif word == 'moved':
@@ -287,11 +293,7 @@ def run_side(label, server_command, client_command, build, world):
                     if (now := game_time(server, left(deadline, failure))) != clock[0]:
                         raise AssertionError(f'{label}: the frozen clock moved from {clock[0]} to {now}')
                     server.console('tick step 1')
-                    while (now := game_time(server, left(deadline, failure))) == clock[0]:
-                        time.sleep(0.02)
-                    if now != clock[0] + 1:
-                        raise AssertionError(f'{label}: /tick step 1 moved the clock from {clock[0]} to {now}')
-                    clock[0] = now
+                    clock[0] = wait_step(server, clock[0], deadline)
                     sync()
                 else:
                     client.stdin.write(line + '\n')
@@ -408,7 +410,7 @@ def main():
     horizon_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.KnockbackClient']
 
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, share=True)
     vanilla_problems, horizon_problems = {}, {}
     vanilla = compared(run_side('vanilla', vanilla_server, client, build, world), vanilla_problems)
     horizon = compared(run_side('horizon', horizon_server, client, build, world), horizon_problems)

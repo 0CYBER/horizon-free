@@ -137,6 +137,8 @@ class Server:
         self.log_path = directory.parent / f'{log_name}.log'
         self.log = self.log_path.open('w', encoding='utf-8')
         self.lines = []
+        self.output = threading.Condition()
+        self.eof = False
         self.scratch = tempfile.TemporaryDirectory(prefix='hz-server-')
         env = game_environment(os.environ, self.scratch.name)
         self.process = subprocess.Popen(list(map(str, command)), cwd=directory, env=env, stdin=subprocess.PIPE,
@@ -146,22 +148,34 @@ class Server:
         self.reader.start()
 
     def _read(self):
-        for line in self.process.stdout:
-            self.lines.append(line.rstrip('\n'))
-            self.log.write(line)
-            self.log.flush()
+        try:
+            for line in self.process.stdout:
+                with self.output:
+                    self.lines.append(line.rstrip('\n'))
+                    self.output.notify_all()
+                self.log.write(line)
+                self.log.flush()
+        finally:
+            with self.output:
+                self.eof = True
+                self.output.notify_all()
 
-    def wait_for(self, pattern, timeout=300):
-        deadline = time.time() + timeout
+    def wait_for(self, pattern, timeout=300, *, start=0):
+        """Return the first match from line `start` on, including lines already received."""
+        deadline = time.monotonic() + timeout
         regex = re.compile(pattern)
-        while time.time() < deadline:
-            if any(regex.search(l) for l in self.lines):
-                return
-            if self.process.poll() is not None:
-                time.sleep(0.5)
-                raise AssertionError(f'{self.log_path.name}: server exited ({self.process.returncode}):\n'
-                                     + '\n'.join(self.lines[-30:]))
-            time.sleep(0.2)
+        with self.output:
+            while time.monotonic() < deadline:
+                if start < len(self.lines):
+                    match = regex.search(self.lines[start])
+                    start += 1
+                    if match:
+                        return match
+                    continue
+                if self.eof:
+                    raise AssertionError(f'{self.log_path.name}: server output ended ({self.process.poll()}):\n'
+                                         + '\n'.join(self.lines[-30:]))
+                self.output.wait(deadline - time.monotonic())
         raise AssertionError(f'{self.log_path.name}: no line matching {pattern!r} in {timeout} s:\n' + '\n'.join(self.lines[-30:]))
 
     def console(self, command):
@@ -197,23 +211,20 @@ def settle(server, ticks=600, timeout=600):
             break
         time.sleep(2)
 
+    # Only the generator sprints. It must still tick every loaded chunk for at least
+    # the full settling interval before the two servers get copies of this world.
     until = game_time(server, deadline - time.time()) + ticks
+    server.console(f'tick sprint {ticks}')
     while game_time(server, deadline - time.time()) < until:
-        time.sleep(2)
+        time.sleep(0.2)
 
 
 def game_time(server, timeout=300):
     """The server's game time, asked from its console: the console runs its queue in order, so every console
     command sent before has run."""
-    deadline = time.time() + timeout
     start = len(server.lines)
     server.console('time query gametime')
-    while time.time() < deadline:
-        for line in server.lines[start:]:
-            if m := re.search(r'The (?:game )?time is (\d+)', line):
-                return int(m.group(1))
-        time.sleep(0.05)
-    raise AssertionError(f'{server.log_path.name}: no game time in {timeout:.0f} s')
+    return int(server.wait_for(r'The (?:game )?time is (\d+)', timeout, start=start).group(1))
 
 
 def wait_ticks(server, count, timeout=300):

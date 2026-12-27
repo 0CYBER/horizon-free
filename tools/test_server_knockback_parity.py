@@ -102,9 +102,12 @@ def mob_case(kind, weapon=SWORD, sprint=False, crit=False, air=False):
     if crit:
         lines += falling(0.8)
     lines += [f'hit {kind}', f'cmd Alice data get entity {mob} Motion']
+    # Speed up the round trips only after the hit has landed. The world is frozen
+    # for the entire trace, and the next live tick runs at the normal rate.
+    lines.append('cmd Alice tick rate 100')
     for _ in range(20):
         lines += ['tickstep', f'cmd Alice data get entity {mob} Pos', f'cmd Alice data get entity {mob} Motion']
-    lines += ['cmd Alice tick unfreeze', 'cmd Alice kill @e[type=!player]']
+    lines += ['cmd Alice tick rate 20', 'cmd Alice tick unfreeze', 'cmd Alice kill @e[type=!player]']
     if sprint:
         lines.append('sprint Alice off')
     lines += [*stand('Alice', A, -90), 'cmd Alice gamemode survival', 'cmd Bob gamemode survival',
@@ -297,6 +300,17 @@ def left(deadline, what):
     return remaining
 
 
+def wait_step(server, before, deadline):
+    """The step command replies before the tick. Each clock query waits for a new console reply."""
+    failure = f'{server.log_path.name}: tick step stalled at {before}'
+    while True:
+        now = game_time(server, left(deadline, failure))
+        if now == before + 1:
+            return now
+        if now != before:
+            raise AssertionError(f'{server.log_path.name}: tick step advanced from {before} to {now}')
+
+
 def frozen(server, timeout=60):
     """Waits until the server reports ticking frozen (`/tick query`) and its game clock stands still across four
     ticks' time, and returns that clock. Two equal clock reads alone can fall inside one live tick."""
@@ -423,8 +437,7 @@ def run_side(label, server_command, client_command, build, world):
                     before = game_time(server)
                     client.stdin.write('cmd Alice tick step 1\n')
                     client.stdin.flush()
-                    while game_time(server) == before:
-                        time.sleep(0.05)
+                    wait_step(server, before, time.time() + 60)
                     sync()
                 elif word == 'takeoff-hit':
                     sync()
@@ -520,7 +533,7 @@ def main():
     horizon_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.KnockbackClient']
 
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, share=True)
     vanilla = compared(run_side('vanilla', vanilla_server, client, build, world))
     takeoff = [line for line in vanilla.get('pvp-takeoff', []) if line.startswith('Alice motion self ')]
     if len(takeoff) != 1 or not 0.4 < float(takeoff[0].split()[4]) < 0.43:

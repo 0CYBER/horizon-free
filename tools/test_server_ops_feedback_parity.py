@@ -75,6 +75,7 @@ def run_side(label, case, server_command, client_command, build, world):
     server = Server(server_command, directory, f'{label}-{case}')
     try:
         server.wait_for(r'Done \(')
+        server.console('tick rate 80')
         with (build / f'{label}-{case}-client.log').open('w') as log:
             client = Client(client_command, port, out, log)
             try:
@@ -129,7 +130,7 @@ def main():
     horizon_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.LocatorBarClient']
 
-    world = generate_world(vanilla_server, build)
+    world = generate_world(vanilla_server, build, share=True)
     sides = {'vanilla': ([], []), 'horizon': ([], [])}
     for case in CASES:
         for label, command in [('vanilla', vanilla_server), ('horizon', horizon_server)]:
