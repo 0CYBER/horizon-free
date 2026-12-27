@@ -720,6 +720,16 @@ impl Game<'_> {
         }
         s.result = result;
     }
+    /// The server's tags changed under an open anvil (`/reload`): its preview
+    /// follows the received tags at once, not on the next input change. The
+    /// cached `AnvilUpdateEvent` answer was computed under the old tags, so
+    /// forget it or unchanged inputs would restore the stale result.
+    pub(super) fn refresh_open_anvil(&mut self) {
+        if let Some(s) = self.station.as_mut().filter(|s| s.kind == Kind::Anvil) {
+            s.anvil_answer = None;
+            self.station_changed();
+        }
+    }
     /// `slotsChanged` / `createResult` for the open station.
     pub(super) fn station_changed(&mut self) {
         let Some(mut s) = self.station.take() else {
@@ -758,9 +768,12 @@ impl Game<'_> {
                     .as_ref()
                     .map(|i| self.stack_hover_name(i))
                     .unwrap_or_default();
+                // The preview is the server's answer shown early: read the
+                // authoritative item tags, not the owner's prepared table.
+                let preview_items = self.anvil_preview_items();
                 s.anvil = stations::anvil_result(
                     &enchantments,
-                    items,
+                    &preview_items,
                     s.inputs[0].as_ref(),
                     s.inputs[1].as_ref(),
                     Some(&name),

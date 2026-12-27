@@ -14,6 +14,37 @@ const READ_REGISTRIES: [(&str, TagRegistry); 3] = [
 ];
 
 impl Game<'_> {
+    /// The item table the anvil preview reads. A remote guest's gameplay
+    /// table already carries its server's tags (`server_items`), and a
+    /// local world reads its own; the integrated owner keeps the prepared
+    /// table, so overlay the item tags its server actually sent (an
+    /// authoritative empty registry included) or the preview keeps showing
+    /// the pre-`/reload` result the server then rejects (#25930).
+    pub(super) fn anvil_preview_items(&self) -> std::borrow::Cow<'_, Items> {
+        let Some(r) = self.remote.as_ref().filter(|_| self.integrated.is_some()) else {
+            return std::borrow::Cow::Borrowed(self.items());
+        };
+        let Some(tags) = r.registries.tags.get("minecraft:item") else {
+            return std::borrow::Cow::Borrowed(self.items());
+        };
+        let ids = r.builtin.get("minecraft:item");
+        let resolved = tags
+            .iter()
+            .map(|(name, members)| {
+                let members = members
+                    .iter()
+                    .filter_map(|&id| {
+                        ids.and_then(|ids| ids.name(id))
+                            .or_else(|| r.registries.name("minecraft:item", id))
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                (name.clone(), members)
+            })
+            .collect();
+        std::borrow::Cow::Owned(self.items().with_tags(None, Some(resolved), None, None))
+    }
+
     /// `ClientboundUpdateTagsPacket` in play.
     pub(super) fn remote_update_tags(&mut self, tags: &UpdateTags) {
         if let Some(r) = self.remote.as_mut() {
@@ -68,6 +99,7 @@ impl Game<'_> {
         self.invalidate_tagged_shader_ids();
         self.refresh_infiniburn();
         self.install_remote_tags();
+        self.refresh_open_anvil();
     }
 
     /// Make the server's tags what native mods read, then tell them. Snapshot client
