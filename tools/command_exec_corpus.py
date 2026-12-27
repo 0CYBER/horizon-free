@@ -595,6 +595,19 @@ def world_blocks():
         cmd('/execute if blocks 0 205 0 4 207 4 6 205 6 all'),
         cmd('/data get block 9 206 9 CustomName'),
         cmd('/setblock 3 206 3 minecraft:air'),
+        # Block entity NumericTag accessors: is_waxed (getBooleanOr -> byteValue)
+        # and spawner Delay (getShortOr -> shortValue) saturate floats; frozen
+        # ticks keep spawner Delay from counting down before it is read.
+        cmd('/setblock 3 206 3 minecraft:oak_sign'),
+        cmd('/data merge block 3 206 3 {is_waxed:256.0d}'),
+        cmd('/data get block 3 206 3 is_waxed'),
+        cmd('/setblock 3 206 3 minecraft:air'),
+        *setup('/tick freeze'),
+        cmd('/setblock 3 206 3 minecraft:spawner'),
+        cmd('/data merge block 3 206 3 {Delay:40000.0d}'),
+        cmd('/data get block 3 206 3 Delay'),
+        *setup('/tick unfreeze'),
+        cmd('/setblock 3 206 3 minecraft:air'),
         # A container keeps its loot table and seed until its items change
         # (RandomizableContainer.tryLoadLootTable / trySaveLootTable).
         cmd('/setblock 7 206 7 minecraft:chest{LootTable:"minecraft:chests/simple_dungeon",LootTableSeed:42L}'),
@@ -6076,6 +6089,11 @@ def numeric_array_edits(include_storage_side_effects=False):
             if value != '"bad"' or include_storage_side_effects:
                 modify(initial, f'value[] set value {value}', 0 if value == '"bad"' else 2)
         modify(initial, 'value[0] set value 1.0f')
+        if kind == 'B':
+            # ByteArrayTag.setTag uses NumericTag.byteValue: floats saturate into
+            # [-128, 127] while integral tags keep their low byte (258 -> 2).
+            for value in ('256.0d', '-300.5f', '258'):
+                modify(initial, f'value[0] set value {value}', 1)
         modify(initial, 'value[] set value 1', 1 if kind == 'I' else 2)
         # AllElementsNode's empty collection branch returns 1 even on rejection.
         modify(empty, 'value[] set value "bad"')

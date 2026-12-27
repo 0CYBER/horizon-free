@@ -12,6 +12,7 @@
 //! [`overlay`] merges a block entity Horizon models (and re-encodes from its own,
 //! partial state) with the NBT it was loaded from, so fields Horizon does not model
 //! survive and only what the game changed is replaced.
+use crate::nbt_path::{byte_value, long_value, short_value};
 use horizon_core::nbt::{Compound, Tag};
 
 mod book_page;
@@ -39,12 +40,7 @@ fn int(tag: Option<&Tag>) -> Option<i32> {
     })
 }
 fn long(tag: Option<&Tag>) -> Option<i64> {
-    Some(match tag? {
-        Tag::Long(v) => *v,
-        Tag::Float(b) => f32::from_bits(*b).floor() as i64,
-        Tag::Double(b) => f64::from_bits(*b).floor() as i64,
-        other => i64::from(int(Some(other))?),
-    })
+    tag.and_then(long_value)
 }
 fn float(tag: Option<&Tag>) -> Option<f32> {
     Some(match tag? {
@@ -54,14 +50,17 @@ fn float(tag: Option<&Tag>) -> Option<f32> {
         other => int(Some(other))? as f32,
     })
 }
-/// `TagValueInput.getBooleanOr`: a number is true when its byte value is not 0.
+/// `TagValueInput.getBooleanOr`: a number is true when its `byteValue` is not 0.
 fn flag(tag: Option<&Tag>) -> Option<bool> {
-    Some(int(tag)? as i8 != 0)
+    byte_value(tag?).map(|v| v != 0)
 }
 /// `Codec.BOOL` through `NbtOps.getBooleanValue`: a number is true when it
 /// is not 0 as a whole (`doubleValue() != 0`), unlike `getBooleanOr`.
 fn codec_flag(tag: Option<&Tag>) -> Option<bool> {
-    Some(float(tag)? != 0.0)
+    Some(match tag? {
+        Tag::Double(bits) => f64::from_bits(*bits) != 0.0,
+        other => float(Some(other))? != 0.0,
+    })
 }
 fn boolean(v: bool) -> Tag {
     Tag::Byte(i8::from(v))
@@ -111,8 +110,9 @@ impl<'a> Fields<'a> {
         let v = int(self.input.get(key)).unwrap_or(default).clamp(min, max);
         self.put(key, Tag::Int(v));
     }
+    /// `TagValueInput.getShortOr` (`NumericTag.shortValue`).
     fn short(&mut self, key: &str, default: i16) {
-        let v = int(self.input.get(key)).map_or(default, |v| v as i16);
+        let v = self.input.get(key).and_then(short_value).unwrap_or(default);
         self.put(key, Tag::Short(v));
     }
     fn long(&mut self, key: &str, default: i64) {
@@ -1092,6 +1092,52 @@ mod tests {
         let piston = canon(r#"{id:"minecraft:piston",x:1,y:2,z:3,extending:256,source:513}"#);
         assert_eq!(piston.get("extending"), Some(&Tag::Byte(0)));
         assert_eq!(piston.get("source"), Some(&Tag::Byte(1)));
+    }
+
+    #[test]
+    fn block_entity_flags_and_shorts_use_numeric_byte_and_short_value() {
+        let sign = |waxed: &str| {
+            canon(&format!(
+                "{{id:\"minecraft:sign\",x:1,y:2,z:3,is_waxed:{waxed}}}"
+            ))
+            .get("is_waxed")
+            .cloned()
+        };
+        // `getBooleanOr` is `NumericTag.byteValue() != 0`: floats/doubles floor
+        // and saturate into [-128, 127], integral tags keep their low byte.
+        assert_eq!(sign("256.0d"), Some(Tag::Byte(1)));
+        assert_eq!(sign("65536.0f"), Some(Tag::Byte(1)));
+        assert_eq!(sign("256"), Some(Tag::Byte(0)));
+        assert_eq!(sign("257"), Some(Tag::Byte(1)));
+
+        // `SignText.CODEC` still reads `has_glowing_text` through `Codec.BOOL`
+        // (`doubleValue() != 0`), not `byteValue()`: 0.5 is true even though its
+        // byte value is 0.
+        let glow = |v: &str| {
+            let out = canon(&format!(
+                "{{id:\"minecraft:sign\",x:1,y:2,z:3,front_text:{{messages:[\"\",\"\",\"\",\"\"],has_glowing_text:{v}}}}}"
+            ));
+            out.get("front_text")
+                .and_then(|t| t.get("has_glowing_text"))
+                .cloned()
+        };
+        assert_eq!(glow("0.5d"), Some(Tag::Byte(1)));
+        assert_eq!(glow("1e-50d"), Some(Tag::Byte(1)));
+        assert_eq!(glow("0.0d"), Some(Tag::Byte(0)));
+
+        // `BaseSpawner` shorts use `NumericTag.shortValue`: floats floor and
+        // saturate into [-32768, 32767], integral tags keep their low 16 bits.
+        let delay = |v: &str| {
+            canon(&format!(
+                "{{id:\"minecraft:mob_spawner\",x:1,y:2,z:3,Delay:{v}}}"
+            ))
+            .get("Delay")
+            .cloned()
+        };
+        assert_eq!(delay("40000.0d"), Some(Tag::Short(32767)));
+        assert_eq!(delay("-40000.5f"), Some(Tag::Short(-32768)));
+        assert_eq!(delay("65536"), Some(Tag::Short(0)));
+        assert_eq!(delay("65537"), Some(Tag::Short(1)));
     }
 
     #[test]
