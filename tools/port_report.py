@@ -328,6 +328,14 @@ def harness_items(ran, items, new):
     return found
 
 
+def result_harness_items(results, items, new):
+    """Rank 2 for each failed harness from an explicit results file that no code item names, so none is lost."""
+    named = {h for i in items for h in i.get("failed", [])}
+    return [item(2, "harness-failed", f"Harness {harness}: fails on {new}", harnesses=[harness],
+                 failed=[harness], score=1000)
+            for harness, status in sorted(results.items()) if status != "pass" and harness not in named]
+
+
 def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=None, harnesses=None):
     """The report: summary, ranked items and what came out clean. pinned_facts: the facts of the version the
     code states today (to find where it states them); results: {harness: "pass" | "fail"} against NEW; regen:
@@ -339,6 +347,8 @@ def build(diff, mapping, old, new, pinned_facts, results=None, root=ROOT, regen=
     items += code_items(diff, mapping, results) + content_items(diff, mapping)
     if harnesses:
         items += harness_items(harnesses, items, new)
+    elif results:
+        items += result_harness_items(results, items, new)
     items.sort(key=lambda i: (i["rank"], -i.get("score", 0), i["title"]))
     for number, entry in enumerate(items, 1):
         entry["id"] = number

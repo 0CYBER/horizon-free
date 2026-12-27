@@ -233,6 +233,20 @@ class PortReportTests(unittest.TestCase):
         first = next(i for i in items if i["rank"] == 2)
         self.assertEqual((first["kind"], first["failed"]), ("harness-failed", ["food"]))
 
+    def test_explicit_results_report_unmapped_failed_harness(self):
+        built = self.build({"food": "fail", "move": "pass", "light": "fail"})
+        standalone = [i for i in built["items"]
+                      if i["kind"] == "harness-failed" and i["title"].startswith("Harness ")]
+        self.assertEqual(len(standalone), 1)
+        light = standalone[0]
+        self.assertEqual((light["rank"], light["failed"], light["harnesses"]), (2, ["light"], ["light"]))
+        # Mapped failures stay on their changed-class items without a duplicate row; passes are not reported.
+        self.assertTrue(any(i.get("module") and "food" in i.get("failed", []) for i in built["items"]))
+        self.assertNotIn("move", {h for i in built["items"] for h in i.get("failed", [])})
+        self.assertIn("Harness light: fails on 26.3", report.markdown(built))
+        passed = self.build({"food": "fail", "light": "pass"})
+        self.assertEqual([i for i in passed["items"] if i["title"].startswith("Harness ")], [])
+
     def test_new_content(self):
         items = self.build()["items"]
         self.assertIn("minecraft:new_mob", next(i for i in items if i["kind"] == "content")["entries"])
