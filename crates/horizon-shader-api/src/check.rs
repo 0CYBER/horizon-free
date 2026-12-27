@@ -1269,20 +1269,24 @@ fn scalar_name(s: naga::Scalar) -> &'static str {
     }
 }
 
-fn signature(module: &naga::Module, kind: StageKind, file: &str) -> Vec<Problem> {
-    let found = module
+fn signature_types(module: &naga::Module, name: &str) -> Option<(Vec<String>, Option<String>)> {
+    let (_, f) = module
         .functions
         .iter()
-        .find(|(_, f)| f.name.as_deref() == Some(kind.function()));
-    let Some((_, f)) = found else {
-        return vec![problem(file, format!("defines no `{}`", kind.signature()))];
-    };
+        .find(|(_, f)| f.name.as_deref() == Some(name))?;
     let args: Vec<String> = f
         .arguments
         .iter()
         .map(|a| type_name(module, a.ty))
         .collect();
     let result = f.result.as_ref().map(|r| type_name(module, r.ty));
+    Some((args, result))
+}
+
+fn signature(module: &naga::Module, kind: StageKind, file: &str) -> Vec<Problem> {
+    let Some((args, result)) = signature_types(module, kind.function()) else {
+        return vec![problem(file, format!("defines no `{}`", kind.signature()))];
+    };
     // A compute stage's function returns nothing: its output is "".
     if args == [kind.input().name] && result.as_deref().unwrap_or_default() == kind.output() {
         return Vec::new();
@@ -1308,19 +1312,9 @@ fn function_signature(
     expected: &str,
     file: &str,
 ) -> Vec<Problem> {
-    let found = module
-        .functions
-        .iter()
-        .find(|(_, f)| f.name.as_deref() == Some(name));
-    let Some((_, f)) = found else {
+    let Some((args, result)) = signature_types(module, name) else {
         return vec![problem(file, format!("defines no `{expected}`"))];
     };
-    let args: Vec<String> = f
-        .arguments
-        .iter()
-        .map(|a| type_name(module, a.ty))
-        .collect();
-    let result = f.result.as_ref().map(|r| type_name(module, r.ty));
     if args == args_expected && result.as_deref() == Some(output) {
         return Vec::new();
     }
