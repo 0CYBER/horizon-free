@@ -1134,6 +1134,37 @@ class TraceTests(unittest.TestCase):
 
 
 class DependencyPathTests(unittest.TestCase):
+    def test_checkpoint_uses_link_targets_and_excludes_build_outputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "repo"
+            local = root / ".local"
+            source = root / "src/lib.rs"
+            inputs = [source, local / "output", root / "target/debug/fixture", root.parent / "other"]
+            links = []
+            for index, path in enumerate(inputs):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("before")
+                link = root / f"link{index}"
+                try:
+                    link.symlink_to(path)
+                except OSError as error:
+                    self.skipTest(f"cannot create symlinks: {error}")
+                links.append(str(link))
+            with mock.patch.multiple(parity, ROOT=root, LOCAL=local, STATE_DIR=local, STATE=local / "state.json",
+                                     SHARED=local / "shared"):
+                deps, _ = parity.dependencies({"modules": [], "read": links, "commands": []})
+                self.assertEqual(deps, ["src/lib.rs"])
+                record = {"status": "pass", "dependencies": deps}
+                state = {"harnesses": {"fixture": record}, "hashes": {}}
+                record["key"] = parity.key(record, parity.Hasher(state["hashes"]), "env")
+                parity.save_state(state)
+                saved = parity.load_state()
+                self.assertEqual(saved, state)
+                hasher = parity.Hasher(saved["hashes"])
+                self.assertFalse(parity.stale("fixture", saved, hasher, "env"))
+                source.write_text("changed")
+                self.assertTrue(parity.stale("fixture", saved, hasher, "env"))
+
     def test_traced_dependencies_use_repository_posix_paths(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp).resolve()):
             source = Path(temp, "crates/w/src/lib.rs")

@@ -172,7 +172,8 @@ def load_state():
 def save_state(state):
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     temporary = STATE.with_suffix(".tmp")
-    temporary.write_text(json.dumps(state, indent=1, sort_keys=True))
+    # This checkpoint includes every previous trace and is rewritten after each harness.
+    temporary.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True))
     temporary.replace(STATE)
 
 
@@ -988,9 +989,16 @@ def dependencies(trace, scope=None):
     kept = set()
     for path in found:
         path = Path(path) if os.path.isabs(path) else ROOT / path
-        if inside(path, ROOT) and not inside(path, LOCAL) and not inside(path, ROOT / "target") and path.is_file() \
-                and "__pycache__" not in path.parts:  # bytecode caches vary; their sources are dependencies already
-            kept.add(path.resolve().relative_to(ROOT).as_posix())
+        if "__pycache__" in path.parts:  # bytecode caches vary; their sources are dependencies already
+            continue
+        # A probe can name thousands of files. Resolve each once for all three containment checks.
+        try:
+            resolved = path.resolve()
+            relative = resolved.relative_to(ROOT)
+        except (ValueError, OSError):
+            continue
+        if not resolved.is_relative_to(LOCAL) and not resolved.is_relative_to(ROOT / "target") and path.is_file():
+            kept.add(relative.as_posix())
     unique = []
     for artifact in artifacts:
         if artifact not in unique:
