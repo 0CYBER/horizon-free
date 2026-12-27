@@ -20,11 +20,21 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
+MANIFEST = 'horizon-resources.json'
+
+
 def hashes(folder):
-    return {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in folder.rglob('*') if p.is_file() and p.suffix != '.log'
-            and not {'classes', 'client-classes'} & set(p.relative_to(folder).parts)
-            and p.name != 'horizon-resources.json'}
+    """Every resource file's hash. The exporters' logs and classes and the manifest lie at the top: a file of such a
+    name further down is a resource."""
+    found = {}
+    for path in folder.rglob('*'):
+        relative = path.relative_to(folder)
+        top = relative.parts[0]
+        left_out = (top in ('classes', 'client-classes') if len(relative.parts) > 1
+                    else top == MANIFEST or path.suffix == '.log')
+        if path.is_file() and not left_out:
+            found[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
 
 
 def normalize(path):
@@ -76,18 +86,17 @@ def verify(folders):
                 differences.append(name)
     manifests = []
     for folder, hashed in zip(folders, raw):
-        replacements = {hashed[name]: f'normalized:{name}' for name in noise}
         def clean(node):
-            if isinstance(node, str):
-                return replacements.get(node, node)
+            # Only a noisy file's own entry may differ, and only by naming the hash of this run's file.
             if isinstance(node, list):
                 return [clean(item) for item in node]
             if isinstance(node, dict):
-                return {key: clean(item) for key, item in node.items()}
+                return {key: f'normalized:{key}' if key in noise and item == hashed[key] else clean(item)
+                        for key, item in node.items()}
             return node
-        manifests.append(clean(json.loads((folder / 'horizon-resources.json').read_text())))
+        manifests.append(clean(json.loads((folder / MANIFEST).read_text())))
     if any(not same_json(manifest, manifests[0]) for manifest in manifests):
-        differences.append('horizon-resources.json')
+        differences.append(MANIFEST)
     print(f'Normalized exporter noise: {noise}')
     if differences:
         raise SystemExit(f'Resources differ: {differences}')
@@ -158,7 +167,7 @@ def main():
             print(f'{name}: {times[-1]}s, prepared', flush=True)
         verify(results)
         # Nothing changed since the last run: it starts no JVM and leaves every file as it was.
-        manifest = resources / 'horizon-resources.json'
+        manifest = resources / MANIFEST
         before = hashes(resources), manifest.read_bytes()
         trace.write_text('')
         with (work / 'repeat.log').open('w') as log:

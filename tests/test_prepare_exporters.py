@@ -39,6 +39,50 @@ class PrepareExportersTests(unittest.TestCase):
                             verify(folders)
                         path.write_bytes(original)
 
+    def test_files_named_like_the_exporters_own_are_compared_below_the_top(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folders = [Path(temporary) / str(i) for i in range(4)]
+            for i, folder in enumerate(folders):
+                (folder / 'classes/nested').mkdir(parents=True)
+                (folder / 'horizon-resources.json').write_text('{"schema":7}')
+                (folder / 'export.log').write_text(str(i))
+                (folder / 'classes/nested/A.class').write_text(str(i))
+            with contextlib.redirect_stdout(io.StringIO()):
+                verify(folders)
+                for name in ('sub/classes/x.bin', 'sub/client-classes/x.bin', 'sub/horizon-resources.json', 'sub/y.log'):
+                    for i, folder in enumerate(folders):
+                        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                        (folder / name).write_text(str(i))
+                    with self.subTest(name=name), self.assertRaises(SystemExit):
+                        verify(folders)
+                    for folder in folders:
+                        (folder / name).unlink()
+
+    def test_only_a_noisy_files_own_manifest_entry_may_vary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folders = [Path(temporary) / str(i) for i in range(4)]
+
+            def write_runs(stable=None):
+                for i, folder in enumerate(folders):
+                    folder.mkdir(exist_ok=True)
+                    (folder / 'stable.nbt').write_bytes(b'unchanged')
+                    noisy = json.dumps({'shape': f'<Block$$Lambda/0x{i:08x}>'}).encode()
+                    (folder / 'block-behaviours.json').write_bytes(noisy)
+                    noisy = hashlib.sha256(noisy).hexdigest()
+                    files = {'block-behaviours.json': noisy,
+                             'stable.nbt': noisy if stable == 'noisy' else hashlib.sha256(b'unchanged').hexdigest()}
+                    if stable == 'stale' and i > 1:
+                        files['block-behaviours.json'] = '0' * 64
+                    (folder / 'horizon-resources.json').write_text(json.dumps({'files': files}))
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                write_runs()
+                verify(folders)
+                for wrong in ('noisy', 'stale'):  # another file's hash, or one of no file of this run
+                    write_runs(wrong)
+                    with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
+                        verify(folders)
+
     def test_normalized_json_keeps_resource_value_types(self):
         with tempfile.TemporaryDirectory() as temporary:
             folders = [Path(temporary) / str(i) for i in range(4)]
