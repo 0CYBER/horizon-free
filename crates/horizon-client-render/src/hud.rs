@@ -4873,6 +4873,10 @@ impl HudRenderer {
     /// (#13624) dropped their uploads.
     pub fn forget_pictures(&mut self) {
         self.pictures.clear();
+        // The discarded encoder also contained any sprite animation updates.
+        for (_, _, previous) in &mut self.sprite_animations {
+            *previous = (usize::MAX, 0, 0);
+        }
     }
     /// Stage `patches` into the shared atlas texture.
     pub fn upload_patches(

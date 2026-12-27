@@ -598,6 +598,154 @@ mod tests {
         out
     }
 
+    fn dropped_hud_animation_upload_is_replayed(compute: bool) {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((adapter, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        use crate::gfx::animate::SpriteAnimator;
+        if compute
+            && !crate::gfx::test_gpu::require_support(
+                SpriteAnimator::compute(&adapter, &device),
+                "HUD GPU animation compute support",
+            )
+        {
+            return;
+        }
+
+        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC;
+        if compute {
+            usage |= wgpu::TextureUsages::STORAGE_BINDING;
+        }
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("HUD animation recovery test atlas"),
+            size: wgpu::Extent3d {
+                width: 32,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = atlas.create_view(&Default::default());
+        let mut hud = super::super::HudRenderer::new(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &view,
+            &view,
+            &view,
+            &device.create_sampler(&Default::default()),
+            false,
+        )
+        .unwrap();
+        let frames: Vec<_> = (1..=3).map(|seed| make_frame(16, seed)).collect();
+        let control = make_frame(16, 20);
+        let rect = |left: f32, right: f32| super::super::Rect {
+            u0: left,
+            v0: 0.0,
+            u1: right,
+            v1: 1.0,
+            w: 16,
+            h: 16,
+        };
+        hud.sprite_animations = vec![
+            (
+                rect(0.0, 0.5),
+                crate::sprites::test_frames(0, frames.clone(), r#"{"frametime":1}"#),
+                (usize::MAX, 0, 0),
+            ),
+            (
+                rect(0.5, 1.0),
+                crate::sprites::test_frames(
+                    1,
+                    vec![control.clone(), make_frame(16, 21)],
+                    r#"{"frametime":100}"#,
+                ),
+                (usize::MAX, 0, 0),
+            ),
+        ];
+        hud.gpu_animator = HudGpuAnimator::new(&device, &atlas, &hud.sprite_animations);
+        if compute {
+            let animator = hud.gpu_animator.as_ref().expect("GPU animator must exist");
+            assert!(
+                animator.cpu_fallback.is_empty(),
+                "both test sprites must use compute"
+            );
+        } else {
+            assert!(hud.gpu_animator.is_none());
+        }
+        hud.atlas_texture = Some(atlas.clone());
+        // Ordinary stepped sprites do not read the mode inputs.
+        let animator = SpriteAnimator::new(&device, &[], 16, &[], &[], 1, false);
+        let mut uploads = crate::gfx::upload::Uploads::new(&device);
+        let expected = |index: usize| {
+            frames[index]
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .zip(control.as_chunks::<64>().0.iter())
+                .flat_map(|(left, right)| left.iter().chain(right).copied())
+                .collect::<Vec<_>>()
+        };
+        let submit_tick = |hud: &mut super::super::HudRenderer,
+                           uploads: &mut crate::gfx::upload::Uploads,
+                           tick: u64| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            hud.animate(uploads, &mut encoder, tick, &animator);
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+        };
+        let assert_frame = |index, context| {
+            assert!(
+                read_texture(&device, &queue, &atlas) == expected(index),
+                "{context}: HUD atlas must contain frame {index} and the stable control sprite"
+            );
+        };
+
+        // Establish a successful upload and an ordinary transition first.
+        submit_tick(&mut hud, &mut uploads, 0);
+        assert_frame(0, "initial upload");
+        submit_tick(&mut hud, &mut uploads, 1);
+        assert_frame(1, "ordinary transition");
+
+        // Match abandon_frame: the animation records its transition, but the
+        // encoder is given up. Retire the staging chunks on the replacement
+        // submission; none of the discarded texture work reaches the queue.
+        let mut abandoned = device.create_command_encoder(&Default::default());
+        hud.animate(&mut uploads, &mut abandoned, 2, &animator);
+        drop(abandoned);
+        let replacement = device.create_command_encoder(&Default::default());
+        uploads.finish(&replacement);
+        queue.submit([replacement.finish()]);
+        assert_frame(1, "discarded encoder");
+
+        // This is the HUD cache-invalidation call made by Renderer::upload_again.
+        // On the next frame the renderer has also reset last_hud_animated_tick,
+        // so it calls the animator again even when still sampling tick 2.
+        hud.forget_pictures();
+        submit_tick(&mut hud, &mut uploads, 2);
+        assert_frame(2, "same-tick recovery");
+        submit_tick(&mut hud, &mut uploads, 2);
+        assert_frame(2, "same-tick stability after recovery");
+    }
+
+    #[test]
+    fn dropped_cpu_hud_animation_upload_is_replayed() {
+        dropped_hud_animation_upload_is_replayed(false);
+    }
+
+    #[test]
+    fn dropped_gpu_hud_animation_upload_is_replayed() {
+        dropped_hud_animation_upload_is_replayed(true);
+    }
+
     #[test]
     fn gpu_and_cpu_hud_animators_match_pixel_for_pixel_every_tick() {
         let _gpu = crate::gfx::test_gpu::lock();

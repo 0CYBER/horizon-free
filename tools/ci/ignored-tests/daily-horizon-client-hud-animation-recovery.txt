@@ -1,0 +1,2 @@
+# A real Game/offscreen renderer and resource-backed animated HUD sprite.
+horizon-client game::block_screen_effect_draw_tests::abandoned_hud_animation_frame_replays_hotbar_at_same_tick lib daily resources

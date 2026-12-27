@@ -311,6 +311,25 @@ pub fn fail_next_classic_pack_thread() {
 }
 
 #[cfg(feature = "test-support")]
+thread_local! {
+    static ABANDON_HUD_ANIMATION_TICK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static ABANDONED_HUD_ANIMATION_TICK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Give up the real frame at this texture tick just after its HUD animation commands were recorded.
+#[cfg(feature = "test-support")]
+pub fn abandon_hud_animation_frame_at(tick: u64) {
+    ABANDON_HUD_ANIMATION_TICK.with(|armed| assert!(armed.replace(Some(tick)).is_none()));
+    ABANDONED_HUD_ANIMATION_TICK.with(|done| assert!(done.get().is_none()));
+}
+
+/// The controlled abandonment that actually ran, not merely the requested tick.
+#[cfg(feature = "test-support")]
+pub fn take_abandoned_hud_animation_tick() -> Option<u64> {
+    ABANDONED_HUD_ANIMATION_TICK.with(|done| done.take())
+}
+
+#[cfg(feature = "test-support")]
 pub use prepared_model::fail_next_prepared_upload;
 pub use prepared_model::{
     PreparedInstanceBuilder, PreparedModelDraw, PreparedModelInstance, PreparedModelVertex,
@@ -8675,6 +8694,27 @@ impl Renderer {
                     item.animate(&mut encoder, source);
                 }
                 self.last_hud_animated_tick = Some(frame.ticks);
+                #[cfg(feature = "test-support")]
+                if !frame.gui_only
+                    && checks.is_none()
+                    && ABANDON_HUD_ANIMATION_TICK.with(|armed| armed.get() == Some(frame.ticks))
+                {
+                    ABANDON_HUD_ANIMATION_TICK.with(|armed| armed.set(None));
+                    // This is a controlled discarded encoder, not an actual
+                    // video-memory error. Close the frame scopes first.
+                    let (memory, validation) = backstop.expect("normal frame scopes").errors();
+                    assert!(memory.is_none() && validation.is_none());
+                    drop(encoder);
+                    ABANDONED_HUD_ANIMATION_TICK.with(|done| done.set(Some(frame.ticks)));
+                    return self.abandon_frame(frame_targets::Abandoned {
+                        encoder: None,
+                        copies,
+                        surface: surface_frame,
+                        generated: fg_frames,
+                        screenshot: None,
+                        backstop: None,
+                    });
+                }
             }
         }
         if frame.gui_only {

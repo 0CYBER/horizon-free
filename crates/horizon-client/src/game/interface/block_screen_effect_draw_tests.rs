@@ -424,3 +424,187 @@ fn screen_effect_quads_draw_over_the_level_and_under_the_gui() {
         });
     });
 }
+
+/// A real Game renderer given up after it records a resource-pack HUD animation:
+/// the next rendered frame at the very same texture tick must show the new
+/// frame, even though no animation clock moved again.
+#[test]
+#[ignore = "daily"]
+fn abandoned_hud_animation_frame_replays_hotbar_at_same_tick() {
+    use horizon_assets::resource_source::{Resource, ResourceSource};
+    use horizon_client::{gfx::NotDrawn, hud::HudAtlas, packs};
+
+    let name = "game::block_screen_effect_draw_tests::abandoned_hud_animation_frame_replays_hotbar_at_same_tick";
+    if run_fresh_cases(name, "HORIZON_HUD_ANIMATION_RECOVERY_CHILD", &["pixels"]) {
+        return;
+    }
+    with_client_game(|game| {
+        // Original, opaque RGB frames. Use a real indexed resource layer and
+        // normal HUD atlas builder, not a manually inserted animation entry.
+        let colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+        let (w, h) = (182, 22);
+        let mut pixels = Vec::new();
+        for [r, g, b] in colors {
+            for _ in 0..w * h {
+                pixels.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, w, h * 3);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&pixels)
+                .unwrap();
+        }
+        let path = "assets/minecraft/textures/gui/sprites/hud/hotbar.png";
+        let fixture = ResourceSource::indexed(
+            [
+                (path.into(), Resource::bytes(encoded)),
+                (
+                    format!("{path}.mcmeta"),
+                    Resource::bytes(
+                        br#"{"animation":{"width":182,"height":22,"frametime":1}}"#.to_vec(),
+                    ),
+                ),
+            ]
+            .into(),
+        );
+        let defaults = game.pack.source.clone();
+        let pack = packs::Pack::mod_layer("hud_test".into(), packs::Source::Opened(fixture));
+        let source = packs::resources(defaults.clone(), &[pack]).unwrap();
+        let atlas = HudAtlas::build_over(&source, &defaults).unwrap();
+        let hotbar = atlas.gui_lookup("hud/hotbar").expect("pack hotbar sprite");
+        let (_, animation) = atlas
+            .sprite_animations
+            .iter()
+            .find(|(rect, _)| {
+                [rect.u0, rect.v0, rect.u1, rect.v1] == [hotbar.u0, hotbar.v0, hotbar.u1, hotbar.v1]
+            })
+            .expect("pack hotbar must be an atlas animation");
+        assert_eq!(animation.frame_count(), 3);
+        assert_eq!(
+            [animation.frame(0), animation.frame(1), animation.frame(2)],
+            [0, 1, 2]
+        );
+        game.gui.atlas = atlas;
+        game.pack.source = source;
+
+        let mut builder = winit::event_loop::EventLoop::builder();
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            builder.with_x11().with_any_thread(true);
+        }
+        let event_loop = builder.build().expect("offscreen event loop");
+        #[expect(
+            deprecated,
+            reason = "synchronous offscreen test creates a hidden window without running an application event loop"
+        )]
+        let window = Arc::new(
+            event_loop
+                .create_window(
+                    winit::window::Window::default_attributes()
+                        .with_visible(false)
+                        .with_inner_size(winit::dpi::PhysicalSize::new(428, 240)),
+                )
+                .expect("offscreen window"),
+        );
+        game.options.offscreen = true;
+        game.settings.gui_scale = 1;
+        game.renderer = Some(game.new_renderer(window).unwrap());
+        game.title = None;
+        game.screen = super::Screen::Playing;
+        burning_player(game);
+        game.previous_position = game.player.as_ref().unwrap().position;
+        game.player.as_mut().unwrap().fire_ticks = 0;
+        game.screen_fx.vignette_brightness = 0.0;
+        // Set the fixture clock as animation_clock_survives_pause_freeze_resume_and_time_updates
+        // does. The actual Game builds the Frame and supplies its texture tick.
+        game.clock = horizon_client::clock::FixedStep::client();
+        let capture = |game: &mut Game<'_>, tick: u64| -> [u8; 3] {
+            game.texture_ticks = tick;
+            game.renderer.as_mut().unwrap().screenshot = Some(ScreenshotRequest {
+                path: "unused.png".into(),
+                size: None,
+                scaled: false,
+                background: false,
+            });
+            assert!(
+                game.render_with(|renderer, frame| {
+                    assert_eq!(frame.ticks, tick);
+                    assert!(!frame.gui_only, "world frame, not loading/title");
+                    renderer.render(frame)
+                })
+                .unwrap(),
+                "frame at {tick} must be drawn"
+            );
+            let mut screenshot = game
+                .renderer
+                .as_mut()
+                .unwrap()
+                .screenshot_result
+                .take()
+                .unwrap()
+                .unwrap();
+            let image = screenshot.image_mut();
+            assert_eq!([image.width, image.height], [428, 240]);
+            // The stock hotbar starts at (123, 218). Sample a small interior
+            // region in an empty, unselected slot, well inside the solid frame.
+            let pixel = |x: usize, y: usize| {
+                let at = (y * 428 + x) * 4;
+                [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2]]
+            };
+            let first = pixel(288, 228);
+            for y in 227..=229 {
+                for x in 287..=289 {
+                    assert_eq!(pixel(x, y), first, "hotbar sample must be uniform");
+                }
+            }
+            first
+        };
+        // Prove all three colors through ordinary real game frames before
+        // inducing the lost encoder, including the frame that will be retried.
+        for (tick, color) in colors.into_iter().enumerate() {
+            assert_eq!(
+                capture(game, tick as u64),
+                color,
+                "ordinary animation at {tick}"
+            );
+        }
+        assert_eq!(capture(game, 3), colors[0]);
+        assert_eq!(capture(game, 4), colors[1]);
+
+        game.texture_ticks = 5;
+        horizon_client::gfx::abandon_hud_animation_frame_at(5);
+        assert!(
+            !game
+                .render_with(|renderer, frame| {
+                    assert_eq!(frame.ticks, 5);
+                    assert!(!frame.gui_only);
+                    renderer.render(frame)
+                })
+                .unwrap()
+        );
+        assert_eq!(
+            horizon_client::gfx::take_abandoned_hud_animation_tick(),
+            Some(5),
+            "the controlled discard ran after the HUD animation recorded"
+        );
+        assert_eq!(
+            game.renderer.as_ref().unwrap().not_drawn(),
+            Some(NotDrawn::GivenUp)
+        );
+
+        assert_eq!(capture(game, 5), colors[2], "same-tick HUD recovery");
+        assert_eq!(capture(game, 5), colors[2], "recovered frame stays stable");
+        assert_eq!(
+            capture(game, 6),
+            colors[0],
+            "next ordinary animation transition"
+        );
+    });
+}
