@@ -157,12 +157,7 @@ fn denied_hits_other_blocks_and_direct_destroy_keep_their_drop_contracts() {
         assert!(game.run_command("execute if block 4 200 4 chorus_flower"));
         assert!(game.dropped.is_empty());
         assert!(game.run_command("gamerule projectiles_can_break_blocks true"));
-        assert!(
-            game.ui
-                .rules
-                .bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING)
-        );
-        assert!(game.run_command("gamerule mob_griefing"));
+        assert!(game.run_command("gamerule mob_griefing false"));
         assert!(game.run_command(
             "summon pig 12.5 200 12.5 {UUID:[I;116,0,0,99],NoAI:1b,NoGravity:1b,Health:10f}"
         ));

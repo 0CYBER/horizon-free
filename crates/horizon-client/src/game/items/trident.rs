@@ -917,7 +917,7 @@ impl Game<'_> {
             }
             g.projectile_breaks_block(hit, pos);
             if burning {
-                g.burning_projectile_hit(hit, pos);
+                g.burning_projectile_hit(&hitter, hit.owner_uuid, pos);
             }
             let nbt = |g: &mut Self| g.command_target_nbt(Target::Trident(id));
             g.target_block_hit(&hitter, nbt, pos, at, face);

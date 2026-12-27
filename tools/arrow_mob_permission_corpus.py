@@ -2,8 +2,8 @@
 
 The snowball scenes below are the same scenes for a non-arrow projectile
 (`ThrowableItemProjectile` over the base `Projectile`): a top-level
-`can_break` loads, saves back in the admitted form, and gates the block hit
-exactly as an arrow's does, and forms the predicate codec cannot read load
+`can_break` loads and saves back in the admitted form, mob_griefing alone
+gates the block hit exactly as an arrow's, and forms the predicate codec cannot read load
 as no predicate at all. They use the generic cmd/tick transports only: the
 `projectile_saved_type` op is arrow-only on both oracles (see the runner).
 """
@@ -59,8 +59,8 @@ def program():
     missing = identity([197,0,0,99])
     guard(f'/execute unless entity {missing}', 'missing-owner-actor')
     cases = [('mob_match_true','mob','chorus_flower',True,True),
-             ('mob_deny_true','mob','stone',True,False),
-             ('mob_ordinary_true','mob',None,True,False),
+             ('mob_deny_true','mob','stone',True,True),
+             ('mob_ordinary_true','mob',None,True,True),
              ('mob_match_false','mob','chorus_flower',False,False),
              ('mob_deny_false','mob','stone',False,False),
              ('mob_ordinary_false','mob',None,False,False),
@@ -117,12 +117,12 @@ def program():
     # admitted, so a saved-form disagreement shows as a record difference
     # rather than aborting the fresh Java run.
     snowball_cases = [('snowball_mob_match_true',19,5,'{blocks:"minecraft:chorus_flower"}',True,True,'{blocks:"minecraft:chorus_flower"}'),
-             ('snowball_mob_deny_true',19,9,'{blocks:"minecraft:stone"}',True,False,'{blocks:"minecraft:stone"}'),
+             ('snowball_mob_deny_true',19,9,'{blocks:"minecraft:stone"}',True,True,'{blocks:"minecraft:stone"}'),
              ('snowball_mob_match_false',19,13,'{blocks:"minecraft:chorus_flower"}',False,False,'{blocks:"minecraft:chorus_flower"}'),
              ('snowball_mob_list_match_true',27,13,'[{blocks:"minecraft:stone"},{blocks:"minecraft:chorus_flower"}]',True,True,'[{blocks:"minecraft:stone"},{blocks:"minecraft:chorus_flower"}]'),
-             ('snowball_mob_rejected_scalar',23,5,'3',True,False,None),
-             ('snowball_mob_rejected_string_list',23,9,'["minecraft:chorus_flower"]',True,False,None),
-             ('snowball_mob_rejected_empty_list',23,13,'[]',True,False,'unadmitted-absent')]
+             ('snowball_mob_rejected_scalar',23,5,'3',True,True,None),
+             ('snowball_mob_rejected_string_list',23,9,'["minecraft:chorus_flower"]',True,True,None),
+             ('snowball_mob_rejected_empty_list',23,13,'[]',True,True,'unadmitted-absent')]
     for n,(label,x,z,predicate,griefing,breaks,saved) in enumerate(snowball_cases):
         words=[197,1,n+1,2]; snowball=identity(words)
         add(f'/gamerule mob_griefing {str(griefing).lower()}', label+'-griefing-set', admission=True)

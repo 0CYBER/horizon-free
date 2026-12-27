@@ -492,7 +492,9 @@ impl Game<'_> {
             // hitTargetOrDeflectSelf on an entity: a breeze turns it back
             // (ProjectileDeflection.REVERSE), anything else sets it off.
             // onHitBlock: only a rocket with explosions (hasExplosion) goes
-            // off on a block; a plain one flies on to its lifetime.
+            // off on a block; a plain one flies on to its lifetime. Either
+            // way the block reacts (Projectile.onHitBlock), after the blast.
+            let mut burst = false;
             let deflector = match hit {
                 ProjectileHit::Entity {
                     who: Who::Mob(id), ..
@@ -529,9 +531,36 @@ impl Game<'_> {
                 };
                 r = rocket;
                 match hit {
-                    ProjectileHit::Entity { .. } if !canceled => r.life = r.lifetime,
-                    ProjectileHit::Block { .. } if !canceled && !r.explosions.is_empty() => {
-                        r.life = r.lifetime;
+                    ProjectileHit::Entity { at, .. } if !canceled => {
+                        burst = true;
+                        self.explode_rocket(&r);
+                        let shot = self.rocket_shot(&r).hitter;
+                        self.projectile_landed_by(
+                            shot.id,
+                            shot.owner,
+                            shot.guest,
+                            [at.x, at.y, at.z],
+                        );
+                    }
+                    ProjectileHit::Block { pos, at, face } if !canceled => {
+                        burst = !r.explosions.is_empty();
+                        let shot = self.rocket_shot(&r);
+                        if burst {
+                            self.explode_rocket(&r);
+                            let nbt = |g: &mut Self| Some(g.rocket_nbt(&r));
+                            self.rocket_block_reaction(&shot, &nbt, pos, at, face);
+                        } else {
+                            let id = r.id;
+                            let Some(rocket) = self.with_rocket_listed(i, r, |g| {
+                                let nbt = |g: &mut Self| {
+                                    g.command_target_nbt(super::commands::Target::Rocket(id))
+                                };
+                                g.rocket_block_reaction(&shot, &nbt, pos, at, face);
+                            }) else {
+                                continue;
+                            };
+                            r = rocket;
+                        }
                     }
                     _ => {}
                 }
@@ -548,8 +577,10 @@ impl Game<'_> {
             }
             r.life += 1;
             self.rocket_spark(&r);
-            if r.life > r.lifetime {
-                self.explode_rocket(&r);
+            if burst || r.life > r.lifetime {
+                if !burst {
+                    self.explode_rocket(&r);
+                }
                 self.rockets.retire_extracted(r.id, r.join);
                 continue;
             }
@@ -583,25 +614,8 @@ impl Game<'_> {
             let boosted = r.guest.filter(|_| r.attached);
             // Resolve the shooter before swapping in a victim. The rocket
             // remains the direct entity even when its owner has left.
-            use super::commands::Target;
             let shooter = (|| {
-                let conn = match r.owner {
-                    Some(Who::Player) => r.guest,
-                    Some(Who::Mob(_)) => return None,
-                    None => {
-                        let target = self.target_by_uuid(
-                            horizon_client::lan::playerdata::ints_uuid(r.owner_uuid?),
-                        )?;
-                        if self.target_level(target) != self.dim {
-                            return None;
-                        }
-                        match target {
-                            Target::Player => None,
-                            Target::Guest(conn) => Some(conn),
-                            _ => return None,
-                        }
-                    }
-                };
+                let conn = self.rocket_player(r)?;
                 let id = self.player_entity_id_by_connection(conn)?;
                 let guest = conn.and_then(|conn| self.lan.as_ref()?.hub.guest(conn));
                 let name = guest.map_or_else(
@@ -766,6 +780,26 @@ impl Game<'_> {
                     self.remember_mob_player_credit(id);
                 }
             }
+        }
+    }
+    /// The player who shot `r`, by the connection of a guest: from its
+    /// `Who::Player` owner, else the saved UUID of a player in this level.
+    fn rocket_player(&self, r: &Rocket) -> Option<Option<u32>> {
+        use super::commands::Target;
+        match r.owner {
+            Some(Who::Player) => return Some(r.guest),
+            Some(Who::Mob(_)) => return None,
+            None => {}
+        }
+        let uuid = horizon_client::lan::playerdata::ints_uuid(r.owner_uuid?);
+        let target = self.target_by_uuid(uuid)?;
+        if self.target_level(target) != self.dim {
+            return None;
+        }
+        match target {
+            Target::Player => Some(None),
+            Target::Guest(conn) => Some(Some(conn)),
+            _ => None,
         }
     }
     /// The owner as `rocket_targets` names it: a guest by their entity id.
