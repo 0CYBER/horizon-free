@@ -39,12 +39,21 @@ pub fn strength(m: &Mob) -> i32 {
 pub fn inventory_columns(m: &Mob) -> i32 {
     if m.extra.chested { strength(m) } else { 0 }
 }
-/// The mob is a zombie of any kind (`Zombie.class`).
-fn is_zombie(s: &Seen) -> bool {
+/// The species is a zombie of any kind (vanilla's Zombie class): a Frostbite
+/// is one through `RangedZombie`.
+fn is_zombie_species(species: Species) -> bool {
     matches!(
-        s.species,
-        Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager
+        species,
+        Species::Zombie
+            | Species::Husk
+            | Species::Drowned
+            | Species::Frostbite
+            | Species::ZombieVillager
     )
+}
+/// The mob is a zombie of any kind (vanilla's Zombie class).
+fn is_zombie(s: &Seen) -> bool {
+    is_zombie_species(s.species)
 }
 /// The mob is an illager (`AbstractIllager.class`).
 pub fn is_illager(s: &Seen) -> bool {
@@ -264,6 +273,23 @@ mod tests {
     use super::*;
     use horizon_core::random::LegacyRandom;
 
+    /// `TraderLlama.registerGoals`: its nearest-target goal for the Zombie
+    /// class hunts every Zombie subclass except the zombified piglin,
+    /// which the goal's selector leaves out.
+    #[test]
+    fn a_trader_llama_hunts_every_zombie_kind_but_the_zombified_piglin() {
+        for s in [
+            Species::Zombie,
+            Species::Husk,
+            Species::Drowned,
+            Species::Frostbite,
+            Species::ZombieVillager,
+        ] {
+            assert!(is_zombie_species(s));
+        }
+        assert!(!is_zombie_species(Species::ZombifiedPiglin));
+        assert!(!is_zombie_species(Species::Skeleton));
+    }
     #[test]
     fn strength_stays_in_range_and_rarely_reaches_five() {
         let mut r = LegacyRandom::new(7);

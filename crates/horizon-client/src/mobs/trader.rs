@@ -25,6 +25,17 @@ pub fn start_visit(m: &mut Mob, reference: [i32; 3]) {
 /// `WanderingTraderSpawner`: how long a spawned trader stays.
 pub const DESPAWN_DELAY: i32 = 48000;
 const INVISIBILITY: &str = "minecraft:invisibility";
+/// The `Zombie` subclasses a trader flees from: the avoid goal registered for
+/// the Zombie class (8 blocks away) takes every subclass, a Frostbite through
+/// `RangedZombie`.
+const ZOMBIE_FAMILY: [Species; 6] = [
+    Species::Zombie,
+    Species::Husk,
+    Species::Drowned,
+    Species::Frostbite,
+    Species::ZombieVillager,
+    Species::ZombifiedPiglin,
+];
 
 pub fn register(m: &mut Mob) {
     let g = &mut m.ai.goals;
@@ -57,13 +68,7 @@ pub fn register(m: &mut Mob) {
     ] {
         // `Zombie.class` covers the zombie family.
         let list = if species == Species::Zombie {
-            vec![
-                Species::Zombie,
-                Species::Husk,
-                Species::Drowned,
-                Species::ZombieVillager,
-                Species::ZombifiedPiglin,
-            ]
+            ZOMBIE_FAMILY.to_vec()
         } else {
             vec![species]
         };
@@ -449,6 +454,14 @@ mod tests {
     #[test]
     fn despawn_delay_is_two_days() {
         assert_eq!(DESPAWN_DELAY, 2 * 24000);
+    }
+
+    /// `WanderingTrader.registerGoals`: the `AvoidEntityGoal` built for the
+    /// Zombie class flees every Zombie subclass, the Frostbite included.
+    #[test]
+    fn the_trader_flees_every_zombie_kind() {
+        assert!(ZOMBIE_FAMILY.contains(&Species::Frostbite));
+        assert_eq!(ZOMBIE_FAMILY.len(), 6);
     }
 
     /// `UseItemGoal` for the wandering trader: the End has a fixed time, so

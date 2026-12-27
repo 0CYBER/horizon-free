@@ -98,10 +98,12 @@ const COMPOSTABLES: [&str; 2] = ["minecraft:wheat_seeds", "minecraft:beetroot_se
 /// `SoundEvents.EMPTY`'s id: the happy ghast's silent imitation.
 const EMPTY_SOUND: &str = "minecraft:intentionally_empty";
 
-/// `VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES`.
+/// `VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES`: how far away
+/// `VillagerHostilesSensor.isClose` still takes a hostile.
 pub fn vanilla_villager_distance(s: Species) -> Option<f32> {
     Some(match s {
         Species::Drowned
+        | Species::Frostbite
         | Species::Husk
         | Species::Vex
         | Species::Zombie
@@ -425,6 +427,14 @@ impl NeoForgeMobMaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES` names the
+    /// Frostbite with the other zombies.
+    #[test]
+    fn a_frostbite_scares_a_villager_like_a_zombie() {
+        assert_eq!(vanilla_villager_distance(Species::Frostbite), Some(8.0));
+        assert_eq!(vanilla_villager_distance(Species::Zombie), Some(8.0));
+        assert_eq!(vanilla_villager_distance(Species::Skeleton), None);
+    }
     #[test]
     fn numeric_codecs_use_java_truncation_and_unrestricted_float_distance() {
         let raw = |text: &str| serde_json::value::RawValue::from_string(text.to_owned()).unwrap();

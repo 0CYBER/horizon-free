@@ -21,6 +21,7 @@ fn is_zombie(s: Species) -> bool {
         Species::Zombie
             | Species::Husk
             | Species::Drowned
+            | Species::Frostbite
             | Species::ZombieVillager
             | Species::ZombifiedPiglin
     )
@@ -603,6 +604,7 @@ mod tests {
             Species::Zombie,
             Species::Husk,
             Species::Drowned,
+            Species::Frostbite,
             Species::ZombieVillager,
             Species::ZombifiedPiglin,
         ] {
