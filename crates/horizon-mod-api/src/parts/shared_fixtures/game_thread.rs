@@ -16,7 +16,15 @@ pub fn game_thread() -> crate::Mods {
             "minecraft:flowing_lava",
             "minecraft:empty",
         ],
-        &[],
+        // The engine's world fluids in vanilla registry order: content loaded after this
+        // resolves them again, and a table without them is refused.
+        &[
+            "minecraft:empty",
+            "minecraft:flowing_water",
+            "minecraft:water",
+            "minecraft:flowing_lava",
+            "minecraft:lava",
+        ],
     )
     .unwrap();
     mod_vocab::__private::resolve_block_keys(
