@@ -4495,6 +4495,45 @@ mod tests {
         let none = WorldgenOverrides::default();
         assert!(build_tags(&broken, &none, "biome_tags", &mut dropped, known).is_err());
     }
+    #[test]
+    fn colliding_pack_biome_tags_resolve_without_losing_missing_references() {
+        let mut ov = WorldgenOverrides::default();
+        let mut references = Vec::new();
+        // `an` and `c0` have the same Java hash. Eleven distinct combinations
+        // force a tree bin both for the tags and for the parent's dependencies.
+        for mask in 0..11 {
+            let suffix: String = (0..4)
+                .map(|bit| if mask & (1 << bit) == 0 { "an" } else { "c0" })
+                .collect();
+            let id = format!("p:{suffix}");
+            ov.add_tag(
+                "biome_tags",
+                &id,
+                "file/p",
+                format!(r#"{{"values":["p:biome{mask}"]}}"#),
+            );
+            references.push(format!("#{id}"));
+        }
+        ov.add_tag(
+            "biome_tags",
+            "p:all",
+            "file/p",
+            serde_json::json!({"values": references}).to_string(),
+        );
+        ov.add_tag(
+            "biome_tags",
+            "p:broken",
+            "file/p",
+            r##"{"values":["#p:missing"]}"##.into(),
+        );
+        let mut dropped = Vec::new();
+        let tags = build_tags(&BTreeMap::new(), &ov, "biome_tags", &mut dropped, |_| true).unwrap();
+        let expected: Vec<_> = (0..11).map(|i| format!("p:biome{i}")).collect();
+        assert_eq!(tags["p:all"], expected);
+        assert!(!tags.contains_key("p:broken"));
+        assert_eq!(dropped.len(), 1);
+        assert!(dropped[0].contains("p:missing"));
+    }
     /// A pack's filter may hide a tag another one names: that one is dropped, and the world loads.
     #[test]
     fn a_tag_naming_one_a_pack_hides_is_dropped() {

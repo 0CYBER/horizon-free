@@ -210,22 +210,11 @@ impl TagDefinitions {
             let (ns, path) = id.split_once(':').expect("canonical tag identifier");
             (format!("{path}.json"), ns.to_owned())
         });
-        // Keep cycle pruning even on a Java tree bin. The strict worldgen
-        // entry point instead reports when the fast bucket simulation ends.
+        // The tag codec permits a '..' namespace; the filesystem identifier
+        // type does not. Retain the supplied order for those resource tags.
         let Ok(built) = self.build_with_tree_order(
             |id, _| lookup(id),
-            |names| {
-                let mut map = horizon_core::java_hash_map::JavaHashMap::default();
-                for &name in &names {
-                    let Ok(key) = horizon_core::identifier::Identifier::parse(name) else {
-                        // The tag codec permits a '..' namespace; the filesystem
-                        // identifier type does not. Retain the supplied order.
-                        return Ok::<_, std::convert::Infallible>(names);
-                    };
-                    map.put(key, name);
-                }
-                Ok(map.entries().map(|(_, name)| *name).collect())
-            },
+            |names| Ok::<_, std::convert::Infallible>(tree_order(&names).unwrap_or(names)),
         );
         for (id, missing) in built.missing {
             let missing: Vec<_> = missing.iter().map(|entry| entry.entry.display()).collect();
@@ -243,7 +232,9 @@ impl TagDefinitions {
         &self,
         lookup: impl FnMut(&str, bool) -> Option<T>,
     ) -> Result<BuiltTags<T>, TagBuildError> {
-        self.build_with_tree_order(lookup, |_| Err(TagBuildError::HashTreeBucket))
+        self.build_with_tree_order(lookup, |names| {
+            tree_order(&names).ok_or(TagBuildError::HashTreeBucket)
+        })
     }
 
     /// `TagEntry.build` contributes a member or an already built tag;
@@ -401,6 +392,16 @@ fn bucket_counts(hashes: &[u32], capacity: usize) -> Vec<u32> {
         counts[hash as usize & (capacity - 1)] += 1;
     }
     counts
+}
+/// A tree bin's linked iteration order can change which cycle-closing edge
+/// the sorter drops. A stable sort by bucket no longer gives that order.
+fn tree_order<'a>(names: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut map = horizon_core::java_hash_map::JavaHashMap::default();
+    for &name in names {
+        let key = horizon_core::identifier::Identifier::parse(name).ok()?;
+        map.put(key, name);
+    }
+    Some(map.entries().map(|(_, name)| *name).collect())
 }
 fn java_bucket_order<'a, E>(
     names: impl IntoIterator<Item = &'a str>,

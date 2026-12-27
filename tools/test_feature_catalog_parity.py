@@ -38,10 +38,16 @@ def catalog():
     tags={
         'horizon:nonempty':{'values':['horizon:a_noop','horizon:c_island','horizon:d_platform','horizon:c_island']},
         'horizon:empty':{'values':[]},
-        'horizon:nested':{'values':['#horizon:nonempty','horizon:e_nested','horizon:f_fill','horizon:g_replace','horizon:h_scatter','horizon:i_filtered','horizon:j_scan','horizon:k_volume','horizon:m_fluid_sequence']},
+        'horizon:nested':{'values':['#horizon:nonempty','horizon:e_nested','horizon:f_fill','horizon:g_replace','horizon:h_scatter','horizon:i_filtered','horizon:j_scan','horizon:k_volume']},
         'horizon:optional':{'values':[{'id':'horizon:missing','required':False},'horizon:a_noop']},
         'horizon:invalid':{'values':['horizon:missing']},
     }
+    # Eleven required tags with a shared Java hash: dropping an empty one invalidates
+    # the parent, and the last one's fluid placements must still reach the world.
+    for mask in range(11):
+        name='horizon:'+''.join('c0' if mask & (1<<bit) else 'an' for bit in range(4))
+        tags[name]={'values':['horizon:m_fluid_sequence'] if mask==10 else []}
+        tags['horizon:nested']['values'].append('#'+name)
     features['horizon:overlay']={'type':'overlay','features':[{'feature':{'type':'no_op'},'placement':[{'type':'count','count':0}]},{'feature':{'type':'end_island'},'placement':[{'type':'in_square'}]},{'feature':{'type':'end_platform'},'placement':[]}]}
     placed['horizon:n_overlay']={'feature':'horizon:overlay','placement':[{'type':'count','count':2}]}
     features['horizon:composite']={'type':'sequence','features':'#horizon:nested'}
