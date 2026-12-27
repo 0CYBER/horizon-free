@@ -68,14 +68,22 @@ fn grid_index(cx: i32, cz: i32, mask: i32, shift: u8) -> usize {
 }
 
 #[inline]
+fn clear_grid_slot(grid: &mut [CachedSlot], mask: i32, shift: u8, key: Key) -> bool {
+    if mask == 0 {
+        return false;
+    }
+    let slot = &mut grid[grid_index(key.0, key.1, mask, shift)];
+    let held = slot.chunk.is_some() && slot.key_packed == pack_key(key.0, key.1);
+    if held {
+        slot.chunk = None;
+    }
+    held
+}
+
+#[inline]
 fn evict_grid_slot(grid: &mut [CachedSlot], mask: i32, shift: u8, missing: &mut usize, key: Key) {
-    if mask != 0 {
-        let idx = grid_index(key.0, key.1, mask, shift);
-        let slot = &mut grid[idx];
-        if slot.chunk.is_some() && slot.key_packed == pack_key(key.0, key.1) {
-            slot.chunk = None;
-            *missing += 1;
-        }
+    if clear_grid_slot(grid, mask, shift, key) {
+        *missing += 1;
     }
 }
 
@@ -559,26 +567,7 @@ impl ChunkMap {
         } else if changed {
             self.resident_revision = next_revision();
         }
-        if self.grid_mask == 0 {
-            self.rebuild_grid(4);
-        } else if self.columns.len() > 2048 && self.grid_shift < 7 {
-            self.rebuild_grid(7);
-        } else if self.columns.len() > 128 && self.grid_shift < 6 {
-            self.rebuild_grid(6);
-        } else {
-            let idx = self.grid_idx(key.0, key.1);
-            let packed = pack_key(key.0, key.1);
-            let slot = &mut self.grid[idx];
-            match (previous.is_none(), slot.chunk.is_none()) {
-                (true, false) => self.grid_missing += 1,
-                (false, true) => self.grid_missing -= 1,
-                _ => {}
-            }
-            *slot = CachedSlot {
-                key_packed: packed,
-                chunk: Some(cached),
-            };
-        }
+        self.store_grid_slot(key, previous.is_none(), cached);
         previous
     }
     /// Makes the grid serve the column at `key`, which is in `columns` already (what `insert` does after it adds
@@ -588,6 +577,10 @@ impl ChunkMap {
         let Some(cached) = self.columns.get(&key).map(Arc::clone) else {
             return;
         };
+        self.store_grid_slot(key, new, cached);
+    }
+
+    fn store_grid_slot(&mut self, key: Key, new: bool, cached: Arc<Chunk>) {
         if self.grid_mask == 0 {
             self.rebuild_grid(4);
         } else if self.columns.len() > 2048 && self.grid_shift < 7 {
@@ -612,33 +605,14 @@ impl ChunkMap {
     /// Takes the grid's handle on a column that has just left `columns` (what `remove` does for it), keeping
     /// the count of columns the grid does not hold exact.
     fn forget_slot(&mut self, key: Key) {
-        let in_grid = self.grid_mask != 0 && {
-            let idx = self.grid_idx(key.0, key.1);
-            let slot = &mut self.grid[idx];
-            let held = slot.chunk.is_some() && slot.key_packed == pack_key(key.0, key.1);
-            if held {
-                slot.chunk = None;
-            }
-            held
-        };
-        if !in_grid {
+        if !clear_grid_slot(&mut self.grid, self.grid_mask, self.grid_shift, key) {
             self.grid_missing -= 1;
         }
     }
     pub fn remove(&mut self, key: &Key) -> Option<Arc<Chunk>> {
         let key = &self.canonical(*key);
-        let removed_from_grid = if self.grid_mask != 0 {
-            let idx = self.grid_idx(key.0, key.1);
-            let slot = &mut self.grid[idx];
-            if slot.chunk.is_some() && slot.key_packed == pack_key(key.0, key.1) {
-                slot.chunk = None;
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let removed_from_grid =
+            clear_grid_slot(&mut self.grid, self.grid_mask, self.grid_shift, *key);
         let previous = self.columns.remove(key);
         if previous.is_some() {
             self.touch(*key);
