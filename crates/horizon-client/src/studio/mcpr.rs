@@ -913,18 +913,23 @@ fn replace_entry(
     result
 }
 
+fn check_entry_size(name: &str, size: u64, max: u64) -> io::Result<()> {
+    if size > max {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{name} is larger than {max} bytes"),
+        ));
+    }
+    Ok(())
+}
+
 fn read_entry(archive: &mut zip::ZipArchive<File>, name: &str, max: u64) -> io::Result<Vec<u8>> {
     let entry = archive
         .by_name(name)
         .map_err(|e| io::Error::new(io::ErrorKind::NotFound, e))?;
     let mut bytes = Vec::new();
     entry.take(max + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{name} is larger than {max} bytes"),
-        ));
-    }
+    check_entry_size(name, bytes.len() as u64, max)?;
     Ok(bytes)
 }
 
@@ -1011,12 +1016,7 @@ impl McprReader {
         let mut stream_entry = archive
             .by_name("recording.tmcpr")
             .map_err(|e| io::Error::new(io::ErrorKind::NotFound, e))?;
-        if stream_entry.size() > MAX_STREAM_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("recording.tmcpr is larger than {MAX_STREAM_BYTES} bytes"),
-            ));
-        }
+        check_entry_size("recording.tmcpr", stream_entry.size(), MAX_STREAM_BYTES)?;
         let mut stream = TemporaryStream::create()?;
         let mut stream_size = 0u64;
         let mut stream_crc = crc32fast::Hasher::new();
@@ -1032,12 +1032,7 @@ impl McprReader {
             stream_size = stream_size.checked_add(count as u64).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "recording.tmcpr is too large")
             })?;
-            if stream_size > MAX_STREAM_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("recording.tmcpr is larger than {MAX_STREAM_BYTES} bytes"),
-                ));
-            }
+            check_entry_size("recording.tmcpr", stream_size, MAX_STREAM_BYTES)?;
             stream_crc.update(&buffer[..count]);
             stream.reader.get_mut().write_all(&buffer[..count])?;
         }
