@@ -668,6 +668,23 @@ fn whitespace_is_what_java_character_is_whitespace_says() {
     assert!(parse("@e[\u{1F}type=minecraft:pig]"));
     assert!(!parse("@e[\u{A0}type=minecraft:pig]"));
 }
+/// Reading past the end returns '\0' (where Java's reader would throw), and
+/// the cursor it leaves behind is still a position the rest of the reader can
+/// use: `remaining` and `read_token` see the empty rest instead of panicking.
+#[test]
+fn reading_past_the_end_leaves_the_reader_at_the_end() {
+    let mut r = Reader::new("ab");
+    assert_eq!([r.read(), r.read(), r.read()], ['a', 'b', '\0']);
+    assert!(!r.can_read());
+    assert_eq!(r.remaining(), "");
+    assert_eq!(r.read_token(), "");
+    assert_eq!(r.peek(), '\0');
+
+    let mut r = Reader::new("a");
+    r.skip();
+    r.skip();
+    assert_eq!(r.remaining(), "");
+}
 #[test]
 fn a_registered_token_reads_as_a_whole_word_before_the_vanilla_letter() {
     let mut reg = reg();

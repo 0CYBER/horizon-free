@@ -173,7 +173,7 @@ impl<'a> Reader<'a> {
                     self.cursor += c.len_utf8();
                 }
             }
-            None => self.cursor += 1,
+            None => {}
         }
     }
     #[inline]
@@ -189,7 +189,8 @@ impl<'a> Reader<'a> {
                 c
             }
             None => {
-                self.cursor += 1;
+                // Nothing to read: the cursor stays at the end, on a char
+                // boundary, so `remaining` and `read_token` still work.
                 '\0'
             }
         }
