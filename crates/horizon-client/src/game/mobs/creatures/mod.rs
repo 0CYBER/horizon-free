@@ -2728,18 +2728,7 @@ impl Game<'_> {
             a.spawn_velocity = Some(p.velocity);
             a.spawn_rot = Some((p.pitch, p.yaw));
         }
-        // A projectile that already has a join number (a bounced arrow put back
-        // after its hit) keeps its place in the tick order; a new one goes last.
-        if p.join.is_joined() {
-            let join = p.join;
-            let at = self
-                .creatures
-                .projectiles
-                .partition_point(|q| q.join < join);
-            self.creatures.projectiles.insert(at, p);
-        } else {
-            self.creatures.projectiles.push(p);
-        }
+        self.insert_projectile(p);
         self.native_projectile_launch(player, &name, id, kind);
         id
     }
@@ -6948,6 +6937,12 @@ impl Game<'_> {
     /// Puts a projectile that never left the level (such as a bounced or dodged arrow) back at its
     /// original join-order slot without firing `projectile_launch` again.
     fn return_projectile(&mut self, p: Projectile) {
+        self.insert_projectile(p);
+    }
+
+    fn insert_projectile(&mut self, p: Projectile) {
+        // A projectile that already has a join number (a bounced arrow put back
+        // after its hit) keeps its place in the tick order; a new one goes last.
         if p.join.is_joined() {
             let join = p.join;
             let at = self

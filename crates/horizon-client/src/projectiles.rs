@@ -1144,14 +1144,7 @@ impl Projectile {
     /// and llama spit never applies block effects. The two item fireballs then
     /// renew their own flame in `AbstractHurtingProjectile.tick`.
     fn fire_tick(&mut self, w: &impl ProjectileWorld, from: Vec3, client_side: bool) {
-        if !((self.is_thrown() && self.kind != ProjectileKind::LlamaSpit)
-            || self.kind == ProjectileKind::ExperienceBottle
-            || self.is_fireball()
-            || matches!(
-                self.kind,
-                ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
-            ))
-        {
+        if !(self.is_throwable_projectile() || self.is_hurting_projectile()) {
             return;
         }
         let previous_fire_ticks = self.fire_ticks;
@@ -1587,10 +1580,7 @@ impl Projectile {
     /// constructor calls it on the ammo stack; the throwable and fireball
     /// constructors do not, so only arrow-family spawns call this.
     pub fn apply_can_break_from_stack(&mut self, stack: &crate::items::ItemStack) {
-        self.can_break = stack
-            .data()
-            .and_then(|d| d.other("minecraft:can_break"))
-            .and_then(can_break_predicate);
+        self.can_break = can_break_from_stack(stack);
     }
     /// `ThrowableItemProjectile.setItem`: one of the stack, which the save
     /// writes back as `Item`.
@@ -1696,7 +1686,7 @@ impl Projectile {
     }
     /// `AbstractHurtingProjectile`: fireballs, wither skulls, dragon fireballs
     /// and wind charges ease towards their motion with `rotateTowardsMovement`.
-    fn turns_like_hurting_projectile(&self) -> bool {
+    fn is_hurting_projectile(&self) -> bool {
         self.is_fireball()
             || matches!(
                 self.kind,
@@ -2045,17 +2035,8 @@ impl Projectile {
     /// Arrows push themselves (`arrows::tick`); llama spit applies none.
     pub fn applies_block_effects(&self) -> bool {
         self.is_throwable_projectile()
-            || matches!(
-                self.kind,
-                ProjectileKind::SmallFireball
-                    | ProjectileKind::LargeFireball { .. }
-                    // DragonFireball keeps AbstractHurtingProjectile.tick.
-                    | ProjectileKind::DragonFireball
-                    | ProjectileKind::WitherSkull { .. }
-                    | ProjectileKind::WindCharge
-                    | ProjectileKind::BreezeWindCharge
-                    | ProjectileKind::ShulkerBullet { .. }
-            )
+            || self.is_hurting_projectile()
+            || matches!(self.kind, ProjectileKind::ShulkerBullet { .. })
     }
     /// A `ThrowableProjectile`: the thrown kinds but llama spit, a plain
     /// `Projectile` with its own tick.
@@ -2483,7 +2464,7 @@ impl Projectile {
         // (`rotateTowardsMovement(0.2F)`) before it handles a hit, so a hit
         // that leaves it alive (a breeze's deflection, a dragon fireball's own
         // dragon) still has the turn.
-        if impact && self.turns_like_hurting_projectile() && (best.is_some() || block.is_some()) {
+        if impact && self.is_hurting_projectile() && (best.is_some() || block.is_some()) {
             self.rotate_towards_movement(0.2);
         }
         // DragonFireball.onHit does nothing for its own owner (`ownedBy`): the
@@ -2558,7 +2539,7 @@ impl Projectile {
         self.position = to;
         // `AbstractHurtingProjectile.tick` (fireballs and wind charges) eases towards the motion
         // (`ProjectileUtil.rotateTowardsMovement`); the thrown kinds turned in `tick` above.
-        if self.turns_like_hurting_projectile() {
+        if self.is_hurting_projectile() {
             self.rotate_towards_movement(0.2);
         } else if !self.turns_with_update_rotation() {
             self.update_rotation();
