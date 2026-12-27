@@ -12151,6 +12151,8 @@ mod breeding_tests;
 mod entity_sound_source_tests;
 #[cfg(test)]
 mod love_mode_tests;
+#[cfg(test)]
+mod vehicle_cramming_tests;
 
 #[cfg(test)]
 mod projectile_batch_tests;

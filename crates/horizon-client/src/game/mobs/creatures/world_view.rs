@@ -58,6 +58,7 @@ impl Game<'_> {
             species_slots: None,
             others_solid: None,
             solid_entities: &self.solid_general_entities,
+            vehicles: Some(&self.vehicle_boxes),
             daylight: self.dim != Dim::Nether && self.sky_darken() < 4,
             // day.json: false from tick 12542, true from 23460 (a step track).
             monsters_burn: self.dimension_type().has_timeline("minecraft:day")

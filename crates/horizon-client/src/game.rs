@@ -2025,6 +2025,9 @@ struct Game<'a> {
     /// Collidable mod-declared general entities for this tick's mob movement
     /// ([`horizon_client::mobs::MobWorld::solid_entities`]), rebuilt with `leash_boats`.
     solid_general_entities: Vec<(u32, Option<u32>, horizon_core::geometry::Aabb)>,
+    /// The boats and minecarts for this tick's mob cramming
+    /// ([`horizon_client::mobs::MobWorld::vehicles`]), brought up to date with `leash_boats`.
+    vehicle_boxes: horizon_client::mobs::vehicle_boxes::VehicleBoxes,
     boat_models: boats::BoatModels,
     /// EndCrystalModel's baked layer.
     crystal_model: Option<horizon_client::mobs::Part>,
@@ -12687,6 +12690,7 @@ impl<'a> Game<'a> {
             leash_boats: Vec::new(),
             stand_targets: Vec::new(),
             solid_general_entities: Vec::new(),
+            vehicle_boxes: Default::default(),
             boat_models: prepared.boat_models,
             crystal_model: prepared.crystal_model,
             cushion_model: prepared.cushion_model,

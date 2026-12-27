@@ -202,12 +202,12 @@ impl Game<'_> {
         let rule = |id: u32| team.is_none_or(|t| pushable_by(t, vehicle_team(id), true));
         for b in self.boats.iter() {
             if b.bounds().intersects(own) && rule(b.id) {
-                crowd.add(false);
+                crowd.add(self.vehicle_rides(b.id));
             }
         }
         for c in self.carts.iter() {
             if c.bounds().intersects(own) && rule(c.id) {
-                crowd.add(false);
+                crowd.add(self.vehicle_rides(c.id));
             }
         }
     }

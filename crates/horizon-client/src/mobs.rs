@@ -127,6 +127,7 @@ pub mod transport_items;
 pub mod trial_spawner;
 pub mod turtle;
 pub mod undead;
+pub mod vehicle_boxes;
 pub mod vex;
 pub mod village_index;
 pub mod villager;
@@ -4105,6 +4106,9 @@ pub struct MobWorld<'a> {
     /// Extra non-mob solid entities (`Entity.canBeCollidedWith`), such as
     /// collidable mod-declared general entities, as `(id, mount, bounds)`.
     pub solid_entities: &'a [(u32, Option<u32>, Aabb)],
+    /// The boats and minecarts that count for `maxEntityCramming`. None where the caller keeps
+    /// none.
+    pub vehicles: Option<&'a vehicle_boxes::VehicleBoxes>,
     pub daylight: bool,
     /// The `gameplay/monsters_burn` attribute: the overworld day timeline's
     /// step track, false in every other dimension.

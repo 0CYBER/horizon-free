@@ -236,6 +236,19 @@ impl Game<'_> {
                 .extend(self.boats.iter().map(super::super::boat_leads::boat_state));
             self.stand_targets = self.armor_stand_targets();
             self.solid_general_entities = self.collidable_general_entities();
+            let mut vehicles = std::mem::take(&mut self.vehicle_boxes);
+            // The mobs are lent out here, so one that is ridden is looked up in `index`.
+            let rides = |id: u32| {
+                self.slot_passenger_vehicle(id)
+                    .is_some_and(|v| index.contains_key(&v) || self.passenger_object_present(v))
+            };
+            vehicles.refresh(
+                [self.boats.stamp(), self.carts.stamp()],
+                (self.boats.iter().map(|b| (b.id, b.bounds())))
+                    .chain(self.carts.iter().map(|c| (c.id, c.bounds()))),
+                rides,
+            );
+            self.vehicle_boxes = vehicles;
             // Every mob of the pass has ticked (or none was ever there): the loan
             // below would be built for no mob, so an empty level skips it.
             if cursor < original_len {

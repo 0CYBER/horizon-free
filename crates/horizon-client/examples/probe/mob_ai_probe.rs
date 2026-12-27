@@ -1360,6 +1360,7 @@ pub fn main() -> horizon_client::Result<()> {
                     species_slots: None,
                     others_solid: None,
                     solid_entities: &[],
+                    vehicles: None,
                     daylight: (world.day_time.rem_euclid(24000)) < 12000,
                     monsters_burn: !(12542..23460).contains(&world.day_time.rem_euclid(24000)),
                     entity_tags: None,

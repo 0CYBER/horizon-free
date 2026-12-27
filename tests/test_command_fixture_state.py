@@ -16,6 +16,7 @@ from tools import command_exec_corpus as corpus
 WORLD_RULES = {'block_drops': 'true', 'fall_damage': 'true',
                'fire_spread_radius_around_player': '128',
                'keep_inventory': 'false', 'max_block_modifications': '32768',
+               'max_entity_cramming': '24',
                'mob_griefing': 'true', 'natural_health_regeneration': 'true',
                'random_tick_speed': '3',
                'tnt_explodes': 'true', 'tick_freeze': 'off'}

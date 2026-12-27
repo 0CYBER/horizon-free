@@ -1,0 +1,4 @@
+# A mob crammed by boats and minecarts: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::creatures::vehicle_cramming_tests::a_crowd_of_vehicles_hurts_a_mob lib daily resources
+horizon-client-lib mobs::ai::cramming_tests::boats_and_minecarts_are_counted_for_cramming lib daily resources

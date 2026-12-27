@@ -517,6 +517,7 @@ impl TransportHarness {
             species_slots: None,
             others_solid: None,
             solid_entities: &[],
+            vehicles: None,
             daylight: true,
             monsters_burn: false,
             entity_tags: None,
