@@ -90,7 +90,9 @@ class Nightly:
         # launcher home inside the worker and never pass it to Play or prepare.
         resources = folder / ".local" / "horizon-client" / self.game
         resources.mkdir(parents=True, exist_ok=True)
-        (resources / "horizon-resources.json").write_text("{}")
+        # The launcher checks both JSON files before native-build. Only the game reads registry entries.
+        for name in ("horizon-resources.json", "registries.json"):
+            (resources / name).write_text("{}")
 
 
 @dataclass(frozen=True)
