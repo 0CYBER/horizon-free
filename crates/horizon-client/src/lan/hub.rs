@@ -524,6 +524,9 @@ pub struct Hub {
     refreshing: Vec<(u128, u64)>,
     /// The type every client is shown an entity as (`entity_set_disguise`), by the entity's UUID.
     disguises: crate::fast_hash::FxHashMap<u128, Arc<str>>,
+    /// Every entity a mod has disguised, cleared since or not: the movement excuse can't tell
+    /// what each client has of one. The regions' hubs share it.
+    pub was_disguised: Arc<std::sync::RwLock<crate::fast_hash::FxHashSet<u128>>>,
     /// Entities whose disguise changed: their clients are sent them again.
     disguise_dirty: Vec<(u128, u64)>,
     pub lan: Lan,
@@ -1227,6 +1230,7 @@ impl Hub {
         // The item ledger is the server's, shared: a region books its clicks and turns in it and
         // mints from its counter, exactly as the server hub does (main's antidupe host).
         self.provenance.clone_from(&from.provenance);
+        self.was_disguised.clone_from(&from.was_disguised);
         // Terrain view definitions and per-player assignments live in `lan.shared.terrain`, which
         // every region shell already shares via `Lan::detached`; each hub keeps its own
         // `terrain_resident` encoder cache.
@@ -1500,6 +1504,7 @@ impl Hub {
             node_hidden: std::collections::HashMap::new(),
             refreshing: Vec::new(),
             disguises: Default::default(),
+            was_disguised: Default::default(),
             disguise_dirty: Vec::new(),
             teams: Vec::new(),
             nicknames: std::collections::HashMap::new(),

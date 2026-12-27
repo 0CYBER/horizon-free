@@ -10,6 +10,7 @@ use horizon_client::lan::prediction::turn::Turn;
 use horizon_client::lan::recorder::{Level, Recorder, STOP_WAIT, play_turn};
 use horizon_client::motion::{MotionWorld, PlayerMotion};
 use horizon_core::geometry::Vec3;
+use std::sync::{Arc, PoisonError};
 
 impl Game<'_> {
     /// The end of the server's tick in this level, for the anticheat's recorder: the blocks every
@@ -273,14 +274,6 @@ impl Game<'_> {
         if let Some(ac) = host.hub.anticheat.as_deref_mut() {
             ac.recorder = recorder;
         }
-        // A launch whose spin is over tells the hub nothing more.
-        let _ = host.hub.update_guest(conn, |g| {
-            if let (Some(launch), Some(record)) = (g.riptide_launch, g.record.as_deref())
-                && launch.over(record.ended())
-            {
-                g.riptide_launch = None;
-            }
-        });
         let recording = host
             .hub
             .anticheat
@@ -288,6 +281,7 @@ impl Game<'_> {
             .and_then(|ac| ac.recorder.as_deref())
             .is_some_and(Recorder::recording);
         if over.is_none() && !recording {
+            let _ = host.hub.update_guest(conn, drop_spent_launch);
             return;
         }
         // Through the guest list alone: the excuse borrows from it while the recorder takes it.
@@ -299,11 +293,14 @@ impl Game<'_> {
             .rockets
             .iter()
             .any(|r| r.attached && r.guest == Some(conn));
+        let disguised = Arc::clone(&host.hub.was_disguised);
+        let disguised = disguised.read().unwrap_or_else(PoisonError::into_inner);
         let live = Live {
             g,
             world: &self.world,
             entities: host.states.as_slice(),
             guests: &host.hub.guests,
+            disguised: &disguised,
         };
         let (excused, seen) = excuse::judge(over.as_ref(), &live, firework, recording);
         if let Some(seen) = seen
@@ -315,6 +312,8 @@ impl Game<'_> {
         {
             recorder.excuse(conn, tick, &seen);
         }
+        // After the excuse, which goes by it: the spin's last ticks are judged above.
+        let _ = host.hub.update_guest(conn, drop_spent_launch);
         let Some(over) = over else {
             return;
         };
@@ -637,6 +636,15 @@ impl Game<'_> {
     }
 }
 
+/// A launch whose spin is over tells the hub nothing more.
+fn drop_spent_launch(g: &mut Guest) {
+    if let (Some(launch), Some(record)) = (g.riptide_launch, g.record.as_deref())
+        && launch.over(record.ended())
+    {
+        g.riptide_launch = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use horizon_client::lan::entity::EntityState;
@@ -760,6 +768,7 @@ mod tests {
                 world: &world,
                 entities: &[],
                 guests: &[],
+                disguised: &Default::default(),
             };
             judge(Some(&over), &live, false, false).0
         };
@@ -842,9 +851,8 @@ mod tests {
         assert!(!entity_near(&[item], 0, at, s));
     }
 
-    /// An entity a vanilla client can neither be pushed by (`isPushable`) nor stand on
-    /// (`canBeCollidedWith`) can't move the player: beside one, the moves count. One that can, and a
-    /// firework (it boosts its glider on the client), still excuses them.
+    /// An entity that can't move a vanilla client's player excuses nothing: beside one, the moves
+    /// count. One that can, or whose kind isn't known, still does.
     #[test]
     fn only_entities_that_can_move_a_player_excuse_its_moves() {
         let at = [0.0, 64.0, 0.0];
@@ -858,32 +866,119 @@ mod tests {
             entity_near(&[e], 0, at, 0.0)
         };
         for inert in [
-            "minecraft:painting",
-            "minecraft:item_frame",
-            "minecraft:glow_item_frame",
-            "minecraft:marker",
-            "minecraft:block_display",
-            "minecraft:item_display",
-            "minecraft:text_display",
-            "minecraft:interaction",
-            "minecraft:leash_knot",
+            "painting",
+            "item_frame",
+            "glow_item_frame",
+            "marker",
+            "block_display",
+            "item_display",
+            "text_display",
+            "interaction",
+            "leash_knot",
+            "cushion",
+            "armor_stand",
+            "bat",
+            "arrow",
+            "spectral_arrow",
+            "trident",
+            "snowball",
+            "egg",
+            "ice_ball",
+            "ender_pearl",
+            "eye_of_ender",
+            "experience_bottle",
+            "splash_potion",
+            "lingering_potion",
+            "fireball",
+            "small_fireball",
+            "dragon_fireball",
+            "wither_skull",
+            "wind_charge",
+            "breeze_wind_charge",
+            "llama_spit",
+            "area_effect_cloud",
+            "lightning_bolt",
+            "evoker_fangs",
+            "falling_block",
+            "tnt",
+            "ominous_item_spawner",
         ] {
-            assert!(!near(inert), "{inert} excused the moves beside it");
+            let kind = format!("minecraft:{inert}");
+            assert!(!near(&kind), "{kind} excused the moves beside it");
         }
         for moving in [
             "minecraft:cow",
-            "minecraft:armor_stand",
+            "minecraft:parrot",
+            "minecraft:player",
+            "minecraft:mannequin",
             "minecraft:oak_boat",
-            "minecraft:minecart",
+            "minecraft:bamboo_chest_raft",
             "minecraft:shulker",
             "minecraft:firework_rocket",
-            "minecraft:arrow",
+            "minecraft:fishing_bobber",
+            "example:drone",
+            "minecraft:command_block_minecart",
+            "minecraft:spawner_minecart",
+            "minecraft:hopper_minecart",
+            "minecraft:tnt_minecart",
+            "minecraft:furnace_minecart",
+            "minecraft:chest_minecart",
+            "minecraft:minecart",
+            "minecraft:end_crystal",
+            "minecraft:shulker_bullet",
         ] {
             assert!(
                 near(moving),
                 "{moving} no longer excuses the moves beside it"
             );
         }
+    }
+
+    /// A riptide spin bounces off any living entity on the client: while the launch the client told
+    /// of may spin, an armor stand or a bat beside it excuses the moves.
+    #[test]
+    fn a_riptide_spin_excuses_beside_what_it_bounces_off() {
+        use horizon_client::lan::prediction::Over;
+        use horizon_client::lan::prediction::excuse::{Live, judge};
+        use horizon_client::lan::prediction::launch::Told;
+        use horizon_client::world::World;
+        let world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        let mut g = guest(1, [0.5, 64.0, 0.5]);
+        g.sent_chunks
+            .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))));
+        let over = Over {
+            ticks: 1,
+            worst: 1.0,
+            moved: true,
+            ..Over::default()
+        };
+        let excused = |g: &Guest, kind: &str| {
+            let entities = [EntityState {
+                id: 9,
+                kind: kind.to_string(),
+                position: [1.5, 64.0, 0.5],
+                ..Default::default()
+            }];
+            let live = Live {
+                g,
+                world: &world,
+                entities: &entities,
+                guests: &[],
+                disguised: &Default::default(),
+            };
+            judge(Some(&over), &live, false, false).0
+        };
+        assert!(!excused(&g, "minecraft:armor_stand"), "no spin");
+        g.riptide_launch = Some(Told {
+            at: 0,
+            strength: 3.0,
+            lift: false,
+            from: [0.5, 64.0, 0.5],
+            look: None,
+        });
+        assert!(excused(&g, "minecraft:armor_stand"));
+        assert!(excused(&g, "minecraft:bat"));
+        assert!(!excused(&g, "minecraft:arrow"), "not living");
     }
 
     #[test]

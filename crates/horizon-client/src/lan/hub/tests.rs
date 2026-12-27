@@ -5129,6 +5129,43 @@ fn a_disguise_is_marked_when_it_changes() {
     assert!(hub.disguised_states([&e].into_iter()).is_empty());
 }
 
+/// A lagging client may still have the shulker a stand was shown as when the server has cleared
+/// it: its moves stay excused, also where a region's hub judges them.
+#[test]
+fn a_region_excuses_beside_a_disguise_cleared_since() {
+    use crate::lan::entity::EntityState;
+    use crate::lan::prediction::excuse::{Live, surroundings};
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| {
+        let (cx, cz) = (
+            g.position[0].floor() as i32 >> 4,
+            g.position[2].floor() as i32 >> 4,
+        );
+        g.sent_chunks
+            .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (cx + x, cz + z))));
+    });
+    let region = hub.region_shell();
+    let mut stand = EntityState::default();
+    stand.reset(hub.guests[0].entity_id + 1, 7, "minecraft:armor_stand");
+    stand.position = hub.guests[0].position;
+    let entities = [stand];
+    let world = crate::world::World::new(horizon_world::registry::BlockStateId(0), 0);
+    let excused = |hub: &Hub| {
+        let disguised = region.was_disguised.read().unwrap();
+        surroundings(&Live {
+            g: &hub.guests[0],
+            world: &world,
+            entities: &entities,
+            guests: &[],
+            disguised: &disguised,
+        })
+    };
+    assert!(!excused(&hub));
+    assert!(hub.set_disguise(7, Some("minecraft:shulker")));
+    assert!(hub.set_disguise(7, None));
+    assert!(excused(&hub));
+}
+
 /// A mark whose entity is not in this dimension's pass stays for the dimension that has it.
 #[test]
 fn a_disguise_mark_stays_until_its_own_dimension_handles_it() {

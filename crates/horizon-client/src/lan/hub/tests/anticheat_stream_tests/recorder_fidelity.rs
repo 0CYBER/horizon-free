@@ -102,6 +102,7 @@ fn turn(bench: &mut Bench) -> Option<Over> {
         world: &*bench.world,
         entities: &[],
         guests: &bench.hub.guests,
+        disguised: &Default::default(),
     };
     let (excused, seen) = excuse::judge(over.as_ref(), &live, false, recording);
     if let Some(seen) = seen

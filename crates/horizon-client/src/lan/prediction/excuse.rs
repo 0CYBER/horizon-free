@@ -5,6 +5,7 @@
 
 use super::window::Excuse;
 use super::{Over, Played, near, slack};
+use crate::fast_hash::FxHashSet;
 use crate::lan::entity::EntityState;
 use crate::lan::guest::Guest;
 use crate::world::World;
@@ -15,6 +16,10 @@ pub struct Near<'a> {
     pub kind: &'a str,
     pub at: [f64; 3],
 }
+
+/// The kind the rules see for an entity a mod has disguised, then or since: what a client has of
+/// it isn't known here, so it can move a player, from as far off as any type.
+const DISGUISED: &str = "horizon:disguised";
 
 /// Another placed player in the player's level.
 pub struct Other {
@@ -28,7 +33,7 @@ pub trait Surroundings {
     fn at(&self) -> [f64; 3];
     fn previous(&self) -> [f64; 3];
     fn own(&self) -> i32;
-    /// Its riptide spin's ticks.
+    /// Its riptide spin's ticks; at least 1 while a launch its client told of may still spin.
     fn riptide(&self) -> i32;
     /// Whether its client has the chunk.
     fn has_chunk(&self, chunk: (i32, i32)) -> bool;
@@ -56,7 +61,7 @@ pub fn surroundings(s: &impl Surroundings) -> bool {
     unloaded
         || s.any_unsent(|b| near(at, b, slack))
         || s.any_piston(|p| near(at, p, slack))
-        || s.any_entity(|e| entity_moves(e, own, at, slack))
+        || s.any_entity(|e| entity_moves(e, own, at, slack, s.riptide() > 0))
         || s.any_player(|o| player_moves(o, at, slack))
 }
 
@@ -121,13 +126,77 @@ pub fn close(at: [f64; 3], slack: f64, p: [f64; 3]) -> bool {
         && (-3.0 - slack..=4.0 + slack).contains(&(p[1] - at[1]))
 }
 
-/// Whether entity `e`, other than the player's own (`own`), can move a player at `at`. The distance
-/// test runs first: most entities are far, and the kind is a string compare. Items and experience
-/// orbs neither push nor hold anyone up, and neither do the entities that keep `Entity`'s
-/// `isPushable` and `canBeCollidedWith` (both false) and move no one on the client: paintings, item
-/// frames, markers, displays, interactions and leash knots. A happy ghast is stood on from higher up.
-pub fn entity_moves(e: &Near, own: i32, at: [f64; 3], slack: f64) -> bool {
-    let near_box = if e.kind == "minecraft:happy_ghast" {
+/// Whether a vanilla client's player can be moved by an entity of type `kind`: pushed (a living
+/// entity's `pushEntities`, a boat's tick), held up (`canBeCollidedWith`: boats, shulkers, happy
+/// ghasts), pulled (a fishing hook) or changed in motion by its own hit on it (minecarts, End
+/// crystals, shulker bullets); a firework boosts the glider it is attached to. A type not listed
+/// here (a mod's, or a new one) can.
+///
+/// The types listed can't, but for a riptide spin ([`bounces`]). They keep `Entity`'s
+/// `isPushable` and `canBeCollidedWith` (both false) and no client code of theirs moves the
+/// player: what a hit or a blast does to it, the server sends and the replay plays (velocity,
+/// knockback, teleport, effects). Armor stands and bats override `doPush` to do nothing. Parrots
+/// skip players in `doPush` too, but Horizon's client lets them push.
+pub fn can_move(kind: &str) -> bool {
+    let Some(name) = kind.strip_prefix("minecraft:") else {
+        return true;
+    };
+    !matches!(
+        name,
+        "item"
+            | "experience_orb"
+            | "painting"
+            | "item_frame"
+            | "glow_item_frame"
+            | "marker"
+            | "block_display"
+            | "item_display"
+            | "text_display"
+            | "interaction"
+            | "leash_knot"
+            | "cushion"
+            | "armor_stand"
+            | "bat"
+            | "arrow"
+            | "spectral_arrow"
+            | "trident"
+            | "snowball"
+            | "egg"
+            | "ice_ball"
+            | "ender_pearl"
+            | "eye_of_ender"
+            | "experience_bottle"
+            | "splash_potion"
+            | "lingering_potion"
+            | "fireball"
+            | "small_fireball"
+            | "dragon_fireball"
+            | "wither_skull"
+            | "wind_charge"
+            | "breeze_wind_charge"
+            | "llama_spit"
+            | "area_effect_cloud"
+            | "lightning_bolt"
+            | "evoker_fangs"
+            | "falling_block"
+            | "tnt"
+            | "ominous_item_spawner"
+    )
+}
+
+/// Whether a riptide spin that touches `kind` bounces off it (`LivingEntity.checkAutoSpinAttack`:
+/// any living entity, which the replay doesn't know of). Only the living ones [`can_move`] leaves
+/// out: the rest of them excuse anyway.
+fn bounces(kind: &str) -> bool {
+    matches!(kind, "minecraft:armor_stand" | "minecraft:bat")
+}
+
+/// Whether entity `e`, other than the player's own (`own`), can move a player at `at`, `spinning`
+/// in a riptide or not. The distance
+/// test runs first: most entities are far, and the kind ([`can_move`]) is a string compare. A happy
+/// ghast is stood on from higher up.
+pub fn entity_moves(e: &Near, own: i32, at: [f64; 3], slack: f64, spinning: bool) -> bool {
+    let near_box = if e.kind == "minecraft:happy_ghast" || e.kind == DISGUISED {
         let r = 3.0 + slack;
         (e.at[0] - at[0]).abs() <= r
             && (e.at[2] - at[2]).abs() <= r
@@ -135,22 +204,7 @@ pub fn entity_moves(e: &Near, own: i32, at: [f64; 3], slack: f64) -> bool {
     } else {
         close(at, slack, e.at)
     };
-    near_box
-        && e.id != own
-        && !matches!(
-            e.kind,
-            "minecraft:item"
-                | "minecraft:experience_orb"
-                | "minecraft:painting"
-                | "minecraft:item_frame"
-                | "minecraft:glow_item_frame"
-                | "minecraft:marker"
-                | "minecraft:block_display"
-                | "minecraft:item_display"
-                | "minecraft:text_display"
-                | "minecraft:interaction"
-                | "minecraft:leash_knot"
-        )
+    near_box && e.id != own && (can_move(e.kind) || spinning && bounces(e.kind))
 }
 
 /// Whether another player can move one at `at`. A spectator moves no one: it pushes no one
@@ -166,7 +220,7 @@ pub fn player_moves(o: &Other, at: [f64; 3], slack: f64) -> bool {
 pub fn entity_near(entities: &[EntityState], own: i32, at: [f64; 3], slack: f64) -> bool {
     entities
         .iter()
-        .any(|e| entity_moves(&Near::of(e), own, at, slack))
+        .any(|e| entity_moves(&Near::of(e), own, at, slack, false))
 }
 
 /// Whether another player in guest `g`'s level can move it at `at`.
@@ -201,6 +255,8 @@ pub struct Live<'a> {
     pub world: &'a World,
     pub entities: &'a [EntityState],
     pub guests: &'a [Guest],
+    /// The entities a mod has ever disguised (`Hub::was_disguised`).
+    pub disguised: &'a FxHashSet<u128>,
 }
 
 /// How many of each a window keeps, the nearest first.
@@ -211,6 +267,14 @@ const KEPT: usize = 64;
 const WIDER: f64 = 4.0;
 
 impl<'a> Live<'a> {
+    fn near(&self, e: &'a EntityState) -> Near<'a> {
+        let mut near = Near::of(e);
+        if self.disguised.contains(&e.uuid) {
+            near.kind = DISGUISED;
+        }
+        near
+    }
+
     /// What the rules read, for a window: lists [`WIDER`] than the rules look, the sent chunks
     /// two around, and what the game made of it (`around`, `excused`).
     fn capture(&self, firework: bool) -> Excuse<&'a str> {
@@ -239,7 +303,8 @@ impl<'a> Live<'a> {
             .entities
             .iter()
             .filter(|e| e.id != g.entity_id && close(at, wide, e.position))
-            .map(|e| (e.id, e.kind.as_str(), e.position))
+            .map(|e| self.near(e))
+            .map(|e| (e.id, e.kind, e.at))
             .collect();
         let entities = nearest(entities, at, |e| e.2, KEPT, &mut cut);
         let players = others(g, self.guests)
@@ -310,10 +375,12 @@ impl Surroundings for Live<'_> {
         self.g.entity_id
     }
     fn riptide(&self) -> i32 {
-        self.g
+        let server = self
+            .g
             .motion
             .as_deref()
-            .map_or(0, |m| m.auto_spin_attack_ticks)
+            .map_or(0, |m| m.auto_spin_attack_ticks);
+        server.max(i32::from(self.g.riptide_launch.is_some()))
     }
     fn has_chunk(&self, chunk: (i32, i32)) -> bool {
         self.g.sent_chunks.contains(&chunk)
@@ -330,7 +397,7 @@ impl Surroundings for Live<'_> {
         self.world.moving_pistons.iter().any(|&(p, _)| f(p))
     }
     fn any_entity(&self, mut f: impl FnMut(&Near) -> bool) -> bool {
-        self.entities.iter().any(|e| f(&Near::of(e)))
+        self.entities.iter().any(|e| f(&self.near(e)))
     }
     fn any_player(&self, mut f: impl FnMut(&Other) -> bool) -> bool {
         others(self.g, self.guests).any(|o| f(&o))
@@ -506,6 +573,7 @@ mod tests {
                 world: &world,
                 entities: &entities,
                 guests: &guests,
+                disguised: &Default::default(),
             };
             let said = surroundings(&live);
             let (_, kept) = judge(None, &live, false, true);
@@ -520,6 +588,37 @@ mod tests {
             }
         }
         assert!(yes > 300 && no > 300, "{yes} excused, {no} not");
+    }
+
+    /// A disguised entity excuses whatever its own type, as far off as a happy ghast would.
+    #[test]
+    fn a_disguised_entity_still_excuses() {
+        let at = [0.5, 68.4, 0.5];
+        let mut g = guest(1, at);
+        g.sent_chunks
+            .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))));
+        let world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        let entities = [EntityState {
+            id: 9,
+            uuid: 7,
+            kind: "minecraft:armor_stand".into(),
+            position: [0.5, 64.0, 0.5],
+            ..Default::default()
+        }];
+        let around = |disguised: &FxHashSet<u128>| {
+            let live = Live {
+                g: &g,
+                world: &world,
+                entities: &entities,
+                guests: &[],
+                disguised,
+            };
+            let kept = judge(None, &live, false, true).1.unwrap();
+            assert_eq!(surroundings(&kept), surroundings(&live), "a window agrees");
+            surroundings(&live)
+        };
+        assert!(!around(&Default::default()));
+        assert!(around(&[7].into_iter().collect()));
     }
 
     /// More near the player than a window keeps: the nearest stay, and the window says so.
@@ -542,6 +641,7 @@ mod tests {
             world: &world,
             entities: &entities,
             guests: &guests,
+            disguised: &Default::default(),
         };
         let kept = judge(None, &live, false, true).1.unwrap();
         assert!(kept.cut);
@@ -581,6 +681,7 @@ mod tests {
             world: &world,
             entities: &entities,
             guests: &guests,
+            disguised: &Default::default(),
         };
         let kept = judge(None, &live, false, true).1.unwrap();
         assert!(kept.cut && kept.surroundings);

@@ -58,6 +58,10 @@ impl Hub {
                     return false;
                 }
                 self.disguises.insert(uuid, Arc::from(kind));
+                self.was_disguised
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(uuid);
                 true
             }
             None => self.disguises.remove(&uuid).is_some(),
