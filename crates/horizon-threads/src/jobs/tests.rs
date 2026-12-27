@@ -308,6 +308,43 @@ fn idle_workers_free_their_state() {
 }
 
 #[test]
+fn local_workers_exit_only_after_the_last_pool_or_registration_drops() {
+    for pool_first in [false, true] {
+        let pool = Pool::with_idle_release(2, "test-shutdown", Duration::from_secs(60));
+        let inner = Arc::downgrade(&pool.inner);
+        let (tx, rx) = mpsc::channel();
+        let source = fixed(&[], tx);
+        let registration = pool.register(source.clone());
+        let wait_parked = || {
+            wait_until("workers did not park", || {
+                let pool = inner.upgrade().unwrap();
+                pool.sleepers.load(Ordering::SeqCst) == pool.live.load(Ordering::SeqCst)
+            });
+        };
+        wait_parked();
+        if pool_first {
+            drop(pool);
+            lock(&source.jobs).push_back((Rank::new(Class::Near, 0), "registered"));
+            registration.notify();
+            assert_eq!(recv_n(&rx, 1), ["registered"]);
+            wait_parked();
+            drop(registration);
+        } else {
+            drop(registration);
+            lock(&source.jobs).push_back((Rank::new(Class::Near, 0), "new"));
+            let second = pool.register(source);
+            assert_eq!(recv_n(&rx, 1), ["new"]);
+            drop(second);
+            wait_parked();
+            drop(pool);
+        }
+        wait_until("workers retained a closed pool", || {
+            inner.upgrade().is_none()
+        });
+    }
+}
+
+#[test]
 fn dropping_a_registration_waits_for_its_running_job() {
     let pool = Pool::new(2, "test-job");
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
