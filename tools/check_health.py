@@ -2,10 +2,12 @@
 """Ratchet code-health counts against a baseline so they can only shrink.
 
 Per crate (crates/<crate>/, launcher/, xtask/) this tracks:
-- `allows`: individual lint names in `#[allow(...)]` / `#![allow(...)]`;
+- `allows`: individual lint names in `#[allow(...)]` / `#![allow(...)]`, including
+  unconditional `#[cfg_attr(all(), allow(...))]` spellings;
 - `oversized_files`: Rust files over `max_file_lines` lines, with exact counts;
 - `paint_only_buttons`: `screen_draw::button(` / `graphics_style::button(` calls;
-- `ignored_tests`: non-`daily` `#[ignore]` attributes (bare, or a reason other than `"daily"`);
+- `ignored_tests`: non-`daily` `#[ignore]` attributes (bare, or a reason other than `"daily"`),
+  including unconditional `#[cfg_attr(all(), ignore)]` spellings;
 - `ignored_daily_tests`: `#[ignore = "daily"]` attributes (tracked only).
 
 Without --base: `allows`, `paint_only_buttons`, non-daily `ignored_tests`, and newly
@@ -31,7 +33,9 @@ contents, so unrelated drift on main away from tools/health_baseline.json never 
 a PR. There a file crossing `max_file_lines` is only a warning, so a small fix never
 has to split a file first. If the baseline file itself changed, it
 may still only shrink in its hard counts (max_file_lines may not rise, no hard count
-may grow or appear, no new oversized path); tracked-only entries may refresh. If the
+may grow or appear, no new oversized path); tracked-only entries may refresh. Deleting
+the baseline, or lowering a hard count below what the tree still contains, also fails:
+a shrink is only real once the code actually dropped. If the
 merge base cannot be resolved, --base falls back to the full baseline comparison.
 
 --update never raises a hard baseline count: if any hard count is above the baseline
@@ -67,6 +71,7 @@ _STRING_TOKEN_RE = re.compile(r"\\|\"")
 _BLANK_RE = re.compile(r"[^\n]")
 _ALLOW_RE = re.compile(r"#\s*(?:!)?\s*\[\s*allow\s*\((.*?)\)\s*\]", re.S)
 _IGNORE_RE = re.compile(r"#\s*\[\s*ignore(?=[\s\]=])")
+_CFG_ATTR_RE = re.compile(r"#\s*(!)?\s*\[\s*cfg_attr\s*\(")
 _RAW_STRING_RE = re.compile(r'r(#*)"|"')
 _PAINT_RE = re.compile(r"\b(?:screen_draw|graphics_style)\s*::\s*button\s*\(")
 _FN_BEFORE_RE = re.compile(r"\bfn\s*$")
@@ -145,7 +150,8 @@ def mask_rust(text):
     return "".join(pieces)
 
 
-def _split_top_level(inner):
+def _split_top_level_spans(inner):
+    """[(start, part)] for `inner` split on commas outside any (), [] or {} nesting."""
     parts, depth, start = [], 0, 0
     for index, char in enumerate(inner):
         if char in "([{":
@@ -153,21 +159,126 @@ def _split_top_level(inner):
         elif char in ")]}":
             depth = max(0, depth - 1)
         elif char == "," and depth == 0:
-            parts.append(inner[start:index])
+            parts.append((start, inner[start:index]))
             start = index + 1
-    parts.append(inner[start:])
+    parts.append((start, inner[start:]))
     return parts
+
+
+def _split_top_level(inner):
+    return [part for _start, part in _split_top_level_spans(inner)]
+
+
+def _matching_close(text, open_index):
+    """Index of the bracket closing the one at `open_index`, or None. Masked text only:
+    brackets inside comments and literals are already blanked there."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = [pairs[text[open_index]]]
+    for index in range(open_index + 1, len(text)):
+        char = text[index]
+        if char in pairs:
+            stack.append(pairs[char])
+        elif char in ")]}":
+            if char != stack[-1]:
+                return None
+            stack.pop()
+            if not stack:
+                return index
+    return None
+
+
+def _attr_args(attr, name):
+    """The inside of `name(...)` when `attr` is exactly that attribute, else None."""
+    match = re.match(name + r"\s*\(", attr)
+    if not match:
+        return None
+    open_index = match.end() - 1
+    close = _matching_close(attr, open_index)
+    if close is None or attr[close + 1:].strip():
+        return None
+    return attr[open_index + 1:close]
+
+
+def _cfg_truth(condition):
+    """True/False when a cfg predicate is decided whatever the cfgs are, else None.
+
+    `all()` is unconditionally true and `any()` unconditionally false, so
+    `#[cfg_attr(all(), allow(...))]` is just `#[allow(...)]` to rustc and must count
+    the same here; likewise the boolean literals `true`/`false` (also nested, e.g.
+    `not(false)`). A real condition (`test`, `feature = "..."`, `all(test)`) is None.
+    """
+    condition = condition.strip()
+    if condition in ("true", "false"):
+        return condition == "true"
+    match = re.match(r"(all|any|not)\s*\(", condition)
+    if not match:
+        return None
+    open_index = match.end() - 1
+    if _matching_close(condition, open_index) != len(condition) - 1:
+        return None
+    values = [_cfg_truth(part) for _start, part in _split_top_level_spans(condition[open_index + 1:-1])
+              if part.strip()]
+    if match.group(1) == "not":
+        return None if len(values) != 1 or values[0] is None else not values[0]
+    if match.group(1) == "all":
+        return False if False in values else (True if all(value is True for value in values) else None)
+    return True if True in values else (False if all(value is False for value in values) else None)
+
+
+def _collect_cfg_attrs(inner, offset, inner_attr, attrs):
+    """Append (attribute text, offset in masked text, is-inner) for each attribute a
+    `cfg_attr(<condition>, ...)` with `inner` args unconditionally applies."""
+    parts = _split_top_level_spans(inner)
+    if not parts or _cfg_truth(parts[0][1]) is not True:
+        return
+    for start, part in parts[1:]:
+        attr = part.strip()
+        if not attr:
+            continue
+        attr_offset = offset + start + (len(part) - len(part.lstrip()))
+        nested = _attr_args(attr, "cfg_attr")
+        if nested is not None:  # #[cfg_attr(all(), cfg_attr(all(), allow(...)))]
+            _collect_cfg_attrs(nested, attr_offset + attr.index("(") + 1, inner_attr, attrs)
+        else:
+            attrs.append((attr, attr_offset, inner_attr))
+
+
+def _unconditional_cfg_attrs(masked):
+    """Attributes applied by unconditional cfg_attr (e.g. `all()`), as in _collect_cfg_attrs.
+
+    The scan jumps past each whole cfg_attr, so a nested one is only reached through
+    its outer condition, never counted on its own under a real outer condition.
+    """
+    attrs, pos = [], 0
+    while True:
+        match = _CFG_ATTR_RE.search(masked, pos)
+        if not match:
+            return attrs
+        open_index = match.end() - 1
+        close = _matching_close(masked, open_index)
+        if close is None:
+            return attrs
+        _collect_cfg_attrs(masked[open_index + 1:close], open_index + 1, bool(match.group(1)), attrs)
+        pos = close + 1
+
+
+def _count_allow_inner(counts, inner):
+    for part in _split_top_level(inner):
+        token = "".join(part.split())
+        if not token or "=" in token:  # blanked `reason = "..."` and friends
+            continue
+        if _LINT_RE.fullmatch(token):
+            counts[token] += 1
 
 
 def _allow_lints_masked(masked):
     counts = collections.Counter()
     for match in _ALLOW_RE.finditer(masked):
-        for part in _split_top_level(match.group(1)):
-            token = "".join(part.split())
-            if not token or "=" in token:  # blanked `reason = "..."` and friends
-                continue
-            if _LINT_RE.fullmatch(token):
-                counts[token] += 1
+        _count_allow_inner(counts, match.group(1))
+    for attr, _offset, _inner in _unconditional_cfg_attrs(masked):
+        inner = _attr_args(attr, "allow")
+        if inner is not None:
+            _count_allow_inner(counts, inner)
     return counts
 
 
@@ -274,8 +385,13 @@ def _is_daily_ignore(text, pos):
 def _count_ignored_masked(masked, original=None):
     """(non-daily, daily) #[ignore] counts in masked text, classified via `original`."""
     non_daily = daily = 0
-    for match in _IGNORE_RE.finditer(masked):
-        if original is not None and _is_daily_ignore(original, match.end()):
+    ends = [match.end() for match in _IGNORE_RE.finditer(masked)]
+    for attr, offset, inner_attr in _unconditional_cfg_attrs(masked):
+        match = None if inner_attr else re.match(r"ignore(?=[\s=]|$)", attr)
+        if match:
+            ends.append(offset + match.end())
+    for end in ends:
+        if original is not None and _is_daily_ignore(original, end):
             daily += 1
         else:
             non_daily += 1
@@ -516,6 +632,54 @@ def compare_baselines(current, base):
                         f"The baseline only ever shrinks")
     raised, _ = compare(current, base, max_file_lines=base_limit)
     problems.extend(raised)
+    return problems
+
+
+def baseline_gutted_problems(current, base, scanned, baseline_path=BASELINE_PATH):
+    """Problems if baseline `current` claims a hard-count shrink the tree has not made.
+
+    compare_baselines only sees a lowered count as a shrink, so zeroing the baseline
+    passed --base mode while the code (and the full check) still had every count. A
+    hard count lowered since `base` must still cover the scanned tree; counts the
+    baseline did not touch keep the pure-delta tolerance for drift already on the
+    base, and a file that crossed `max_file_lines` in the PR stays a warning unless
+    the baseline dropped its entry or lowered the limit past it. Tracked-only entries
+    (`ignored_daily_tests`, legacy oversized line counts) may refresh either way.
+    """
+    try:
+        limit_lowered = _baseline_limit(current) < _baseline_limit(base)
+    except ValueError:
+        return []  # compare_baselines already reports the bad limit
+    current_crates, base_crates, scanned_crates = _crates_of(current), _crates_of(base), _crates_of(scanned)
+    problems = []
+    for crate in sorted(set(base_crates) | set(scanned_crates)):
+        cur = current_crates.get(crate, {})
+        before = base_crates.get(crate, {})
+        actual = scanned_crates.get(crate, {})
+        for lint in sorted(set(before.get("allows", {})) | set(actual.get("allows", {}))):
+            claimed = cur.get("allows", {}).get(lint, 0)
+            was = before.get("allows", {}).get(lint, 0)
+            now = actual.get("allows", {}).get(lint, 0)
+            if claimed < was and claimed < now:
+                problems.append(f"{crate}: baseline allows[{lint}] lowered {was} -> {claimed} in "
+                                f"{baseline_path} but the tree still has {now}. Remove the "
+                                f"#[allow({lint})]s first; the baseline only shrinks to counts "
+                                f"the tree actually reached")
+        for key in ("paint_only_buttons", "ignored_tests"):
+            claimed = int(cur.get(key) or 0)
+            was = int(before.get(key) or 0)
+            now = int(actual.get(key) or 0)
+            if claimed < was and claimed < now:
+                problems.append(f"{crate}: baseline {key} lowered {was} -> {claimed} in "
+                                f"{baseline_path} but the tree still has {now}. Fix the code "
+                                f"first; the baseline only shrinks to counts the tree actually reached")
+        for path in sorted(set(before.get("oversized_files", {})) | set(actual.get("oversized_files", {}))):
+            if path in actual.get("oversized_files", {}) and path not in cur.get("oversized_files", {}) \
+                    and (path in before.get("oversized_files", {}) or limit_lowered):
+                problems.append(f"{crate}: baseline oversized_files[{path}] dropped in {baseline_path} "
+                                f"but the file still has {actual['oversized_files'][path]} lines. "
+                                f"Split the file first; the baseline only shrinks to counts the "
+                                f"tree actually reached")
     return problems
 
 
@@ -862,15 +1026,31 @@ def main(argv=None):
         merge_base_sha = resolve_merge_base(args.base, root=root)
         if merge_base_sha is not None:
             base_at_merge = None
+            relative = None
             try:
                 problems, warnings, notes = pr_delta_problems(merge_base_sha, root=root, max_file_lines=limit)
-                if baseline is not None and baseline_path.resolve().is_relative_to(root.resolve()):
+                if baseline_path.resolve().is_relative_to(root.resolve()):
                     relative = baseline_path.resolve().relative_to(root.resolve()).as_posix()
                     base_at_merge = _baseline_at_sha(merge_base_sha, root=root, relative_path=relative)
+                try:
+                    baseline_changed = base_at_merge is not None and baseline is not None \
+                        and _canonical_baseline(baseline) != _canonical_baseline(base_at_merge)
+                except ValueError:
+                    baseline_changed = False  # bad merge-base limit; compare_baselines reports it below
+                if baseline_changed:
+                    # The baseline itself changed: a claimed shrink must be real, which
+                    # needs the whole tree, not just the PR delta.
+                    problems += baseline_gutted_problems(baseline, base_at_merge,
+                                                         scan(root, max_file_lines=limit),
+                                                         baseline_path=relative)
             except OSError as error:
                 print(_log_line(f"Code-health check could not compare the changed files: {error}"))
                 return 1
-            if base_at_merge is not None:
+            if base_at_merge is not None and baseline is None:
+                problems = [f"{relative} was deleted since the merge base. The baseline may only "
+                            f"shrink; restore it (`python3 tools/check_health.py --update` tightens it)"] \
+                    + problems
+            elif base_at_merge is not None:
                 problems = list(dict.fromkeys(compare_baselines(baseline, base_at_merge) + problems))
             for note in notes:
                 print(_log_line(f"note: {note}"))

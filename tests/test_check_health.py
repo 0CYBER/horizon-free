@@ -71,6 +71,29 @@ class AllowParsingTests(unittest.TestCase):
                 "#[allow(real)]\n")
         self.assertEqual(check_health.allow_lints(text), {"real": 1})
 
+    def test_unconditional_cfg_attr_allows_count_but_conditional_do_not(self):
+        # rustc honours cfg_attr(all(), ...) unconditionally, so it is an allow.
+        text = ("#[cfg_attr(all(), allow(dead_code))]\n"
+                "#[ cfg_attr ( all ( ) , derive(Debug, Clone), allow(unused_variables, clippy::all) ) ]\n"
+                "#![cfg_attr(all(all()), allow(inner))]\n"
+                '#[cfg_attr(all(), allow(with_reason, reason = "kept, for (reasons)"))]\n'
+                "#[cfg_attr(test, allow(conditional))]\n"
+                "#[cfg_attr(all(test), allow(also_conditional))]\n"
+                "#[cfg_attr(any(), allow(never))]\n"
+                "#[cfg_attr( true , allow(bool_true))]\n"
+                "#[cfg_attr(not(false), allow(not_false))]\n"
+                "#[cfg_attr(all(true, not(false)), allow(nested_bool))]\n"
+                "#[cfg_attr(any(false, true), allow(any_bool))]\n"
+                "#[cfg_attr(false, allow(bool_false_never))]\n"
+                "#[cfg_attr(not(true), allow(not_true_never))]\n"
+                "#[cfg_attr(all(true, test), allow(bool_conditional))]\n"
+                "#[cfg_attr(any(false, test), allow(bool_also_conditional))]\n"
+                '// #[cfg_attr(all(), allow(in_comment))]\n')
+        self.assertEqual(check_health.allow_lints(text),
+                         {"any_bool": 1, "bool_true": 1, "clippy::all": 1, "dead_code": 1,
+                          "inner": 1, "nested_bool": 1, "not_false": 1,
+                          "unused_variables": 1, "with_reason": 1})
+
     def test_hex_escape_char_and_byte_literals_are_masked(self):
         self.assertEqual(check_health.allow_lints("let c = '\\x22';\nlet b = b'\\x27';\n#[allow(real)]\n"),
                          {"real": 1})
@@ -98,6 +121,19 @@ class PaintAndIgnoreParsingTests(unittest.TestCase):
         self.assertEqual(check_health.count_ignored(text), (1, 1))
         self.assertEqual(check_health.count_ignored_tests(text), 1)
         self.assertEqual(check_health.count_ignored_daily_tests(text), 1)
+
+    def test_unconditional_cfg_attr_ignores_count_but_conditional_do_not(self):
+        text = ("#[cfg_attr(all(), ignore)]\n"
+                '#[cfg_attr(all(), ignore = "daily")]\n'
+                '#[cfg_attr(all(), ignore = "flaky")]\n'
+                "#[cfg_attr(test, ignore)]\n"
+                "#[cfg_attr(true, ignore)]\n"
+                '#[cfg_attr(not(false), ignore = "daily")]\n'
+                "#[cfg_attr(false, ignore)]\n"
+                "#[cfg_attr(not(true), ignore)]\n"
+                "#[cfg_attr(all(true, test), ignore)]\n"
+                "#[cfg_attr(all(), ignore_something_else)]\n")
+        self.assertEqual(check_health.count_ignored(text), (3, 2))
 
     def test_daily_ignore_spelling_variants_are_daily(self):
         variants = [
@@ -268,6 +304,20 @@ class CompareBaselinesTests(unittest.TestCase):
         lowered = {"crates": {"demo": {"allows": {"dead_code": 1}, "ignored_tests": 3}},
                    "max_file_lines": 1000}
         self.assertEqual(check_health.compare_baselines(lowered, base), [])
+
+    def test_baseline_lowered_below_the_tree_is_gutted_but_untouched_drift_is_not(self):
+        base = baseline_with({"allows": {"dead_code": 2}, "ignored_tests": 1, "paint_only_buttons": 1,
+                              "oversized_files": {"crates/demo/src/lib.rs": 9}})
+        zeroed = {"crates": {}, "max_file_lines": check_health.MAX_FILE_LINES}
+        problems = check_health.baseline_gutted_problems(zeroed, base, base)
+        for expected in ("allows[dead_code] lowered 2 -> 0", "ignored_tests lowered 1 -> 0",
+                         "paint_only_buttons lowered 1 -> 0", "oversized_files[crates/demo/src/lib.rs] dropped"):
+            self.assertTrue(any(expected in problem for problem in problems), problems)
+        # The same counts are fine once the tree actually dropped to them, and an
+        # untouched baseline keeps the pure-delta tolerance for drift on the base.
+        self.assertEqual(check_health.baseline_gutted_problems(zeroed, base, zeroed), [])
+        drifted = baseline_with({"allows": {"dead_code": 9}})
+        self.assertEqual(check_health.baseline_gutted_problems(base, base, drifted), [])
 
     def test_tracked_only_baseline_refreshes_are_accepted(self):
         # A baseline synced via --update may refresh daily counts and the line counts
@@ -547,6 +597,28 @@ class PrDeltaTests(unittest.TestCase):
             code, out = run_main(*args, "--base", "HEAD")
             self.assertEqual(code, 0, out)
             self.assertIn("PR delta", out)
+
+    def test_deleted_baseline_fails_base_when_the_merge_base_had_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self.repo(tmp, {"crates/demo/src/lib.rs": "#[allow(dead_code)]\n"},
+                             baseline_with({"allows": {"dead_code": 1}}))
+            (Path(tmp) / "tools" / "health_baseline.json").unlink()
+            code, out = run_main(*args, "--base", "HEAD")
+            self.assertEqual(code, 1, out)
+            self.assertIn("tools/health_baseline.json was deleted since the merge base", out)
+
+    def test_zeroed_baseline_fails_base_until_the_code_actually_shrinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self.repo(tmp, {"crates/demo/src/lib.rs": "#[allow(dead_code)]\n"},
+                             baseline_with({"allows": {"dead_code": 1}}))
+            check_health.write_baseline(Path(tmp) / "tools" / "health_baseline.json",
+                                        {"crates": {}, "max_file_lines": check_health.MAX_FILE_LINES})
+            code, out = run_main(*args, "--base", "HEAD")  # zeroed, but the allow is still there
+            self.assertEqual(code, 1, out)
+            self.assertIn("baseline allows[dead_code] lowered 1 -> 0", out)
+            write(tmp, "crates/demo/src/lib.rs", "fn f() {}\n")  # now the shrink is real
+            code, out = run_main(*args, "--base", "HEAD")
+            self.assertEqual(code, 0, out)
 
     def test_added_hard_metrics_fail_base(self):
         cases = [
