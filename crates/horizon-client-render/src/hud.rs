@@ -5476,20 +5476,33 @@ mod tests {
         assert!(check_fetched_size(16_383, 16_383).is_err());
     }
 
+    fn rgba_encoder<W: std::io::Write>(
+        out: W,
+        width: u32,
+        height: u32,
+    ) -> png::Encoder<'static, W> {
+        let mut encoder = png::Encoder::new(out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+    }
+
+    fn encoded_rgba(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut encoded = Vec::new();
+        let mut writer = rgba_encoder(&mut encoded, width, height)
+            .write_header()
+            .unwrap();
+        writer.write_image_data(pixels).unwrap();
+        writer.finish().unwrap();
+        encoded
+    }
+
     /// A fetched PNG is refused by the size its own header claims, before the
     /// reader makes the pixel buffer: a few hundred bytes of payload would
     /// otherwise ask for 64 MiB or much more.
     #[test]
     fn a_fetched_png_is_refused_by_the_size_its_header_claims() {
-        let mut encoded = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut encoded, 2, 2);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[7; 16]).unwrap();
-            writer.finish().unwrap();
-        }
+        let mut encoded = encoded_rgba(2, 2, &[7; 16]);
         assert!(matches!(
             ImageFormat::sniff(&encoded),
             Some(ImageFormat::Png)
@@ -5568,19 +5581,13 @@ mod tests {
 
     #[test]
     fn decode_bytes_ignores_crc_checksum_error() {
-        let mut encoded = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut encoded, 2, 2);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().unwrap();
-            writer
-                .write_image_data(&[
-                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
-                ])
-                .unwrap();
-            writer.finish().unwrap();
-        }
+        let mut encoded = encoded_rgba(
+            2,
+            2,
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+            ],
+        );
         let idat_pos = encoded
             .windows(4)
             .position(|w| w == b"IDAT")
@@ -5602,15 +5609,7 @@ mod tests {
 
     #[test]
     fn decode_bytes_ignores_a_bad_ihdr_checksum() {
-        let mut encoded = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut encoded, 2, 2);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[7; 16]).unwrap();
-            writer.finish().unwrap();
-        }
+        let mut encoded = encoded_rgba(2, 2, &[7; 16]);
         // The IHDR chunk's CRC is the 4 bytes after its 13 data bytes.
         let ihdr = encoded.windows(4).position(|w| w == b"IHDR").unwrap();
         encoded[ihdr + 4 + 13] ^= 0xFF;
@@ -5930,9 +5929,7 @@ mod tests {
     /// colours, then its mcmeta beside it.
     fn write_strip(path: &Path, width: u32, height: u32, frames: &[[u8; 4]], mcmeta: Option<&str>) {
         let file = std::io::BufWriter::new(fs::File::create(path).unwrap());
-        let mut encoder = png::Encoder::new(file, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
+        let encoder = rgba_encoder(file, width, height);
         let mut writer = encoder.write_header().unwrap();
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
         for frame in frames {
@@ -6050,9 +6047,7 @@ mod tests {
         ] {
             let mut bytes = Vec::new();
             {
-                let mut encoder = png::Encoder::new(&mut bytes, w, h);
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.set_depth(png::BitDepth::Eight);
+                let encoder = rgba_encoder(&mut bytes, w, h);
                 encoder
                     .write_header()
                     .unwrap()
@@ -7435,9 +7430,7 @@ texture=wide",
         fs::create_dir_all(&defaults).unwrap();
         let art = pack.join("assets/horizon/textures/gui/controller/xb_a.png");
         fs::create_dir_all(art.parent().unwrap()).unwrap();
-        let mut encoder = png::Encoder::new(fs::File::create(&art).unwrap(), 32, 32);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
+        let encoder = rgba_encoder(fs::File::create(&art).unwrap(), 32, 32);
         // Four 16x16 quarters in their own colours: each filtered texel keeps its quarter's.
         let quarters = [
             [255, 0, 0, 255],
@@ -7493,11 +7486,16 @@ texture=wide",
         }
     }
     fn write_png(root: &Path, name: &str, w: u32, h: u32) {
-        let path = root.join(format!("assets/minecraft/textures/{name}.png"));
+        white_texture(
+            &root.join(format!("assets/minecraft/textures/{name}.png")),
+            w,
+            h,
+        );
+    }
+
+    fn white_texture(path: &Path, w: u32, h: u32) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), w, h);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
+        let encoder = rgba_encoder(fs::File::create(path).unwrap(), w, h);
         let pixels = vec![255; (w * h * 4) as usize];
         encoder
             .write_header()
@@ -7630,21 +7628,16 @@ texture=wide",
     fn a_content_mods_gui_textures_are_sprites_under_its_namespace() {
         let root = std::env::temp_dir().join(format!("horizon-mod-gui-{}", std::process::id()));
         write_png(&root, "gui/container/furnace", 256, 256);
-        let png = |rel: &str, w: u32, h: u32| {
-            let path = root.join(rel);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), w, h);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let pixels = vec![255; (w * h * 4) as usize];
-            encoder
-                .write_header()
-                .unwrap()
-                .write_image_data(&pixels)
-                .unwrap();
-        };
-        png("assets/mymod/textures/gui/container/machine.png", 176, 166);
-        png("assets/mymod/textures/block/machine.png", 16, 16);
+        white_texture(
+            &root.join("assets/mymod/textures/gui/container/machine.png"),
+            176,
+            166,
+        );
+        white_texture(
+            &root.join("assets/mymod/textures/block/machine.png"),
+            16,
+            16,
+        );
         let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
             root.to_path_buf(),
         ))
@@ -7662,15 +7655,7 @@ texture=wide",
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("example.hmod");
         let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-        let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, 1230, 216);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().unwrap();
-        writer
-            .write_image_data(&[19, 71, 131, 255].repeat(1230 * 216))
-            .unwrap();
-        writer.finish().unwrap();
+        let png = encoded_rgba(1230, 216, &[19, 71, 131, 255].repeat(1230 * 216));
         zip.start_file(
             "assets/example/textures/gui/title/panorama.png",
             zip::write::SimpleFileOptions::default(),
@@ -8195,10 +8180,7 @@ texture=wide",
                 pixels[(y * 16 + x) * 4 + 3] = 255;
             }
         }
-        let mut encoder =
-            png::Encoder::new(fs::File::create(textures.join("test.png")).unwrap(), 16, 8);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
+        let encoder = rgba_encoder(fs::File::create(textures.join("test.png")).unwrap(), 16, 8);
         encoder
             .write_header()
             .unwrap()
@@ -8229,13 +8211,11 @@ texture=wide",
                 pixels[(y * 16 + x) * 4 + 3] = 255;
             }
         }
-        let mut encoder = png::Encoder::new(
+        let encoder = rgba_encoder(
             fs::File::create(vanilla.join("assets/minecraft/textures/font/test.png")).unwrap(),
             16,
             8,
         );
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
         encoder
             .write_header()
             .unwrap()
@@ -8465,9 +8445,7 @@ texture=wide",
                 .flat_map(|i| [255, 255, 255, if i % w < used { 255 } else { 0 }])
                 .collect();
             let file = fs::File::create(textures.join(format!("{name}.png"))).unwrap();
-            let mut encoder = png::Encoder::new(file, w, h);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
+            let encoder = rgba_encoder(file, w, h);
             let mut writer = encoder.write_header().unwrap();
             writer.write_image_data(&pixels).unwrap();
         }
@@ -8519,16 +8497,7 @@ texture=wide",
             ("gui/sprites/hud/effect_background", 24),
             ("gui/sprites/container/inventory/effect_background", 32),
         ] {
-            let path = root.join(format!("assets/minecraft/textures/{name}.png"));
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), size, size);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder
-                .write_header()
-                .unwrap()
-                .write_image_data(&vec![255; (size * size * 4) as usize])
-                .unwrap();
+            write_png(&root, name, size, size);
         }
         let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
             root.to_path_buf(),
