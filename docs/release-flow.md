@@ -227,8 +227,8 @@ About parity-main:
   `tools/ci/nightly.py`, see below), so a broken merge holds them instead of reaching players. They take the
   newest such commit even when a later run failed: that failure is in merges the green commit doesn't contain, so
   a broken harness holds only what landed after the last green run, never the whole Nightly (before
-  2026-11-03, any later failure held every Nightly until a run passed again: 30 h without one). A forced run
-  (`force=true`) doesn't wait for the harnesses.
+  2026-11-03, any later failure held every Nightly until a run passed again: 30 h without one). Forcing a Nightly
+  (`force=true`) can rebuild an unchanged commit, but the same checks still apply.
 - A harness that keeps failing on main while its issue is open gets a known-failing entry in
   `tools/differences/` ([parity-workflow.md](parity-workflow.md)): it still runs and reports, but no longer
   fails either workflow, so main's last green commit moves on and later merges are checked and bisected on their own.
@@ -425,7 +425,10 @@ commits) since the commit the published Nightly was built on:
   builds a UTC day (the reviewers' `/nightly` builds count): past that the train waits for the next day, except for
   `release-now` and `force=true`.
 - A run takes main's newest commit where `checks` and hosted parity's full run passed (a later failed run doesn't
-  change it).
+  change it). On a live run with an explicit `base`, `pick` checks both results on that commit before pushing the
+  build branch, even with `force`. A run requested while those checks are still pending must be started again once
+  they pass. An existing signed SDK cannot replace expired parity evidence. If the requested SHA no longer has
+  a qualifying run, choose a green commit or omit `base` for automatic selection. SDK publication checks again.
 
 ### Nightly only
 

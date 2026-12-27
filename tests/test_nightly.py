@@ -867,6 +867,27 @@ class SdkPairTests(unittest.TestCase):
                 nightly.green_base("horizon-rust/horizon", "")
             automatic.assert_not_called()
 
+    def test_explicit_live_base_requires_both_passes_on_the_resolved_commit_before_building(self):
+        sha = "a" * 40
+        for dry, checks, parity, builds in ((False, False, True, False), (False, True, False, False),
+                                            (False, True, True, True), (True, False, False, True)):
+            with self.subTest(dry=dry, checks=checks, parity=parity), \
+                    patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon", "NIGHTLY_BASE": sha[:12],
+                                         "DRY_RUN": str(dry).lower(), "NIGHTLY_PRS": "", "NIGHTLY_ISSUE": ""}), \
+                    mock.patch.object(nightly, "git", return_value=""), \
+                    mock.patch.object(nightly, "green_base", return_value=nightly.Ref("main", sha, T)), \
+                    mock.patch.object(nightly.train, "passed_on",
+                                      side_effect=lambda name, s: checks and name == "checks" and s == sha), \
+                    mock.patch.object(nightly.train.parity_gate(), "passed", side_effect=lambda s: parity and s == sha), \
+                    mock.patch.object(nightly, "build_set") as build:
+                if builds:
+                    nightly.pick(force=True)
+                    self.assertEqual(build.call_args.args[0].sha, sha)
+                else:
+                    with self.assertRaises(SystemExit):
+                        nightly.pick(force=True)
+                    build.assert_not_called()
+
     def test_a_final_source_that_is_not_mains_commit_stops_before_pushing(self):
         with patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
                 mock.patch.object(nightly.ns, "fetch_heads", return_value=[]), \
