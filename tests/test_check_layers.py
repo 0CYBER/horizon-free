@@ -225,6 +225,51 @@ class CheckLayersTests(unittest.TestCase):
         self.assertIn("core -> mod-api: listed in 'optional'", problems[0])
         self.assertIn("no longer optional", problems[0])
 
+    def test_an_optional_exception_ends_when_a_default_feature_turns_the_dependency_on(self):
+        config = dict(CONFIG, portable={"crates": ["core"], "forbidden": []},
+                      optional=[{"edge": "core -> mod-api", "reason": "behind a feature"}])
+        plain = {"name": "mod-api", "kind": None, "path": "/x/mod-api", "optional": True}
+        renamed = dict(plain, rename="api")
+        # Not local, so neither check reports them.
+        others = [{"name": "b", "kind": None, "path": None, "optional": True}, {"name": "c", "kind": None, "path": None}]
+        for name, dep, features, on in (
+            ("no default", plain, {"index": ["dep:mod-api"]}, False),
+            ("default without it", plain, {"default": ["std"], "std": [], "index": ["dep:mod-api"]}, False),
+            ("weak", plain, {"default": ["mod-api?/std"], "index": ["dep:mod-api"]}, False),
+            ("dep:", plain, {"default": ["dep:mod-api"]}, True),
+            ("through features", plain, {"default": ["a"], "a": ["b"], "b": ["a", "dep:mod-api"]}, True),
+            ("implicit feature", plain, {"default": ["mod-api"], "mod-api": ["dep:mod-api"]}, True),
+            ("a feature of it", plain, {"default": ["mod-api/std"], "mod-api": ["dep:mod-api"]}, True),
+            ("the feature of another", plain, {"default": ["b/std"], "b": ["dep:b", "dep:mod-api"]}, True),
+            ("the feature named like a mandatory one", plain, {"default": ["c/std"], "c": ["dep:mod-api"]}, False),
+            ("renamed", renamed, {"default": ["index"], "index": ["dep:api"]}, True),
+            ("another one of its name", renamed, {"default": ["dep:mod-api"]}, False),
+        ):
+            with self.subTest(name):
+                packages = [{"name": "core", "dependencies": [dep, *others], "features": features}]
+                problems, _ = check_layers.check(config, check_layers.edges(packages), None,
+                                                 check_layers.optional_edges(packages))
+                self.assertEqual(len(problems), on, problems)
+                self.assertEqual(len(check_layers.portable(config, packages)), on)
+                if on:
+                    self.assertIn("a default feature turns it on", problems[0])
+
+    @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
+    def test_cargo_reports_the_features_that_turn_an_optional_dependency_on(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("core", "mod-api"):
+                (root / name / "src").mkdir(parents=True)
+                (root / name / "src/lib.rs").touch()
+                (root / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nedition = "2021"\n')
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["core", "mod-api"]\nresolver = "2"\n')
+            manifest = root / "core/Cargo.toml"
+            text = (f'{manifest.read_text()}[dependencies]\n'
+                    'api = { path = "../mod-api", package = "mod-api", optional = true }\n')
+            for features, expected in (("", {"core -> mod-api"}), ('default = ["api"]', set())):
+                manifest.write_text(f"{text}[features]\n{features}\n")
+                self.assertEqual(check_layers.optional_edges(check_layers.metadata(root / "Cargo.toml")), expected)
+
     def test_an_optional_exception_excuses_no_other_edge(self):
         config = dict(CONFIG, optional=[{"edge": "core -> mod-api", "reason": "behind a feature"}])
         packages = [{"name": "game", "dependencies": [

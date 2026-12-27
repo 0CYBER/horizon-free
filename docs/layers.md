@@ -634,7 +634,7 @@ gives every crate its layer. It fails when:
 - a crate has no layer;
 - a dependency goes up a layer and neither `allowed` lists it nor `optional` lists it as an optional dependency;
 - an `optional` entry's dependency is no longer optional (one mandatory declaration, for any target or as a build
-  dependency, is enough);
+  dependency, is enough), or a default feature of its crate turns it on;
 - a pull request adds an entry to `allowed` or `optional` for a crate that already had a layer (a crate newly split
   out of another may carry the old crate's exceptions, and an `allowed` entry may move to `optional`);
 - shipped code depends on a tool;
@@ -720,7 +720,7 @@ Those three edges are `allowed` rows like the launcher's other engine dependenci
 `horizon-mod-package`'s registry index validates shader packages with `horizon-shader-api`, behind the optional
 `index` feature (the portable crates take `horizon-mod-package` without it). That edge is the one `optional` row:
 it excuses the layer check and the portable check only while the dependency stays optional, so making it mandatory
-fails both.
+or adding `index` to the default features fails both.
 
 ## Built-in addresses
 
