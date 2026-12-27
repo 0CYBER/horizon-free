@@ -84,7 +84,7 @@ impl Simd for NeonToken {
     fn add_mask_u32(self, acc: uint32x4_t, mask: uint32x4_t) -> uint32x4_t {
         // NEON comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
         // SAFETY: `NeonToken` proves NEON support.
-        unsafe { vsubq_u32(acc, mask) }
+        unsafe { vsubq_u32(acc, self.canonicalize_mask(mask)) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> float32x4_t {
@@ -162,6 +162,11 @@ impl Simd for NeonToken {
         unsafe { vceqq_f32(a, b) }
     }
     #[inline(always)]
+    fn canonicalize_mask(self, mask: uint32x4_t) -> uint32x4_t {
+        // SAFETY: `NeonToken` proves NEON support.
+        unsafe { vcltzq_s32(vreinterpretq_s32_u32(mask)) }
+    }
+    #[inline(always)]
     fn mask_and(self, a: uint32x4_t, b: uint32x4_t) -> uint32x4_t {
         // SAFETY: `NeonToken` proves NEON support.
         unsafe { vandq_u32(a, b) }
@@ -179,18 +184,19 @@ impl Simd for NeonToken {
     #[inline(always)]
     fn mask_bitmask(self, m: uint32x4_t) -> u32 {
         const WEIGHTS: [u32; 4] = [1, 2, 4, 8];
+        let m = self.canonicalize_mask(m);
         // SAFETY: `WEIGHTS` has 4 `u32` elements and `NeonToken` proves NEON support.
         unsafe { vaddvq_u32(vandq_u32(m, vld1q_u32(WEIGHTS.as_ptr()))) }
     }
     #[inline(always)]
     fn mask_any(self, m: uint32x4_t) -> bool {
         // SAFETY: `NeonToken` proves NEON support.
-        unsafe { vmaxvq_u32(m) != 0 }
+        unsafe { vmaxvq_u32(m) >= 1 << 31 }
     }
     #[inline(always)]
     fn mask_all(self, m: uint32x4_t) -> bool {
         // SAFETY: `NeonToken` proves NEON support.
-        unsafe { vminvq_u32(m) != 0 }
+        unsafe { vminvq_u32(m) >= 1 << 31 }
     }
     #[inline(always)]
     fn select_f32(
@@ -200,7 +206,7 @@ impl Simd for NeonToken {
         when_false: float32x4_t,
     ) -> float32x4_t {
         // SAFETY: `NeonToken` proves NEON support.
-        unsafe { vbslq_f32(mask, when_true, when_false) }
+        unsafe { vbslq_f32(self.canonicalize_mask(mask), when_true, when_false) }
     }
     #[inline(always)]
     fn prepare_lut16_f32(self, table: &[f32; 16]) -> uint8x16x4_t {

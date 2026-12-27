@@ -227,7 +227,8 @@ pub trait Simd: private::Sealed + Copy + Sized {
     /// comparison counting without scalar memory round-trips).
     type U32: Copy;
     /// Per-lane comparison mask matching `F32_LANES` (hardware opmask `k` on AVX-512F, vector
-    /// mask on AVX2/SSE/NEON/WASM128, `bool` on Scalar).
+    /// mask on AVX2/SSE/NEON/WASM128, `bool` on Scalar). For raw vector masks only
+    /// the sign bit of each 32-bit lane determines truth, even for non-comparison inputs.
     type Mask32: Copy;
     /// Preloaded 16-entry `f32` lookup table (kept in 1–4 SIMD registers on AVX-512F / AVX2 /
     /// NEON, mirroring Google Highway's `TwoTablesLookupLanes` / `TableLookupBytes`).
@@ -287,6 +288,12 @@ pub trait Simd: private::Sealed + Copy + Sized {
     fn cmp_gt_f32(self, a: Self::F32, b: Self::F32) -> Self::Mask32;
     fn cmp_ge_f32(self, a: Self::F32, b: Self::F32) -> Self::Mask32;
     fn cmp_eq_f32(self, a: Self::F32, b: Self::F32) -> Self::Mask32;
+
+    /// Expand each vector sign bit to all ones or zeros. Single-bit masks are already canonical.
+    #[inline(always)]
+    fn canonicalize_mask(self, mask: Self::Mask32) -> Self::Mask32 {
+        mask
+    }
 
     fn mask_and(self, a: Self::Mask32, b: Self::Mask32) -> Self::Mask32;
     fn mask_or(self, a: Self::Mask32, b: Self::Mask32) -> Self::Mask32;
@@ -547,9 +554,13 @@ impl<S: Simd> Clone for Mask32<S> {
 }
 
 impl<S: Simd> Mask32<S> {
+    /// Canonicalize vector lanes by sign bit; scalar and packed bit masks pass through.
     #[inline(always)]
     pub fn from_raw(simd: S, raw: S::Mask32) -> Self {
-        Self { raw, simd }
+        Self {
+            raw: simd.canonicalize_mask(raw),
+            simd,
+        }
     }
 
     #[inline(always)]
@@ -1291,6 +1302,94 @@ mod tests {
         affine_kernel(&TEST_WISDOM, 0.75, &x, &y, &mut via_wisdom);
         assert!(TEST_WISDOM.isa().is_supported());
         assert_eq!(via_wisdom[0].to_bits(), (0.75 * x[0] + y[0]).to_bits());
+    }
+
+    #[test]
+    fn raw_masks_select_and_count_by_sign_bit() {
+        #[inline(always)]
+        fn check<S: Simd>(s: S, raw: S::Mask32, bits: u32) {
+            let mask = Mask32::from_raw(s, raw);
+            let all = (1 << S::F32_LANES) - 1;
+            assert_eq!(mask.bitmask(), bits);
+            assert_eq!(s.mask_bitmask(raw), bits);
+            assert_eq!(s.mask_any(raw), bits != 0);
+            assert_eq!(s.mask_all(raw), bits == all);
+            assert_eq!((!mask).bitmask(), !bits & all);
+
+            let yes = F32::splat(s, f32::from_bits(0x7fc0_1234));
+            let no = F32::splat(s, -0.0);
+            let mut selected = [0.0; 16];
+            let mut direct = [0.0; 16];
+            let mut counts = [0.0; 16];
+            mask.select(yes, no).store(&mut selected);
+            s.store_f32(&mut direct, s.select_f32(raw, yes.raw(), no.raw()));
+            let lut = s.prepare_lut16_f32(&core::array::from_fn(|i| i as f32));
+            let count = s.add_mask_u32(s.splat_u32(0), raw);
+            s.store_f32(&mut counts, s.lookup_lut16_u32(&lut, count));
+            for i in 0..S::F32_LANES {
+                let bit = (bits >> i) & 1;
+                let expected = if bit == 1 {
+                    0x7fc0_1234
+                } else {
+                    (-0.0_f32).to_bits()
+                };
+                assert_eq!(selected[i].to_bits(), expected);
+                assert_eq!(direct[i].to_bits(), expected);
+                assert_eq!(counts[i], bit as f32);
+            }
+        }
+
+        check(ScalarToken, true, 1);
+        #[cfg(any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))]
+        #[inline(always)]
+        fn check_vector<V: Copy, S: Simd<F32 = V, Mask32 = V>>(s: S) {
+            let lanes = [
+                0x8000_0000,
+                1,
+                0xffc0_0001,
+                0x7fff_ffff,
+                0,
+                u32::MAX,
+                1,
+                0x8000_0001,
+            ];
+            let raw = s.load_f32(&lanes.map(f32::from_bits));
+            let bits = 0b1010_0101 & ((1 << S::F32_LANES) - 1);
+            check(s, raw, bits);
+            let mut canonical = [0.0; 8];
+            s.store_f32(&mut canonical, Mask32::from_raw(s, raw).raw());
+            for i in 0..S::F32_LANES {
+                assert_eq!(canonical[i].to_bits(), 0u32.wrapping_sub(lanes[i] >> 31));
+            }
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        {
+            if let Some(s) = Sse2Token::try_new() {
+                check_vector(s);
+            }
+            if let Some(s) = Sse41Token::try_new() {
+                check_vector(s);
+            }
+            if let Some(s) = Avx2Token::try_new() {
+                check_vector(s);
+            }
+            if let Some(s) = Avx512FToken::try_new() {
+                check(s, 0x5a5a, 0x5a5a);
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        if let Some(s) = Wasm128Token::try_new() {
+            check_vector(s);
+        }
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        if let Some(s) = NeonToken::try_new() {
+            check(s, s.splat_u32(1), 0);
+            check(s, s.splat_u32(0x8000_0000), 15);
+        }
     }
 
     #[test]

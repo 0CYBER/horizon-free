@@ -56,7 +56,7 @@ impl Simd for Wasm128Token {
     }
     #[inline(always)]
     fn add_mask_u32(self, acc: v128, mask: v128) -> v128 {
-        i32x4_sub(acc, mask)
+        i32x4_sub(acc, self.canonicalize_mask(mask))
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> v128 {
@@ -123,6 +123,10 @@ impl Simd for Wasm128Token {
         f32x4_eq(a, b)
     }
     #[inline(always)]
+    fn canonicalize_mask(self, mask: v128) -> v128 {
+        i32x4_shr(mask, 31)
+    }
+    #[inline(always)]
     fn mask_and(self, a: v128, b: v128) -> v128 {
         v128_and(a, b)
     }
@@ -140,15 +144,15 @@ impl Simd for Wasm128Token {
     }
     #[inline(always)]
     fn mask_any(self, m: v128) -> bool {
-        v128_any_true(m)
+        u32x4_bitmask(m) != 0
     }
     #[inline(always)]
     fn mask_all(self, m: v128) -> bool {
-        u32x4_all_true(m)
+        u32x4_bitmask(m) == 0xf
     }
     #[inline(always)]
     fn select_f32(self, mask: v128, when_true: v128, when_false: v128) -> v128 {
-        v128_bitselect(when_true, when_false, mask)
+        v128_bitselect(when_true, when_false, self.canonicalize_mask(mask))
     }
     #[inline(always)]
     fn prepare_lut16_f32(self, table: &[f32; 16]) -> [f32; 16] {

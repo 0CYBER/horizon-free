@@ -94,7 +94,7 @@ impl Simd for Sse2Token {
     fn add_mask_u32(self, acc: __m128i, mask: __m128) -> __m128i {
         // SSE comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
         // SAFETY: `Sse2Token` proves SSE2 support.
-        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(mask)) }
+        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(self.canonicalize_mask(mask))) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m128 {
@@ -172,6 +172,11 @@ impl Simd for Sse2Token {
         unsafe { _mm_cmpeq_ps(a, b) }
     }
     #[inline(always)]
+    fn canonicalize_mask(self, mask: __m128) -> __m128 {
+        // SAFETY: Both SSE tokens prove SSE2 support.
+        unsafe { _mm_castsi128_ps(_mm_srai_epi32::<31>(_mm_castps_si128(mask))) }
+    }
+    #[inline(always)]
     fn mask_and(self, a: __m128, b: __m128) -> __m128 {
         // SAFETY: `Sse2Token` proves SSE2 support.
         unsafe { _mm_and_ps(a, b) }
@@ -203,6 +208,7 @@ impl Simd for Sse2Token {
     }
     #[inline(always)]
     fn select_f32(self, mask: __m128, when_true: __m128, when_false: __m128) -> __m128 {
+        let mask = self.canonicalize_mask(mask);
         // SAFETY: `Sse2Token` proves SSE2 support.
         unsafe { _mm_or_ps(_mm_and_ps(mask, when_true), _mm_andnot_ps(mask, when_false)) }
     }
@@ -295,7 +301,7 @@ impl Simd for Sse41Token {
     fn add_mask_u32(self, acc: __m128i, mask: __m128) -> __m128i {
         // SSE comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
         // SAFETY: `Sse41Token` proves SSE4.1 support.
-        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(mask)) }
+        unsafe { _mm_sub_epi32(acc, _mm_castps_si128(self.canonicalize_mask(mask))) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m128 {
@@ -371,6 +377,11 @@ impl Simd for Sse41Token {
     fn cmp_eq_f32(self, a: __m128, b: __m128) -> __m128 {
         // SAFETY: `Sse41Token` proves SSE4.1 support.
         unsafe { _mm_cmpeq_ps(a, b) }
+    }
+    #[inline(always)]
+    fn canonicalize_mask(self, mask: __m128) -> __m128 {
+        // SAFETY: Both SSE tokens prove SSE2 support.
+        unsafe { _mm_castsi128_ps(_mm_srai_epi32::<31>(_mm_castps_si128(mask))) }
     }
     #[inline(always)]
     fn mask_and(self, a: __m128, b: __m128) -> __m128 {
@@ -503,7 +514,7 @@ impl Simd for Avx2Token {
     fn add_mask_u32(self, acc: __m256i, mask: __m256) -> __m256i {
         // AVX2 comparison masks are `0xFFFF_FFFF` (`-1`) for true and `0` for false.
         // SAFETY: `Avx2Token` proves AVX + AVX2 support.
-        unsafe { _mm256_sub_epi32(acc, _mm256_castps_si256(mask)) }
+        unsafe { _mm256_sub_epi32(acc, _mm256_castps_si256(self.canonicalize_mask(mask))) }
     }
     #[inline(always)]
     fn load_f32(self, slice: &[f32]) -> __m256 {
@@ -585,6 +596,11 @@ impl Simd for Avx2Token {
         unsafe { _mm256_cmp_ps::<_CMP_EQ_OQ>(a, b) }
     }
     #[inline(always)]
+    fn canonicalize_mask(self, mask: __m256) -> __m256 {
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe { _mm256_castsi256_ps(_mm256_srai_epi32::<31>(_mm256_castps_si256(mask))) }
+    }
+    #[inline(always)]
     fn mask_and(self, a: __m256, b: __m256) -> __m256 {
         // SAFETY: `Avx2Token` proves AVX + AVX2 support.
         unsafe { _mm256_and_ps(a, b) }
@@ -617,8 +633,8 @@ impl Simd for Avx2Token {
     #[inline(always)]
     fn select_f32(self, mask: __m256, when_true: __m256, when_false: __m256) -> __m256 {
         // Avoid LLVM folding `(store ptr, (vselect mask, new, (load ptr)))` into `vmaskmovps`,
-        // which is microcoded and ~10x slower on AMD Zen 2/3/4 CPUs: compute the blend via
-        // `_mm256_blendv_ps` on the mask's sign bits after preserving the exact 256-bit value.
+        // which is microcoded and ~10x slower on AMD Zen 2/3/4 CPUs. Blend whole lanes bitwise.
+        let mask = self.canonicalize_mask(mask);
         // SAFETY: `Avx2Token` proves AVX + AVX2 support.
         unsafe {
             let t = _mm256_and_ps(mask, when_true);
