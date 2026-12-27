@@ -3,6 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -219,23 +220,43 @@ fn pin(mut endpoint: Url, upload: &mut UploadReply) -> Result<(), PinError> {
 struct Receipt {
     endpoint: String,
     upload: UploadReply,
+    /// The uploaded capture's SHA-256. A receipt from before it has none and doesn't say what was uploaded, so its
+    /// capture is uploaded once more.
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
-/// The capture's fresh upload and its receipt, written over any old one; the receipt is private to its owner.
-fn upload_with_receipt(
-    endpoint: &Url,
-    path: &Path,
-    receipt_path: &Path,
-) -> Result<Receipt, String> {
+impl Receipt {
+    /// Whether the upload is of the capture `bytes`.
+    fn is_of(&self, bytes: &[u8]) -> bool {
+        self.sha256.as_deref() == Some(&*sha256(bytes))
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_capture(path: &Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .map_err(|e| e.to_string())?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// The capture's fresh upload and its receipt, written over any old one; the receipt is private to its owner.
+fn upload_with_receipt(
+    endpoint: &Url,
+    bytes: &[u8],
+    receipt_path: &Path,
+) -> Result<Receipt, String> {
     let receipt = Receipt {
         endpoint: endpoint.to_string(),
-        upload: upload(endpoint.as_str(), &bytes, false)?,
+        upload: upload(endpoint.as_str(), bytes, false)?,
+        sha256: Some(sha256(bytes)),
     };
     let fresh = receipt_path.with_extension("json.new");
     let _ = std::fs::remove_file(&fresh);
@@ -258,30 +279,36 @@ fn upload_with_receipt(
     Ok(receipt)
 }
 
-/// Uploads and pins the capture at `path`, reusing the upload its receipt names; an upload the server no longer has is made again and its receipt replaced.
+/// Uploads and pins the capture at `path`, reusing the upload its receipt names; a capture that changed since, or whose upload the server no longer has, is uploaded again and its receipt replaced.
 pub fn share_saved(endpoint: &str, path: &Path) -> Result<UploadReply, String> {
     let mut endpoint = url(endpoint)?;
     endpoint.set_query(None);
     endpoint.set_fragment(None);
+    let bytes = read_capture(path)?;
     let receipt_path = path.with_extension("hzperf.share.json");
-    let (mut receipt, reused) = match std::fs::File::open(&receipt_path) {
+    let (mut receipt, mut reused) = match std::fs::File::open(&receipt_path) {
         Ok(file) => (
             serde_json::from_reader::<_, Receipt>(file.take(64 * 1024))
                 .map_err(|e| e.to_string())?,
             true,
         ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            (upload_with_receipt(&endpoint, path, &receipt_path)?, false)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+            upload_with_receipt(&endpoint, &bytes, &receipt_path)?,
+            false,
+        ),
         Err(e) => return Err(e.to_string()),
     };
     if receipt.endpoint != endpoint.as_str() {
         return Err("the saved upload belongs to another endpoint".into());
     }
+    if reused && !receipt.is_of(&bytes) {
+        receipt = upload_with_receipt(&endpoint, &bytes, &receipt_path)?;
+        reused = false;
+    }
     match pin(endpoint.clone(), &mut receipt.upload) {
         Ok(()) => {}
         Err(PinError::Gone(_)) if reused => {
-            receipt = upload_with_receipt(&endpoint, path, &receipt_path)?;
+            receipt = upload_with_receipt(&endpoint, &bytes, &receipt_path)?;
             pin(endpoint, &mut receipt.upload).map_err(PinError::message)?;
         }
         Err(e) => return Err(e.message()),
