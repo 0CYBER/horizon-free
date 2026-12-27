@@ -27,8 +27,7 @@ VARS = {"MAC_RUNNER": "own-mac-runner", "MACOS_SIGN_IDENTITY": "Developer ID App
         "RELEASES_PAUSED": "", "HORIZON_MSA_CLIENT_ID": "client",
         "SIGNPATH_ORGANIZATION_ID": "test-org", "SIGNPATH_PROJECT_SLUG": "horizon-launcher",
         "SIGNPATH_SIGNING_POLICY_SLUG": "release-signing"}
-# The only secret a branch build reads: the mod browser's API key, built into every launcher.
-BRANCH_SECRETS = {"HORIZON_CURSEFORGE_API_KEY"}
+BUILD_SECRETS = {"HORIZON_CURSEFORGE_API_KEY"}
 SIGNING_SECRETS = {"RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT", "SIGNPATH_API_TOKEN"}
 TOKEN = re.compile(r"\s*('(?:[^']|'')*'|-?\d+(?:\.\d+)?|==|!=|&&|\|\||!|\(|\)|,|[A-Za-z_][A-Za-z0-9_-]*"
                    r"(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)")
@@ -207,7 +206,7 @@ def run(event, ref, inputs=None, variables=VARS, blank=(), edit=None):
     if edit:
         edit(workflow)
     github = {"event_name": event, "ref": ref, "sha": "c0ffee", "token": "token", "repository": "horizon-rust/horizon"}
-    secrets = {name: f"<{name}>" for name in BRANCH_SECRETS | SIGNING_SECRETS}
+    secrets = {name: f"<{name}>" for name in BUILD_SECRETS | SIGNING_SECRETS}
     base = {"github": github, "inputs": inputs or {}, "vars": variables, "secrets": secrets}
     reached = []
 
@@ -308,7 +307,7 @@ class BranchBuilds(unittest.TestCase):
             where = job["job"]
             self.assertTrue(job["hosted"], f"{where} runs on {job['runs_on']}")
             self.assertEqual(job["environment"], "", where)
-            self.assertLessEqual(job["secrets"], BRANCH_SECRETS, where)
+            self.assertEqual(job["secrets"], set(), where)
             self.assertEqual(job["writes"], set(), where)
             for step in job["steps"]:
                 what = f"{where}: {step['name']}"
@@ -351,7 +350,7 @@ class BranchBuilds(unittest.TestCase):
                             self.assertFalse(any(job["job"] == "publish" for job in jobs))
                             for job in jobs:
                                 self.assertEqual(job["environment"], "", job["job"])
-                                self.assertEqual(job["secrets"] & SIGNING_SECRETS, set(), job["job"])
+                                self.assertEqual(job["secrets"], set(), job["job"])
                                 self.assertEqual(job["writes"], set(), job["job"])
                                 for step in job["steps"]:
                                     self.assertIsNone(PUBLISH.search(step["run"]), job["job"])
@@ -368,6 +367,7 @@ class BranchBuilds(unittest.TestCase):
                 by_name = {job["job"]: job for job in jobs}
                 for leg in ("build macos", "build macos-x64"):
                     mac = by_name[leg]
+                    self.assertEqual(mac["secrets"], BUILD_SECRETS)
                     names = [step["name"] for step in mac["steps"]]
                     if event != "workflow_dispatch":
                         # Nobody chose the signing Mac: a release never waits for one that may not be there.
@@ -467,12 +467,24 @@ class BranchBuilds(unittest.TestCase):
         self.assertNotIn("Overlay signed Windows binaries", [s["name"] for s in by_name["release"]["steps"]])
         self.assertNotIn("Overlay signed Windows binaries", [s["name"] for s in by_name["publish"]["steps"]])
 
+    def test_a_dry_run_cannot_replace_a_pending_release(self):
+        group = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["concurrency"]["group"]
+
+        def queue(event, dry_run):
+            return Expressions({"github": {"ref": "refs/heads/main", "event_name": event},
+                                "inputs": {"dry_run": dry_run}}).template(group)
+
+        release = queue("push", False)
+        self.assertEqual(queue("workflow_dispatch", False), release)
+        self.assertNotEqual(queue("workflow_dispatch", True), release)
+
     def test_a_dry_run_on_main_builds_main_on_its_runner_and_publishes_nothing(self):
         inputs = {"dry_run": True, "force": False, "hosted_macos": False}
         outputs, jobs = run("workflow_dispatch", "refs/heads/main", inputs)
         self.assertEqual((outputs["main"], outputs["dry_run"]), ("true", "true"))
         by_name = {job["job"]: job for job in jobs}
         self.assertEqual(by_name["build macos"]["runs_on"], VARS["MAC_RUNNER"])
+        self.assertFalse(any(job["secrets"] for job in jobs))
         self.assertEqual(by_name["sign"]["environment"], "")
         self.assertEqual(by_name["sign"]["secrets"] & SIGNING_SECRETS, set())
         self.assertNotIn("publish", by_name)
@@ -495,7 +507,7 @@ class BranchBuilds(unittest.TestCase):
                     self.assertEqual(mac["runs_on"], "macos-15")
                     self.assertEqual(mac["environment"], "")
                     self.assertEqual(mac["writes"], set())
-                    self.assertEqual(mac["secrets"], BRANCH_SECRETS)
+                    self.assertEqual(mac["secrets"], set() if dry_run else BUILD_SECRETS)
                     steps = {step["name"]: step for step in mac["steps"]}
                     normal_steps = {step["name"]: step for step in normal_job["steps"]}
                     self.assertNotIn("The launcher and its tests, compiled in their turn", steps)
@@ -530,7 +542,7 @@ class BranchBuilds(unittest.TestCase):
                 step["env"].pop("HEAD_SHA", None)
         self.assertEqual(arm["env"]["BIN"], "target/aarch64-apple-darwin/release")
         self.assertEqual(arm["env"]["ARM64_ON_INTEL"], "yes")
-        self.assertEqual(arm["secrets"], BRANCH_SECRETS)
+        self.assertEqual(arm["secrets"], BUILD_SECRETS)
         self.assertEqual((arm["environment"], arm["writes"]), ("", set()))
         names = {step["name"] for step in arm["steps"]}
         # An Intel Mac can't run the arm64 launcher: no version check.
