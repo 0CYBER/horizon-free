@@ -5,10 +5,17 @@
 use horizon_core::nbt::Tag;
 use winit::keyboard::KeyCode;
 
+pub(super) fn test_game(
+    resources: &mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Option<crate::game::Game<'_>> {
+    std::env::var_os("HORIZON_TEST_RESOURCES")?;
+    Some(crate::game::game_tests::tests::server_game(resources))
+}
+
 /// A server's game with nobody playing, or `None` without prepared resources.
-fn test_game<'a>(
-    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
-) -> Option<crate::game::Game<'a>> {
+fn search_game(
+    resources: &mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Option<crate::game::Game<'_>> {
     std::env::var_os("HORIZON_TEST_RESOURCES")?;
     let mut game = crate::game::game_tests::tests::server_game(resources);
     game.build_registries();
@@ -21,7 +28,7 @@ fn test_game<'a>(
 /// test fails if the platform choice is inverted. Plain `hasControlDown`
 /// reads false here (the modifiers word is empty);
 /// `hasControlDownWithQuirk` reads true.
-fn hold_edit_modifier(game: &mut crate::game::Game<'_>) {
+pub(super) fn hold_edit_modifier(game: &mut crate::game::Game<'_>) {
     game.modifiers = winit::keyboard::ModifiersState::empty();
     if cfg!(target_os = "macos") {
         game.physical_keys.insert(KeyCode::SuperLeft);
@@ -47,7 +54,7 @@ fn hold_other_modifier(game: &mut crate::game::Game<'_>) {
 #[test]
 fn a_word_modifier_backspace_deletes_the_word_on_the_creative_search() {
     let mut resources = None;
-    let Some(mut game) = test_game(&mut resources) else {
+    let Some(mut game) = search_game(&mut resources) else {
         return;
     };
     let tab = game
@@ -75,7 +82,7 @@ fn a_word_modifier_backspace_deletes_the_word_on_the_creative_search() {
 #[test]
 fn a_word_modifier_backspace_deletes_the_word_on_the_game_title_search() {
     let mut resources = None;
-    let Some(mut game) = test_game(&mut resources) else {
+    let Some(mut game) = search_game(&mut resources) else {
         return;
     };
     let root =

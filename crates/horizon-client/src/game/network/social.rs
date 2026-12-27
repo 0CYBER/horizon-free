@@ -361,14 +361,8 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod quirk_tests {
-    use super::Game;
-    use std::sync::Arc;
+    use crate::game::editbox_quirk_tests::{hold_edit_modifier, test_game};
     use winit::keyboard::KeyCode;
-
-    fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
-        std::env::var_os("HORIZON_TEST_RESOURCES")?;
-        Some(crate::game::game_tests::tests::server_game(resources))
-    }
 
     /// `EditBox.keyPressed` word-steps on `hasControlDownWithQuirk`, so a
     /// physically held edit modifier (no modifiers word bit) deletes the
@@ -381,12 +375,7 @@ mod quirk_tests {
             return;
         };
         game.social.search.set_value("hello world");
-        game.modifiers = winit::keyboard::ModifiersState::empty();
-        if cfg!(target_os = "macos") {
-            game.physical_keys.insert(KeyCode::SuperLeft);
-        } else {
-            game.physical_keys.insert(KeyCode::ControlLeft);
-        }
+        hold_edit_modifier(&mut game);
         game.social_key_code(KeyCode::Backspace, None);
         assert_eq!(game.social.search.value, "hello ");
     }

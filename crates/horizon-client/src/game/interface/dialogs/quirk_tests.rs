@@ -1,15 +1,10 @@
-use super::{Field, Game};
+use super::Field;
+use crate::game::editbox_quirk_tests::{hold_edit_modifier, test_game};
 use horizon_client::{
     dialog::{Button, Input},
     text::Text,
 };
-use std::sync::Arc;
 use winit::keyboard::KeyCode;
-
-fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
-    std::env::var_os("HORIZON_TEST_RESOURCES")?;
-    Some(crate::game::game_tests::tests::server_game(resources))
-}
 
 /// `EditBox`/`MultiLineEditBox.keyPressed` on a dialog's text input
 /// word-steps on `hasControlDownWithQuirk`, so a physically held edit
@@ -46,12 +41,7 @@ fn a_word_modifier_backspace_deletes_the_word_on_a_dialog_input() {
             },
         }],
     });
-    game.modifiers = winit::keyboard::ModifiersState::empty();
-    if cfg!(target_os = "macos") {
-        game.physical_keys.insert(KeyCode::SuperLeft);
-    } else {
-        game.physical_keys.insert(KeyCode::ControlLeft);
-    }
+    hold_edit_modifier(&mut game);
     let open = game.dialogs.open.as_mut().expect("the dialog opened");
     open.focus = Some(0);
     if let Some(Some(Field::Line(edit))) = open.fields.get_mut(0) {

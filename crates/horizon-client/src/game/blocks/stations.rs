@@ -3920,14 +3920,9 @@ mod stonecutter_scroll_tests;
 
 #[cfg(test)]
 mod quirk_tests {
-    use super::{Game, Kind, Station};
-    use std::sync::Arc;
+    use super::{Kind, Station};
+    use crate::game::editbox_quirk_tests::{hold_edit_modifier, test_game};
     use winit::keyboard::KeyCode;
-
-    fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
-        std::env::var_os("HORIZON_TEST_RESOURCES")?;
-        Some(crate::game::game_tests::tests::server_game(resources))
-    }
 
     /// `EditBox.keyPressed` on the anvil's rename box word-steps on
     /// `hasControlDownWithQuirk`, so a physically held edit modifier (no
@@ -3944,12 +3939,7 @@ mod quirk_tests {
         station.rename.editable = true;
         station.rename.set_value("hello world");
         game.station = Some(station);
-        game.modifiers = winit::keyboard::ModifiersState::empty();
-        if cfg!(target_os = "macos") {
-            game.physical_keys.insert(KeyCode::SuperLeft);
-        } else {
-            game.physical_keys.insert(KeyCode::ControlLeft);
-        }
+        hold_edit_modifier(&mut game);
         assert!(game.station_key(KeyCode::Backspace));
         assert_eq!(game.station.as_ref().unwrap().rename.value, "hello ");
     }
