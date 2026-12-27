@@ -367,20 +367,24 @@ impl Present for Applying<'_> {
         };
         if let Some(surface) = &r.surface {
             r.frame_gen.stop_to_configure();
-            // The submit thread may still present to the old swapchain.
-            r.queue.wait();
-            let hdr = built.as_ref().or(r.hdr.as_ref());
-            let configured = Renderer::configure(
-                &r.device,
-                surface,
-                &surface_config(&r.config, output.encoding),
-                hdr.filter(|_| output.encoding.is_some()),
-                super::window_on_wayland(&r.window),
-                &r.device_lost,
-            );
-            r.frame_gen.refused = configured.is_err();
-            configured?;
-            r.surface_unconfigured = false;
+            if r.frame_gen.surface_busy() {
+                r.surface_unconfigured = true;
+            } else {
+                // The submit thread may still present to the old swapchain.
+                r.queue.wait();
+                let hdr = built.as_ref().or(r.hdr.as_ref());
+                let configured = Renderer::configure(
+                    &r.device,
+                    surface,
+                    &surface_config(&r.config, output.encoding),
+                    hdr.filter(|_| output.encoding.is_some()),
+                    super::window_on_wayland(&r.window),
+                    &r.device_lost,
+                );
+                r.frame_gen.refused = configured.is_err();
+                configured?;
+                r.surface_unconfigured = false;
+            }
         }
         if output.encoding.is_none() {
             r.hdr = None;
@@ -428,6 +432,10 @@ impl Renderer {
         self.drop_hdr_marker();
         if let Some(surface) = &self.surface {
             self.frame_gen.stop_to_configure();
+            if self.frame_gen.surface_busy() {
+                self.surface_unconfigured = true;
+                return;
+            }
             self.queue.wait();
             self.surface_unconfigured = Self::configure(
                 &self.device,

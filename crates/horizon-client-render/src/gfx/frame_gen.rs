@@ -41,6 +41,10 @@ use std::{
 /// Sets of frames to draw into: one being drawn, one waiting and one being shown.
 const SETS: usize = 3;
 
+// Allow for a slow surface acquire and pacing (up to 250 ms per set). A present
+// may itself need the window loop, so no wait on the worker can be indefinite.
+const PRESENT_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// `HORIZON_FRAMEGEN_DEBUG=generated`: show only made frames (AMD's debug view), so a
 /// screenshot or an offscreen frame is the made one; `motion`: the same, each made frame
 /// showing what moved on its own in blue (its motion vectors in red and green).
@@ -87,6 +91,8 @@ pub struct FrameGen {
     pub mod_no_room: bool,
     gpu: Option<Gpu>,
     presenter: Option<Presenter>,
+    /// Kept even after it exits: a timeout disables generation for this session.
+    stalled: Option<thread::JoinHandle<()>>,
     /// How many frames a mod makes before this one; 0 where Horizon makes its own, or none.
     by_mod: u32,
     /// A mod's frames: this frame before the hand and the HUD, and what the mod is told of it.
@@ -183,6 +189,7 @@ impl FrameGen {
             mod_no_room: false,
             gpu: None,
             presenter: None,
+            stalled: None,
             by_mod: 0,
             mod_world: None,
             mod_input: None,
@@ -224,7 +231,7 @@ impl FrameGen {
     /// Ends frame generation's frames and present thread: before the surface is
     /// reconfigured or the renderer acquires from it itself.
     pub fn stop(&mut self) {
-        self.presenter = None;
+        self.stop_presenter();
         self.made_share = None;
         (self.real, self.made) = (0, 0);
         self.by_mod = 0;
@@ -236,6 +243,45 @@ impl FrameGen {
         }
         if let Some(gpu) = &mut self.gpu {
             gpu.reset = true;
+        }
+    }
+
+    pub(super) fn stalled(&self) -> bool {
+        self.stalled.is_some()
+    }
+
+    /// Return to the window loop until the old worker has released the swapchain.
+    pub(super) fn surface_busy(&self) -> bool {
+        self.stalled
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+    }
+
+    fn stop_presenter(&mut self) {
+        let Some(presenter) = &mut self.presenter else {
+            return;
+        };
+        presenter.send = None;
+        // The worker is the sole sender. Drain the returned sets until it releases
+        // the surface and disconnects. Never join a thread stuck in the driver.
+        let deadline = Instant::now() + PRESENT_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match presenter.free.recv_timeout(left) {
+                Ok(_) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => self.presenter = None,
+                Err(mpsc::RecvTimeoutError::Timeout) => self.presenter_timed_out(),
+            }
+            break;
+        }
+    }
+
+    fn presenter_timed_out(&mut self) {
+        if let Some(mut presenter) = self.presenter.take() {
+            self.stalled = presenter.thread.take();
+            log::warn!(
+                "Horizon renderer: frame generation presenter stopped responding, disabling frame generation for this session"
+            );
         }
     }
 
@@ -360,7 +406,11 @@ impl FrameGen {
         let frames = if let Some(surface) = surface {
             let same = |p: &Presenter| p.config == *config && p.by_mod == by_mod;
             if !self.presenter.as_ref().is_some_and(same) {
-                self.presenter = None;
+                self.stop_presenter();
+                if self.stalled() {
+                    self.stop();
+                    return None;
+                }
             }
             let presenter = self.presenter.get_or_insert_with(|| {
                 Presenter::start(
@@ -372,10 +422,18 @@ impl FrameGen {
                     by_mod,
                 )
             });
-            // A closed channel: the thread died.
-            (!presenter.failed())
-                .then(|| presenter.free.recv().ok())
-                .flatten()
+            if presenter.failed() {
+                None
+            } else {
+                match presenter.free.recv_timeout(PRESENT_TIMEOUT) {
+                    Ok(frames) => Some(frames),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.presenter_timed_out();
+                        None
+                    }
+                }
+            }
         } else {
             let size = frame_size(config);
             let format = config.format.remove_srgb_suffix();
@@ -590,6 +648,16 @@ impl FrameGen {
             return;
         };
         if let Some(send) = &presenter.send {
+            // Wait for the one queue slot here, just as a capacity-one send
+            // would. With three sets this can block before the free list does.
+            if let Err(error) = presenter.slot.recv_timeout(PRESENT_TIMEOUT) {
+                if error == mpsc::RecvTimeoutError::Timeout {
+                    self.presenter_timed_out();
+                }
+                self.stop();
+                self.paused = true;
+                return;
+            }
             // A mod's work comes after the frame's own and is shown first: not before it is done.
             let drawn = drawn.filter(|_| frames.by_mod);
             let _ = send.send(Shown {
@@ -1030,7 +1098,8 @@ fn notify_before_present(vsync: bool) -> bool {
 struct Presenter {
     config: wgpu::SurfaceConfiguration,
     by_mod: bool,
-    send: Option<mpsc::SyncSender<Shown>>,
+    send: Option<mpsc::Sender<Shown>>,
+    slot: mpsc::Receiver<()>,
     free: mpsc::Receiver<Frames>,
     /// The surface gave something other than a frame: the renderer takes it back.
     failed: Arc<AtomicBool>,
@@ -1049,7 +1118,9 @@ impl Presenter {
         by_mod: bool,
     ) -> Self {
         // One set waiting at most: the renderer then waits as for a swapchain image.
-        let (send, receive) = mpsc::sync_channel::<Shown>(1);
+        let (send, receive) = mpsc::channel::<Shown>();
+        let (available, slot) = mpsc::channel();
+        let _ = available.send(());
         let (give, free) = mpsc::channel();
         for _ in 0..SETS {
             let _ = give.send(Frames::new(device, config, by_mod));
@@ -1104,6 +1175,9 @@ impl Presenter {
                     drawn,
                 }) = receive.recv()
                 {
+                    if available.send(()).is_err() {
+                        break;
+                    }
                     // Spaced by when they are drawn: handed over earlier, they would all come
                     // out at once.
                     if let Some(index) = drawn {
@@ -1125,14 +1199,19 @@ impl Presenter {
                         thread::sleep(pace.wait(Instant::now(), step));
                         show(&picture.texture);
                     }
-                    let _ = give.send(frames);
+                    if give.send(frames).is_err() {
+                        break;
+                    }
                 }
+                drop(surface);
+                drop(give);
             })
             .expect("spawn the frame generation present thread");
         Self {
             config: config.clone(),
             by_mod,
             send: Some(send),
+            slot,
             free,
             failed,
             shown,
@@ -1148,10 +1227,7 @@ impl Presenter {
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        self.send = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.failed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -1166,6 +1242,49 @@ mod tests {
             pos: pos.into(),
             ..bytemuck::Zeroable::zeroed()
         }
+    }
+
+    #[test]
+    fn stopping_a_stuck_presenter_returns_to_the_window_loop() {
+        // Model a present that needs the window thread to process a message.
+        // The watchdog releases it even if stop waits forever for the worker.
+        let (resume, blocked) = mpsc::channel();
+        let (give, free) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let resumed = blocked.recv_timeout(Duration::from_secs(5)).is_ok();
+            drop(give);
+            assert!(resumed);
+        });
+        let mut fg = FrameGen::new(true);
+        fg.presenter = Some(Presenter {
+            config: wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+                format: wgpu::TextureFormat::Rgb10a2Unorm,
+                width: 1,
+                height: 1,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+                color_space: wgpu::SurfaceColorSpace::default(),
+            },
+            by_mod: false,
+            send: None,
+            slot: mpsc::channel().1,
+            free,
+            failed: Arc::new(AtomicBool::new(false)),
+            shown: Arc::new(AtomicBool::new(false)),
+            thread: Some(worker),
+        });
+        fg.stop();
+        assert!(fg.surface_busy());
+        assert!(
+            resume.send(()).is_ok(),
+            "stop waited for the blocked worker"
+        );
+        fg.stop_to_configure();
+        assert!(fg.stalled());
+        fg.stalled.take().unwrap().join().unwrap();
     }
 
     /// A mod whose frames had no room leaves Horizon's own free to be made, and the other way

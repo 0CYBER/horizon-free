@@ -6782,6 +6782,11 @@ impl Renderer {
         if self.offscreen.is_some() {
             return Ok(());
         }
+        self.frame_gen.stop_to_configure();
+        if self.frame_gen.surface_busy() {
+            self.surface_unconfigured = true;
+            return Ok(());
+        }
         // The surface set aside for a replacement that failed, else a new one
         // (Wayland allows only one tearing-control object per window surface,
         // so the old one goes first).
@@ -6790,7 +6795,6 @@ impl Renderer {
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        self.frame_gen.stop_to_configure();
         self.stop_display_reader();
         gpu_wait::before_surface_change(&self.device);
         self.surface = None;
@@ -7259,6 +7263,10 @@ impl Renderer {
     /// wgpu configured before, which acquisition reports as a validation error.
     fn configure_surface(&mut self) {
         self.frame_gen.stop_to_configure();
+        if self.frame_gen.surface_busy() {
+            self.surface_unconfigured = true;
+            return;
+        }
         // The submit thread may still present to the old swapchain.
         self.queue.wait();
         let Some(surface) = &self.surface else {
@@ -8406,6 +8414,9 @@ impl Renderer {
                 return Err("the graphics device was lost".into());
             }
             self.frame_gen.stop_to_configure();
+            if self.frame_gen.surface_busy() {
+                return self.refuse(NotDrawn::AcquireTimeout);
+            }
             if Self::configure(
                 &self.device,
                 surface,
@@ -8429,7 +8440,7 @@ impl Renderer {
         // the title screen.
         let fg = !frame.gui_only
             && self.frame_export.is_none()
-            && !(self.frame_gen.paused || self.frame_gen.refused)
+            && !(self.frame_gen.stalled() || self.frame_gen.paused || self.frame_gen.refused)
             // Without HDR, the frame is the surface's format, except a native pack's float
             // frame, which draws through a readback stand-in.
             && (self.hdr.as_ref()).map_or(
@@ -8456,7 +8467,11 @@ impl Renderer {
         if !fg && self.frame_gen.on && self.frame_export.is_none() && !frame.title {
             let reason = if !self.frame_gen.supported {
                 Some("this GPU/backend does not support frame generation compute")
-            } else if self.frame_gen.paused || self.frame_gen.refused || self.frame_gen.no_room {
+            } else if self.frame_gen.stalled()
+                || self.frame_gen.paused
+                || self.frame_gen.refused
+                || self.frame_gen.no_room
+            {
                 None // Its own state; it said so when it changed.
             } else if self.hdr.as_ref().is_some_and(|h| !h.layered()) {
                 Some("HDR output without the HUD's layer")
@@ -8529,6 +8544,11 @@ impl Renderer {
         } else {
             None
         };
+        // A timed-out present may need the window loop to run. Never acquire
+        // concurrently with it, even on the first frame of the fallback.
+        if self.frame_gen.surface_busy() {
+            return self.refuse(NotDrawn::AcquireTimeout);
+        }
         // The present thread failed: this frame acquires as without frame generation.
         let fg = fg_frames.is_some();
         // Horizon makes the frame between, along with this one; a mod does once it is whole.
