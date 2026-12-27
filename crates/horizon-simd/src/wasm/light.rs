@@ -181,11 +181,12 @@ fn scatter_narrow_section_u32_to_u16_wasm128_inner(
                 v128_store(dptr.cast(), u16x8_narrow_i32x4(lo0, lo1));
                 v128_store(dptr.add(8).cast(), u16x8_narrow_i32x4(lo2, lo3));
 
-                let m0 = (!u32x4_bitmask(u32x4_eq(v0, lo0))) & 0xF;
-                let m1 = (!u32x4_bitmask(u32x4_eq(v1, lo1))) & 0xF;
-                let m2 = (!u32x4_bitmask(u32x4_eq(v2, lo2))) & 0xF;
-                let m3 = (!u32x4_bitmask(u32x4_eq(v3, lo3))) & 0xF;
-                let mask = (m0 | (m1 << 4) | (m2 << 8) | (m3 << 12)) as u16;
+                let m0 = u16::from((!u32x4_bitmask(u32x4_eq(v0, lo0))) & 0xF);
+                let m1 = u16::from((!u32x4_bitmask(u32x4_eq(v1, lo1))) & 0xF);
+                let m2 = u16::from((!u32x4_bitmask(u32x4_eq(v2, lo2))) & 0xF);
+                let m3 = u16::from((!u32x4_bitmask(u32x4_eq(v3, lo3))) & 0xF);
+                // `u32x4_bitmask` is a u8: widen before shifting.
+                let mask = m0 | (m1 << 4) | (m2 << 8) | (m3 << 12);
                 emit_masks[row_idx] = mask;
                 any_emit |= mask;
             }
