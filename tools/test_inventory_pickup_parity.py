@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import random
 try:
@@ -53,6 +54,22 @@ def corpus():
         yield v
 
 
+def oracle_environment():
+    # Inventory.add wraps callback failures in crash reports. On the hosted runner OSHI
+    # launches thousands of hardware inventory commands per jar for diagnostic text
+    # this oracle never reads. Keep the exception path, with just the JDK on Java's PATH.
+    home = os.environ.get('JAVA_HOME')
+    if os.environ.get('GITHUB_WORKFLOW') != 'parity-hosted' or not home:
+        return None
+    # Leave the shim and its Python interpreter on PATH. It installs and keys the
+    # real PATH itself. Without the shim (--fresh), set the child's PATH directly.
+    key = 'PARITY_SHIM_REAL_PATH' if os.environ.get('PARITY_SHIM_REAL_PATH') else 'PATH'
+    binaries = Path(home) / 'bin'
+    if shutil.which('java', path=os.environ.get(key)) != str(binaries / 'java'):
+        return None  # don't bypass a wrapper or select a different JDK
+    return {**os.environ, key: str(binaries)}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--prepare',action='store_true');args=parser.parse_args()
     build=lab.LOCAL/'rust-inventory-pickup-parity';build.mkdir(parents=True,exist_ok=True)
@@ -64,12 +81,12 @@ def main():
     sources.append(lab.ROOT/'tools/oracle_folders.py')
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
-    def run(command,name):
-        with (build/(name+'.log')).open('w',encoding='utf-8') as log:base.run(list(map(str,command)),stdout=log,stderr=subprocess.STDOUT)
+    def run(command,name,env=None):
+        with (build/(name+'.log')).open('w',encoding='utf-8') as log:base.run(list(map(str,command)),stdout=log,stderr=subprocess.STDOUT,env=env)
     dependency_path=os.pathsep.join(map(str,libraries))
     run(['javac','--release',lock['minecraft']['java_major'],'-proc:none','-sourcepath',str(lab.ROOT/'mods/horizon/src/test/java'),'-cp',str(jars['server'])+os.pathsep+dependency_path,'-d',classes,oracle],'compile-java')
     def java(side,mode,path):
-        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaInventoryPickupOracle',mode,path],side+'-'+mode)
+        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaInventoryPickupOracle',mode,path],side+'-'+mode,env=oracle_environment())
     fixtures=list(corpus());inputs=build/'inputs.txt';inputs.write_text(''.join(json.dumps(value,separators=(',',':'))+'\n' for value in fixtures),encoding='utf-8')
     fixture_paths=[inputs];tested_fixtures=base.source_hashes(fixture_paths)
     run(['cargo','build','--profile','fast','-p','horizon-world','--example','world_probe'],'compile-rust')
