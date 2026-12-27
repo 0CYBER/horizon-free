@@ -17,6 +17,8 @@ pub enum Source {
     Agent,
     /// A mod's `set_mapping_down`.
     Mod,
+    /// On-screen touch controls (Android touch input, part 11a).
+    Touch,
 }
 
 impl Source {
@@ -26,6 +28,7 @@ impl Source {
             Source::Pad => 2,
             Source::Agent => 4,
             Source::Mod => 8,
+            Source::Touch => 16,
         }
     }
 }

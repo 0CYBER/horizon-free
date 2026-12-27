@@ -107,6 +107,28 @@ fn a_keyboard_release_keeps_the_sneak_the_pad_went_on_to_hold() {
 
 #[test]
 #[ignore = "daily"]
+fn a_touch_sneak_tap_lets_go_with_the_pads_toggle_sneak_on() {
+    playing(|game| {
+        // Toggle Sneak is the controller's setting: a touch tap holds
+        // sneak while the finger is down and lets go with it.
+        game.settings.controller.toggle_sneak = true;
+        game.settings.toggle_crouch = false;
+        for _ in 0..2 {
+            game.pad_action_from("key.sneak", true, Source::Touch)
+                .unwrap();
+            assert!(game.keys.held(Action::Sneak), "the finger is down");
+            game.pad_action_from("key.sneak", false, Source::Touch)
+                .unwrap();
+            assert!(
+                !game.keys.held(Action::Sneak),
+                "Shift is free once the finger lifts"
+            );
+        }
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn keyboard_handoff_keeps_what_the_pad_holds() {
     playing(|game| {
         game.mapped_key(KeyCode::KeyW, true, false, KeyCode::KeyW, Source::Keyboard)

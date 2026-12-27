@@ -1,0 +1,2 @@
+# Touch sneak with the controller's Toggle Sneak on, on a Game with prepared resources.
+horizon-client game::pad::parity_tests::a_touch_sneak_tap_lets_go_with_the_pads_toggle_sneak_on lib daily resources
