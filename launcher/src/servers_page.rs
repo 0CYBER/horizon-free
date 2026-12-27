@@ -179,9 +179,12 @@ pub(super) struct Create {
 /// What the sidebar shows of the Servers page: its list once the page has read it, and whether
 /// a server answers.
 impl Servers {
+    fn setup_busy(&self) -> bool {
+        self.busy.is_some() || self.creating
+    }
+
     pub(super) fn location_busy(&self) -> bool {
-        self.busy.is_some()
-            || self.creating
+        self.setup_busy()
             || self.applying()
             || !self.queued.is_empty()
             || self
@@ -830,6 +833,9 @@ impl Launcher {
     }
 
     fn fix(&mut self, fix: Fix, cx: &mut Context<Self>) {
+        if matches!(fix, Fix::Prepare(_)) && self.servers.setup_busy() {
+            return;
+        }
         self.servers.problem = None;
         match fix {
             Fix::UsePort(port) => {
@@ -839,20 +845,19 @@ impl Launcher {
                     "The server now uses port {port}. Press Start again."
                 ));
             }
-            Fix::Prepare => match self.selected().cloned() {
-                Some(tag) if backend::is_prepared(&tag) => {
+            Fix::Prepare(version) => match version.or_else(|| self.selected().cloned()) {
+                Some(tag) if backend::check_prepared(&tag) => {
                     self.server_job("Copying the game files", move |log| {
                         log(format!("Copying the game files prepared for Horizon {tag}"));
                         servers::set_up(&tag)
                             .map(|_| "The game files are ready. Press Start again.".to_string())
-                            .map_err(Problem::plain)
                     });
                 }
-                _ => {
+                version => {
                     self.servers.create = None;
                     self.go(Page::Play);
-                    if !self.preparing {
-                        self.prepare(backend::MinecraftFrom::Install);
+                    if let Some(tag) = version {
+                        self.prepare_version(tag, backend::MinecraftFrom::Install);
                     }
                 }
             },
@@ -963,7 +968,7 @@ impl Launcher {
     }
 
     fn create_server(&mut self) {
-        if self.servers.creating {
+        if self.servers.setup_busy() {
             return;
         }
         let Some(c) = &mut self.servers.create else {
@@ -1387,7 +1392,7 @@ impl Launcher {
             )
             .child({
                 let b = button("server-add", "Add a server folder…", Kind::Ghost, &t);
-                if self.servers.creating {
+                if self.servers.setup_busy() {
                     disabled(b)
                 } else {
                     b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1508,6 +1513,10 @@ impl Launcher {
     /// A folder with a server.toml joins the list; a vanilla server folder is set up first (its
     /// server.properties becomes server.toml; its world, lists and EULA stay).
     fn add_existing(&mut self, dir: PathBuf) {
+        // A copy may have started while the folder picker was open.
+        if self.servers.setup_busy() {
+            return;
+        }
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1521,7 +1530,7 @@ impl Launcher {
                 if servers::program().is_none() {
                     let tag =
                         tag.ok_or_else(|| Problem::plain("Install a Horizon version first."))?;
-                    servers::set_up(&tag).map_err(Problem::plain)?;
+                    servers::set_up(&tag)?;
                 }
                 if !dir.join("server.toml").is_file() {
                     servers::run(&dir, &["init", "--yes"])?;
@@ -1544,7 +1553,7 @@ impl Launcher {
         if let Some(fix) = p.fix {
             let label = match &fix {
                 Fix::UsePort(port) => trf("Use port {port}", &[("port", &port.to_string())]),
-                Fix::Prepare => tr("Prepare the game files").into(),
+                Fix::Prepare(_) => tr("Prepare the game files").into(),
                 Fix::AgreeEula => tr("I agree to the EULA").into(),
                 Fix::ShowLog => tr("Open the logs").into(),
             };
@@ -3328,7 +3337,7 @@ impl Launcher {
                     .text_color(t.danger)
                     .child(p.message.clone()),
             );
-            if let Some(fix @ Fix::Prepare) = p.fix.clone() {
+            if let Some(fix @ Fix::Prepare(_)) = p.fix.clone() {
                 foot = foot.child(
                     button("create-fix", "Prepare the game files", Kind::Secondary, &t).on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -3356,10 +3365,14 @@ impl Launcher {
                 this.servers.problem = None;
                 cx.notify();
             })))
-            .child(create.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.create_server();
-                cx.notify();
-            })))
+            .child(if self.servers.busy.is_some() {
+                disabled(create)
+            } else {
+                create.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.create_server();
+                    cx.notify();
+                }))
+            })
         };
         let card = plate(&t)
             .flex()

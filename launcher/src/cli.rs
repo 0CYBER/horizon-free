@@ -2608,7 +2608,7 @@ fn servers(action: ServersCmd, as_json: bool) -> Result<(), String> {
         }
         ServersCmd::SetUp { version } => {
             let tag = backend::resolve_version(version.as_deref())?;
-            servers::set_up(&tag)?;
+            servers::set_up(&tag).map_err(|error| error.message)?;
             println!(
                 "Servers run Horizon {}",
                 servers::runtime_release().unwrap_or(tag)

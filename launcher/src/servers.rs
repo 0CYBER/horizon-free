@@ -749,7 +749,7 @@ fn describe_managed_engine(release: &Path, dir: &Path) -> Result<Command, Proble
             error,
             horizon_server_launch::EngineCommandError::Resources(_)
         ) {
-            problem.fix = Some(Fix::Prepare);
+            problem.fix = Some(Fix::Prepare(None));
         }
         problem
     })
@@ -847,7 +847,8 @@ pub enum Fix {
     /// The port is taken: use this free one.
     UsePort(u16),
     /// The game files are missing: prepare them (Play page) and copy them for the servers.
-    Prepare,
+    /// Setup knows which version failed. A running server may only report missing files.
+    Prepare(Option<String>),
     /// The EULA isn't agreed to.
     AgreeEula,
     /// The game's own log says more.
@@ -862,6 +863,12 @@ pub struct Problem {
 }
 
 impl Problem {
+    fn prepare(tag: &str, message: String) -> Self {
+        Self {
+            message,
+            fix: Some(Fix::Prepare(Some(tag.to_owned()))),
+        }
+    }
     pub fn plain(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -907,7 +914,7 @@ impl Problem {
                     "The server needs the game files from your own Minecraft. Prepare them: it \
                           takes a few minutes, once."
                         .into(),
-                fix: Some(Fix::Prepare),
+                fix: Some(Fix::Prepare(None)),
             };
         }
         if has("EULA") && !has("eula=true") {
@@ -1140,16 +1147,7 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
             Problem::plain("Install a Horizon version first (Versions page), then prepare it.")
         })?;
         log(format!("Setting up the server programs from Horizon {tag}"));
-        set_up(tag).map_err(|e| {
-            if e.contains("prepared") {
-                Problem {
-                    message: e,
-                    fix: Some(Fix::Prepare),
-                }
-            } else {
-                Problem::plain(e)
-            }
-        })?;
+        set_up(tag)?;
     }
     let name = if spec.name.trim().is_empty() {
         "My server".to_string()

@@ -535,13 +535,13 @@ fn problems_say_what_to_do() {
         "",
         &dir,
     );
-    assert_eq!(files.fix, Some(Fix::Prepare));
+    assert_eq!(files.fix, Some(Fix::Prepare(None)));
     let reports = Problem::explain_with(
         "",
         "**** FAILED TO BIND TO PORT!\nThe exception was: registries.json not found next to the resources",
         &dir,
     );
-    assert_eq!(reports.fix, Some(Fix::Prepare));
+    assert_eq!(reports.fix, Some(Fix::Prepare(None)));
     let other = Problem::explain_with("horizon-server: a server is already running in x", "", &dir);
     assert_eq!(other, Problem::plain("A server is already running in x"));
     fs::remove_dir_all(&dir).unwrap();
@@ -842,7 +842,7 @@ fn managed_preflight_refuses_a_runtime_switch_instead_of_wrong_version_prepare()
     let problem = with_current_release(&rt, |selected| {
         point(&current, &new).unwrap();
         let stale = describe_managed_engine(selected, &server);
-        assert!(matches!(&stale, Err(problem) if problem.fix == Some(Fix::Prepare)));
+        assert!(matches!(&stale, Err(problem) if problem.fix == Some(Fix::Prepare(None))));
         stale
     })
     .unwrap_err();

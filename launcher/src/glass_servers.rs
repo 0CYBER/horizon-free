@@ -352,7 +352,7 @@ impl Launcher {
             if let Some(fix) = p.fix {
                 let label = match &fix {
                     Fix::UsePort(port) => trf("Use port {port}", &[("port", &port.to_string())]),
-                    Fix::Prepare => tr("Prepare the game files").into(),
+                    Fix::Prepare(_) => tr("Prepare the game files").into(),
                     Fix::AgreeEula => tr("I agree to the EULA").into(),
                     Fix::ShowLog => tr("Open the logs").into(),
                 };
@@ -637,7 +637,7 @@ impl Launcher {
             ),
         );
         let add = action("server-add", "folder-01", tr("Add a server folder…").into());
-        list.child(if self.servers.creating {
+        list.child(if self.servers.setup_busy() {
             add.opacity(0.4).cursor_default()
         } else {
             add.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

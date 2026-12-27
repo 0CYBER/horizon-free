@@ -1,6 +1,6 @@
 //! Server runtime setup and prepared game-file validation.
 
-use super::{complete, copy_dir, copy_release, point, runtime_root, staging, PROGRAM};
+use super::{complete, copy_dir, copy_release, point, runtime_root, staging, Problem, PROGRAM};
 use crate::backend;
 use crate::i18n::trf;
 use serde_json::Value;
@@ -144,34 +144,37 @@ fn resolve_resource_source(versions: &Path, tag: &str) -> Result<PathBuf, String
 
 /// Validates that `tag` in `versions` can host and returns its verified resource-source folder
 /// and validated Minecraft version.
-fn validate_host_source(versions: &Path, tag: &str) -> Result<(PathBuf, String), String> {
+fn validate_host_source(versions: &Path, tag: &str) -> Result<(PathBuf, String), Problem> {
     if !is_safe_segment(tag) {
-        return Err(trf("Invalid Horizon version {tag}.", &[("tag", tag)]));
+        return Err(Problem::plain(trf(
+            "Invalid Horizon version {tag}.",
+            &[("tag", tag)],
+        )));
     }
     let version = versions.join(tag);
     if !version.join(PROGRAM).is_file() {
-        return Err(trf(
+        return Err(Problem::plain(trf(
             "Horizon {tag} has no server program. Install a newer version on the Versions page.",
             &[("tag", tag)],
-        ));
+        )));
     }
-    let source = resolve_resource_source(versions, tag)?;
-    let game_version = hosting_game_version(&version, &source)?;
+    let source = resolve_resource_source(versions, tag).map_err(Problem::plain)?;
+    let game_version = hosting_game_version(&version, &source).map_err(Problem::plain)?;
     let source_tag = source
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| {
-            trf(
+            Problem::plain(trf(
                 "{tag}: the prepared resource source has no version name",
                 &[("tag", tag)],
-            )
+            ))
         })?;
     backend::complete_reports_in(versions, source_tag);
     if !backend::prepared_at(&source.join(".local/horizon-client").join(&game_version)) {
-        return Err(trf(
+        return Err(Problem::prepare(tag, trf(
             "Horizon {tag} isn't prepared yet: press Prepare on the Play page (it uses your own Minecraft {version})",
             &[("tag", tag), ("version", &game_version)],
-        ));
+        )));
     }
     Ok((source, game_version))
 }
@@ -193,16 +196,21 @@ pub(crate) fn game_files_ready_in(root: &Path) -> bool {
 
 /// Whether an installed version can host: it ships `horizon-server` and is prepared.
 pub fn can_host(tag: &str) -> Result<(), String> {
-    validate_host_source(&backend::versions_dir(), tag).map(|_| ())
+    validate_host_source(&backend::versions_dir(), tag)
+        .map(|_| ())
+        .map_err(|error| error.message)
 }
 
 /// Sets up the servers' programs from the installed version `tag` (if none are yet) and copies its
 /// prepared game files for them. Safe to run again: it only refreshes the game files.
-pub fn set_up(tag: &str) -> Result<(), String> {
+pub fn set_up(tag: &str) -> Result<(), Problem> {
     let versions = backend::versions_dir();
     let (source, game_version) = validate_host_source(&versions, tag)?;
     // The data generator's reports the game reads at run time, as Play checks them.
-    backend::need_prepared(tag)?;
+    backend::ready(tag).map_err(|error| match error {
+        backend::NotReady::Unprepared(_) => Problem::prepare(tag, error.into()),
+        backend::NotReady::Reinstall(message) => Problem::plain(message),
+    })?;
     set_up_with_resources_in(
         &runtime_root(),
         &versions.join(tag),
@@ -210,12 +218,14 @@ pub fn set_up(tag: &str) -> Result<(), String> {
         tag,
         &game_version,
     )
+    .map_err(Problem::plain)
 }
 
 /// [`set_up`] with its runtime and versions folders given (for tests).
 #[cfg(test)]
 pub(crate) fn set_up_from_versions(root: &Path, versions: &Path, tag: &str) -> Result<(), String> {
-    let (source, game_version) = validate_host_source(versions, tag)?;
+    let (source, game_version) =
+        validate_host_source(versions, tag).map_err(|error| error.message)?;
     set_up_with_resources_in(root, &versions.join(tag), &source, tag, &game_version)
 }
 
@@ -345,4 +355,21 @@ fn set_up_with_resources_in(
     }
     let _ = fs::remove_dir_all(&old);
     Ok(())
+}
+
+#[test]
+fn setup_offers_prepare_only_for_missing_game_files() {
+    let versions = tempfile::tempdir().unwrap();
+    let tag = "v0.3.3-prepared";
+    let version = versions.path().join(tag);
+    fs::create_dir(&version).unwrap();
+    let problem = || validate_host_source(versions.path(), tag).unwrap_err();
+
+    // The tag in the missing-program message must not trigger the Prepare action.
+    assert_eq!(problem().fix, None);
+    fs::write(version.join(PROGRAM), "server").unwrap();
+    assert_eq!(
+        problem().fix,
+        Some(super::Fix::Prepare(Some(tag.to_string())))
+    );
 }
