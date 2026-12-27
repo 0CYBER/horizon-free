@@ -4,6 +4,11 @@
 //! on it, the hand and HUD are drawn over the made frame as over the real one, and a
 //! present thread shows the made frame, then the real one half a real frame later.
 //!
+//! A native mod can make the frames instead, several for each real one
+//! (`render_slots::frame_generation`). None of the above then runs or is allocated: the frame is
+//! drawn as without frame generation, the mod gets it whole (`Renderer::generate_by_mod`), and
+//! the present thread shows what it made.
+//!
 //! The renderer draws into frames of its own while this is on; the present thread
 //! copies each to the swapchain, which it alone acquires and presents.
 //!
@@ -19,6 +24,7 @@ pub(in crate::gfx) mod motion;
 mod optical_flow;
 
 use super::external;
+use crate::render_slots::frame_generation as slot;
 use glam::{DMat4, DVec3, Mat4};
 
 use super::world_warp::{WarpedMotion, WorldWarp};
@@ -32,8 +38,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Frames to draw into: a pair being drawn, a pair waiting and a pair being shown.
-const FRAMES: usize = 6;
+/// Sets of frames to draw into: one being drawn, one waiting and one being shown.
+const SETS: usize = 3;
 
 /// `HORIZON_FRAMEGEN_DEBUG=generated`: show only made frames (AMD's debug view), so a
 /// screenshot or an offscreen frame is the made one; `motion`: the same, each made frame
@@ -74,21 +80,25 @@ pub struct FrameGen {
     /// the new size: the present thread's copy would overrun, a validation error that is
     /// fatal there. Frame generation stays off until the next attempt (`stop_to_configure`).
     pub refused: bool,
-    /// Its frames or targets had no room (#13624): off until the surface is configured again
-    /// (`stop_to_configure`).
+    /// Horizon's own frames or targets had no room (#13624): off until the surface is
+    /// configured again (`stop_to_configure`).
     pub no_room: bool,
+    /// The same of a mod's frames: it is not asked for any, and Horizon's own may be made.
+    pub mod_no_room: bool,
     gpu: Option<Gpu>,
     presenter: Option<Presenter>,
-    /// When the last real frame was handed over, and the time between real frames.
-    last: Option<Instant>,
-    interval: Duration,
+    /// How many frames a mod makes before this one; 0 where Horizon makes its own, or none.
+    by_mod: u32,
+    /// A mod's frames: this frame before the hand and the HUD, and what the mod is told of it.
+    mod_world: Option<Picture>,
+    pub mod_input: Option<slot::World>,
     /// The last frame's unjittered `view_proj` and camera.
     previous: Option<(DMat4, DVec3, Option<WorldWarp>)>,
     /// The last frame's hand vertices and the bob and view they were drawn with.
     hand: Vec<crate::mesher::Vertex>,
     hand_view: Mat4,
-    /// Offscreen, the frame the made frame is drawn into.
-    offscreen_generated: Option<wgpu::Texture>,
+    /// Offscreen, the last frame's, to draw into again.
+    offscreen: Option<Frames>,
     /// Motion vectors for what moves on its own, made on the first frame.
     motion: Option<motion::ObjectMotion>,
     /// Real frames and made ones handed to the screen since `shown_since`, and the share
@@ -170,14 +180,16 @@ impl FrameGen {
             paused: false,
             refused: false,
             no_room: false,
+            mod_no_room: false,
             gpu: None,
             presenter: None,
-            last: None,
-            interval: Duration::from_millis(16),
+            by_mod: 0,
+            mod_world: None,
+            mod_input: None,
             previous: None,
             hand: Vec::new(),
             hand_view: Mat4::IDENTITY,
-            offscreen_generated: None,
+            offscreen: None,
             motion: None,
             real: 0,
             made: 0,
@@ -190,17 +202,23 @@ impl FrameGen {
     pub fn stop_to_configure(&mut self) {
         self.refused = false;
         self.no_room = false;
+        self.mod_no_room = false;
         self.stop();
     }
 
-    /// There was no room for its frames or targets: stopped, nothing it made is kept, and it
-    /// is off until the surface is configured again.
+    /// There was no room for its frames or targets: stopped, nothing it made is kept, and
+    /// whoever was making them, a mod or Horizon, is off until the surface is configured again.
     pub(super) fn out_of_room(&mut self) {
+        if self.by_mod() {
+            self.mod_no_room = true;
+        } else {
+            self.no_room = true;
+        }
         self.stop();
         self.gpu = None;
-        self.offscreen_generated = None;
+        self.offscreen = None;
+        self.mod_world = None;
         self.motion = None;
-        self.no_room = true;
     }
 
     /// Ends frame generation's frames and present thread: before the surface is
@@ -209,7 +227,8 @@ impl FrameGen {
         self.presenter = None;
         self.made_share = None;
         (self.real, self.made) = (0, 0);
-        self.last = None;
+        self.by_mod = 0;
+        self.mod_input = None;
         self.previous = None;
         self.hand.clear();
         if let Some(motion) = &mut self.motion {
@@ -290,10 +309,43 @@ impl FrameGen {
         })
     }
 
-    /// Frames to draw the real and the made frame into, from the present thread's
-    /// (started for this `config`'s surface) or, offscreen, the offscreen target and
-    /// one of its own. `None` once the present thread failed or died: it is stopped and
-    /// frame generation `paused`.
+    /// Asks the hooked generator, if any, how many frames it makes before this one, at the
+    /// start of a frame where it may make some (`can`).
+    pub fn ask_mod(
+        &mut self,
+        device: &wgpu::Device,
+        config: &wgpu::SurfaceConfiguration,
+        can: bool,
+    ) -> u32 {
+        let before = self.by_mod();
+        self.by_mod = match slot::listener().filter(|_| can && !self.mod_no_room) {
+            Some(generator) => {
+                let size = [config.width, config.height];
+                let format = config.format.remove_srgb_suffix();
+                let mut ask = slot::FrameGenerationRequest::new(device, size, format);
+                (generator.request)(&mut ask);
+                ask.made()
+            }
+            None => 0,
+        };
+        if self.by_mod() != before {
+            self.previous = None; // Whoever makes them now has not seen the last frame.
+            if self.by_mod() {
+                self.gpu = None;
+                self.motion = None;
+            }
+        }
+        self.by_mod
+    }
+
+    /// Whether a mod makes frames before this one: it reads the motion per pixel.
+    pub fn by_mod(&self) -> bool {
+        self.by_mod > 0
+    }
+
+    /// Frames to draw into, from the present thread's (started for this `config`'s surface) or,
+    /// offscreen, the offscreen target and some of its own. `None` once the present thread
+    /// failed or died: it is stopped and frame generation `paused`.
     pub fn frames(
         &mut self,
         device: &wgpu::Device,
@@ -302,36 +354,71 @@ impl FrameGen {
         offscreen: Option<&wgpu::Texture>,
         window: &Arc<winit::window::Window>,
         config: &wgpu::SurfaceConfiguration,
-    ) -> Option<(wgpu::Texture, wgpu::Texture)> {
-        let Some(surface) = surface else {
-            let real = offscreen.cloned().unwrap_or_else(|| frame(device, config));
-            if self
-                .offscreen_generated
-                .as_ref()
-                .is_none_or(|t| t.size() != real.size() || t.format() != config.format)
-            {
-                self.offscreen_generated = Some(frame(device, config));
+    ) -> Option<Frames> {
+        let by_mod = self.by_mod();
+        let made = self.by_mod.max(1) as usize;
+        let frames = if let Some(surface) = surface {
+            let same = |p: &Presenter| p.config == *config && p.by_mod == by_mod;
+            if !self.presenter.as_ref().is_some_and(same) {
+                self.presenter = None;
             }
-            let generated = self.offscreen_generated.clone().expect("made above");
-            return Some((real, generated));
-        };
-        if self.presenter.as_ref().is_some_and(|p| p.config != *config) {
-            self.presenter = None;
-        }
-        let presenter = self.presenter.get_or_insert_with(|| {
-            Presenter::start(device, queue, surface.clone(), window.clone(), config)
-        });
-        // A closed channel: the thread died.
-        let pair = if presenter.failed() {
-            None
+            let presenter = self.presenter.get_or_insert_with(|| {
+                Presenter::start(
+                    device,
+                    queue,
+                    surface.clone(),
+                    window.clone(),
+                    config,
+                    by_mod,
+                )
+            });
+            // A closed channel: the thread died.
+            (!presenter.failed())
+                .then(|| presenter.free.recv().ok())
+                .flatten()
         } else {
-            presenter.free.recv().ok().zip(presenter.free.recv().ok())
+            let size = frame_size(config);
+            let format = config.format.remove_srgb_suffix();
+            let mut frames = (self.offscreen.take())
+                .filter(|f| f.by_mod == by_mod)
+                .filter(|f| {
+                    (f.made.iter()).all(|p| {
+                        p.texture.size() == size
+                            && p.texture.format().remove_srgb_suffix() == format
+                    })
+                })
+                .unwrap_or_else(|| Frames::new(device, config, by_mod));
+            if let Some(real) = offscreen {
+                frames.real = real.clone().into();
+            }
+            Some(frames)
         };
-        if pair.is_none() {
+        let Some(mut frames) = frames else {
             self.stop();
             self.paused = true;
+            return None;
+        };
+        frames.room_for(made, device, queue, config);
+        if by_mod
+            && (self.mod_world.as_ref()).is_none_or(|w| {
+                w.texture.size() != frame_size(config)
+                    || w.texture.format() != config.format.remove_srgb_suffix()
+            })
+        {
+            self.mod_world = Some(mod_frame(device, queue, config));
         }
-        pair
+        Some(frames)
+    }
+
+    /// Keeps `real` as it is, before the hand and the HUD, for the mod that makes frames.
+    pub fn keep_world(&self, encoder: &mut wgpu::CommandEncoder, real: &wgpu::Texture) {
+        if let Some(world) = &self.mod_world {
+            encoder.copy_texture_to_texture(
+                real.as_image_copy(),
+                world.texture.as_image_copy(),
+                real.size(),
+            );
+        }
     }
 
     /// The world's target at the screen's size this frame, where `Post::finish` draws, in
@@ -488,48 +575,29 @@ impl FrameGen {
             .is_some_and(|p| p.shown.load(Ordering::Relaxed))
     }
 
-    /// Hand this frame's pair to the present thread, after the frame's submission: the
-    /// made frame (when `made`) goes first.
-    pub fn present(&mut self, real: wgpu::Texture, generated: wgpu::Texture, made: bool) {
+    /// Hand this frame's frames to the present thread, after its submission (`drawn`): the
+    /// first `made` made ones go first.
+    pub fn present(&mut self, frames: Frames, made: usize, drawn: Option<wgpu::SubmissionIndex>) {
         let now = Instant::now();
-        if let Some(last) = self.last {
-            // A real frame's time, smoothed: the made frame shows for half of it.
-            let dt = (now - last).min(Duration::from_millis(250));
-            self.interval = self.interval.mul_f32(0.9) + dt.mul_f32(0.1);
-        }
-        self.last = Some(now);
         self.real += 1;
-        self.made += u32::from(made && !generated_only());
+        self.made += if generated_only() { 0 } else { made as u32 };
         if now - self.shown_since >= Duration::from_millis(500) {
             self.made_share = Some(self.made as f32 / self.real as f32);
             (self.real, self.made, self.shown_since) = (0, 0, now);
         }
-        let Some(send) = self.presenter.as_ref().and_then(|p| p.send.as_ref()) else {
+        let Some(presenter) = &self.presenter else {
+            self.offscreen = Some(frames);
             return;
         };
-        let pair = if generated_only() {
-            Pair {
-                first: None,
-                second: generated,
-                spare: Some(real),
-                interval: self.interval,
-            }
-        } else if made {
-            Pair {
-                first: Some(generated),
-                second: real,
-                spare: None,
-                interval: self.interval,
-            }
-        } else {
-            Pair {
-                first: None,
-                second: real,
-                spare: Some(generated),
-                interval: self.interval,
-            }
-        };
-        let _ = send.send(pair);
+        if let Some(send) = &presenter.send {
+            // A mod's work comes after the frame's own and is shown first: not before it is done.
+            let drawn = drawn.filter(|_| frames.by_mod);
+            let _ = send.send(Shown {
+                frames,
+                made,
+                drawn,
+            });
+        }
     }
 }
 
@@ -594,7 +662,7 @@ impl super::Renderer {
         frame: &super::Frame,
         camera: &Camera,
         overlay: &super::Overlay,
-        (view_target, target, generated): (&wgpu::TextureView, &wgpu::Texture, &wgpu::Texture),
+        (view_target, target, generated): (&wgpu::TextureView, &wgpu::Texture, &Picture),
     ) -> bool {
         let format = self.output.frame.format;
         let world = self
@@ -656,10 +724,6 @@ impl super::Renderer {
             .hdr
             .as_ref()
             .map(|h| (h.peak / h.paper_white.max(1.0)).max(1.0));
-        let generated_view = generated.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(generated.format().remove_srgb_suffix()),
-            ..Default::default()
-        });
         let made_onto = match peak {
             Some(_) => (view_target, target),
             None => {
@@ -674,7 +738,7 @@ impl super::Renderer {
                 } else {
                     self.frame_gen.show_world(encoder, view_target, false);
                 }
-                (&generated_view, generated)
+                (&generated.view, &generated.texture)
             }
         };
         let (device, queue) = (&self.device, &self.queue);
@@ -685,7 +749,7 @@ impl super::Renderer {
         if made || peak.is_some() && generated_only() {
             self.draw_overlay(encoder, frame, made_onto.0, made_onto.1, overlay);
             if let Some(hdr) = &self.hdr {
-                hdr.present_staged(&mut self.uploads, encoder, generated, None);
+                hdr.present_staged(&mut self.uploads, encoder, &generated.texture, None);
             }
         }
         if peak.is_some() {
@@ -705,17 +769,113 @@ impl super::Renderer {
         made
     }
 
-    /// Hands this frame's pair to the present thread (`FrameGen::present`); once it has
+    /// Has the hooked generator make the frames before this one, once it is drawn whole; how
+    /// many there are to show.
+    pub(super) fn generate_by_mod(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frames: &Frames,
+    ) -> usize {
+        let made = self.frame_gen.by_mod as usize;
+        let (Some(generator), Some(world), Some(drawn)) = (
+            slot::listener(),
+            &self.frame_gen.mod_world,
+            &self.frame_gen.mod_input,
+        ) else {
+            self.frame_gen.previous = None; // The mod has not seen this frame.
+            return 0;
+        };
+        let views: Vec<_> = (frames.made[..made].iter())
+            .map(|p| p.view.clone())
+            .collect();
+        let mut frame = slot::NativeFrameGeneration::new(
+            (&self.device, &self.queue),
+            encoder,
+            self.world_post.head(),
+            (&frames.real.view, &world.view),
+            &views,
+            drawn,
+        );
+        (generator.generate)(&mut frame);
+        if frame.is_handled() && !frame.reset {
+            made
+        } else {
+            0
+        }
+    }
+
+    /// Hands this frame's frames to the present thread (`FrameGen::present`); once it has
     /// presented, HDR output has shown a frame (`hdr_start`).
     pub(super) fn present_generated(
         &mut self,
-        real: wgpu::Texture,
-        generated: wgpu::Texture,
-        made: bool,
+        frames: Frames,
+        made: usize,
+        drawn: Option<wgpu::SubmissionIndex>,
     ) {
-        self.frame_gen.present(real, generated, made);
+        // wgpu keeps the textures its own commands use, not the views a mod's raw ones do.
+        if let Some(input) = self.frame_gen.mod_input.take() {
+            let world = self.frame_gen.mod_world.clone();
+            let pictures: Vec<_> = frames.made.iter().chain([&frames.real]).cloned().collect();
+            self.queue
+                .on_submitted_work_done(move || drop((input, world, pictures)));
+        }
+        self.frame_gen.present(frames, made, drawn);
         if self.frame_gen.shown() {
             self.drop_hdr_marker();
+        }
+    }
+}
+
+/// A texture frames are drawn into, and its view without sRGB conversion, as every pass sees it.
+#[derive(Clone)]
+pub(in crate::gfx) struct Picture {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+}
+
+impl From<wgpu::Texture> for Picture {
+    fn from(texture: wgpu::Texture) -> Self {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(texture.format().remove_srgb_suffix()),
+            ..Default::default()
+        });
+        Self { texture, view }
+    }
+}
+
+/// What one real frame is drawn into, and those made before it.
+pub(in crate::gfx) struct Frames {
+    pub real: Picture,
+    /// Horizon's one, or a mod's: as many as it asked for, and what is left of when it asked
+    /// for more.
+    pub made: Vec<Picture>,
+    /// A mod makes them (`render_slots::frame_generation`).
+    pub by_mod: bool,
+}
+
+impl Frames {
+    fn new(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration, by_mod: bool) -> Self {
+        Self {
+            real: frame(device, config).into(),
+            made: Vec::new(),
+            by_mod,
+        }
+    }
+
+    /// Has at least `count` made frames to draw into.
+    fn room_for(
+        &mut self,
+        count: usize,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        config: &wgpu::SurfaceConfiguration,
+    ) {
+        while self.made.len() < count {
+            self.made.push(if self.by_mod {
+                mod_frame(device, queue, config)
+            } else {
+                frame(device, config).into()
+            });
         }
     }
 }
@@ -725,31 +885,134 @@ impl super::Renderer {
 fn frame(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Frame generation frame"),
-        size: wgpu::Extent3d {
-            width: config.width,
-            height: config.height,
-            depth_or_array_layers: 1,
-        },
+        size: frame_size(config),
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: config.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
+        usage: FRAME_USES,
         view_formats: &config.view_formats,
         texture_binding_view_dimension: None,
     })
 }
 
-/// One real frame's frames for the present thread: `first` (the made frame) now,
-/// `second` (the real one) half an `interval` later; `spare` goes straight back.
-struct Pair {
-    first: Option<wgpu::Texture>,
-    second: wgpu::Texture,
-    spare: Option<wgpu::Texture>,
-    interval: Duration,
+const FRAME_USES: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
+    .union(wgpu::TextureUsages::TEXTURE_BINDING)
+    .union(wgpu::TextureUsages::COPY_SRC)
+    .union(wgpu::TextureUsages::COPY_DST);
+
+fn frame_size(config: &wgpu::SurfaceConfiguration) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: config.width,
+        height: config.height,
+        depth_or_array_layers: 1,
+    }
+}
+
+/// A frame for a mod to make: copied to the swapchain as it is, and written from compute where
+/// the device can, which no `Srgb` texture can be.
+fn mod_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    config: &wgpu::SurfaceConfiguration,
+) -> Picture {
+    let format = config.format.remove_srgb_suffix();
+    let storage = match format {
+        wgpu::TextureFormat::Bgra8Unorm => device
+            .features()
+            .contains(wgpu::Features::BGRA8UNORM_STORAGE),
+        format => format == wgpu::TextureFormat::Rgba8Unorm,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Frame generation frame of a mod"),
+        size: frame_size(config),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: match storage {
+            true => FRAME_USES | wgpu::TextureUsages::STORAGE_BINDING,
+            false => FRAME_USES,
+        },
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    // wgpu clears a texture it saw nothing write before it reads it, and it sees none of a
+    // mod's raw commands: written once here, it is left alone.
+    let picture = Picture::from(texture);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("Frame generation frame of a mod"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &picture.view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+    queue.submit([encoder.finish()]);
+    picture
+}
+
+/// One real frame for the present thread: the first `made` of its made frames, then itself.
+struct Shown {
+    frames: Frames,
+    made: usize,
+    /// The graphics card's last work on them, where showing them waits for it.
+    drawn: Option<wgpu::SubmissionIndex>,
+}
+
+/// When each frame is shown, so that they follow each other evenly whatever their number.
+struct Pace {
+    /// The next one's time.
+    due: Instant,
+    /// When the last real frame's first one was due.
+    first: Option<Instant>,
+    /// The time between two real frames, zero until it is known.
+    period: Duration,
+}
+
+impl Pace {
+    fn new(now: Instant) -> Self {
+        Self {
+            due: now,
+            first: None,
+            period: Duration::ZERO,
+        }
+    }
+
+    /// `count` frames to show are `ready`: the time between two of them. The first one shows
+    /// `at_once`, or waits for its time.
+    fn begin(&mut self, ready: Instant, count: usize, at_once: bool) -> Duration {
+        if at_once {
+            self.due = ready;
+        }
+        // Ready before their time, they waited for this thread: go faster. Late, they tell
+        // the real pace. One long frame counts for little: too long a period holds the next
+        // frames back, and only shrinks slowly.
+        self.period = match self.first {
+            None => Duration::ZERO,
+            Some(first) if self.period.is_zero() => (ready - first).min(Duration::from_millis(16)),
+            Some(_) if ready < self.due => self.period.mul_f32(0.97),
+            Some(first) => {
+                self.period.mul_f32(0.8) + (ready - first).min(self.period * 2).mul_f32(0.2)
+            }
+        }
+        .min(Duration::from_millis(250));
+        self.first = Some(self.due.max(ready));
+        self.period / count as u32
+    }
+
+    /// How long to wait at `now` for the next frame's time; the one after comes a `step` later.
+    fn wait(&mut self, now: Instant, step: Duration) -> Duration {
+        let wait = self.due.saturating_duration_since(now);
+        self.due = self.due.max(now) + step;
+        wait
+    }
 }
 
 /// Whether the present thread may call `Window::pre_present_notify`.
@@ -766,8 +1029,9 @@ fn notify_before_present(vsync: bool) -> bool {
 /// The thread that copies frames to the swapchain and presents them on time.
 struct Presenter {
     config: wgpu::SurfaceConfiguration,
-    send: Option<mpsc::SyncSender<Pair>>,
-    free: mpsc::Receiver<wgpu::Texture>,
+    by_mod: bool,
+    send: Option<mpsc::SyncSender<Shown>>,
+    free: mpsc::Receiver<Frames>,
     /// The surface gave something other than a frame: the renderer takes it back.
     failed: Arc<AtomicBool>,
     /// A frame was presented.
@@ -782,12 +1046,13 @@ impl Presenter {
         surface: Arc<wgpu::Surface<'static>>,
         window: Arc<winit::window::Window>,
         config: &wgpu::SurfaceConfiguration,
+        by_mod: bool,
     ) -> Self {
-        // One pair waiting at most: the renderer then waits as for a swapchain image.
-        let (send, receive) = mpsc::sync_channel::<Pair>(1);
+        // One set waiting at most: the renderer then waits as for a swapchain image.
+        let (send, receive) = mpsc::sync_channel::<Shown>(1);
         let (give, free) = mpsc::channel();
-        for _ in 0..FRAMES {
-            let _ = give.send(frame(device, config));
+        for _ in 0..SETS {
+            let _ = give.send(Frames::new(device, config, by_mod));
         }
         let (device, queue) = (device.clone(), queue.clone());
         let vsync = config.present_mode == wgpu::PresentMode::Fifo;
@@ -832,28 +1097,41 @@ impl Presenter {
                     queue.present(target);
                     shown_here.store(true, Ordering::Relaxed);
                 };
-                while let Ok(pair) = receive.recv() {
-                    if let Some(first) = pair.first {
-                        let shown = Instant::now();
-                        show(&first);
-                        let _ = give.send(first);
+                let mut pace = Pace::new(Instant::now());
+                while let Ok(Shown {
+                    frames,
+                    made,
+                    drawn,
+                }) = receive.recv()
+                {
+                    // Spaced by when they are drawn: handed over earlier, they would all come
+                    // out at once.
+                    if let Some(index) = drawn {
+                        let _ = device.poll(wgpu::PollType::Wait {
+                            submission_index: Some(index),
+                            timeout: Some(Duration::from_millis(100)),
+                        });
+                    }
+                    let made = &frames.made[..made];
+                    let pictures: Vec<_> = if generated_only() && !made.is_empty() {
+                        made.iter().collect()
+                    } else {
+                        made.iter().chain([&frames.real]).collect()
+                    };
+                    let step = pace.begin(Instant::now(), pictures.len(), !by_mod);
+                    for picture in pictures {
                         // ponytail: sleep pacing; a spin for the last half millisecond
                         // if it shows uneven on some systems.
-                        let due = shown + pair.interval / 2;
-                        if let Some(wait) = due.checked_duration_since(Instant::now()) {
-                            thread::sleep(wait);
-                        }
+                        thread::sleep(pace.wait(Instant::now(), step));
+                        show(&picture.texture);
                     }
-                    show(&pair.second);
-                    let _ = give.send(pair.second);
-                    if let Some(spare) = pair.spare {
-                        let _ = give.send(spare);
-                    }
+                    let _ = give.send(frames);
                 }
             })
             .expect("spawn the frame generation present thread");
         Self {
             config: config.clone(),
+            by_mod,
             send: Some(send),
             free,
             failed,
@@ -887,6 +1165,87 @@ mod tests {
         Vertex {
             pos: pos.into(),
             ..bytemuck::Zeroable::zeroed()
+        }
+    }
+
+    /// A mod whose frames had no room leaves Horizon's own free to be made, and the other way
+    /// round; both may try again once the surface is configured.
+    #[test]
+    fn no_room_stops_only_who_was_making_frames() {
+        for by_mod in [2, 0] {
+            let mut frame_gen = FrameGen::new(true);
+            frame_gen.by_mod = by_mod;
+            frame_gen.out_of_room();
+            assert_eq!(frame_gen.mod_no_room, by_mod > 0);
+            assert_eq!(frame_gen.no_room, by_mod == 0);
+            assert!(!frame_gen.by_mod());
+            frame_gen.stop_to_configure();
+            assert!(!frame_gen.mod_no_room && !frame_gen.no_room);
+        }
+    }
+
+    /// Frames ready on time come out evenly, however many are made; a set that was ready
+    /// before its time makes the pace faster.
+    #[test]
+    fn frames_are_shown_evenly_spaced() {
+        for count in [2, 4, 6] {
+            let start = Instant::now();
+            let mut pace = Pace::new(start);
+            let real = Duration::from_millis(12);
+            let mut shown = Vec::new();
+            for i in 1..200 {
+                let mut now = start + real * i;
+                let step = pace.begin(now, count, false);
+                for _ in 0..count {
+                    now += pace.wait(now, step);
+                    shown.push(now);
+                }
+            }
+            for pair in shown[shown.len() - 60..].windows(2) {
+                let gap = (pair[1] - pair[0]).as_secs_f32() * count as f32 / real.as_secs_f32();
+                assert!((0.9..1.1).contains(&gap), "x{count}: {gap}");
+            }
+            let before = pace.period;
+            let early = pace.due - Duration::from_millis(1);
+            pace.begin(early, count, false);
+            assert!(pace.period < before);
+        }
+    }
+
+    /// Evenly spaced from the second set on. A long frame, the first one or a later one, does
+    /// not hold back those after it: they only come faster for a while, to catch up.
+    #[test]
+    fn a_long_frame_does_not_slow_the_next_ones() {
+        let real = Duration::from_millis(12);
+        let long = Duration::from_millis(200);
+        for long_at in [None, Some(1), Some(50)] {
+            let mut now = Instant::now();
+            let mut pace = Pace::new(now);
+            for i in 0..100 {
+                now += if long_at == Some(i) { long } else { real };
+                let step = pace.begin(now, 2, false);
+                if i > 0 {
+                    let gap = step.as_secs_f32() * 2.0 / real.as_secs_f32();
+                    assert!(gap < 1.4, "{long_at:?}, set {i}: {gap}");
+                    assert!(long_at.is_some() || gap > 0.9, "set {i}: {gap}");
+                }
+                pace.wait(now, step);
+                pace.wait(now, step);
+            }
+        }
+    }
+
+    /// Horizon's own made frame never waits; the real one comes half a real frame later.
+    #[test]
+    fn horizon_s_made_frame_shows_at_once() {
+        let mut now = Instant::now();
+        let mut pace = Pace::new(now);
+        pace.begin(now, 2, true);
+        for real in [12, 12, 5, 12].map(Duration::from_millis) {
+            now += real;
+            let step = pace.begin(now, 2, true);
+            assert_eq!(pace.wait(now, step), Duration::ZERO);
+            assert_eq!(pace.wait(now, step), step);
         }
     }
 

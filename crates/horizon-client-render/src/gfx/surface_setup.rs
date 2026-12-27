@@ -238,6 +238,11 @@ pub(super) async fn open_adapter(
         | oit::features(adapter)
         | super::rt::query::features(adapter, needs.rays, needs.rays_forced)
         | mesh_shader::features_for(adapter, needs.mesh_pipeline)
+        // A mod's frame generator writes the window's frames, blue first, from compute.
+        | match crate::render_slots::frame_generation::is_installed() {
+            true => adapter.features() & wgpu::Features::BGRA8UNORM_STORAGE,
+            false => wgpu::Features::empty(),
+        }
         | (adapter.features()
             & (wgpu::Features::INDIRECT_FIRST_INSTANCE
                 | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT

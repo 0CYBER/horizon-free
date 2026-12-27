@@ -124,14 +124,7 @@ impl<'a> NativeUpscale<'a> {
     /// vendor SDKs need): wgpu refuses them on an encoder that holds its own commands, so
     /// they go into an encoder of the mod's, finished and handed over here.
     pub fn insert(&mut self, buffers: impl IntoIterator<Item = wgpu::CommandBuffer>) {
-        let rest = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Horizon frame after native upscale"),
-            });
-        self.head
-            .push(std::mem::replace(self.encoder, rest).finish());
-        self.head.extend(buffers);
+        super::insert(self.device, self.encoder, self.head, buffers);
     }
 
     /// Claim this frame as upscaled into [`Self::output`]. If not called, Horizon falls back to

@@ -7,12 +7,30 @@ use glam::{DVec3, Mat4, Vec3};
 use std::sync::OnceLock;
 
 pub mod celestial_sky;
+pub mod frame_generation;
+pub use frame_generation::{FrameGenerationRequest, NativeFrameGeneration};
 pub mod upscale;
 pub use upscale::NativeUpscale;
 pub mod vulkan_device;
 pub use vulkan_device::{
     PickAdapterFn, VulkanDeviceHandles, VulkanDeviceRequest, VulkanGranted, VulkanTextureHandle,
 };
+
+/// Runs a mod's command buffers after what `encoder` recorded so far, and before what follows,
+/// which goes into a new one: `head` is what runs ahead of it.
+fn insert(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    head: &mut Vec<wgpu::CommandBuffer>,
+    buffers: impl IntoIterator<Item = wgpu::CommandBuffer>,
+) {
+    let rest = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("Horizon frame after a mod's commands"),
+    });
+    head.push(std::mem::replace(encoder, rest).finish());
+    head.extend(buffers);
+}
+
 pub struct WorldDrawn<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,

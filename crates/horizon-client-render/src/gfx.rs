@@ -6925,6 +6925,7 @@ impl Renderer {
         self.remake_depth();
         // Effects that had no room try again at the new size (#13624).
         self.frame_gen.no_room = false;
+        self.frame_gen.mod_no_room = false;
         if let Some(oit) = &mut self.oit {
             oit.no_room = false;
         }
@@ -7453,9 +7454,12 @@ impl Renderer {
     }
 
     /// Whether the motion guide is drawn: for a `[motion]` pack's post passes, or for an
-    /// upscaler that reads per-pixel motion (`Post::upscaler_wants_motion`).
+    /// upscaler (`Post::upscaler_wants_motion`) or a mod's frame generator that reads
+    /// per-pixel motion.
     fn draws_motion_guide(&self) -> bool {
-        self.executor.is_some_and(|c| c.motion) || self.world_post.upscaler_wants_motion()
+        self.executor.is_some_and(|c| c.motion)
+            || self.world_post.upscaler_wants_motion()
+            || self.frame_gen.by_mod()
     }
 
     /// Whether the layers tagged `OIT_ENTITY` (the eyes render type's, horse
@@ -7467,8 +7471,12 @@ impl Renderer {
         self.skins_entities() && !self.improved_transparency && self.pack_post.is_none()
     }
 
-    pub fn frame_generation_share(&self) -> Option<f32> {
-        self.frame_gen.made_share
+    /// The made frames for each real one while frame generation runs, and whether a mod makes
+    /// them.
+    pub fn frame_generation_share(&self) -> Option<(f32, bool)> {
+        self.frame_gen
+            .made_share
+            .map(|share| (share, self.frame_gen.by_mod()))
     }
     /// Frame generation on or off (FSR 3.1's frame interpolation).
     pub fn set_frame_generation(&mut self, on: bool) {
@@ -8421,9 +8429,7 @@ impl Renderer {
         // the title screen.
         let fg = !frame.gui_only
             && self.frame_export.is_none()
-            && self.frame_gen.on
-            && self.frame_gen.supported
-            && !(self.frame_gen.paused || self.frame_gen.refused || self.frame_gen.no_room)
+            && !(self.frame_gen.paused || self.frame_gen.refused)
             // Without HDR, the frame is the surface's format, except a native pack's float
             // frame, which draws through a readback stand-in.
             && (self.hdr.as_ref()).map_or(
@@ -8438,6 +8444,13 @@ impl Renderer {
             && (self.executor.is_none() || frame_gen::native_pack_allowed())
             && (self.surface.is_none()
                 || self.config.usage.contains(wgpu::TextureUsages::COPY_DST));
+        // A mod's frames, whatever the player's setting is, else Horizon's own. HDR's last pass
+        // and a bent world's motion are not what a mod is told it gets.
+        let config = self.surface_config();
+        let mod_can = fg && self.hdr.is_none() && frame.world_warp.is_none();
+        let by_mod = self.frame_gen.ask_mod(&self.device, &config, mod_can) > 0;
+        let own = self.frame_gen.on && self.frame_gen.supported && !self.frame_gen.no_room;
+        let fg = fg && (by_mod || own);
         // Why frame generation stayed off while the player asked for it, once per
         // condition change: a wrong-looking refusal is otherwise invisible.
         if !fg && self.frame_gen.on && self.frame_export.is_none() && !frame.title {
@@ -8483,15 +8496,19 @@ impl Renderer {
         let queued = self.queue.take_waited();
         let acquire = Instant::now();
         // Its frames and world target are made here, before the frame is drawn: without the room
-        // for them (#13624) frame generation is off until the surface is configured again.
+        // for them (#13624) whoever makes them is off until the surface is configured again.
         let fg_frames = if fg {
-            let config = self.surface_config();
             // The world target takes the frame's format: a pack's output pass draws
             // its composed picture onto it directly, and the engine's resolve does
             // the same without a pack.
             let format = self.output.frame.format;
             let (device, frame_gen) = (&self.device, &mut self.frame_gen);
-            let made = frame_targets::made(device, frame_targets::Kind::FrameGeneration, || {
+            let kind = if by_mod {
+                frame_targets::Kind::ModFrameGeneration
+            } else {
+                frame_targets::Kind::FrameGeneration
+            };
+            let made = frame_targets::made(device, kind, || {
                 let frames = frame_gen.frames(
                     device,
                     &self.queue,
@@ -8500,7 +8517,7 @@ impl Renderer {
                     &self.window,
                     &config,
                 );
-                if frames.is_some() {
+                if frames.as_ref().is_some_and(|f| !f.by_mod) {
                     frame_gen.world(device, &config, format, self.hdr.is_some());
                 }
                 frames
@@ -8514,7 +8531,9 @@ impl Renderer {
         };
         // The present thread failed: this frame acquires as without frame generation.
         let fg = fg_frames.is_some();
-        let mut fg_made = false;
+        // Horizon makes the frame between, along with this one; a mod does once it is whole.
+        let fg_own = fg_frames.as_ref().is_some_and(|f| !f.by_mod);
+        let mut fg_made = 0;
         let acquired = if fg {
             None
         } else {
@@ -8570,10 +8589,15 @@ impl Renderer {
         let size = [self.config.width, self.config.height];
         let target_texture = match (&surface_frame, &mut self.hdr) {
             (_, Some(hdr)) => hdr.frame(&self.device, size),
-            _ if let Some((real, _)) = &fg_frames => self
+            _ if let Some(frames) = &fg_frames => self
                 .readback
-                .target(&self.device, real, self.output.frame.format, false)
-                .unwrap_or_else(|| real.clone()),
+                .target(
+                    &self.device,
+                    &frames.real.texture,
+                    self.output.frame.format,
+                    false,
+                )
+                .unwrap_or_else(|| frames.real.texture.clone()),
             // A screenshot of a swapchain without COPY_SRC (OpenGL), and a float frame
             // with HDR off, draw into a texture of their own, then onto the swapchain or
             // the offscreen target.
@@ -10422,10 +10446,11 @@ impl Renderer {
         // A Horizon pack's entity stage lights the first-person hand where Horizon draws it, over
         // the finished frame (`draw_overlay`), with the stage's colour-only pipeline built in the
         // overlays' format. Only where that frame holds vanilla's gamma (no linear blend) and is
-        // the real one alone (no HDR output, no frame generation): else the hand stays Horizon's.
+        // the real one alone (no HDR output, no made frame of Horizon's): else the hand stays
+        // Horizon's.
         let stage_hand = frame.hand.len() >= 4
             && !pack_draws_hand
-            && fg_frames.is_none()
+            && !fg_own
             && self.hdr.is_none()
             && !self.output.frame.linear_light
             && (self.external.as_deref())
@@ -10558,7 +10583,7 @@ impl Renderer {
         );
         // Frame generation's made frame draws its own hand, halfway, after the others.
         let made_hand_vertex = (posed as usize + self.entity_batch.combined.len()) as i32;
-        if fg {
+        if fg_own {
             self.frame_gen
                 .halfway_hand(frame.hand, hand_view, &mut self.entity_batch.combined);
             self.frame_gen.track_entities(
@@ -13325,7 +13350,7 @@ impl Renderer {
         }
         // The `[motion]` pack's guide, at the world's size, before its post passes read it,
         // and the upscaler's per-pixel motion from it.
-        let upscale_motion = self.world_post.upscaler_wants_motion();
+        let upscale_motion = self.world_post.upscaler_wants_motion() || by_mod;
         let motion_view = match (&scaled, &mut self.motion_guide) {
             (Some((_, depth)), Some(guide)) if native_post || upscale_motion => Some(guide.draw(
                 &self.device,
@@ -13342,9 +13367,41 @@ impl Renderer {
             )),
             _ => None,
         };
+        let reproject = by_mod
+            .then(|| (self.frame_gen).camera_motion(view_proj, frame.camera, None))
+            .flatten()
+            .filter(|_| !self.world_post.has_camera_cut())
+            .map(|(reproject, _)| reproject);
         if upscale_motion && let Some(guide) = &motion_view {
-            (self.world_post).resolve_motion(&self.device, &self.queue, &mut encoder, guide);
+            (self.world_post).resolve_motion(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                guide,
+                reproject,
+            );
         }
+        self.frame_gen.mod_input = (scaled.as_ref().filter(|_| by_mod))
+            .zip(self.world_post.motion())
+            .map(
+                |((_, depth), motion)| native_render::frame_generation::World {
+                    depth: depth.clone(),
+                    motion: motion.clone(),
+                    render_size: self.world_post.size().unwrap_or(size),
+                    projection: world_projection(
+                        frame.fov_degrees,
+                        size[0] as f32 / size[1] as f32,
+                        frame.depth_far,
+                    ),
+                    view_proj,
+                    camera: frame.camera,
+                    reproject,
+                    jitter_clip: self.world_post.jitter_clip(),
+                    near: NEAR_PLANE,
+                    far: frame.depth_far,
+                    fov_y: frame.fov_degrees.to_radians(),
+                },
+            );
         if let Some((color, depth)) = &scaled
             && pack_post
             && let Some((dimension, Some(mut post))) = self.pack_post.take()
@@ -13665,7 +13722,7 @@ impl Renderer {
             }
         } else if let Some((color, depth)) = &scaled
             && native_post
-            && fg_frames.is_none() // frame generation's branch runs the chain itself
+            && !fg_own // frame generation's branch runs the chain itself
             && self.external.is_some()
         {
             self.run_native_post(
@@ -13714,7 +13771,9 @@ impl Renderer {
                 screen: &view_target,
                 resolved: resolved.as_ref(),
             });
-        } else if let (Some((_, generated)), Some((color, depth))) = (&fg_frames, &scaled) {
+        } else if let (Some(frames), Some((color, depth))) =
+            (fg_frames.as_ref().filter(|_| fg_own), &scaled)
+        {
             // Frame generation owns this frame; the branch above (the ordinary native
             // one) is skipped for it. A native pack's post chain runs here as without
             // frame generation, and its output is composed by draw_generated: onto the
@@ -13754,8 +13813,10 @@ impl Renderer {
                 hand_drawn: !pack_draws_hand,
                 hand_view_proj,
             };
-            let onto = (&view_target, &target_texture, generated);
-            fg_made = self.draw_generated(&mut encoder, frame, &camera, &overlay, onto);
+            let onto = (&view_target, &target_texture, &frames.made[0]);
+            fg_made = self
+                .draw_generated(&mut encoder, frame, &camera, &overlay, onto)
+                .into();
         } else if scaled.is_some() {
             self.world_post.finish(
                 &self.device,
@@ -13817,7 +13878,10 @@ impl Renderer {
             hand_quads: hand_quads
                 * u32::from(!pack_draws_hand && !hand_in_world && !scene_hand_drawn),
             stage_hand: stage_hand && !hand_in_world && !scene_hand_drawn,
-            first_hand_vertex: match fg_made && frame_gen::generated_only() && self.hdr.is_some() {
+            first_hand_vertex: match fg_made > 0
+                && frame_gen::generated_only()
+                && self.hdr.is_some()
+            {
                 true => made_hand_vertex,
                 false => ((world_quads + additive_quads) * 4) as i32,
             },
@@ -13866,13 +13930,14 @@ impl Renderer {
             surface_frame,
             reconfigure,
             fg_frames,
-            fg_made,
+            mut fg_made,
             checks,
             backstop,
             started,
             mut laps,
             world,
         } = present;
+        let by_mod = fg_frames.as_ref().filter(|f| f.by_mod);
         // A 0.2 pack in SDR: its picture finishes on 8 bits before the hand, the camera overlays
         // and the HUD draw over it (`overlay_format`). With frame generation the finish lands
         // on its real frame, whose format is the surface's.
@@ -13880,7 +13945,7 @@ impl Renderer {
             .then(|| {
                 let image = surface_frame.as_ref().map(|f| &f.texture);
                 image
-                    .or(fg_frames.as_ref().map(|f| &f.0))
+                    .or(fg_frames.as_ref().map(|f| &f.real.texture))
                     .or(self.offscreen.as_ref())
             })
             .flatten()
@@ -13899,8 +13964,14 @@ impl Renderer {
             }
             None => (target_texture, view_target, self.output.frame.format),
         };
+        if let Some(frames) = by_mod {
+            (self.frame_gen).keep_world(&mut encoder, &frames.real.texture);
+        }
         let readback =
             self.draw_overlay(&mut encoder, frame, &view_target, &target_texture, &overlay);
+        if let Some(frames) = by_mod {
+            fg_made = self.generate_by_mod(&mut encoder, frames);
+        }
         if let Some(world) = &world {
             if world.culling
                 && let Some(cull) = &mut self.cull
@@ -13928,7 +13999,7 @@ impl Renderer {
             .unwrap_or_else(|| target_texture.clone());
         // Under `HORIZON_FRAMEGEN_DEBUG=generated` a screenshot is the made frame.
         let shown_texture = match &fg_frames {
-            Some((_, generated)) if fg_made && frame_gen::generated_only() => generated,
+            Some(frames) if fg_made > 0 && frame_gen::generated_only() => &frames.made[0].texture,
             _ => &sdr_texture,
         };
         let readback = readback.or_else(|| {
@@ -13961,7 +14032,7 @@ impl Renderer {
         let shown = shown.or(fg_frames
             .as_ref()
             .filter(|_| self.surface.is_some())
-            .map(|f| &f.0));
+            .map(|f| &f.real.texture));
         match (&self.hdr, shown) {
             (Some(hdr), Some(texture)) => hdr.present_staged(
                 &mut self.uploads,
@@ -14229,8 +14300,8 @@ impl Renderer {
             if reconfigure {
                 self.configure_surface();
             }
-        } else if let Some((real, generated)) = fg_frames {
-            self.present_generated(real, generated, fg_made);
+        } else if let Some(frames) = fg_frames {
+            self.present_generated(frames, fg_made, submission.clone());
         }
         if self.surface.is_none() || self.unpaced() {
             // No swapchain paces these frames: keep two on the GPU at most.
@@ -14874,8 +14945,8 @@ struct PresentFrame<'frame, 'data> {
     copies: Option<wgpu::CommandBuffer>,
     surface_frame: Option<wgpu::SurfaceTexture>,
     reconfigure: bool,
-    fg_frames: Option<(wgpu::Texture, wgpu::Texture)>,
-    fg_made: bool,
+    fg_frames: Option<frame_gen::Frames>,
+    fg_made: usize,
     checks: Option<GpuChecks>,
     backstop: Option<GpuChecks>,
     started: Instant,

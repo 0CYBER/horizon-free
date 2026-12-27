@@ -106,6 +106,10 @@ name = "block_instances_slots"
 path = "tests/block_instances_slots.rs"
 
 [[test]]
+name = "frame_generation_slot"
+path = "tests/frame_generation_slot.rs"
+
+[[test]]
 name = "upscale_slot"
 path = "tests/upscale_slot.rs"
 

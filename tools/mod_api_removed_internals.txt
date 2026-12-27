@@ -1007,6 +1007,8 @@ horizon_client::game::commands::items::SlotCandidate::limit  #28931
 # A crafter fires `trigger_recipe_crafted`, the player's own path, and `advancements::recipe_crafted` tests it.
 horizon_client::game::machines::crafter::Game<'_>::trigger_crafter_recipe_crafted  kind=method  #28909
 horizon_client::game::machines::crafter::recipe_matches  #28909
+# The present thread takes sets of frames, a mod's or Horizon's own, instead of a pair.
+horizon_client_render::gfx::frame_gen::Pair  #29315
 # The table a kill rolls comes from the body itself, so a roll no longer names its kind.
 horizon_client::game::loot_rolls::KillRoll<'_>::kind  #29142
 # A shown recipe resolves its stacks and wells page by page, so Shown keeps counts and a cache instead.

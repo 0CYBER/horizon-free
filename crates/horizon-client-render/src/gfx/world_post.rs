@@ -1259,16 +1259,36 @@ impl Post {
         self.motion_field = None;
     }
 
-    /// Writes this frame's per-pixel motion from the motion `guide`, for `UpscaleFrame::motion_field`.
+    /// What a mod runs ahead of the rest of the frame (`take_head`).
+    pub(super) fn head(&mut self) -> &mut Vec<wgpu::CommandBuffer> {
+        self.head
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// This frame's per-pixel motion, where `resolve_motion` wrote it.
+    pub(super) fn motion(&self) -> Option<&wgpu::TextureView> {
+        self.motion.as_ref()
+    }
+
+    /// Writes this frame's per-pixel motion from the motion `guide`, for `UpscaleFrame::motion_field`
+    /// and a mod's frame generator. `reproject`: this frame's unjittered clip space to the last
+    /// one's, where TAA is off and keeps none.
     pub(super) fn resolve_motion(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         guide: &wgpu::TextureView,
+        reproject: Option<Mat4>,
     ) {
+        let jitter = self.jitter_clip();
         let Some(target) = &self.target else { return };
-        let jitter = [self.taa_this_frame.jitter[0], self.taa_this_frame.jitter[1]];
+        let reproject = if self.taa_on {
+            self.taa_this_frame.reproject
+        } else {
+            reproject.unwrap_or_default().to_cols_array_2d()
+        };
         let field = self
             .motion_field
             .get_or_insert_with(|| super::motion_field::MotionField::new(device));
@@ -1280,7 +1300,7 @@ impl Post {
                 guide,
                 depth: &target.depth,
                 size: target.size,
-                reproject: self.taa_this_frame.reproject,
+                reproject,
                 jitter,
             },
         ));

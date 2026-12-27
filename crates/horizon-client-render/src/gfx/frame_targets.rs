@@ -23,6 +23,7 @@ pub(crate) enum Kind {
     Transparency,
     Visibility,
     FrameGeneration,
+    ModFrameGeneration,
     ShadowDraws,
     Buffers,
     SceneDepth,
@@ -42,6 +43,9 @@ impl Kind {
             Kind::Transparency => "Improved Transparency is off until the window's size changes",
             Kind::Visibility => "solid terrain draws without the visibility buffer",
             Kind::FrameGeneration => "frame generation is off until the window's size changes",
+            Kind::ModFrameGeneration => {
+                "a mod's frame generation is off until the window's size changes"
+            }
             Kind::ShadowDraws => {
                 "a shader pack's shadow map takes its solid terrain from the flat list until there \
                  is room for its indirect draws"
@@ -203,8 +207,8 @@ pub(super) struct Abandoned {
     /// The section copies staged before the frame.
     pub copies: Option<wgpu::CommandBuffer>,
     pub surface: Option<wgpu::SurfaceTexture>,
-    /// Frame generation's pair, taken from its present thread.
-    pub generated: Option<(wgpu::Texture, wgpu::Texture)>,
+    /// Frame generation's frames, taken from its present thread.
+    pub generated: Option<super::frame_gen::Frames>,
     /// A screenshot the frame took, asked for again.
     pub screenshot: Option<super::ScreenshotRequest>,
     /// The frame's own scopes, still open: read first, and where they caught running out of
@@ -220,7 +224,7 @@ impl Abandoned {
         encoder: wgpu::CommandEncoder,
         copies: Option<wgpu::CommandBuffer>,
         surface: Option<wgpu::SurfaceTexture>,
-        generated: Option<(wgpu::Texture, wgpu::Texture)>,
+        generated: Option<super::frame_gen::Frames>,
         backstop: Option<super::GpuChecks>,
     ) -> Self {
         Self {

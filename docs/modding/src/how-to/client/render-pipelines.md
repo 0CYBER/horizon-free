@@ -453,6 +453,56 @@ the terrain). A registration with `writes_depth` and
 `WorldDepth::ThroughWalls` is logged with its mod and dropped, and a file whose
 `pipeline_fragment` returns a colour is refused with a note naming `PipelineSurface`.
 
+## Frame generation
+
+A native mod can make the frames shown between two real ones, with a vendor's library or shaders of its
+own. Horizon keeps the window, the pace and the count; the mod only fills pictures. It replaces two
+functions of `mod_render::render`, both or neither:
+
+- `native_frame_generation_request` runs at the start of each frame. `FrameGenerationRequest::make(n)`
+  asks for `n` frames before this one, up to `MAX_MADE_FRAMES`; the count may change from frame to frame.
+  Not calling it (or `make(0)`) costs nothing: the frame goes to the window directly, and the player's own
+  Frame Generation setting applies as without the mod.
+- `native_frame_generation` runs once the frame is drawn, hand and HUD included. It writes every one of
+  `NativeFrameGeneration::made`, in the order they are shown, then calls `mark_handled()`.
+
+Where a mod asks for frames, Horizon's own generator neither runs nor allocates anything. Without the
+video memory for them, the mod is not asked again until the window's size or output changes, and the
+player's own setting applies meanwhile.
+
+| `NativeFrameGeneration` | |
+| --- | --- |
+| `frame`, `world` | the finished frame, and the same before the hand, screen effects and HUD; `size`, 8 bits, gamma-encoded |
+| `depth`, `motion` | the world's depth (reversed-Z) and per-pixel motion to the last frame, entities included; `render_size` |
+| `made` | the pictures to write, as many as asked for; storage textures where the device can |
+| `projection`, `view_proj`, `reproject`, `camera`, `near`, `far`, `fov_y` | the camera, without jitter |
+| `jitter_clip` | the jitter this frame was drawn with, zero without TAA |
+| `reset` | nothing links this frame to the last: start a new history; what is made is not shown |
+
+Record commands into `encoder`. Raw backend commands go in an encoder of the mod's own, handed over with
+`insert`; never call `queue.submit`. The views stay alive until the graphics card is done with the frame.
+Nothing is asked on the title screen, over a menu that blurs the world, under a `shaders/` pack's own
+post passes, with HDR output, or while a mod bends the world.
+
+```rust,ignore
+fn request(ask: &mut FrameGenerationRequest<'_>) {
+    ask.make(1);
+}
+
+fn generate(frame: &mut NativeFrameGeneration<'_>) {
+    // The simplest generator: the finished frame, shown twice.
+    frame.encoder.copy_texture_to_texture(
+        frame.frame.texture().as_image_copy(),
+        frame.made[0].texture().as_image_copy(),
+        frame.made[0].texture().size(),
+    );
+    frame.mark_handled();
+}
+```
+
+`HORIZON_FRAMEGEN_DEBUG=generated` shows and screenshots only the made frames. F3 adds the frames reaching
+the screen to its first line, and `horizon-ctl` GPU times include the mod's work.
+
 ## Celestial sky geometry
 
 Native mods can inject into `mod_render::render::celestial_sky` to add a backdrop such as a nebula
