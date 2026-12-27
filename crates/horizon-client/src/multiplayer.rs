@@ -1354,7 +1354,8 @@ impl Screen {
                     true,
                 );
                 if *save_error {
-                    centered(batch, &save_failure_message(), 34.0, crate::text::RED);
+                    // In the header, under the title: the list starts right below it.
+                    centered(batch, &save_failure_message(), 22.0, rgba(255, 85, 85, 255));
                 }
                 let games = lan.games();
                 let (top, bottom, left) = list_area(w, h);
@@ -1648,7 +1649,7 @@ impl Screen {
                     u32::MAX,
                 );
                 if *save_error {
-                    centered(batch, &save_failure_message(), 34.0, crate::text::RED);
+                    centered(batch, &save_failure_message(), 34.0, rgba(255, 85, 85, 255));
                 }
                 // ManageServerScreen: labels at 53 and 94, boxes at 66 and 106.
                 Self::field(
