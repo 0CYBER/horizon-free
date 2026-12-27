@@ -798,7 +798,7 @@ pub fn effect_index(key: EffectKey) -> Option<usize> {
 
 /// Canonical diagnostic name, unavailable until the process effect registry is resolved.
 pub fn effect_id(key: EffectKey) -> Option<&'static str> {
-    Some(&crate::parts::resolved_effects().get()?.names.entries[key.0 as usize].id)
+    crate::parts::resolved_effects().get()?.names.id(key.0)
 }
 
 /// Canonical diagnostic name of a trusted, load-owned slot, independent of world resolution.
@@ -1274,6 +1274,8 @@ mod tests {
             resolve_effects(["fixture:beta", "fixture:alpha"], index).unwrap();
             assert_eq!(effect_key("fixture:alpha"), Some(alpha));
             assert_eq!(effect_index(alpha), Some(0));
+            assert_eq!(effect_id(alpha), Some("fixture:alpha"));
+            assert_eq!(effect_id(EffectKey(u32::MAX)), None);
             let errors =
                 resolve_effects(["fixture:alpha", "fixture:beta", "fixture:gamma"], index)
                     .unwrap_err();
