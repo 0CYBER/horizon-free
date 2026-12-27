@@ -61,6 +61,11 @@ def load_average():
     return getloadavg() if getloadavg is not None else None
 
 
+def peak_rss_kib(ru_maxrss):
+    """`getrusage`'s `ru_maxrss` in KiB: macOS reports it in bytes, Linux in KiB."""
+    return ru_maxrss // 1024 if sys.platform == "darwin" else ru_maxrss
+
+
 def run(binary, resources, mode):
     # Drain both streams to seekable files, never to an undrained PIPE: a child
     # that writes more than a pipe buffer to stderr would block forever while
@@ -90,7 +95,7 @@ def run(binary, resources, mode):
     }
     if usage is not None:
         measurements["cpu_ms"] = _derived((usage.ru_utime + usage.ru_stime) * 1000.0, "cpu_ms", binary, mode)
-        measurements["peak_rss_kib"] = _derived(usage.ru_maxrss, "peak_rss_kib", binary, mode)
+        measurements["peak_rss_kib"] = _derived(peak_rss_kib(usage.ru_maxrss), "peak_rss_kib", binary, mode)
     for field in ("behaviour_json_ms", "facts_ms", "behaviours_ms", "post_rss_kib"):
         if field in fields:
             measurements[field] = _measurement(fields, field, binary, mode)

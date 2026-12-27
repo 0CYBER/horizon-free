@@ -93,6 +93,29 @@ class HostFallbackTests(unittest.TestCase):
         self.assertIn("FATAL_DIAGNOSTIC", str(raised.exception))
 
 
+class PeakRssUnitTests(unittest.TestCase):
+    """`ru_maxrss` is bytes on macOS and KiB on Linux; the report is KiB on both (#29905)."""
+
+    def run_with_peak(self, platform, ru_maxrss):
+        class FakePopen:
+            def __init__(self, argv, stdout=None, stderr=None):
+                self.pid = 4242
+                self.returncode = None
+                stdout.write("phase_ms=1.5\ntotal_ms=3.25\n")
+                stdout.flush()
+
+        usage = mock.Mock(ru_utime=0.5, ru_stime=0.25, ru_maxrss=ru_maxrss)
+        with mock.patch.object(os, "wait4", lambda pid, options: (pid, 0, usage), create=True), \
+                mock.patch.object(os, "waitstatus_to_exitcode", lambda status: 0, create=True), \
+                mock.patch.object(profile.sys, "platform", platform), \
+                mock.patch.object(profile.subprocess, "Popen", FakePopen):
+            return profile.run(Path("fixture"), Path("resources"), "deferred")["peak_rss_kib"]
+
+    def test_the_same_64_mib_peak_reads_as_65536_kib_on_macos_and_linux(self):
+        self.assertEqual(self.run_with_peak("darwin", 64 * 1024 * 1024), 65536)
+        self.assertEqual(self.run_with_peak("linux", 64 * 1024), 65536)
+
+
 SENTINEL = "SENTINEL_REPORT_MUST_NOT_CHANGE\n"
 
 

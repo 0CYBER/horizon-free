@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import statistics
 import subprocess
+import sys
 import tempfile
 
 
@@ -29,6 +30,11 @@ def parse_row(text):
         except ValueError as error:
             raise ValueError(f"cannot parse {key}={value!r} in benchmark output: {text!r}") from error
     return row
+
+
+def peak_rss_kib(ru_maxrss):
+    """`getrusage`'s `ru_maxrss` in KiB: macOS reports it in bytes, Linux in KiB."""
+    return ru_maxrss // 1024 if sys.platform == "darwin" else ru_maxrss
 
 
 def summarize(rows):
@@ -61,7 +67,7 @@ def main():
                     if process.returncode:
                         raise subprocess.CalledProcessError(process.returncode, command, text)
             row = parse_row(text)
-            row["peak_rss_kib"] = usage.ru_maxrss
+            row["peak_rss_kib"] = peak_rss_kib(usage.ru_maxrss)
             print(json.dumps({"iteration": iteration, "label": label, **row}), flush=True)
             if iteration >= 2:
                 samples[label].append(row)

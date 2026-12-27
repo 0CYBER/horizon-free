@@ -1,5 +1,6 @@
 """model_library_bench keeps every numeric metric the binaries actually printed."""
 import unittest
+from unittest import mock
 
 from tools import model_library_bench as bench
 
@@ -25,3 +26,11 @@ class SummarizeTests(unittest.TestCase):
     def test_a_metric_absent_from_a_later_sample_does_not_abort(self):
         result = bench.summarize([{"a": 1.0, "b": 2.0}, {"a": 3.0}])
         self.assertEqual(result["b"]["samples"], [2.0])
+
+
+class PeakRssTests(unittest.TestCase):
+    def test_macos_bytes_and_linux_kib_report_the_same_peak_in_kib(self):
+        with mock.patch.object(bench.sys, "platform", "darwin"):
+            self.assertEqual(bench.peak_rss_kib(64 * 1024 * 1024), 65536)
+        with mock.patch.object(bench.sys, "platform", "linux"):
+            self.assertEqual(bench.peak_rss_kib(64 * 1024), 65536)
