@@ -349,6 +349,17 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
                 .thread_name(|i| format!("tick-helper-{i}"))
                 .start_handler(|_| {
                     horizon_threads::behind_server();
+                    // Windows runs a thread below normal only when none at normal wants the
+                    // core, and a frame that shares a crowd ([`share_crowd`]) waits for its
+                    // helpers: there they stand level with the render thread. A run that turns
+                    // the sharing off for a comparison keeps them as they were.
+                    if cfg!(windows)
+                        && frame_threads() == CROWD_THREADS
+                        && !crate::par::serial_frame()
+                        && forced().is_none()
+                    {
+                        horizon_threads::unfavour_current();
+                    }
                     horizon_threads::release_if_asked();
                 })
                 .build()
@@ -435,8 +446,9 @@ fn share_out_on(
 /// workers. The one exception is a large crowd ([`share_crowd`]).
 const FRAME_MIN_THREADS: usize = 5;
 
-/// The hardware threads on which a large crowd's posing is still shared, on Linux only: it was
-/// measured there, and only there do the helpers run at the chunk workers' priority anyway.
+/// The hardware threads on which a large crowd's posing is still shared, on Linux and Windows
+/// only. The limits below were measured on Linux; Windows takes them over unmeasured, with its
+/// helpers at normal priority ([`try_pool`]).
 const CROWD_THREADS: usize = 4;
 /// The fewest mobs worth sharing on [`CROWD_THREADS`]: with 300, waiting for a helper that lost
 /// its core cost the slowest frames more than sharing saved; with 600 it didn't.
@@ -567,7 +579,7 @@ impl FrameGate {
     /// Whether a large crowd may be shared on a machine whose frames are otherwise serial. The
     /// helpers keep their priority ([`Self::open`] stays false).
     fn crowd(self) -> bool {
-        cfg!(target_os = "linux")
+        cfg!(any(target_os = "linux", windows))
             && self.frames
             && !self.serial_frame
             && self.forced.is_none()
@@ -1218,12 +1230,12 @@ mod tests {
         }
     }
 
-    /// Four threads share a large crowd on Linux, and nothing else: not on two or three threads,
-    /// not where frames share anyway, and not while anything else closes the gate.
+    /// Four threads share a large crowd on Linux and Windows, and nothing else: not on two or
+    /// three threads, not where frames share anyway, and not while anything else closes the gate.
     #[test]
     fn only_four_threads_share_a_crowd() {
         let four = FrameGate { threads: 4, ..OPEN };
-        assert_eq!(four.crowd(), cfg!(target_os = "linux"));
+        assert_eq!(four.crowd(), cfg!(any(target_os = "linux", windows)));
         assert!(!four.open(), "other loops stay serial");
         for threads in [1, 2, 3, 5, 16] {
             assert!(!FrameGate { threads, ..OPEN }.crowd(), "{threads} threads");
