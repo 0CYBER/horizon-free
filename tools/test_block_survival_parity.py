@@ -213,8 +213,8 @@ def main():
     def run(command,name):
         with (build/(name+'.log')).open('w',encoding='utf-8') as log:subprocess.run(list(map(str,command)),cwd=lab.ROOT,check=True,stdout=log,stderr=subprocess.STDOUT,timeout=3600)
     dependency_path=os.pathsep.join(map(str,libraries))
-    def java(side,mode,path):
-        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaBlockSurvivalOracle',mode,path],side+'-'+mode)
+    def java(side,mode,path,*args):
+        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaBlockSurvivalOracle',mode,path,*args],side+'-'+mode)
     if checkpoint is None:
         checkpoint_path.unlink(missing_ok=True)
         tags=worldgen.tag_resources(jars['server'])
@@ -231,9 +231,10 @@ def main():
         if len(definitions)!=len(facts['defaults']):raise ValueError('incomplete pinned survival definitions')
         (build/'survival-rules.json').write_text(json.dumps(definitions,separators=(',',':')))
         inputs=build/'inputs.txt';fixture_count=0
+        encode = json.JSONEncoder(separators=(',', ':')).encode
         with inputs.open('w',encoding='utf-8') as output:
             for fixture in corpus(facts,definitions):
-                output.write(json.dumps(fixture,separators=(',',':'))+'\n');fixture_count+=1
+                output.write(encode(fixture)+'\n');fixture_count+=1
         fixture_paths=[inputs,build/'survival-extra-definitions.json',build/'fluid-tags.json',build/'survival-placement-classes.json',build/'survival-support-tags.json',build/'facts.json',build/'survival-classes.json',build/'survival-rules.json',build/'tags.json',build/'block-registry.nbt',build/'cached-collision.nbt',build/'block-properties.nbt',build/'cached-support.nbt']
         tested_fixtures=base.source_hashes(fixture_paths)
         run(['cargo','build','--profile','fast','-p','horizon-world','--example','world_probe'],'compile-rust')
@@ -254,7 +255,7 @@ def main():
     stage('rust',lambda:run([checkpoint['binary'],'block_survival_fixture',build],'rust'))
     references=[]
     for side,jar in jars.items():
-        stage(side,lambda:java(side,side,build))
+        stage(side,lambda:java(side,side,build,checkpoint['counts']['fixtures']))
         reference=build/f'{side}.txt';matched=base.compare(reference,build/'rust.txt',context=5)
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} block-survival output lines match Rust',flush=True)

@@ -17,7 +17,10 @@ import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.state.*;
 /** Native survival calls over changing neighbor states and independent query failures. */
 public final class VanillaBlockSurvivalOracle {
- private static final class Stop extends RuntimeException {}
+ // Injected read failures are part of the corpus. No stack trace is inspected.
+ private static final class Stop extends RuntimeException {
+  Stop() { super(null, null, false, false); }
+ }
  private static Class<?> declaring(Class<?> type,String name,Class<?>... parameters) {
   while(type!=null){try{type.getDeclaredMethod(name,parameters);return type;}catch(NoSuchMethodException e){type=type.getSuperclass();}}
   return null;
@@ -71,9 +74,14 @@ public final class VanillaBlockSurvivalOracle {
   var allocator=Class.forName("sun.misc.Unsafe");var access=allocator.getDeclaredField("theUnsafe");access.setAccessible(true);var unsafe=access.get(null);var allocate=allocator.getMethod("allocateInstance",Class.class);
   var oldProgress=ShulkerBoxBlockEntity.class.getDeclaredField("progressOld");oldProgress.setAccessible(true);var progress=ShulkerBoxBlockEntity.class.getDeclaredField("progress");progress.setAccessible(true);
   var animation=ShulkerBoxBlockEntity.class.getDeclaredField("animationStatus");animation.setAccessible(true);
-  try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var inputs=Files.lines(dir.resolve("inputs.txt"))) {
-   for(var line:(Iterable<String>)inputs::iterator){
-    var f=JsonParser.parseString(line).getAsJsonObject();var candidate=Block.stateById(f.get("state").getAsInt());var xyz=f.getAsJsonArray("position");var p=new BlockPos(xyz.get(0).getAsInt(),xyz.get(1).getAsInt(),xyz.get(2).getAsInt());var neighbors=f.getAsJsonArray("neighbors");int[] reads={0},entities={0},lights={0},fluids={0};
+  try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var inputs=Files.newBufferedReader(dir.resolve("inputs.txt"))) {
+   // One Gson reader for the whole sequence of JSON objects. Both sides must read every fixture.
+   var fixtures = new JsonStreamParser(inputs);
+   int countRead = 0;
+   while (fixtures.hasNext()) {
+    countRead++;
+    var f=fixtures.next().getAsJsonObject();
+    var candidate=Block.stateById(f.get("state").getAsInt());var xyz=f.getAsJsonArray("position");var p=new BlockPos(xyz.get(0).getAsInt(),xyz.get(1).getAsInt(),xyz.get(2).getAsInt());var neighbors=f.getAsJsonArray("neighbors");int[] reads={0},entities={0},lights={0},fluids={0};
     Object entity=null;String mode=f.get("entity").getAsString();if(!mode.equals("none")){entity=allocate.invoke(unsafe,ShulkerBoxBlockEntity.class);Object status=null;for(var value:animation.getType().getEnumConstants())if(((Enum<?>)value).name().equals(mode.toUpperCase(java.util.Locale.ROOT)))status=value;if(status==null)throw new AssertionError(mode);animation.set(entity,status);}if(entity!=null && f.has("shulker_progress")){var data=f.getAsJsonArray("shulker_progress");oldProgress.setFloat(entity,Float.intBitsToFloat(Integer.parseUnsignedInt(data.get(0).getAsString(),16)));progress.setFloat(entity,Float.intBitsToFloat(Integer.parseUnsignedInt(data.get(1).getAsString(),16)));}Object selected=entity;
     var world=(LevelReader)Proxy.newProxyInstance(LevelReader.class.getClassLoader(),new Class<?>[]{LevelReader.class},(proxy,method,values)->{
      if(method.getName().equals("getFluidState")){var at=(BlockPos)values[0];out.println("fluid "+at.getX()+" "+at.getY()+" "+at.getZ());int count=fluids[0]++;if(count==(f.has("fluid_fail")?f.get("fluid_fail").getAsInt():-1))throw new Stop();var states=f.has("fluid_states")?f.getAsJsonArray("fluid_states"):neighbors;return Block.stateById(states.get(count%states.size()).getAsInt()).getFluidState();}
@@ -86,6 +94,7 @@ public final class VanillaBlockSurvivalOracle {
     try{out.println("survive "+candidate.canSurvive(world,p));}catch(Stop error){out.println("survive error");}
     out.println("counts "+reads[0]+" "+entities[0]+" "+lights[0]+" "+fluids[0]);
    }
+   if (args.length > 2 && countRead != Integer.parseInt(args[2])) throw new AssertionError("Read " + countRead + " fixtures");
   }
  }
 }

@@ -15,6 +15,7 @@ outputs that changed after every tick, the tick the step ended on, and a hash of
 fixture can't drive yet (analog levels, lecterns, bare wire) are listed as unsupported.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -26,8 +27,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 try:
-    from . import lab, lra_schem, parity_shard, test_rust_parity as base
+    from . import file_lock, lab, lra_schem, parity_shard, test_rust_parity as base
 except ImportError:
+    import file_lock
     import lab
     import lra_schem
     import parity_shard
@@ -58,32 +60,47 @@ def load_catalog():
 def fetch_schematics(entries):
     """Each entry's schematic at COMMIT, under DATA/schematics; all of them checked against SCHEMATICS_SHA256."""
     root = DATA / 'schematics'
-    sums = {}
+    paths = set()
     for entry in entries:
         rel = entry.get('schematic')
         if not rel or entry['status'] == 'no_schematic':
             continue
         if '..' in Path(rel).parts or rel.startswith('/'):
             raise ValueError(f'bad schematic path {rel}')
+        paths.add(rel)
+
+    def fetch(rel):
         path = root / rel
-        if not path.exists():
-            url = f'https://raw.githubusercontent.com/{ARCHIVE}/{COMMIT}/' + urllib.parse.quote(rel)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            request = urllib.request.Request(url, headers={'User-Agent': 'horizon/0.1'})
-            for attempt in range(6):
-                try:
-                    with urllib.request.urlopen(request, timeout=120) as response:
-                        data = response.read()
-                    break
-                except OSError:  # GitHub's file server now and then refuses one request with a 503
-                    if attempt == 5:
-                        raise
-                    time.sleep(2 ** attempt)
-            # The shards download into the same folder at once: each writes its own part file.
-            part = path.with_name(f'{path.name}.{os.getpid()}.part')
-            part.write_bytes(data)
-            part.replace(path)
-        sums[rel] = lab.digest(path, 'sha256')
+        url = f'https://raw.githubusercontent.com/{ARCHIVE}/{COMMIT}/' + urllib.parse.quote(rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        request = urllib.request.Request(url, headers={'User-Agent': 'horizon/0.1'})
+        for attempt in range(6):
+            try:
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    data = response.read()
+                break
+            except OSError:  # GitHub's file server now and then refuses one request with a 503
+                if attempt == 5:
+                    raise
+                time.sleep(2 ** attempt)
+        part = path.with_name(f'{path.name}.{os.getpid()}.part')
+        part.write_bytes(data)
+        part.replace(path)
+
+    # Shards on one runner share the downloads. Every shard still verifies the full set.
+    root.mkdir(parents=True, exist_ok=True)
+    with (DATA / 'download.lock').open('a') as lock:
+        file_lock.lock(lock)
+        missing = [rel for rel in sorted(paths) if not (root / rel).exists()]
+        if missing:
+            pool = ThreadPoolExecutor(max_workers=4)
+            try:
+                for download in as_completed([pool.submit(fetch, rel) for rel in missing]):
+                    download.result()
+            finally:
+                # A failed fetch should only wait for the other in-flight writes before unlocking.
+                pool.shutdown(cancel_futures=True)
+    sums = {rel: lab.digest(root / rel, 'sha256') for rel in paths}
     listing = ''.join(f'{rel} {sums[rel]}\n' for rel in sorted(sums))
     combined = hashlib.sha256(listing.encode()).hexdigest()
     if combined != SCHEMATICS_SHA256:
