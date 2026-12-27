@@ -5016,42 +5016,58 @@ mod waterlogged_bottle_tests;
 mod cloud_dose_order_tests;
 
 #[cfg(test)]
+fn with_effect_game(group: i32, command: Option<&str>, test: impl FnOnce(&mut Game<'_>)) {
+    use horizon_client::{chunk::Chunk, motion::PlayerMotion};
+    use horizon_core::position::ChunkPos;
+    use std::sync::Arc;
+
+    let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
+            .join(format!("h{group}-{:?}", std::thread::current().id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    game.block_ticks
+        .add_empty_chunk(ChunkPos::new(0, 0))
+        .unwrap();
+    assert!(game.run_command("forceload add 0 0"));
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 200.0, 2.5)).unwrap());
+    game.creative = true;
+    if let Some(command) = command {
+        assert!(game.run_command(command));
+    }
+    game.load_ticking_neighbourhood(0, 0);
+    test(&mut game);
+}
+
+#[cfg(test)]
+fn effect_pig(game: &Game<'_>, group: i32, n: i32) -> usize {
+    let i: Vec<usize> = (0..game.mobs.len())
+        .filter(|&i| game.persist.uuid_of(game.mobs[i].id) == Some([group, 0, 0, n]))
+        .collect();
+    assert_eq!(i.len(), 1, "one live pig with UUID {n}");
+    i[0]
+}
+
+#[cfg(test)]
 mod mob_absorption_max_tests {
     use crate::game::Game;
     use horizon_client::effects::EffectInstance;
     use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-    use horizon_core::{geometry::Vec3, position::ChunkPos};
+    use horizon_core::geometry::Vec3;
     use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        crate::game::resource_load::integrated_test_game!(
-            game,
-            root,
-            std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h203-{:?}", std::thread::current().id()))
-        );
-        game.build_registries();
-        game.set_allow_commands(true);
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.block_ticks
-            .add_empty_chunk(ChunkPos::new(0, 0))
-            .unwrap();
-        assert!(game.run_command("forceload add 0 0"));
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 200.0, 2.5)).unwrap());
-        game.creative = true;
-        assert!(game.run_command("scoreboard objectives add h203 dummy"));
-        game.load_ticking_neighbourhood(0, 0);
-        test(&mut game);
+        super::with_effect_game(203, Some("scoreboard objectives add h203 dummy"), test);
     }
     fn pig(game: &Game<'_>, n: i32) -> usize {
-        let i: Vec<usize> = (0..game.mobs.len())
-            .filter(|&i| game.persist.uuid_of(game.mobs[i].id) == Some([203, 0, 0, n]))
-            .collect();
-        assert_eq!(i.len(), 1, "one live pig with UUID {n}");
-        i[0]
+        super::effect_pig(game, 203, n)
     }
     /// `/attribute ... max_absorption get`, read back through a score.
     fn max_absorption(game: &mut Game<'_>, tag: &str) -> i32 {
@@ -5319,38 +5335,12 @@ mod mob_absorption_max_tests {
 #[cfg(test)]
 mod mob_health_boost_tests {
     use crate::game::Game;
-    use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-    use horizon_core::{geometry::Vec3, position::ChunkPos};
-    use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        crate::game::resource_load::integrated_test_game!(
-            game,
-            root,
-            std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h205-{:?}", std::thread::current().id()))
-        );
-        game.build_registries();
-        game.set_allow_commands(true);
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.block_ticks
-            .add_empty_chunk(ChunkPos::new(0, 0))
-            .unwrap();
-        assert!(game.run_command("forceload add 0 0"));
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 200.0, 2.5)).unwrap());
-        game.creative = true;
-        game.load_ticking_neighbourhood(0, 0);
-        test(&mut game);
+        super::with_effect_game(205, None, test);
     }
     fn pig(game: &Game<'_>, n: i32) -> usize {
-        let i: Vec<usize> = (0..game.mobs.len())
-            .filter(|&i| game.persist.uuid_of(game.mobs[i].id) == Some([205, 0, 0, n]))
-            .collect();
-        assert_eq!(i.len(), 1, "one live pig with UUID {n}");
-        i[0]
+        super::effect_pig(game, 205, n)
     }
     fn health(game: &Game<'_>, n: i32) -> f32 {
         game.mobs[pig(game, n)].health
@@ -5545,39 +5535,13 @@ mod mob_health_boost_tests {
 #[cfg(test)]
 mod depleted_absorption_tests {
     use crate::game::{Game, commands::Target};
-    use horizon_client::{chunk::Chunk, motion::PlayerMotion};
-    use horizon_core::{geometry::Vec3, position::ChunkPos};
-    use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
-        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        crate::game::resource_load::integrated_test_game!(
-            game,
-            root,
-            std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h204-{:?}", std::thread::current().id()))
-        );
-        game.build_registries();
-        game.set_allow_commands(true);
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.block_ticks
-            .add_empty_chunk(ChunkPos::new(0, 0))
-            .unwrap();
-        assert!(game.run_command("forceload add 0 0"));
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 200.0, 2.5)).unwrap());
-        game.creative = true;
-        game.load_ticking_neighbourhood(0, 0);
-        test(&mut game);
+        super::with_effect_game(204, None, test);
     }
     /// The mob in the level with UUID word `n`.
     fn pig(game: &Game<'_>, n: i32) -> usize {
-        let i: Vec<usize> = (0..game.mobs.len())
-            .filter(|&i| game.persist.uuid_of(game.mobs[i].id) == Some([204, 0, 0, n]))
-            .collect();
-        assert_eq!(i.len(), 1, "one live pig with UUID {n}");
-        i[0]
+        super::effect_pig(game, 204, n)
     }
     /// Absorption's remaining ticks on the mob, if it has the effect.
     fn absorption(game: &Game<'_>, i: usize) -> Option<i32> {
