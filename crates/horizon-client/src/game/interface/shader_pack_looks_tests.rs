@@ -240,6 +240,119 @@ fn terrain_looks_go_with_the_world_to_a_new_renderer() {
     });
 }
 
+/// Sections the renderer dropped before the new one took its world, as turning off a pack with
+/// a frame of its own does, are still meshed again.
+#[test]
+#[ignore = "daily"]
+fn sections_dropped_before_a_new_renderer_are_meshed_again() {
+    let name =
+        "game::shader_pack_looks_tests::sections_dropped_before_a_new_renderer_are_meshed_again";
+    if run_fresh_cases(name, "HORIZON_TERRAIN_LOOKS", &["1"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let (event_loop, key) = scene(game);
+        frame(game);
+        upload(game, key);
+        let _ = game.renderer.as_mut().unwrap().take_dropped_sections();
+        install(game, false);
+        frame(game);
+        let dropped = game.renderer.as_mut().unwrap().section_looks(key);
+        assert!(dropped.is_none(), "dropped for the looks");
+        make_again(game, &event_loop);
+        assert!(game.renderer.as_mut().unwrap().take_dropped_sections());
+    });
+}
+
+thread_local! {
+    static LAST_UPLOAD: std::cell::Cell<Option<fn(&wgpu::Device)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Change the mesh layout and fail an upload after the replacement has built its last shaders.
+pub(super) fn last_upload(device: &wgpu::Device) {
+    use horizon_client::mesher::packed;
+    if let Some(upload) = LAST_UPLOAD.take() {
+        packed::pack_quads(!packed::packing());
+        upload(device);
+    }
+}
+
+fn invalid_buffer(device: &wgpu::Device) {
+    let _ = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    });
+}
+
+fn oversized_texture(device: &wgpu::Device) {
+    // The largest texture a device names, terabytes that none has.
+    let limits = device.limits();
+    let largest = wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: limits.max_texture_dimension_2d,
+            height: limits.max_texture_dimension_2d,
+            depth_or_array_layers: limits.max_texture_array_layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| device.create_texture(&largest));
+    });
+}
+
+/// Video memory has no room for the renderer made in the place of the one that draws, found on
+/// a thread that builds part of it (#29247): the game goes on with the one it has, its world
+/// and its mesh layout.
+#[test]
+#[ignore = "daily"]
+fn a_renderer_without_room_leaves_the_one_that_draws() {
+    use horizon_client::{crash::contain, mesher::packed};
+    let name = "game::shader_pack_looks_tests::a_renderer_without_room_leaves_the_one_that_draws";
+    if run_fresh_cases(name, "HORIZON_TERRAIN_LOOKS", &["1"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let (event_loop, key) = scene(game);
+        install_and_upload(game, key, true);
+        let layout = packed::packing();
+        LAST_UPLOAD.set(Some(oversized_texture));
+        let refused = game.new_renderer(hidden_window(&event_loop));
+        assert!(
+            LAST_UPLOAD.get().is_none(),
+            "the new renderer reached its last upload"
+        );
+        let refused = refused.err().unwrap().to_string();
+        assert_eq!(refused, "video memory is full");
+        assert_eq!(packed::packing(), layout);
+        // Validation still panics, but a caller that catches it can draw and retry.
+        LAST_UPLOAD.set(Some(invalid_buffer));
+        let broken = contain(|| {
+            let _ = game.new_renderer(hidden_window(&event_loop));
+        });
+        assert_eq!(packed::packing(), layout, "after a validation error");
+        let drawing = game.renderer.as_ref().unwrap();
+        for ended in [broken, contain(|| invalid_buffer(&drawing.device))] {
+            let why = ended.unwrap_err();
+            assert!(why.starts_with("wgpu error"), "{why}");
+        }
+        frame(game);
+        held_as_handed(game, key, "the renderer that stayed");
+        make_again(game, &event_loop);
+        install(game, true);
+        frame(game);
+        held_as_handed(game, key, "the retry");
+    });
+}
+
 /// The same with Improved Transparency on: the frames drawn before the pack is back run no pack,
 /// so they would take the transparency path, whose group 2 the pages' looks take (a wgpu
 /// validation panic, "Terrain quad looks" against "Improved transparency"). They draw the
@@ -269,8 +382,9 @@ fn a_world_held_with_looks_draws_without_improved_transparency() {
     });
 }
 
-/// The game's renderer made again on the same device, taking the world (`rebuild_renderer`).
-fn make_again(game: &mut super::Game<'_>, event_loop: &winit::event_loop::EventLoop<()>) {
+fn hidden_window(
+    event_loop: &winit::event_loop::EventLoop<()>,
+) -> std::sync::Arc<winit::window::Window> {
     #[allow(deprecated)]
     let window = event_loop
         .create_window(
@@ -279,7 +393,12 @@ fn make_again(game: &mut super::Game<'_>, event_loop: &winit::event_loop::EventL
                 .with_inner_size(winit::dpi::PhysicalSize::new(320, 240)),
         )
         .unwrap();
-    let mut renderer = game.new_renderer(std::sync::Arc::new(window)).unwrap();
+    std::sync::Arc::new(window)
+}
+
+/// The game's renderer made again on the same device, taking the world (`rebuild_renderer`).
+fn make_again(game: &mut super::Game<'_>, event_loop: &winit::event_loop::EventLoop<()>) {
+    let mut renderer = game.new_renderer(hidden_window(event_loop)).unwrap();
     assert!(renderer.take_world(game.renderer.as_mut().unwrap()));
     game.renderer = Some(renderer);
 }

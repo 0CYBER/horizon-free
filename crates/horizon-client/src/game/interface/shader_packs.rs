@@ -789,24 +789,9 @@ impl Game<'_> {
         let _ = self.tick_shader_pack();
     }
 
-    /// Loads or polls the pack for the current dimension when it changed, returning whether a
-    /// pack is picked and its inputs should be collected this frame.
-    fn tick_shader_pack(&mut self) -> bool {
-        // The arenas need new meshes when their look layout changes. The ray scene can keep
-        // drawing the resident meshes while replacements with looks arrive.
-        let (looks, ray_looks) = self
-            .renderer
-            .as_ref()
-            .map_or((false, false), |r| (r.terrain_looks(), r.ray_looks()));
-        let add_ray_looks = ray_looks && !self.streaming.ray_looks;
-        self.streaming.ray_looks = ray_looks;
-        if self.streaming.looks != looks {
-            self.streaming.looks = looks;
-            self.all_sections_changed();
-        } else if add_ray_looks {
-            self.streaming.free(self.pending_uploads.take_all());
-            self.streaming.reload_sections(&mut self.world);
-        }
+    /// The picked pack's name and path, and the path again where it may run, else nothing. A pick
+    /// that changed drops the pack that ran, and with it its video memory.
+    pub(in crate::game) fn follow_pick(&mut self) -> (String, std::path::PathBuf, String) {
         let selected = picked_pack(&self.settings).to_owned();
         let path = self.native_shaders.resolve_path(
             Self::shader_packs_dir,
@@ -827,6 +812,28 @@ impl Game<'_> {
                 renderer.drop_shader_packs();
             }
         }
+        (selected, path, picked)
+    }
+
+    /// Loads or polls the pack for the current dimension when it changed, returning whether a
+    /// pack is picked and its inputs should be collected this frame.
+    fn tick_shader_pack(&mut self) -> bool {
+        // The arenas need new meshes when their look layout changes. The ray scene can keep
+        // drawing the resident meshes while replacements with looks arrive.
+        let (looks, ray_looks) = self
+            .renderer
+            .as_ref()
+            .map_or((false, false), |r| (r.terrain_looks(), r.ray_looks()));
+        let add_ray_looks = ray_looks && !self.streaming.ray_looks;
+        self.streaming.ray_looks = ray_looks;
+        if self.streaming.looks != looks {
+            self.streaming.looks = looks;
+            self.all_sections_changed();
+        } else if add_ray_looks {
+            self.streaming.free(self.pending_uploads.take_all());
+            self.streaming.reload_sections(&mut self.world);
+        }
+        let (selected, path, picked) = self.follow_pick();
         self.drop_retagged_ids();
         // A pack whose pipelines were building runs once they are built, or is turned off.
         if let Some((dimension, name, started, report)) =

@@ -486,6 +486,7 @@
   "Auto (%s)": "Auto (%s)",
   "Full-detail terrain range. LOD Distance can extend local worlds farther.": "Full-detail terrain range. LOD Distance can extend local worlds farther.",
   "horizon.graphics.crash_switch": "Horizon switched to %s after graphics crashes.",
+  "horizon.graphics.frame_refused": "Could not apply the new graphics settings: %s",
   "horizon.graphics.mesh_memory": "High mesh memory (~%s GB). Try 32 chunks at full detail, then LOD Distance.",
   "Reduced draws far terrain coarser, for GPUs it slows down.": "Reduced draws far terrain coarser, for GPUs it slows down.",
   "Caps frames per second; a cap saves power and heat.": "Caps frames per second; a cap saves power and heat.",

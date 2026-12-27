@@ -94,7 +94,7 @@ impl Reuse {
             + self.pipeline_layouts.len()
             + self.render.len()
     }
-    fn current(&self) -> u32 {
+    pub(super) fn current(&self) -> u32 {
         self.generation.load(std::sync::atomic::Ordering::Relaxed)
     }
     /// `device`'s `create_*` calls through this cache.
@@ -243,5 +243,10 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept.get("b".into(), 3, || make(21)), 21);
         assert_eq!(made.get(), 3);
+        // The build of 4 is refused: the next one gets nothing that it made.
+        assert_eq!(kept.get("c".into(), 4, || make(30)), 30);
+        kept.keep_only(3);
+        assert_eq!(kept.get("c".into(), 5, || make(31)), 31);
+        assert_eq!(kept.get("b".into(), 5, || make(22)), 21);
     }
 }

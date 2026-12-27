@@ -266,6 +266,26 @@ pub struct ModPipelines {
     runs: Vec<Run>,
 }
 
+/// A renderer being replaced still uses the load's handles until the new one succeeds.
+#[must_use]
+#[derive(Debug)]
+pub struct PipelineUpdates<'a> {
+    set: &'a Pipelines,
+    slots: Vec<(usize, Result<(), String>)>,
+}
+
+impl PipelineUpdates<'_> {
+    pub fn publish(self) {
+        for (slot, result) in self.slots {
+            match result {
+                Ok(()) => self.set.revalidate(slot),
+                Err(reason) if self.set.invalidate(slot) => log::warn!("Horizon: {reason}"),
+                Err(_) => {}
+            }
+        }
+    }
+}
+
 impl ModPipelines {
     /// Storage for pipelines drawing into `color_format` over a reversed Depth32Float depth.
     pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
@@ -832,12 +852,12 @@ impl ModPipelines {
     /// refuses is the error, by id, and leaves this renderer and `set` as they were; an optional
     /// one is logged once, draws nothing and resolves invalid.
     /// A textured pipeline whose texture can't be bound (`textures`) is refused the same way.
-    fn build(
+    fn build<'a>(
         &mut self,
         device: &wgpu::Device,
-        set: &Pipelines,
+        set: &'a Pipelines,
         textures: Option<TextureSources<'_>>,
-    ) -> Result<(), String> {
+    ) -> Result<PipelineUpdates<'a>, String> {
         if set.generation() != self.generation {
             self.make_buffers(device, set);
         }
@@ -847,13 +867,17 @@ impl ModPipelines {
         })
     }
 
-    fn build_with(
+    fn build_with<'a>(
         &mut self,
-        set: &Pipelines,
+        set: &'a Pipelines,
         compile: impl Fn(&Self, usize, &Built) -> Result<Compiled, String>,
-    ) -> Result<(), String> {
+    ) -> Result<PipelineUpdates<'a>, String> {
+        let mut updates = PipelineUpdates {
+            set,
+            slots: Vec::new(),
+        };
         if set.generation() == self.generation {
-            return Ok(());
+            return Ok(updates);
         }
         let mut refused = Vec::new();
         let pipelines: Vec<_> = set
@@ -879,13 +903,11 @@ impl ModPipelines {
             if let Some(buffers) = self.buffers.get_mut(slot) {
                 buffers.clear();
             }
-            if set.invalidate(slot) {
-                log::warn!("Horizon: {}", gpu_refusal(built, &error));
-            }
+            updates.slots.push((slot, Err(gpu_refusal(built, &error))));
         }
         for (slot, pipeline) in pipelines.iter().enumerate() {
             if pipeline.is_some() {
-                set.revalidate(slot);
+                updates.slots.push((slot, Ok(())));
             }
         }
         self.generation = set.generation();
@@ -893,7 +915,7 @@ impl ModPipelines {
         self.built = set.built().to_vec();
         self.pack_format = None;
         self.pack_pipelines.clear();
-        Ok(())
+        Ok(updates)
     }
 
     /// Lazily compiles pack-target render pipelines matching `color_format` (GL depth `LessEqual`
@@ -1503,11 +1525,12 @@ impl super::Renderer {
     /// published: the required ones the GPU refuses are the error, by id. A textured pipeline's
     /// sprite is looked up with `sprite` (its `[u0, v0, u1, v1]` in the entity atlas, the 2D
     /// atlas world primitives draw from), and a sprite it doesn't find refuses that pipeline.
-    pub fn build_mod_pipelines(
+    /// Publish the returned handle changes only once the device accepts the whole renderer.
+    pub fn build_mod_pipelines<'a>(
         &mut self,
-        set: &Pipelines,
+        set: &'a Pipelines,
         sprite: &dyn Fn(&str) -> Option<[f32; 4]>,
-    ) -> Result<(), String> {
+    ) -> Result<PipelineUpdates<'a>, String> {
         let textures = TextureSources {
             atlas: &self.entity_atlas,
             sprite,
@@ -1668,7 +1691,11 @@ mod tests {
             wgpu::TextureUsages::TEXTURE_BINDING,
         );
         if let Some(set) = batch.set {
-            primitives.pipelines.build(device, set, None).unwrap();
+            primitives
+                .pipelines
+                .build(device, set, None)
+                .unwrap()
+                .publish();
         }
         let drawn = primitives.prepare(
             device,
@@ -1823,16 +1850,19 @@ mod tests {
         let id = Identifier::parse("test:p0").unwrap();
         let handle = set.resolve(&id).unwrap();
         let mut renderer = ModPipelines::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        renderer
+        let updates = renderer
             .build_with(&set, |_, _, _| Err("injected refusal".into()))
             .unwrap();
+        assert_eq!(set.slot(handle), Ok(0), "the previous renderer still draws");
+        updates.publish();
         assert_eq!(renderer.generation, 41);
         assert!(renderer.pipelines[0].is_none());
         assert_eq!(set.slot(handle), Err(mod_api::RenderPipelineError::Invalid));
         assert!(!set.invalidate(0));
         renderer
             .build_with(&set, |_, _, _| panic!("already compiled"))
-            .unwrap();
+            .unwrap()
+            .publish();
     }
 
     #[test]
@@ -1850,10 +1880,11 @@ mod tests {
         let mut refusing = ModPipelines::new(&device, wgpu::TextureFormat::Rgba8Unorm);
         refusing
             .build_with(&set, |_, _, _| Err("injected refusal".into()))
-            .unwrap();
+            .unwrap()
+            .publish();
         assert_eq!(set.slot(handle), Err(mod_api::RenderPipelineError::Invalid));
         let mut recovered = ModPipelines::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        recovered.build(&device, &set, None).unwrap();
+        recovered.build(&device, &set, None).unwrap().publish();
         assert!(recovered.pipelines[0].is_some());
         assert_eq!(set.slot(handle), Ok(0));
         assert!(set.resolve(&id).is_ok());
@@ -1870,7 +1901,7 @@ mod tests {
             &[(PASS, PipelineBlend::Translucent, WorldDepth::Tested)],
         );
         let mut renderer = ModPipelines::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        renderer.build(&device, &set, None).unwrap();
+        renderer.build(&device, &set, None).unwrap().publish();
         let shaders = [
             (PASS, PipelineBlend::Translucent, WorldDepth::Tested),
             (PASS, PipelineBlend::Translucent, WorldDepth::Tested),
@@ -1896,7 +1927,7 @@ mod tests {
         assert_eq!(renderer.pipelines.len(), 1);
         assert_eq!(next.slot(handle), Ok(0));
         assert!(next.resolve(&Identifier::parse("test:p1").unwrap()).is_ok());
-        renderer.build(&device, &next, None).unwrap();
+        renderer.build(&device, &next, None).unwrap().publish();
         assert_eq!(renderer.generation, 42);
         assert_eq!(renderer.pipelines.len(), 2);
         assert!(renderer.pipelines.iter().all(Option::is_some));
@@ -2134,7 +2165,8 @@ mod tests {
         primitives
             .pipelines
             .build(device, &set, Some(sources))
-            .unwrap();
+            .unwrap()
+            .publish();
         assert_eq!(
             set.resolve(&id(2)),
             Err(mod_api::RenderPipelineError::Invalid),
@@ -2443,7 +2475,8 @@ mod tests {
         primitives
             .pipelines
             .build(device, &set, Some(sources))
-            .unwrap();
+            .unwrap()
+            .publish();
         let vertices = [
             quad([0.0, 0.0, 32.0, 64.0], 2.0, [255; 4]),
             quad([32.0, 0.0, 64.0, 64.0], 2.0, [255; 4]),
@@ -2881,7 +2914,7 @@ mod tests {
         .unwrap();
         let mut renderer = ModPipelines::new(&gpu.0, wgpu::TextureFormat::Rgba8Unorm);
         NO_ROOM.set(1);
-        renderer.build(&gpu.0, &set, None).unwrap();
+        renderer.build(&gpu.0, &set, None).unwrap().publish();
         NO_ROOM.set(0);
         assert_eq!(
             set.resolve(&id("test:roomless")),
@@ -2943,7 +2976,7 @@ mod tests {
         .unwrap();
         let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut renderer = ModPipelines::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        renderer.build(&device, &set, None).unwrap();
+        renderer.build(&device, &set, None).unwrap().publish();
         assert!(pollster::block_on(errors.pop()).is_none());
         assert_eq!(
             set.resolve(&id("test:two")),

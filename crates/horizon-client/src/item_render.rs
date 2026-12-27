@@ -1027,16 +1027,19 @@ impl ItemRenderer {
         Ok(())
     }
 
-    /// Install the GPU-side GUI item material atlas derived from the baked item sprites.
-    pub fn install_core_gui(
+    /// Prepare the GPU-side GUI atlas without changing the items the current renderer draws.
+    pub fn prepare_core_gui(
         &self,
-        install: impl FnOnce(&HashMap<String, Rect>) -> HashMap<String, Rect>,
-    ) {
+        build: impl FnOnce(&HashMap<String, Rect>) -> HashMap<String, Rect>,
+    ) -> HashMap<String, Rect> {
         let atlas = self
             .glint_atlas
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let installed = install(&atlas.sprites);
+        build(&atlas.sprites)
+    }
+
+    pub fn install_core_gui(&self, installed: HashMap<String, Rect>) {
         let enabled = !installed.is_empty();
         *self
             .core_gui_atlas

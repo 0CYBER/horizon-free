@@ -387,28 +387,7 @@ impl Game<'_> {
     /// (`horizon-ctl screenshot`, `screenshot-sequence`): resolves any newly picked pack or saved
     /// option values, starts its build immediately, and waits for it to finish and install.
     pub(in crate::game) fn settle_native_shader_pack(&mut self) {
-        let selected = super::shader_packs::picked_pack(&self.settings).to_owned();
-        let path = self.native_shaders.resolve_path(
-            Self::shader_packs_dir,
-            &selected,
-            super::shader_packs::dev_pack().is_some(),
-        );
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let picked = if selected.is_empty()
-            || super::shader_packs::active_pack(&file, &self.settings.mods).is_empty()
-        {
-            String::new()
-        } else {
-            path.to_string_lossy().into_owned()
-        };
-        if self.native_shaders.picked != picked {
-            self.native_shaders.select(&picked);
-            self.set_translucent_layers(Vec::new());
-            self.pack_ids = None;
-            if let Some(renderer) = &mut self.renderer {
-                renderer.drop_shader_packs();
-            }
-        }
+        let (selected, path, picked) = self.follow_pick();
         // Ensure the renderer's frame format matches the newly selected pack before compiling it,
         // with its manifest as it is now.
         self.native_shaders.check_now();

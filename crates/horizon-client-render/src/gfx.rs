@@ -6745,6 +6745,9 @@ impl Renderer {
     #[horizon_mod_api_macros::replaceable]
     pub fn release_surface(&mut self) {
         self.finish_surface_work();
+        // Room for the new one: what this one let go of, once the GPU is done with it.
+        self.graveyard = Default::default();
+        let _ = gpu_wait::wait(&self.device, None, None);
         *self
             .spare_surface
             .get_mut()

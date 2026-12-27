@@ -57,84 +57,93 @@ pub(super) fn build_renderer(
     } else {
         atlas.pixels()
     };
-    let mut renderer = pollster::block_on(Renderer::new(
-        window,
-        offscreen,
-        &assets.pixels.get(),
-        assets.sprite_size,
-        assets.sprite_minimum_size,
-        assets.texture_layers,
-        &assets.sprite_mips,
-        &assets.animations,
-        (&atlas_pixels, atlas.width, atlas.height),
-        (&atlas.glint.0, atlas.glint.1, atlas.glint.2),
-        (
-            &atlas.glint_armor.0,
-            atlas.glint_armor.1,
-            atlas.glint_armor.2,
-        ),
-        (&pack.forcefield.2, pack.forcefield.0),
-        gui.panorama.clone(),
-        Some(prepared),
-        previous,
-        api,
-        translucent_batching,
-        (shader_pack.draws_flat, shader_pack.starts_wide),
-        settings,
-        shader_pack.frame(),
-        display,
-    ))?;
-    let (prepared_vertices, prepared_ranges) =
-        native_block_entity_draw::StandaloneGeometry::new(pack, gui).prepared_upload();
-    renderer.install_prepared_models(
-        pack.render.generation,
-        &prepared_vertices,
-        prepared_ranges,
-    )?;
-    // The loading renderer may have been built before the saved graphics settings were
-    // adopted. Configure the world swapchain before its first gameplay frame instead of
-    // waiting for `Game::apply_settings` after the handoff.
-    renderer.set_present_mode(vsync, settings.present_mode);
-    renderer.hud.install_atlas(&renderer.device, atlas);
-    pack.item_renderer
-        .prepare_glint_atlas(renderer.device.limits().max_texture_dimension_2d, filtering)?;
-    renderer.set_lines_shader(atlas.lines_shader.as_deref());
-    renderer.set_world_text_shaders(&atlas.text_shaders);
-    renderer.set_sky_shaders(
-        atlas.sky_shader.as_deref(),
-        atlas.stars_shader.as_deref(),
-        atlas.sunrise_shader.as_deref(),
-    );
-    renderer.set_water_shader(atlas.water_shader.as_deref(), atlas);
-    renderer.set_weather_streaks(atlas);
-    renderer.set_lightmap_shader(atlas.lightmap_shader.as_deref());
-    renderer.set_light_palettes(assets.lightmaps.clone());
-    renderer.set_custom_sky(&*pack.custom_sky);
-    renderer.set_shared_material_maps(&atlas.material_maps);
-    let cit_glints = pack.item_renderer.cit.as_ref().map(|c| &c.glint_textures);
-    renderer
-        .hud
-        .set_cit_glints(&renderer.device, &renderer.queue, cit_glints);
-    // Last, so a renderer that fails before this marks none of the pack's pipelines invalid.
-    // Textured pipelines' sprites are looked up in the atlas the renderer was built with.
-    renderer.build_mod_pipelines(&pack.render.mod_pipelines, &|name| {
-        let r = atlas.sprites.get(name)?;
-        Some([r.u0, r.v0, r.u1, r.v1])
-    })?;
-    // After the last fallible step: the item renderer is shared with the renderer this one
-    // replaces, so a failed build must leave its GUI item state alone.
-    let model_lights = horizon_client::item_render::gui::items_flat_lights();
-    let block_lights = horizon_client::item_render::gui::items_3d_lights();
-    pack.item_renderer.install_core_gui(|sheet| {
-        renderer.set_core_model_shaders(
-            atlas,
-            sheet,
-            [
-                [model_lights.0, model_lights.1],
-                [block_lights.0, block_lights.1],
-            ],
-        )
-    });
+    let make = || -> Result<_> {
+        let mut renderer = pollster::block_on(Renderer::new(
+            window,
+            offscreen,
+            &assets.pixels.get(),
+            assets.sprite_size,
+            assets.sprite_minimum_size,
+            assets.texture_layers,
+            &assets.sprite_mips,
+            &assets.animations,
+            (&atlas_pixels, atlas.width, atlas.height),
+            (&atlas.glint.0, atlas.glint.1, atlas.glint.2),
+            (
+                &atlas.glint_armor.0,
+                atlas.glint_armor.1,
+                atlas.glint_armor.2,
+            ),
+            (&pack.forcefield.2, pack.forcefield.0),
+            gui.panorama.clone(),
+            Some(prepared),
+            previous,
+            api,
+            translucent_batching,
+            (shader_pack.draws_flat, shader_pack.starts_wide),
+            settings,
+            shader_pack.frame(),
+            display,
+        ))?;
+        let (prepared_vertices, prepared_ranges) =
+            native_block_entity_draw::StandaloneGeometry::new(pack, gui).prepared_upload();
+        renderer.install_prepared_models(
+            pack.render.generation,
+            &prepared_vertices,
+            prepared_ranges,
+        )?;
+        // The loading renderer may have been built before the saved graphics settings were
+        // adopted. Configure the world swapchain before its first gameplay frame instead of
+        // waiting for `Game::apply_settings` after the handoff.
+        renderer.set_present_mode(vsync, settings.present_mode);
+        renderer.hud.install_atlas(&renderer.device, atlas);
+        pack.item_renderer
+            .prepare_glint_atlas(renderer.device.limits().max_texture_dimension_2d, filtering)?;
+        renderer.set_lines_shader(atlas.lines_shader.as_deref());
+        renderer.set_world_text_shaders(&atlas.text_shaders);
+        renderer.set_sky_shaders(
+            atlas.sky_shader.as_deref(),
+            atlas.stars_shader.as_deref(),
+            atlas.sunrise_shader.as_deref(),
+        );
+        renderer.set_water_shader(atlas.water_shader.as_deref(), atlas);
+        renderer.set_weather_streaks(atlas);
+        renderer.set_lightmap_shader(atlas.lightmap_shader.as_deref());
+        renderer.set_light_palettes(assets.lightmaps.clone());
+        renderer.set_custom_sky(&*pack.custom_sky);
+        renderer.set_shared_material_maps(&atlas.material_maps);
+        let cit_glints = pack.item_renderer.cit.as_ref().map(|c| &c.glint_textures);
+        renderer
+            .hud
+            .set_cit_glints(&renderer.device, &renderer.queue, cit_glints);
+        // Textured pipelines' sprites are looked up in the atlas the renderer was built with.
+        let pipelines = renderer.build_mod_pipelines(&pack.render.mod_pipelines, &|name| {
+            let r = atlas.sprites.get(name)?;
+            Some([r.u0, r.v0, r.u1, r.v1])
+        })?;
+        let model_lights = horizon_client::item_render::gui::items_flat_lights();
+        let block_lights = horizon_client::item_render::gui::items_3d_lights();
+        let sprites = pack.item_renderer.prepare_core_gui(|sheet| {
+            renderer.set_core_model_shaders(
+                atlas,
+                sheet,
+                [
+                    [model_lights.0, model_lights.1],
+                    [block_lights.0, block_lights.1],
+                ],
+            )
+        });
+        #[cfg(test)]
+        super::shader_pack_looks_tests::last_upload(&renderer.device);
+        Ok((renderer, pipelines, sprites))
+    };
+    let (renderer, pipelines, sprites) = match previous {
+        Some(drawing) => drawing.replacement(make)?,
+        None => make()?,
+    };
+    // The old renderer shares both with us and keeps drawing if the device refused any upload.
+    pipelines.publish();
+    pack.item_renderer.install_core_gui(sprites);
     Ok(renderer)
 }
 
