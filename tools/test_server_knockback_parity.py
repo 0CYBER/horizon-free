@@ -31,6 +31,7 @@ A server that stalls under load gets the same ticks as an idle one.
 Each case is compared on its own. KNOWN lists the cases Horizon still gets wrong and why; one that matches
 again is reported, and should leave the list.
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import platform
@@ -42,12 +43,14 @@ import time
 
 try:
     from . import fast_bins, lab, test_rust_parity as base
+    from .paired_captures import Captures, capture_all, stop_server
     from .test_dedicated_server_parity import Server, free_port, game_time, wait_ticks
     from .test_locator_bar_parity import ClientOutput, generate_world, ops_json
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
+    from paired_captures import Captures, capture_all, stop_server
     from test_dedicated_server_parity import Server, free_port, game_time, wait_ticks
     from test_locator_bar_parity import ClientOutput, generate_world, ops_json
 
@@ -282,6 +285,8 @@ def server_data(server, selector, path, timeout=120):
         for line in server.lines[start:]:
             if 'has the following entity data' in line:
                 return line.split('data: ', 1)[-1]
+        if server.eof:
+            raise AssertionError(f'{server.log_path}: server output ended while waiting for entity data')
         time.sleep(0.02)
     raise AssertionError(f'{server.log_path.name}: no entity data in {timeout} s')
 
@@ -323,6 +328,8 @@ def frozen(server, timeout=60):
         while status is None:
             status = next((m.group(1) for line in server.lines[start:] if (m := TICK_STATUS.search(line))), None)
             if status is None:
+                if server.eof:
+                    raise AssertionError(f'{server.log_path}: server output ended while waiting for tick status')
                 left(deadline, failure)
                 time.sleep(0.02)
         if status == 'frozen':
@@ -349,20 +356,80 @@ def server_dir(directory, world):
     return port
 
 
-def run_side(label, server_command, client_command, build, world):
+def run_pair(run, vanilla, horizon, client, build, world):
+    """Only overlap the two independent world copies. The script on each stays sequential."""
+    def capture(side, captures):
+        label, command = side
+        return run(label, command, client, build, world, captures)
+
+    return capture_all([('vanilla', vanilla), ('horizon', horizon)], capture)
+
+
+class ScriptOutput(ClientOutput):
+    """An interrupted sync may already have consumed the queue's only EOF marker."""
+    eof = False
+
+    def _next(self, deadline, what):
+        if self.eof:
+            return None
+        line = super()._next(deadline, what)
+        self.eof = line is None
+        return line
+
+
+@contextmanager
+def script_client(label, command, port, out, captures, timeout):
+    """One KnockbackClient handles all players on this side. Watch it even during console waits."""
+    directory = out.parent / label / 'client'
+    directory.mkdir()
+    with (out.parent / f'{label}-client.log').open('w') as log:
+        client = subprocess.Popen([*map(str, command), '127.0.0.1', str(port), str(out)], cwd=directory,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding='utf-8', errors='replace')
+        output = None
+        try:
+            captures.track(client, f'{label} client', log.name)
+            output = ScriptOutput(client, log, f'{label} (see {log.name})')
+            yield client, output
+            if (status := client.poll()) is not None:
+                raise AssertionError(f'{label} client exited {status} before end (see {log.name})')
+            captures.client(client, label, log.name, allow_success=True)
+            client.stdin.write('end\n')
+            client.stdin.flush()
+            client.stdin.close()
+            output.drain(timeout)
+            if status := client.wait(timeout=10):
+                raise AssertionError(f'{label} client exited {status} (see {log.name})')
+        finally:
+            failure = sys.exception()
+            captures.expect_exit(client)
+            try:
+                if client.poll() is None:
+                    client.kill()
+                client.wait()
+                if output is not None:
+                    output.drain(2)
+                client.stdout.close()
+                client.stdin.close()
+            except Exception as error:
+                if failure is None:
+                    raise
+                failure.add_note(f'Client cleanup (see {log.name}): {error}')
+
+
+def run_side(label, server_command, client_command, build, world, captures=None):
+    # The bed explosion and item use harnesses still call one side directly.
+    if captures is None:
+        captures = Captures()
     directory = build / label
     port = server_dir(directory, world)
     out = build / f'{label}.txt'
     out.unlink(missing_ok=True)
     server = Server(server_command, directory, label)
     try:
+        captures.track(server.process, f'{label} server', server.log_path)
         server.wait_for(r'Done \(')
-        with (build / f'{label}-client.log').open('w') as log:
-            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), str(out)],
-                                      cwd=lab.ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, text=True)
-            output = ClientOutput(client, log, f'{label} (see {build}/{label}-client.log)')
-
+        with script_client(label, client_command, port, out, captures, 60) as (client, output):
             def sync():
                 """Every script line sent so far has run, and each client holds what its server sent before."""
                 for name in PLAYERS:
@@ -457,27 +524,20 @@ def run_side(label, server_command, client_command, build, world):
                 else:
                     client.stdin.write(line + '\n')
                     client.stdin.flush()
-            try:
-                for name in PLAYERS:
-                    send(f'join {name}')
-                    server.wait_for(rf'{name} joined the game', timeout=120)
-                    wait_ticks(server, 40)
-                for line in SETUP:
+
+            for name in PLAYERS:
+                send(f'join {name}')
+                server.wait_for(rf'{name} joined the game', timeout=120)
+                wait_ticks(server, 40)
+            for line in SETUP:
+                send(line)
+            for case, lines in CASES.items():
+                send(f'step {case}')
+                for line in lines:
                     send(line)
-                for case, lines in CASES.items():
-                    send(f'step {case}')
-                    for line in lines:
-                        send(line)
-                    send('ticks 10')
-                send('end')
-                client.stdin.close()
-                output.drain(60)
-                client.wait(timeout=10)
-            finally:
-                if client.poll() is None:
-                    client.kill()
+                send('ticks 10')
     finally:
-        server.stop()
+        stop_server(server, captures)
     if not out.exists():
         raise AssertionError(f'{label}: the client wrote no transcript (see {build}/{label}-client.log)')
     return out.read_text(encoding='utf-8').splitlines()
@@ -534,14 +594,15 @@ def main():
     client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.KnockbackClient']
 
     world = generate_world(vanilla_server, build, share=True)
-    vanilla = compared(run_side('vanilla', vanilla_server, client, build, world))
+    native, rust = run_pair(run_side, vanilla_server, horizon_server, client, build, world)
+    vanilla = compared(native)
     takeoff = [line for line in vanilla.get('pvp-takeoff', []) if line.startswith('Alice motion self ')]
     if len(takeoff) != 1 or not 0.4 < float(takeoff[0].split()[4]) < 0.43:
         raise AssertionError(f'pvp-takeoff: vanilla did not hit after the jump and before travel: {takeoff}')
     pushed = [line for line in vanilla.get('crystal-bystander-bare', []) if line.startswith('Alice motion self ')]
     if not any(max(abs(float(line.split()[axis])) for axis in (3, 5)) > 0.1 for line in pushed):
         raise AssertionError(f'crystal-bystander-bare: the blast did not push Alice sideways in vanilla: {pushed}')
-    horizon = compared(run_side('horizon', horizon_server, client, build, world))
+    horizon = compared(rust)
     differ, fixed = [], []
     for case in CASES:
         want, got = vanilla.get(case, []), horizon.get(case, [])

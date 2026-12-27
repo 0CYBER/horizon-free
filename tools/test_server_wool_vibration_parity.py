@@ -27,16 +27,18 @@ import time
 
 try:
     from . import fast_bins, lab, test_rust_parity as base
+    from .paired_captures import stop_server
     from .test_dedicated_server_parity import Server, game_time, wait_ticks
-    from .test_locator_bar_parity import ClientOutput, generate_world
-    from .test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir, wait_step
+    from .test_locator_bar_parity import generate_world
+    from .test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, run_pair, script_client, server_dir, wait_step
 except ImportError:
     import fast_bins
     import lab
     import test_rust_parity as base
+    from paired_captures import stop_server
     from test_dedicated_server_parity import Server, game_time, wait_ticks
-    from test_locator_bar_parity import ClientOutput, generate_world
-    from test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, server_dir, wait_step
+    from test_locator_bar_parity import generate_world
+    from test_server_knockback_parity import SYNC_TIMEOUT, frozen, left, run_pair, script_client, server_dir, wait_step
 
 NAME = 'server-wool-vibration-parity'
 KNOWN = {}
@@ -226,23 +228,22 @@ def position(server, timeout=2.0):
         for line in server.lines[start:]:
             if found := re.search(r'entity data: \[(.*)\]', line):
                 return [float(v.strip().rstrip('d')) for v in found.group(1).split(',')]
+        if server.eof:
+            raise AssertionError(f'{server.log_path}: server output ended while waiting for position')
         time.sleep(0.02)
     return None
 
 
-def run_side(label, server_command, client_command, build, world):
+def run_side(label, server_command, client_command, build, world, captures):
     directory = build / label
     port = server_dir(directory, world)
     out = build / f'{label}.txt'
     out.unlink(missing_ok=True)
     server = Server(server_command, directory, label)
     try:
+        captures.track(server.process, f'{label} server', server.log_path)
         server.wait_for(r'Done \(')
-        with (build / f'{label}-client.log').open('w') as log:
-            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), str(out)], cwd=lab.ROOT,
-                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            output = ClientOutput(client, log, f'{label} (see {build}/{label}-client.log)')
-
+        with script_client(label, client_command, port, out, captures, 120) as (client, output):
             def sync():
                 client.stdin.write('sync Alice\n')
                 client.stdin.flush()
@@ -298,22 +299,15 @@ def run_side(label, server_command, client_command, build, world):
                 else:
                     client.stdin.write(line + '\n')
                     client.stdin.flush()
-            try:
-                send('join Alice')
-                server.wait_for(r'Alice joined the game', timeout=120)
-                wait_ticks(server, 40)
-                for lines in CASES.values():
-                    for line in lines:
-                        send(line)
-                send('end')
-                client.stdin.close()
-                output.drain(120)
-                client.wait(timeout=10)
-            finally:
-                if client.poll() is None:
-                    client.kill()
+
+            send('join Alice')
+            server.wait_for(r'Alice joined the game', timeout=120)
+            wait_ticks(server, 40)
+            for lines in CASES.values():
+                for line in lines:
+                    send(line)
     finally:
-        server.stop()
+        stop_server(server, captures)
     if not out.exists():
         raise AssertionError(f'{label}: the client wrote no transcript (see {build}/{label}-client.log)')
     return out.read_text(encoding='utf-8').splitlines()
@@ -412,8 +406,9 @@ def main():
 
     world = generate_world(vanilla_server, build, share=True)
     vanilla_problems, horizon_problems = {}, {}
-    vanilla = compared(run_side('vanilla', vanilla_server, client, build, world), vanilla_problems)
-    horizon = compared(run_side('horizon', horizon_server, client, build, world), horizon_problems)
+    native, rust = run_pair(run_side, vanilla_server, horizon_server, client, build, world)
+    vanilla = compared(native, vanilla_problems)
+    horizon = compared(rust, horizon_problems)
     unusable = {side: stepped_problems(cases, problems)
                 for side, cases, problems in (('vanilla', vanilla, vanilla_problems),
                                               ('horizon', horizon, horizon_problems))}
