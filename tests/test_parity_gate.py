@@ -322,7 +322,10 @@ class ParityGateTests(unittest.TestCase):
             root = Path(folder)
             (root / "tools").mkdir()
             for name, text in (("food", ""), ("spawn", "PARITY_SHARDS = 3\n"), ("proof", 'PARITY_MANUAL = "by hand"\n'),
-                               ("shard_words", "# PARITY_SHARDS = 9\n")):
+                               ("shard_words", "# PARITY_SHARDS = 9\n"),
+                               ("doc_words", '"""\nPARITY_MANUAL = "an example"\n"""\n'), ("not_manual", 'PARITY_MANUAL = ""\n'),
+                               ("with-hyphen", ""), ("digits", "PARITY_SHARDS = 1_0\n"),
+                               ("café", "PARITY_SHARDS = 2\n")):
                 (root / f"tools/test_{name}_parity.py").write_text(text)
             for command in (["init", "-q"], ["add", "."], ["-c", "user.name=x", "-c", "user.email=x@localhost",
                                                            "commit", "-qm", "x", "--no-verify"]):
@@ -330,7 +333,21 @@ class ParityGateTests(unittest.TestCase):
             head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True,
                                   text=True).stdout.strip()
             with mock.patch.object(train, "ROOT", root):
-                self.assertEqual(gate.tree_harnesses(head), {"food", "spawn#1", "spawn#2", "spawn#3", "shard_words"})
+                found = gate.tree_harnesses(head)
+                self.assertEqual(found, {
+                    "food", "spawn#1", "spawn#2", "spawn#3", "shard_words", "doc_words", "not_manual", "with-hyphen",
+                    "café#1", "café#2", *(f"digits#{index}" for index in range(1, 11))})
+            with mock.patch.object(parity, "ROOT", root), mock.patch.multiple(parity, MANUAL={}, SHARDS={}, TIERS={}):
+                self.assertEqual(found, set(parity.harnesses()))
+
+    def test_a_setting_that_cannot_be_read_is_not_green(self):
+        for text in ("PARITY_SHARDS = count()\n", "PARITY_SHARDS = (\n", 'PARITY_SHARDS = "4"\n'):
+            with self.subTest(text=text), \
+                    mock.patch.object(gate.subprocess, "run", return_value=mock.Mock(
+                        returncode=0, stdout=f"{SHA}:tools/test_food_parity.py\0")), \
+                    mock.patch.object(train, "run", side_effect=["tools/test_food_parity.py\0", text]), \
+                    self.assertRaises(gate.NotGreen):
+                gate.tree_harnesses(SHA)
 
     def test_a_harness_left_out_for_its_runner_alone_is_not_gated_past(self):
         # tools/parity_plan.py's reasons: those the gate accepts are the ones no automatic run waits for.

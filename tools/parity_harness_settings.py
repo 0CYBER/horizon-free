@@ -6,7 +6,11 @@ from pathlib import Path
 
 def harness_settings(path):
     """PARITY_SHARDS, PARITY_RUST_SCOPE, PARITY_MANUAL and PARITY_TIER from top-level assignments."""
-    text = Path(path).read_text(encoding="utf-8")
+    return settings_in(Path(path).read_text(encoding="utf-8"))
+
+
+def settings_in(text):
+    """The same from a script's text, for one read out of a commit."""
     settings = {}
     if "PARITY_" in text:
         for node in ast.parse(text).body:

@@ -36,8 +36,10 @@ import zipfile
 
 try:
     from . import release_train as train
+    from .parity_harness_settings import settings_in
 except ImportError:
     import release_train as train
+    from parity_harness_settings import settings_in
 
 WORKFLOW = ".github/workflows/parity-hosted.yml"
 VERDICT = "parity-hosted-verdict"
@@ -73,23 +75,26 @@ def download(artifact):
 
 
 def tree_harnesses(sha):
-    """The names tools/parity.py runs at a commit, from its own files (harnesses() there)."""
-    listed = train.run("git", "ls-tree", "--name-only", sha, "tools/").splitlines()
-    names = [match[1] for path in listed if (match := re.fullmatch(r"tools/test_(\w+)_parity\.py", path))]
-    grep = subprocess.run(["git", "grep", "-E", "^PARITY_(MANUAL|SHARDS) *=", sha, "--", "tools/test_*_parity.py"],
+    """The names tools/parity.py runs at a commit, from its own files and as it reads them (harnesses() there)."""
+    # -z: without it git quotes a name with a letter outside ASCII, which would match nothing here.
+    listed = train.run("git", "ls-tree", "-z", "--name-only", sha, "tools/").split("\0")
+    names = [match[1] for path in listed if (match := re.fullmatch(r"tools/test_(.+)_parity\.py", path))]
+    # Only a script with these words can set one: the others are not read one by one.
+    grep = subprocess.run(["git", "grep", "-lzE", "PARITY_(MANUAL|SHARDS)", sha, "--", "tools/test_*_parity.py"],
                           cwd=train.ROOT, capture_output=True, text=True)
     require(grep.returncode in (0, 1), "the commit's harnesses could not be read")
-    settings = {}
-    for line in grep.stdout.splitlines():
-        match = re.match(rf"{sha}:tools/test_(\w+)_parity\.py:(PARITY_\w+) *= *(.*)", line)
-        require(match, "the commit's harnesses could not be read")
-        settings.setdefault(match[1], {})[match[2]] = match[3]
+    setting = {line.partition(":")[2] for line in grep.stdout.split("\0")}
     found = set()
     for name in names:
-        chosen = settings.get(name, {})
-        if "PARITY_MANUAL" in chosen:
+        path = f"tools/test_{name}_parity.py"
+        try:
+            chosen = settings_in(train.run("git", "show", f"{sha}:{path}")) if path in setting else {}
+        except (SyntaxError, ValueError):
+            raise NotGreen(f"the settings of {path} could not be read") from None
+        if chosen.get("PARITY_MANUAL"):
             continue
-        count = int(re.match(r"\d+", chosen.get("PARITY_SHARDS", "1"))[0])
+        count = chosen.get("PARITY_SHARDS", 1)
+        require(isinstance(count, int), f"the settings of {path} could not be read")
         found |= {f"{name}#{index}" for index in range(1, count + 1)} if count > 1 else {name}
     return found
 
