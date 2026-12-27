@@ -22,6 +22,11 @@ fn with_unit(shift: u32) -> SectorOptions {
     }
 }
 
+/// What each key reads, errors as `None`.
+fn reads(store: &SectorStore, keys: &[Key]) -> Vec<Option<Vec<u8>>> {
+    keys.iter().map(|k| store.read(*k).ok().flatten()).collect()
+}
+
 #[test]
 fn region_discovery_rejects_noncanonical_and_out_of_range_names() {
     let root = Path::new("/w");
@@ -131,14 +136,7 @@ fn conforms() {
     for shift in [8, 9, 10] {
         testkit::conformance(&factory(with_unit(shift)), &KINDS).unwrap();
     }
-    testkit::conformance(
-        &factory(SectorOptions {
-            commit_each_flush: true,
-            ..SectorOptions::default()
-        }),
-        &KINDS,
-    )
-    .unwrap();
+    testkit::conformance(&factory(with_commit_each_flush()), &KINDS).unwrap();
 }
 
 #[test]
@@ -624,14 +622,7 @@ fn survives_harsh_crashes() {
 #[test]
 #[ignore = "daily"]
 fn survives_harsh_crashes_at_other_units_and_with_commit_each_flush() {
-    for options in [
-        with_unit(9),
-        with_unit(10),
-        SectorOptions {
-            commit_each_flush: true,
-            ..SectorOptions::default()
-        },
-    ] {
+    for options in [with_unit(9), with_unit(10), with_commit_each_flush()] {
         let report = testkit::crash_check(&factory(options), &KINDS, 0..300, CrashPlan::HARSH);
         eprintln!("{options:?}: {report}");
         assert!(
@@ -1557,7 +1548,7 @@ fn overlapping_index_entries_never_cost_another_record() {
     file.sync().unwrap();
 
     let store = SectorStore::open(vfs.clone(), root, SectorOptions::default()).unwrap();
-    let before: Vec<_> = keys.iter().map(|k| store.read(*k).ok().flatten()).collect();
+    let before = reads(&store, &keys);
     assert!(before[1].is_some());
     // Rewrite key 0 a few times and let maintenance run: key 1 must not suffer.
     for version in 2..6 {
@@ -2269,11 +2260,6 @@ mod structural {
             .find(|(kind, _)| *kind == key.kind)
             .unwrap()
             .1[key.slot()]
-    }
-
-    /// What each key reads, errors as `None`.
-    fn reads(store: &SectorStore, keys: &[Key]) -> Vec<Option<Vec<u8>>> {
-        keys.iter().map(|k| store.read(*k).ok().flatten()).collect()
     }
 
     /// The fuzzer's rule: a record that read back whole before reads the same now.
