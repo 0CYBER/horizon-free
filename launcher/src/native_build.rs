@@ -27,6 +27,43 @@ pub(super) struct Along {
 }
 
 impl Launcher {
+    /// Both recovery choices rebuild the installed set, including the usual consent,
+    /// world checks and backups. Never switch directly to a stale executable.
+    pub(crate) fn retry_start(&mut self, retry: native_mods::Recovery, previous: bool) -> bool {
+        let Some(instance) = self
+            .selected_instance()
+            .filter(|i| retry.applies(i))
+            .cloned()
+        else {
+            return false;
+        };
+        if self.native_step.is_some()
+            || self.client.is_some()
+            || self.starting_client.is_some()
+            || held_update::unchanged(&instance).is_err()
+        {
+            return false;
+        }
+        let (base, agreed) = if previous {
+            let Some(old) = retry
+                .previous(&instance)
+                .filter(|tag| self.installed.contains(tag))
+            else {
+                return false;
+            };
+            retry.go_back(old)
+        } else {
+            retry.retry()
+        };
+        self.crash = None;
+        self.native_along = None;
+        self.play_after_build = Some(instance.id.clone());
+        self.go(Page::Play);
+        self.home_tab = home_tabs::HomeTab::Mods;
+        self.build_native_for(instance, Some(base), agreed);
+        true
+    }
+
     /// The update card's Update: gets the mods that change with it first, if any, then builds on
     /// `to`. Until the build is there nothing of the instance changes.
     pub(super) fn update_native(

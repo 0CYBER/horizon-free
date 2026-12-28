@@ -252,11 +252,21 @@ fn other_version(instance: &Instance) -> String {
 /// `instance` plays native build `built` from now on. False, and nothing changes, when the player
 /// chose another version or channel since.
 pub(crate) fn play_native(instance: &Instance, built: &str) -> Result<bool, String> {
+    // A native build may be shared. Remember the previous version on this instance.
+    let old = crate::native_mods::playing(instance);
+    let previous = crate::native_mods::about(built).and_then(|next| {
+        if old != next.base {
+            return (!old.is_empty()).then_some(old);
+        }
+        let (tag, base) = instance.held.previous_native.as_ref()?;
+        (Some(tag) == instance.version.as_ref()).then(|| base.clone())
+    });
     let mut moved = false;
     instances::edit_id(&instance.id, |meta| {
         moved = meta.version == instance.version
             && meta.channel.unwrap_or_default() == instance.channel;
         if moved {
+            meta.held.previous_native = previous.map(|base| (built.to_owned(), base));
             meta.version = Some(built.to_owned());
         }
     })
@@ -276,6 +286,7 @@ fn take_back(meta: &mut instances::Meta, started: &Started) {
             return;
         }
         meta.version = from.clone();
+        meta.held.previous_native = started.held.previous_native.clone();
     }
     if meta.version.is_none() && meta.held.on != started.held.on {
         meta.held = started.held.clone();
@@ -419,6 +430,11 @@ fn update_with(
     check: &Check,
     install: impl Fn(&Path, &Mods, Before<'_>) -> Result<(), NotInstalled>,
 ) -> Result<Outcome, String> {
+    // A file-only update has no build result and cannot recover a failed
+    // startup. Only switch_native may commit a plan that promises trials.
+    if !check.mods.trials.is_empty() {
+        return Err(tr("This update needs to try native mods. Update from the launcher window so you can recover if startup fails.").into());
+    }
     let instance = instances::find(id)?;
     carry_out(&instance, check, Goal::Held, install)
 }
@@ -532,6 +548,7 @@ fn carry_out(
             Goal::Native { built, .. } => Some((instance.version.clone(), built.to_owned())),
         },
         then: matches!(goal, Goal::Held).then(|| instances::Held {
+            previous_native: None,
             on: Some(check.to.clone()),
             stayed: None,
             without: check.mods.unfit.iter().map(left).collect(),

@@ -258,7 +258,7 @@ impl LocalFit {
             },
         );
         match verdict {
-            Ok(verdict) if fit::TRY_PATCHES => Ok(Some(fit::trial(
+            Ok(verdict) => Ok(Some(fit::trial(
                 &project,
                 &self.commit,
                 &sdk.index.build.game,
@@ -273,7 +273,6 @@ impl LocalFit {
                     )
                 },
             ))),
-            Ok(verdict) => Ok(Some(verdict)),
             // The build was published without what the mod has to be compared with.
             Err(_) if sdk.index.asset(build_data::ARCHIVE).is_err() => Ok(None),
             Err(why) => Err(why.to_string()),

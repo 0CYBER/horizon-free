@@ -1,4 +1,12 @@
 {
+  "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.": "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.",
+  "Go back to {build}": "Go back to {build}",
+  "Start without the tried mods": "Start without the tried mods",
+  "Retry without the refused mod": "Retry without the refused mod",
+  "The game failed to start.": "The game failed to start.",
+  "left out at your request after a failed start": "left out at your request after a failed start",
+  "the game refused this mod at startup": "the game refused this mod at startup",
+  "Horizon couldn't start after trying these mods: {mods}. The cause is unknown.": "Horizon couldn't start after trying these mods: {mods}. The cause is unknown.",
   "Sign-in storage is unavailable in this launcher.": "Sign-in storage is unavailable in this launcher.",
   "That account isn't signed in.": "That account isn't signed in.",
   "Unlock the desktop keyring and reopen Horizon to change sign-in storage.": "Unlock the desktop keyring and reopen Horizon to change sign-in storage.",

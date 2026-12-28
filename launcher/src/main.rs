@@ -229,6 +229,7 @@ struct Crash {
     /// The game refused its prepared resources: the version to prepare again, and the instance
     /// to start once that is done ("Prepare again").
     prepare: Option<(String, Option<String>)>,
+    recovery: Option<native_mods::Recovery>,
 }
 
 /// What the Prepare error's notice offers to do about it.

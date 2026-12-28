@@ -25,6 +25,8 @@ mod culprit;
 mod diagnostics;
 mod internals;
 mod internals_sync;
+mod recovery;
+pub use recovery::Recovery;
 mod registry_compile;
 mod registry_generate;
 mod registry_inventory;
@@ -2517,6 +2519,8 @@ pub enum BackUp {
     All,
     /// This, but the backups are made with the switch to the build ([`build_then`]).
     Later(Box<BackUp>),
+    /// Keep the failed start and its exclusions through a world backup prompt.
+    Retry(Box<Recovery>, Box<BackUp>),
 }
 
 impl BackUp {
@@ -2534,6 +2538,9 @@ impl BackUp {
     fn and(&self, more: Self) -> Self {
         match (self, more) {
             (Self::Later(this), more) => this.and(more),
+            (Self::Retry(retry, agreed), more) => {
+                Self::Retry(retry.clone(), Box::new(agreed.and(more)))
+            }
             (Self::Ask, more) => more,
             (Self::Shown(old), Self::Shown(new)) => Self::Shown([old.clone(), new].concat()),
             (old, Self::Ask) => old.clone(),
@@ -2549,7 +2556,20 @@ impl BackUp {
                 shown.any(|(path, mods)| path == world && mods.contains(id))
             }),
             Self::All => true,
-            Self::Later(this) => this.covers(world, mods),
+            Self::Later(this) | Self::Retry(_, this) => this.covers(world, mods),
+        }
+    }
+
+    /// Re-read files for an automatic recovery launch. A replacement with the same
+    /// id and version must not run code from the earlier archive.
+    pub fn current_for_retry(&self, home: &Path) -> bool {
+        self.recovery().is_none_or(|r| r.current(home))
+    }
+
+    fn recovery(&self) -> Option<&Recovery> {
+        match self {
+            Self::Retry(retry, _) => Some(retry),
+            _ => None,
         }
     }
 
@@ -2614,7 +2634,7 @@ fn judge_all(
                 Ok(game_fingerprints.clone().expect("read above"))
             },
         )?;
-        let verdict = if fit::TRY_PATCHES && can_recover {
+        let verdict = if can_recover {
             fit::trial(project, sdk.commit(), &sdk.index.build.game, verdict, |n| {
                 patches.check(n, sdk, base, true)
             })
@@ -3045,6 +3065,17 @@ fn pipeline(
             grouped: false,
         }
     };
+    if let Some(retry) = options.back_up.recovery() {
+        let left = retry.exclusions(origin, &digests)?;
+        if options.skip.is_empty() && !left.is_empty() {
+            return Err(leave_out(
+                left,
+                tr("The game failed to start."),
+                false,
+                origin,
+            ));
+        }
+    }
     let mut projects = Vec::with_capacity(mods.len());
     for bundle in &mods {
         match api::Project::read(bundle) {
@@ -3100,10 +3131,7 @@ fn pipeline(
     let mut fitted: Vec<String> = Vec::new();
     let mut untested: Vec<String> = Vec::new();
     // Only the window can offer recovery after startup fails.
-    let can_recover = fit::TRY_PATCHES
-        && target == Target::Client
-        && options.interactive
-        && !options.external_source;
+    let can_recover = target == Target::Client && options.interactive && !options.external_source;
     if let Some(sdk) = &sdk {
         progress(Step::Checking(projects.len()));
         let verdicts =
@@ -3308,6 +3336,11 @@ fn pipeline(
     // Keep developer provenance distinct from a signed base at the same source commit.
     let developer_key = crate::developer_install::is_developer(origin)
         .then(|| format!("{}:{origin}", platform.cache_key().unwrap_or_default()));
+    let sdk_key = sdk.as_ref().map(|sdk| sdk.sha256());
+    let recovery_key = options
+        .back_up
+        .recovery()
+        .map(|retry| retry.cache_key(sdk_key.unwrap_or_default()));
     let platform_key = developer_key.as_deref().or(platform.cache_key());
     let linked =
         cross_target_key.map(|edges| format!("{}:wasm:{edges}", platform_key.unwrap_or_default()));
@@ -3329,7 +3362,7 @@ fn pipeline(
         profile,
         target,
         trial_key.as_deref().or(key),
-        sdk.as_ref().map(|sdk| sdk.sha256()),
+        recovery_key.as_deref().or(sdk_key),
         options.external_source,
         &requested,
     )?;
@@ -3463,6 +3496,7 @@ fn pipeline(
             "external_source": options.external_source,
             "rules": RULES,
             "trial_build": trial_build,
+            "startup_retry": options.back_up.recovery().is_some(),
             "left_out": left_out.iter().map(|left| {
                 let mut json = left.to_json();
                 json["sha256"] = serde_json::json!(digests.get(&left.id));
@@ -3879,6 +3913,15 @@ pub fn build_then<R>(
         mut back_up,
         diagnostics,
     } = asked;
+    if let Some(retry) = back_up.recovery() {
+        if switch.is_some()
+            || !installed
+            || !retry.applies(instance)
+            || crate::held_update::unchanged(instance).is_err()
+        {
+            return deliver(Err(Failed::Other(crate::held_update::changed().into())));
+        }
+    }
     if switch.is_some() {
         back_up = BackUp::Later(Box::new(back_up));
     }
@@ -3938,7 +3981,7 @@ pub fn build_then<R>(
             &progress,
         )
         .and_then(|built| {
-            if fit::TRY_PATCHES && switch.is_none() && installed && caller == Caller::Window {
+            if switch.is_none() && installed && caller == Caller::Window {
                 let record = crate::native_status::record(&built.version)
                     .ok_or_else(|| Failed::Other(crate::held_update::changed().into()))?;
                 guard_trials(&instance.home, &record, base, &back_up, &progress)?;
@@ -3955,6 +3998,12 @@ pub fn build_then<R>(
             other => other,
         })?;
         check_cancelled()?;
+        if back_up.recovery().is_some() {
+            crate::held_update::unchanged(instance)?;
+            if !back_up.current_for_retry(&instance.home) {
+                return Err(Failed::Other(crate::held_update::changed().into()));
+            }
+        }
         // A planned switch revalidates the graph under the install lock.
         // Manual builds also need to catch changes during the last compile.
         if switch.is_none() && !built.left_out.is_empty() {
@@ -3965,6 +4014,12 @@ pub fn build_then<R>(
         match switch {
             Some((_, switch)) => switch(&built.version)?,
             None => {
+                if installed
+                    && caller == Caller::Window
+                    && !crate::native_status::trial_current(&instance.home, &built.version)
+                {
+                    return Err(Failed::Other(crate::held_update::changed().into()));
+                }
                 crate::held_update::play_native(instance, &built.version)?;
             }
         }
@@ -5129,7 +5184,7 @@ pub(crate) mod tests {
     }
 
     /// Saves a world `name` with the mod `id` into the game folder `home`.
-    fn save_world(home: &Path, name: &str, id: &str) {
+    pub(super) fn save_world(home: &Path, name: &str, id: &str) {
         let world = home.join("saves").join(name);
         fs::create_dir_all(&world).unwrap();
         let record = Tag::compound([

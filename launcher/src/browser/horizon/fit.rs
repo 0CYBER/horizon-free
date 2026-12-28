@@ -242,7 +242,10 @@ fn judge_file(path: &Path, build: &LocalFit) -> Option<Verdict> {
     use crate::native_mods::fit::Verdict as Native;
     let verdict = build.judge(index::native::Bundle::read(path).ok()?)?;
     Some(match verdict {
-        Native::NoList { .. } => Verdict::Unchecked,
+        Native::NoList { .. }
+        | Native::Patch {
+            unchecked: true, ..
+        } => Verdict::Unchecked,
         Native::Untested { .. } => Verdict::Untested,
         v if v.usable() => Verdict::Fits,
         _ => Verdict::Incompatible,

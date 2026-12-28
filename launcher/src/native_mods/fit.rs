@@ -46,6 +46,7 @@ pub enum Verdict {
     Patch {
         made_for: String,
         why: String,
+        unchecked: bool,
         age: Age,
     },
     /// It changes game code or names the game's internals (`why`: the table that does, or
@@ -107,9 +108,6 @@ impl Verdict {
     }
 }
 
-// Enable with the startup recovery path and bump prebuilt::RULES together.
-pub(super) const TRY_PATCHES: bool = false;
-
 /// Only relax an existing refusal. Keep exact pins, API-only builds, complete
 /// matching uses tables and checks for other game-code declarations intact.
 pub(super) fn trial(
@@ -145,7 +143,10 @@ pub(super) fn trial(
         }
     }
     let made_for = n.horizon.clone();
-    let why = match check(n) {
+    let result = check(n);
+    let unchecked =
+        matches!(result, Err(Unverified(_))) && matches!(verdict, Verdict::NoList { .. });
+    let why = match result {
         Ok(()) => {
             return Verdict::Untested {
                 made_for,
@@ -156,6 +157,9 @@ pub(super) fn trial(
             }
         }
         Err(Unsupported) => return verdict,
+        // A verified uses-table mismatch already names the changed item. An unavailable
+        // fallback must not erase that evidence or turn a missing table into a mismatch.
+        Err(Unverified(_)) if matches!(verdict, Verdict::DoesNotFit { .. }) => return verdict,
         Err(Unverified(item)) => trf(
             "Could not verify the game code for {item}. This mod needs the build it was made for.",
             &[("item", &item)],
@@ -182,6 +186,7 @@ pub(super) fn trial(
         ),
     };
     Verdict::Patch {
+        unchecked,
         age: sdk_cache::age(&made_for, build),
         made_for,
         why,

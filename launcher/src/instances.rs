@@ -201,6 +201,9 @@ fn saved_channel<'de, D: serde::Deserializer<'de>>(
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Held {
+    /// This instance's native build and the preceding update to rebuild on if startup fails.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_native: Option<(String, String)>,
     /// The build it plays meanwhile, while that is installed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,

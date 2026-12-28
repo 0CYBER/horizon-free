@@ -833,6 +833,7 @@ fn one_edit_brings_back_the_version_and_its_hold() {
     };
     two_instances(&root);
     let hold = instances::Held {
+        previous_native: None,
         on: Some(NOV_21.into()),
         stayed: Some(NOV_22.into()),
         without: vec!["ores 1.0".into()],
@@ -951,4 +952,160 @@ fn even_a_successful_trial_backs_up_the_world_before_switching() {
         Some(built)
     );
     assert_eq!(fs::read_dir(home.join("backups")).unwrap().count(), 1);
+}
+
+#[test]
+fn the_way_back_belongs_to_the_instance_even_after_another_retry() {
+    let Some(root) = own_home("the_way_back_belongs_to_the_instance_even_after_another_retry")
+    else {
+        return;
+    };
+    two_instances(&root);
+    publish(NOV_22);
+    let mut was = instances::find("modded").unwrap();
+    let mut plain = instances::find("plain").unwrap();
+    for tag in ["native-first", "native-retried"] {
+        let dir = backend::version_dir(tag);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(backend::COMPLETE), "").unwrap();
+        let record = serde_json::json!({"mods":[{"id":"ores","sha256":"a","version":"1","trial":true}],
+            "left_out":[],"base":NOV_22,"horizon":"b".repeat(40),"target":"client",
+            "external_source":false,"rules":crate::native_mods::RULES});
+        fs::write(dir.join("native-mods.json"), record.to_string()).unwrap();
+        assert!(play_native(&was, tag).unwrap());
+        assert!(play_native(&plain, tag).unwrap());
+        was = instances::find("modded").unwrap();
+        plain = instances::find("plain").unwrap();
+        let failed = |i| {
+            crate::native_mods::Recovery::after_exit(i, tag, None, &Default::default()).unwrap()
+        };
+        assert_eq!(failed(&was).previous(&was).as_deref(), Some(NOV_21));
+        assert_eq!(failed(&plain).previous(&plain), None);
+        assert!(!failed(&was).applies(&plain));
+    }
+}
+
+#[test]
+fn only_a_single_named_package_failure_automatically_retries() {
+    let Some(root) = own_home("only_a_single_named_package_failure_automatically_retries") else {
+        return;
+    };
+    two_instances(&root);
+    let mut instance = instances::find("modded").unwrap();
+    let tag = "native-first";
+    instance.version = Some(tag.into());
+    let dir = backend::version_dir(tag);
+    fs::create_dir_all(&dir).unwrap();
+    let record = serde_json::json!({"mods":[{"id":"ores","sha256":"a","version":"1","trial":true},
+        {"id":"trees","sha256":"b","version":"2","trial":true}],
+        "left_out":[],"base":NOV_22,"target":"client",
+        "external_source":false,"rules":crate::native_mods::RULES});
+    fs::write(dir.join("native-mods.json"), record.to_string()).unwrap();
+    // Use the host's actual rejection, including its final instruction.
+    let error = horizon_platform::mod_package::runtime::Runtime::load(
+        &dir.join("game"),
+        &[mod_vocab::__private::native::BuiltMod {
+            id: "ores",
+            version: "1",
+            side: mod_vocab::Side::Client,
+        }],
+    )
+    .unwrap_err();
+    let log = format!("Horizon: {error}")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        crate::native_mods::Recovery::after_exit(&instance, tag, Some(1), &log)
+            .unwrap()
+            .automatic()
+    );
+    let retry = |lines: &[&str]| {
+        let log = std::iter::once("Horizon: Compiled native mods cannot be loaded:")
+            .chain(lines.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        crate::native_mods::Recovery::after_exit(&instance, tag, Some(1), &log)
+            .unwrap()
+            .automatic()
+    };
+    assert!(retry(&["ores 1: missing package", ""]));
+    assert!(retry(&[
+        "trees 2 (Client) requires its code package at path; found trees 1 (Client)"
+    ]));
+    assert!(!retry(&["ores 1: missing", "trees 2: missing"]));
+    assert!(!retry(&["ores 0: missing"]));
+}
+
+#[test]
+fn an_update_without_a_native_build_cannot_commit_a_trial() {
+    let Some(root) = own_home("an_update_without_a_native_build_cannot_commit_a_trial") else {
+        return;
+    };
+    two_instances(&root);
+    publish(NOV_22);
+    let was = instances::find("modded").unwrap();
+    let check = judge(&was, NOV_21, NOV_22, |_, _| {
+        Ok(Mods {
+            total: 1,
+            trials: vec![("ores".into(), "1".into())],
+            ..Mods::default()
+        })
+    })
+    .unwrap();
+    let update = update_with(&was.id, &check, |_, mods, before| before(mods));
+    assert_eq!(plays("modded"), NOV_21);
+    assert!(update.is_err());
+}
+
+#[test]
+fn an_unknown_start_leaves_the_choice_open_and_rollback_plays_the_old_base() {
+    let Some(root) =
+        own_home("an_unknown_start_leaves_the_choice_open_and_rollback_plays_the_old_base")
+    else {
+        return;
+    };
+    let home = two_instances(&root);
+    fs::remove_file(home.join("horizon-mods/ores.hmod")).unwrap();
+    let folder = home.join(crate::native_mods::INSTALLED);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("memo.hmod");
+    native_status::tests::write_memo_bundle(&path, "1", std::time::SystemTime::now());
+    fs::write(home.join("horizon-mods.txt"), "mod.memo:true\n").unwrap();
+    let hash = native_status::digest_of_archive(&path).unwrap();
+    publish(NOV_22);
+    let select = |i: &Instance, tag: &str, base: &str, trial: bool| {
+        let dir = backend::version_dir(tag);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(backend::COMPLETE), "").unwrap();
+        let record = serde_json::json!({"mods":[{"id":"memo","version":"1","sha256":hash,"trial":trial}],
+            "base":base,"horizon":"a".repeat(40),"target":"client","external_source":false,
+            "rules":crate::native_mods::RULES,"left_out":[],"startup_retry":!trial,"trial_build":trial});
+        fs::write(dir.join("native-mods.json"), record.to_string()).unwrap();
+        assert!(native_status::trial_current(&home, tag));
+        assert!(play_native(i, tag).unwrap());
+        instances::find("modded").unwrap()
+    };
+    let before = instances::find("modded").unwrap();
+    assert_eq!(plays("modded"), NOV_21);
+    let tried = select(&before, "native-tried", NOV_22, true);
+    let recovery = crate::native_mods::Recovery::after_exit(
+        &tried,
+        "native-tried",
+        Some(1),
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(!recovery.automatic());
+    assert_eq!(recovery.clone().retry().0, NOV_22);
+    let previous = recovery.previous(&tried).unwrap();
+    assert_eq!(previous, NOV_21);
+    assert_eq!(plays("modded"), "native-tried");
+    assert_eq!(native_status::enabled_now(&home).len(), 1);
+    let (base, agreed) = recovery.go_back(previous);
+    assert!(agreed.current_for_retry(&home));
+    let restored = select(&tried, "native-restored", &base, false);
+    assert_eq!(plays("modded"), "native-restored");
+    assert_eq!(crate::native_mods::playing(&restored), NOV_21);
+    assert_eq!(native_status::digest_of_archive(&path), Some(hash));
 }

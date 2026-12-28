@@ -125,7 +125,11 @@ fn an_enabled_wasm_mod_needs_no_native_build() {
 }
 
 /// Writes native mod `memo` at `version` to `path`, last written at `time`.
-fn write_memo_bundle(path: &Path, version: &str, time: std::time::SystemTime) {
+pub(crate) fn write_memo_bundle(path: &Path, version: &str, time: std::time::SystemTime) {
+    write_memo_source(path, version, time, "pub fn hooks() {}\n");
+}
+
+fn write_memo_source(path: &Path, version: &str, time: std::time::SystemTime, source: &str) {
     use std::io::Write;
     let pin = "a".repeat(40);
     let file = fs::File::create(path).unwrap();
@@ -136,7 +140,7 @@ fn write_memo_bundle(path: &Path, version: &str, time: std::time::SystemTime) {
     for (name, bytes) in [
         ("horizon-mod.toml", manifest.as_str()),
         ("Cargo.toml", "[package]\nname = 'memo'\nversion = '1'\n"),
-        ("src/lib.rs", "pub fn hooks() {}\n"),
+        ("src/lib.rs", source),
     ] {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
             .unwrap();
@@ -1022,4 +1026,48 @@ fn enabled_names_matches_enabled_ids() {
             ("c_garbage".into(), "c_garbage".into()),
         ]
     );
+}
+
+#[test]
+fn replacing_a_trial_archive_before_play_stops_the_old_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let folder = home.join(native_mods::INSTALLED);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("memo.hmod");
+    write_memo_bundle(&path, "1", std::time::SystemTime::now());
+    java::set_enabled(home, "memo", true).unwrap();
+    let record = serde_json::json!({"trial_build": true, "external_source": false,
+        "mods": [{"id":"memo", "version":"1", "sha256":digest_of_archive(&path).unwrap()}],
+        "left_out":[]});
+    assert!(trial_inputs_current(home, &record));
+    write_memo_source(
+        &path,
+        "1",
+        std::time::SystemTime::now(),
+        "pub fn other() {}\n",
+    );
+    assert!(!trial_inputs_current(home, &record));
+}
+
+#[test]
+fn an_exact_pin_rollback_still_checks_the_files_after_a_deferred_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let folder = home.join(native_mods::INSTALLED);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("memo.hmod");
+    write_memo_bundle(&path, "1", std::time::SystemTime::now());
+    java::set_enabled(home, "memo", true).unwrap();
+    let record = serde_json::json!({"trial_build": false, "startup_retry": true,
+        "mods": [{"id":"memo", "version":"1", "sha256":digest_of_archive(&path).unwrap()}],
+        "left_out":[]});
+    assert!(trial_inputs_current(home, &record));
+    write_memo_source(
+        &path,
+        "1",
+        std::time::SystemTime::now(),
+        "pub fn other() {}\n",
+    );
+    assert!(!trial_inputs_current(home, &record));
 }

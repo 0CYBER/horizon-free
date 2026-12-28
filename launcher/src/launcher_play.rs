@@ -275,10 +275,14 @@ impl Launcher {
         let Some((wanted, built)) = self.deferred_play_after_build.take() else {
             return;
         };
-        if self
+        if let Some(i) = self
             .selected_instance()
-            .is_some_and(|i| i.id == wanted && i.version.as_deref() == Some(built.as_str()))
+            .filter(|i| i.id == wanted && i.version.as_deref() == Some(built.as_str()))
         {
+            if !horizon_launcher::native_status::trial_current(&i.home, &built) {
+                self.native_error = Some(horizon_launcher::held_update::changed().into());
+                return;
+            }
             self.play();
         }
     }

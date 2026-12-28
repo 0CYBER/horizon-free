@@ -138,7 +138,7 @@ impl Launcher {
     /// Updates the selected instance; `without_failed`, going on without the mods whose versions
     /// couldn't be installed the last time. A check that couldn't be made is made again first:
     /// nothing is updated on a guess.
-    fn update_held(&mut self, without_failed: bool) {
+    fn update_held(&mut self, without_failed: bool, cx: &mut Context<Self>) {
         let Some(w) = self.held_now().cloned() else {
             return;
         };
@@ -152,6 +152,18 @@ impl Launcher {
             (None, State::Ask(check) | State::Stayed(check)) => check,
             (None, State::Unknown(_)) => return self.ask_held(w.id),
         };
+        if !check.mods.trials.is_empty() {
+            if self.native_step.is_some() {
+                return;
+            }
+            // Keep the hold if the build or the consent step stops. The native
+            // switch rechecks this plan and backs up the worlds before committing.
+            self.stay_held();
+            self.go(Page::Play);
+            self.home_tab = home_tabs::HomeTab::Mods;
+            self.update_native(check.to.clone(), native_mods::BackUp::Ask, Some(check), cx);
+            return;
+        }
         self.held.busy = Some(tr("Updating…").to_string());
         self.held.error = None;
         self.held.retry = None;
@@ -337,7 +349,7 @@ impl Launcher {
                     button("held-update-take", update_label, update_kind, &t)
                         .track_focus(&self.held.update_focus)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.update_held(false);
+                            this.update_held(false, cx);
                             cx.notify();
                         })),
                 )
@@ -346,7 +358,7 @@ impl Launcher {
                     button("held-update-without", label, Kind::Secondary, &t)
                         .track_focus(&self.held.without_focus)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.update_held(true);
+                            this.update_held(true, cx);
                             cx.notify();
                         }))
                 })),

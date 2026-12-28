@@ -1,4 +1,12 @@
 {
+  "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.": "此次更新需要试用原生模组。请在启动器窗口中更新，以便在启动失败时恢复。",
+  "Go back to {build}": "回到 {build}",
+  "Start without the tried mods": "停用尝试过的模组后启动",
+  "Retry without the refused mod": "停用被拒绝的模组后重试",
+  "The game failed to start.": "游戏启动失败。",
+  "left out at your request after a failed start": "启动失败后按你的选择停用",
+  "the game refused this mod at startup": "游戏在启动时拒绝了此模组",
+  "Horizon couldn't start after trying these mods: {mods}. The cause is unknown.": "Horizon 在尝试使用以下模组后未能启动，原因未知：{mods}。",
   "Sign-in storage is unavailable in this launcher.": "此启动器无法保存登录信息。",
   "That account isn't signed in.": "该账号尚未登录。",
   "Unlock the desktop keyring and reopen Horizon to change sign-in storage.": "请解锁桌面密钥环并重新打开 Horizon 以更改登录信息的存储位置。",
