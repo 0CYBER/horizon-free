@@ -2473,8 +2473,12 @@ impl Game<'_> {
     fn tick_darkness_blend(&mut self) {
         self.sculk.darkness = darkness_blend_tick(&self.potions.effects, self.sculk.darkness);
     }
-    /// The darkness effect's blend factor at the partial tick.
+    /// `LivingEntity.getEffectBlendFactor` for darkness: its blend at the partial tick, and
+    /// nothing once the effect is gone, though the blend is only dropped at the next tick.
     pub(super) fn darkness_blend(&self, partial: f32) -> f32 {
+        if self.potions.effects.get("darkness").is_none() {
+            return 0.0;
+        }
         let (previous, current) = self.sculk.darkness;
         previous + (current - previous) * partial
     }
@@ -2497,7 +2501,7 @@ impl Game<'_> {
     }
 
     /// The Darkness Pulsing option, then `darkness_scale` listeners' answer while darkness is
-    /// drawn. The blend outlives a removed effect by up to a tick, and is still asked about.
+    /// drawn.
     fn darkness_scale(&self, partial: f32) -> f32 {
         let option = self.settings.file.double("darknessEffectScale") as f32;
         if !mod_api::__private::listened(mod_api::HookId::DarknessScale)

@@ -32,6 +32,23 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_removed_darkness_effect_stops_dimming_at_once() {
+        super::super::super::native_entity_refs::tests::with_client_game(|game| {
+            game.potions
+                .effects
+                .add(EffectInstance::new("darkness", 260, 0));
+            game.sculk.darkness = (1.0, 1.0);
+            let at = game.visual_ticks() as f32;
+            assert_ne!(game.darkness_lighting(at), (0.0, 0.0));
+            // Gone before the tick that drops the blend.
+            game.potions.effects.clear();
+            assert_eq!(game.darkness_blend(0.5), 0.0);
+            assert_eq!(game.darkness_lighting(at), (0.0, 0.0));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn darkness_scale_reaches_the_lighting_not_the_fog() {
         let answer = Arc::new(Mutex::new(None));
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -71,15 +88,17 @@ mod tests {
                     assert_eq!(game.darkness_fog(), fog, "the fog does not ask");
                 }
 
-                // A removed effect whose blend has not ticked away is still asked about.
-                game.potions.effects.clear();
-                *answer.lock().unwrap() = Some(0.0);
-                near(lit(game), (0.0, 0.0));
-
                 for bad in [f32::NAN, f32::INFINITY, -0.1, 1.5] {
                     *answer.lock().unwrap() = Some(bad);
                     near(lit(game), (0.5, 0.1125));
                 }
+
+                // A removed effect draws nothing though its blend has not ticked away, so
+                // nothing is asked.
+                game.potions.effects.clear();
+                asked.lock().unwrap().clear();
+                near(lit(game), (0.0, 0.0));
+                assert!(asked.lock().unwrap().is_empty());
             });
         });
     }

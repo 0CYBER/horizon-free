@@ -1,2 +1,4 @@
+# A removed darkness effect stops dimming at once.
+horizon-client game::native_hooks::darkness_scale::tests::a_removed_darkness_effect_stops_dimming_at_once lib daily resources
 # Mod API darkness strength (the lighting, not the fog).
 horizon-client game::native_hooks::darkness_scale::tests::darkness_scale_reaches_the_lighting_not_the_fog lib daily resources
