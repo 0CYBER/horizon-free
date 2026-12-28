@@ -54,10 +54,17 @@ fn kept(p: vec2<i32>) -> i32 {
     let r2 = u32(d0 >= d2) + u32(d1 >= d2) + u32(d3 > d2);
     return select(select(select(3, 2, r2 == 1u), 1, r1 == 1u), 0, r0 == 1u);
 }
-fn resolve(p: vec2<i32>) -> Resolved {
+// Only the built-in terrain pass can leave the sky for us. It clears to
+// transparent and writes opaque samples (solid_light), even at depth zero.
+// A seeded pass can already contain any alpha, including an HDR mark.
+fn covered(p: vec2<i32>, i: i32, sky: vec4<f32>, fill: bool) -> vec4<f32> {
+    let terrain = textureLoad(samples, p, i);
+    return select(terrain, sky, fill && terrain.a == 0.0);
+}
+fn resolve(p: vec2<i32>, sky: vec4<f32>, fill: bool) -> Resolved {
     var rgb = vec3(0.0);
     for (var i = 0; i < 4; i++) {
-        let c = textureLoad(samples, p, i).rgb;
+        let c = covered(p, i, sky, fill).rgb;
         rgb += select(c, c / (1.0 + largest(c)), LINEAR);
     }
     rgb *= 0.25;
@@ -73,14 +80,19 @@ fn resolve(p: vec2<i32>) -> Resolved {
     if surface.w != 0u {
         surface.w = bitcast<u32>(depth);
     }
-    return Resolved(vec4(rgb, textureLoad(samples, p, chosen).a), depth, surface);
+    return Resolved(vec4(rgb, covered(p, chosen, sky, fill).a), depth, surface);
 }
 struct ColorDepth {
     @location(0) color: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 }
 @fragment fn resolve_color(@builtin(position) p: vec4<f32>) -> ColorDepth {
-    let result = resolve(vec2<i32>(p.xy));
+    let result = resolve(vec2<i32>(p.xy), vec4(0.0), false);
+    return ColorDepth(result.color, result.depth);
+}
+@fragment fn resolve_sky(@builtin(position) p: vec4<f32>) -> ColorDepth {
+    let at = vec2<i32>(p.xy);
+    let result = resolve(at, textureLoad(seed_color, at, 0), true);
     return ColorDepth(result.color, result.depth);
 }
 struct ColorDepthSurface {
@@ -89,6 +101,6 @@ struct ColorDepthSurface {
     @builtin(frag_depth) depth: f32,
 }
 @fragment fn resolve_surface(@builtin(position) p: vec4<f32>) -> ColorDepthSurface {
-    let result = resolve(vec2<i32>(p.xy));
+    let result = resolve(vec2<i32>(p.xy), vec4(0.0), false);
     return ColorDepthSurface(result.color, result.surface, result.depth);
 }
