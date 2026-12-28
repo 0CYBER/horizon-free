@@ -72,7 +72,17 @@ impl Look {
     /// world's), at [`Look::time_of_day`].
     pub fn day_time(&self, world: i64) -> i64 {
         match self.time_of_day {
-            Some(t) => world.div_euclid(24000) * 24000 + t,
+            Some(t) => {
+                let day = world.div_euclid(24000);
+                // The first and the last day a clock can have don't fit whole: a day of the same
+                // moon stands in for them.
+                let day = match day {
+                    _ if day < i64::MIN / 24000 => day + 8,
+                    _ if day >= i64::MAX / 24000 => day - 8,
+                    _ => day,
+                };
+                (day * 24000).saturating_add(t)
+            }
             None => world,
         }
     }
@@ -296,5 +306,18 @@ mod tests {
         assert_eq!(look.day_time(world), 9 * 24000 + 18000);
         look.time_of_day = Some(6000);
         assert_eq!(look.day_time(-100), -24000 + 6000);
+        // The first day that fits whole stays the same day.
+        let first = i64::MIN / 24000 * 24000;
+        assert_eq!(look.day_time(first), first + 6000);
+        // A server can send any clock: it stays at the chosen time, with the same moon.
+        for world in [i64::MIN, i64::MIN + 24000, i64::MAX - 24000, i64::MAX] {
+            for t in [0, 6000, 23999] {
+                look.time_of_day = Some(t);
+                let shown = look.day_time(world);
+                assert_eq!(shown.rem_euclid(24000), t, "{world}");
+                let moon = |time: i64| time.div_euclid(24000).rem_euclid(8);
+                assert_eq!(moon(shown), moon(world), "{world}");
+            }
+        }
     }
 }
