@@ -333,16 +333,23 @@ pub fn warm_session() {
                 Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
                 Err(TryLockError::WouldBlock) => return,
             };
-            // The origin only: nothing is asked of the join endpoint itself.
-            let origin_end = url
-                .find("://")
-                .and_then(|i| url[i + 3..].find('/').map(|j| i + 3 + j))
-                .unwrap_or(url.len());
-            let _ = agent()
-                .head(&format!("{}/", &url[..origin_end]))
-                .timeout(Duration::from_secs(5))
-                .call();
+            open_connection(&url);
         });
+}
+
+/// Leave a connection to `join_url`'s origin in the pool, without asking the join
+/// endpoint or sending the token. Not `/`: Mojang closes the connection there.
+/// `/blockedservers`, which vanilla fetches itself, keeps it open, and `HEAD`
+/// downloads none of the list.
+fn open_connection(join_url: &str) {
+    let origin_end = join_url
+        .find("://")
+        .and_then(|i| join_url[i + 3..].find('/').map(|j| i + 3 + j))
+        .unwrap_or(join_url.len());
+    let _ = agent()
+        .head(&format!("{}/blockedservers", &join_url[..origin_end]))
+        .timeout(Duration::from_secs(5))
+        .call();
 }
 
 /// Whether `HORIZON_API_DISCOVERY` names another services environment.
@@ -828,6 +835,59 @@ mod tests {
             let answer = agent().get(&url).timeout(Duration::from_secs(5)).call();
             assert_eq!(answer.unwrap().into_string().unwrap(), "ok");
         }
+    }
+
+    #[test]
+    fn the_warm_up_leaves_its_connection_for_the_join() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/session/minecraft/join",
+            listener.local_addr().unwrap()
+        );
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = accepted.clone();
+        // Like Mojang's session service: `/` closes the connection, other paths keep it.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut input = BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let (mut request, mut line, mut length) = Default::default();
+                        if input.read_line(&mut request).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        while input.read_line(&mut line).unwrap_or(0) > 2 {
+                            if let Some(n) =
+                                line.to_ascii_lowercase().strip_prefix("content-length:")
+                            {
+                                length = n.trim().parse::<usize>().unwrap();
+                            }
+                            line.clear();
+                        }
+                        input.read_exact(&mut vec![0; length]).unwrap();
+                        let root = request.split(' ').nth(1) == Some("/");
+                        let answer: &[u8] = if root {
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        } else if request.starts_with("HEAD ") {
+                            b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n"
+                        } else {
+                            b"HTTP/1.1 204 No Content\r\n\r\n"
+                        };
+                        if stream.write_all(answer).is_err() || root {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        open_connection(&url);
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let joined = agent().post(&url).timeout(Duration::from_secs(5));
+        assert_eq!(joined.send_string("{}").unwrap().status(), 204);
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
