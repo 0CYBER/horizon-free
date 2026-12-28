@@ -35,6 +35,7 @@ pub fn shortcut_letter(logical: &Key, physical: PhysicalKey) -> Option<char> {
     };
     Some(match code {
         KeyCode::KeyA => 'a',
+        KeyCode::KeyB => 'b',
         KeyCode::KeyC => 'c',
         KeyCode::KeyV => 'v',
         KeyCode::KeyX => 'x',
@@ -407,6 +408,10 @@ mod tests {
         let c = PhysicalKey::Code(KeyCode::KeyC);
         assert_eq!(shortcut_letter(&Key::Character("с".into()), c), Some('c'));
         assert_eq!(shortcut_letter(&Key::Character("C".into()), q), Some('c'));
+        // The narrator shortcut uses B's position on a Russian layout.
+        let b = PhysicalKey::Code(KeyCode::KeyB);
+        assert_eq!(shortcut_letter(&Key::Character("и".into()), b), Some('b'));
+        assert_eq!(shortcut_letter(&Key::Character("x".into()), b), Some('x'));
     }
 
     #[test]
