@@ -54,6 +54,30 @@ fn bake(library: &ModelLibrary, name: &str, turns: [u8; 3]) -> Vec<ModelQuad> {
 const BASE: &str = r#"{"textures":{"side":"block/post"}}"#;
 
 #[test]
+fn composite_children_keep_the_last_value_at_its_last_position() {
+    let json = r#"{"loader":"neoforge:composite","children":{
+        "panel":false, "frame":{"parent":"t:frame"},
+        "panel":{"parent":"t:old"}, "handle":{}, "p\u0061nel":{"parent":"t:new"}
+    }}"#;
+    let Some(Loader::Composite { children, .. }) = CuboidModel::from_json(json).unwrap().loader
+    else {
+        panic!("expected a composite model");
+    };
+    let actual: Vec<_> = children
+        .iter()
+        .map(|(name, model)| (name.as_str(), model.parent.as_deref()))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("frame", Some("t:frame")),
+            ("handle", None),
+            ("panel", Some("t:new"))
+        ]
+    );
+}
+
+#[test]
 fn a_registered_loader_keeps_the_model_json_and_an_unknown_one_stays_unknown() {
     register(vec!["asmtest:kept".into()]);
     let kept = CuboidModel::from_json(r#"{"loader":"asmtest:kept","width":3}"#).unwrap();

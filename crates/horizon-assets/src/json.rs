@@ -1,5 +1,8 @@
 use serde_json::value::RawValue;
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+};
 
 #[derive(Debug)]
 pub struct DecodeError(pub(crate) String);
@@ -88,10 +91,20 @@ pub(crate) fn ordered_object(raw: &RawValue) -> Result<Vec<(String, &RawValue)>>
                     self,
                     mut map: A,
                 ) -> std::result::Result<Self::Value, A::Error> {
-                    let mut members: Vec<(String, &'de RawValue)> = Vec::new();
+                    let mut members = Vec::new();
                     while let Some(entry) = map.next_entry::<String, &'de RawValue>()? {
-                        members.retain(|(name, _)| *name != entry.0);
                         members.push(entry);
+                    }
+                    // The last occurrence sets both value and position. Mark
+                    // it in reverse order, then compact once in document order.
+                    if members.len() > 1 {
+                        let mut seen = HashSet::new();
+                        let mut keep: Vec<_> = members
+                            .iter()
+                            .rev()
+                            .map(|(name, _)| seen.insert(name.as_str()))
+                            .collect();
+                        members.retain(|_| keep.pop().unwrap());
                     }
                     Ok(Members(members))
                 }
@@ -260,4 +273,26 @@ pub(crate) fn identifier(name: &str) -> Result<String> {
         return Err(error("invalid resource identifier"));
     }
     Ok(format!("{namespace}:{path}"))
+}
+
+#[test]
+fn large_ordered_object_keeps_every_name_and_value_in_document_order() {
+    use std::fmt::Write;
+
+    const COUNT: usize = 50_000;
+    let mut json = String::from("{");
+    for i in 0..COUNT {
+        if i != 0 {
+            json.push(',');
+        }
+        write!(json, r#""part{i}":{i}"#).unwrap();
+    }
+    json.push('}');
+
+    let members = ordered_object(serde_json::from_str(&json).unwrap()).unwrap();
+    assert_eq!(members.len(), COUNT);
+    for (i, (name, value)) in members.into_iter().enumerate() {
+        assert_eq!(name, format!("part{i}"));
+        assert_eq!(value.get(), i.to_string());
+    }
 }
