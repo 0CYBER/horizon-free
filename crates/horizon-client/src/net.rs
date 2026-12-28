@@ -7,6 +7,7 @@
 //! (crate::auth): the login joins the server through the session service and
 //! encrypts the connection (ClientHandshakePacketListenerImpl.handleHello).
 use crate::auth::AuthSession;
+pub mod early_login;
 pub mod ingress;
 mod known_packs;
 pub use known_packs::with_own_entry;
@@ -287,6 +288,9 @@ impl Event {
         owned.saturating_add(8 * size_of::<(Self, ingress::ReceiveLease<Self>, usize, usize)>())
     }
 }
+
+/// The connection's traffic counters, once it is open.
+type SharedCounters = Mutex<Option<Arc<Counters>>>;
 
 pub struct Session {
     events: ingress::Consumer<Event>,
@@ -1514,7 +1518,7 @@ fn login_once(
     auth: Option<&AuthSession>,
     lang: &Language,
     send: &ingress::Producer<Event>,
-    shared_counters: &Mutex<Option<Arc<Counters>>>,
+    shared_counters: &SharedCounters,
     cookies: &Cookies,
     transferred: bool,
     lan: bool,
@@ -1630,6 +1634,9 @@ fn login_once(
     let mut rate_limited: Option<crate::auth::JoinError> = None;
     let profile = loop {
         let (id, payload) = c.recv().map_err(e)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(aborted(lang));
+        }
         // Disconnect, CustomQuery and CookieRequest have the same layout in
         // every version the adapters speak: the old RSA login and the pinned
         // one share them, so only the key, compression and finished handling
@@ -1863,7 +1870,7 @@ fn run(
     shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
     configuring: &Arc<AtomicBool>,
     play_epoch: &Arc<AtomicU64>,
-    shared_counters: &Mutex<Option<Arc<Counters>>>,
+    shared_counters: &SharedCounters,
     cookies: &Cookies,
     far: &crate::lod_net::Inbox,
     transferred: bool,
@@ -1883,28 +1890,38 @@ fn run(
     let mut rate_limit_waits = 0usize;
     crate::chunk_ref_net::connect(address);
     let mut asked = None;
+    // The login a launch into this server began while the game loaded is the first attempt.
+    let mut early = (local.is_none() && !transferred && !lan)
+        .then(|| early_login::take(address, auth))
+        .flatten()
+        .and_then(|early| early.wait(send, shared_counters, reached, cancelled));
     let (mut c, profile) = loop {
         if cancelled.load(Ordering::Acquire) {
             return Err(aborted(lang));
         }
         let mut guess = None;
-        let attempt = login_once(
-            local.take(),
-            address,
-            name,
-            auth,
-            lang,
-            send,
-            shared_counters,
-            cookies,
-            transferred,
-            lan,
-            reached,
-            cancelled,
-            &mut rate_limit_waits,
-            asked,
-            &mut guess,
-        );
+        let attempt = if let Some((attempt, early_guess)) = early.take() {
+            guess = early_guess;
+            attempt
+        } else {
+            login_once(
+                local.take(),
+                address,
+                name,
+                auth,
+                lang,
+                send,
+                shared_counters,
+                cookies,
+                transferred,
+                lan,
+                reached,
+                cancelled,
+                &mut rate_limit_waits,
+                asked,
+                &mut guess,
+            )
+        };
         // A server updated since it was pinged refuses the version it used to speak.
         if matches!(attempt, Err(_) | Ok(LoginAttempt::Ended(_)))
             && asked.is_none()
@@ -3580,6 +3597,84 @@ mod tests {
         assert_eq!((next(), next()), (Some(777), Some(PROTOCOL_VERSION)));
         drop(session);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Reads a login's profile from `server` and finishes the login, without a session check.
+    fn finish_login(server: &mut Connection) {
+        server.recv().unwrap(); // login profile
+        server
+            .send(
+                &login::Clientbound::LoginFinished(login::LoginFinished {
+                    profile: login::GameProfile {
+                        uuid: 1,
+                        name: "Probe".into(),
+                        properties: vec![],
+                    },
+                    session: 1,
+                    options: 0,
+                })
+                .encode(),
+            )
+            .unwrap();
+        let (id, body) = server.recv().unwrap();
+        assert!(matches!(
+            login::Serverbound::decode(id, &body).unwrap(),
+            login::Serverbound::LoginAcknowledged(_)
+        ));
+    }
+
+    fn probe_account() -> Arc<AuthSession> {
+        let json =
+            r#"{"name":"Probe","uuid":"00000000000000000000000000000001","access_token":"none"}"#;
+        Arc::new(AuthSession::parse(json).unwrap())
+    }
+
+    /// `--server`: the login made while the game loads is the one the connection plays on.
+    #[test]
+    fn a_connection_goes_on_with_the_login_made_while_loading() {
+        let (root, data) = empty_item_data("early-login");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        early_login::start(&address, probe_account(), Language::new);
+        let (mut server, _) = accept_login(&listener, Duration::from_secs(60));
+        finish_login(&mut server);
+        // Only now is the game loaded. Its first configuration packet comes on the same socket.
+        let session = Session::connect(
+            &address,
+            "Probe",
+            Some(probe_account()),
+            cfg::ClientInformation::new(8),
+            Arc::new(Language::new()),
+            data,
+        );
+        let (id, body) = server.recv().unwrap();
+        assert!(matches!(
+            cfg::Serverbound::decode(id, &body).unwrap(),
+            cfg::Serverbound::CustomPayload(p) if p.channel == "minecraft:brand"
+        ));
+        assert_eq!(session.reached(), Reached::LoggedIn);
+        drop(session);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Loading outlasted what a server waits for an answer: the held login is closed, and the
+    /// connection makes its own.
+    #[test]
+    fn a_login_held_too_long_is_closed_and_made_again() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let early = early_login::start_held(&address, probe_account(), Duration::from_millis(1));
+        let (mut server, _) = accept_login(&listener, Duration::from_secs(60));
+        finish_login(&mut server);
+        assert!(server.recv().is_err(), "the held connection stays open");
+        let (send, _events) = event_channel();
+        let reached = AtomicU8::new(Reached::Connecting as u8);
+        let outcome = early.wait(&send, &Mutex::new(None), &reached, &AtomicBool::new(false));
+        assert!(outcome.is_none());
+        assert_eq!(
+            Reached::from_u8(reached.load(Ordering::Acquire)),
+            Reached::Connecting
+        );
     }
 
     #[test]

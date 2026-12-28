@@ -193,6 +193,16 @@ impl StartupMenu {
             None => game.title = None,
         }
         game.pending_entry = self.pending.take();
+        // The player went elsewhere while the game loaded.
+        if !matches!(
+            game.pending_entry,
+            Some(PendingWorldEntry::Server {
+                quick_play: true,
+                ..
+            })
+        ) {
+            horizon_client::net::early_login::cancel();
+        }
         game.perf = std::mem::take(&mut self.perf);
         game.mod_jobs = std::mem::take(&mut self.mod_jobs);
         game.cursor = self.cursor;
@@ -1306,6 +1316,7 @@ impl Loading {
             {
                 if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                     self.menu.pending = None;
+                    horizon_client::net::early_login::cancel();
                 }
             }
             _ if self.gui.is_none() || self.menu.pending.is_some() => {}

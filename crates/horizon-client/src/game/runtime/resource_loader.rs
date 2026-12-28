@@ -408,6 +408,15 @@ pub(super) fn run_loading(
         &progress,
     )?;
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
+    if let (Some(address), Some(auth)) = (&options.server, horizon_client::auth::current()) {
+        let (root, code) = (options.resources.clone(), settings.language.clone());
+        horizon_client::net::early_login::start(address, auth, move || {
+            let source = horizon_assets::resource_source::ResourceSource::directory(root);
+            horizon_client::lang::Language::load(&[&source], &code)
+                .map()
+                .clone()
+        });
+    }
     let loading = Loading {
         window: None,
         renderer: None,
