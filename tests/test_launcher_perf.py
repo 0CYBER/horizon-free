@@ -26,6 +26,31 @@ def compare(root, *args):
 
 
 class LauncherPerfTests(unittest.TestCase):
+    def test_callgrind_requires_an_instruction_total_on_each_side(self):
+        profile = "positions: line\nevents: Ir\nfn=example\n10 100\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for side in ("base", "branch"):
+                write_run(root, f"pair1-{side}", VALID_RUN)
+                (root / f"callgrind-{side}.exit").write_text("0\n")
+                (root / f"callgrind-{side}.out").write_text(profile + "summary: 100\n")
+
+            result = compare(root, "--callgrind")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = json.loads((root / "comparison.json").read_text())
+            self.assertEqual(report["callgrind"]["callgrind"]["delta_pct"], 0.0)
+
+            (root / "callgrind-branch.out").write_text(profile)
+            result = compare(root, "--callgrind")
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("callgrind-branch.out", result.stdout)
+            report = json.loads((root / "comparison.json").read_text())
+            self.assertEqual(report["exit_code"], 2)
+            comparison = report["callgrind"]["callgrind"]
+            self.assertEqual(comparison["base_ir"], 100)
+            self.assertIsNone(comparison["branch_ir"])
+            self.assertIsNone(comparison["delta_pct"])
+
     def test_comparison_reads_sidecars_in_a_directory_with_a_stdout_suffix(self):
         with tempfile.TemporaryDirectory() as folder:
             results = Path(folder) / "capture.stdout"

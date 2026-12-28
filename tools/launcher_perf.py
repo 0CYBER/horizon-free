@@ -610,8 +610,14 @@ def compare_from_results(results_dir, tag, extra_meta, remote_ok=True):
                     "(profile failed or valgrind missing on box? see run.log)")
                 cg_failed = True
         if not cg_failed:
-            callgrind = {"callgrind": compare_callgrind(
-                bf.read_text(errors="replace"), tf.read_text(errors="replace"), "callgrind")}
+            comparison = compare_callgrind(bf.read_text(errors="replace"), tf.read_text(errors="replace"))
+            callgrind = {"callgrind": comparison}
+            for side in ("base", "branch"):
+                if comparison[f"{side}_ir"] is None:
+                    problem = f"callgrind-{side}.out has no readable instruction total (Ir)"
+                    log(f"ERROR: {problem}")
+                    comparison.setdefault("errors", []).append(problem)
+                    cg_failed = True
     print_table(report, callgrind)
     if cg_failed and code == 0:
         code = 2
