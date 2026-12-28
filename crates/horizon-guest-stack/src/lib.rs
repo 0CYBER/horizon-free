@@ -48,7 +48,7 @@ pub fn run_main<R>(body: impl FnOnce() -> R) -> R {
     #[cfg(all(target_vendor = "apple", target_arch = "x86_64"))]
     {
         // SAFETY: pthread_main_np only reads the calling thread's identity.
-        if inspect_current().is_err() && unsafe { libc::pthread_main_np() } != 0 {
+        if inspect_here().is_err() && unsafe { libc::pthread_main_np() } != 0 {
             let switched = on_new_stack(REQUIRED + HOST_HEADROOM, |_| {
                 // Judged on the new stack: refuses as before if even that is too small.
                 prepare_main();
@@ -68,11 +68,59 @@ pub fn run_main<R>(body: impl FnOnce() -> R) -> R {
 
 thread_local! {
     /// The stack `on_new_stack` switched this thread to, as (start, end), or (0, 0) on its own.
-    /// It scopes `check_current`'s cache and tells `inspect_current` the switched stack's bounds.
+    /// It scopes `check_current`'s cache and tells `inspect` the switched stack's bounds.
     static ACTIVE_STACK: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
-    /// `check_current`'s answer, and the stack it was given on.
-    static CHECK: std::cell::Cell<Option<((usize, usize), Result<(), &'static str>)>> =
+    /// What `check_current` knows of a stack, and that stack.
+    static CHECK: std::cell::Cell<Option<((usize, usize), Known)>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// What was measured for a frame, and for which other frames of the same stack it holds: enough
+/// room for the frames from this address up, or too little for those up to this address, and why.
+/// Where the whole stack's size is judged, for all of them.
+type Measured = Result<usize, (usize, &'static str)>;
+
+/// The frames of a stack that are known to have enough room below them, and those that are not.
+/// Room can be counted below the frame that asks, so a deeper one may need an answer of its own.
+#[derive(Clone, Copy)]
+struct Known {
+    enough_from: usize,
+    refused_to: Option<(usize, &'static str)>,
+}
+
+impl Known {
+    const NOTHING: Self = Self {
+        enough_from: usize::MAX,
+        refused_to: None,
+    };
+
+    fn answer(&self, frame: usize) -> Option<Result<(), &'static str>> {
+        if frame >= self.enough_from {
+            return Some(Ok(()));
+        }
+        let (to, why) = self.refused_to?;
+        (frame <= to).then_some(Err(why))
+    }
+
+    fn learn(&mut self, measured: Measured) -> Result<(), &'static str> {
+        match measured {
+            Ok(from) => {
+                self.enough_from = self.enough_from.min(from);
+                Ok(())
+            }
+            Err((to, why)) => {
+                self.refused_to = Some((to, why));
+                Err(why)
+            }
+        }
+    }
+}
+
+/// An address in the caller's frame.
+#[inline(always)]
+fn frame() -> usize {
+    let local = 0u8;
+    std::hint::black_box(&raw const local).addr()
 }
 
 /// Runs `body` on this same thread on a new stack of `size` bytes above a guard, then returns its
@@ -225,7 +273,7 @@ pub fn prepare_main() {
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 fn prepare() -> std::io::Result<()> {
     // Executable link settings reserve the same stack on Windows and macOS.
-    inspect_current().map_err(std::io::Error::other)
+    inspect_here().map_err(std::io::Error::other)
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -240,7 +288,7 @@ fn prepare() -> std::io::Result<()> {
     if unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let inspected = inspect_current();
+    let inspected = inspect_here();
     if limit.rlim_cur >= required && inspected.is_ok() {
         return Ok(());
     }
@@ -294,39 +342,57 @@ fn prepare() -> std::io::Result<()> {
 }
 
 /// Refuse guest entry when the calling thread's stack reservation is too small.
-/// Cache the platform query once per thread and stack (`run_main` may switch the main thread's);
-/// the hot path reads only thread-local state.
+/// Cache what the platform query answers per thread and stack (`run_main` may switch the main
+/// thread's), for every frame it holds for; the hot path reads only thread-local state.
 pub fn check_current() -> Result<(), &'static str> {
-    let stack = ACTIVE_STACK.get();
-    match CHECK.get() {
-        Some((checked_on, result)) if checked_on == stack => result,
-        _ => {
-            let result = inspect_current();
-            CHECK.set(Some((stack, result)));
-            result
-        }
-    }
+    let (stack, frame) = (ACTIVE_STACK.get(), frame());
+    let mut known = match CHECK.get() {
+        Some((checked_on, known)) if checked_on == stack => known,
+        _ => Known::NOTHING,
+    };
+    known.answer(frame).unwrap_or_else(|| {
+        let result = known.learn(inspect(frame));
+        CHECK.set(Some((stack, known)));
+        result
+    })
+}
+
+/// [`inspect`] for the caller, without the cache.
+fn inspect_here() -> Result<(), &'static str> {
+    inspect(frame()).map(drop).map_err(|(_, why)| why)
 }
 
 const REQUIRED: usize = GUEST_STACK_BYTES + HOST_HEADROOM;
 
-/// A refusal naming what was measured. Leaked once per refusing thread: `check_current` keeps it
-/// for the thread's life.
+/// A refusal naming what was measured, for the whole stack. Leaked once per refusing thread and
+/// stack: `check_current` keeps it.
 #[cfg(any(
     target_os = "linux",
     target_os = "freebsd",
     target_vendor = "apple",
     windows
 ))]
-fn refuse(why: String) -> Result<(), &'static str> {
-    Err(Box::leak(
-        format!("GuestStackUnavailable: {why}").into_boxed_str(),
+fn refuse(why: String) -> Measured {
+    Err((
+        usize::MAX,
+        Box::leak(format!("GuestStackUnavailable: {why}").into_boxed_str()),
     ))
+}
+
+/// `refusal` of the frame at `frame`, which has only `room` below it: it holds for the frames up to
+/// the lowest one with enough.
+#[cfg(any(
+    target_os = "freebsd",
+    target_vendor = "apple",
+    all(test, target_arch = "x86_64", target_os = "linux")
+))]
+fn below(frame: usize, room: usize, refusal: Measured) -> Measured {
+    refusal.map_err(|(_, why)| (frame - room + REQUIRED - 1, why))
 }
 
 /// A refusal where nothing could be measured: the reason, and the requirement.
 #[cfg(target_os = "linux")]
-fn unmeasured(why: &str) -> Result<(), &'static str> {
+fn unmeasured(why: &str) -> Measured {
     refuse(format!("{why}; needs {} KiB", REQUIRED / 1024))
 }
 
@@ -336,7 +402,7 @@ fn unmeasured(why: &str) -> Result<(), &'static str> {
     target_vendor = "apple",
     windows
 ))]
-fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {
+fn too_small(size: usize, measured_by: &str) -> Measured {
     refuse(format!(
         "the calling thread has {} KiB of stack, needs {} KiB ({measured_by})",
         size / 1024,
@@ -344,7 +410,16 @@ fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {
     ))
 }
 
-fn inspect_current() -> Result<(), &'static str> {
+/// Judges the calling thread's stack for its frame at `frame`.
+fn inspect(frame: usize) -> Measured {
+    // Not every platform counts below it.
+    let _ = frame;
+    // The frames it is enough for: all, unless the room below this one was counted.
+    #[cfg_attr(
+        not(any(target_os = "freebsd", target_vendor = "apple")),
+        expect(unused_mut, reason = "counted on these two only")
+    )]
+    let mut enough_from = 0;
     #[cfg(all(
         target_arch = "x86_64",
         any(target_vendor = "apple", all(test, target_os = "linux"))
@@ -352,16 +427,13 @@ fn inspect_current() -> Result<(), &'static str> {
     {
         // On a stack on_new_stack allocated, its bounds are known: no platform query describes it.
         let (start, end) = ACTIVE_STACK.get();
-        let anchor = 0u8;
-        let anchor = std::hint::black_box(&raw const anchor).addr();
-        if (start..end).contains(&anchor) {
-            return if anchor - start >= REQUIRED {
-                Ok(())
+        if (start..end).contains(&frame) {
+            let room = frame - start;
+            return if room >= REQUIRED {
+                Ok(start + REQUIRED)
             } else {
-                too_small(
-                    anchor - start,
-                    "the stack run_main allocated, below this frame",
-                )
+                let why = "the stack run_main allocated, below this frame";
+                below(frame, room, too_small(room, why))
             };
         }
     }
@@ -380,7 +452,7 @@ fn inspect_current() -> Result<(), &'static str> {
             }
             Some(true) => {
                 return match main_thread_room() {
-                    Ok((room, _)) if room >= REQUIRED => Ok(()),
+                    Ok((room, _)) if room >= REQUIRED => Ok(enough_from),
                     Ok((room, bound)) => refuse(format!(
                         "the main thread has {} KiB of stack, needs {} KiB ({bound})",
                         room / 1024,
@@ -449,21 +521,20 @@ fn inspect_current() -> Result<(), &'static str> {
         }
         let start = start.addr();
         let end = start.saturating_add(size);
-        let anchor = 0u8;
-        let anchor = std::hint::black_box(&raw const anchor).addr();
         // The main thread's stack grows on demand up to its reservation, so count the room below
         // this frame; a worker already has its whole reservation and Linux checks its total size.
         // SAFETY: pthread_main_np only reads the calling thread's identity.
         if unsafe { libc::pthread_main_np() } != 0 {
-            if !(start..end).contains(&anchor) {
+            if !(start..end).contains(&frame) {
                 return refuse(format!(
-                    "the calling thread's stack range {start:#x}..{end:#x} does not hold this frame at {anchor:#x}"
+                    "the calling thread's stack range {start:#x}..{end:#x} does not hold this frame at {frame:#x}"
                 ));
             }
-            let room = anchor - start;
+            let room = frame - start;
             if room < REQUIRED {
-                return too_small(room, "pthread_attr_get_np");
+                return below(frame, room, too_small(room, "pthread_attr_get_np"));
             }
+            enough_from = start + REQUIRED;
         } else if size < REQUIRED {
             return too_small(size, "pthread_attr_get_np");
         }
@@ -481,22 +552,22 @@ fn inspect_current() -> Result<(), &'static str> {
             // told about has exactly one guard page: an x86_64 game under Rosetta 2 got 8176 KiB
             // (the default soft limit) though it links a larger `-stack_size`. The mapping decides:
             // the room below this frame, which is why macOS links more than REQUIRED.
-            let anchor = 0u8;
-            let anchor = std::hint::black_box(&raw const anchor).addr();
             let pthread = format!(
                 "pthread_get_stacksize_np says {} KiB, the soft stack limit is {}",
                 size / 1024,
                 soft_stack_limit()
             );
-            match mapped_stack(anchor, REQUIRED, vm_region) {
-                Ok(mapped) if mapped >= REQUIRED => {}
+            match mapped_stack(frame, REQUIRED, vm_region) {
+                // It may have stopped counting there: a deeper frame is counted again.
+                Ok(mapped) if mapped >= REQUIRED => enough_from = frame - mapped + REQUIRED,
                 Ok(mapped) => {
-                    return refuse(format!(
+                    let refusal = refuse(format!(
                         "the main thread has {} KiB of stack below this frame, needs {} KiB (its \
                          mapped stack regions; {pthread})",
                         mapped / 1024,
                         REQUIRED / 1024
                     ));
+                    return below(frame, mapped, refusal);
                 }
                 Err(why) => {
                     return refuse(format!(
@@ -523,14 +594,17 @@ fn inspect_current() -> Result<(), &'static str> {
         target_vendor = "apple",
         windows
     )))]
-    return Err("GuestStackUnavailable: stack inspection is unsupported on this platform");
+    return Err((
+        usize::MAX,
+        "GuestStackUnavailable: stack inspection is unsupported on this platform",
+    ));
     #[cfg(any(
         target_os = "linux",
         target_os = "freebsd",
         target_vendor = "apple",
         windows
     ))]
-    Ok(())
+    Ok(enough_from)
 }
 
 /// Whether the caller is the main thread (its thread id is the process id); `None` when the
@@ -842,6 +916,30 @@ fn audited_guest_workers_use_the_stack_policy() {
 
 #[cfg(test)]
 mod tests {
+    /// A stack from 0 with room counted below the frame that asks: a frame needs 136 below it.
+    #[test]
+    fn an_answer_holds_only_for_the_frames_it_was_measured_for() {
+        let mut known = super::Known::NOTHING;
+        assert_eq!(known.answer(140), None);
+        assert_eq!(known.learn(Ok(136)), Ok(()));
+        assert_eq!(known.answer(143), Some(Ok(())));
+        assert_eq!(known.answer(136), Some(Ok(())));
+        // Deeper than that it is asked again, and refused...
+        assert_eq!(known.answer(135), None);
+        assert_eq!(known.learn(Err((135, "too deep"))), Err("too deep"));
+        assert_eq!(known.answer(100), Some(Err("too deep")));
+        // ...which doesn't refuse the frames above.
+        assert_eq!(known.answer(140), Some(Ok(())));
+        // A refusal first, too, leaves the frames above it to be asked.
+        let mut known = super::Known::NOTHING;
+        assert_eq!(known.learn(Err((135, "too deep"))), Err("too deep"));
+        assert_eq!(known.answer(135), Some(Err("too deep")));
+        assert_eq!(known.answer(136), None);
+        // One for the whole stack's size holds for every frame.
+        assert_eq!(known.learn(Err((usize::MAX, "small"))), Err("small"));
+        assert_eq!(known.answer(usize::MAX - 1), Some(Err("small")));
+    }
+
     #[test]
     fn small_worker_refuses_guest_entry() {
         std::thread::Builder::new()
@@ -1122,17 +1220,42 @@ mod tests {
         any(target_vendor = "apple", target_os = "linux")
     ))]
     #[test]
-    fn a_later_switch_to_the_same_stack_checks_afresh() {
-        // Checks at least 2 MiB below where it starts.
-        fn deep_check(depth: usize) -> Result<(), &'static str> {
-            let frame = std::hint::black_box([1u8; 4096]);
-            if depth == 0 {
-                return super::check_current();
-            }
-            let result = deep_check(depth - 1);
-            std::hint::black_box(&frame);
-            result
+    fn a_deeper_check_on_the_same_stack_measures_its_own_room() {
+        // Room for a guest near the top, but not 2 MiB below it.
+        let mapped = super::MappedStack::new(super::REQUIRED + 1024 * 1024).unwrap();
+        super::on_stack(&mapped, |_| {
+            assert_eq!(super::check_current(), Ok(()));
+            assert!(deep_check(512).is_err());
+            assert_eq!(super::check_current(), Ok(()));
+        });
+        // The deep one first.
+        super::on_stack(&mapped, |_| {
+            assert!(deep_check(512).is_err());
+            assert_eq!(super::check_current(), Ok(()));
+        });
+    }
+
+    /// Checks at least `depth` times 4 KiB below where it starts.
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_vendor = "apple", target_os = "linux")
+    ))]
+    fn deep_check(depth: usize) -> Result<(), &'static str> {
+        let frame = std::hint::black_box([1u8; 4096]);
+        if depth == 0 {
+            return super::check_current();
         }
+        let result = deep_check(depth - 1);
+        std::hint::black_box(&frame);
+        result
+    }
+
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_vendor = "apple", target_os = "linux")
+    ))]
+    #[test]
+    fn a_later_switch_to_the_same_stack_checks_afresh() {
         // One mapping, so both switches have the same address and size.
         let mapped = super::MappedStack::new(super::REQUIRED + 1024 * 1024).unwrap();
         // Near its top there is room enough...
