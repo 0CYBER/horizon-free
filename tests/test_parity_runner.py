@@ -1049,6 +1049,73 @@ class ParityRunnerTests(unittest.TestCase):
             source.write_text("two!")
             self.assertTrue(parity.stale("x", state, hasher, "env"))
 
+    def test_a_same_size_rewrite_under_its_old_mtime_changes_the_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp, "a.rs")
+            source.write_text("aaaa")
+            before = source.stat()
+            # An entry recorded with the old size-and-mtime stamp: it must miss, not answer.
+            cache = {str(source): [[before.st_size, before.st_mtime_ns], "stale"]}
+            hasher = parity.Hasher(cache)
+            self.assertEqual(hasher(source), hashlib.sha256(b"aaaa").hexdigest())
+            if os.name != "nt":  # there the ctime is the creation time, which an in-place rewrite keeps
+                # The clock files are stamped with moves every few milliseconds: rewrite until it has.
+                while source.stat().st_ctime_ns == before.st_ctime_ns:
+                    source.write_text("bbbb")
+                    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(hasher(source), hashlib.sha256(b"bbbb").hexdigest())
+            # A replacement of the same size and mtime is another file, and also misses.
+            other = Path(temp, "b.rs")
+            other.write_text("cccc")
+            os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+            os.replace(other, source)
+            self.assertEqual(hasher(source), hashlib.sha256(b"cccc").hexdigest())
+
+    def test_a_just_changed_file_is_not_recorded_until_its_ctime_settles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp, "a.rs")
+            source.write_text("aaaa")
+            cache = {}
+            hasher = parity.Hasher(cache)
+            with mock.patch.object(parity.time, "time_ns", lambda: source.stat().st_ctime_ns):
+                self.assertEqual(hasher(source), hashlib.sha256(b"aaaa").hexdigest())
+                # Racily clean: answered from memory in this process, but nothing persisted for the next,
+                # which must hash again and so sees a rewrite that kept size and mtime.
+                self.assertEqual(cache, {})
+                before = source.stat()
+                source.write_text("bbbb")
+                os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(parity.Hasher(cache)(source), hashlib.sha256(b"bbbb").hexdigest())
+                self.assertEqual(cache, {})
+            # Once the ctime is settled the digest is recorded and reused without rereading.
+            settled = source.stat().st_ctime_ns + parity.RACY_NS + 1
+            with mock.patch.object(parity.time, "time_ns", return_value=settled):
+                self.assertEqual(parity.Hasher(cache)(source), hashlib.sha256(b"bbbb").hexdigest())
+                self.assertEqual(cache[str(source)][1], hashlib.sha256(b"bbbb").hexdigest())
+                with mock.patch.object(parity.hashlib, "file_digest",
+                                       side_effect=AssertionError("reread")):
+                    self.assertEqual(parity.Hasher(cache)(source), hashlib.sha256(b"bbbb").hexdigest())
+
+    def test_a_file_changed_while_it_is_hashed_is_not_recorded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp, "a.rs")
+            source.write_text("aaaa")
+            cache = {}
+            settled = source.stat().st_ctime_ns + parity.RACY_NS + 1
+            file_digest = parity.hashlib.file_digest
+
+            def hashed_then_changed(stream, name):
+                digest = file_digest(stream, name)
+                source.write_text("changed meanwhile")
+                return digest
+
+            with mock.patch.object(parity.time, "time_ns", return_value=settled), \
+                    mock.patch.object(parity.hashlib, "file_digest", hashed_then_changed):
+                self.assertEqual(parity.Hasher(cache)(source), hashlib.sha256(b"aaaa").hexdigest())
+            self.assertEqual(cache, {})
+            self.assertEqual(parity.Hasher(cache)(source),
+                             hashlib.sha256(b"changed meanwhile").hexdigest())
+
     def test_a_group_file_added_after_the_record_counts(self):
         # tools/command_exec_groups/ modules are found by file name (#16833): one added later is in no record.
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp)),                 mock.patch.object(parity, "SHARED", Path(temp, "shared")):

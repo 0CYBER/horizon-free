@@ -275,11 +275,31 @@ def write_checkpoint(stream, state, encoded):
     write_object(state, write_field)
 
 
+# A file changed this recently may be rewritten again within the filesystem's timestamp granularity,
+# leaving every stamp field unchanged (git's "racily clean" case): its hash is not trusted from, or
+# recorded in, the persisted cache until its ctime is older than this.
+RACY_NS = 2_000_000_000
+
+
 class Hasher:
-    """Content hashes, reused while a file's size and mtime stay the same."""
+    """Content hashes, reused while a file's identity stays the same: device, inode, size, mtime and
+    ctime, as in parity_shim's runtime memo. A same-size rewrite that restores the mtime still moves
+    the ctime, and a replacement or retargeted link moves the inode, so either misses; entries recorded
+    with the old size-and-mtime stamp miss too. A digest is recorded only when the identity held while
+    the file was read and its ctime is settled (see RACY_NS); within this process a just-hashed file is
+    still answered from memory, so a fresh checkout is not rehashed for every harness."""
 
     def __init__(self, cache):
         self.cache = cache
+        self.seen = {}
+
+    @staticmethod
+    def stamp(stat):
+        return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+    @staticmethod
+    def settled(stat):
+        return time.time_ns() - stat.st_ctime_ns > RACY_NS
 
     def __call__(self, path):
         real, _, keep = str(path).partition(KEEP)
@@ -287,16 +307,27 @@ class Hasher:
             stat = os.stat(real)
         except FileNotFoundError:
             return "missing"
-        stamp = [stat.st_size, stat.st_mtime_ns]
+        stamp = self.stamp(stat)
+        seen = self.seen.get(str(path))
+        if seen and seen[0] == stamp:
+            return seen[1]
         cached = self.cache.get(str(path))
-        if cached and cached[0] == stamp:
+        if cached and cached[0] == stamp and self.settled(stat):
+            self.seen[str(path)] = cached
             return cached[1]
         if keep:
             digest = hashlib.sha256(crate_root_without_modules(Path(real).read_text(encoding="utf-8"), set(keep.split(","))).encode()).hexdigest()
         else:
             with open(real, "rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        self.cache[str(path)] = [stamp, digest]
+        try:
+            after = os.stat(real)
+        except FileNotFoundError:
+            return digest
+        if self.stamp(after) == stamp:
+            self.seen[str(path)] = [stamp, digest]
+            if self.settled(after):
+                self.cache[str(path)] = [stamp, digest]
         return digest
 
 
