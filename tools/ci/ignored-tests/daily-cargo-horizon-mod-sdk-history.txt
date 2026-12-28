@@ -1,0 +1,2 @@
+# SDK migrations against a local, signed mirror and the offline cache.
+cargo-horizon-mod skipped_sdk_notes_survive_pruning_and_expiry_but_not_tampering test:sdk_history daily child-process

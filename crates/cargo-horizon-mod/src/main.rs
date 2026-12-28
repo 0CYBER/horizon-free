@@ -641,7 +641,7 @@ fn usable(index: &Index) -> Result<(), String> {
 /// SDK by path, so only the manifest's `[native]` pins move; the next command fetches the new SDK.
 fn update(dir: &Path, horizon: Option<&str>) -> Result<(), String> {
     let sdk = sdk_fetch::fetch_build(dir, horizon.unwrap_or(horizon_release_sign::NIGHTLY))?;
-    move_pins(dir, &sdk_fetch::index_of(&sdk)?)
+    move_pins(dir, &sdk.index)
 }
 
 /// Moves the mod's pins to the SDK `index` describes: a native mod's build, game version and mixins

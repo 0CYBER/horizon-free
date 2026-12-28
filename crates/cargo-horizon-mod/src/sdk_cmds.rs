@@ -2,7 +2,9 @@
 //! folder, `hooks <text>`, `sdk diff <a> <b>`, `fits` and the report `update` prints before it
 //! repins. Each reads the pinned build's `surface.json` from `.horizon/sdk/`, or another build's
 //! small files through [`crate::sdk_fetch::fetch_build`]; none links the generator's catalog.
-use crate::sdk_fetch::{PinnedSdk, ensure_sdk, fetch_build, prepared_sdk};
+use crate::sdk_fetch::{
+    Base, PinnedSdk, Trust, ensure_sdk, fetch_build, fetch_predecessor, prepared_sdk,
+};
 use crate::uses_table::{self, Scanned, surface_of};
 use horizon_mod_package::{
     Manifest, Package,
@@ -12,7 +14,7 @@ use horizon_mod_package::{
 use mod_surface::child::ChildEntry;
 use mod_surface::uses::{Change, Fit, USES_FILE, UsesTable, fits_with_game};
 use mod_surface::{Surface, leaf};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -226,31 +228,119 @@ pub(crate) fn sdk(args: &[String]) -> Result<(), String> {
     };
     let project = Path::new(".");
     let old = fetch_build(project, a)?;
-    let new = fetch_build(project, b)?;
-    let notes = build_notes(&new)?;
+    let mut new = fetch_build(project, b)?;
+    let notes = history(project, &old.build, &mut new);
     println!("{} to {}", old.name, new.name);
     print!(
         "{}",
-        diff_text(surface_of(&old)?, surface_of(&new)?, &new.name, &notes)
+        diff_text(surface_of(&old)?, surface_of(&new)?, &notes)
     );
     Ok(())
 }
 
-/// The diff from `old` to `new`, with the change notes of the build `new` (named `new_name`)
-/// under the changes they name: the notes of the changes since the SDK published before it.
-fn diff_text(old: &Surface, new: &Surface, new_name: &str, notes: &[ChangeNote]) -> String {
-    let mut diff = mod_surface::diff(old, new);
-    for note in notes {
-        let text = mod_surface::diff::Note {
-            file: new_name.to_owned(),
-            why: note.why.clone(),
-            migrate: note.migrate.clone(),
-            refuses_wasm: None,
-            breaks_published: None,
+/// One verified comparison, named for the SDK carrying it.
+struct ReleaseNotes {
+    name: String,
+    notes: Vec<ChangeNote>,
+}
+
+type History = Result<Vec<ReleaseNotes>, String>;
+
+/// Follow exact signed links, not the current release list's order. Only a chain reaching
+/// `old` establishes that its notes belong to this move (in particular, not a downgrade).
+/// Keep only notes, never all the intervening surfaces. A gap is not an endpoint failure.
+fn history(project: &Path, old: &str, new: &mut PinnedSdk) -> History {
+    if old == new.build {
+        return Ok(Vec::new());
+    }
+    let base = Base::from_env();
+    let trust = std::cell::LazyCell::new(|| Trust::read_stored(&base));
+    let mut seen = BTreeSet::from([new.build.clone()]);
+    let mut current = new.build.clone();
+    let mut previous = new.index.surface.previous.clone();
+    let mut step = ReleaseNotes {
+        name: new.name.clone(),
+        notes: std::mem::take(&mut new.index.surface.notes),
+    };
+    let mut steps = Vec::new();
+    // Bound the expanded report, not just the input: a single long note can name many ids.
+    let mut remaining = 16_usize << 20;
+    loop {
+        for note in &step.notes {
+            if note.ids.is_empty() {
+                return Err(format!("note without an item in sdk-{current}"));
+            }
+            let per_id = 128
+                + step.name.len()
+                + note.why.len()
+                + note.migrate.as_ref().map_or(0, String::len);
+            for id in &note.ids {
+                remaining = remaining
+                    .checked_sub(per_id + id.len())
+                    .ok_or("migration notes exceed the 16 MiB report limit")?;
+            }
+        }
+        steps.push(step);
+        let Some(build) = previous else {
+            return Err(format!(
+                "sdk-{current} has no predecessor leading to sdk-{old}"
+            ));
         };
-        // An id the note names may be unchanged here when `old` is not the build `new`
-        // was compared with; the note then explains a change this diff does not show.
-        diff.attach(&text, &note.ids);
+        if build == old {
+            steps.reverse();
+            return Ok(steps);
+        }
+        if !manifest::revision(&build) {
+            return Err(format!("invalid predecessor of sdk-{current}"));
+        }
+        if !seen.insert(build.clone()) {
+            return Err(format!("cycle at sdk-{build}"));
+        }
+        if steps.len() >= 128 {
+            return Err(format!("more than 128 SDK comparisons before sdk-{old}"));
+        }
+        // Both endpoints have already read the lists. Reuse one snapshot, including its
+        // kept-only keys offline, while verifying each intermediate entry.
+        let trust = trust.as_ref().map_err(Clone::clone)?;
+        let sdk = fetch_predecessor(&base, trust, project, &build)
+            .map_err(|why| format!("cannot verify sdk-{build}: {why}"))?;
+        current = build;
+        previous = sdk.index.surface.previous;
+        step = ReleaseNotes {
+            name: sdk.name,
+            notes: sdk.index.surface.notes,
+        };
+    }
+}
+
+/// Keep the endpoint diff's classification and member folding. Deduplicate by text per
+/// change, not by build label: the same advice may have been carried forward.
+fn diff_text(old: &Surface, new: &Surface, history: &History) -> String {
+    let mut diff = mod_surface::diff(old, new);
+    let steps = match history {
+        Ok(steps) => steps,
+        Err(why) => return format!("SDK migration history gap: {why}.\n{}", diff.to_text()),
+    };
+    for change in &mut diff.changes {
+        let mut seen = BTreeSet::new();
+        for step in steps {
+            for note in &step.notes {
+                if note
+                    .ids
+                    .iter()
+                    .any(|id| id == &change.id || change.members.contains(id))
+                    && seen.insert((&note.why, &note.migrate))
+                {
+                    change.notes.push(mod_surface::diff::Note {
+                        file: step.name.clone(),
+                        why: note.why.clone(),
+                        migrate: note.migrate.clone(),
+                        refuses_wasm: None,
+                        breaks_published: None,
+                    });
+                }
+            }
+        }
     }
     diff.to_text()
 }
@@ -528,11 +618,11 @@ pub(crate) fn update_report(
         }
         Scanned::Unread(why) => return Err(why),
     };
-    let new = fetch_build(root, to.unwrap_or("nightly"))?;
+    let mut new = fetch_build(root, to.unwrap_or("nightly"))?;
+    let notes = history(root, &old.build, &mut new);
     let new_surface = surface_of(&new)?;
     let game =
         uses_table::game_fingerprints_for(root, &new.build, uses.entries().map(|e| e.id.as_str()))?;
-    let notes = migrate_notes(&build_notes(&new)?);
     print!(
         "{}",
         report(
@@ -549,21 +639,19 @@ pub(crate) fn update_report(
     Ok(Some(new.build))
 }
 
-/// The change notes `sdk`'s `sdk.json` carries (`surface.notes`): those of the changes since the
-/// SDK published before it. The fetch verified the file.
-fn build_notes(sdk: &PinnedSdk) -> Result<Vec<ChangeNote>, String> {
-    Ok(crate::sdk_fetch::index_of(sdk)?.surface.notes)
-}
-
-/// Each changed id's `migrate` line from `notes`; a note without one adds nothing.
-fn migrate_notes(notes: &[ChangeNote]) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for note in notes {
-        let Some(migrate) = &note.migrate else {
-            continue;
-        };
-        for id in &note.ids {
-            out.insert(id.clone(), migrate.clone());
+/// Each changed id's distinct migration steps, in publication and inventory order.
+fn migrate_notes(steps: &[ReleaseNotes]) -> BTreeMap<&str, Vec<&str>> {
+    let mut out = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for note in steps.iter().flat_map(|step| &step.notes) {
+        if let Some(migrate) = note.migrate.as_deref() {
+            for id in &note.ids {
+                if seen.insert((id, migrate)) {
+                    out.entry(id.as_str())
+                        .or_insert_with(Vec::new)
+                        .push(migrate);
+                }
+            }
         }
     }
     out
@@ -577,7 +665,7 @@ fn report(
     uses: &mod_surface::uses::Uses,
     old_surface: &Surface,
     new_surface: &Surface,
-    notes: &std::collections::BTreeMap<String, String>,
+    notes: &History,
     game: &std::collections::BTreeMap<String, String>,
 ) -> String {
     let total = uses.items.len();
@@ -600,6 +688,13 @@ fn report(
             changed.len()
         )
     };
+    let mut migrations = match notes {
+        Ok(steps) => migrate_notes(steps),
+        Err(why) => {
+            text.push_str(&format!("SDK migration history gap: {why}.\n"));
+            BTreeMap::new()
+        }
+    };
     for misfit in &misfits {
         let id = &misfit.id;
         text.push_str(&format!("  {misfit}\n"));
@@ -617,8 +712,10 @@ fn report(
             };
             text.push_str(&format!("      closest now: {}{names}\n", record.id));
         }
-        if let Some(migrate) = notes.get(id) {
-            text.push_str(&format!("      note from the change: \"{migrate}\"\n"));
+        if let Some(lines) = migrations.remove(id.as_str()) {
+            for migrate in lines {
+                text.push_str(&format!("      note from the change: \"{migrate}\"\n"));
+            }
         }
     }
     text
@@ -670,7 +767,7 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
         Scanned::Uses(uses) => {
             print!(
                 "{}",
-                uses_table::summary(&package.manifest.name, &uses, &sdk)
+                uses_table::summary(&package.manifest.name, &uses, &sdk.name)
             );
             if show_uses {
                 print!("{}", uses_table::list(&uses));
@@ -854,21 +951,29 @@ mod tests {
 
     #[test]
     fn the_update_report_takes_each_ids_migrate_line() {
-        let notes = migrate_notes(&[
-            note(
-                &["method:ServerHost::give_item"],
-                "Parts",
-                Some("items go through Parts under a transaction"),
-            ),
-            note(&["hook:x"], "only why", None),
-        ]);
+        let steps = [
+            ReleaseNotes {
+                name: "B".into(),
+                notes: vec![
+                    note(&["hook:x"], "only why", None),
+                    note(&["hook:y"], "Parts", Some("use Parts")),
+                    note(&["hook:y"], "Transaction", Some("open a transaction")),
+                ],
+            },
+            ReleaseNotes {
+                name: "C".into(),
+                notes: vec![
+                    note(&["hook:y"], "Repeated", Some("use Parts")),
+                    note(&["hook:y"], "Finish", Some("commit it")),
+                ],
+            },
+        ];
+        let notes = migrate_notes(&steps);
         assert_eq!(
-            notes
-                .get("method:ServerHost::give_item")
-                .map(String::as_str),
-            Some("items go through Parts under a transaction")
+            notes["hook:y"],
+            ["use Parts", "open a transaction", "commit it"]
         );
-        assert_eq!(notes.len(), 1);
+        assert!(!notes.contains_key("hook:x"));
     }
 
     #[test]
@@ -878,12 +983,14 @@ mod tests {
         let text = diff_text(
             &old,
             &new,
-            "42c5f70",
-            &[note(
-                &["hook:gone"],
-                "It fired twice.",
-                Some("Listen to hook:once."),
-            )],
+            &Ok(vec![ReleaseNotes {
+                name: "42c5f70".into(),
+                notes: vec![note(
+                    &["hook:gone"],
+                    "It fired twice.",
+                    Some("Listen to hook:once."),
+                )],
+            }]),
         );
         assert!(text.contains("0 breaking without a note"), "{text}");
         assert!(

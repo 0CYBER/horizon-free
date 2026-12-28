@@ -158,7 +158,7 @@ pub(crate) fn compatibility_hint(
 
 /// `Greeter uses 14 items of the API (6 hooks, 5 methods, 3 types). Made for nightly-….`, then
 /// what the author should know about how it builds each struct.
-pub(crate) fn summary(name: &str, uses: &Uses, sdk: &PinnedSdk) -> String {
+pub(crate) fn summary(name: &str, uses: &Uses, sdk_name: &str) -> String {
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for used in &uses.items {
         *kinds.entry(kind_word(&used.entry.id)).or_default() += 1;
@@ -168,11 +168,10 @@ pub(crate) fn summary(name: &str, uses: &Uses, sdk: &PinnedSdk) -> String {
         .map(|(word, count)| format!("{count} {}", plural(word, *count)))
         .collect();
     let mut text = format!(
-        "{name} uses {} {} of the API ({}). Made for {}.\n",
+        "{name} uses {} {} of the API ({}). Made for {sdk_name}.\n",
         uses.items.len(),
         plural("item", uses.items.len()),
-        counts.join(", "),
-        sdk.name
+        counts.join(", ")
     );
     for note in uses.items.iter().filter_map(|used| used.note.as_deref()) {
         text.push_str(note);
@@ -402,16 +401,8 @@ mod tests {
                 used("type:ItemStack"),
             ],
         };
-        let sdk = PinnedSdk {
-            build: "a".repeat(40),
-            name: "nightly-2026-11-13 (afe471c)".into(),
-            dir: "sdk".into(),
-            surface: "sdk/surface.json".into(),
-            surface_bytes: Vec::new(),
-            surface_parsed: std::sync::OnceLock::new(),
-        };
         assert_eq!(
-            summary("Greeter", &uses, &sdk),
+            summary("Greeter", &uses, "nightly-2026-11-13 (afe471c)"),
             "Greeter uses 4 items of the API (2 hooks, 1 method, 1 type). Made for nightly-2026-11-13 (afe471c).\n"
         );
         assert_eq!(

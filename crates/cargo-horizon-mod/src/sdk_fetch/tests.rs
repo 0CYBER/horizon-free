@@ -220,6 +220,28 @@ fn build_data_comes_from_the_signed_sdk_once_and_only_from_it() {
     );
 }
 
+#[test]
+fn fetching_history_never_replaces_a_build_catalog() {
+    let (mirror, key) = release(None);
+    let project = tempfile::tempdir().unwrap();
+    let base = Base::Folder(mirror.path().to_owned());
+    let offline = Base::Folder(project.path().join("offline"));
+    let trust = trusting(key);
+    let root = project.path();
+    let data = build_data_from(&base, &trust, root, BUILD).unwrap();
+    let cached = fetch_predecessor(&offline, &trust, root, BUILD).unwrap();
+
+    // A report misses the cache while the build entry is being completed.
+    let stamp = root.join(CACHE).join(BUILD).join(STAMP);
+    fs::remove_file(&stamp).unwrap();
+    let downloaded = fetch_predecessor(&base, &trust, root, BUILD).unwrap();
+    assert_eq!(cached.surface_bytes, downloaded.surface_bytes);
+    fs::write(stamp, BUILD).unwrap();
+    let reused = build_data_from(&offline, &trust, root, BUILD).unwrap();
+    assert_eq!(reused, data);
+    assert!(reused.join("deps/a.rmeta").is_file());
+}
+
 fn base_folder(base: &Base) -> &Path {
     match base {
         Base::Folder(folder) => folder,

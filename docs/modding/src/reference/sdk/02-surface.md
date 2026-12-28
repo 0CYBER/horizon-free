@@ -200,8 +200,9 @@ breaks_published = "The game no longer has what it answered."  # only when a pub
 A note with an unknown key, a missing `ids` or `why`, an empty `ids`, or an id that did not change is refused. Publishing an SDK
 compares with the SDK before it, where a change made and taken back in between shows nothing: its notes are listed and
 refuse nothing (`--since-sdk`). The SDK's `sdk.json`
-carries the notes of the changes since the SDK before it (`surface.notes`), and `cargo horizon-mod update` prints a
-changed item's `migrate` line beside it.
+carries the notes of the changes since the SDK before it (`surface.notes`). The SDK release page shows these
+notes, including the affected ids and migration steps. Across several builds, [the mod tool](05-commands.md#reading-migration-notes)
+collects the notes for each changed item; `cargo horizon-mod update` prints its `migrate` lines beside it.
 
 ## Behaviours
 

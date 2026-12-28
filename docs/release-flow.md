@@ -640,7 +640,11 @@ passes for a game release, nor a game release's for an SDK (`horizon-release-sig
 One publish step ([sdk-publish.yml](../.github/workflows/sdk-publish.yml)), called by the Nightly workflow and by the
 [SDK workflow](../.github/workflows/prebuilt-game.yml)'s hand dispatch, publishes those exact-SHA releases without
 pruning; it signs through the `release` environment on main only, and any other run signs with a throwaway key and
-publishes nothing. Older `prebuilt-<sha>` releases are outside it and are removed by hand.
+publishes nothing. Each new SDK release shows the verified inventory's change notes in order: affected ids,
+why they changed and how to migrate. Preview the description with
+`python3 tools/prebuilt_game.py release-notes dist <commit>` on a verified release folder. The full notes are
+in `sdk.json` under `surface.notes` if they exceed the release page limit. Older `prebuilt-<sha>` releases
+are outside this workflow and are removed by hand.
 These workflows currently have separate concurrency groups (`nightly-build` and `prebuilt-game`): the two
 publication-time checks alone would not make concurrent deletion safe.
 
