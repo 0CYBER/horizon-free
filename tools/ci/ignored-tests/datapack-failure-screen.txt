@@ -1,2 +1,3 @@
-# The datapack failure screen and its safe mode; needs the prepared resources.
+# The datapack failure screen and its safe mode, and packs a new world can't get; needs the prepared resources.
+horizon-client game::datapack_failure_tests::a_new_world_whose_packs_cannot_be_copied_is_not_created lib daily resources
 horizon-client game::datapack_failure_tests::a_world_with_a_broken_pack_opens_in_safe_mode_and_recovers lib daily resources

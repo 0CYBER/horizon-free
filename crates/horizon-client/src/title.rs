@@ -1735,6 +1735,12 @@ impl Title {
             self.return_to_list(None);
         }
     }
+    /// `CreateWorldScreen.createWorldAndCleanup` when the data packs could not be copied into
+    /// `folder`: the toast, and back to the screen Create World was opened from.
+    pub fn pack_copy_failed(&mut self, folder: &str) {
+        self.pending_toast = Some(WorldToast::PackCopyFailure(folder.to_owned()));
+        self.cancel_create();
+    }
     /// A press on the superflat screens: their list, share box or buttons.
     fn flat_click(&mut self, x: f32, y: f32, size: (f32, f32), hit: Option<u8>) {
         match hit {

@@ -184,10 +184,18 @@ impl Game<'_> {
         if let Some(dir) = create.and_then(|o| o.pack_dir.as_deref()) {
             let world = std::env::current_dir()?.join("saves").join(folder);
             // The selection is the new level's `DataPacks` (`prepare_world`).
-            if let Err(e) = horizon_client::datapack::install(dir, &world) {
-                log::warn!("Horizon: data packs for {folder}: {e}");
-            }
+            let copied = horizon_client::datapack::install(dir, &world);
             let _ = std::fs::remove_dir_all(dir);
+            // A world generated without its packs would stay that way: it is not created.
+            if let Err(e) = copied {
+                log::warn!("Horizon: data packs for {folder}: {e}");
+                let Some(title) = self.title.as_mut() else {
+                    return Err(e.into());
+                };
+                title.pack_copy_failed(folder);
+                self.perf.cancel_world_opening();
+                return Ok(());
+            }
         }
         // A new world opened without the Create screen still gets the game folder's packs.
         if create.is_none() {
