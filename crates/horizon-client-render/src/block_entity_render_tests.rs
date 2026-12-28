@@ -2,8 +2,9 @@ use crate::{
     block_entity_render::{
         AnimKind, BlockAnim, BlockEntityRenderer, BlockEntityShapes, CacheOptions, ChestPart,
         FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene, SceneDefaults,
-        StaticSectionRevision, classify, collect_part_quads, diffuse_lights, draw_part,
-        emit_flag_layer, is_baked_lights, vertex_light,
+        SkullCandidates, SkullType, SkullWorld, StaticSectionRevision, StillSkullFrame, classify,
+        collect_part_quads, diffuse_lights, draw_part, emit_flag_layer, is_baked_lights,
+        vertex_light,
     },
     chunk::{Chunk, Light, block_entity::BlockEntity},
     font::Glyph,
@@ -1699,6 +1700,11 @@ fn banner_single_transform_matches_multi_pass_draw_part() {
     }
 }
 
+const INITIAL_SECTION_REVISION: StaticSectionRevision = StaticSectionRevision {
+    mesh: 1,
+    block_entities: 1,
+};
+
 #[test]
 fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
     let renderer = chest_renderer();
@@ -1729,10 +1735,7 @@ fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
         1,
         |_| {
             revision_polls.set(revision_polls.get() + 1);
-            Some(StaticSectionRevision {
-                mesh: 1,
-                block_entities: 1,
-            })
+            Some(INITIAL_SECTION_REVISION)
         },
         &mut single_pass_out,
     );
@@ -1767,12 +1770,7 @@ fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
         blocks.iter(),
         chest_options,
         1,
-        |_| {
-            Some(StaticSectionRevision {
-                mesh: 1,
-                block_entities: 1,
-            })
-        },
+        |_| Some(INITIAL_SECTION_REVISION),
         &mut cached_out,
     );
     assert_eq!(cached_sections.len(), 1);
@@ -1794,10 +1792,7 @@ fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
             1,
             |_| {
                 revision_polls.set(revision_polls.get() + 1);
-                Some(StaticSectionRevision {
-                    mesh: 1,
-                    block_entities: 1,
-                })
+                Some(INITIAL_SECTION_REVISION)
             },
             &mut cleared_out,
         );
@@ -1850,12 +1845,7 @@ fn gpu_static_cache_pass2_dedups_validation_and_matches_uncached() {
         shulker_boxes: true,
         ..Default::default()
     };
-    let rev = |_: [i32; 3]| {
-        Some(StaticSectionRevision {
-            mesh: 1,
-            block_entities: 1,
-        })
-    };
+    let rev = |_: [i32; 3]| Some(INITIAL_SECTION_REVISION);
 
     // Warm frame.
     let mut dynamic_out = Vec::new();
@@ -2328,12 +2318,7 @@ fn a_banner_past_the_simple_distance_is_cached_whole_and_follows_its_layers() {
             std::iter::empty(),
             options,
             1,
-            |_| {
-                Some(StaticSectionRevision {
-                    mesh: 1,
-                    block_entities: 1,
-                })
-            },
+            |_| Some(INITIAL_SECTION_REVISION),
             &mut dynamic,
         );
         (
@@ -2412,11 +2397,22 @@ fn a_sign_past_the_simple_distance_draws_no_text() {
     assert_eq!(text(&scene), near);
 }
 
+fn visible_section(
+    blocks: &[([i32; 3], u32)],
+    revision: StaticSectionRevision,
+) -> impl Iterator<Item = SkullCandidates<'_>> {
+    std::iter::once(SkullCandidates {
+        section: [0, 4, 0],
+        blocks,
+        revision,
+        in_view: true,
+    })
+}
+
 /// Heads kept for instanced drawing are built again when their section, their skin or their
 /// profile data changes, and a head that moves is not kept.
 #[test]
 fn kept_heads_follow_blocks_and_skins() {
-    use crate::block_entity_render::{SkullCandidates, SkullType, SkullWorld, StillSkullFrame};
     let head = |kind, powered| Kind::Skull {
         kind,
         wall: None,
@@ -2462,16 +2458,14 @@ fn kept_heads_follow_blocks_and_skins() {
             profile: &|_| Some(1),
             profiles_every_frame: false,
         };
-        let candidates = SkullCandidates {
-            section: [0, 4, 0],
+        let candidates = visible_section(
             blocks,
-            revision: StaticSectionRevision {
+            StaticSectionRevision {
                 mesh: revision,
                 block_entities: 0,
             },
-            in_view: true,
-        };
-        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, [candidates].into_iter());
+        );
+        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, candidates);
         (rest[0].to_vec(), frame)
     };
     let uv = |frame: &StillSkullFrame| {
@@ -2500,7 +2494,6 @@ fn kept_heads_follow_blocks_and_skins() {
 /// section is meshed again.
 #[test]
 fn kept_heads_drop_unused_meshes_and_removed_heads() {
-    use crate::block_entity_render::{SkullCandidates, SkullType, SkullWorld};
     let renderer = renderer_with_shapes(
         HashMap::from([("player_head", part(0.0))]),
         vec![Kind::Skull {
@@ -2533,13 +2526,8 @@ fn kept_heads_drop_unused_meshes_and_removed_heads() {
             profile: &|_| Some(1),
             profiles_every_frame: false,
         };
-        let candidates = SkullCandidates {
-            section: [0, 4, 0],
-            blocks: &[([1, 64, 2], 0)],
-            revision: StaticSectionRevision::default(),
-            in_view: true,
-        };
-        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, [candidates].into_iter());
+        let candidates = visible_section(&[([1, 64, 2], 0)], StaticSectionRevision::default());
+        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, candidates);
         (rest[0].len(), frame)
     };
     let (_, first) = kept(0, true);
@@ -2564,13 +2552,8 @@ fn kept_heads_drop_unused_meshes_and_removed_heads() {
             profile: &get,
             profiles_every_frame: every_frame,
         };
-        let candidates = SkullCandidates {
-            section: [0, 4, 0],
-            blocks: &[([1, 64, 2], 0)],
-            revision: StaticSectionRevision::default(),
-            in_view: true,
-        };
-        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, [candidates].into_iter());
+        let candidates = visible_section(&[([1, 64, 2], 0)], StaticSectionRevision::default());
+        let (rest, frame) = renderer.still_skulls(&scene, &skull_world, candidates);
         (rest[0].len(), frame.sections.len())
     };
     assert_eq!(ask(1, true), (0, 1));
@@ -2587,7 +2570,6 @@ fn kept_heads_drop_unused_meshes_and_removed_heads() {
 
 #[test]
 fn kept_lectern_books_follow_the_block_before_remeshing() {
-    use crate::block_entity_render::{SkullCandidates, SkullWorld};
     let renderer = renderer_with_shapes(
         HashMap::from([("book", part(0.0))]),
         vec![
@@ -2620,16 +2602,13 @@ fn kept_lectern_books_follow_the_block_before_remeshing() {
         renderer.still_skulls(
             &scene,
             &world,
-            [SkullCandidates {
-                section: [0, 4, 0],
-                blocks: &books,
-                revision: StaticSectionRevision {
+            visible_section(
+                &books,
+                StaticSectionRevision {
                     mesh,
                     block_entities: 1,
                 },
-                in_view: true,
-            }]
-            .into_iter(),
+            ),
         )
     };
     let (rest, first) = kept(1);
