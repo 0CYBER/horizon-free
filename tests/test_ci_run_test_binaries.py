@@ -169,6 +169,35 @@ if not args or ('--exact' in args and '--skip' not in args and name in args):
                         self.assertIn(reason, output)
                         self.assertIn("test ordinary ... ok", output)
 
+    @unittest.skipUnless(sys.platform == "linux", "verify's hosted Linux path")
+    def test_verify_fails_when_no_binary_holds_the_bounded_shader_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "renamed"
+            binary.write_text("#!/bin/sh\necho TEST EXECUTED\n")
+            binary.chmod(0o755)
+            cargo = self.fake_toolchain(root, [])
+            messages = root / "messages.json"
+            args = ["--jobs", "1", "--from-messages", str(messages), "--", str(cargo), "test", "--workspace"]
+            for package, target in (("horizon-shaders", "integration"), ("horizon-shader-fuzz", "it")):
+                with self.subTest(package=package, target=target):
+                    (root / "crates" / package).mkdir(parents=True)
+                    record = json.loads(artifact(str(binary), name=package, kind="test").replace("/repo", str(root)))
+                    record["target"]["name"] = target
+                    messages.write_text(json.dumps(record) + '\n{"reason":"build-finished","success":true}\n')
+                    with patched_environment(GITHUB_ACTIONS="true"):
+                        code, output = self.run_main(*args)
+                        self.assertEqual(code, 1, output)
+                        self.assertIn(f"::error::no horizon-shaders test binary named it, so {runner.SHADER_TEST}", output)
+                        self.assertNotIn("TEST EXECUTED", output)
+                        # A caller's own filter picks its tests itself, as before.
+                        code, output = self.run_main(*args, "--", "ordinary")
+                        self.assertEqual(code, 0, output)
+                        self.assertIn("TEST EXECUTED", output)
+                    with patched_environment(GITHUB_ACTIONS="false"):
+                        code, output = self.run_main(*args)
+                        self.assertEqual(code, 0, output)
+
     def test_report_names_failed_tests_with_or_without_a_time(self):
         output = tempfile.TemporaryFile("w+")
         output.write("test a::fast ... ok <0.012s>\ntest a::bad ... FAILED <0.100s>\ntest a::plain ... FAILED\n"
@@ -475,8 +504,10 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
                 json.dumps({"reason": "build-finished", "success": True}),
                 "incidental output after Cargo JSON", "",
             ]))
-            code, output = self.run_main(
-                "--jobs", "1", "--from-messages", str(messages), "--", str(cargo), "test", "--workspace")
+            # Verify's own pass wants the bounded shader test's binary too, so this is a run outside GitHub Actions.
+            with patched_environment(GITHUB_ACTIONS="false"):
+                code, output = self.run_main(
+                    "--jobs", "1", "--from-messages", str(messages), "--", str(cargo), "test", "--workspace")
             self.assertEqual(code, 0, output)
             self.assertIn("cwd=", output)
             self.assertFalse((root / "cargo-args").exists(), "the listing pass must not run")
@@ -505,7 +536,7 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
                             result = subprocess.run(
                                 [sys.executable, runner.__file__, "--jobs", "1", "--from-messages",
                                  str(messages), "--", str(cargo), "test", "--workspace"],
-                                capture_output=True, text=True,
+                                capture_output=True, text=True, env={**os.environ, "GITHUB_ACTIONS": "false"},
                             )
                             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                             self.assertIn("TEST EXECUTED", result.stdout)

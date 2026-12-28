@@ -474,6 +474,11 @@ def main(argv: list[str]) -> int:
                     {**binary, "bounded_test": SHADER_TEST, "label": f"{binary['label']}: {SHADER_TEST}"},
                 ]
                 break
+        else:
+            # Under another name the test would run in its ordinary binary, with neither the time nor the memory limit.
+            print(f"::error::no horizon-shaders test binary named it, so {SHADER_TEST} would run without its "
+                  f"{SHADER_TEST_SECONDS}s and 2 GiB limits: name its new binary here (tools/ci/run_test_binaries.py)")
+            return 1
     print(f"running {len(binaries)} test binaries, {jobs} at a time", flush=True)
     failures, peaks, times, missing, data_skips, started = [], [], [], [], [], time.monotonic()
     def results():
