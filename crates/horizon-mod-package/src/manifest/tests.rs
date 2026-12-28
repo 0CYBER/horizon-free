@@ -279,6 +279,25 @@ fn dependencies_and_pair_rules_refuse_positional_arrays() {
 }
 
 #[test]
+fn directory_files_rechecks_the_manifest_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(MANIFEST);
+    std::fs::write(&path, EXAMPLE).unwrap();
+    let package = Package::read(dir.path()).unwrap();
+    std::fs::File::create(path)
+        .unwrap()
+        .set_len(MAX_MANIFEST + 1)
+        .unwrap();
+    let Err(error) = package.directory_files(dir.path()) else {
+        panic!("accepted an oversized manifest");
+    };
+    assert!(
+        error.contains(MANIFEST) && error.contains("over"),
+        "{error}"
+    );
+}
+
+#[test]
 fn manifest_read_file_checks_byte_size_before_utf8() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(MANIFEST);

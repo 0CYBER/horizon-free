@@ -1606,12 +1606,10 @@ pub fn zip_kind(path: &Path) -> Kind {
 /// `pack.mcmeta`'s pack format (`pack_format`, or `min_format` in newer packs), empty when it
 /// names none; refused when it has no `pack` object.
 fn pack_format(zip: &mut zip::ZipArchive<std::fs::File>) -> Result<String, String> {
-    let mut meta = String::new();
-    zip.by_name("pack.mcmeta")
-        .map_err(|_| "pack.mcmeta: missing".to_string())?
-        .take(1 << 20)
-        .read_to_string(&mut meta)
-        .map_err(|e| format!("pack.mcmeta: {e}"))?;
+    let entry = zip
+        .by_name("pack.mcmeta")
+        .map_err(|_| "pack.mcmeta: missing".to_string())?;
+    let meta = crate::manifest::read_bounded_text(entry, "pack.mcmeta", 1 << 20)?;
     let json: serde_json::Value =
         serde_json::from_str(&meta).map_err(|e| format!("pack.mcmeta: {e}"))?;
     let pack = &json["pack"];

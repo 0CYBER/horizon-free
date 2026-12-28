@@ -382,17 +382,25 @@ impl Internal {
     }
 }
 
-/// Reads a manifest stream up to [`MAX_MANIFEST`] bytes, checking byte length before UTF-8.
-fn read_manifest_text(reader: impl Read) -> Result<String, String> {
+/// Check the byte limit before decoding, so a valid prefix never stands in for the whole file.
+pub(crate) fn read_bounded_text(
+    reader: impl Read,
+    name: &str,
+    limit: u64,
+) -> Result<String, String> {
     let mut bytes = Vec::new();
     reader
-        .take(MAX_MANIFEST + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if bytes.len() as u64 > MAX_MANIFEST {
-        return Err(format!("{MANIFEST}: over {} MiB", MAX_MANIFEST >> 20));
+        .map_err(|e| format!("{name}: {e}"))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{name}: over {} MiB", limit >> 20));
     }
-    String::from_utf8(bytes).map_err(|e| format!("{MANIFEST}: {e}"))
+    String::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))
+}
+
+pub(crate) fn read_manifest_text(reader: impl Read) -> Result<String, String> {
+    read_bounded_text(reader, MANIFEST, MAX_MANIFEST)
 }
 
 impl Manifest {
@@ -1031,9 +1039,8 @@ impl Package {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("layouts.json: {e}")),
         }
-        if let Some(wasm) = &package.manifest.wasm {
-            let bytes = std::fs::read(path.join(WASM)).map_err(|e| format!("{WASM}: {e}"))?;
-            wasm.check(&bytes).map_err(|e| e.to_string())?;
+        if package.manifest.wasm.is_some() {
+            package.wasm(path)?;
         }
         Ok(package)
     }
@@ -1289,10 +1296,8 @@ impl Package {
         if let Some(icon) = &self.icon {
             files.insert("icon.png".to_string(), icon.bytes().to_vec());
         }
-        if let Some(wasm) = &self.manifest.wasm {
-            let bytes = std::fs::read(root.join(WASM)).map_err(|e| format!("{WASM}: {e}"))?;
-            wasm.check(&bytes).map_err(|e| e.to_string())?;
-            files.insert(WASM.to_owned(), bytes);
+        if self.manifest.wasm.is_some() {
+            files.insert(WASM.to_owned(), self.wasm(root)?);
         }
         if source {
             fn walk(
@@ -1342,10 +1347,9 @@ impl Package {
             let (mut source_bytes, mut source_count) = (0, 0);
             walk(root, root, &mut files, &mut source_bytes, &mut source_count)?
         }
-        files.insert(
-            MANIFEST.to_owned(),
-            std::fs::read(root.join(MANIFEST)).map_err(|e| e.to_string())?,
-        );
+        let file =
+            std::fs::File::open(root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        files.insert(MANIFEST.to_owned(), read_manifest_text(file)?.into_bytes());
         Ok(files)
     }
 

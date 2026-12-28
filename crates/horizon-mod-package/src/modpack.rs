@@ -118,12 +118,10 @@ impl Modpack {
     pub fn read(path: &Path) -> Result<Modpack, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        zip.by_name(MANIFEST)
-            .map_err(|_| format!("{MANIFEST}: missing"))?
-            .take(1 << 20)
-            .read_to_string(&mut text)
-            .map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let entry = zip
+            .by_name(MANIFEST)
+            .map_err(|_| format!("{MANIFEST}: missing"))?;
+        let text = crate::manifest::read_bounded_text(entry, MANIFEST, 1 << 20)?;
         let manifest = Manifest::parse(&text)?;
         if zip.has_duplicate_names() {
             return Err("a modpack holds duplicate entries".to_owned());
@@ -313,6 +311,26 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn rejects_a_manifest_instead_of_dropping_a_trailing_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut text = PACK.to_owned();
+        text.push_str(&" ".repeat((1 << 20) - text.len()));
+        let path = write_pack(dir.path(), &text, &[]);
+        assert_eq!(Modpack::read(&path).unwrap().manifest.mods.len(), 1);
+
+        text.push_str(&format!(
+            "\n[[mods]]\nid = 'other'\nversion = '1'\nsha256 = '{}'\n",
+            "a".repeat(64)
+        ));
+        let path = write_pack(dir.path(), &text, &[]);
+        let error = Modpack::read(&path).unwrap_err();
+        assert!(
+            error.contains(MANIFEST) && error.contains("over"),
+            "{error}"
+        );
     }
 
     #[test]

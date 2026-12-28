@@ -261,12 +261,8 @@ pub fn declared_id(path: &Path) -> Option<String> {
 
 fn manifest_table(path: &Path) -> Option<toml::Table> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let mut text = String::new();
-    zip.by_name(crate::manifest::MANIFEST)
-        .ok()?
-        .take(crate::manifest::MAX_MANIFEST + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    let entry = zip.by_name(crate::manifest::MANIFEST).ok()?;
+    let text = crate::manifest::read_manifest_text(entry).ok()?;
     toml::from_str(&text).ok()
 }
 
@@ -342,6 +338,26 @@ impl Bundle {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn an_oversized_manifest_cannot_supply_a_declared_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.hmod");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file(
+            crate::manifest::MANIFEST,
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"id = 'example'\n#").unwrap();
+        std::io::copy(
+            &mut std::io::repeat(b' ').take(crate::manifest::MAX_MANIFEST),
+            &mut zip,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        assert_eq!(declared_id(&path), None);
+    }
 
     #[test]
     fn a_retired_inject_gives_only_an_id_a_manifest_could_have() {

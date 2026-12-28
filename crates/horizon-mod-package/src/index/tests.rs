@@ -567,6 +567,9 @@ fn resource_packs_need_a_pack_mcmeta() {
         check_resource_pack(&pack(&[("pack.mcmeta", meta)])),
         Ok("75".into())
     );
+    let oversized = format!("{meta}{}", " ".repeat((1 << 20) + 1 - meta.len()));
+    let e = check_resource_pack(&pack(&[("pack.mcmeta", &oversized)])).unwrap_err();
+    assert!(e.contains("pack.mcmeta") && e.contains("over"), "{e}");
     let e = check_resource_pack(&pack(&[("assets/x.png", "")])).unwrap_err();
     assert!(e.contains("missing"), "{e}");
     let e = check_resource_pack(&pack(&[("pack.mcmeta", "{}")])).unwrap_err();
