@@ -318,6 +318,26 @@ impl ProtoChunk {
                 + self.entities.capacity() * std::mem::size_of::<horizon_core::nbt::Compound>(),
         ]
     }
+    /// A copy of a chunk fresh from [`GeneratorWorker::generate_proto`] for another decoration
+    /// region of its level, without its structure starts: a start remembers what placing it did,
+    /// so each region takes its own ([`GeneratorWorker::renew_structure_starts`]).
+    pub fn copy_without_starts(&self) -> Self {
+        Self {
+            terrain: self.terrain.copy(),
+            biomes: self.biomes.clone(),
+            baked_biomes: self.baked_biomes.clone(),
+            biomes_replaced: self.biomes_replaced,
+            data: self.data.clone(),
+            decorated: self.decorated,
+            block_entities: self.block_entities.clone(),
+            structure_starts: Vec::new(),
+            own_starts: Starts::default(),
+            across_references: Vec::new(),
+            entities: self.entities.clone(),
+            saved_root: self.saved_root.clone(),
+            full: self.full,
+        }
+    }
     pub fn position(&self) -> ChunkPos {
         self.terrain.position()
     }
@@ -2611,6 +2631,8 @@ trait SeededPipeline: Send + Sync {
         worker: &mut WorkerState,
         region: &mut [ProtoChunk; 9],
     ) -> Result<DecorateStats, GeneratorError>;
+    /// Whether a mod's code makes some of the terrain.
+    fn has_mod_terrain(&self) -> bool;
     fn data(&self) -> &Arc<GeneratorData>;
     /// What the shared caches hold, for `horizon-ctl memory`.
     fn cache_census(&self) -> CacheCensus {
@@ -2793,6 +2815,9 @@ where
             }
             None => Err(resource("decoration resources were not loaded")),
         }
+    }
+    fn has_mod_terrain(&self) -> bool {
+        self.mod_terrain.is_some()
     }
     fn data(&self) -> &Arc<GeneratorData> {
         &self.data
@@ -4371,6 +4396,16 @@ impl GeneratorWorker {
     /// aliased edge takes the starts reaching its aliases into its terrain.
     pub fn set_alias(&mut self, alias: LevelAlias) {
         self.state.alias = alias;
+    }
+    /// Whether a chunk's terrain is the same however often it is generated, so that a copy
+    /// ([`ProtoChunk::copy_without_starts`]) can stand for generating it again: not vouched for
+    /// when a mod's code makes some of it.
+    pub fn repeats_terrain(&self) -> bool {
+        !self.pipeline.has_mod_terrain()
+    }
+    /// Gives `chunk` the structure starts reaching it, as [`Self::generate_proto`] would now.
+    pub fn renew_structure_starts(&mut self, chunk: &mut ProtoChunk) {
+        chunk.structure_starts = self.structure_references(chunk.position());
     }
     /// The structure starts whose pieces reach chunk `pos`, as its proto chunk keeps them (of
     /// stored chunks only, with an alias): a chunk beside an aliased edge asks at its aliases for

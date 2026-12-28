@@ -775,6 +775,7 @@ fn out_of_bounds() -> io::Error {
     invalid("section index out of bounds")
 }
 #[allow(clippy::box_collection)] // `free`: boxing keeps an empty list one pointer inline
+#[derive(Clone)]
 pub struct BlockSection<'r> {
     palette: Vec<BlockStateId>,
     // Cached palette slot for `id_in` (`u32::MAX` for none).

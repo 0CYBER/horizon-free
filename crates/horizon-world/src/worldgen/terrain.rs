@@ -416,6 +416,33 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             fluid_ticks: ProtoChunkTicks::default(),
         })
     }
+    /// The same chunk again, its blocks, heightmaps and ticks its own.
+    pub(crate) fn copy(&self) -> Self
+    where
+        B: Clone,
+    {
+        let blocks = &self.blocks;
+        Self {
+            stage: self.stage,
+            below_zero_retrogen: self.below_zero_retrogen.clone(),
+            position: self.position,
+            blocks: TerrainBlocks {
+                min_y: blocks.min_y,
+                height: blocks.height,
+                sections: blocks.sections.clone(),
+                non_air: blocks.non_air.clone(),
+                registry: blocks.registry,
+                properties: blocks.properties.clone(),
+                air: blocks.air,
+                void_air: blocks.void_air,
+                opaque_cache: AtomicU64::new(blocks.opaque_cache.load(Ordering::Relaxed)),
+            },
+            heightmaps: self.heightmaps.clone(),
+            postprocessing: self.postprocessing.clone(),
+            block_ticks: self.block_ticks.clone(),
+            fluid_ticks: self.fluid_ticks.clone(),
+        }
+    }
     pub(crate) fn registry(&self) -> &BlockRegistry {
         self.blocks.registry
     }

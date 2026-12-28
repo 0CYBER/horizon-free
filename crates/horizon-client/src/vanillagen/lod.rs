@@ -24,9 +24,13 @@ use std::{
     thread,
 };
 
+mod columns;
 mod islands;
+mod protos;
 mod vegetation;
+use columns::{DrawnStates, columns};
 use islands::EndIslands;
+use protos::Protos;
 use vegetation::Vegetation;
 const CACHE: usize = 1024;
 /// What `CACHE` shrinks to when the machine is short of memory (`horizon_threads::memory_budget`).
@@ -36,7 +40,14 @@ const REQUESTS: usize = 1024;
 /// Chunks a side a decoration batch emits. Each needs a two-chunk border of
 /// proto chunks, which the batch shares: 4 built four protos per chunk, 8
 /// builds 2.25, and the protos (noise, surface) are most of far decoration.
+/// Batches side by side share theirs too (`Protos`).
 const BATCH: i32 = 8;
+/// How much farther than the nearest chunk a batch may be and still go first, for the protos
+/// it finds ready, in blocks. The far terrain fills in rings: strictly nearest first, the next
+/// batch is seldom beside one just built.
+const AHEAD: f64 = (BATCH * 16) as f64;
+/// How long the threads keep protos with nothing to build.
+const KEEP_PROTOS: std::time::Duration = std::time::Duration::from_secs(2);
 fn batch_origin((x, z): (i32, i32)) -> (i32, i32) {
     (x.div_euclid(BATCH) * BATCH, z.div_euclid(BATCH) * BATCH)
 }
@@ -78,9 +89,27 @@ impl Requests {
             self.chunks = sorted.into_iter().take(limit).collect();
         }
     }
+    /// The batch to build next: of those no more than [`AHEAD`] beyond the nearest chunk, the one
+    /// with the most protos `ready`, then the nearest.
+    fn next(&self, ready: impl Fn((i32, i32)) -> usize) -> Option<(i32, i32)> {
+        let mut batches = FxHashMap::<(i32, i32), (i64, (i32, i32))>::default();
+        for &key in &self.chunks {
+            let near = (distance(key, self.center), key);
+            let batch = batches.entry(batch_origin(key)).or_insert(near);
+            *batch = near.min(*batch);
+        }
+        let nearest = batches.values().map(|&(distance, _)| distance).min()?;
+        let reach = (nearest as f64).sqrt() + AHEAD;
+        (batches.into_iter())
+            .filter(|&(_, (distance, _))| (distance as f64).sqrt() <= reach)
+            .min_by_key(|&(origin, near)| (std::cmp::Reverse(ready(origin)), near))
+            .map(|(origin, _)| origin)
+    }
 }
 struct Shared {
     requests: Mutex<Requests>,
+    /// Locked after `requests` where both are.
+    protos: Mutex<Protos>,
     wake: Condvar,
     stop: AtomicBool,
 }
@@ -94,6 +123,7 @@ fn distance((x, z): (i32, i32), center: [i32; 2]) -> i64 {
 #[derive(Default)]
 struct FarLevel {
     template: std::sync::OnceLock<Result<OverworldGenerator, String>>,
+    drawn: std::sync::OnceLock<DrawnStates>,
 }
 impl FarLevel {
     /// A generator of the far level with structure starts of its own.
@@ -103,6 +133,9 @@ impl FarLevel {
             .as_ref()
             .map(OverworldGenerator::sibling)
             .map_err(Clone::clone)
+    }
+    fn drawn(&self, terrain: &VanillaTerrain) -> &DrawnStates {
+        (self.drawn).get_or_init(|| DrawnStates::new(terrain.generator.data()))
     }
 }
 /// A generator for far decoration, built again as the level's own was (its saved stem, regions and
@@ -122,6 +155,7 @@ impl Builder {
     fn new(terrain: Arc<VanillaTerrain>, background: bool) -> Self {
         let shared = Arc::new(Shared {
             requests: Mutex::new(Requests::default()),
+            protos: Mutex::new(Protos::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
         });
@@ -185,6 +219,7 @@ impl Builder {
                         return;
                     }
                 };
+                let drawn = level.drawn(&terrain);
                 let mut state = generator.worker();
                 loop {
                     // The level's alias, taken again for each batch: it is given when the level
@@ -193,8 +228,20 @@ impl Builder {
                     state.set_alias(alias.clone());
                     let key = {
                         let mut requests = worker.requests.lock().unwrap();
+                        // A request with nothing to build wakes the threads too: it does not
+                        // keep the protos any longer.
+                        let idle = std::time::Instant::now();
                         while requests.chunks.is_empty() && !worker.stop.load(Ordering::Relaxed) {
-                            requests = worker.wake.wait(requests).unwrap();
+                            if worker.protos.lock().unwrap().is_empty() {
+                                requests = worker.wake.wait(requests).unwrap();
+                                continue;
+                            }
+                            let left = KEEP_PROTOS.saturating_sub(idle.elapsed());
+                            if left.is_zero() {
+                                worker.protos.lock().unwrap().clear();
+                                continue;
+                            }
+                            requests = worker.wake.wait_timeout(requests, left).unwrap().0;
                         }
                         if worker.stop.load(Ordering::Relaxed) {
                             break;
@@ -205,14 +252,14 @@ impl Builder {
                             == horizon_threads::memory_budget::Pressure::Critical
                         {
                             requests.chunks.clear();
+                            worker.protos.lock().unwrap().clear();
                             continue;
                         }
-                        let key = *requests
-                            .chunks
-                            .iter()
-                            .min_by_key(|&&key| (distance(key, requests.center), key))
-                            .unwrap();
-                        let origin = batch_origin(key);
+                        let protos = worker.protos.lock().unwrap();
+                        let origin = requests
+                            .next(|origin| protos.ready(origin))
+                            .expect("a chunk waits");
+                        drop(protos);
                         requests.chunks.retain(|&key| batch_origin(key) != origin);
                         requests.current.insert(origin);
                         origin
@@ -224,12 +271,14 @@ impl Builder {
                         key,
                         BATCH,
                         shaper,
+                        Some(&worker.protos),
                         &worker.stop,
                         |chunk| {
                             let pos = chunk.position();
                             let key = (pos.x, pos.z);
                             worker.requests.lock().unwrap().finished.insert(key);
-                            let columns = columns(chunk, &terrain.biome_map, &terrain.dimension);
+                            let columns =
+                                columns(chunk, drawn, &terrain.biome_map, &terrain.dimension);
                             if tx.send((key, columns)).is_err() {
                                 worker.stop.store(true, Ordering::Relaxed);
                             }
@@ -249,6 +298,8 @@ impl Builder {
                         }
                     }
                 }
+                // Nothing is built any more, though the builder may stay.
+                worker.protos.lock().unwrap().clear();
             })
             .expect("far decoration worker")
     }
@@ -286,19 +337,23 @@ impl Drop for Builder {
 /// targets. Emit each target only after all nine feature centers have run.
 /// These proto chunks never enter World, lighting or normal save queues. A level's chunk shaper
 /// goes over each chunk as the real ones get it: on the terrain before decoration reads it, and
-/// again before the chunk is drawn, over what features wrote.
+/// again before the chunk is drawn, over what features wrote. `protos`: what the batches around
+/// share of the halo.
 fn decorated_batch(
     worker: &mut GeneratorWorker,
     alias: &horizon_core::chunk_alias::LevelAlias,
     origin: (i32, i32),
     size: i32,
     shaper: Option<&dyn horizon_core::chunk_shape::ChunkShaper>,
+    protos: Option<&Mutex<Protos>>,
     stop: &AtomicBool,
     mut emit: impl FnMut(&ProtoChunk),
 ) -> Result<FxHashMap<(i32, i32), ProtoChunk>, GeneratorError> {
     // Each region starts afresh; flags from a previous speculative structure
     // placement must not suppress blocks in this region.
     worker.forget_structure_starts();
+    // Not where a chunk may stand for another one across an aliased edge.
+    let protos = protos.filter(|_| !alias.is_some() && worker.repeats_terrain());
     let mut chunks = FxHashMap::default();
     for dx in -2..size + 2 {
         for dz in -2..size + 2 {
@@ -306,8 +361,21 @@ fn decorated_batch(
                 return Ok(FxHashMap::default());
             }
             let key = (origin.0 + dx, origin.1 + dz);
-            // As the level generates it: across an aliased edge a chunk is its stored one.
-            let mut chunk = super::proto_at(worker, alias, key)?;
+            let kept = protos.and_then(|protos| protos.lock().unwrap().take(key));
+            let mut chunk = match kept {
+                Some(mut chunk) => {
+                    worker.renew_structure_starts(&mut chunk);
+                    chunk
+                }
+                None => {
+                    // As the level generates it: across an aliased edge a chunk is its stored one.
+                    let chunk = super::proto_at(worker, alias, key)?;
+                    if let Some(protos) = protos {
+                        protos.lock().unwrap().keep(&chunk);
+                    }
+                    chunk
+                }
+            };
             if let Some(shaper) = shaper {
                 chunk.shape(shaper);
             }
@@ -369,98 +437,17 @@ fn decorated_region(
     center: (i32, i32),
     stop: &AtomicBool,
 ) -> Result<Option<ProtoChunk>, GeneratorError> {
-    Ok(
-        decorated_batch(worker, &Default::default(), center, 1, None, stop, |_| {})?
-            .remove(&center),
-    )
-}
-fn columns(chunk: &ProtoChunk, biome_map: &[u16], dimension: &str) -> Arc<[Column; 256]> {
-    let states = chunk.data().block_states();
-    let registry = chunk.data().registry();
-    // The level's range, all of it inside its column; the column's bottom
-    // stands for "no surface".
-    let (min, height) = (chunk.terrain.min_y(), chunk.terrain.height());
-    let max = min + height;
-    let bottom = crate::chunk::ColumnLayout::of_level(min, height).min_y();
-    let water = registry.default_state("minecraft:water");
-    Arc::new(std::array::from_fn(|index| {
-        let x = (index & 15) as i32;
-        let z = (index >> 4) as i32;
-        let mut column = Column::default();
-        for y in min..max {
-            let mut state = chunk.block(x, y, z);
-            let properties = states.get(state);
-            let mut name = registry.state(state).map_or("", |s| s.name.as_str());
-            if properties.is_air()
-                || (!properties.blocks_motion_in_heightmap()
-                    && !properties.has_fluid()
-                    && !matches!(name, "minecraft:chorus_plant" | "minecraft:chorus_flower"))
-            {
-                continue;
-            }
-            // Kelp and seagrass hold water: far off they are the water around
-            // them, as saved chunks' far columns have them. As spans of their
-            // own they hid the seabed with no top face of theirs, a hole
-            // where the sky showed through (white dots across the sea).
-            if !properties.blocks_motion_in_heightmap()
-                && properties.has_fluid()
-                && !matches!(name, "minecraft:water" | "minecraft:lava")
-                && let Some(water) = water
-            {
-                state = water;
-                name = "minecraft:water";
-            }
-            let fluid = matches!(name, "minecraft:water" | "minecraft:lava");
-            let biome = biome_map
-                .get(chunk.biome_id_at(x, y, z).0 as usize)
-                .copied()
-                .unwrap_or(0);
-            // shortcut: no propagated far block light, use the normal lighting
-            // engine if accurate distant block-light propagation is required.
-            // Skylight is `shade_sky`'s, once the column is complete.
-            let light = if dimension == "minecraft:the_nether" {
-                0
-            } else {
-                240
-            } | if name == "minecraft:lava" {
-                15 << 12
-            } else {
-                0
-            };
-            column.push(Span {
-                min: y as i16,
-                max: (y + 1) as i16,
-                state,
-                biome,
-                light,
-            });
-            if fluid {
-                let surface = column.surface.get_or_insert(Surface {
-                    height: bottom,
-                    state: BlockStateId(0),
-                    water: None,
-                    biome,
-                });
-                surface.water = Some((y + 1, state));
-            } else {
-                column.surface = Some(Surface {
-                    height: y + 1,
-                    state,
-                    water: None,
-                    biome,
-                });
-            }
-        }
-        if dimension != "minecraft:the_nether" {
-            shade_sky(&mut column, states, Dampening::PerLevel);
-        }
-        column.mark_snow(|y| {
-            y < max
-                && (registry.state(chunk.block(x, y, z)))
-                    .is_some_and(|block| block.name == "minecraft:snow")
-        });
-        column
-    }))
+    Ok(decorated_batch(
+        worker,
+        &Default::default(),
+        center,
+        1,
+        None,
+        None,
+        stop,
+        |_| {},
+    )?
+    .remove(&center))
 }
 /// How much of its own dampening a run records, for [`shade_sky`]. Either
 /// way the light it passes on to the spans under it is the same, so seabeds
@@ -838,6 +825,10 @@ impl VanillaLodSampler {
 #[cfg(test)]
 mod tests {
     use horizon_world::native_load_context::DataLoadOrigin;
+    /// `columns` with a table of its own.
+    fn columns(chunk: &ProtoChunk, biome_map: &[u16], dimension: &str) -> Arc<[Column; 256]> {
+        super::columns(chunk, &DrawnStates::new(chunk.data()), biome_map, dimension)
+    }
     /// The all-cached path must return exactly the per-cell reductions the
     /// old override produced, including negative chunk coordinates.
     #[test]
@@ -975,6 +966,16 @@ mod tests {
         assert_eq!(pending, [(40, 0), (60, 3)]);
         assert_eq!(requests.center, [640, 0]);
     }
+    /// The threads build the nearest batch first, unless one a little farther finds more of its
+    /// protos ready.
+    #[test]
+    fn far_batches_beside_built_ones_go_first() {
+        let mut requests = Requests::default();
+        assert_eq!(requests.next(|_| 0), None);
+        requests.ask(&[(0, 0), (8, 0), (15, 7), (40, 0)], [0, 0]);
+        assert_eq!(requests.next(|_| 0), Some((0, 0)));
+        assert_eq!(requests.next(|origin| origin.0 as usize), Some((8, 0)));
+    }
     /// The far tiles the decoration threads build while they share one level's generator
     /// (`FarLevel`: samplers, tables and caches once, structure starts per thread) are those
     /// a generator built for the batch alone makes, for fixed seeds and positions.
@@ -1013,6 +1014,7 @@ mod tests {
                     origin,
                     BATCH,
                     shaper,
+                    None,
                     &AtomicBool::new(false),
                     |chunk| {
                         let pos = chunk.position();
@@ -1024,6 +1026,31 @@ mod tests {
                 )?;
             }
             assert_eq!(reference.len(), origins.len() * (BATCH * BATCH) as usize);
+            // One thread's batches, which share their halos. How many chunks are kept depends on
+            // the machine's free memory; the columns must not.
+            let generator = super::far_generator(&terrain).expect("far generator");
+            let mut worker = generator.worker();
+            let shaper = generator.chunk_shaper().map(|s| &**s);
+            let protos = Mutex::new(Protos::default());
+            for origin in origins {
+                decorated_batch(
+                    &mut worker,
+                    &terrain.alias(),
+                    origin,
+                    BATCH,
+                    shaper,
+                    Some(&protos),
+                    &AtomicBool::new(false),
+                    |chunk| {
+                        let pos = chunk.position();
+                        let columns = columns(chunk, &terrain.biome_map, &terrain.dimension);
+                        assert!(
+                            columns == reference[&(pos.x, pos.z)],
+                            "seed {seed}: {pos:?} differs with chunks other batches generated"
+                        );
+                    },
+                )?;
+            }
             // The real threads, normal priority so a loaded machine does not starve them.
             let builder = Builder::new(terrain.clone(), false);
             let wanted: Vec<_> = reference.keys().copied().collect();
@@ -1390,6 +1417,7 @@ mod tests {
             key,
             BATCH,
             None,
+            None,
             &AtomicBool::new(false),
             |chunk| {
                 let pos = chunk.position();
@@ -1435,6 +1463,7 @@ mod tests {
                 &Default::default(),
                 center,
                 BATCH,
+                None,
                 None,
                 &AtomicBool::new(false),
                 |_| emitted += 1,
@@ -1494,6 +1523,7 @@ mod tests {
             key,
             BATCH,
             Some(&Empty(key)),
+            None,
             &AtomicBool::new(false),
             |chunk| {
                 let pos = chunk.position();
