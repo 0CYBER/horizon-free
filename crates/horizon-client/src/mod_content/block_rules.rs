@@ -6,12 +6,19 @@ use horizon_core::{
     nbt::{self, Limits, Tag},
 };
 use horizon_mod_package::content::{Block, StateProperty};
+use horizon_world::fluid::FluidState;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     ops::Range,
     path::Path,
 };
+
+// The behaviour table stores the registry id shared by source and flowing water.
+const WATER_ID: u8 = FluidState::WATER
+    .kind()
+    .registry_id()
+    .expect("water has a registry id");
 
 #[derive(Default)]
 pub(super) struct TemplateRules {
@@ -73,17 +80,7 @@ pub(super) fn read_template_rules(base: &Path) -> Result<TemplateRules> {
             state_is_water = states
                 .iter()
                 .map(|row| match row {
-                    J::Arr(cols) => cols
-                        .get(2)
-                        .and_then(J::as_u32)
-                        .and_then(|ord| horizon_world::fluid::FluidKind::ALL.get(ord as usize))
-                        .is_some_and(|kind| {
-                            matches!(
-                                kind,
-                                horizon_world::fluid::FluidKind::Water
-                                    | horizon_world::fluid::FluidKind::FlowingWater
-                            )
-                        }),
+                    J::Arr(cols) => cols.get(2).and_then(J::as_u32) == Some(u32::from(WATER_ID)),
                     _ => false,
                 })
                 .collect();
@@ -165,13 +162,6 @@ fn is_wet_combo(combo: &[(String, String)]) -> bool {
         .any(|(name, value)| name == "waterlogged" && value == "true")
 }
 
-fn water_fluid_ordinal() -> u64 {
-    horizon_world::fluid::FluidKind::ALL
-        .iter()
-        .position(|kind| *kind == horizon_world::fluid::FluidKind::Water)
-        .expect("FluidKind::Water in FluidKind::ALL") as u64
-}
-
 pub(super) fn patch_facts(blocks: &[NewBlock<'_>], doc: &mut J) {
     let Some(J::Arr(list)) = doc.at("states") else {
         return;
@@ -215,9 +205,6 @@ pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) -> R
     let Some(J::Arr(state_rows)) = doc.at("states") else {
         return Ok(());
     };
-    let water_ord = water_fluid_ordinal();
-    let water_amount = u64::from(horizon_world::fluid::FluidState::WATER.amount());
-    let water_falling = horizon_world::fluid::FluidState::WATER.falling();
     for b in blocks {
         patch_sturdy_faces(b, state_rows)?;
         if let Some(shapes) = b.collision_shapes.as_ref().or(b.shapes.as_ref()) {
@@ -253,9 +240,9 @@ pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) -> R
                     && let Some(J::Arr(row)) = state_rows.get_mut(b.rename.first as usize + index)
                     && row.len() >= 5
                 {
-                    row[2] = J::Num(water_ord.into());
-                    row[3] = J::Num(water_amount.into());
-                    row[4] = J::Bool(water_falling);
+                    row[2] = J::Num(WATER_ID.into());
+                    row[3] = J::Num(FluidState::WATER.amount().into());
+                    row[4] = J::Bool(FluidState::WATER.falling());
                 }
             }
         }

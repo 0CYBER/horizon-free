@@ -599,13 +599,13 @@ fn declared_waterlogged_validates_templates_and_populates_tables() {
         r#"{"minecraft:item":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:lava":{"protocol_id":2},"minecraft:kelp":{"protocol_id":3}}},"minecraft:block":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:lava":{"protocol_id":2},"minecraft:kelp":{"protocol_id":3}}}}"#,
     )
     .unwrap();
-    // FluidKind::ALL: 0=Empty, 1=FlowingWater, 2=Water, 3=FlowingLava, 4=Lava
+    // The behaviour export uses registry ids: 0 empty, 1 water, 2 lava.
     let behaviours_text = r#"{
       "states":[
         [0, 1, 0, 0, false],
         [1, 0, 0, 0, false],
-        [2, 0, 4, 8, false],
-        [3, 0, 2, 8, false]
+        [2, 0, 2, 8, false],
+        [3, 0, 1, 8, false]
       ],
       "blocks":[
         {"name":"minecraft:stone","class":["Block"],"interfaces":[],"fields":{}},
@@ -616,6 +616,12 @@ fn declared_waterlogged_validates_templates_and_populates_tables() {
       "items":{}
     }"#;
     fs::write(base.join("block-behaviours.json"), behaviours_text).unwrap();
+    assert_eq!(
+        block_rules::read_template_rules(&base)
+            .unwrap()
+            .state_is_water,
+        [false, false, false, true]
+    );
 
     // 1. LiquidBlock template (lava) must be refused.
     let lava_mod = folder_mod(
@@ -710,9 +716,9 @@ fn declared_waterlogged_validates_templates_and_populates_tables() {
         let J::Arr(row) = &b_states[idx] else {
             panic!("expected row {idx}");
         };
-        let expected_ord = if wet { 2u64 } else { 0u64 };
+        let expected_id = if wet { 1u64 } else { 0u64 };
         let expected_amt = if wet { 8u64 } else { 0u64 };
-        assert_eq!(row[2], J::Num(expected_ord.into()), "fluid kind at {idx}");
+        assert_eq!(row[2], J::Num(expected_id.into()), "fluid id at {idx}");
         assert_eq!(row[3], J::Num(expected_amt.into()), "fluid amount at {idx}");
         assert_eq!(row[4], J::Bool(false), "fluid falling at {idx}");
     }
