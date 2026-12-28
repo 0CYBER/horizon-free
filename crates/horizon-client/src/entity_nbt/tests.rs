@@ -599,6 +599,45 @@ fn a_loaded_rotation_wraps_and_clamps_as_entity_load_does() {
     assert_eq!(loaded_rotation_over(&tag, [12.0, 3.0]), [40.0, 90.0]);
 }
 
+/// `AbstractCubeMob.readAdditionalSaveData` adds one as a Java int, then
+/// `MagmaCube.setSize` multiplies the unclamped argument as an int too.
+#[test]
+fn loaded_cube_size_wraps_before_clamping_and_setting_armor() {
+    use crate::mobs::finalize::{Attr, base_value};
+
+    for (species, id) in [
+        (Species::MagmaCube, "minecraft:magma_cube"),
+        (Species::Slime, "minecraft:slime"),
+    ] {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let ty = Arc::make_mut(&mut kind);
+        ty.species = species;
+        ty.id = id.into();
+        let types = [(id.into(), kind)].into();
+        for (saved, size, armor) in [
+            (-2, 1, -3),
+            (3, 4, 12),
+            (127, 127, 384),
+            (1_000_000_000, 127, -1_294_967_293),
+            (i32::MAX, 1, i32::MIN),
+        ] {
+            let raw = Tag::compound([("id", string(id)), ("Size", Tag::Int(saved))]);
+            let m = mob_from_nbt(&raw, &types, 1, None).unwrap();
+            assert_eq!(m.extra.size, size, "{id} Size:{saved}");
+            assert_eq!(base_value(&m, Attr::AttackDamage), f64::from(size));
+            if species == Species::MagmaCube {
+                assert_eq!(
+                    base_value(&m, Attr::Armor),
+                    f64::from(armor),
+                    "Size:{saved}"
+                );
+            }
+            let written = mob_to_nbt(&m, [0; 4], Some(&raw), None, |_| None);
+            assert_eq!(written.get("Size"), Some(&Tag::Int(size - 1)));
+        }
+    }
+}
+
 /// `LivingEntity.readAdditionalSaveData` reads `HurtTime` and `DeathTime`
 /// with `getShortOr`: an int tag is narrowed (`(short)(value & 65535)`),
 /// so 40000 is -25536 and never counts down.

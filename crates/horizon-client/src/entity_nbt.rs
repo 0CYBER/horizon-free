@@ -2233,7 +2233,8 @@ fn mob_from_nbt_at(
     if cube {
         // AbstractCubeMob.readAdditionalSaveData: the size's attributes first,
         // so the saved ones replace them, the type's default too.
-        crate::mobs::cube::set_size(&mut m, number(tag.get("Size")).unwrap_or(0) as i32 + 1);
+        let saved = number(tag.get("Size")).unwrap_or(0) as i32;
+        crate::mobs::cube::set_size(&mut m, saved.wrapping_add(1));
     }
     // LivingEntity.readAdditionalSaveData: the saved attribute bases, then
     // the health, the max health when there is none.

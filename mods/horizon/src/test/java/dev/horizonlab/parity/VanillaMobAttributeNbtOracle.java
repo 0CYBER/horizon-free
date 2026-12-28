@@ -6,6 +6,7 @@ import java.nio.file.*;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.*;
+import net.minecraft.world.entity.monster.cubemob.AbstractCubeMob;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 
@@ -127,6 +128,7 @@ public final class VanillaMobAttributeNbtOracle {
                         if (s.get("op").getAsString().equals("remove")) living.removeEffect(effect);
                         else living.addEffect(new net.minecraft.world.effect.MobEffectInstance(effect, s.get("duration").getAsInt(), s.get("amplifier").getAsInt()));
                     }
+                    if (living instanceof AbstractCubeMob cube) sb.append("\tcube size ").append(cube.getSize());
                     var map = living.getAttributes();
                     for (var name : c.getAsJsonArray("read")) {
                         var holder = attrs.get(net.minecraft.resources.Identifier.parse(name.getAsString())).get();
@@ -136,6 +138,7 @@ public final class VanillaMobAttributeNbtOracle {
                     var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess());
                     e.saveWithoutId(output);
                     var savedTag = output.buildResult();
+                    if (living instanceof AbstractCubeMob) sb.append("\tsaved Size ").append(savedTag.getInt("Size").orElseThrow());
                     if ("minecraft:bee".equals(c.get("entity").getAsString())) {
                         sb.append("\tbee HasNectar ").append(savedTag.getByteOr("HasNectar", (byte) 0));
                         sb.append("\tbee HasStung ").append(savedTag.getByteOr("HasStung", (byte) 0));

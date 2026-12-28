@@ -206,6 +206,9 @@ pub fn main() -> horizon_client::Result<()> {
                     }
                 }
             }
+            if matches!(entity, "minecraft:slime" | "minecraft:magma_cube") {
+                let _ = write!(row, "\tcube size {}", mob.extra.size);
+            }
             let reads: Vec<Option<(f64, f64)>> = case["read"]
                 .as_array()
                 .into_iter()
@@ -232,6 +235,9 @@ pub fn main() -> horizon_client::Result<()> {
                     let _ = write!(row, "\tread {n} none");
                 }
             }
+        }
+        if let Some(Tag::Int(size)) = saved_tag.get("Size") {
+            let _ = write!(row, "\tsaved Size {size}");
         }
         if entity == "minecraft:bee" {
             row.push_str(&bee_saved(&saved_tag));

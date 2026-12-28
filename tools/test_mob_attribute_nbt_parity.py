@@ -85,6 +85,11 @@ CASES = [
         f'{{id:"minecraft:max_health",base:30.0d,modifiers:[{BONUS}]}}',
         '{id:"minecraft:movement_speed",base:0.25d}',
     ], equip={'head': 'minecraft:diamond_helmet'}, read=['minecraft:max_health', 'minecraft:armor', 'minecraft:movement_speed']),
+    # AbstractCubeMob adds one before clamping. MagmaCube multiplies that unclamped int by
+    # three: both overflows give zero effective armor, so compare the base as well.
+    *(case(f'{kind}_size_{size}', f'minecraft:{kind}', [], extra=f'Size:{size}',
+           read=['minecraft:attack_damage', 'minecraft:armor'])
+      for kind in ('slime', 'magma_cube') for size in (1_000_000_000, 2_147_483_647)),
     # Bee saved numbers, read back through the saved tags (see the `bee` tokens in the oracle and
     # probe): Bee.readAdditionalSaveData and NeutralMob.readPersistentAngerSaveData read every
     # number through TagValueInput's any-numeric getters, so a short, long, float or double tag
