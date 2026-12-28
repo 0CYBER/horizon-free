@@ -619,10 +619,13 @@ fn serve(stream: TcpStream, inner: &Arc<Inner>, place: Place) -> Result<(), Stri
                 // keep speaking the current protocol through every configuration.
                 c.serve_older(version);
             } else if hello.protocol != wire::PROTOCOL_VERSION {
-                let reason = wire::translated_json(
-                    "multiplayer.disconnect.incompatible",
-                    "Incompatible client! Please use the matching version",
-                );
+                let version = horizon_server_launch::GAME_VERSION;
+                let reason = serde_json::json!({
+                    "translate": "multiplayer.disconnect.incompatible",
+                    "fallback": format!("Incompatible client! Please use {version}"),
+                    "with": [version],
+                })
+                .to_string();
                 let _ = c.send(
                     &wire::login::Clientbound::Disconnect(wire::login::Disconnect {
                         reason_json: reason,

@@ -1035,7 +1035,12 @@ fn older_login_through_proxy_uses_the_clients_compression_boundary_and_profile()
         )
         .unwrap();
         if !enabled {
-            assert_eq!(c.recv().unwrap().0, 0, "login disconnect");
+            let (id, payload) = c.recv().unwrap();
+            assert_eq!(id, 0, "login disconnect");
+            let reason = Reader::new(&payload).string(262_144).unwrap();
+            let reason: serde_json::Value = serde_json::from_str(&reason).unwrap();
+            // "Incompatible client! Please use %s" needs the version to name.
+            assert_eq!(reason["with"][0], horizon_server_launch::GAME_VERSION);
             continue;
         }
         let mut hello = wire::Writer::new();
