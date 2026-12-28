@@ -93,6 +93,27 @@ pub fn collect_dynamic_texture_runs(
     out.push((handle, start..quads.len() as u32));
 }
 
+/// Append the posed copies in the same coordinate system as the CPU
+/// runs. They can follow a gap of other materials and outlines.
+pub(super) fn append_cutout_runs(
+    out: &mut Vec<(u32, std::ops::Range<u32>)>,
+    start: u32,
+    cutouts: &[(u32, super::entity_skin::SkinJob)],
+) {
+    for &(handle, ref job) in cutouts {
+        let first = start + job.dst / 4;
+        let end = first + job.count / 4;
+        if let Some((last, range)) = out.last_mut()
+            && *last == handle
+            && range.end == first
+        {
+            range.end = end;
+        } else {
+            out.push((handle, first..end));
+        }
+    }
+}
+
 /// Coalesces consecutive hand quads into `(Option<dynamic_handle>, quad_range)` runs when at
 /// least one quad samples a standalone dynamic GPU texture; leaves `out` empty otherwise.
 pub fn collect_hand_dynamic_runs(
@@ -124,6 +145,8 @@ pub fn collect_hand_dynamic_runs(
 
 /// Shared renderer resources passed into [`EntityDynamicTextures::prepare`].
 pub(super) struct EntityDynamicContext<'a> {
+    pub cutouts: &'a [(u32, super::entity_skin::SkinJob)],
+    pub cutout_start: u32,
     pub device: &'a wgpu::Device,
     pub entity_bindings: &'a wgpu::BindGroupLayout,
     pub globals: &'a wgpu::Buffer,
@@ -205,7 +228,7 @@ impl EntityDynamicTextures {
         self.hand_groups
             .retain(|handle, (revision, _)| store.revision(*handle) == Some(*revision));
         collect_hand_dynamic_runs(hand.as_chunks::<4>().0, &mut self.hand_runs);
-        let has_world = opaque_quads > 0 || translucent_quads > 0;
+        let has_world = opaque_quads > 0 || translucent_quads > 0 || !ctx.cutouts.is_empty();
         let has_hand = !self.hand_runs.is_empty();
         if !has_world && !has_hand {
             return;
@@ -223,6 +246,7 @@ impl EntityDynamicTextures {
                     &mut self.translucent_runs,
                 );
             }
+            append_cutout_runs(&mut self.opaque_runs, ctx.cutout_start, ctx.cutouts);
         }
         let make_group = |globals: &wgpu::Buffer,
                           view: &wgpu::TextureView,
@@ -474,7 +498,7 @@ pub(super) struct ParticleRoom<'a> {
 }
 
 #[inline]
-fn quad_distance_sq(q: &[Vertex; 4]) -> f32 {
+pub(super) fn quad_distance_sq(q: &[Vertex; 4]) -> f32 {
     let dx = (q[0].pos[0] + q[2].pos[0]) * 0.5;
     let dy = (q[0].pos[1] + q[2].pos[1]) * 0.5;
     let dz = (q[0].pos[2] + q[2].pos[2]) * 0.5;

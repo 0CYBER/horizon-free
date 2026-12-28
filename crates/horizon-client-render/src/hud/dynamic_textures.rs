@@ -424,6 +424,20 @@ struct Entry {
     owner: Box<str>,
     handle: u32,
     size: [u32; 2],
+    nearest: bool,
+    cutout_skin: bool,
+}
+
+// Fractional alpha, including from filtering, needs the per-quad sort.
+fn cutout_skin(size: [u32; 2], nearest: bool, rgba: &[u8]) -> bool {
+    nearest && size == [64, 64] && cutout_alpha(rgba)
+}
+
+fn cutout_alpha(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| matches!(p[3], 0 | 255))
 }
 
 /// Client-thread table of live mod dynamic textures and their pending GPU commands.
@@ -533,6 +547,13 @@ impl DynamicTextures {
         Some((entry.handle, entry.size))
     }
 
+    /// The standalone texture of an avatar and whether its pixels can
+    /// draw in one depth-writing run without sorting the model's quads.
+    pub fn player_skin(&self, name: &str) -> Option<(u32, bool)> {
+        let entry = self.entries.get(name)?;
+        Some((entry.handle, entry.cutout_skin))
+    }
+
     /// Returns the handle for a caller-owned live dynamic texture of exact `size`.
     pub fn owned_handle(&self, owner: Option<&str>, name: &str, size: [u32; 2]) -> Option<u32> {
         let entry = self.entries.get(name)?;
@@ -608,12 +629,15 @@ impl DynamicTextures {
             return Err(DynamicTextureError::OverBudget);
         }
         let handle = self.alloc_handle();
+        let nearest = sampler.filter == DynamicTextureFilter::Nearest;
         self.entries.insert(
             name,
             Entry {
                 owner: owner.into(),
                 handle,
                 size,
+                nearest,
+                cutout_skin: cutout_skin(size, nearest, rgba),
             },
         );
         self.pending.push(DynamicTextureCommand::Create {
@@ -655,10 +679,9 @@ impl DynamicTextures {
         {
             return Err(DynamicTextureError::OverBudget);
         }
-        self.entries
-            .get_mut(&name)
-            .expect("entry checked above")
-            .size = size;
+        let entry = self.entries.get_mut(&name).expect("entry checked above");
+        entry.size = size;
+        entry.cutout_skin = cutout_skin(size, entry.nearest, rgba);
         self.rewrite_full_update(handle, size, rgba.to_vec());
         self.sub_queued(owner, queued_here);
         self.add_queued(owner, new_bytes);
@@ -732,6 +755,14 @@ impl DynamicTextures {
         let region_bytes = pixel_bytes(size);
         if self.queued(owner) + region_bytes > self.mod_bytes {
             return Err(DynamicTextureError::OverBudget);
+        }
+        // A partial edit can introduce blending. Only a complete image
+        // can prove the last translucent texel was removed.
+        let entry = self.entries.get_mut(&name).expect("entry checked above");
+        if size == tex_size {
+            entry.cutout_skin = cutout_skin(size, entry.nearest, rgba);
+        } else if entry.cutout_skin {
+            entry.cutout_skin = cutout_alpha(rgba);
         }
         self.pending.push(DynamicTextureCommand::UpdateRegion {
             handle,
@@ -946,6 +977,26 @@ mod tests {
 
     fn pixels([w, h]: [u32; 2], rgba: [u8; 4]) -> Vec<u8> {
         rgba.repeat((w * h) as usize)
+    }
+
+    #[test]
+    fn a_skin_leaves_the_unsorted_draw_when_a_pixel_needs_blending() {
+        let mut textures = DynamicTextures::default();
+        let name = id("a:skin");
+        let solid = pixels([64, 64], [1, 2, 3, 255]);
+        textures
+            .create(&HudAtlas::boot(), Some("a"), &name, [64, 64], &solid)
+            .unwrap();
+        let (handle, _) = textures.lookup("a:skin").unwrap();
+        assert_eq!(textures.player_skin("a:skin"), Some((handle, true)));
+        textures
+            .update_region(Some("a"), &name, [0, 0], [1, 1], &[1, 2, 3, 127])
+            .unwrap();
+        assert_eq!(textures.player_skin("a:skin"), Some((handle, false)));
+        textures.update(Some("a"), &name, [64, 64], &solid).unwrap();
+        assert_eq!(textures.player_skin("a:skin"), Some((handle, true)));
+        textures.free(Some("a"), &name).unwrap();
+        assert_eq!(textures.player_skin("a:skin"), None);
     }
 
     #[test]

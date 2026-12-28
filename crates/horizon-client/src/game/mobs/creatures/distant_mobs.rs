@@ -28,6 +28,23 @@ struct Far {
     seen: u64,
     kept: bool,
     draws: Retained,
+    avatar: Option<Avatar>,
+}
+
+/// A retained body includes its UVs, visible layers, arm width and light.
+/// An atlas slot can be evicted and assigned again between two poses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Avatar {
+    pub texture: Texture,
+    pub slim: bool,
+    pub hidden: u8,
+    pub light: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Texture {
+    Atlas([u32; 4]),
+    Standalone(u32),
 }
 
 impl DistantMobs {
@@ -54,6 +71,16 @@ impl DistantMobs {
             self.mobs.remove(&id);
         }
         far
+    }
+
+    /// Never replay a pose made for a different skin or player model.
+    pub(super) fn appearance(&mut self, id: u32, avatar: Option<Avatar>) {
+        if let Some(far) = self.mobs.get_mut(&id)
+            && far.avatar != avatar
+        {
+            far.kept = false;
+            far.avatar = avatar;
+        }
     }
 
     /// The kept pose of a far mob that isn't to be posed this frame.
@@ -91,6 +118,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_changed_skin_or_model_does_not_wait_for_the_next_pose() {
+        let mut far = DistantMobs::default();
+        far.begin(0);
+        assert!(far.far(1, 1600., 32));
+        let mut skin = Avatar {
+            texture: Texture::Atlas([0; 4]),
+            slim: false,
+            hidden: 0,
+            light: 240,
+        };
+        for change in 0..5 {
+            far.appearance(1, Some(skin));
+            far.keep(
+                1,
+                &SkinFrame::default(),
+                (0, 0, 0),
+                None,
+                glam::Mat4::IDENTITY,
+            );
+            far.appearance(1, Some(skin));
+            assert!(far.kept(1).is_some());
+            match change {
+                0 => skin.texture = Texture::Atlas([1; 4]),
+                1 => skin.slim = true,
+                2 => skin.hidden = 32,
+                3 => skin.light = 0,
+                _ => skin.texture = Texture::Standalone(1),
+            }
+            far.appearance(1, Some(skin));
+            assert!(far.kept(1).is_none());
+        }
+        far.keep(
+            1,
+            &SkinFrame::default(),
+            (0, 0, 0),
+            None,
+            glam::Mat4::IDENTITY,
+        );
+        far.appearance(1, None);
+        assert!(far.kept(1).is_none());
+    }
+
+    #[test]
     fn a_far_mob_is_posed_one_frame_in_four_and_forgotten_when_near_or_gone() {
         let mut far = DistantMobs::default();
         far.begin(0);
@@ -98,7 +168,13 @@ mod tests {
         assert!(!far.far(7, 30.0 * 30.0, 32));
         assert!(far.far(7, 40.0 * 40.0, 32));
         assert!(far.kept(7).is_none(), "nothing posed yet");
-        far.keep(7, &SkinFrame::default(), (0, 0, 0), None, glam::Mat4::IDENTITY);
+        far.keep(
+            7,
+            &SkinFrame::default(),
+            (0, 0, 0),
+            None,
+            glam::Mat4::IDENTITY,
+        );
         let mut posed = 0;
         for _ in 0..8 {
             far.begin(0);

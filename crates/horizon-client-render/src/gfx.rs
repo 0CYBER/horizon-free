@@ -7581,6 +7581,19 @@ impl Renderer {
         self.skins_entities() && !self.improved_transparency && self.pack_post.is_none()
     }
 
+    /// Standalone cutouts draw outside the atlas runs. Keep all readers of
+    /// the ordinary vertex stream and the shader packs' entity IDs intact.
+    pub fn skins_cutouts(&self) -> bool {
+        self.skins_tagged()
+            && self.executor.is_none()
+            && self.core_models.is_none()
+            // entity_vertex multiplies alpha by the lightmap. Only the CPU
+            // table guarantees that a covered texel stays opaque.
+            && (self.fullbright || self.pack_lightmap.is_none())
+            && !native_render::needs().entity_spans
+            && !native_render::world_drawn_hooked()
+    }
+
     /// The made frames for each real one while frame generation runs, and whether a mod makes
     /// them.
     pub fn frame_generation_share(&self) -> Option<(f32, bool)> {
@@ -10751,11 +10764,12 @@ impl Renderer {
         let see_through_quads = (frame.see_through.len() / 4) as u32;
         let see_through_after_pack = see_through_quads > 0 && pack_redraws_world;
         let shadow_only_quads = (frame.shadow_only.len() / 4) as u32;
-        // Glowing entities' silhouettes posed on the GPU go last, past every
-        // material (the outline pass draws them from there).
+        // The outline pass reads the posed silhouettes after the CPU stream.
+        // Standalone skins follow them, in their own texture runs.
         let outline_base = posed + self.entity_batch.combined.len() as u32;
         let outlined = skin.map_or(0, |s| s.outline_vertices);
-        let entity_vertices = u64::from(outline_base) + u64::from(outlined);
+        let cutouts = skin.map_or(0, |s| s.cutout_vertices());
+        let entity_vertices = u64::from(outline_base) + u64::from(outlined) + u64::from(cutouts);
         if entity_vertices > self.entity_capacity {
             let capacity = entity_vertices.next_power_of_two();
             let size = capacity * std::mem::size_of::<Vertex>() as u64;
@@ -11118,7 +11132,9 @@ impl Renderer {
                 })
                 .max(weather_quads)
                 .max(frame.glowing.len() as u32 / 4)
-                .max(outlined / 4);
+                .max(outlined / 4)
+                // Adjacent CPU and posed copies can use one texture run.
+                .max(dynamic_opaque_quads + cutouts / 4);
         if max_quads > self.index_quads {
             let quads = max_quads.next_power_of_two();
             let Some(indices) = Self::grown_quad_indices(&self.device, &self.queue, quads) else {
@@ -11215,6 +11231,11 @@ impl Renderer {
         );
         self.entity_dynamic.prepare(
             entity_batch::EntityDynamicContext {
+                cutouts: skin.map_or(&[], |s| s.cutouts.as_slice()),
+                // Runs count from the first dynamic opaque quad. The
+                // posed skins lie past the CPU stream and the outlines.
+                cutout_start: (outline_base + outlined) / 4
+                    - (world_quads - dynamic_opaque_quads - dynamic_translucent_quads),
                 device: &self.device,
                 entity_bindings: &self.entity_bindings,
                 globals: &self.globals,

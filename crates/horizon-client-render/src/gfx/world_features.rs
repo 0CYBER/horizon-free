@@ -149,7 +149,7 @@ impl Renderer {
             }
             first += count;
         }
-        if dynamic_opaque_quads > 0 {
+        if !self.entity_dynamic.opaque_runs.is_empty() {
             pass.stage(own_timing.as_deref_mut(), "dynamic entity quads");
             pass.set_pipeline(&self.entity_pipeline);
             pass.set_vertex_buffer(0, self.entity_buffer.slice(..));

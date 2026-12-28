@@ -2173,6 +2173,12 @@ impl RenderPacks<'_> {
     pub fn has_cem(&self) -> bool {
         !self.cem.is_empty()
     }
+
+    /// A retained atlas pose would keep the old UVs when a pack switches
+    /// to a random variant or its blink frame between pose updates.
+    pub fn has_sprite_variants(&self, texture: &str) -> bool {
+        self.random.get(texture).is_some() || self.blinks.get(texture).is_some()
+    }
 }
 /// Acquires [`RenderPacks`] once for a batch of mob renders.
 pub fn packs(data: &MobData) -> RenderPacks<'_> {
@@ -3358,7 +3364,7 @@ fn render_visible_with_packs(
     let mut skin = skin;
     let posable = match skin.as_deref_mut() {
         Some(skin) => {
-            dynamic_handle.is_none()
+            (dynamic_handle.is_none() || skin.models().tagged)
                 && custom_body.is_none()
                 && extra.is_empty()
                 && m.species() != Species::SulfurCube
@@ -3446,7 +3452,7 @@ fn render_visible_with_packs(
         };
         if let (Some(tint), Some(uv)) = (paint, uv) {
             let start = out.len();
-            let first_job = skin.as_deref().map(|skin| skin.frame.jobs.len());
+            let mark = skin.as_deref().map(|skin| skin.frame.mark());
             put(
                 skin,
                 model,
@@ -3459,15 +3465,31 @@ fn render_visible_with_packs(
                 body_overlay(m, alpha),
                 out,
             );
-            let body_end = out.len();
             if let Some(handle) = dynamic_handle {
+                if let (Some(s), Some(mark)) = (skin.as_deref_mut(), mark)
+                    && !s.frame.cutout_since(mark.0, handle)
+                {
+                    s.frame.truncate(mark);
+                    *skin = None;
+                    draw_scrolled(
+                        model,
+                        base,
+                        body_main,
+                        uv,
+                        0.0,
+                        tint,
+                        light,
+                        body_overlay(m, alpha),
+                        out,
+                    );
+                }
                 let dynamic_layer = if translucent_body(m) || tint >> 24 != 0xFF {
                     crate::gfx::DYNAMIC_TRANSLUCENT_OVERLAY
                 } else {
                     crate::gfx::DYNAMIC_OPAQUE_OVERLAY
                 };
                 let glint_uv = crate::gfx::encode_dynamic_texture_handle(handle);
-                for v in &mut out[start..body_end] {
+                for v in &mut out[start..] {
                     v.layer = (v.layer & !0xffff) | dynamic_layer;
                     v.glint_uv = glint_uv;
                 }
@@ -3522,7 +3544,7 @@ fn render_visible_with_packs(
             // A body below full alpha (`forceTransparent`'s 654311423) blends too.
             if dynamic_handle.is_none() && (translucent_body(m) || tint >> 24 != 0xFF) {
                 mark_oit(&mut out[start..]);
-                if let (Some(skin), Some(first)) = (skin.as_deref_mut(), first_job) {
+                if let (Some(skin), Some((first, ..))) = (skin.as_deref_mut(), mark) {
                     for job in &mut skin.frame.jobs[first..] {
                         job.overlay |= crate::gfx::OIT_ENTITY;
                     }
@@ -6026,6 +6048,20 @@ mod emissive_tests {
             glow.iter().map(|v| v.normal).collect::<Vec<_>>(),
             body.iter().map(|v| v.normal).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn retained_avatars_exclude_only_skins_with_sprite_variants() {
+        let data = data(&[
+            "assets/minecraft/textures/entity/player/wide/steve.png",
+            "assets/minecraft/textures/entity/player/wide/steve_blink.png",
+            "assets/minecraft/optifine/random/entity/player/slim/alex.properties",
+            "assets/minecraft/optifine/random/entity/player/slim/alex2.png",
+        ]);
+        let packs = packs(&data);
+        assert!(packs.has_sprite_variants("entity/player/wide/steve"));
+        assert!(packs.has_sprite_variants("entity/player/slim/alex"));
+        assert!(!packs.has_sprite_variants("entity/player/wide/kai"));
     }
 
     #[test]

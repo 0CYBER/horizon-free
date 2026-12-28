@@ -123,6 +123,42 @@ fn pack(n: vec3<f32>) -> u32 {
         | (u32(-127 & 0xff) << 24u);
 }
 
+// At equal depth the last face wins. Respect the original back-to-front
+// order within a cutout skin where sleeves and neighbouring faces touch.
+// The standard and slim bodies each have twelve six-sided cuboids.
+const SKIN_QUADS: u32 = 72u;
+var<workgroup> distances: array<u32, SKIN_QUADS>;
+var<workgroup> ranks: array<u32, SKIN_QUADS>;
+
+fn corner_position_at(first_part: u32, vertex: u32) -> vec3<f32> {
+    let v = vertex * MODEL_WORDS;
+    let p = vec3(f(model[v]), f(model[v + 1u]), f(model[v + 2u]));
+    let part = first_part + model[v + 6u];
+    return r3(compose(part, 0u, p) + column(part, 9u));
+}
+
+fn order_faces(lane: u32, first: u32, first_part: u32, quads: u32) {
+    for (var i = lane; i < quads; i += 64u) {
+        let a = corner_position_at(first_part, first + i * 4u);
+        let b = corner_position_at(first_part, first + i * 4u + 2u);
+        let d = r3(a + b) * 0.5;
+        // Nonnegative finite floats sort by their bits. A total order also
+        // keeps invalid poses from giving two faces the same output address.
+        distances[i] = bitcast<u32>(r(r(r(d.x * d.x) + r(d.y * d.y)) + r(d.z * d.z)));
+    }
+    workgroupBarrier();
+    for (var i = lane; i < quads; i += 64u) {
+        var rank = 0u;
+        let dist = distances[i];
+        for (var j = 0u; j < quads; j++) {
+            let other = distances[j];
+            rank += u32(other > dist || (other == dist && j < i));
+        }
+        ranks[i] = rank;
+    }
+    workgroupBarrier();
+}
+
 @compute @workgroup_size(64)
 fn skin(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -159,6 +195,10 @@ fn skin(
     let core = (mode == 0u || mode == 3u) && scroll == 0.0
         && ordinary && rect.x < rect.z && rect.y < rect.w;
     keep = jobs[j + 15u];
+    let cutout = !compact && base == 49u && count <= SKIN_QUADS * 4u && count % 4u == 0u;
+    if cutout {
+        order_faces(lane, first, first_part, count / 4u);
+    }
     if compact {
         if lane < 6u { pose_creeper(first_part,lane); }
         workgroupBarrier();
@@ -201,7 +241,11 @@ fn skin(
             // Eyes and outlines have no normal.
             normal = 0u;
         }
-        let o = (dst + k) * VERTEX_WORDS;
+        var to = k;
+        if cutout {
+            to = 4u * ranks[k / 4u] + k % 4u;
+        }
+        let o = (dst + to) * VERTEX_WORDS;
         out[o] = bitcast<u32>(pos.x);
         out[o + 1u] = bitcast<u32>(pos.y);
         out[o + 2u] = bitcast<u32>(pos.z);
