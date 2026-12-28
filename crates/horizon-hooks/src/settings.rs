@@ -5,8 +5,8 @@
 //!
 //! The engine routes the lines when it loads and saves the player's settings, never per frame.
 //! With no store registered it reads and writes nothing more than before.
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
 use crate::TooLate;
 use crate::registry::Registry;
@@ -62,7 +62,8 @@ pub mod engine {
     }
 
     /// Writes the stores' own files in `dir`: every file of a store but `engine_files`, the ones
-    /// the engine writes with [`append`]. A line of the file that no store owns is kept. The engine
+    /// the engine writes with [`append`]. A line of the file that no store owns is kept, and a file
+    /// that is there but can't be read as text is left as it is. The engine
     /// saves a file's text with `write(path, text)`, as it does its own.
     pub fn save_own(dir: &Path, engine_files: &[&str], write: &mut dyn FnMut(&Path, &str)) {
         save_files(all(), dir, engine_files, write);
@@ -80,12 +81,10 @@ fn files(stores: &[&dyn Store]) -> Vec<&'static str> {
     files
 }
 
-/// `key:value` lines, as the game's settings files have them.
-fn lines(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
-    text.lines().filter_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        Some((line, key.trim(), value.trim()))
-    })
+/// A `key:value` line, as the game's settings files have it.
+fn setting(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once(':')?;
+    Some((key.trim(), value.trim()))
 }
 
 fn load_into(stores: &[&dyn Store], read: &mut dyn FnMut(&str) -> Option<String>) {
@@ -96,7 +95,7 @@ fn load_into(stores: &[&dyn Store], read: &mut dyn FnMut(&str) -> Option<String>
         let Some(text) = read(file) else {
             continue;
         };
-        for (_, key, value) in lines(&text) {
+        for (key, value) in text.lines().filter_map(setting) {
             for store in stores.iter().filter(|s| s.file() == file && s.owns(key)) {
                 store.load(key, value);
             }
@@ -129,7 +128,12 @@ fn save_files(
             continue;
         }
         let path = dir.join(file);
-        let existing = fs::read_to_string(&path).ok();
+        let existing = match fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            // Not text, or not readable now: writing would lose what is in it.
+            Err(_) => continue,
+        };
         let mut text = String::new();
         let default = append_lines(stores, file, &mut text);
         let Some(existing) = existing else {
@@ -138,9 +142,11 @@ fn save_files(
             }
             continue;
         };
-        // Lines no store owns: another build's, or a setting whose crate isn't in this one.
-        for (line, key, _) in lines(&existing) {
-            if !stores.iter().any(|s| s.file() == file && s.owns(key)) {
+        // Lines no store owns: another build's, a setting whose crate isn't in this one, or the
+        // player's own notes.
+        let owned = |key: &str| stores.iter().any(|s| s.file() == file && s.owns(key));
+        for line in existing.lines() {
+            if !setting(line).is_some_and(|(key, _)| owned(key)) {
                 text.push_str(line);
                 text.push('\n');
             }
@@ -297,6 +303,22 @@ mod tests {
             fs::read_to_string(dir.join("horizon-pad.txt")).unwrap(),
             "rumble:false\ndeadzone:0.2\n"
         );
+        // So do notes and empty lines, and saving again changes nothing.
+        let notes = "# my notes\n\nrumble:false\nno colon\n";
+        fs::write(dir.join("horizon-pad.txt"), notes).unwrap();
+        pad.set(true);
+        for _ in 0..2 {
+            save();
+            assert_eq!(
+                fs::read_to_string(dir.join("horizon-pad.txt")).unwrap(),
+                "rumble:true\n# my notes\n\nno colon\n"
+            );
+        }
+        // A file that isn't UTF-8 is not written over.
+        let latin1 = b"# r\xe9glages\nrumble:false\n";
+        fs::write(dir.join("horizon-pad.txt"), latin1).unwrap();
+        save();
+        assert_eq!(fs::read(dir.join("horizon-pad.txt")).unwrap(), latin1);
         let _ = fs::remove_dir_all(dir);
     }
 }
