@@ -94,9 +94,9 @@ ChunkTaskDispatcher.scheduleForExecution	inline	crates/horizon-client-render/src
 ChunkTaskPriorityQueue.resortChunkTasks	port	crates/horizon-client-render/src/streaming.rs::rank_again
 ChunkTaskPriorityQueue.release	port	crates/horizon-client-render/src/streaming.rs::release_columns	the jobs queued for a released column are dropped from the heap, the jobs without a column (saves, meshes to free) stay
 ChunkTaskPriorityQueue.pop	inline	crates/horizon-client-render/src/streaming.rs::Streaming::new	BinaryHeap pop in the worker loop
-ChunkTracker.checkNeighborsAfterUpdate	inline	crates/horizon-client/src/ticket_levels.rs::compute	closed form: ticket level plus Chebyshev distance, rebuilt when sources change
-ChunkTracker.getComputedLevel	inline	crates/horizon-client/src/ticket_levels.rs::compute	lowest ticket level plus distance, per cell
-ChunkTracker.computeLevelFromNeighbor	inline	crates/horizon-client/src/ticket_levels.rs::compute	one level per chunk of distance
+ChunkTracker.checkNeighborsAfterUpdate	inline	crates/horizon-client/src/ticket_levels/field.rs::Propagated::propagate	clear and spread changed sources through neighbouring chunks
+ChunkTracker.getComputedLevel	inline	crates/horizon-client/src/ticket_levels/field.rs::Params::levels	lowest ticket level plus distance, per cell
+ChunkTracker.computeLevelFromNeighbor	inline	crates/horizon-client/src/ticket_levels/field.rs::Propagated::spread	one level per chunk of distance
 ChunkTrackingView.difference	inline	crates/horizon-client/src/lan/hub.rs::Hub::update_view	forget what left (scan of sent chunks), queue what entered (requeue)
 ChunkTrackingView.isWithinDistance	port	crates/horizon-client/src/lan/hub.rs::tracked	buffer 2 form; the buffer 1 form is streaming.rs in_view_distance
 ChunkTrackingView.Positioned.squareIntersects	skip:java		optimisation that picks a box scan over a full enumeration
@@ -111,9 +111,9 @@ DistanceManager.getChunkLevel	port	crates/horizon-client/src/ticket_levels.rs::L
 DistanceManager.updateSimulationDistance	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	simulation_distance read from settings into Sources
 DistanceManager.hasPlayersNearby	inline	crates/horizon-client/src/mobs/spawn_selection.rs::SpawnState::players_near	the 8 chunk gate; the 5 chunk shortcut is skipped
 DistanceManager.forEachEntityTickingChunk	inline	crates/horizon-client/src/ticket_levels.rs::Levels::random_ticking	the simulation half of the random tick test
-DistanceManager.FixedPlayerDistanceChunkTracker.setLevel	inline	crates/horizon-client/src/ticket_levels.rs::compute	cells are filled by compute
+DistanceManager.FixedPlayerDistanceChunkTracker.setLevel	inline	crates/horizon-client/src/ticket_levels/field.rs::Params::levels	the player strength determines the loading and simulation levels
 DistanceManager.FixedPlayerDistanceChunkTracker.havePlayer	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	players' chunks are the sources
-DistanceManager.PlayerTicketTracker.onLevelChange	inline	crates/horizon-client/src/ticket_levels.rs::compute	loading level 31 plus distance beyond the view; no throttle of 4 loads at a time
+DistanceManager.PlayerTicketTracker.onLevelChange	inline	crates/horizon-client/src/ticket_levels/field.rs::Params::levels	loading level 31 plus distance beyond the view; no throttle of 4 loads at a time
 DistanceManager.PlayerTicketTracker.updateViewDistance	inline	crates/horizon-client/src/ticket_levels.rs::reach	view distance sets how far the loading levels reach
 DistanceManager.PlayerTicketTracker.runAllUpdates	inline	crates/horizon-client/src/ticket_levels.rs::ChunkTickets::update
 GenerationChunkHolder.scheduleChunkGenerationTask	inline	crates/horizon-client-render/src/streaming.rs::Streaming::schedule_generation	the scan picks the columns that need a job

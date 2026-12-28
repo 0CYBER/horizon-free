@@ -55,7 +55,7 @@ EnderDragon.defineSynchedData	port	crates/horizon-client/src/game/mobs/dragon.rs
 EnderDragon.tickPart	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts
 EnderDragon.getHeadYOffset	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts	sitting gives -1, else flight sample 5 minus sample 0
 EnderDragon.knockBack	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_contacts	wing zones push players and living mobs; head/neck contacts hurt living mobs
-EnderDragon.handleKillingBlow	inline	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::hurt	health set to 1 and dying phase unless sitting
+EnderDragon.handleKillingBlow	inline	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::handle_killing_blow	health set to 1 and dying phase unless sitting
 EnderDragon.knockback	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::knockback	LivingEntity.knockback only while the phase is not sitting
 EnderDragon.findClosestNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::closest_node
 EnderDragon.findPath	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_path
@@ -65,7 +65,7 @@ EnderDragon.readAdditionalSaveData	port	crates/horizon-client/src/game/mobs/drag
 EnderDragon.getHeadLookVector	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_look
 EnderDragon.onSyncedDataUpdated	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::remote_dragon_data	phase set on guests from synced data
 EnderDragon.recreateFromPacket	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::spawn_remote_dragon	gap: minor: part entity ids are not assigned; parts are indexes
-EnderDragonPart.hurtServer	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::hurt	hits route to the dragon with the part index
+EnderDragonPart.hurtServer	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::hurt_from_with	hits route to the dragon with the part index
 EnderDragonPart.is	skip:other		identity check; parts are SPECIAL+index ids in special_targets
 DragonStrafePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Strafe arm: charge, sight, fireball, then holding pattern
 DragonStrafePlayerPhase.findNewTarget	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::ring_path

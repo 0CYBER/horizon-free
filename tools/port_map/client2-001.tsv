@@ -1,14 +1,14 @@
 CloudRenderer.getSizeForCloudDistance	skip:java		GPU ring-buffer capacity for the cloud face buffer; Horizon sizes its vertex buffer from the built mesh
-CloudRenderer.packCellData	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	cell presence is a bool test on the texture grid; no packed long
-CloudRenderer.isNorthEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	neighbour-empty flags passed to face_mask in N,E,S,W order
-CloudRenderer.isEastEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	neighbour-empty flags passed to face_mask in N,E,S,W order
-CloudRenderer.isSouthEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	neighbour-empty flags passed to face_mask in N,E,S,W order
-CloudRenderer.isWestEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	neighbour-empty flags passed to face_mask in N,E,S,W order
+CloudRenderer.packCellData	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	cell presence is a bool test on the texture grid; no packed long
+CloudRenderer.isNorthEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	neighbour-empty flags passed to face_mask in N,E,S,W order
+CloudRenderer.isEastEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	neighbour-empty flags passed to face_mask in N,E,S,W order
+CloudRenderer.isSouthEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	neighbour-empty flags passed to face_mask in N,E,S,W order
+CloudRenderer.isWestEmpty	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	neighbour-empty flags passed to face_mask in N,E,S,W order
 CloudRenderer.render	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	gap: minor: one cloud pipeline; fancy vs flat is chosen by the mesh fast flag, not by pipeline
 CloudRenderer.renderOit	port	crates/horizon-client-render/src/gfx/oit.rs::Oit::render_clouds	the clouds draw through the OIT pipeline there, with their own depth beside the world's; the draws are Renderer::draw_oit_clouds
-CloudRenderer.buildMesh	port	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	cell ring walk via cells(radius), nearest first
-CloudRenderer.tryBuildCell	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	skip empty cells, then build the cell's faces
-CloudRenderer.encodeFace	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare	3-byte face records replaced by vertex quads
+CloudRenderer.buildMesh	port	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	cell ring walk via cells(radius), nearest first
+CloudRenderer.tryBuildCell	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	skip empty cells, then build the cell's faces
+CloudRenderer.encodeFace	inline	crates/horizon-client-render/src/clouds.rs::Mesh::prepare_on	3-byte face records replaced by vertex quads
 CloudRenderer.buildExtrudedCell	port	crates/horizon-client-render/src/clouds.rs::face_mask	top, bottom and side visibility; quads emitted in Mesh::prepare via faces()
 CubeMap.initializeVertices	port	crates/horizon-client-render/src/gfx/panorama.rs::Panorama::new	24-corner cube; Horizon draws 36 vertices from the shader in the pipeline built here
 DebugCrosshairRenderer.<init>	skip:debug		F3 3D axis gizmo at the view; Horizon has no debug crosshair

@@ -1,7 +1,7 @@
 AbstractFish.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	FromBucket always written; tadpole getter is always true
 AbstractFish.removeWhenFarAway	port	crates/horizon-client/src/mobs/aquatic.rs::named_keeps_it	`!fromBucket() && !hasCustomName()`: the bucket flag is persistence in check_despawn, the name keeps it there too
 AbstractFish.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	mob_from_nbt_at's read_variant sets from_bucket from FromBucket (false when absent) for cod/salmon/pufferfish/tropical fish
-AgeableWaterCreature.handleAirSupply	inline	crates/horizon-client/src/mobs/ai.rs::base_tick	the needs_water branch of base_tick; dolphins override it to nothing and refill air in aquatic.rs
+AgeableWaterCreature.handleAirSupply	inline	crates/horizon-client/src/mobs/ai.rs::decide_mob_air	the needs_water branch of decide_mob_air; dolphins override it to nothing and refill air in aquatic.rs
 AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::surface_water
 Animal.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Animal fields: modeled InLove and optional LoveCause, removing stale raw when absent; inherited Ageable writer separate; UUID admission gaps retained
 Animal.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	is_animal branch reads InLove (int, 0 default) and LoveCause UUID

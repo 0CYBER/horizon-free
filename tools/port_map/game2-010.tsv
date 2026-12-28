@@ -81,7 +81,7 @@ Level.isInValidBounds	port	crates/horizon-world/src/level/update.rs::Sim::is_in_
 Level.isInWorldBoundsHorizontal	port	crates/horizon-client/src/game/modding/native_level_refs.rs::horizontal_in_bounds	spelled (-30_000_000..30_000_000).contains on x and z at native_level_refs.rs:1250, vanilla >= -30000000 && < 30000000; dedicated horizontal test (Sim::is_in_valid_bounds also tests Y)
 Level.isInValidBoundsHorizontal	inline	crates/horizon-world/src/level/update.rs::Sim::is_in_valid_bounds	chunk validity folded into the block range
 Level.getChunk	missing		unsure: no getter for a full chunk object found; block reads go through World::block
-Level.getFluidState	port	crates/horizon-client/src/game.rs::Column::state	gap: minor: the isInValidBounds check is not repeated here
+Level.getFluidState	port	crates/horizon-world/src/level/update.rs::Sim::fluid_at	gap: minor: the isInValidBounds check is not repeated here
 Level.isDarkOutside	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::sky_darken	gap: minor: the sky darkness value; the fixed-time dimension check is not here
 Level.playSound	port	crates/horizon-world/src/level/update.rs::Sim::sound
 Level.playSeededSound	port	crates/horizon-client/src/lan/containers.rs::Hub::sound	soundSeedGenerator.nextLong per call goes into ClientboundSoundPacket.seed; Hub::sound is the position overload, Hub::captured_sound the entity one, the excepted player left out
@@ -111,7 +111,7 @@ ChunkPos.getRegionX	port	crates/horizon-core/src/position.rs::ChunkPos::region
 ChunkPos.getRegionZ	port	crates/horizon-core/src/position.rs::ChunkPos::region
 ChunkPos.getBlockAt	skip:other		no caller in 26.3 code
 ChunkPos.contains	port	crates/horizon-core/src/position.rs::BlockPos::chunk	a block is in a chunk when its chunk() is that chunk
-ChunkPos.getChessboardDistance	inline	crates/horizon-client/src/ticket_levels.rs::compute	Chebyshev distance folded into the ticket level loop
+ChunkPos.getChessboardDistance	inline	crates/horizon-client/src/ticket_levels/field.rs::Propagated::spread	one step to any of eight neighbours gives Chebyshev distance
 ChunkPos.distanceSquared	inline	crates/horizon-client/src/lan/hub.rs::requeue_ring	the pending chunk queue is sorted by the squared chunk distance, the only use vanilla makes of it (PlayerChunkSender.collectChunksToSend)
 CollisionGetter.isUnobstructed	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::is_unobstructed	the state-based overload
 CollisionGetter.noBorderCollision	port	crates/horizon-client-render/src/collisions.rs::EntityCollisions::movement_border	border shape when inside close to the border

@@ -486,6 +486,66 @@ class PortLedgerMapRustCheckTests(unittest.TestCase):
             cwd=root, env=env, capture_output=True, text=True, timeout=60,
         )
 
+    @staticmethod
+    def track_sources(root):
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "--", "crates"], cwd=root, check=True)
+
+    def test_whole_map_requires_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "tools/port_map"
+            for case in ("missing", "empty", "comments"):
+                if case == "empty":
+                    folder.mkdir(parents=True)
+                if case == "comments":
+                    (folder / "batch.tsv").write_text("# no rows\n")
+                with self.subTest(case=case):
+                    result = self.run_rust_check(root, "--json")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertTrue(json.loads(result.stdout)["errors"])
+
+    def test_only_tracked_production_definitions_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            rs = root / "crates/demo/src/lib.rs"
+            rs.parent.mkdir(parents=True)
+            rs.write_text("""
+                #[cfg(test)] pub fn single() {}
+                #[cfg(any())] mod disabled { fn hidden() {} }
+                mod hidden { #![cfg(test)] use super::*; fn helper_only() {} }
+                macro_rules! generate { () => { fn generated() {} } }
+                mod inner { pub fn real() { fn nested() {} } }
+                #[test] fn unit() {}
+                impl Widget { #[cfg(test)] fn helper(&self) {} }
+            """)
+            self.track_sources(root)
+            paths = ["../outside.rs", "crates/loose.rs", "crates/file.txt"]
+            for name in paths:
+                (root / name).write_text("fn fake() {}")
+            tsv = root / "tools/port_map/batch.tsv"
+            tsv.parent.mkdir(parents=True)
+            names = ["single", "hidden", "generated", "nested", "unit", "helper", "helper_only"]
+            tsv.write_text("".join(f"Foo.{name}\tport\tcrates/demo/src/lib.rs::{name}\n" for name in names + ["real"])
+                           + "".join(f"Foo.fake{i}\tinline\t{path}::fake\n" for i, path in enumerate(paths))
+                           + "Foo\thome\tcrates/demo/src/lib.rs, ../outside.rs\n")
+            result = self.run_rust_check(root, "--json")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertCountEqual([e["vanilla"] for e in json.loads(result.stdout)["errors"]],
+                                  [f"Foo.{name}" for name in names] + ["Foo.fake0", "Foo.fake1", "Foo.fake2", "Foo"])
+
+    def test_conflicting_verdicts_across_batches_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "tools/port_map"
+            folder.mkdir(parents=True)
+            (folder / "a.tsv").write_text("Foo.f\tskip:other\n")
+            (folder / "b.tsv").write_text("Foo.f\tmissing\n")
+            result = self.run_rust_check(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("a.tsv:1", result.stderr)
+            self.assertIn("b.tsv:1", result.stderr)
+
     def test_moved_function_fails_and_repointed_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -511,6 +571,7 @@ class PortLedgerMapRustCheckTests(unittest.TestCase):
             tsv.parent.mkdir(parents=True)
             tsv.write_text("Foo.bar\tport\tcrates/demo/src/old.rs::Widget::moved_fn\tredirect\n", encoding="utf-8")
 
+            self.track_sources(root)
             failed = self.run_rust_check(root)
             self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
             self.assertIn("no fn moved_fn in crates/demo/src/old.rs", failed.stderr)
@@ -545,6 +606,7 @@ class PortLedgerMapRustCheckTests(unittest.TestCase):
             baseline = root / "tools/port_map/known-stale.txt"
             baseline.write_text("tools/port_map/batch.tsv\tFoo.moved\tcrates/demo/src/lib.rs::gone_fn\n", encoding="utf-8")
 
+            self.track_sources(root)
             warned = self.run_rust_check(root)
             self.assertEqual(warned.returncode, 0, warned.stdout + warned.stderr)
             self.assertIn("warning:", warned.stderr)

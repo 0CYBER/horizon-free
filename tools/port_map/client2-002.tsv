@@ -32,7 +32,7 @@ SectionOcclusionGraph.Node.hasDirection	inline	crates/horizon-client-render/src/
 SectionOcclusionGraph.Node.addSourceDirection	inline	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	entered-face bits kept per section in entered[]
 SectionOcclusionGraph.Node.hasSourceDirection	inline	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	entered-face bit test inside the BFS
 SectionOcclusionGraph.Node.equals	skip:java		node equality for vanilla's hash sets; Horizon indexes sections by position
-SectionOcclusionGraph.SectionToNodeMap.get	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::index	gap: minor: a per-section array index instead of a map
+SectionOcclusionGraph.SectionToNodeMap.get	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::node	gap: minor: a per-section array index instead of a map
 ShaderDefines.withOverrides	skip:other		merges GLSL #define sets; Horizon's WGSL uses override constants
 ShaderDefines.asSourceDirectives	skip:other		emits GLSL #define text; Horizon has no GLSL source
 ShaderDefines.isEmpty	skip:other		helper for the define set; see ShaderDefines

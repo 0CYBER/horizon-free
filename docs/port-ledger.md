@@ -125,9 +125,12 @@ a class row `home` with the class's files. `where` names a fn by file, impl type
 survive edits around them; a row whose class, method or fn doesn't exist shows up as a `map` gap.
 
 `python3 tools/port_ledger.py map-check --rust-only` checks the Rust side of `tools/port_map/*.tsv`
-standalone, without a built ledger: every `port`/`inline` row's file must exist and declare the named
-function (respecting the `Owner::fn` impl or trait owner when given; `file::fn` matches any function of that
-name in the file), and every `home` file must exist. CI runs it on every PR. Existing stale rows that have
+without a built ledger. The full map must contain rows. Verdicts for the same key must agree. Numbered
+entries in `callee-batch-*.tsv` describe separate call sites, so each site gets its own verdict.
+Every `home`, `port` and `inline` target must be a tracked Rust source inside the checkout. The named
+function must have a body at file, module, impl or trait scope. The scan skips test and disabled items
+such as `#[cfg(test)]` and `#[cfg(any())]`, macro bodies and nested functions. An explicit `Owner::fn`
+must match the impl or trait, while `file::fn` allows any owner. CI runs it on every PR. Existing stale rows that have
 not been repointed yet live in `tools/port_map/known-stale.txt`, which only shrinks: listed rows warn and
 pass, unlisted failures exit non-zero, and baseline entries that now pass or were removed fail too so fixed
 rows are removed from the list.

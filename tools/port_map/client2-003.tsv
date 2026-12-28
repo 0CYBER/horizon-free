@@ -1,4 +1,4 @@
-SectionCopy.getBlockState	inline	crates/horizon-client-render/src/mesher.rs::Padded::new	the copy is Padded's block array; no debug-world barrier or DebugLevelSource blocks
+SectionCopy.getBlockState	inline	crates/horizon-client-render/src/mesher.rs::Padded::fill	the copy is Padded's block array; no debug-world barrier or DebugLevelSource blocks
 SectionRenderDispatcher.<init>	skip:other		builds the GPU arena and staging for chunk upload; Horizon creates its arena and uploads in gfx.rs with the renderer
 SectionRenderDispatcher.runTask	port	crates/horizon-client-render/src/streaming.rs::Streaming::new	the worker loop pops the nearest queued job and runs it
 SectionRenderDispatcher.getRenderSectionSlice	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::draw_sections_from	the per-layer vertex and index slices of a section are read when drawing
@@ -27,13 +27,13 @@ TranslucencyPointOfView.set	inline	crates/horizon-client-render/src/gfx/transluc
 TranslucencyPointOfView.isAxisAligned	inline	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	the axis-aligned test: a zero component in the point of view
 TranslucencyPointOfView.equals	inline	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	compares the last point of view with the new one
 TranslucencyPointOfView.hashCode	skip:java		hash for a map key
-VisGraph.setOpaque	inline	crates/horizon-client-render/src/mesher.rs::visibility	opaque cells are marked in the seen map before the flood fill
-VisGraph.getIndex	inline	crates/horizon-client-render/src/mesher.rs::visibility	cell index y<<8 | z<<4 | x in the seen map
-VisGraph.floodFill	inline	crates/horizon-client-render/src/mesher.rs::visibility	flood fill from each open cell; gap: minor: no shortcut for sections with fewer than 256 opaque cells, which vanilla marks fully visible
-VisGraph.addEdges	inline	crates/horizon-client-render/src/mesher.rs::visibility	the faces of the section a cell touches
-VisGraph.getNeighborIndexAtFace	inline	crates/horizon-client-render/src/mesher.rs::visibility	the neighbour index inside the section, -1 at its border
-VisibilitySet.add	inline	crates/horizon-client-render/src/mesher.rs::visibility	sets the bit for each pair of faces an open region touches (bit a*6+b)
-VisibilitySet.set	inline	crates/horizon-client-render/src/mesher.rs::visibility	sets both bits of a face pair
+VisGraph.setOpaque	inline	crates/horizon-client-render/src/mesher.rs::solid_rows	mark opaque cells in packed rows
+VisGraph.getIndex	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	cell index y<<8 | z<<4 | x in the seen map
+VisGraph.floodFill	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	flood fill from each open cell; gap: minor: no shortcut for sections with fewer than 256 opaque cells, which vanilla marks fully visible
+VisGraph.addEdges	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	the faces of the section a cell touches
+VisGraph.getNeighborIndexAtFace	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	the neighbour index inside the section, -1 at its border
+VisibilitySet.add	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	sets the bit for each pair of faces an open region touches (bit a*6+b)
+VisibilitySet.set	inline	crates/horizon-client-render/src/mesher.rs::visibility_rows	sets both bits of a face pair
 VisibilitySet.visibilityBetween	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	the faces a section connects are read from its visibility bits when the search moves on
 VisibilitySet.toString	skip:debug		debug text
 Frustum.set	skip:java		copies the frustum; Horizon passes the Frustum value

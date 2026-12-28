@@ -3082,6 +3082,10 @@ cov(); search();
 """
 
 
+MAP_DISABLED = re.compile(r"#\s*(!?)\s*\[\s*(?:test|cfg\s*\(\s*(?:test|false|any\s*\(\s*\))\s*,?\s*\))\s*\]")
+MAP_FN = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern)\s+)*fn\s+([A-Za-z_]\w*)")
+
+
 def _parse_rust_decls_at(root_and_path):
     """Lightweight Rust fn-declaration scan for map-check --rust-only: returns (rel_path, set[(owner, name)]).
 
@@ -3092,49 +3096,47 @@ def _parse_rust_decls_at(root_and_path):
     text = rust_path(rel_path, root_str).read_text(encoding="utf-8", errors="replace")
     code, _, _ = blank_rust(text)
     decls = set()
-    scopes = []
+    # A tuple lists the allowed owners at item scope. None excludes the entire subtree
+    # (function bodies, macro token trees, disabled items and other expression blocks).
+    scopes = [("",)]
     seg_start = 0
     paren = 0
-    i, n = 0, len(code)
-    while i < n:
-        c = code[i]
-        if c == "(" or c == "[":
+    for i, c in enumerate(code):
+        if c in "([":
             paren += 1
-        elif c == ")" or c == "]":
+        elif c in ")]":
             paren = max(0, paren - 1)
         elif c == "{":
-            header = " ".join(code[seg_start:i].split())
-            header_no_attr = RUST_ATTR_PREFIX.sub("", header)
-            m = RUST_FN.search(header)
-            impl_owners = next((s[1] for s in reversed(scopes) if s[0] in ("impl", "trait")), ())
-            if m and "=" not in header[:m.start()]:
-                fname = m.group(1)
-                if impl_owners:
-                    for ow in impl_owners:
-                        decls.add((ow, fname))
-                else:
-                    decls.add(("", fname))
-                scopes.append(("fn", fname))
-            elif RUST_IMPL.match(header_no_attr) and "fn " not in header_no_attr:
-                owners = [RUST_IMPL.match(header_no_attr).group(1).split("::")[-1]]
-                pair = RUST_IMPL_FOR.match(header_no_attr)
-                if pair:
-                    trait_name = pair.group(1).split("::")[-1]
-                    if trait_name not in owners:
-                        owners.append(trait_name)
-                scopes.append(("impl", tuple(owners)))
-            elif RUST_TRAIT.match(header_no_attr):
-                scopes.append(("trait", (RUST_TRAIT.match(header_no_attr).group(1),)))
-            else:
-                scopes.append(("block", None))
+            owners = None
+            if scopes[-1] is not None and not paren:
+                header = " ".join(code[seg_start:i].split())
+                disabled = MAP_DISABLED.search(header)
+                header = RUST_ATTR_PREFIX.sub("", header)
+                if disabled:
+                    if disabled.group(1):  # #![cfg(...)] applies to the enclosing module
+                        scopes[-1] = None
+                elif fn := MAP_FN.match(header):
+                    decls.update((owner, fn.group(1)) for owner in scopes[-1])
+                elif impl := RUST_IMPL.match(header):
+                    owners = (impl.group(1).split("::")[-1],)
+                    if pair := RUST_IMPL_FOR.match(header):
+                        owners += (pair.group(1).split("::")[-1],)
+                elif trait := RUST_TRAIT.match(header):
+                    owners = (trait.group(1),)
+                elif RUST_MOD.match(header):
+                    owners = ("",)
+            scopes.append(owners)
             seg_start = i + 1
         elif c == "}":
-            if scopes:
+            if len(scopes) > 1:
                 scopes.pop()
             seg_start = i + 1
         elif c == ";" and paren == 0:
+            # A disabled module can begin with an import, before its first item with braces.
+            if scopes[-1] is not None and (disabled := MAP_DISABLED.search(code, seg_start, i)):
+                if disabled.group(1):
+                    scopes[-1] = None
             seg_start = i + 1
-        i += 1
     return rel_path, decls
 
 
@@ -3169,7 +3171,17 @@ def check_port_map_rust(paths=None, baseline_path=None, jobs=None):
         except ValueError:
             return p.as_posix()
 
+    tracked = set(rust_files())
+
+    @functools.cache
+    def valid_source(name):
+        if name not in tracked:
+            return False
+        path = rust_path(name)
+        return path.is_file() and path.resolve().is_relative_to(root_resolved)
+
     parsed_rows = []
+    verdicts = {}
     files_needed = set()
     checked_files = set()
     for path in tsv_paths:
@@ -3180,10 +3192,13 @@ def check_port_map_rust(paths=None, baseline_path=None, jobs=None):
                 continue
             parts = [x.strip() for x in line.split("\t")] + ["", "", ""]
             vanilla, verdict, where = parts[0], parts[1], parts[2]
-            parsed_rows.append((src_file, n, vanilla, verdict, where))
+            # Numbered callee batches document individual call sites. One method can be
+            # inlined in one caller and skipped in another.
+            site = re.match(r"#\d+", parts[3]) if re.fullmatch(r"callee-batch-\d+\.tsv", path.name) else None
+            parsed_rows.append((src_file, n, vanilla, verdict, where, site[0] if site else None))
             if verdict in ("port", "inline"):
                 file_, sep, rest = where.partition("::")
-                if sep and file_ and rest and rust_path(file_).is_file():
+                if sep and file_ and rest and valid_source(file_):
                     files_needed.add(file_)
 
     decls_by_file = {}
@@ -3213,7 +3228,13 @@ def check_port_map_rust(paths=None, baseline_path=None, jobs=None):
         else:
             errors.append(item)
 
-    for src_file, n, vanilla, verdict, where in parsed_rows:
+    if checking_all and not parsed_rows:
+        record(rel_tsv(MAP_DIR), 0, "", "", "no verdict-map rows found")
+
+    for src_file, n, vanilla, verdict, where, call_site in parsed_rows:
+        previous, source = verdicts.setdefault((vanilla, call_site), (verdict, f"{src_file}:{n}"))
+        if previous != verdict:
+            record(src_file, n, vanilla, where, f"{verdict} conflicts with {previous} at {source}")
         valid_verdict = (
             verdict in ("port", "inline", "missing", "home")
             or (verdict.startswith("skip:") and verdict[5:] in SKIP_REASONS)
@@ -3226,9 +3247,9 @@ def check_port_map_rust(paths=None, baseline_path=None, jobs=None):
             if not files_:
                 record(src_file, n, vanilla, where, "empty home file list")
                 continue
-            bad = [f for f in files_ if not rust_path(f).is_file()]
+            bad = [f for f in files_ if not valid_source(f)]
             if bad:
-                record(src_file, n, vanilla, where, "missing file " + ", ".join(bad))
+                record(src_file, n, vanilla, where, "missing or untracked Rust file " + ", ".join(bad))
             continue
         if verdict not in ("port", "inline"):
             continue
@@ -3240,8 +3261,8 @@ def check_port_map_rust(paths=None, baseline_path=None, jobs=None):
         if not fname:
             record(src_file, n, vanilla, where, f"malformed where {where!r}")
             continue
-        if not rust_path(file_).is_file():
-            record(src_file, n, vanilla, where, f"missing file {file_}")
+        if not valid_source(file_):
+            record(src_file, n, vanilla, where, f"missing or untracked Rust file {file_}")
             continue
         decls = decls_by_file.get(file_, set())
         if owner:

@@ -6,8 +6,8 @@ UnconfiguredPipelineHandler.Inbound.write	skip:other		Netty guard for configurat
 UnconfiguredPipelineHandler.Outbound.write	skip:other		Netty guard for packets sent before a protocol is set; no pipeline in Horizon
 VarInt.getByteSize	port	crates/horizon-protocol/src/buf.rs::varint_size
 VarLong.getByteSize	skip:java		byte-size helper with no caller here; Horizon writes varlongs and measures the buffer
-Varint21FrameDecoder.copyVarint	inline	crates/horizon-protocol/src/frame.rs::split	the 3-byte length read and the 'length wider than 21 bits' error
-Varint21FrameDecoder.decode	port	crates/horizon-protocol/src/frame.rs::split	the length prefix is read by frame::header, which refuses a zero frame as corrupted, and split cuts the frame at it
+Varint21FrameDecoder.copyVarint	inline	crates/horizon-protocol/src/frame.rs::header	the 3-byte length read and the 'length wider than 21 bits' error
+Varint21FrameDecoder.decode	port	crates/horizon-protocol/src/frame.rs::header	frame length prefix and validation
 ChatType.bind	port	crates/horizon-client/src/lan/hub/chat.rs::Hub::bind_chat_type	the world registry's id, the source display name and optional target
 ChatTypeDecoration.incomingDirectMessage	skip:data		chat_type registry bootstrap; the msg decorations come from the chat_type data
 ChatTypeDecoration.outgoingDirectMessage	skip:data		chat_type registry bootstrap; the msg decorations come from the chat_type data

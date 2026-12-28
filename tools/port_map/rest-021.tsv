@@ -47,7 +47,7 @@ CubicSpline.Constant.parityString	skip:debug		parity debug string
 CubicSpline.Multipoint.range	port	crates/horizon-core/src/density/spline.rs::CubicSpline::try_range	range analysis; the one-argument range is CubicSpline::range
 CubicSpline.Multipoint.linearExtend	inline	crates/horizon-core/src/density/spline.rs::CubicSpline::try_range	the extend closure used at both ends
 CubicSpline.Multipoint.validateSizes	port	crates/horizon-core/src/density/spline.rs::CubicSpline::multipoint	gap: minor: equal lengths hold by construction; the empty check is EmptyPoints
-CubicSpline.Multipoint.findIntervalStart	inline	crates/horizon-core/src/density/spline.rs::CubicSpline::sample	the binary search for the first location greater than the input
+CubicSpline.Multipoint.findIntervalStart	inline	crates/horizon-core/src/density/spline.rs::find_interval	find the interval containing the input
 CubicSpline.Multipoint.parityString	skip:debug		parity debug string
 CubicSpline.Multipoint.forEachCoordinate	port	crates/horizon-core/src/density/spline.rs::CubicSpline::coordinates_mut	visits the node coordinate and every child coordinate
 CubicSpline.Multipoint.equals	skip:java		value equality

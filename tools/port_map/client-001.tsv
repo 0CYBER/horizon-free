@@ -91,7 +91,7 @@ ClientLevel.pollLightUpdates	skip:other		light is applied when it arrives or rel
 ClientLevel.getPrecipitationAt	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::precipitation	the column's biome decides; no column, no answer (the chunk lookup fails, as vanilla answers none for an unloaded column)
 ClientLevel.removeBlockBreakingProgress	port	crates/horizon-client/src/game/modding/client_cracks.rs::Game::expire_client_cracks	sweeps only when game time is a multiple of 20, retaining cracks at most 400 ticks old
 ClientLevel.removeProgress	inline	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::destroy_block_progress	cracks are keyed by breaker id, so there are no per-position sets to tidy: insert overwrites a breaker's old entry and the else branch removes it
-ClientLevel.shouldTickDeath	inline	crates/horizon-client/src/mobs/ai.rs::base_tick	death_time advances for every held remote mob; no simulation-distance gate decides whether the death animation ticks
+ClientLevel.shouldTickDeath	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	death_time advances for every held remote mob; no simulation-distance gate decides whether the death animation ticks
 ClientLevel.tickNonPassenger	port	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	ticks each remote entity
 ClientLevel.tickPassenger	port	crates/horizon-client/src/game/entities/passengers.rs::Game::position_riders	gap: minor: passengers are placed on their vehicle; no per-passenger tick
 ClientLevel.update	skip:other		runs the light queue each tick; Horizon relights when changes arrive
