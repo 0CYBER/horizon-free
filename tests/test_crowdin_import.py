@@ -210,6 +210,37 @@ class SyncTests(unittest.TestCase):
                 self.assertEqual({path.name: path.read_bytes() for path in lang.iterdir()}, before)
                 self.assertFalse(review.exists())
 
+    def test_a_lang_file_that_cannot_be_read_is_neither_written_over_nor_staged(self):
+        for body, message in ((b'{\n  "horizon.a": "Man\\ud800zana",\n  "horizon.c": "Cereza"\n}\n', "lone surrogate"),
+                              (b'{"horizon.a": ', "not JSON")):
+            with self.subTest(message), tempfile.TemporaryDirectory() as tmp:
+                root, lang, review, export = self.fixture(tmp)
+                write(export, "de-DE.json", {"horizon.a": "Apfel"})  # read first, never written
+                write(export, "es-ES.json", {"horizon.b": "Plátano %s"})
+                (lang / "es_es.json").write_bytes(body)
+                before = {path.name: path.read_bytes() for path in lang.iterdir()}
+                stopped, _, _ = run("--translations", export, "--lang", lang, "--review", review)
+                self.assertIn("es_es.json: ", str(stopped))
+                self.assertIn(message, str(stopped))
+                self.assertEqual({path.name: path.read_bytes() for path in lang.iterdir()}, before)
+                write(lang, "de_de.json", {"horizon.a": "Apfel"})  # read before es_es, not staged either
+                with self.assertRaisesRegex(SystemExit, message):
+                    crowdin_import.stage(lang, root / "stage")
+                self.assertFalse((root / "stage").exists())
+
+    def test_staging_stops_on_an_english_file_that_cannot_be_read_and_writes_nothing(self):
+        for body, message in ((b'{\n  "horizon.a": "App\\ud800le"\n}\n', "lone surrogate"), (b'{"horizon.a": ', "not JSON"),
+                              (b'{"horizon.a": "Apple", "horizon.a": "Pear"}', "a key repeats"), (None, "cannot read")):
+            with self.subTest(message), tempfile.TemporaryDirectory() as tmp:
+                root, lang, _, _ = self.fixture(tmp)
+                write(root / "stage", "es_ES.json", {"horizon.a": "Manzana"})
+                before = (root / "stage/es_ES.json").read_bytes()
+                (lang / "en_us.json").write_bytes(body) if body else (lang / "en_us.json").unlink()
+                with self.assertRaisesRegex(SystemExit, f"en_us.json: .*{message}"):
+                    crowdin_import.stage(lang, root / "stage")
+                self.assertEqual([path.name for path in (root / "stage").iterdir()], ["es_ES.json"])
+                self.assertEqual((root / "stage/es_ES.json").read_bytes(), before)
+
     def test_a_broken_proofread_export_without_translations_fails_before_anything_is_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, lang, review, export = self.fixture(tmp)

@@ -192,11 +192,14 @@ MAX_MARKS = 4  # the most combining marks in a row, unless the English text has 
 
 # Invisible characters a translation may carry only where its English text has the same one:
 # zero-width space and word joiner, line and paragraph separators, the byte order mark, the soft
-# hyphen, the combining grapheme joiner, the Mongolian vowel separator, the Hangul fillers and the
-# interlinear annotation controls. Tag characters, noncharacters and private-use characters are
-# checked by range (`invisible`).
+# hyphen, the combining grapheme joiner, the Mongolian vowel separator, the Hangul fillers, the
+# Khmer inherent vowels and the interlinear annotation controls. The invisible operators and
+# deprecated format characters, the shorthand and musical ones, tag characters, noncharacters and
+# private-use characters are checked by range (`invisible`). With the joiners and marks that stay
+# allowed, the bidi controls and the variation selectors, that is every character Unicode draws
+# nothing for (Default_Ignorable_Code_Point).
 INVISIBLE = frozenset("\u200b\u2060\u2028\u2029\ufeff\u00ad\u034f\u180e"
-                      "\u115f\u1160\u3164\uffa0\ufff9\ufffa\ufffb")
+                      "\u115f\u1160\u3164\uffa0\u17b4\u17b5\ufff9\ufffa\ufffb")
 # Openers of a bidi embedding or override (closed by U+202C) and of an isolate (closed by U+2069).
 EMBEDDINGS, ISOLATES = frozenset("\u202a\u202b\u202d\u202e"), frozenset("\u2066\u2067\u2068")
 # Character tables both sides read, written by tools/gen_lang_unicode_tables.py from the Unicode
@@ -227,7 +230,10 @@ def _in_table(name: str, c: str) -> bool:
 
 def invisible(c: str) -> bool:
     o = ord(c)
-    return (c in INVISIBLE or 0xE0000 <= o <= 0xE007F  # tags
+    return (c in INVISIBLE or 0xE0000 <= o <= 0xE00FF or 0xE01F0 <= o <= 0xE0FFF  # tags, and unassigned
+            or 0x2061 <= o <= 0x2065 or 0x206A <= o <= 0x206F  # invisible operators, deprecated formats
+            or 0xFFF0 <= o <= 0xFFF8  # unassigned specials
+            or 0x1BCA0 <= o <= 0x1BCA3 or 0x1D173 <= o <= 0x1D17A  # shorthand and musical formats
             or 0xFDD0 <= o <= 0xFDEF or o & 0xFFFE == 0xFFFE  # noncharacters
             or 0xE000 <= o <= 0xF8FF or 0xF0000 <= o <= 0xFFFFD or 0x100000 <= o <= 0x10FFFD)
 
@@ -371,6 +377,9 @@ class LangFile:
         if not isinstance(data, dict) or not all(
                 isinstance(key, str) and isinstance(value, str) for key, value in data.items()):
             self.problem = "not a flat map of key to text"
+            return
+        if any("\ud800" <= c <= "\udfff" for pair in data.items() for text in pair for c in text):
+            self.problem = "a lone surrogate escape (\\ud800 to \\udfff), which is no character"
             return
         self.entries = data
         if len(entry_lines(body)) != len(data):
@@ -616,6 +625,9 @@ def main(argv: list[str] | None = None) -> int:
         return mark_command(args, codes)
     if args.fail_under is not None and args.launcher_only:
         print("--fail-under measures the game's languages; --launcher-only has none", file=sys.stderr)
+        return 2
+    if args.fail_under is not None and not 0 <= args.fail_under <= 100:  # nan too
+        print("--fail-under is a percentage from 0 to 100", file=sys.stderr)
         return 2
     result: dict = {}
     game: list[dict] = []

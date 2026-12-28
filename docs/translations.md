@@ -178,7 +178,8 @@ get in and where a single wrong string is still reported.
     Myanmar) don't count towards it, everything else in it does, their marks and unassigned code points included;
   - **invisible characters**: none of these the English text lacks: zero-width space, word joiner, line and
     paragraph separators, byte order mark, soft hyphen, combining grapheme joiner, Mongolian vowel separator, Hangul
-    fillers, interlinear annotation controls, tags, noncharacters and private-use characters. A variation selector
+    fillers, Khmer inherent vowels, interlinear annotation controls, invisible operators, deprecated, shorthand and
+    musical format characters, tags, noncharacters and private-use characters. A variation selector
     (Mongolian ones included) only after a character. Joiners (U+200C, U+200D) and direction marks (U+200E, U+200F,
     U+061C) stay allowed;
   - **combining marks**: at most 4 in a row unless the English text has more, a joiner, emoji modifier or other

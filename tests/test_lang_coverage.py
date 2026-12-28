@@ -159,6 +159,8 @@ class GameCoverageTests(unittest.TestCase):
             ("number.json", '{\n  "a": 1\n}\n', "flat map"),
             ("mark.json", '\ufeff{\n  "a": "Apple"\n}\n', "byte order mark"),
             ("broken.json", '{\n  "a": "Apple"\n', "not JSON"),
+            ("half.json", '{\n  "a": "\\ud800"\n}\n', "lone surrogate"),
+            ("half_key.json", '{\n  "\\udfff": "Apple"\n}\n', "lone surrogate"),
         ]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
@@ -166,6 +168,9 @@ class GameCoverageTests(unittest.TestCase):
                 write(folder, name, body)
                 _, rows = lang_coverage.game_rows(folder, set())
                 self.assertIn(wanted, by_code(rows, Path(name).stem)["problem"])
+        with tempfile.TemporaryDirectory() as tmp:  # an escaped pair is one character
+            write(Path(tmp), "pair.json", '{\n  "a": "\\ud83d\\ude00"\n}\n')
+            self.assertEqual(lang_coverage.LangFile(Path(tmp) / "pair.json").problem, "")
 
     def test_a_broken_reference_stops_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,6 +216,10 @@ class CommandLineTests(unittest.TestCase):
             self.assertIn("xx: 50.0% < 90%", err)
             code, _, _ = run("--game-dir", tmp, "--game-only", "--fail-under", "10")
             self.assertEqual(code, 0)
+            for percent in ("nan", "inf", "-5", "100.5"):  # each would pass or fail whatever is covered
+                code, _, err = run("--game-dir", tmp, "--game-only", f"--fail-under={percent}")
+                self.assertEqual(code, 2, percent)
+                self.assertIn("--fail-under is a percentage from 0 to 100", err)
             code, _, err = run("--game-dir", tmp, "--game-only", "--lang", "nosuch")
             self.assertEqual(code, 2)
             self.assertIn("no lang file is named nosuch", err)

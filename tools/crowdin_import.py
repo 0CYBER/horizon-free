@@ -504,13 +504,22 @@ def write_record(path: Path, entries: dict[str, str], order: list[str]) -> None:
         path.unlink()
 
 
+def translations(path: Path) -> dict[str, str]:
+    """What a lang file holds, nothing when there is none yet. Stops on one that can't be read: taken as empty, it
+    would be written over, or seed the project with nothing."""
+    file = lang_coverage.LangFile(path)
+    if file.problem and not file.entries and path.exists():
+        raise SystemExit(f"{path}: {file.problem}")
+    return file.entries
+
+
 def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
                   lang: Path, review: Path, english: dict[str, str], write: bool,
                   launcher: bool = False) -> dict:
     """One language: its exported text into `lang/<code>.json`, its proofread keys into the record.
     `proofread` is None when Crowdin exported no approved file for it."""
     target = lang / f"{code}.json"
-    existing = lang_coverage.LangFile(target).entries
+    existing = translations(target)
     incoming: dict[str, str] = {}
     dropped: list[str] = []
     plain = set() if launcher else lang_coverage.unformattable()
@@ -620,13 +629,17 @@ def stage(lang: Path, folder: Path, write: bool = True,
 
     Crowdin reads translations from the folder the `translation` pattern in `crowdin.yml` names, which
     is a staging folder and empty on a fresh checkout. Without this step the first run would seed the
-    project with nothing, and the download after it would carry no translation at all.
+    project with nothing, and the download after it would carry no translation at all. A lang file that
+    can't be read stops it before anything is written, English first: it says which keys may go up.
     """
     locales = LAUNCHER_LOCALES if launcher else LOCALES
     english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
     source = lang_coverage.LangFile(lang / english_name)
-    english = source.entries if not source.problem else {}
+    if source.problem:
+        raise SystemExit(f"{lang / english_name}: {source.problem}")
+    english = source.entries
     rows: list[dict] = []
+    staged: dict[str, bytes] = {}
     hand_kept: list[str] = []
     for path in sorted(lang.glob("*.json")):
         code = path.stem
@@ -635,14 +648,16 @@ def stage(lang: Path, folder: Path, write: bool = True,
         if code not in locales:
             hand_kept.append(code)  # `lmo`, `szl`: no Crowdin language to upload them to
             continue
-        entries = lang_coverage.LangFile(path).entries
-        if english:  # keys the source no longer (or never) had cannot seed the project
-            entries = {name: text for name, text in entries.items() if name in english}
+        entries = translations(path)
+        # Keys the source no longer (or never) had cannot seed the project.
+        entries = {name: text for name, text in entries.items() if name in english}
         name = locales[code][0].replace("-", "_") + ".json"
-        if write:
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / name).write_bytes(render(entries, "\n").encode("utf-8"))
+        staged[name] = render(entries, "\n").encode("utf-8")
         rows.append({"code": code, "file": name, "keys": len(entries)})
+    if write and staged:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, body in staged.items():
+            (folder / name).write_bytes(body)
     return rows, hand_kept
 
 
