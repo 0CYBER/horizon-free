@@ -142,6 +142,23 @@ def load_tests(loader, tests, pattern):
                 self.assertIn("FAILED: test_early, test_import_exit", result.stdout)
                 self.assertEqual(result.stdout.count("worker exited without a completed test run"), 2)
 
+    def test_cli_fails_like_discovery_when_no_test_runs_at_all(self):
+        skipped = ("import unittest\nclass Test(unittest.TestCase):\n    @classmethod\n"
+                   "    def setUpClass(cls): raise unittest.SkipTest('not here')\n    def test_a(self): pass\n")
+        for name, inputs, status in (
+            ("an empty module", {"test_empty.py": "x = 1\n"}, 5),
+            ("an empty package", {"package/__init__.py": "", "package/helper.py": ""}, 5),
+            ("only a helper", {"helper.py": "x = 1\n"}, 5),
+            ("an empty module beside a test", {"test_empty.py": "", "test_regular.py": PASSING_TEST}, 0),
+            ("only a skipped class", {"test_skipped.py": skipped}, 0),
+        ):
+            for subprocess_workers in (False, True):
+                with self.subTest(name, subprocess_workers=subprocess_workers):
+                    expected, result = self.run_cli(inputs, subprocess_workers)
+                    self.assertEqual(expected.returncode, status, expected.stderr)
+                    self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                    self.assertEqual("NO TESTS RAN" in result.stdout, status == 5)
+
     def test_cli_accepts_a_latin1_package_initializer(self):
         initializer = "# coding: latin-1\n# caf\xe9\n" + PASSING_TEST
         expected, result = self.run_cli({"package/__init__.py": initializer.encode("latin-1")})

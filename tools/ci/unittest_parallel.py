@@ -4,7 +4,7 @@
 Top-level test modules run separately. Each importable package runs as one discovery so its initializer's tests
 and its `load_tests` hook are honored. If discovery sees a package hook, its immediate test modules and child
 packages also run separately so their tests cannot be left out. A failing workload's whole output is printed,
-and any failure exits with status 1.
+and any failure exits with status 1. When no workload has a test, the run exits with status 5, as discovery does.
 
 Linux and macOS fork from this process with the common standard-library imports already loaded.
 Windows uses fresh `python -c` interpreters.
@@ -25,7 +25,7 @@ import types
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPLETED = re.compile(r"^@@unittest_parallel:completed:(\d+)@@$", re.M)
-# unittest's status when a module has no test to run (Python 3.12+): not a failure.
+# unittest's status when a module has no test to run (Python 3.12+): not a failure beside one that has.
 NO_TESTS = 5
 
 
@@ -98,9 +98,11 @@ def test_arguments(workload):
     return [name]
 
 
-def report(name, status, output, ran, seconds, failed, times):
+def report(name, status, output, ran, seconds, failed, times, empty):
     """Print one workload's result, keeping the totals the summary needs."""
     times.append((seconds, name))
+    if status == NO_TESTS:
+        empty.append(name)
     ok = status in (0, NO_TESTS)
     print(f"{'ok' if ok else 'FAILED':6} {name} ({ran} tests, {seconds:.1f} s)", flush=True)
     if not ok:
@@ -108,12 +110,15 @@ def report(name, status, output, ran, seconds, failed, times):
         print(output, flush=True)
 
 
-def summarize(found, jobs, start, tests, times, failed):
+def summarize(found, jobs, start, tests, times, failed, empty):
     print(f"\nRan {tests} tests in {len(found)} groups, {jobs} at a time, in {time.monotonic() - start:.1f} s")
     print("Slowest: " + ", ".join(f"{name} {seconds:.1f} s" for seconds, name in sorted(times, reverse=True)[:5]))
     if failed:
         print(f"FAILED: {', '.join(sorted(failed))}")
         return 1
+    if len(empty) == len(found):
+        print("NO TESTS RAN")
+        return NO_TESTS
     return 0
 
 
@@ -142,7 +147,7 @@ def run(workload):
 
 def run_all(found, jobs):
     start = time.monotonic()
-    failed, tests, times = [], 0, []
+    failed, empty, tests, times = [], [], 0, []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         running = {pool.submit(run, workload): workload for workload in found}
         while running:
@@ -154,8 +159,8 @@ def run_all(found, jobs):
                 found.extend(extra)
                 running.update((pool.submit(run, work), work) for work in extra)
                 tests += ran
-                report(name, status, output, ran, seconds, failed, times)
-    return summarize(found, jobs, start, tests, times, failed)
+                report(name, status, output, ran, seconds, failed, times, empty)
+    return summarize(found, jobs, start, tests, times, failed, empty)
 
 
 def child(arguments, output):
@@ -216,7 +221,7 @@ def finish(handle, status):
 def fork_all(found, jobs):
     """`run_all` with one forked child per workload: same scheduling, no interpreter or common-import startup."""
     start = time.monotonic()
-    failed, tests, times = [], 0, []
+    failed, empty, tests, times = [], [], 0, []
     pending, running = list(found), {}
     try:
         while pending or running:
@@ -231,7 +236,7 @@ def fork_all(found, jobs):
             found.extend(extra)
             pending.extend(extra)
             tests += ran
-            report(name, code, output, ran, seconds, failed, times)
+            report(name, code, output, ran, seconds, failed, times, empty)
     except BaseException:
         for (pid, _name, _start, output), _workload in running.values():
             output.close()
@@ -241,7 +246,7 @@ def fork_all(found, jobs):
                 pass
             os.waitpid(pid, 0)
         raise
-    return summarize(found, jobs, start, tests, times, failed)
+    return summarize(found, jobs, start, tests, times, failed, empty)
 
 
 def main():
