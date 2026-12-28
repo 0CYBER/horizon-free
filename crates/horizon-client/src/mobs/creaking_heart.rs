@@ -179,14 +179,16 @@ pub fn protector(heart: &mut CreakingHeart, host: &impl HeartHost) -> Option<u32
 fn distance_to_creaking(heart: &mut CreakingHeart, pos: [i32; 3], host: &impl HeartHost) -> f64 {
     protector(heart, host)
         .and_then(|id| host.mob(id))
-        .map_or(0.0, |m| {
-            let at = Vec3::new(
-                f64::from(pos[0]) + 0.5,
-                f64::from(pos[1]),
-                f64::from(pos[2]) + 0.5,
-            );
-            m.distance_sqr(at).sqrt()
-        })
+        .map_or(0.0, |m| distance_to(pos, m))
+}
+/// How far the creaking `m` is from the bottom centre of its heart.
+fn distance_to(pos: [i32; 3], m: &Mob) -> f64 {
+    let at = Vec3::new(
+        f64::from(pos[0]) + 0.5,
+        f64::from(pos[1]),
+        f64::from(pos[2]) + 0.5,
+    );
+    m.distance_sqr(at).sqrt()
 }
 /// `Creaking.playerIsStuckInYou` of the protector `id`. The mob AI's
 /// `NEAREST_PLAYERS` says only whether the creaking lists a player (the one
@@ -205,7 +207,11 @@ fn output_signal(heart: &mut CreakingHeart, pos: [i32; 3], host: &impl HeartHost
     if heart.creaking.is_none() || protector(heart, host).is_none() {
         return 0;
     }
-    let scaled = distance_to_creaking(heart, pos, host).clamp(0.0, 32.0) / 32.0;
+    signal_at(distance_to_creaking(heart, pos, host))
+}
+/// The signal of a heart whose creaking is `distance` away.
+fn signal_at(distance: f64) -> i32 {
+    let scaled = distance.clamp(0.0, 32.0) / 32.0;
     15 - (scaled * 15.0).floor() as i32
 }
 /// `removeProtector`: the creaking falls apart (`tearDown`), or with a
@@ -568,6 +574,26 @@ pub fn server_tick(
     }
 }
 
+/// [`server_tick_start`] for a heart whose signal stays as it is and that has no particles to
+/// send, on a tick that does not reach its update: its two counters are all that moves, and no
+/// host is needed. `known` is the mob with the id its creaking was last resolved to, if it is in
+/// the level. Whether it was such a tick; any other leaves the heart as it was.
+pub fn count_down(heart: &mut CreakingHeart, pos: [i32; 3], known: Option<&Mob>) -> bool {
+    let signal = match (heart.creaking, known) {
+        (None, _) => 0,
+        (Some((Some(id), _)), Some(m)) if m.id == id && !m.removed => {
+            signal_at(distance_to(pos, m))
+        }
+        _ => return false,
+    };
+    let counts = !tick_updates(heart) && heart.output_signal == signal && heart.emitter <= 0;
+    if counts {
+        heart.ticks_existed += 1;
+        heart.ticker -= 1;
+    }
+    counts
+}
+
 /// [`server_tick`] up to its update, which reads no mob world: whether the
 /// update follows (as [`tick_updates`] said before it).
 pub fn server_tick_start(
@@ -735,6 +761,62 @@ mod tests {
         assert!(!near(&[]));
         assert!(!near(&[(Vec3::new(10.0, 64.0, 0.0), true)]));
         assert!(!near(&[(Vec3::new(32.0, 64.0, 0.0), false)]));
+    }
+
+    /// `count_down` takes the ticks `server_tick_start` only counts in, and no other: a heart
+    /// with a signal to change, particles to send, a creaking to look for or its update due is
+    /// left to it. The creaking stands 0, 10 and 40 blocks away.
+    #[test]
+    fn a_counted_tick_is_the_full_ticks() {
+        let pos = [0, 64, 0];
+        let mut counted = 0;
+        for (x, removed) in [(0.5, false), (10.5, false), (40.5, false), (0.5, true)] {
+            let kind = crate::mobs::sensor_scan_tests::kind();
+            let mut creaking = Mob::new(7, kind, Vec3::new(x, 64.0, 0.5), 0.0);
+            creaking.removed = removed;
+            let mut host = Protector {
+                creaking,
+                eyes: Vec::new(),
+            };
+            let uuid = [1, 2, 3, 4];
+            for creaking in [
+                None,
+                Some((None, uuid)),
+                Some((Some(7), uuid)),
+                Some((Some(8), uuid)),
+            ] {
+                for (output_signal, emitter, ticker) in (0..=15)
+                    .flat_map(|s| [(s, 0), (s, 60)])
+                    .flat_map(|(s, e)| [-1, 0, 12].map(|t| (s, e, t)))
+                {
+                    let before = CreakingHeart {
+                        creaking,
+                        ticks_existed: 7,
+                        ticker,
+                        emitter,
+                        emitter_target: None,
+                        output_signal,
+                    };
+                    let mut quick = before.clone();
+                    if !count_down(&mut quick, pos, Some(&host.creaking)) {
+                        assert_eq!(format!("{quick:?}"), format!("{before:?}"));
+                        continue;
+                    }
+                    counted += 1;
+                    let mut full = before;
+                    let mut events = Vec::new();
+                    let mut random =
+                        LevelRandom::for_level(horizon_core::random::LegacyRandom::new(1));
+                    let updates =
+                        server_tick_start(&mut full, pos, &mut random, &mut host, &mut events);
+                    assert!(!updates && events.is_empty());
+                    assert_eq!(format!("{quick:?}"), format!("{full:?}"));
+                }
+            }
+        }
+        // Two tickers of the one signal each: none with no creaking in the four levels, the
+        // creaking's own in the three it is alive in.
+        assert_eq!(counted, 2 * 4 + 2 * 3);
     }
 
     /// A heart's protector and the eyes of the players in its level.

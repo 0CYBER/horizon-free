@@ -4,6 +4,7 @@
 //! comparator signals (`AbstractContainerMenu.getRedstoneSignalFromContainer`).
 mod loot_access;
 use super::{Game, composter::is_composter, spill};
+use crate::game::block_entity_ticks::write_in_place;
 use horizon_core::nbt::Tag;
 use mod_api::__private::game::*;
 
@@ -731,9 +732,10 @@ fn room(limit: u32, current: Option<&ItemStack>, stack: &ItemStack) -> u32 {
 
 /// The block columns any item entity's box reaches, so that a hopper with
 /// no item over it skips the scan of every item. Kept for one block-entity
-/// pass, in which items do not move: removing one leaves a superset, still
-/// right, and adding one (always pushed at the end, under a new id) or
-/// removing the last rebuilds the columns.
+/// pass, and dropped in it when something may have moved one
+/// (`tick_block_entities_with`), so none has moved: removing one leaves a
+/// superset, still right, and adding one (always pushed at the end, under a
+/// new id) or removing the last rebuilds the columns.
 #[derive(Default)]
 pub(super) struct ItemColumns {
     /// The item count and last item id when last asked, if built.
@@ -1395,10 +1397,15 @@ impl Game<'_> {
                 None => true,
                 Some(view) => {
                     !c.is_empty(&view)
-                        || !self.carts.is_empty()
-                        || !self.boats.is_empty()
                         || mod_api::has_entity_providers(&ENTITY_AUTOMATION)
                         || c.hopper_insertion_view(above).is_some()
+                        || !self
+                            .container_entities_at([
+                                f64::from(above.0) + 0.5,
+                                f64::from(above.1) + 0.5,
+                                f64::from(above.2) + 0.5,
+                            ])
+                            .is_empty()
                 }
             };
         if hopper_beside || busy {
@@ -1410,7 +1417,8 @@ impl Game<'_> {
         self.world.block_entities.sleep(pos);
     }
     /// Wakes the sleeping hoppers whose suck area (`Hopper.SUCK_AABB`) a dropped
-    /// item's box reaches, before the pickups and again before the hoppers tick.
+    /// item's box reaches, before the pickups, again before the hoppers tick, and
+    /// after a block entity's tick that added or moved an item.
     pub(super) fn wake_hoppers_near_items(&mut self) {
         let entities = &mut self.world.block_entities;
         if entities.any_asleep() {
@@ -1421,7 +1429,8 @@ impl Game<'_> {
     }
     /// Wakes the sleeping hoppers a minecart or boat could be taken from: those
     /// whose container cell above, or suck area, the vehicle's box reaches.
-    /// Runs before the block entities tick.
+    /// Runs before the block entities tick, and again after one that added or
+    /// moved a vehicle (a spawner, a mod's).
     pub(super) fn wake_hoppers_near_vehicles(&mut self) {
         let entities = &mut self.world.block_entities;
         if entities.any_asleep() {
@@ -2135,20 +2144,32 @@ impl Game<'_> {
     ) -> Option<R> {
         let mut items = if let Some(i) = self.carts.iter().position(|c| c.id == id) {
             self.unpack_loot(super::container_loot::LootTarget::Cart(id), None);
-            self.carts.update(i, |c| std::mem::take(&mut c.items))
+            let known = self.pass_stamps.as_mut().map(|s| &mut s.carts);
+            write_in_place(&mut self.carts, known, |carts| {
+                carts.update(i, |c| std::mem::take(&mut c.items))
+            })
         } else {
             let i = self.boats.iter().position(|b| b.id == id)?;
             self.unpack_boat_loot(i, false);
-            self.boats.update(i, |b| std::mem::take(&mut b.items))
+            let known = self.pass_stamps.as_mut().map(|s| &mut s.boats);
+            write_in_place(&mut self.boats, known, |boats| {
+                boats.update(i, |b| std::mem::take(&mut b.items))
+            })
         };
         let key = (i32::MAX - 15, super::minecarts::CART_KEY_Y, id as i32);
         let (view, open) = self.lend_items(key, &mut items);
         let result = f(self, &view);
         self.reclaim_items(key, open, &mut items);
         if let Some(i) = self.carts.iter().position(|c| c.id == id) {
-            self.carts.update(i, |c| c.items = items);
+            let known = self.pass_stamps.as_mut().map(|s| &mut s.carts);
+            write_in_place(&mut self.carts, known, |carts| {
+                carts.update(i, |c| c.items = items);
+            });
         } else if let Some(i) = self.boats.iter().position(|b| b.id == id) {
-            self.boats.update(i, |b| b.items = items);
+            let known = self.pass_stamps.as_mut().map(|s| &mut s.boats);
+            write_in_place(&mut self.boats, known, |boats| {
+                boats.update(i, |b| b.items = items);
+            });
         }
         Some(result)
     }
@@ -2343,7 +2364,10 @@ impl Game<'_> {
                     self.remove_dropped(i);
                     return true;
                 }
-                Some(rest) => self.dropped[i].stack = rest,
+                Some(rest) => {
+                    let known = self.pass_stamps.as_mut().map(|s| &mut s.dropped);
+                    write_in_place(&mut self.dropped, known, |items| items[i].stack = rest);
+                }
             }
         }
         false

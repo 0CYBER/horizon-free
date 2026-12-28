@@ -126,6 +126,14 @@ impl Game<'_> {
         let Some((current, ominous)) = self.trial_spawner_block(key) else {
             return Ok(());
         };
+        // Most ticks of most spawners only wait: no level to build for them.
+        if matches!(
+            self.world.block_entities.get(&key),
+            Some(BlockEntity::TrialSpawner(s))
+                if s.waits(self.world.game_time, [key.0, key.1, key.2], current, ominous)
+        ) {
+            return Ok(());
+        }
         let Some((lease, BlockEntity::TrialSpawner(mut spawner))) =
             self.world.block_entities.take(&key)
         else {
@@ -581,6 +589,74 @@ mod nonmob_tests {
         let (at, height) = level.entity_box(uuid).expect("tracked box by uuid");
         assert_eq!(block, at.map(|v| v.floor() as i32));
         (uuid, at, height)
+    }
+
+    /// A tick `waits` answers for is one the full tick does nothing in, whatever the level: near
+    /// and far players, trials allowed or not, each state, ominous or not, with and without
+    /// statistics, over two rounds of the clock that looks for players.
+    #[test]
+    #[ignore = "daily"]
+    fn a_waiting_tick_is_one_the_full_tick_does_nothing_in() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            world(game);
+            let plain = spawner("minecraft:zombie");
+            let mut kinds = vec![plain.clone(), TrialSpawner::default()];
+            for edit in [
+                (|s| s.total_mobs_spawned = 2) as fn(&mut TrialSpawner),
+                |s| s.next_mob_spawns_at = 9,
+                |s| s.cooldown_ends_at = 25,
+                |s| s.detected_players = vec![[1, 2, 3, 4]],
+                |s| s.current_mobs = vec![[1, 2, 3, 4]],
+                |s| {
+                    s.cooldown_ends_at = 25;
+                    s.is_ominous = true;
+                },
+            ] {
+                let mut s = plain.clone();
+                edit(&mut s);
+                kinds.push(s);
+            }
+            let block = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:trial_spawner")
+                .unwrap();
+            let mut waited = [0; 2];
+            for (difficulty, x) in [(2, 0.5), (0, 0.5), (2, 50.5)] {
+                game.ui.difficulty = difficulty;
+                game.player.as_mut().unwrap().position = Vec3::new(x, 70.0, 0.5);
+                for before in &kinds {
+                    for state in [
+                        TrialState::Inactive,
+                        TrialState::WaitingForPlayers,
+                        TrialState::Active,
+                        TrialState::WaitingForRewardEjection,
+                        TrialState::EjectingReward,
+                        TrialState::Cooldown,
+                    ] {
+                        for (time, ominous) in (0..40).flat_map(|t| [(t, false), (t, true)]) {
+                            if !before.waits(time, [AT.0, AT.1, AT.2], state, ominous) {
+                                continue;
+                            }
+                            waited[usize::from(state == TrialState::Cooldown)] += 1;
+                            game.world.set(AT.0, AT.1, AT.2, block).unwrap();
+                            game.world.game_time = time;
+                            game.world.random.set_seed(9);
+                            let mut after = before.clone();
+                            game.server_tick_trial_spawner(AT, &mut after, state, ominous)
+                                .unwrap();
+                            assert_eq!(&after, before, "{state:?} at {time}");
+                            assert_eq!(game.world.block(AT.0, AT.1, AT.2), block);
+                            let drawn = game.world.random.next_int();
+                            game.world.random.set_seed(9);
+                            assert_eq!(drawn, game.world.random.next_int());
+                        }
+                    }
+                }
+            }
+            assert!(waited[0] >= 3 * 38 && waited[1] > 0, "{waited:?}");
+        });
     }
 
     /// Spawn data naming an armor stand: the stand spawns once, the spawner

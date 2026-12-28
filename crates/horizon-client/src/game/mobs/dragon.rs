@@ -1750,6 +1750,29 @@ impl Game<'_> {
         (uuid, entity)
     }
 
+    /// The living of [`Self::fight_players`] whose box meets `area`, in its order, without what
+    /// it works out for each player (how visible each one's armor and effects leave it).
+    pub(super) fn fight_players_in(&self, area: Aabb) -> Vec<FightWho> {
+        let host = self.player.as_ref().filter(|p| {
+            p.bounds().intersects(area)
+                && !p.health.dead_or_dying()
+                && !self.current_staff_vanished()
+        });
+        let guests = self.lan.iter().flat_map(|h| {
+            h.hub.guests.iter().filter(move |g| {
+                super::lan_mobs::guest_bounds(g).intersects(area)
+                    && !g.dead
+                    && h.hub.here(g)
+                    && g.loaded
+                    && !h.staff_vanished(g.uuid)
+            })
+        });
+        host.map(|_| FightWho::Host)
+            .into_iter()
+            .chain(guests.map(|g| FightWho::Guest(g.conn)))
+            .collect()
+    }
+
     pub(super) fn fight_players(&self) -> Vec<FightPlayer> {
         let mut out = Vec::new();
         if let Some(p) = self.player.as_ref()

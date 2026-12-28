@@ -442,6 +442,12 @@ pub enum TrialEvent {
     },
 }
 
+/// `tryDetectPlayers`'s own clock: every 20 ticks, on a tick its position picks.
+fn looks_for_players(pos: [i32; 3], game_time: i64) -> bool {
+    let packed = BlockPos::new(pos[0], pos[1], pos[2]).pack();
+    packed.wrapping_add(game_time) % 20 == 0
+}
+
 /// What a trial spawner reads from the level besides the spawn rules.
 pub trait TrialSpawnerLevel: SpawnerLevel {
     fn game_time(&self) -> i64;
@@ -561,6 +567,10 @@ pub trait TrialSpawnerExt: Sized {
         random: &mut R,
         pos: [i32; 3],
     ) -> Option<[f64; 3]>;
+    /// Whether [`Self::server_tick`] at `game_time` would change, draw and report nothing: the
+    /// spawner waits for players (or out its cooldown), has none and no mobs, and this is not
+    /// its tick to look for them. Read from its own data alone, whatever the level holds.
+    fn waits(&self, game_time: i64, pos: [i32; 3], state: TrialState, ominous: bool) -> bool;
     /// `TrialSpawner.tickServer`: the next state of the block.
     fn server_tick<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,
@@ -789,8 +799,7 @@ impl TrialSpawnerExt for TrialSpawner {
         state: TrialState,
         events: &mut Vec<TrialEvent>,
     ) {
-        let packed = BlockPos::new(pos[0], pos[1], pos[2]).pack();
-        if packed.wrapping_add(l.game_time()) % 20 != 0 {
+        if !looks_for_players(pos, l.game_time()) {
             return;
         }
         let cooldown = state == TrialState::Cooldown;
@@ -984,6 +993,32 @@ impl TrialSpawnerExt for TrialSpawner {
         ];
         l.no_block_collision(down.map(|v| v.floor() as i32))
             .then_some(down)
+    }
+    fn waits(&self, game_time: i64, pos: [i32; 3], state: TrialState, ominous: bool) -> bool {
+        if ominous != self.is_ominous
+            || !self.current_mobs.is_empty()
+            || !self.detected_players.is_empty()
+        {
+            return false;
+        }
+        let looks = looks_for_players(pos, game_time);
+        match state {
+            // Where trials cannot run, each tick resets its statistics: they must be at rest.
+            TrialState::WaitingForPlayers => {
+                !looks
+                    && self.total_mobs_spawned == 0
+                    && self.next_mob_spawns_at == 0
+                    && self.cooldown_ends_at == 0
+                    && self
+                        .next_spawn_data
+                        .as_ref()
+                        .is_some_and(|d| d.id().is_some())
+            }
+            TrialState::Cooldown => {
+                (!looks || self.is_ominous) && game_time < self.cooldown_ends_at
+            }
+            _ => false,
+        }
     }
     fn server_tick<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,

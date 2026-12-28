@@ -545,6 +545,12 @@ impl Vault {
         }
         next
     }
+    /// Whether [`Self::server_tick`] at `game_time` would change, draw and report nothing,
+    /// whatever the vault's state and the level: its next look at the players is later, nothing
+    /// waits to be sent, and an active one does not turn its shown item over on this tick.
+    pub fn waits(&self, game_time: i64) -> bool {
+        game_time < self.state_updating_resumes_at && !self.shared_dirty && game_time % 20 != 0
+    }
     /// `VaultBlock.useItemOn`: None when the item passes to the empty hand (an
     /// empty hand or a vault that is not active), else how many of `stack`
     /// the vault takes (none from a player with infinite materials).
@@ -662,6 +668,60 @@ mod tests {
         ));
         assert_eq!(v.config.key_item, None);
         assert!(!v.can_eject_reward(VaultState::Active));
+    }
+
+    /// A tick `waits` answers for is one the full tick does nothing in, in each state, with a
+    /// player beside the vault and with none, whatever waits to be sent.
+    #[test]
+    fn a_waiting_tick_is_one_the_full_tick_does_nothing_in() {
+        let player = VaultPlayer {
+            uuid: [0, 0, 0, 1],
+            block: [1, 0, 0],
+            spectator: false,
+        };
+        let mut waited = 0;
+        for time in 0..60 {
+            for state in [
+                VaultState::Inactive,
+                VaultState::Active,
+                VaultState::Unlocking,
+                VaultState::Ejecting,
+            ] {
+                for (players, dirty) in
+                    [(vec![], false), (vec![player], false), (vec![player], true)]
+                {
+                    let l = Level { time, players };
+                    let mut v = Vault {
+                        state_updating_resumes_at: 45,
+                        shared_dirty: dirty,
+                        ..Vault::default()
+                    };
+                    if !v.waits(time) {
+                        continue;
+                    }
+                    waited += 1;
+                    let before = v.clone();
+                    let mut random = LegacyRandom::new(1);
+                    let mut events = Vec::new();
+                    let mut roll = |_: &str, _: &mut LegacyRandom, _: bool| -> Vec<ItemStack> {
+                        panic!("rolled at {time}")
+                    };
+                    let next = v.server_tick(
+                        &l,
+                        &mut random,
+                        [0; 3],
+                        state,
+                        false,
+                        &mut roll,
+                        &mut events,
+                    );
+                    assert_eq!((next, v, events.len()), (state, before, 0));
+                    assert_eq!(random.next_int(), LegacyRandom::new(1).next_int());
+                }
+            }
+        }
+        // 45 ticks but the three that turn the shown item over, two of the three vaults.
+        assert_eq!(waited, 42 * 4 * 2);
     }
 
     #[test]

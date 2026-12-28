@@ -1,7 +1,7 @@
 //! The creaking heart block entity in the game: `mobs::creaking_heart`
 //! ticks each heart (spawning, letting go of and bleeding for its creaking)
 //! and this applies what it reports to the world, the mobs and the speakers.
-use super::{Game, creatures::seen, lan_particles::QueuedParticle, persist::EntityUuids};
+use super::{Game, lan_particles::QueuedParticle, persist::EntityUuids};
 use horizon_client::{
     Result,
     chunk_map::{ChunkMap, ChunkMembershipDelta},
@@ -116,15 +116,14 @@ impl Game<'_> {
             .unwrap_or_default()
     }
     /// Runs `f` on the heart at `key` with the game's mobs and level random,
-    /// then applies what the heart reported. `others`: whether `f` reads the
-    /// mob world, which is then built with the other mobs (`f` gets None
-    /// otherwise: the world reads every player, the teams and the weather, and
-    /// most heart ticks need none of it).
+    /// then applies what the heart reported. `updates`: whether `f` reads the
+    /// level's blocks and players, which are then gathered (`f` gets no mob
+    /// world otherwise: most heart ticks need none of it).
     fn with_heart(
         &mut self,
         key: Pos,
         heart: &mut CreakingHeart,
-        others: bool,
+        updates: bool,
         f: impl FnOnce(
             &mut CreakingHeart,
             Option<&horizon_client::mobs::MobWorld>,
@@ -141,16 +140,8 @@ impl Game<'_> {
         let mut random = self.world.random.clone();
         let spawning = self.spawning_monsters();
         let creaking = self.res.mob_types().get("minecraft:creaking").cloned();
-        let player_uuid = self.level.player_uuid;
-        let snapshot: Vec<_> = if others {
-            mobs.iter()
-                .map(|m| seen(m, player_uuid, world_items!(self)))
-                .collect()
-        } else {
-            Vec::new()
-        };
         // Only the update looks for a player near the heart.
-        let players: Vec<_> = if others {
+        let players: Vec<_> = if updates {
             self.level_players_iter()
                 .map(|p| (p.position, p.spectator))
                 .collect()
@@ -158,7 +149,7 @@ impl Game<'_> {
             Vec::new()
         };
         // And for a player stuck in its creaking (`playerIsStuckInYou`).
-        let player_eyes: Vec<[f64; 3]> = if others {
+        let player_eyes: Vec<[f64; 3]> = if updates {
             let local = self.player_view().filter(|p| !p.spectator).map(|p| p.eye);
             let guests = self.lan_present().into_iter().filter(|g| !g.spectator);
             local.into_iter().chain(guests.map(|g| g.eye)).collect()
@@ -168,7 +159,9 @@ impl Game<'_> {
         let mut events = Vec::new();
         let index = std::cell::RefCell::new(std::mem::take(&mut self.mob_index));
         let (added, index) = {
-            let w = others.then(|| self.mob_world_base(&snapshot));
+            // A heart reads blocks, fluids and collisions of it, never the other mobs or a team:
+            // neither is gathered.
+            let w = updates.then(|| self.mob_world_base_without_teams(&[]));
             let mut host = Host {
                 mobs: &mut mobs,
                 added: Vec::new(),
@@ -401,15 +394,32 @@ impl Game<'_> {
     /// stays while uprooted, so that a heart whose block went away is still
     /// found here and lets go of its protector.
     pub(super) fn tick_creaking_heart(&mut self, key: Pos) -> Result<()> {
+        let state = self.world.block(key.0, key.1, key.2);
+        let is_heart =
+            horizon_client::block_entity_types::factory_block(&self.res.facts().get(state).name)
+                == "minecraft:creaking_heart";
+        if is_heart {
+            // getTicker: none once uprooted.
+            if self.heart_state_name(state) == "uprooted" {
+                return Ok(());
+            }
+            // Between its updates a heart usually only counts, in place: with a creaking it reads
+            // how far that one is, for which no list has to be lifted out.
+            if let Some(BlockEntity::CreakingHeart(heart)) = self.world.block_entities.get_mut(&key)
+            {
+                let id = heart.creaking.and_then(|(id, _)| id);
+                let known = id.and_then(|id| self.mob_index.get(&self.mobs, id));
+                if creaking_heart::count_down(heart, [key.0, key.1, key.2], known) {
+                    return Ok(());
+                }
+            }
+        }
         let Some((lease, BlockEntity::CreakingHeart(mut heart))) =
             self.world.block_entities.take(&key)
         else {
             return Ok(());
         };
-        let state = self.world.block(key.0, key.1, key.2);
-        if horizon_client::block_entity_types::factory_block(&self.res.facts().get(state).name)
-            != "minecraft:creaking_heart"
-        {
+        if !is_heart {
             // The block is gone: preRemoveSideEffects.
             self.world.block_entities.forget(&key);
             self.with_heart(key, &mut heart, false, |h, _, _, host, out| {
@@ -417,20 +427,17 @@ impl Game<'_> {
             })?;
             return Ok(());
         }
-        // getTicker: none once uprooted.
-        if self.heart_state_name(state) != "uprooted" {
-            let pos = [key.0, key.1, key.2];
-            let active = self.creaking_active_at(BlockPos::new(pos[0], pos[1], pos[2]));
-            let others = creaking_heart::tick_updates(&heart);
-            self.with_heart(key, &mut heart, others, |h, w, lr, host, out| {
-                if creaking_heart::server_tick_start(h, pos, lr, host, out) {
-                    debug_assert!(w.is_some(), "tick_updates said no update");
-                    if let Some(w) = w {
-                        creaking_heart::server_tick_update(h, pos, w, lr, host, out, active);
-                    }
+        let pos = [key.0, key.1, key.2];
+        let active = self.creaking_active_at(BlockPos::new(pos[0], pos[1], pos[2]));
+        let updates = creaking_heart::tick_updates(&heart);
+        self.with_heart(key, &mut heart, updates, |h, w, lr, host, out| {
+            if creaking_heart::server_tick_start(h, pos, lr, host, out) {
+                debug_assert!(w.is_some(), "tick_updates said no update");
+                if let Some(w) = w {
+                    creaking_heart::server_tick_update(h, pos, w, lr, host, out, active);
                 }
-            })?;
-        }
+            }
+        })?;
         self.world
             .block_entities
             .put(lease, BlockEntity::CreakingHeart(heart));
@@ -696,8 +703,8 @@ mod nested_spawn_tests {
                 .registry
                 .default_state("minecraft:stone")
                 .unwrap();
-            for others in [false, true] {
-                let at = [4 + i32::from(others), 80, 4];
+            for updates in [false, true] {
+                let at = [4 + i32::from(updates), 80, 4];
                 crate::game::entity::taken_pass_tests::assert_mob_spawn_survives(
                     game,
                     balance,
@@ -705,17 +712,9 @@ mod nested_spawn_tests {
                         game.with_heart(
                             (0, 80, 0),
                             &mut heart,
-                            others,
+                            updates,
                             |_, world, _, _, events| {
-                                assert_eq!(world.is_some(), others);
-                                assert_eq!(
-                                    world.map_or_else(Vec::new, |world| world
-                                        .others
-                                        .iter()
-                                        .map(|mob| mob.id)
-                                        .collect::<Vec<_>>()),
-                                    if others { vec![70] } else { vec![] }
-                                );
+                                assert_eq!(world.is_some(), updates);
                                 events.push(HeartEvent::SetBlock(at, stone));
                             },
                         )

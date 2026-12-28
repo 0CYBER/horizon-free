@@ -1854,12 +1854,19 @@ impl<'a> Game<'a> {
         {
             return true;
         }
-        self.level_guests().any(|g| {
-            let [px, py, pz] = g.position;
-            !g.dead
-                && !g.spectator()
-                && (range < 0.0
+        // `level_guests`, with the distance asked first: every spawner asks every tick, and
+        // nearly every guest is too far, which needs no level name compared.
+        self.lan.as_ref().is_some_and(|h| {
+            h.hub.guests.iter().any(|g| {
+                let [px, py, pz] = g.position;
+                (range < 0.0
                     || (px - x).powi(2) + (py - y).powi(2) + (pz - z).powi(2) < range * range)
+                    && !g.dead
+                    && !g.spectator()
+                    && g.placed_in(&h.hub.config.dimension)
+                    && self.lan_acting != Some(g.conn)
+                    && !self.staff_vanished(g.uuid)
+            })
         })
     }
     /// The players that anchor spawning: everyone in the level, but not the

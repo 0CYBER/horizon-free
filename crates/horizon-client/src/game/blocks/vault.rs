@@ -153,11 +153,17 @@ impl Game<'_> {
     /// is a window.
     pub(super) fn tick_vault(&mut self, key: Pos) -> Result<()> {
         let pos = [key.0, key.1, key.2];
-        let ticked = self.with_vault(key, |v, l, random, state, ominous, roll, events| {
-            v.server_tick(l, random, pos, state, ominous, roll, events);
-        });
-        if let Some(result) = ticked {
-            result?;
+        let waits = matches!(
+            self.world.block_entities.get(&key),
+            Some(BlockEntity::Vault(v)) if v.waits(self.world.game_time)
+        );
+        if !waits {
+            let ticked = self.with_vault(key, |v, l, random, state, ominous, roll, events| {
+                v.server_tick(l, random, pos, state, ominous, roll, events);
+            });
+            if let Some(result) = ticked {
+                result?;
+            }
         }
         if self.options.dedicated.is_none() {
             self.client_tick_vault(key);

@@ -1,1 +1,2 @@
 horizon-client game::machines::brewing_fuel_transfer_tests::an_idle_hopper_sleeps_and_wakes_for_what_it_could_take lib daily resources
+horizon-client game::block_entity_ticks::idle_ticks_tests::a_sleeping_hopper_takes_from_a_minecart_when_one_that_never_slept_does lib daily resources

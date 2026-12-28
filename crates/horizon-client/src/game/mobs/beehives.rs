@@ -211,6 +211,11 @@ impl Game<'_> {
     /// emergency exit if fire is beside it (`BeehiveBlock.updateShape`).
     pub(super) fn tick_beehive(&mut self, key: (i32, i32, i32)) {
         let at = [key.0, key.1, key.2];
+        // Nobody to let out, and an empty hive draws no random for its hum.
+        if matches!(self.world.block_entities.get(&key), Some(BlockEntity::Beehive(h)) if h.bees.is_empty())
+        {
+            return;
+        }
         let Some((honey, facing)) = self.hive_state(at) else {
             return;
         };

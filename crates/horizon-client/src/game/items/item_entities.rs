@@ -1229,7 +1229,11 @@ impl Game<'_> {
         i: usize,
         reason: mod_api::LeaveReason,
     ) -> ItemEntity {
-        let e = self.dropped.remove(i);
+        let known = self.pass_stamps.as_mut().map(|s| &mut s.dropped);
+        let e =
+            crate::game::block_entity_ticks::write_in_place(&mut self.dropped, known, |items| {
+                items.remove(i)
+            });
         self.note_leave(e.id, reason, Some(&e.stack));
         self.native_entity_left(e.id, reason);
         e
