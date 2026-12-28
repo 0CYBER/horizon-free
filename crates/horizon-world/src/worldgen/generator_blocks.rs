@@ -166,8 +166,11 @@ impl BlockBehavior {
         let (collisions, properties, support) = match snapshot::read(dir, registry) {
             Some(tables) => tables,
             None => {
+                let before = snapshot::stamps_before_load(dir);
                 let tables = read_tables(dir, registry)?;
-                snapshot::store(dir, registry, &tables);
+                if let Some(before) = before {
+                    snapshot::store(dir, registry, &tables, before);
+                }
                 tables
             }
         };

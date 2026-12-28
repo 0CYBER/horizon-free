@@ -14,6 +14,7 @@ pub mod callgrind;
 mod eh;
 #[cfg(target_os = "macos")]
 pub mod file_acl;
+pub mod file_change;
 #[cfg(any(windows, target_os = "freebsd"))]
 pub mod file_publish;
 pub mod heap_census;

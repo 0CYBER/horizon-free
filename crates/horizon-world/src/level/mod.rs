@@ -1717,23 +1717,36 @@ impl Behaviours {
         data::load_with_gameplay(registry, resources_dir, behaviour, gameplay)
     }
     /// [`Self::load`] with the collision shapes the game's collision registry
-    /// already resolved from `cached-collision.nbt`.
+    /// already resolved from `cached-collision.nbt`. `read` is
+    /// `data::snapshots::collision_stamps` from before it did; without it no
+    /// snapshot is stored.
     pub fn load_with_shapes(
         registry: &BlockRegistry,
         resources_dir: &Path,
         shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
-        data::load_with_shapes(registry, resources_dir, shapes)
+        data::load_with_shapes(registry, resources_dir, shapes, read)
     }
-    /// [`Self::load_with_gameplay`] with the collision shapes already resolved.
+    /// [`Self::load_with_gameplay`] with the collision shapes already resolved
+    /// too. `read` stamps the sources of all three arguments from before they
+    /// were read; without it no snapshot is stored.
     pub fn load_with_gameplay_and_shapes<G: GameplayStateSource>(
         registry: &BlockRegistry,
         resources_dir: &Path,
         behaviour: &serde_json::Value,
         gameplay: &[G],
         shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
-        data::load_with_gameplay_and_shapes(registry, resources_dir, behaviour, gameplay, shapes)
+        data::load_with_gameplay_and_shapes(
+            registry,
+            resources_dir,
+            behaviour,
+            gameplay,
+            shapes,
+            read,
+        )
     }
 
     pub fn load_with_behaviour_json(

@@ -31,7 +31,14 @@ fn a_snapshot_restores_the_tables_the_files_give() {
         read_from(&cache, &dir, registry).is_none(),
         "no snapshot yet"
     );
-    write_to(&cache, &dir, registry, &Snapshot::capture(&fresh)).unwrap();
+    write_to(
+        &cache,
+        &dir,
+        registry,
+        &Snapshot::capture(&fresh),
+        &stamps(&dir).unwrap(),
+    )
+    .unwrap();
     let restored = read_from(&cache, &dir, registry).expect("the snapshot just written");
     let _ = std::fs::remove_dir_all(&cache);
 

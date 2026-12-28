@@ -12,7 +12,9 @@ use crate::{
     block_properties::{BlockDefinitionProperties, BlockPropertiesRegistry, BoundOcclusionFaces},
     block_support::{BlockSupportRegistry, CachedBlockSupportRegistry},
     collision::{CachedCollisionRegistry, share_shapes},
-    level::data::keyed_snapshots::{self, Shape, grid_key, shape_from_wire, shape_wire},
+    level::data::keyed_snapshots::{
+        self, KeyUse, Shape, SourceStamps, grid_key, shape_from_wire, shape_wire,
+    },
     registry::{BlockRegistry, BlockStateId},
 };
 use horizon_core::geometry::VoxelShape;
@@ -77,20 +79,38 @@ enum Entry {
     New(Shape),
 }
 
-/// The key of the tables' snapshot: `None` when the bundle isn't under a
-/// resource root with the block sources (a test bundle), or a file is missing.
-fn key(dir: &Path, registry: &BlockRegistry) -> io::Result<[u8; 32]> {
+/// The resource root over the bundle `dir`, and the tables' files.
+fn sources(dir: &Path) -> io::Result<(&Path, Vec<PathBuf>)> {
     let root = dir
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| io::Error::other("worldgen blocks outside a resource root"))?;
-    let files: Vec<PathBuf> = SOURCES.iter().map(|name| dir.join(name)).collect();
+    Ok((root, SOURCES.iter().map(|name| dir.join(name)).collect()))
+}
+
+/// The stamps of the tables' sources before the tables are read, for
+/// [`store`]. `None` without a cache folder or a resource root.
+pub(super) fn stamps_before_load(dir: &Path) -> Option<SourceStamps> {
+    keyed_snapshots::dir()?;
+    stamps(dir).ok()
+}
+
+fn stamps(dir: &Path) -> io::Result<SourceStamps> {
+    let (root, files) = sources(dir)?;
+    keyed_snapshots::stamps(root, &files)
+}
+
+/// The key of the tables' snapshot: an error when the bundle isn't under a
+/// resource root with the block sources (a test bundle), or a file is missing.
+fn key(dir: &Path, registry: &BlockRegistry, key_use: KeyUse) -> io::Result<[u8; 32]> {
+    let (root, files) = sources(dir)?;
     keyed_snapshots::key(
         "horizon worldgen block tables 2",
         VERSION,
         registry,
         root,
         &files,
+        key_use,
     )
 }
 
@@ -101,7 +121,9 @@ pub(super) fn read(dir: &Path, registry: &'static BlockRegistry) -> Option<Table
 }
 
 fn read_from(cache: &Path, dir: &Path, registry: &'static BlockRegistry) -> Option<Tables> {
-    let bytes = keyed_snapshots::read(cache, FILE_NAME, MAGIC, VERSION, || key(dir, registry))?;
+    let bytes = keyed_snapshots::read(cache, FILE_NAME, MAGIC, VERSION, || {
+        key(dir, registry, KeyUse::Find)
+    })?;
     let snapshot: Snapshot = postcard::from_bytes(&bytes).ok()?;
     match snapshot.restore(registry) {
         Ok(tables) => Some(tables),
@@ -112,10 +134,16 @@ fn read_from(cache: &Path, dir: &Path, registry: &'static BlockRegistry) -> Opti
     }
 }
 
-/// Keep `tables` for the next start. The capture is taken here; the key, the
+/// Keep `tables` for the next start, unless a source changed since `before`,
+/// taken before they were read. The capture is taken here; the key, the
 /// encoding and the write run on a thread of their own, so the load doesn't
 /// wait for them.
-pub(super) fn store(dir: &Path, registry: &'static BlockRegistry, tables: &Tables) {
+pub(super) fn store(
+    dir: &Path,
+    registry: &'static BlockRegistry,
+    tables: &Tables,
+    before: SourceStamps,
+) {
     let Some(cache) = keyed_snapshots::dir() else {
         return;
     };
@@ -126,7 +154,7 @@ pub(super) fn store(dir: &Path, registry: &'static BlockRegistry, tables: &Table
         .name("Worldgen snapshot".into())
         .spawn(move || {
             let _pending = pending;
-            if let Err(e) = write_to(cache, &dir, registry, &snapshot) {
+            if let Err(e) = write_to(cache, &dir, registry, &snapshot, &before) {
                 log::debug!("Horizon: worldgen block table snapshot not written: {e}");
             }
         });
@@ -140,8 +168,12 @@ fn write_to(
     dir: &Path,
     registry: &BlockRegistry,
     snapshot: &Snapshot,
+    before: &SourceStamps,
 ) -> io::Result<()> {
-    let key = key(dir, registry)?;
+    let key = key(dir, registry, KeyUse::Store)?;
+    if stamps(dir)? != *before {
+        return Err(io::Error::other("sources changed during load"));
+    }
     let serialized = postcard::to_allocvec(snapshot).map_err(io::Error::other)?;
     keyed_snapshots::write(cache, FILE_NAME, MAGIC, VERSION, &key, &serialized)
 }

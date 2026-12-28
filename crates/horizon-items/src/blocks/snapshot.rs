@@ -340,13 +340,17 @@ impl Snapshot {
     }
 }
 
-fn fingerprint(registry: &BlockRegistry, root: &Path) -> io::Result<[u8; 32]> {
-    snapshots::fingerprint(LABEL, VERSION, registry, root)
+fn fingerprint(
+    registry: &BlockRegistry,
+    root: &Path,
+    key_use: snapshots::KeyUse,
+) -> io::Result<[u8; 32]> {
+    snapshots::fingerprint(LABEL, VERSION, registry, root, key_use)
 }
 
 pub(super) fn load_in(dir: &Path, root: &Path, registry: &BlockRegistry) -> Option<BlockFacts> {
     let expanded = snapshots::read(dir, FILE_NAME, MAGIC, VERSION, || {
-        fingerprint(registry, root)
+        fingerprint(registry, root, snapshots::KeyUse::Find)
     })?;
     let snapshot: Snapshot = postcard::from_bytes(&expanded).ok()?;
     snapshot.restore(registry).ok()
@@ -453,7 +457,7 @@ fn write_checked(
     snapshot: &Snapshot,
     stamps_before: &snapshots::SourceStamps,
 ) -> io::Result<()> {
-    let fingerprint = fingerprint(registry, root)?;
+    let fingerprint = fingerprint(registry, root, snapshots::KeyUse::Store)?;
     if snapshots::source_stamps(root)? != *stamps_before {
         return Err(invalid("block sources changed during load"));
     }

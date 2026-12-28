@@ -83,6 +83,7 @@ pub(super) fn load_world_rest(
     resources: &Resources,
     assets: &Assets,
     behaviour_sources: Option<&resource_load::BehaviourSources>,
+    behaviours_read: Option<&horizon_world::level::data::snapshots::SourceStamps>,
     entity_models: Option<&horizon_client::mobs::EntityModelDocument>,
     item_defaults: &horizon_world::item_defaults::ItemDefaults,
     visibility: horizon_world::block_render::FaceVisibility,
@@ -180,11 +181,12 @@ pub(super) fn load_world_rest(
                         behaviour_json,
                         gameplay_projection,
                         shapes,
+                        behaviours_read,
                     )
                 }
                 // The block facts came from their snapshot: the behaviours
                 // take theirs, or read the sources themselves.
-                None => Behaviours::load_with_shapes(registry, root, shapes),
+                None => Behaviours::load_with_shapes(registry, root, shapes, behaviours_read),
             }
         })
     };
