@@ -172,9 +172,7 @@ fn decode(literal: &str) -> Option<String> {
             }
             '\n' => {
                 // A line continuation: the newline and the whitespace after it are skipped.
-                let rest: String = chars.collect();
-                out.push_str(&decode(&format!("\"{}\"", rest.trim_start()))?);
-                return Some(out);
+                chars = chars.as_str().trim_start().chars();
             }
             _ => return None,
         }
@@ -439,6 +437,24 @@ mod tests {
             read(root).unwrap_err(),
             ReadError::TooLarge { what, most: MAX_SOURCE_BYTES, .. } if what == "src/lib.rs"
         ));
+    }
+
+    #[test]
+    fn resolves_an_include_with_many_line_continuations() {
+        let dir = tempfile::tempdir().unwrap();
+        let continued = "\\\n  ".repeat(4096);
+        write(
+            dir.path(),
+            "src/lib.rs",
+            &format!("include!(\"gen/{continued}\\x78.rs\");"),
+        );
+        assert_eq!(
+            read_sources(dir.path()).unwrap_err(),
+            ReadError::NotScanned {
+                file: "src/lib.rs".into(),
+                target: "src/gen/x.rs".into(),
+            }
+        );
     }
 
     #[test]
