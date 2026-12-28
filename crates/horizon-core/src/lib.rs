@@ -1,7 +1,4 @@
-//! Horizon's initial simulation primitives, targeting the Minecraft Java Edition version in [`version`].
-//!
-//! This is not a playable game. Differential checks cover only the operations
-//! listed in docs/rust-parity.md; the rest of vanilla remains unimplemented.
+//! Horizon's core simulation primitives, targeting the Minecraft Java Edition version in [`version`].
 #![forbid(unsafe_code)]
 
 pub mod arm_pose;

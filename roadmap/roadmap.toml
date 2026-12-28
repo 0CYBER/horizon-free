@@ -208,13 +208,13 @@ area = "performance"
 ongoing = true
 owner = "ludovic111"
 issue = "#3910"
-plain = """Servers that keep 20 ticks per second with 50 to 100 players. Today Horizon holds it up to 50 bots and drops \
-to about 10 at 100."""
-dev = """Measured against vanilla on equal work (docs/server.md, Scale): Horizon is ahead with few players and when \
-exploring, but vanilla's tick is shorter with 25 to 50 players near spawn. \
+plain = """Servers that keep 20 ticks per second with 50 to 100 players. In the latest benchmark Horizon holds it \
+with up to 100 bots."""
+dev = """Measured on equal work (docs/performance/server-benchmarks.md): up to 50 bots Horizon's tick takes 34–44 % \
+less time than vanilla's, and it keeps 20 TPS at 100. \
 Merged work reduces entity-tracking scratch reuse, tick stalls, scheduled-tick deadline skips, and random-tick, collision, spawning and TNT costs, and adds short chunk references for Horizon clients (#22228, #22312, #22335, #22354, #23721, #23815, #24372, #24625, #24669, #24949, #25552, #25650, #25794, #26319, #26705, #27021, #27079); TNT chain and tick-sprint benchmarks and timed `/profiler` captures also landed (#27199, #27436). \
 Still open: send entity changes instead of rebuilding every entity each tick, cheaper item collision checks, mob AI and natural spawning. The bot benchmark (`horizon-bots`) is the proof."""
-links = ["#3847", "#2608", "#22228", "#22312", "#22335", "#22354", "#23721", "#23815", "#24372", "#24625", "#24669", "#24949", "#25552", "#25650", "#25794", "#26319", "#26705", "#27021", "#27079", "#27199", "#27436", "docs/server.md"]
+links = ["#3847", "#2608", "#22228", "#22312", "#22335", "#22354", "#23721", "#23815", "#24372", "#24625", "#24669", "#24949", "#25552", "#25650", "#25794", "#26319", "#26705", "#27021", "#27079", "#27199", "#27436", "docs/performance/server-benchmarks.md"]
 
 # ---------------------------------------------------------------------------------------------------- Next
 
@@ -1020,8 +1020,8 @@ homes, mace smashes and knockback."""
 dev = """Villages: iron golem village goals, villager memories across saves, villager age, job-site claiming on \
 dedicated servers, flower offers (#1639 is one report). Combat: the mobs' `attack_knockback` attribute, mace \
 smash logic, the hit knockback source on the host, the fire burnout biome tag. Each is checked against \
-vanilla by a harness (docs/rust-parity.md)."""
-links = ["#1639", "docs/rust-parity.md"]
+vanilla by a harness."""
+links = ["#1639"]
 
 [[item]]
 id = "audio-device"

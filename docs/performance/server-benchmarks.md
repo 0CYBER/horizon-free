@@ -216,8 +216,8 @@ eval taskset -c 0-3,6-9 python3 tools/server_bench.py $COMMON --bots 25 --behavi
 
 Pass A takes about 3 hours and pass B about 40 minutes. `tools/server_bench.py` downloads Paper's newest
 26.3 build and the Fabric loader and Lithium pinned in `tools/benchmark-deps/`, checking their hashes. The
-vanilla server jar is your own copy from `lab.py prepare`. The benchmark plan is in
-[server.md](../server.md#9-benchmark-plan-bots-against-vanilla-and-paper).
+vanilla server jar is your own copy from `lab.py prepare`. How the benchmark works is in
+[server.md](../server.md#9-benchmark).
 
 ## Profiling region ticks
 

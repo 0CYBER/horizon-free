@@ -391,14 +391,3 @@ Rust unit tests: server hash vectors (Notch, jeb_, simon), RSA wrapping round tr
 X.509 key parsing, AES/CFB8 vectors (already in `horizon-protocol`), the session file (permissions,
 age, deletion), the error mapping. Launcher: the whole token chain against a local mock of the
 Microsoft, Xbox and Minecraft endpoints, and the keychain abstraction with an in-memory backend.
-
-## PR plan
-
-- (a) Game: online-mode handshake, encryption, session join, session file, harness (15/15 checks
-  against vanilla 26.3 on macOS).
-- (c) Launcher: device-code sign-in, token chain, keychain, accounts UI, CLI/MCP (`account list`,
-  `account sign-in`, `account sign-out`, never tokens), session file handoff.
-- (b) Game: skins and capes over HTTPS, the real names and skins in game.
-- (d) Game: chat signing (profile keys, chat session, signed messages and commands).
-
-Each part ships on its own: online mode needs a session, which only (c) creates.

@@ -1,6 +1,6 @@
 # Parity workflow
 
-How parity work is run, checked and merged. What is ported and where it is checked: [Rust rewrite status](rust-parity.md).
+How parity work is run, checked and merged. What is ported and where it is checked: the [port ledger](port-ledger.md) and [status](status.md).
 
 ## Datafix downloads and author self-checks
 

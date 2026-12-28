@@ -82,16 +82,3 @@ flag wins); the server started by `horizon-server start` inherits it. For a serv
   `max_players`, `view_distance`, `simulation_distance` and the `[backups]` and `[updates]` settings at once,
   and says which settings wait for the next start. There is no full live reload yet.
 
-## Planned: limiting a server to Horizon clients
-
-The design ([server-next.md](server-next.md#6-who-can-join), section 6) adds one more setting. It is not in
-`server.toml` yet.
-
-```toml
-[clients]
-allow = "any"        # "any" (vanilla Java and Horizon) or "horizon" (Horizon clients only)
-```
-
-With `"horizon"` the server refuses a client that does not identify as Horizon. This is a convenience filter,
-not security: Horizon's client is open source, so a modified client can claim to be Horizon. The real gate
-stays `online_mode`, plus the whitelist and bans on top of it.
