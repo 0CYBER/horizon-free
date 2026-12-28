@@ -67,6 +67,11 @@ pub const OUTPUT_VERSION: u32 = 6;
 /// reads this line as it does `OUTPUT_VERSION`: keep it as it is.
 pub const REPLACES_SHARED_FILES: bool = true;
 
+/// This version's game reads a `horizon-data.bin` its folder adopted from another version
+/// (`prepared_files::adopt`); one before it would write its own at the first start. The launcher
+/// reads this line as it does `OUTPUT_VERSION`: keep it as it is.
+pub const ADOPTS_DATA_FILE: bool = true;
+
 /// Digest of this crate's sources (build.rs): the launcher prepares a version in-process when
 /// that version ships these same sources, and runs the version's own binary otherwise.
 pub const SOURCES_SHA256: &str = env!("HORIZON_PREPARE_SOURCES_SHA256");
