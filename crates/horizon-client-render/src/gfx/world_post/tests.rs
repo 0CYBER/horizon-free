@@ -638,6 +638,7 @@ fn picture(
         dimension: wgpu::TextureDimension::D2,
         format: HISTORY_FORMAT,
         usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
@@ -661,8 +662,8 @@ fn picture(
     texture.create_view(&Default::default())
 }
 
-/// The red of an `Rgba16Float` texture 32 texels wide (a row is 256 bytes).
-fn reds(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<f32> {
+/// An `Rgba16Float` texture 32 texels wide (a row is 256 bytes).
+fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
     let size = texture.size();
     assert_eq!(size.width, 32);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -700,8 +701,65 @@ fn reds(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> 
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|c| half::f16::from_bits(c[0]).to_f32())
+        .map(|c| c.map(|v| half::f16::from_bits(v).to_f32()))
         .collect()
+}
+
+fn reds(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<f32> {
+    pixels(device, queue, texture)
+        .into_iter()
+        .map(|c| c[0])
+        .collect()
+}
+
+/// Native TAA presents the resolved frame and retains the same HDR colour and alpha for
+/// the next frame. Check both slots across a cut, including the fallback on older devices.
+#[test]
+fn native_taa_keeps_the_picture_it_displays() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some((device, queue)) = test_device() else {
+        return;
+    };
+    let mut post = Post::new(&device, HISTORY_FORMAT);
+    if !post.supports_taa() {
+        return;
+    }
+    post.taa = true;
+    post.upscale = 1.0;
+    let size = [32, 16];
+    let screen = picture(&device, &queue, size, |_, _| 0.0);
+    let mut uploads = crate::gfx::upload::Uploads::new(&device);
+    let bright = picture(&device, &queue, size, |_, _| 2.5);
+    // History still fits the neighbourhood of the dark stripe. A copy would
+    // show 0.5 immediately, whereas a resolve retains some of the old light.
+    let stripe = picture(
+        &device,
+        &queue,
+        size,
+        |x, _| if x == 16 { 0.5 } else { 2.5 },
+    );
+    for (frame_no, source) in [&bright, &stripe, &stripe].into_iter().enumerate() {
+        if frame_no == 2 {
+            post.forget_history();
+        }
+        post.jitter(size, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+        let (world, _) = post.prepare(&device, size, true, false).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        post.finish_with(&mut encoder, &world, &post.bind(&device, source), None);
+        post.finish(&device, &queue, &mut uploads, &mut encoder, &screen, None);
+        uploads.finish(&encoder);
+        queue.submit([encoder.finish()]);
+        let (_, frame, history) = post.taa_frame().unwrap();
+        let saved = &history.history[(frame.index % 2) as usize];
+        let shown = pixels(&device, &queue, screen.texture());
+        let centre = shown[8 * 32 + 16];
+        match frame_no {
+            0 => assert_eq!(centre, [2.5, 2.5, 2.5, 1.0]),
+            1 => assert!((2.2..2.49).contains(&centre[0]), "{centre:?}"),
+            _ => assert_eq!(centre, [0.5, 0.5, 0.5, 1.0]),
+        }
+        assert_eq!(pixels(&device, &queue, saved.texture()), shown);
+    }
 }
 
 /// Under `[frame] antialiasing = "engine"` TAA, and a hooked upscaler, read the pack's

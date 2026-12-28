@@ -13,6 +13,8 @@ use std::cell::Cell;
 
 use super::world_warp::{WarpedMotion, WorldWarp};
 
+mod taa_pipeline;
+
 /// The least a world is scaled to when memory runs out.
 const MIN_SCALE: f32 = 0.25;
 /// The TAA history format: 8 bits would band as frames accumulate.
@@ -110,6 +112,8 @@ struct TaaUniform {
 struct TaaResources {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    /// Only native TAA presenting straight to the frame needs a second output.
+    present: std::sync::OnceLock<Option<taa_pipeline::Present>>,
     /// `pipeline` for a pack's linear light, made with its first picture (`set_taa_source`).
     linear: Option<wgpu::RenderPipeline>,
     pipeline_layout: wgpu::PipelineLayout,
@@ -148,6 +152,9 @@ pub(super) struct UpscaleFrame<'a> {
     pub motion_field: Option<&'a wgpu::TextureView>,
     /// `color` is a pack's linear light, not the 2.2-encoded world.
     pub linear: bool,
+    /// Native TAA can draw here while writing its history. A hooked upscaler
+    /// still presents its own output separately when it takes the frame.
+    present: Option<(&'a wgpu::RenderPipeline, &'a wgpu::TextureView)>,
 }
 
 struct ExternalUpscaler<'a> {
@@ -261,22 +268,28 @@ impl UpscalerBackend for TaaResources {
             motion: frame.motion,
         };
         uploads.buffer(encoder, &self.uniform, 0, bytemuck::bytes_of(&uniform));
-        let attachments = [Some(wgpu::RenderPassColorAttachment {
-            view: &taa.history[i],
+        let attachment = |view| wgpu::RenderPassColorAttachment {
+            view,
             resolve_target: None,
             depth_slice: None,
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                 store: wgpu::StoreOp::Store,
             },
-        })];
+        };
+        let attachments = [
+            Some(attachment(&taa.history[i])),
+            frame.present.map(|(_, screen)| attachment(screen)),
+        ];
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Horizon TAA"),
             timestamp_writes: timing.and_then(|t| t.writes(self.name())),
-            color_attachments: &attachments,
+            color_attachments: &attachments[..if frame.present.is_some() { 2 } else { 1 }],
             ..Default::default()
         });
-        pass.set_pipeline(if frame.linear {
+        pass.set_pipeline(if let Some((present, _)) = frame.present {
+            present
+        } else if frame.linear {
             self.linear.as_ref().expect("made by set_taa_source")
         } else {
             &self.pipeline
@@ -464,12 +477,8 @@ impl Post {
                     bind_group_layouts: &[Some(&taa_layout)],
                     ..Default::default()
                 });
-            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-            let taa_pipeline = taa_pipeline(device, &shader, &taa_pipeline_layout, false);
-            let internal = pollster::block_on(internal.pop());
-            match internal.or(pollster::block_on(validation.pop())) {
-                None => {
+            match taa_pipeline::gamma(device, &shader, &taa_pipeline_layout, None) {
+                Ok(pipeline) => {
                     let uniform = device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("Horizon TAA"),
                         size: std::mem::size_of::<TaaUniform>() as u64,
@@ -478,13 +487,14 @@ impl Post {
                     });
                     Some(TaaResources {
                         layout: taa_layout,
-                        pipeline: taa_pipeline,
+                        pipeline,
+                        present: Default::default(),
                         linear: None,
                         pipeline_layout: taa_pipeline_layout,
                         uniform,
                     })
                 }
-                Some(e) => {
+                Err(e) => {
                     log::warn!("Horizon renderer: temporal anti-aliasing unavailable ({e})");
                     None
                 }
@@ -1062,11 +1072,23 @@ impl Post {
         mut timing: Option<&mut super::pack_timing::PassTiming>,
     ) {
         let Some(target) = &self.target else { return };
-        let Some((res, frame, taa)) = self.taa_frame() else {
+        let Some((res, mut frame, taa)) = self.taa_frame() else {
             self.external_was_active.set(false);
             self.finish_with(encoder, screen, &target.group, timing.as_deref_mut());
             return;
         };
+        // Never bypass the resize, sharpening, or a pack's linear-light conversion.
+        let output = screen.texture();
+        if !frame.linear
+            && self.taa_upscale() == 1.0
+            && frame.render_size == frame.output_size
+            && frame.output_size == [output.width(), output.height()]
+            && taa.external.is_none()
+        {
+            frame.present = self
+                .native_taa(device, encoder, res)
+                .map(|pipeline| (pipeline, screen));
+        }
         let (shown, _, skip_sharpen) = self.resolve_upscaler(
             device,
             queue,
@@ -1078,6 +1100,9 @@ impl Post {
             taa,
             timing.as_deref_mut(),
         );
+        if frame.present.is_some() {
+            return;
+        }
         let pipeline = if self.taa_upscale() > 1.0 && !skip_sharpen {
             &self.sharpen
         } else {
@@ -1139,7 +1164,13 @@ impl Post {
         };
         if res.linear.is_none() {
             let layout = &res.pipeline_layout;
-            res.linear = Some(taa_pipeline(device, &self.shader, layout, true));
+            res.linear = Some(taa_pipeline::make(
+                device,
+                &self.shader,
+                Some(layout),
+                true,
+                None,
+            ));
         }
         if taa.source.as_ref().is_none_or(|(s, _)| s != source) {
             let (sampler, depth) = (&self.sampler, &target.depth);
@@ -1234,6 +1265,7 @@ impl Post {
             index: self.taa_frame,
             motion_field: self.motion.as_ref(),
             linear: taa.source.is_some(),
+            present: None,
         };
         Some((res, frame, taa))
     }
@@ -1350,44 +1382,6 @@ impl Post {
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }
-}
-
-/// `fs_taa` for the 2.2-encoded world, or for a pack's linear light (its override).
-fn taa_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    linear: bool,
-) -> wgpu::RenderPipeline {
-    let constants = [("linear_light", f64::from(u8::from(linear)))];
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("Horizon TAA"),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some("vs_post"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some("fs_taa"),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &constants,
-                ..Default::default()
-            },
-            targets: &[Some(wgpu::ColorTargetState {
-                format: HISTORY_FORMAT,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
 }
 
 /// `fs_sharpen` at `sharpness` (its override), drawing onto `format`.
