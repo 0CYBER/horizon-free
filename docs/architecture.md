@@ -72,7 +72,7 @@ command above to inspect the selection rather than relying on historical counts.
 | 40 | Explosions and TNT (31) | `G/entities/explosion.rs`, `G/entities/tnt.rs`, `G/blocks/nether_portal.rs`, `G/entities/vehicle_teleport.rs` | sulfur_portal_blast (calculator oracle; actual portal, `/tp` and mod cross-level arrivals, immediate item merges, transient TNT portal protection and disk reset); lan_e2e blast |
 
 Portal arrival regressions run with `python3 tools/test_sulfur_portal_blast_parity.py`
-and prepared 26.4 resources in `HORIZON_TEST_RESOURCES`. The harness supplies private
+and prepared 26.4.1 resources in `HORIZON_TEST_RESOURCES`. The harness supplies private
 game/XDG/launcher homes and serializes the gameplay tests. To use an already built
 gameplay test binary in an equivalently isolated directory, select
 `portal_arrival_effects_ --include-ignored --test-threads 1` (seven tests).

@@ -4,16 +4,10 @@ A native mod is a Rust crate that implements hooks from the mod API. `cargo hori
 against the exact Horizon build it pins, then runs that build with your mod loaded. In this page you
 make a mod that greets every player who joins.
 
-With Rust 1.95 or newer, [install the mod tool from Git](first-content-mod.md#1-install-the-mod-tool).
-If you already have a Horizon checkout, you can instead install from its root:
-
-```sh
-cargo install --locked --path crates/cargo-horizon-mod
-```
-
+[Install the mod tool](../tutorials/01-setup.md#1-install-the-tool) from Git or a local checkout.
 You don't need the launcher. Make the mod outside the Horizon checkout. Choose a build with
-[SDK](../reference/sdk.md) files for your platform. The compiler must match that SDK: if the tool
-reports a Rust version mismatch, run `rustup toolchain install VERSION` with the version it requests.
+[client SDK files for your platform](../reference/sdk/06-hosts.md). The compiler must match that SDK.
+If the tool reports a Rust version mismatch, run `rustup toolchain install VERSION` with the version it requests.
 
 ## 1. Make the project
 

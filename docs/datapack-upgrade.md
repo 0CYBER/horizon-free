@@ -1,8 +1,8 @@
 # Upgrading a 26.2 data pack to 26.3
 
 26.3 reworked the world generation registries, and vanilla 26.3 refuses a
-worldgen data pack written for 26.2 (registry errors on load). Horizon
-targets 26.3, so such a pack has to be rewritten first:
+worldgen data pack written for 26.2 (registry errors on load). This command
+rewrites it to 26.3 formats:
 
 ```sh
 cargo run --release -p horizon-port-pack-cli -- upgrade-datapack PACK.zip --world <world folder>
@@ -40,10 +40,10 @@ The input is a zip or a folder; nothing is downloaded, and the pack stays on
 your machine (packs are often All Rights Reserved: do not commit or share an
 upgraded copy).
 
-Horizon applies most of a data pack's world generation (biomes, features,
-structures, dimensions; not world presets), so the upgraded pack can also be
-tried in Horizon (see [the mod browser](mod-browser.md)). The checks below run
-it in vanilla 26.3.
+Horizon currently targets 26.4.1, whose data pack format is 129. The upgrader
+writes format 121 for 26.3; its checks below run the output in vanilla 26.3,
+so they do not establish compatibility with the current game. See [the mod
+browser](mod-browser.md) for Horizon's data pack support.
 
 A modpack's mod jars that are only a data pack go through the same upgrade when the launcher
 ports the pack, into the packs every new world of its profile starts with

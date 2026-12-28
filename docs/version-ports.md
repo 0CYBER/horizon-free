@@ -9,7 +9,7 @@ work items, each a GitHub issue and a Kira card. This page is the design; `tools
 The downloads are for development only, on the Mac mini: nothing from them is ever committed, published or shipped
 to players. Players still prepare their own copy from their official launcher (`horizon-prepare`), as today.
 
-## How Horizon pins and prepares 26.3 today
+## How Horizon pins and prepares 26.4.1 today
 
 - **The pin.** `research-lock.json` `minecraft`: the version id, the sha1 of Mojang's version JSON (and of the
   republished ones it accepts), the client and server jar sha1s, the Java major version. Vineflower, REA and JADX
@@ -17,7 +17,7 @@ to players. Players still prepare their own copy from their official launcher (`
 - **The vanilla data.** `tools/lab.py prepare` imports the client jar, the server jar and the client libraries from
   the user's own launcher install, unpacks the server bundler into `server-game.jar`, and writes the class
   inventories; `tools/lab.py decompile` runs Vineflower on both jars. On the Mac mini all of this lives once in
-  `~/code/horizon-parity/shared-local/` (`minecraft/26.3/{jars,libraries,sources,reports}`, 366 MB), and every
+  `~/code/horizon-parity/shared-local/` (`minecraft/26.4.1/{jars,libraries,sources,reports}`), and every
   worktree links to it from `.local/`. Release builds never do this: `horizon-prepare` imports the user's copy.
 - **The data generator.** `horizon-prepare` runs `java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar
   --reports` into `.local/datagen/out/reports/`: `blocks.json`, `registries.json`, `packets.json`,
@@ -25,8 +25,8 @@ to players. Players still prepare their own copy from their official launcher (`
   exporters (`mods/horizon/src/test/java/dev/horizonlab/parity/Vanilla*Exporter.java`) against the jar for block
   behaviours, worldgen bundles and the like. CI does the same through `tools/ci/vanilla-data.sh`, keyed by the
   version in `research-lock.json`.
-- **Version facts in the code.** The client jar's own `version.json` states them (26.3: world version 5023,
-  protocol 777, resource pack 97.1, data pack 121.0, Java 25). `tools/gen_version_consts.py` writes them into
+- **Version facts in the code.** The client jar's own `version.json` states them (26.4.1: world version 5141,
+  protocol 779, resource pack 104.0, data pack 129.0, Java 25). `tools/gen_version_consts.py` writes them into
   one generated file, `crates/horizon-core/src/version.rs` (`VANILLA_VERSION`, `PROTOCOL_VERSION`,
   `DATA_VERSION`, the pack formats, Java, `/version`'s build time), and every Rust site reads them from there
   (`horizon_protocol::PROTOCOL_VERSION`, `horizon_world::DATA_VERSION` and the save's version name are aliases
@@ -407,9 +407,13 @@ longer compiles, 0 fail; 0 newly failing".
 
 ## Implementation status
 
+The commands below illustrate the earlier 26.3 → 26.4 port. The current pin is 26.4.1;
+preparing an older version downloads it instead of indexing the pinned data in `.local/`.
+
 ```sh
 python3 tools/version_port.py detect --snapshots     # exit 10: new release, 11: new snapshot
-python3 tools/version_port.py prepare 26.3           # the pinned version: indexes .local, downloads nothing
+python3 tools/version_port.py prepare 26.4.1         # the pinned version: indexes .local, downloads nothing
+python3 tools/version_port.py prepare 26.3           # downloads and prepares the older version
 python3 tools/version_port.py prepare 26.4           # downloads, verifies, runs the data generator (about 10 s)
 python3 tools/version_port.py diff 26.3 26.4         # summary; the full diff in versions/diff-26.3-26.4/diff.json
 python3 tools/version_port.py regen 26.4            # ports/26.4 on port/26.4: pinned, every table regenerated
