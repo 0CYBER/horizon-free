@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nightly_set as ns  # noqa: E402  (the same list, owner and paused rule as /nightly)
@@ -145,8 +146,11 @@ def gh(*args: str, check: bool = True) -> str:
 
 
 def encode_label(name: str) -> str:
-    """One URL path segment: `/` would otherwise become a path segment of its own."""
-    return name.replace("/", "%2F").replace(" ", "%20")
+    """One URL path segment: `/` would become a segment of its own, `?`/`#` would
+    end the path, `%` could smuggle an escape, and a bare `.`/`..` segment would
+    collapse the path onto a different endpoint (quote leaves dots alone)."""
+    encoded = quote(name, safe="")
+    return encoded.replace(".", "%2E") if encoded in (".", "..") else encoded
 
 
 class Api:

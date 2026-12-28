@@ -283,6 +283,22 @@ class ApiEncodingTests(unittest.TestCase):
         self.assertTrue(delete[-1].endswith("/issues/5/labels/area%2Ffoo"), delete)
         self.assertTrue(get[1].endswith("/labels/area%2Ffoo"), get)
 
+    def test_every_path_breaking_character_is_encoded(self):
+        # `?`/`#` would end the path (acting on the label before them), `%` could
+        # smuggle an escape, and `.`/`..` would collapse onto another endpoint.
+        for name, encoded in [
+            ("a?b", "a%3Fb"),
+            ("a#b", "a%23b"),
+            ("a%b", "a%25b"),
+            ("a/b c", "a%2Fb%20c"),
+            (".", "%2E"),
+            ("..", "%2E%2E"),
+            ("v1.2", "v1.2"),  # a dot inside a longer name is a fine segment
+            ("good first issue", "good%20first%20issue"),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(tc.encode_label(name), encoded)
+
 
 class WorkflowTests(unittest.TestCase):
     def test_workflow_is_safe(self):
