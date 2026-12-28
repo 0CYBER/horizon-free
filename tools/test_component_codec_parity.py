@@ -81,8 +81,12 @@ def main():
         run(['java', '-Xmx512M', '-Djava.awt.headless=true', '-Duser.home=' + tmp, '-cp',
              str(classes) + os.pathsep + cp, 'dev.horizonlab.parity.VanillaComponentCodecOracle',
              inputs, expected], 'java', cwd=scratch, env=env)
+        # A cold build holds the shared dev lock. Let Cargo use the hosted runner's available CPUs.
+        cargo_env = env.copy()
+        if env.get('GITHUB_WORKFLOW') == 'parity-hosted':
+            cargo_env.pop('CARGO_BUILD_JOBS')
         compiled = run(['cargo', 'build', '--locked', '-p', 'horizon-items', '--example',
-                        'component_codec_probe', '--message-format=json'], 'compile', cwd=lab.ROOT, env=env)
+                        'component_codec_probe', '--message-format=json'], 'compile', cwd=lab.ROOT, env=cargo_env)
         binaries = []
         for line in compiled.read_text(encoding='utf-8').splitlines():
             if line.startswith('{'):
