@@ -494,6 +494,14 @@ struct Launcher {
     wardrobe_marks: wardrobe_page::Marks,
     /// Ask the service again on the next draw of the Wardrobe (set by each visit).
     wardrobe_reload: bool,
+    /// Whose wish the shared Show my cosmetics switch holds, as this window last pointed
+    /// it (`wardrobe_page::mine_follows_selection`); None until it first does, when the
+    /// selected player's wish is the switch's.
+    mine_owner: Option<String>,
+    /// A wish that could not be parked on disk when its player was deselected: kept here
+    /// (player, wish) so pointing the switch at the next player does not destroy it, and
+    /// retried when its player is selected again.
+    mine_unparked: Option<(String, bool)>,
     /// The Shop page's basket and choices (`wardrobe_page/shop.rs`).
     shop: wardrobe_page::Shop,
     /// The cosmetics service's last word on the founder set's window (`GET /v1/shop`): whether

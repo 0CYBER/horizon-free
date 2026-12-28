@@ -242,6 +242,8 @@ impl Launcher {
             wardrobes_aside: Vec::new(),
             wardrobe_marks: Default::default(),
             wardrobe_reload: false,
+            mine_owner: None,
+            mine_unparked: None,
             shop: Default::default(),
             shop_status: None,
             shop_kept: None,

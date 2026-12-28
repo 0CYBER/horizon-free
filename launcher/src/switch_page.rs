@@ -55,9 +55,19 @@ impl Launcher {
 
     pub(super) fn play_as(&mut self, uuid: &str) {
         let mut accounts = Accounts::load();
+        // The previous player is this window's selection, whose wish the shared switch
+        // holds; accounts.json may already name another player (another window, the CLI).
+        let was = self.accounts.selected().map(|a| a.uuid.clone());
         let done = accounts.play_as(uuid).and_then(|()| accounts.save());
         match done {
-            Ok(()) => self.accounts = accounts,
+            Ok(()) => {
+                self.accounts = accounts;
+                // The shared Show my cosmetics switch is the new player's from here on, so
+                // pressing Play cannot send the last player's wish for them.
+                if was.as_deref() != Some(uuid) {
+                    self.mine_follows_selection(was.as_deref(), uuid);
+                }
+            }
             Err(e) => self.sign_in_state = Some(SignInState::Done(Err(e))),
         }
         self.account_menu = false;
