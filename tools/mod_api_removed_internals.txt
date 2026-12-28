@@ -7,6 +7,8 @@
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
 # Moved to horizon_hooks::pack_browser::Hit; re-exported at horizon_client_render::pack_browser::Hit (#27811).
 horizon_client_render::pack_browser::Hit  kind=struct  #27811
+# `review_player_placement` returns the reviewed placement, for `place_reviewed` to make that one and no other.
+horizon_client::game::native_hooks::Game<'_>::player_placement_canceled  kind=method  #30041
 horizon_client::game::native_book_backings::Key  kind=struct  #22884
 horizon_client::game::native_teams::color_name  #27314
 horizon_client::game::native_panel_recipes::tab_places  #28064

@@ -741,6 +741,43 @@ impl LevelAccess for GameLevel<'_> {
             _ => None,
         }
     }
+    fn before_can_be_replaced(
+        &self,
+        ticks: &Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+        context: &PlacementContext,
+        replaceable: &mut Option<bool>,
+    ) {
+        // Asked on both sides, as vanilla asks `BlockBehaviour.canBeReplaced`.
+        if crate::game::api_values::block_state::block_listens(
+            mod_api::HookId::CanBeReplaced,
+            state,
+        ) {
+            let key = (pos.x, pos.y, pos.z);
+            let block_entity = self
+                .api_level
+                .zip(self.world.block_entities.generation(&key))
+                .map(|(level, generation)| {
+                    mod_api::__private::game::block_entity_ref(
+                        level,
+                        [pos.x, pos.y, pos.z],
+                        generation,
+                    )
+                });
+            super::mod_api_host::LevelView::new(self, ticks).native_can_be_replaced(
+                native_hooks::CanBeReplacedCall {
+                    dimension: self.dimension,
+                    pos,
+                    state,
+                    block_entity,
+                    context,
+                    stack: self.placed_stack.as_ref(),
+                    replaceable,
+                },
+            );
+        }
+    }
     #[allow(clippy::option_option)]
     fn before_state_for_placement(
         &self,

@@ -5414,6 +5414,210 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
     assert_eq!(level.block_state(preview.pos), water);
 }
 
+/// A dry run writes to ticks of its own, but the hooks a mod answers it in read the live ones.
+#[test]
+#[ignore = "daily"]
+fn a_dry_placements_hooks_read_the_live_signals() {
+    use crate::fluid::FluidState;
+    use horizon_core::geometry::Vec3;
+
+    struct Reader {
+        inner: TestLevel,
+        comparator: BlockPos,
+        /// The comparator output each hook read.
+        read: RefCell<Vec<(&'static str, Option<i32>)>>,
+    }
+    impl Reader {
+        fn note(&self, hook: &'static str, ticks: &Ticks) {
+            let output = ticks.comparator_outputs.get(&self.comparator).copied();
+            self.read.borrow_mut().push((hook, output));
+        }
+    }
+    impl crate::level::BlockEntityNeighbors for Reader {}
+    impl LevelAccess for Reader {
+        forward_level_access!();
+        fn emit(&mut self, event: LevelEvent) {
+            self.inner.emit(event);
+        }
+        fn before_can_be_replaced(
+            &self,
+            ticks: &Ticks,
+            _: BlockPos,
+            _: BlockStateId,
+            _: &PlacementContext,
+            _: &mut Option<bool>,
+        ) {
+            self.note("can_be_replaced", ticks);
+        }
+        fn before_state_for_placement(
+            &self,
+            ticks: &Ticks,
+            _: BlockStateId,
+            _: &PlacementContext,
+            _: FluidState,
+            _: &mut Option<Option<BlockStateId>>,
+        ) {
+            self.note("state_for_placement", ticks);
+        }
+    }
+    let f = fixture();
+    let b = &f.behaviours;
+    let door = f.registry.default_state("minecraft:oak_door").unwrap();
+    let mut level = Reader {
+        inner: TestLevel::new(b),
+        comparator: BlockPos::new(3, 1, 0),
+        read: RefCell::default(),
+    };
+    let mut live = Ticks::new(0);
+    live.comparator_outputs.insert(level.comparator, 9);
+    let context = PlacementContext {
+        pos: BlockPos::new(0, 1, 0),
+        hit_pos: BlockPos::new(0, 0, 0),
+        face: Direction::Up,
+        hit: Vec3::new(0.5, 1.0, 0.5),
+        inside: false,
+        source: PlacementSource::Player {
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+        },
+        item: "minecraft:oak_door".into(),
+        replace_clicked: false,
+    };
+    // A door asks for its own position, and whether its upper half may go above.
+    let placed = b.state_for_placement_context(&mut level, &live, b.block(door), &context);
+    assert!(placed.is_some());
+    assert_eq!(
+        *level.read.borrow(),
+        [
+            ("state_for_placement", Some(9)),
+            ("can_be_replaced", Some(9))
+        ]
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_placement_is_agreed_to_with_its_second_half_before_anything_is_written() {
+    use horizon_core::geometry::Vec3;
+
+    let f = fixture();
+    let b = &f.behaviours;
+    let stone = f.registry.default_state("minecraft:stone").unwrap();
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let floor = BlockPos::new(0, 0, 0);
+    b.set_block(&mut level, &mut ticks, floor, stone, 3);
+    let ctx = PlaceContext {
+        clicked_pos: floor,
+        face: Direction::Up,
+        hit: Vec3::new(0.5, 1.0, 0.5),
+        inside: false,
+        source: PlacementSource::Player {
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+        },
+        item: "minecraft:oak_door".into(),
+        can_use_game_master_blocks: false,
+    };
+    let mut reviewed = b.review_placement(&mut level, &mut ticks, &ctx).unwrap();
+    let (lower, upper) = (BlockPos::new(0, 1, 0), BlockPos::new(0, 2, 0));
+    assert_eq!(reviewed.plan.pos, lower);
+    assert_eq!(reviewed.plan.companion.unwrap().0, upper);
+
+    // Another second half than the reviewed one, or no review at all: nothing is written.
+    let companion = reviewed.plan.companion.replace((upper, stone));
+    for other in [Some(&reviewed), None] {
+        let refused = b.place_block_reviewed(&mut level, &mut ticks, &ctx, other);
+        assert_eq!(refused, PlaceOutcome::Failed);
+        assert_eq!(level.block_state(lower), b.air());
+        assert_eq!(level.block_state(upper), b.air());
+    }
+
+    reviewed.plan.companion = companion;
+    let placed = b.place_block_reviewed(&mut level, &mut ticks, &ctx, Some(&reviewed));
+    assert!(matches!(placed, PlaceOutcome::Placed { pos, .. } if pos == lower));
+    assert_ne!(level.block_state(upper), b.air());
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_reviewed_placement_keeps_its_random_choices_and_a_refused_one_schedules_nothing() {
+    use horizon_core::geometry::Vec3;
+
+    let f = fixture();
+    let b = &f.behaviours;
+    let state = |name: &str| f.registry.default_state(name).unwrap();
+    let floor = BlockPos::new(0, 0, 0);
+    let above = BlockPos::new(0, 1, 0);
+    let ctx = |item: &str| PlaceContext {
+        clicked_pos: floor,
+        face: Direction::Up,
+        hit: Vec3::new(0.5, 1.0, 0.5),
+        inside: false,
+        source: PlacementSource::Player {
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+        },
+        item: item.into(),
+        can_use_game_master_blocks: false,
+    };
+    let start = |ground: &str| {
+        let (mut level, mut ticks) = (TestLevel::new(b), Ticks::new(0));
+        // Without its chunk a tick isn't kept.
+        ticks
+            .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+            .unwrap();
+        b.set_block(&mut level, &mut ticks, floor, state(ground), 3);
+        (level, ticks)
+    };
+
+    // A growing plant's age: the one reviewed, which is the one placed without a review, whatever
+    // is drawn in between.
+    let vines = ctx("minecraft:twisting_vines");
+    let mut ages = std::collections::HashSet::new();
+    for seed in 0..20 {
+        let (mut plain, mut ticks) = start("minecraft:netherrack");
+        *plain.random() = LegacyRandom::new(seed);
+        let unreviewed = b.place_block(&mut plain, &mut ticks, &vines);
+
+        let (mut level, mut ticks) = start("minecraft:netherrack");
+        *level.random() = LegacyRandom::new(seed);
+        let reviewed = b.review_placement(&mut level, &mut ticks, &vines).unwrap();
+        assert_eq!(level.random().state(), plain.random().state());
+        level.random().next_int_bound(100).unwrap();
+        let drawn = level.random().state();
+        let placed = b.place_block_reviewed(&mut level, &mut ticks, &vines, Some(&reviewed));
+        assert_eq!(placed, unreviewed);
+        assert_eq!(level.block_state(above), reviewed.plan.state);
+        assert_eq!(level.random().state(), drawn, "the age is drawn once");
+        ages.insert(reviewed.plan.state);
+    }
+    assert!(ages.len() > 5);
+
+    // Dry coral schedules its death when it is placed, not when it is shown or refused.
+    let coral = ctx("minecraft:tube_coral_block");
+    let block = b.block(state("minecraft:tube_coral_block"));
+    let (mut level, mut ticks) = start("minecraft:short_grass");
+    let reviewed = b.review_placement(&mut level, &mut ticks, &coral).unwrap();
+    assert_eq!(reviewed.plan.pos, floor);
+    assert!(!ticks.has_block_tick(floor, block));
+    // The grass turned to stone during the review: the coral would now go above it.
+    b.set_block(&mut level, &mut ticks, floor, state("minecraft:stone"), 3);
+    let refused = b.place_block_reviewed(&mut level, &mut ticks, &coral, Some(&reviewed));
+    assert_eq!(refused, PlaceOutcome::Failed);
+    assert_eq!(level.block_state(above), b.air());
+    assert!(!ticks.has_block_tick(above, block) && !ticks.has_block_tick(floor, block));
+
+    let reviewed = b.review_placement(&mut level, &mut ticks, &coral).unwrap();
+    assert!(!ticks.has_block_tick(above, block));
+    let placed = b.place_block_reviewed(&mut level, &mut ticks, &coral, Some(&reviewed));
+    assert!(matches!(placed, PlaceOutcome::Placed { pos, .. } if pos == above));
+    assert!(ticks.has_block_tick(above, block));
+}
+
 #[test]
 #[ignore = "daily"]
 fn survive_hooks_answer_for_the_block() {

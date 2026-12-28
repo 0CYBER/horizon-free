@@ -1,0 +1,4 @@
+horizon-client game::native_hooks::can_be_replaced_tests::a_block_part_decides_whether_a_placed_stack_may_replace_its_block lib daily resources
+horizon-world level::tests::a_dry_placements_hooks_read_the_live_signals lib daily resources
+horizon-world level::tests::a_placement_is_agreed_to_with_its_second_half_before_anything_is_written lib daily resources
+horizon-world level::tests::a_reviewed_placement_keeps_its_random_choices_and_a_refused_one_schedules_nothing lib daily resources

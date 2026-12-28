@@ -36,6 +36,19 @@ enum ScreenDecision {
     Vanilla(mod_api::ScreenTarget, &'static str),
 }
 
+/// What the mods said to a block about to be placed (`entity_place`).
+#[derive(Debug)]
+pub(in crate::game) enum PlacementReview {
+    /// No mod listens.
+    Unasked,
+    /// A mod listens, and there was no placement to show it.
+    Nothing,
+    /// A mod canceled it.
+    Canceled,
+    /// The mods let this one be placed.
+    Reviewed(horizon_world::level::ReviewedPlacement),
+}
+
 fn observed_overlay_id(overlays: &[(bool, &'static str)]) -> Option<&'static str> {
     overlays.iter().find_map(|(open, id)| open.then_some(*id))
 }
@@ -3335,29 +3348,55 @@ impl Game<'_> {
         self.native_entity_place(placer, pos, state, placed_against, placement, &mut canceled);
         canceled
     }
-    /// Whether a mod canceled the block the player's `ctx` would place
-    /// (`entity_place`): nothing is previewed unless a mod listens.
-    pub(super) fn player_placement_canceled(&mut self, ctx: &PlaceContext) -> bool {
+    /// Asks the mods about the block the player's `ctx` would place (`entity_place`): nothing is
+    /// previewed unless a mod listens.
+    pub(super) fn review_player_placement(
+        &mut self,
+        ctx: &PlaceContext,
+        stack: &ItemStack,
+    ) -> PlacementReview {
         if !mod_api::__private::listened(mod_api::HookId::EntityPlace) {
-            return false;
+            return PlacementReview::Unasked;
         }
-        let Some(preview) =
-            self.with_level(|b, level, ticks| b.placement_preview(level, ticks, ctx))
-        else {
-            return false;
+        let Some(reviewed) = self.with_placed_stack(stack, |b, level, ticks| {
+            b.review_placement(level, ticks, ctx)
+        }) else {
+            return PlacementReview::Nothing;
         };
+        let preview = reviewed.plan;
         let against_pos = ctx.placed_against_pos(preview.pos);
         let against = self
             .world
             .block(against_pos.x, against_pos.y, against_pos.z);
         let (_, entity) = self.native_clicker();
-        self.place_canceled(
+        if self.place_canceled(
             entity.cast_unsigned(),
             preview.pos,
             preview.state,
             against,
             preview.companion,
-        )
+        ) {
+            PlacementReview::Canceled
+        } else {
+            PlacementReview::Reviewed(reviewed)
+        }
+    }
+    /// Places what `review` let through: a listener that changes what the placement rules read
+    /// must not send the block to a position or state no listener was shown.
+    pub(super) fn place_reviewed(
+        &mut self,
+        ctx: &PlaceContext,
+        stack: &ItemStack,
+        review: &PlacementReview,
+    ) -> horizon_world::level::PlaceOutcome {
+        self.with_placed_stack(stack, |b, level, ticks| match review {
+            PlacementReview::Unasked => b.place_block(level, ticks, ctx),
+            PlacementReview::Nothing => b.place_block_reviewed(level, ticks, ctx, None),
+            PlacementReview::Canceled => horizon_world::level::PlaceOutcome::Failed,
+            PlacementReview::Reviewed(reviewed) => {
+                b.place_block_reviewed(level, ticks, ctx, Some(reviewed))
+            }
+        })
     }
     /// `MobEvent::PlaceBlock`: a mob sets `state` at `pos` unless a mod
     /// cancels `entity_place`. Enderman attempts use `enderman_place_block`.

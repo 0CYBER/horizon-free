@@ -3295,7 +3295,9 @@ impl Game<'_> {
             item: held.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
-        self.with_level(|b, level, ticks| b.block_place_can_place(level, ticks, &ctx))
+        self.with_placed_stack(held, |b, level, ticks| {
+            b.block_place_can_place(level, ticks, &ctx)
+        })
     }
 
     /// `RedStoneOreBlock.useItemOn`: the ore's interact runs whatever the

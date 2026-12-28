@@ -1,0 +1,7 @@
+ids = [
+    "hook:can_be_replaced",
+    "method:BlockPart::can_be_replaced",
+    "type:CanBeReplacedEvent",
+]
+why = "Adds BlockBehaviour.canBeReplaced for a mod's own blocks: the block standing in a position is asked whether what is being placed may take it, with the placement context and the stack in hand. A slab that keeps a material per item could not refuse to join one of another material."
+migrate = "Additive. Answer it for your own blocks instead of cancelling the click; leave None to keep the template's rule."

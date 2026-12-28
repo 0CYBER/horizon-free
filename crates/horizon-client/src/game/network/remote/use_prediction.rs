@@ -138,7 +138,11 @@ impl Game<'_> {
     /// `BlockPlaceContext.canPlace` on this client's level for `stack` clicked
     /// at `hit`: whether the clicked block or the block on `hit.face` can be
     /// replaced by `stack`.
-    fn remote_block_place_can_place(&mut self, hit: &super::super::Hit, stack: &ItemStack) -> bool {
+    pub(in crate::game) fn remote_block_place_can_place(
+        &mut self,
+        hit: &super::super::Hit,
+        stack: &ItemStack,
+    ) -> bool {
         let ctx = horizon_world::level::PlaceContext {
             clicked_pos: horizon_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
             face: horizon_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
@@ -152,13 +156,8 @@ impl Game<'_> {
             item: stack.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
-        self.with_level(|b, level, _| {
-            let mut level = DryLevel::new(level);
-            b.block_place_can_place(
-                &mut level,
-                &mut horizon_world::level::Ticks::default(),
-                &ctx,
-            )
+        self.with_placed_stack(stack, |b, level, live| {
+            b.block_place_can_place_dry(&mut DryLevel::new(level), live, &ctx)
         })
     }
 
@@ -306,10 +305,10 @@ impl Game<'_> {
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
         let registry = self.pack.assets.registry;
-        self.with_level(|b, level, _| {
+        self.with_placed_stack(stack, |b, level, live| {
             let mut level = DryLevel::new(level);
             let mut ticks = horizon_world::level::Ticks::default();
-            match b.place_block(&mut level, &mut ticks, &ctx) {
+            match b.place_block_dry(&mut level, live, &mut ticks, &ctx) {
                 horizon_world::level::PlaceOutcome::Placed { pos, state } => {
                     // `BlockItem.updateBlockStateFromTag` runs inside
                     // `placeBlock` on this client too (`MultiPlayerGameMode.
@@ -323,8 +322,9 @@ impl Game<'_> {
                     let placed =
                         super::super::block_items::item_block_state_in(registry, state, stack);
                     if placed != state {
-                        b.set_block(
+                        b.set_block_dry(
                             &mut level,
+                            live,
                             &mut ticks,
                             pos,
                             placed,

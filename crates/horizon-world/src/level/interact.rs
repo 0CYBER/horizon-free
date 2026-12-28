@@ -1123,4 +1123,16 @@ impl Behaviours {
     ) -> bool {
         self.sim(level, ticks).replaceable_placement(ctx).is_some()
     }
+    /// [`block_place_can_place`](Self::block_place_can_place) on a scratch level, reading signals
+    /// from `live`.
+    pub fn block_place_can_place_dry<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        live: &Ticks,
+        ctx: &super::PlaceContext,
+    ) -> bool {
+        self.dry_sim(level, live, &mut Ticks::default())
+            .replaceable_placement(ctx)
+            .is_some()
+    }
 }

@@ -3,7 +3,7 @@
 //! entities for. A behaviour returns what is left in the slot and the level
 //! event it plays (`DefaultDispenseItemBehavior.dispense` then plays that
 //! event and the smoke animation, event 2000).
-use super::{Game, item_abilities::ability};
+use super::{Game, item_abilities::ability, native_hooks::PlacementReview};
 use super::{entity_sections::section_order, level_sounds::LevelSound};
 use horizon_client::{
     Result,
@@ -2001,10 +2001,16 @@ impl Game<'_> {
             item: stack.item.to_string(),
             can_use_game_master_blocks: false,
         };
-        if mod_api::__private::listened(mod_api::HookId::EntityPlace)
-            && let Some(preview) =
-                self.with_level(|b, level, ticks| b.placement_preview(level, ticks, &ctx))
-        {
+        let mut review = PlacementReview::Unasked;
+        if mod_api::__private::listened(mod_api::HookId::EntityPlace) {
+            review = self
+                .with_placed_stack(&stack, |b, level, ticks| {
+                    b.review_placement(level, ticks, &ctx)
+                })
+                .map_or(PlacementReview::Nothing, PlacementReview::Reviewed);
+        }
+        if let PlacementReview::Reviewed(reviewed) = &review {
+            let preview = reviewed.plan;
             let against = ctx.placed_against_pos(preview.pos);
             let against = self.world.block(against.x, against.y, against.z);
             let mut canceled = false;
@@ -2020,7 +2026,7 @@ impl Game<'_> {
                 return Ok((Some(stack), FAIL));
             }
         }
-        let outcome = self.with_level(|b, level, ticks| b.place_block(level, ticks, &ctx));
+        let outcome = self.place_reviewed(&ctx, &stack, &review);
         let PlaceOutcome::Placed { pos: placed, state } = outcome else {
             self.process_level_events()?;
             return Ok((Some(stack), FAIL));

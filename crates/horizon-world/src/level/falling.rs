@@ -115,7 +115,7 @@ impl Behaviours {
             item: String::new(),
             replace_clicked: true,
         };
-        let may_replace = sim.can_be_replaced(current, &ctx);
+        let may_replace = sim.can_be_replaced(pos, current, &ctx);
         let would_continue = sim.is_free(sim.below_state(pos)) && (!concrete || !stuck_in_water);
         let would_survive = sim.can_survive(state, pos) && !would_continue;
         if !(may_replace && would_survive) {

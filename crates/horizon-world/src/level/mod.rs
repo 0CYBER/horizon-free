@@ -235,7 +235,10 @@ pub enum LandingWrite {
 }
 pub use interact::{InteractionResult, PlayerContext, PlayerEffect, UseBranch, hit_slot};
 pub use pistons::{BlockEventData, MovingPiston};
-pub use place::{PlaceContext, PlaceOutcome, PlacementContext, PlacementPreview, PlacementSource};
+pub use place::{
+    PlaceContext, PlaceOutcome, PlacementContext, PlacementPreview, PlacementSource,
+    ReviewedPlacement,
+};
 pub use portal::PortalShape;
 pub use states::{BlockId, PropKey, StateTable};
 pub use tick::{Precipitation, PrecipitationKind, RandomTickMask, RandomTickMaskUpdate};
@@ -947,6 +950,19 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// the target. `None` retains the source of the original click.
     fn placement_source(&self, _context: &PlacementContext) -> Option<PlacementSource> {
         None
+    }
+    /// `BlockState.canBeReplaced(BlockPlaceContext)` for `state`, which stands
+    /// at `pos`, before the block answers it: a native mod decides for its own
+    /// blocks whether what is being placed may take their position. An answer
+    /// put in `replaceable` stands. The default does nothing.
+    fn before_can_be_replaced(
+        &self,
+        _ticks: &Ticks,
+        _pos: BlockPos,
+        _state: BlockStateId,
+        _context: &PlacementContext,
+        _replaceable: &mut Option<bool>,
+    ) {
     }
     /// `Block.getStateForPlacement(BlockPlaceContext)` for the block whose
     /// default state is `state`, before the block computes the state it is
@@ -1871,6 +1887,20 @@ impl Behaviours {
     ) -> bool {
         self.sim(level, ticks).set_block(pos, state, flags)
     }
+    /// [`set_block`](Self::set_block) on a scratch level: signals are read from `live`, ticks are
+    /// scheduled in `scratch`.
+    pub fn set_block_dry<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        live: &Ticks,
+        scratch: &mut Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+        flags: i32,
+    ) -> bool {
+        self.dry_sim(level, live, scratch)
+            .set_block(pos, state, flags)
+    }
     /// `CopperChestBlock.getFromCopperBlock(copperBlock, facing, level, pos)`.
     pub fn copper_chest_from_block<L: LevelAccess + ?Sized>(
         &self,
@@ -2402,6 +2432,8 @@ pub(crate) struct Sim<'a, L: LevelAccess + ?Sized> {
     /// Where `set_placed_by` is writing the second half of a placed block, whose
     /// block entity the write makes too (`LevelAccess::ensure_companion_block_entity`).
     pub(crate) companion: Option<BlockPos>,
+    /// Set while a placement a caller reviews is resolved (`Behaviours::review_placement`).
+    pub(crate) resolving: Option<place::Resolving>,
 }
 /// A read-only view of a level for the queries that change nothing: `SignalGetter`,
 /// and the block, shape and moving-piston reads its wire connections ask. `Sim`
@@ -2416,12 +2448,16 @@ pub struct Signals<'a, L: signal_access::SignalAccess + ?Sized> {
     pub(crate) wire_signal_off: bool,
 }
 impl<'a, L: LevelAccess + ?Sized> Sim<'a, L> {
+    /// The ticks to read signals from: a dry run's live ones, not its scratch ones.
+    pub(crate) fn read_ticks(&self) -> &Ticks {
+        self.signal_ticks.unwrap_or(&*self.ticks)
+    }
     /// This simulation's level, read-only.
     pub(crate) fn signals(&self) -> Signals<'_, L> {
         Signals {
             b: self.b,
             level: &*self.level,
-            ticks: self.signal_ticks.unwrap_or(&*self.ticks),
+            ticks: self.read_ticks(),
             wire_signal_off: self.wire_signal_off.get(),
         }
     }
@@ -2453,6 +2489,20 @@ impl Behaviours {
             wire_signal_off: std::cell::Cell::new(false),
             scaffolding_too_high: false,
             companion: None,
+            resolving: None,
+        }
+    }
+    /// [`sim`](Self::sim) for a dry run: signals are read from `live`, ticks are scheduled in
+    /// `scratch`.
+    pub(crate) fn dry_sim<'a, L: LevelAccess + ?Sized>(
+        &'a self,
+        level: &'a mut L,
+        live: &'a Ticks,
+        scratch: &'a mut Ticks,
+    ) -> Sim<'a, L> {
+        Sim {
+            signal_ticks: Some(live),
+            ..self.sim(level, scratch)
         }
     }
 }
