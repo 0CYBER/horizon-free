@@ -2,7 +2,8 @@
 
 `tools/tuned_build.py` builds the release's four programs with a recording of how they run (profile-guided
 optimisation). Rust then knows which code runs often and which never does, and compiles each accordingly. The code and
-the release profile stay the same, and so does the world the game makes. The release workflow doesn't use it.
+the release profile stay the same, and so does the world the game makes. The Nightlies for Linux x64 and Windows x64 use it
+when a recording is stored ([below](#in-the-nightlies)).
 
 ```sh
 rustup component add llvm-tools
@@ -35,9 +36,21 @@ features, dependencies or profile change, and in every crate that uses it. After
 functions that ran still had their counts. So the tool first corrects the names (`tools/recording_fit.py`), and then 95% had
 them. For that, Cargo goes through the build once without compiling anything: 15 seconds on 4 cores.
 
-A function whose code changed is compiled as in a normal build. Make a new recording now and then, and always for a new
-version of Rust: the tool stops when the recording is from another version, or from another system. The build uses a copy in
-`used`, named after its content, so another recording always compiles again.
+A function whose code changed is compiled as in a normal build, so a recording gains less with time. The functions that run
+most change most too:
+
+| Age of the recording, Linux | Functions that ran and still had counts | Their share of all counts |
+| --- | --- | --- |
+| 12 hours, 123 commits | 95% | 82% |
+| 6 days, 2,111 commits | 80% | 51% |
+| 1 day, but from before the largest crates were built in 16 units | 41% | 53% |
+| 7 days, and from before that change | 35% | 33% |
+
+With the last one, `/pregen` was as fast as in a normal build, where the first one took 3 to 5% less processor time (commit
+`8833746f2c`, two machines, 5 runs each). Neither was slower on average. So make a new recording about every week, after a
+change of the release profile, and always for a new version of Rust: the tool stops when the recording is from another
+version, or from another system. The build uses a copy in `used`, named after its content, so another recording always
+compiles again.
 
 Measured with a recording 104 commits old, on GitHub's machines with 4 cores, commit `8cd4cdeea1`, on 2026-12-28. Both builds
 ran one after the other on the same machine. The build time is for the whole tool, the correction included. These
@@ -55,6 +68,27 @@ builds had counts for 93% of the functions: a mistake in the correction was fixe
 
 Speeds are the mean of 5 runs, and the two games took turns. The runs of the mobs overlap on all four machines, so take
 them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes.
+
+### In the Nightlies
+
+`game-build.yml` builds Linux x64 and Windows x64 with the recordings that `tools/ci/recordings.json` names. They are files
+of this repository's release `recordings`, and the build only uses one with the right SHA-256. It makes a normal build, and
+says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
+read, or when the tuned build fails or takes too long. So a recording can never stop a Nightly. To go back to normal builds,
+take the entry out.
+
+To store a new one, on each of the two systems:
+
+1. Run `python3 tools/tuned_build.py` on an up to date main.
+2. Run `python3 tools/ci/recording.py pack linux target/tuned/play.profdata` (or `pack windows`). It packs the recording and
+   changes `recordings.json`.
+3. Upload the packed file to the release `recordings`, and open a pull request with the change of `recordings.json`.
+
+Do it about every week, after a change of the release profile, and for each new version of Rust. The build warns when the
+recording is over 7 days old. A recording holds function names and counts. It decides how Rust compiles the code and not what
+the code does.
+
+The other systems, the Linux server archive and the SDK that native mods run on are still normal builds.
 
 ## What it gains
 

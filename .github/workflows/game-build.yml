@@ -439,9 +439,49 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev cmake \
             libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
+      # Linux and Windows x64: how an earlier commit's game ran, for a tuned build (docs/tuned-build.md, "In the
+      # Nightlies"). Without a usable one the build is a normal one.
+      - name: The stored recording
+        id: recording
+        if: matrix.name == 'linux' || matrix.name == 'windows'
+        # Nothing about a recording may stop a Nightly, or take the time that a normal build needs.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          # An older commit, which a Nightly may build, doesn't have it.
+          if [[ -f tools/ci/recording.py ]]; then
+            ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/ci/recording.py fetch "${{ matrix.name }}" "$RUNNER_TEMP/stored.profdata"
+          else
+            echo "::warning::a normal build, not a tuned one: this commit has no tools/ci/recording.py"
+          fi
+      - name: The tuned build
+        id: tuned
+        if: steps.recording.outputs.usable == 'true'
+        continue-on-error: true
+        timeout-minutes: ${{ runner.os == 'Windows' && 40 || 25 }}
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/tuned_build.py --recording "$RUNNER_TEMP/stored.profdata"
+          mkdir -p "$BIN"
+          for binary in horizon-official horizon-ctl horizon-prepare horizon-server; do
+            # A new file, not written into the old one: that can be cargo's own copy of an earlier build too.
+            cp --remove-destination target/tuned/*/release/"$binary${{ matrix.exe }}" "$BIN/"
+          done
       - name: Build the official game, horizon-ctl, horizon-prepare and horizon-server
-        if: ${{ !matrix.musl }}
-        run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} -p horizon-official --bin horizon-official -p horizon-ctl --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+        if: ${{ !matrix.musl && steps.tuned.outcome != 'success' }}
+        env:
+          TUNED: ${{ steps.tuned.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$TUNED" != skipped ]]; then
+            echo "::warning::the tuned build failed, so this is a normal one"
+            # Cargo leaves a program that it once built as it is: a tuned copy would stay.
+            for binary in horizon-official horizon-ctl horizon-prepare horizon-server; do
+              rm -f "$BIN/$binary${{ matrix.exe }}"
+            done
+          fi
+          cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} -p horizon-official --bin horizon-official -p horizon-ctl --bin horizon-ctl -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
       - name: The official game is the game players get, under its name
         # horizon-official: horizon-client's game with Horizon's own parts plugged in (docs/layers.md, "How a
         # Horizon crate plugs in"). Everything below, the launcher and players know it as horizon-client.
@@ -595,8 +635,16 @@ jobs:
           retention-days: 3
       - name: The server build (the game without sound or controllers, as horizon-engine)
         if: matrix.server_asset
+        env:
+          TUNED: ${{ steps.tuned.outcome }}
         run: |
           set -euo pipefail
+          # The archive takes horizon-prepare and horizon-server from beside the game. The recording is of the players'
+          # game, so the server's programs stay normal builds.
+          if [[ "$TUNED" == success ]]; then
+            rm -f target/release/horizon-prepare target/release/horizon-server
+            cargo build --release --locked -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
+          fi
           # The dedicated executable belongs to horizon-game, not the gameplay library.
           cargo build --release --locked -p horizon-game --no-default-features --bin horizon-client
           cargo run --locked -p xtask -- package-server target/release/horizon-client "dist/${{ matrix.server_dir }}"
