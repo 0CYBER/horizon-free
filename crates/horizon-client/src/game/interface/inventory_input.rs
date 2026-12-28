@@ -212,25 +212,14 @@ impl Game<'_> {
                 self.last_quick_moved = self.slot_view(slot);
             }
         }
-        if let Some(slot) = slot
-            && slot != 200
-        {
-            // An item tab's display slots take no drags.
-            let display = slot >= Creative::DISPLAY;
-            if self.carried.is_some() {
-                let ty = i32::from(right);
-                // `mouseClicked` starts a quick craft drag whenever the hand holds a stack,
-                // Shift or not: `mouseDragged` fills the slots the cursor crosses, so a
-                // Shift held over the drag spreads the same way (#4166). The drag starts
-                // empty on a Shift press: a release with nothing spread is `mouseReleased`'s
-                // click on the hovered slot (Pickup, or QuickMove under Shift).
-                if !shift && !display && self.quick_craft_accepts(slot, ty, 0) {
-                    self.inv_drag = Some((ty, vec![slot]));
-                } else {
-                    self.inv_drag = Some((ty, Vec::new()));
-                }
-                return;
-            }
+        if slot.is_some_and(|slot| slot != 200) && self.carried.is_some() {
+            // `mouseClicked` starts a quick craft drag whenever the hand holds a stack,
+            // Shift or not: `mouseDragged` fills the slots the cursor crosses, so a
+            // Shift held over the drag spreads the same way (#4166). The drag starts
+            // empty (`setupQuickCrafting`): a release with nothing spread is `mouseReleased`'s
+            // click on the hovered slot (Pickup, or QuickMove under Shift).
+            self.inv_drag = Some((i32::from(right), Vec::new()));
+            return;
         }
         if self.creative_tab_open() {
             // CreativeModeInventoryScreen goes through the same mouseClicked:
@@ -266,13 +255,9 @@ impl Game<'_> {
         let Some((ty, slots)) = self.inv_drag.clone() else {
             return;
         };
-        let Some(r) = self.renderer.as_ref() else {
+        let Some(batch) = self.batch_for_size() else {
             return;
         };
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.settings.gui_scale_inputs(),
-        );
         if let Some(slot) = self.slot_at(&batch, self.cursor.input().0, self.cursor.input().1)
             && slot != 200
             && slot < Creative::DISPLAY
@@ -299,13 +284,9 @@ impl Game<'_> {
     /// mod moved (`set_screen_slot`) is never outside, as a Java screen that
     /// places slots outside its image widens `hasClickedOutside` over them.
     pub(super) fn inventory_target(&self) -> (Option<usize>, bool) {
-        let Some(r) = self.renderer.as_ref() else {
+        let Some(batch) = self.batch_for_size() else {
             return (None, false);
         };
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.settings.gui_scale_inputs(),
-        );
         let cursor = self.cursor.input();
         let slot = self.slot_at(&batch, cursor.0, cursor.1);
         let moved = slot.is_some_and(|slot| self.moved_slot(slot).is_some());
@@ -547,11 +528,7 @@ impl Game<'_> {
                 self.click_open_inventory(Some(slot), 2, input);
             }
             (None, _) if !was_crafting && self.inv_clicks.quick_crafting().is_some() => {
-                // Item tab display slots take no drags.
-                let first = slot.filter(|&s| {
-                    s != 200 && s < Creative::DISPLAY && self.quick_craft_accepts(s, 2, 0)
-                });
-                self.inv_drag = Some((2, first.into_iter().collect()));
+                self.inv_drag = Some((2, Vec::new()));
             }
             _ => {}
         }
@@ -607,5 +584,53 @@ impl Game<'_> {
         if let Some(key) = self.container {
             self.container_changed(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::native_entity_refs::tests::with_client_game;
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_press_with_a_held_stack_drags_nothing_until_the_mouse_moves() {
+        with_client_game(|game| {
+            let stone = |count| Some(ItemStack::new("minecraft:stone", count));
+            game.screen = Screen::Inventory;
+            game.recipe_ui.test_viewport = Some([640, 480]);
+            let point_at = |game: &mut Game<'_>, slot| {
+                let batch = game.batch_for_size().unwrap();
+                let ((ox, oy), (x, y)) = (game.inventory_origin(&batch), game.slot_position(slot));
+                game.cursor = (ox + x + 8.0, oy + y + 8.0).into();
+            };
+
+            // Shift comes after the press: the slot's stack moves, the held one stays in hand.
+            (game.inventory[9], game.carried) = (stone(3), stone(5));
+            point_at(game, 9);
+            game.inventory_press(false);
+            game.press_modifier_key(KeyCode::ShiftLeft, true);
+            game.inventory_mouse_release(false);
+            game.press_modifier_key(KeyCode::ShiftLeft, false);
+            assert_eq!((&game.inventory[9], &game.carried), (&None, &stone(5)));
+            assert_eq!(game.inventory[0], stone(3));
+
+            // A drag inside one slot leaves its stack drawn as it is; a second slot shows both shares.
+            game.inventory[10] = stone(3);
+            point_at(game, 10);
+            game.inventory_press(false);
+            game.inventory_drag_move();
+            assert!(game.drag_view().is_none());
+            point_at(game, 11);
+            game.inventory_drag_move();
+            let DragView { slots, left } = game.drag_view().unwrap();
+            assert_eq!((slots[&10], slots[&11], left), ((5, false), (2, false), 1));
+            game.inventory_mouse_release(false);
+            assert_eq!(
+                (&game.inventory[10], &game.inventory[11]),
+                (&stone(5), &stone(2))
+            );
+            assert_eq!(game.carried, stone(1));
+        });
     }
 }

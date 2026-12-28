@@ -118,10 +118,10 @@ fn empty_slot_icon_draws_at_16x16_only_when_slot_is_empty_and_refuses_unknown_sp
         // Quick-craft preview over an empty slot suppresses the empty-slot icon.
         game.carried = Some(ItemStack::new("minecraft:stone", 2));
         let mut preview_slots = HashMap::new();
-        preview_slots.insert(300, Some((1, false)));
+        preview_slots.insert(300, (1, false));
         let mut drag = crate::game::DragView {
             slots: preview_slots,
-            left: Some(1),
+            left: 1,
         };
         let mut drag_batch = horizon_client::hud::HudBatch::scratch([640, 480]);
         game.draw_slot_item(&mut drag_batch, Some(&drag), 300, &None, 60.0, 54.0);
@@ -130,20 +130,10 @@ fn empty_slot_icon_draws_at_16x16_only_when_slot_is_empty_and_refuses_unknown_sp
             "quick-craft preview must suppress icon"
         );
 
-        drag.slots.insert(300, Some((0, false)));
+        drag.slots.insert(300, (0, false));
         let mut zero = horizon_client::hud::HudBatch::scratch([640, 480]);
         game.draw_slot_item(&mut zero, Some(&drag), 300, &None, 60.0, 54.0);
         assert!(batch_has_sprite_quad(&zero, rect, 60.0, 54.0, 16.0, 16.0));
-
-        // A filled slot hidden as a single-slot drag's only slot draws
-        // neither its item nor the empty-slot icon.
-        drag.slots.insert(300, None);
-        let mut hidden_batch = horizon_client::hud::HudBatch::scratch([640, 480]);
-        game.draw_slot_item(&mut hidden_batch, Some(&drag), 300, &stack, 60.0, 54.0);
-        assert!(
-            !batch_has_sprite_quad(&hidden_batch, rect, 60.0, 54.0, 16.0, 16.0),
-            "filled slot hidden by the drag must not draw icon"
-        );
 
         // Only the equipment slots the screen places are on it.
         for (equipment, shown) in [

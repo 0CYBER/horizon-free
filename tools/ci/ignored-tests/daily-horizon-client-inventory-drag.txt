@@ -1,0 +1,2 @@
+# A press with a held stack starts an empty drag, and a drag over one slot hides nothing (#30360).
+horizon-client game::inventory_input::tests::a_press_with_a_held_stack_drags_nothing_until_the_mouse_moves lib daily resources

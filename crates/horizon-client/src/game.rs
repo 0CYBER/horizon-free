@@ -963,10 +963,10 @@ pub struct PackResources {
 }
 
 /// A quick craft drag as the screen draws it: each dragged slot's count and
-/// whether the slot caps it (None: hidden), and what stays in hand.
+/// whether the slot caps it, and what stays in hand.
 struct DragView {
-    slots: HashMap<usize, Option<(u32, bool)>>,
-    left: Option<u32>,
+    slots: HashMap<usize, (u32, bool)>,
+    left: u32,
 }
 fn equipment_modifier_applies(group: &str, slot: &str) -> bool {
     group == slot

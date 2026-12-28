@@ -39,11 +39,9 @@ impl Game<'_> {
     }
     /// `extractSlot` of slot `slot` holding `stack` at (x, y): during a quick
     /// craft drag a dragged slot shows what it would hold over a white
-    /// highlight (its count yellow when the slot caps it), and hides while
-    /// it is the drag's only slot. The mod screen's empty-slot icon shows
-    /// only when nothing displays in the slot and the slot itself is empty:
-    /// a preview of zero items still shows it, a filled slot hidden by the
-    /// drag does not.
+    /// highlight (its count yellow when the slot caps it). The mod screen's
+    /// empty-slot icon shows only when nothing displays in the slot and the
+    /// slot itself is empty: a preview of zero items still shows it.
     pub(super) fn draw_slot_item(
         &self,
         batch: &mut HudBatch,
@@ -55,8 +53,8 @@ impl Game<'_> {
     ) {
         let carried;
         let (shown, capped) = match drag.and_then(|d| d.slots.get(&slot)) {
-            Some(None | Some((0, _))) => (None, false),
-            Some(Some((count, capped))) => {
+            Some((0, _)) => (None, false),
+            Some((count, capped)) => {
                 batch.fill(&self.gui.atlas, x, y, 16.0, 16.0, rgba(255, 255, 255, 128));
                 carried = self
                     .carried
@@ -82,7 +80,7 @@ impl Game<'_> {
         let Some(mut stack) = self.carried.clone() else {
             return;
         };
-        if let Some(left) = self.drag_view().and_then(|d| d.left) {
+        if let Some(DragView { left, .. }) = self.drag_view() {
             if left == 0 {
                 return;
             }
@@ -92,27 +90,19 @@ impl Game<'_> {
         self.draw_item_icon(batch, &stack, x, y, -1, true);
         self.draw_item_decorations(batch, &stack, x, y, None);
     }
-    /// The quick craft drag in progress, as the menu engine previews it.
+    /// The quick craft drag in progress, as the menu engine previews it. A drag over a single slot
+    /// shows nothing (`updateQuickCrafting`).
     pub(super) fn drag_view(&mut self) -> Option<DragView> {
         let (ty, slots) = self.inv_drag.clone()?;
         let mut view = None;
         self.menu_session(|menu, env, to_menu| {
             let menu_slots: Option<Vec<usize>> = slots.iter().map(|&g| to_menu(g)).collect();
-            let shown = match menu.quick_craft_preview(env, ty, &menu_slots?) {
-                Some((shown, left)) => {
-                    let slots = slots.iter().copied().zip(shown).collect();
-                    DragView {
-                        slots,
-                        left: Some(left),
-                    }
-                }
-                // A single dragged slot is hidden.
-                None => DragView {
-                    slots: slots.iter().map(|&g| (g, None)).collect(),
-                    left: None,
-                },
-            };
-            view = Some(shown);
+            let (shown, left) = menu.quick_craft_preview(env, ty, &menu_slots?)?;
+            let shown = slots.iter().zip(shown);
+            view = Some(DragView {
+                slots: shown.filter_map(|(&g, s)| Some((g, s?))).collect(),
+                left,
+            });
             Some(false)
         });
         view

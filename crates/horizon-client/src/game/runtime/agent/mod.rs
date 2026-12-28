@@ -1108,13 +1108,14 @@ impl Game<'_> {
         let device_id = DeviceId::dummy();
         for (i, &(x, y)) in points.iter().enumerate() {
             let position = metrics.window_position((x, y));
+            let moved = WindowEvent::CursorMoved {
+                device_id,
+                position,
+            };
             self.handle_window_event(
                 event_loop,
                 id,
-                WindowEvent::CursorMoved {
-                    device_id,
-                    position,
-                },
+                moved.clone(),
                 super::input_trace::InputOrigin::Agent,
             );
             if i == 0 {
@@ -1128,6 +1129,15 @@ impl Game<'_> {
                     },
                     super::input_trace::InputOrigin::Agent,
                 );
+                // A hand's drag also moves over what it pressed: that takes the first slot.
+                if points.len() > 1 {
+                    self.handle_window_event(
+                        event_loop,
+                        id,
+                        moved,
+                        super::input_trace::InputOrigin::Agent,
+                    );
+                }
             }
         }
         self.handle_window_event(
