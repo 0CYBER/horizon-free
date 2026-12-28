@@ -12,7 +12,7 @@ use super::nether_portal::{Exit, ExitSearch, PLAYER_DELAY, Plan};
 use super::persist::OffLevel;
 use super::respawn_anchor::RespawnConfig;
 use super::respawn_position::Respawn;
-use super::{Dim, Game, Mob, boats, lan::LanHost, minecarts};
+use super::{Dim, Game, Mob, boats, minecarts};
 use horizon_client::{lan::hub::TickCtx, world_spawn::PlayerSpawnFinder};
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_protocol::packets::play::{self, Clientbound as C};
@@ -197,16 +197,6 @@ macro_rules! server_ctx {
 
 /// The vehicle `id` leaves the level it is in, at the point its rider
 /// arrives. It keeps its entity id, so the ride is never broken.
-/// A guest leaving for another level leaves its fishing hook behind in the
-/// old one, where vanilla's hook stays until its distance check ends it. A
-/// guest's hook lives on the guest here, so it ends now: it must not act on
-/// the blocks of the level the guest arrives in.
-fn drop_hook(host: &mut LanHost, conn: u32) {
-    if let Some(play) = host.play.get_mut(&conn) {
-        play.hook.discard();
-    }
-}
-
 fn take_vehicle<
     T: Rideable
         + horizon_client::join_seq::Joined
@@ -907,10 +897,11 @@ impl Game<'_> {
                     return;
                 };
                 let _ = (host.hub.guests).update_connection(conn, |g| g.won_game = false);
-                // The new `ServerPlayer` keeps no item cooldown (`restoreFrom` copies none).
+                // The new `ServerPlayer` keeps no item cooldown and no fishing hook (`restoreFrom` copies neither).
                 if let Some(play) = host.play.get_mut(&conn) {
                     play.respawn_requested = false;
                     play.forget_item_cooldowns();
+                    play.hook.discard();
                 }
                 // PlayerList.respawn(keepAllPlayerData = true), CHANGED_DIMENSION:
                 // PlayerEvent.Clone with `wasDeath` false.
@@ -1317,9 +1308,6 @@ impl Game<'_> {
         let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn) else {
             return;
         };
-        if target != self.dim {
-            drop_hook(host, conn);
-        }
         let g = &host.hub.guests[i];
         let from = Vec3::new(g.position[0], g.position[1], g.position[2]);
         let yaw = g.yaw;
@@ -2346,12 +2334,6 @@ impl Game<'_> {
             // `Hub::wake` sends, so a command into another level wakes them too.
             if host.hub.guests[i].bed.is_some() {
                 self.wake_guest(i, true, true);
-            }
-            let Some(host) = self.lan.as_mut() else {
-                return;
-            };
-            if t.dim != source {
-                drop_hook(host, t.conn);
             }
             if let Err(e) = self.enter_level(t.dim) {
                 log::error!("could not open {}: {e}", t.dim.id());

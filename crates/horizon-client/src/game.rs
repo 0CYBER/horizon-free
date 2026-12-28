@@ -3564,9 +3564,8 @@ impl Game<'_> {
             .map(|p| [p.position.x, p.position.y, p.position.z])
             .chain(guest_fire)
             .collect();
-        let mut trigger_hooks: Vec<(Aabb, bool)> = self
-            .hook
-            .iter()
+        let mut trigger_hooks: Vec<(Aabb, bool)> = fishing::hook_in(&self.hook, self.dim)
+            .into_iter()
             .map(|h| (h.bounds(), h.applies_block_effects()))
             .collect();
         trigger_hooks.extend(guest_hooks);

@@ -2189,6 +2189,10 @@ impl Game<'_> {
             else {
                 continue;
             };
+            // The hook would leave this ground with its owner, and no region could end it there.
+            if let Some(play) = self.lan.as_mut().and_then(|h| h.play.get_mut(&conn)) {
+                play.hook.discard();
+            }
             let Some(kit) = self.take_player_kit(conn, dim) else {
                 continue;
             };

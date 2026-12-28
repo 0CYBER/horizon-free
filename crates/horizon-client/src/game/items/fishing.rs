@@ -24,6 +24,18 @@ use horizon_protocol::entity_data::{Value, serializer};
 #[path = "fishing/impact.rs"]
 mod impact;
 
+/// The slot follows the angler through guest turns. Its resident owner stays
+/// in the level where the hook was cast, until the slot is emptied.
+pub(super) fn hook_in(
+    slot: &horizon_client::join_seq::ResidentSlot<Hook>,
+    dim: super::Dim,
+) -> Option<&Hook> {
+    let hook = slot.as_ref()?;
+    slot.resident_location()
+        .is_none_or(|at| at.owner.dimension == dim.key())
+        .then_some(hook)
+}
+
 /// The table a catch rolls where no mod's fishing medium names one.
 const FISHING_TABLE: &str = "minecraft:gameplay/fishing";
 
@@ -823,15 +835,47 @@ impl Game<'_> {
     }
     /// `FishingHook.retrieve`: the rod damage it costs.
     fn retrieve_hook(&mut self, rod: &ItemStack) -> u32 {
+        let level = self.hook.resident_location().map(|at| at.owner.dimension);
         let Some(mut hook) = self.hook.extract() else {
             return 0;
         };
         let (id, join) = (hook.id, hook.join);
-        let damage = self.retrieve_hook_extracted(rod, &mut hook);
+        // A frozen hook can be reeled in from anywhere. shouldStopFishing
+        // still discards an out-of-range catch without loot or rod damage.
+        let damage = if self.fishing_owner(&hook).is_none() {
+            0
+        } else if let Some(key) = level.filter(|&key| key != self.dim.key()) {
+            let origin = self
+                .levels
+                .parked
+                .keys()
+                .copied()
+                .find(|dim| dim.key() == key);
+            origin
+                .and_then(|dim| {
+                    self.in_guest_level(dim.id().into(), |game, home| {
+                        // The list holds the players of the owner's level.
+                        let targets = std::mem::take(&mut game.creatures.hook_targets);
+                        game.refresh_hook_targets();
+                        let damage = game.retrieve_hook_extracted(rod, &mut hook, home);
+                        game.creatures.hook_targets = targets;
+                        Some(damage)
+                    })
+                })
+                .unwrap_or(0)
+        } else {
+            self.retrieve_hook_extracted(rod, &mut hook, self.dim)
+        };
         self.hook.retire_extracted(id, join);
         damage
     }
-    fn retrieve_hook_extracted(&mut self, rod: &ItemStack, hook: &mut Hook) -> u32 {
+    /// Runs in the hook's level. `home` is the owner's.
+    fn retrieve_hook_extracted(
+        &mut self,
+        rod: &ItemStack,
+        hook: &mut Hook,
+        home: super::Dim,
+    ) -> u32 {
         let Some(p) = self.player.as_ref() else {
             return 0;
         };
@@ -975,7 +1019,16 @@ impl Game<'_> {
                 let xp = hook.random.next_int_bound(6).unwrap_or(0) as u32 + 1;
                 // Vanilla constructs a single orb directly; ExperienceOrb.award
                 // would split it and draw a merge id from the level random.
-                self.add_orb([owner.x, owner.y + 0.5, owner.z + 0.5], xp);
+                // The catch spawns by the hook, but the orb is in owner.level().
+                let pos = [owner.x, owner.y + 0.5, owner.z + 0.5];
+                if home != self.dim {
+                    self.in_guest_level(home.id().into(), |game, _| {
+                        game.add_orb(pos, xp);
+                        Some(())
+                    });
+                } else {
+                    self.add_orb(pos, xp);
+                }
                 let fishes = self.res.items().item_tags.get("minecraft:fishes");
                 if item.is_some_and(|item| fishes.is_some_and(|tag| tag.contains(&*item.item))) {
                     self.award_custom_stat("fish_caught", 1);
@@ -1198,8 +1251,52 @@ impl Game<'_> {
             force: false,
         });
     }
-    /// `FishingHook.tick`.
+    fn fishing_owner(&self, hook: &Hook) -> Option<Vec3> {
+        let player = self.player.as_ref()?;
+        (!player.health.dead_or_dying()
+            && !self.spectator()
+            && hook.position.distance_squared(player.position) <= 1024.0)
+            .then_some(player.position)
+    }
+
+    /// The guest turn handles a hook in its owner's level. A cast left
+    /// behind gets its turn with the original level's entities instead.
     pub(super) fn tick_fishing(&mut self) {
+        if self.lan_acting.is_none()
+            && let Some(host) = &self.lan
+        {
+            let away: Vec<_> = host
+                .hub
+                .guests
+                .iter()
+                .filter(|g| g.dimension != self.dim.id())
+                .filter_map(|g| {
+                    let hook = hook_in(&host.play.get(&g.conn)?.hook, self.dim)?;
+                    self.hook_ticks(hook).then_some(g.conn)
+                })
+                .collect();
+            if !away.is_empty() {
+                self.refresh_hook_targets();
+            }
+            for conn in away {
+                self.as_guest(conn, |game| game.tick_owned_hook());
+            }
+        }
+        self.tick_owned_hook();
+    }
+
+    fn hook_ticks(&self, hook: &Hook) -> bool {
+        self.tickets.levels().entity_ticking_at(
+            hook.position.x.floor() as i32,
+            hook.position.z.floor() as i32,
+        )
+    }
+
+    /// `FishingHook.tick`. Even the owner checks wait for entity ticks.
+    fn tick_owned_hook(&mut self) {
+        if !hook_in(&self.hook, self.dim).is_some_and(|h| self.hook_ticks(h)) {
+            return;
+        }
         let Some(hook) = self.hook.extract() else {
             return;
         };
@@ -1216,12 +1313,8 @@ impl Game<'_> {
     }
     fn tick_fishing_extracted(&mut self, mut h: Hook) -> Option<Hook> {
         h.needs_sync = false;
-        let owner = self.player.as_ref().map(|p| p.position)?;
-        // shouldStopFishing: a rod in either hand, within 32 blocks.
-        let d2 = (h.position.x - owner.x).powi(2)
-            + (h.position.y - owner.y).powi(2)
-            + (h.position.z - owner.z).powi(2);
-        if !self.holds_rod() || d2 > 1024.0 {
+        let owner = self.fishing_owner(&h)?;
+        if !self.holds_rod() {
             return None;
         }
         h.tick_count += 1;
@@ -1886,17 +1979,17 @@ impl Game<'_> {
         &self,
     ) -> impl Iterator<Item = (&Hook, super::commands::Target)> {
         use super::commands::Target;
-        let own = self.hook.iter().map(|hook| (hook, Target::Player));
+        let own = hook_in(&self.hook, self.dim)
+            .into_iter()
+            .map(|hook| (hook, Target::Player));
         let guests = self.lan.iter().flat_map(|host| {
             host.hub
                 .guests
                 .iter()
                 .filter(|g| {
-                    host.hub.here(g)
-                        && self.lan_acting != Some(g.conn)
-                        && !self.lan_guest_swaps.contains(&g.conn)
+                    self.lan_acting != Some(g.conn) && !self.lan_guest_swaps.contains(&g.conn)
                 })
-                .filter_map(|g| Some((host.play.get(&g.conn)?.hook.as_ref()?, g.conn)))
+                .filter_map(|g| Some((hook_in(&host.play.get(&g.conn)?.hook, self.dim)?, g.conn)))
                 .map(|(hook, conn)| (hook, Target::Guest(conn)))
         });
         own.chain(guests)
@@ -2285,13 +2378,43 @@ impl Hook {
 }
 
 impl Game<'_> {
+    /// Fishing hooks are never saved. Unloading the chunk clears the
+    /// owner's line even if the owner is playing in a different level.
+    pub(super) fn unload_fishing_hooks(
+        &mut self,
+        chunks: &[std::sync::Arc<horizon_client::chunk::Chunk>],
+    ) {
+        if chunks.is_empty() {
+            return;
+        }
+        let discard = |slot: &mut horizon_client::join_seq::ResidentSlot<Hook>| {
+            if let Some(hook) = hook_in(slot, self.dim) {
+                let x = hook.position.x.floor() as i32 >> 4;
+                let z = hook.position.z.floor() as i32 >> 4;
+                if chunks.iter().any(|c| c.x == x && c.z == z) {
+                    slot.discard();
+                }
+            }
+        };
+        discard(&mut self.hook);
+        if let Some(host) = &mut self.lan {
+            for play in host.play.values_mut() {
+                discard(&mut play.hook);
+            }
+        }
+    }
+
     /// The hooks guests track: each player's in the level.
     pub(super) fn lan_hook_states(&self, out: &mut States) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
-        for g in host.hub.guests.iter().filter(|g| host.hub.here(g)) {
-            if let Some(h) = host.play.get(&g.conn).and_then(|p| p.hook.as_ref()) {
+        for g in &host.hub.guests {
+            if let Some(h) = host
+                .play
+                .get(&g.conn)
+                .and_then(|p| hook_in(&p.hook, self.dim))
+            {
                 h.track(g.entity_id, out);
             }
         }

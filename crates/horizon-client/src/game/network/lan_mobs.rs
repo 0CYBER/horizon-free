@@ -732,7 +732,19 @@ impl Game<'_> {
         let mut hooks = Vec::new();
         let mut containers = Vec::new();
         for g in host.hub.guests.simulation_iter() {
-            if !host.hub.here(g) || g.spectator() || self.staff_vanished(g.uuid) {
+            if self.staff_vanished(g.uuid) {
+                continue;
+            }
+            if !g.dead
+                && !self.lan_guest_swaps.contains(&g.conn)
+                && let Some(hook) = host
+                    .play
+                    .get(&g.conn)
+                    .and_then(|play| super::fishing::hook_in(&play.hook, self.dim))
+            {
+                hooks.push((hook.bounds(), hook.applies_block_effects()));
+            }
+            if !host.hub.here(g) || g.spectator() {
                 continue;
             }
             fire.push(g.position);
@@ -740,12 +752,6 @@ impl Game<'_> {
                 let b = guest_bounds(g);
                 let (lo, hi) = (b.min_position(), b.max_position());
                 boxes.push(([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]));
-            }
-            if g.loaded
-                && !g.dead
-                && let Some(hook) = host.play.get(&g.conn).and_then(|play| play.hook.as_ref())
-            {
-                hooks.push((hook.bounds(), hook.applies_block_effects()));
             }
             if let Some(pos) = g.menu.as_ref().and_then(|m| m.pos) {
                 containers.push(pos);

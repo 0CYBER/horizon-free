@@ -3591,6 +3591,7 @@ impl Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        self.unload_fishing_hooks(unloaded);
         let dimension = self.dim.id();
         if let Some(host) = self.lan.as_mut() {
             host.hub

@@ -283,7 +283,8 @@ impl Game<'_> {
                     touch(crystal.bounds());
                 }
                 for &(bounds, applies) in &level.trigger_hooks {
-                    if applies {
+                    let at = bounds.center();
+                    if applies && entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
                         touch(bounds);
                     }
                 }

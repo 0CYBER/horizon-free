@@ -1,0 +1,3 @@
+horizon-client game::server_travel::changed_dimension_tests::fishing_trip_checks_distance_only_in_entity_ticking_chunks lib daily resources
+horizon-client game::server_travel::changed_dimension_tests::fishing_trip_keeps_the_plate_pressed_until_the_owner_returns_and_reels_in lib daily resources
+horizon-client game::server_travel::changed_dimension_tests::fishing_trip_within_the_level_leaves_a_lazy_hook_until_unload lib daily resources

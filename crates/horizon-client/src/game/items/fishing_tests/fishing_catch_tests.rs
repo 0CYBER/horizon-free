@@ -150,7 +150,11 @@ fn run_with(
             let stat = |game: &Game<'_>| game.stats.get("custom", "minecraft:fish_caught");
             let before_stat = stat(game);
             let damage = mod_platform::testing::with_mods(mods, || {
-                game.retrieve_hook_extracted(&ItemStack::new("minecraft:fishing_rod", 1), &mut hook)
+                game.retrieve_hook_extracted(
+                    &ItemStack::new("minecraft:fishing_rod", 1),
+                    &mut hook,
+                    game.dim,
+                )
             });
             result = Some((
                 game.dropped
@@ -428,8 +432,11 @@ fn reeling_in_a_hooked_dropped_item_tests_its_stack() {
                 base: Default::default(),
                 random: EntityRandom::own(LegacyRandom::new(42)),
             };
-            let damage = game
-                .retrieve_hook_extracted(&ItemStack::new("minecraft:fishing_rod", 1), &mut hook);
+            let damage = game.retrieve_hook_extracted(
+                &ItemStack::new("minecraft:fishing_rod", 1),
+                &mut hook,
+                game.dim,
+            );
             assert_eq!(damage, 3, "`hookedIn instanceof ItemEntity ? 3 : 5`");
             let has = |c: &str| game.adv.progress.has("test:fishy", c);
             assert!(has("cod"), "the hooked item's stack meets `item`");
@@ -476,7 +483,7 @@ fn a_catch_asks_the_levels_weather_and_time() {
             game.world.day_time = time;
             let before = game.dropped.len();
             let rod = ItemStack::new("minecraft:fishing_rod", 1);
-            game.retrieve_hook_extracted(&rod, &mut biting_hook());
+            game.retrieve_hook_extracted(&rod, &mut biting_hook(), game.dim);
             game.dropped
                 .iter()
                 .skip(before)

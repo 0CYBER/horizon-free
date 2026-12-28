@@ -1,6 +1,6 @@
 //! `player_changed_dimension` is heard on every logical server: the integrated server that runs
 //! single player and the LAN world opened from it, and a dedicated server (arismoko/horizon#3250).
-//! All three tests are daily resource tests registered in `daily-horizon-client.txt`.
+//! The fishing tests also exercise the casting level through real player travel.
 use super::Dim;
 use crate::game::{
     Game, execution_role::ExecutionRole, lan::LanSettings, lan_actions::GuestCommand,
@@ -110,6 +110,9 @@ fn with_server(role: ExecutionRole, test: impl FnOnce(&mut Game<'_>)) {
 fn light(game: &mut Game<'_>, cx: i32, cz: i32) {
     for x in cx - 2..=cx + 2 {
         for z in cz - 2..=cz + 2 {
+            if game.streaming.is_lit(x, z) {
+                continue;
+            }
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(x, z));
         }
@@ -246,4 +249,143 @@ fn an_end_gateway_jump_within_the_level_is_not_heard_on_any_server() {
             assert!(heard.lock().unwrap().is_empty(), "{role:?}: {heard:?}");
         });
     }
+}
+
+fn hook_on_plate(game: &mut Game<'_>) {
+    game.world
+        .chunks
+        .mutate_chunk((0, 0), |chunk| Arc::make_mut(chunk).lit = true)
+        .unwrap();
+    let registry = game.pack.assets.registry;
+    let stone = registry.default_state("minecraft:stone").unwrap();
+    let plate = registry
+        .default_state("minecraft:oak_pressure_plate")
+        .unwrap();
+    game.world.set(8, 63, 8, stone).unwrap();
+    game.world.set(8, 64, 8, plate).unwrap();
+    game.as_guest(CONN, |g| {
+        g.inventory[0] = Some(horizon_client::items::ItemStack::new(
+            "minecraft:fishing_rod",
+            1,
+        ));
+        g.install_fishing_hook(crate::game::fishing::Hook::remote(
+            501,
+            Vec3::new(8.5, 64.0, 8.5),
+            [1, 2, 3, 4],
+        ));
+    })
+    .unwrap();
+    game.update_chunk_tickets();
+    game.tick_blocks().unwrap();
+    check_plate(game, true);
+}
+
+fn check_plate(game: &mut Game<'_>, pressed: bool) {
+    game.world.game_time += 21;
+    game.tick_scheduled().unwrap();
+    let state = game
+        .pack
+        .assets
+        .registry
+        .state(game.world.block(8, 64, 8))
+        .unwrap();
+    assert_eq!(state.properties["powered"], pressed.to_string());
+}
+
+fn use_rod(game: &mut Game<'_>) {
+    game.as_guest(CONN, |g| {
+        let rod = g.held().unwrap().clone();
+        assert!(g.use_fishing_rod(&rod));
+    })
+    .unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
+fn fishing_trip_keeps_the_plate_pressed_until_the_owner_returns_and_reels_in() {
+    for role in SERVERS {
+        with_server(role, |game| {
+            hook_on_plate(game);
+            game.tickets.add_ender_pearl((0, 0));
+            run_as_player(
+                game,
+                role,
+                "execute in minecraft:the_nether run tp @s 0 64 0",
+            );
+            finish_trip(game, Dim::Nether);
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(8, 8));
+            game.tick_fishing();
+            assert_eq!(game.fishing_hooks_here().count(), 1);
+            check_plate(game, true);
+            game.enter_level(Dim::Nether).unwrap();
+            run_as_player(
+                game,
+                role,
+                "execute in minecraft:overworld run tp @s 3 64 5",
+            );
+            finish_trip(game, Dim::Overworld);
+            game.enter_level(Dim::Overworld).unwrap();
+            check_plate(game, true);
+            use_rod(game);
+            check_plate(game, false);
+        });
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn fishing_trip_checks_distance_only_in_entity_ticking_chunks() {
+    for pearl in [(1, 0), (0, 0)] {
+        let role = ExecutionRole::DedicatedServer;
+        with_server(role, |game| {
+            hook_on_plate(game);
+            game.tickets.add_ender_pearl(pearl);
+            run_as_player(
+                game,
+                role,
+                "execute in minecraft:the_nether run tp @s 300 64 0",
+            );
+            finish_trip(game, Dim::Nether);
+            game.update_chunk_tickets();
+            assert!(game.block_ticking_at(8, 8));
+            let ticking = pearl == (0, 0);
+            assert_eq!(game.entity_ticking_area()(8, 8), ticking);
+            game.tick_fishing();
+            assert_eq!(game.fishing_hooks_here().count(), usize::from(!ticking));
+            check_plate(game, !ticking);
+            game.enter_level(Dim::Nether).unwrap();
+            use_rod(game);
+            assert_eq!(game.fishing_hooks_here().count(), usize::from(ticking));
+            game.enter_level(Dim::Overworld).unwrap();
+            check_plate(game, false);
+        });
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn fishing_trip_within_the_level_leaves_a_lazy_hook_until_unload() {
+    let role = ExecutionRole::DedicatedServer;
+    with_server(role, |game| {
+        hook_on_plate(game);
+        game.tickets.add_ender_pearl((1, 0));
+        light(game, 18, 0);
+        game.settings.simulation_distance = 2;
+        run_as_player(game, role, "tp @s 300 64 0");
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(CONN, |g| g.release_tickets())
+            .unwrap();
+        game.update_chunk_tickets();
+        assert!(!game.entity_ticking_area()(8, 8));
+        game.as_guest(CONN, |g| g.tick_fishing()).unwrap();
+        check_plate(game, true);
+        let chunk = game.world.chunks.get(&(0, 0)).unwrap().clone();
+        game.native_chunks_unloaded(&[chunk]);
+        use_rod(game);
+        assert!(game.fishing_hooks_here().any(|(h, _)| h.position.x > 290.0));
+    });
 }
