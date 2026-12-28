@@ -25,7 +25,15 @@ finish_apt() {
   echo "::endgroup::"
   return "$status"
 }
-if [ "${HOSTED:-false}" = true ] && [ $# -gt 0 ]; then
+# A pre-provisioned runner needs no package index update. Require every
+# requested package to be configured. Missing dpkg or a partial install
+# takes the existing bounded update and install path.
+provisioned() {
+  local states
+  states=$(dpkg-query -W -f='${db:Status-Status}\n' -- "$@" 2>/dev/null) || return 1
+  [ "$(grep -cx installed <<< "$states")" -eq "$#" ]
+}
+if [ "${HOSTED:-false}" = true ] && [ $# -gt 0 ] && ! provisioned "$@"; then
   log=$(mktemp)
   apt_get() {
     local status=0

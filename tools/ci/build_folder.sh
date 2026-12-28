@@ -7,12 +7,19 @@
 # (old toolchains' and dependencies' builds pile up, as on the checks runners).
 set -euo pipefail
 dir=${1:?usage: tools/ci/build_folder.sh DIR}
-max=${MAX_TARGET_GB:-50}
+# The test job prunes obsolete build products before saving. Give readers of
+# a disk just over the old limit room to use it until that writer finishes.
+limit=50
+if [ "${TRIM_TEST_DISK:-0}" = 1 ]; then
+  limit=70
+fi
+max=${MAX_TARGET_GB:-$limit}
 if mountpoint -q "$dir"; then
   used=$(df --block-size=1G --output=used "$dir" | tail -n 1 | tr -d ' ')
   echo "Build folder: ${used} GB used"
-  if [ "$used" -gt "$max" ]; then
-    echo "Over $max GB: emptied, this job builds from scratch"
+  available=$(df --block-size=1G --output=avail "$dir" | tail -n 1 | tr -d ' ')
+  if [ "$used" -gt "$max" ] || { [ "$used" -gt 50 ] && [ "$available" -lt 18 ]; }; then
+    echo "Build disk limit or low free space: emptied, this job builds from scratch"
     find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   fi
 else

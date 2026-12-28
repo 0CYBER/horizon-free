@@ -550,6 +550,7 @@ jobs:
         # the setting is part of each workspace crate's build hash.
         env:
           BUILD_INCREMENTAL: "0"
+          TRIM_TEST_DISK: "1"
         run: tools/ci/build_folder.sh ~/horizon-target
       # The mold linker, Blacksmith's runners only (installed above): linking the test binaries was a large part of this
       # job. Rust uses its own lld on x86_64 Linux by default; -linker-features=-lld turns that off so mold's
@@ -575,12 +576,11 @@ jobs:
           TIMINGS: ${{ github.ref == 'refs/heads/main' && '--timings' || '' }}
         run: |
           # A commit the queue already tested is only built, with the same arguments, so the build folder keeps main's build.
-          if [ "$TESTED" = true ]; then
-            cargo +stable test --locked --workspace --lib --bins --tests --no-run $TIMINGS
-            exit 0
-          fi
           # Keep Cargo diagnostics on stderr without printing all artifact records to the CI log.
           cargo +stable test --locked --workspace --lib --bins --tests --no-run $TIMINGS --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-messages.json"
+          if [ "$TESTED" = true ]; then
+            exit 0
+          fi
           # The build is done and Cargo holds no lock while tests run, so the three test phases share the 16 cores
           # (the build leaves them ~70% idle, and one binary at a time left them idle again: horizon-world's unit
           # tests alone ran 48 s with the other binaries waiting). The unit and integration binaries run 4 at a time
@@ -612,6 +612,9 @@ jobs:
             fi
           done
           exit $status
+      - name: Trim obsolete test products before saving a large disk
+        if: success() && startsWith(runner.name, 'blacksmith-') && env.SAVE_BUILD_DISK == 'true'
+        run: python3 tools/ci/prune_test_build.py "$CARGO_TARGET_DIR" "$RUNNER_TEMP/cargo-messages.json"
       # This patched dependency is excluded from the workspace, so --workspace misses its own tests.
       - name: Test vendored wgpu-hal
         id: wgpu_hal

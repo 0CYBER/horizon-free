@@ -124,7 +124,11 @@ Each Linux Rust job keeps its Cargo build folder between runs on a Blacksmith st
 (`tools/ci/build_folder.sh`): one disk per job, so jobs that ran side by side don't replace each other's build. A
 checkout dates every file now; the script gives each file whose Git object is the one the disk's last job saw that
 job's date back (`tools/ci/source_mtimes.py`), so Cargo rebuilds only what changed, and empties a disk past 50 GB
-(`MAX_TARGET_GB`). A failed or cancelled job leaves its disk as it found it. The jobs build with
+(`MAX_TARGET_GB`). The Rust test job instead trims superseded hashed products above 40 GiB after a successful
+workspace run on a writer, using Cargo's artifact list. Read-only runs benefit from that same disk. Its emergency
+reset is at 70 GiB or over 50 GiB with less than 18 GiB free. For a prebuilt Ubuntu runner image, install
+`libasound2-dev libudev-dev mold` before taking the image. The setup step checks package status and falls back
+to the bounded apt update and install if any are missing. A failed or cancelled job leaves its disk as it found it. The jobs build with
 incremental compilation on, except `verify-test` (`BUILD_INCREMENTAL=0`): its builds are mostly several merges
 behind the disk, where writing the incremental state cost more than reusing it saved (#27157). Testboxes mount its
 disk and build the same way. Only main's pushes and the merge queue

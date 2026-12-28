@@ -87,6 +87,8 @@ jobs:
       # dates differ from Git's index: refreshing the index after source_mtimes.py keeps main's dates on unchanged
       # files, which otherwise all look edited and the session rebuilds every workspace crate (454 s on 2026-12-10).
       - name: Build in it, rebuilding only what changed
+        env:
+          TRIM_TEST_DISK: "1"
         run: |
           # Main's dates, before build_folder.sh replaces them with this ref's: the `cargo` wrapper below restores them
           # once more over the tree the CLI syncs, which dates every file that differs from this ref now.

@@ -32,7 +32,7 @@ units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 version=2.338.0
 sha=af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
 ci=${CI_RUNNERS:-2} light=${LIGHT_RUNNERS:-12} cpus=${RUNNER_CPU_LIST:-4-7} jobs=${CI_JOBS:-4}
-packages="build-essential pkg-config git curl jq gh libasound2-dev libudev-dev libxkbcommon-x11-dev libwayland-dev
+packages="build-essential pkg-config git curl jq gh mold libasound2-dev libudev-dev libxkbcommon-x11-dev libwayland-dev
   libx11-xcb-dev libfontconfig-dev libvulkan-dev"
 
 runners() {

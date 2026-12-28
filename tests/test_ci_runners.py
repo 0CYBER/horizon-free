@@ -1351,6 +1351,7 @@ class InstallRustTests(unittest.TestCase):
     and either one's failure fails the step."""
 
     STAND_INS = {
+        "dpkg-query": 'printf "%b\\n" "$FAKE_INSTALLED"\n',
         "rustup": 'echo "rustup $*"\nexit "${FAKE_RUSTUP:-0}"\n',
         "sudo": 'echo "sudo $*"\nexec "$@"\n',
         "apt-get": 'echo "apt-get $*"\nsleep "${FAKE_APT_SLEEP:-0}"\nexit "${FAKE_APT:-0}"\n',
@@ -1373,6 +1374,14 @@ class InstallRustTests(unittest.TestCase):
                    "PATH": scratch + os.pathsep + os.environ["PATH"]}
             return subprocess.run([BASH, str(ROOT / "tools/ci/install_rust.sh"), *packages], env=env,
                                   capture_output=True, text=True, timeout=60)
+
+    def test_preinstalled_packages_still_install_the_toolchain(self):
+        result = self.install("libudev-dev", "mold", FAKE_INSTALLED="installed\\ninstalled")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("rustup toolchain install stable", result.stdout)
+        self.assertNotIn("apt-get", result.stdout)
+        partial = self.install("libudev-dev", "mold", FAKE_INSTALLED="installed\\nunpacked")
+        self.assertIn("apt-get install", partial.stdout)
 
     def test_both_succeed(self):
         result = self.install("libudev-dev", "mold")
