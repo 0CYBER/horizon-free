@@ -214,6 +214,44 @@ def blank_java(text):
     return "".join(out), strings
 
 
+def _decode_rust_string(raw, byte=False):
+    """Value of an ordinary (non-raw) Rust string literal's contents, escapes decoded.
+
+    Interning by value makes "a", "\\x61" and r"a" the same string while r"\\x61"
+    stays distinct. Invalid escapes, which Rust rejects, are kept verbatim so they
+    cannot alias a real value."""
+    if "\\" not in raw:
+        return raw
+    simple = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"'}
+    out, i, n = [], 0, len(raw)
+    while i < n:
+        if raw[i] != "\\" or i + 1 >= n:
+            out.append(raw[i])
+            i += 1
+            continue
+        e = raw[i + 1]
+        if e in simple:
+            out.append(simple[e])
+            i += 2
+        elif e == "x" and re.fullmatch(r"[0-9a-fA-F]{2}", raw[i + 2:i + 4]):
+            out.append(chr(int(raw[i + 2:i + 4], 16)))
+            i += 4
+        elif e == "u" and not byte and (m := re.match(r"u\{([0-9a-fA-F_]+)\}", raw[i + 1:])):
+            try:
+                out.append(chr(int(m.group(1).replace("_", ""), 16)))
+            except ValueError:
+                out.append(raw[i:i + 1 + m.end()])
+            i += 1 + m.end()
+        elif e == "\n":  # line continuation skips the newline and leading whitespace
+            i += 2
+            while i < n and raw[i] in " \t\r\n":
+                i += 1
+        else:
+            out.append(raw[i:i + 2])
+            i += 2
+    return "".join(out)
+
+
 def blank_rust(text):
     """Like blank_java for Rust: line and block comments (nested), strings, raw strings, char literals but
     not lifetimes. Also gives the comments as (line, text)."""
@@ -266,7 +304,7 @@ def blank_rust(text):
             j = start + 1
             while j < n and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1
-            strings.append((i, text[start + 1:j]))
+            strings.append((i, _decode_rust_string(text[start + 1:j], byte=c == "b")))
             for k in range(i, min(j + 1, n)):
                 if out[k] != "\n":
                     out[k] = " "
@@ -3082,8 +3120,356 @@ cov(); search();
 """
 
 
-MAP_DISABLED = re.compile(r"#\s*(!?)\s*\[\s*(?:test|cfg\s*\(\s*(?:test|false|any\s*\(\s*\))\s*,?\s*\))\s*\]")
 MAP_FN = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern)\s+)*fn\s+([A-Za-z_]\w*)")
+MAP_ATTR = re.compile(r"#\s*(!?)\s*\[")
+CFG_TOKEN = re.compile(r'[A-Za-z_]\w*|"(?:[^"\\]|\\.)*"|[(),=]')
+
+
+# Node visits allowed for one cfg satisfiability check. Real predicates are tiny;
+# the bound only stops pathological ones stalling map-check. Giving up keeps the
+# item, so an exhausted budget can never disable production code.
+_CFG_WORK_LIMIT = 300_000
+
+
+class _CfgBudgetExceeded(Exception):
+    pass
+
+
+def _parse_cfg_predicate(text):
+    """Parse a cfg predicate to ("atom", name) / ("all"|"any"|"not", [args]), or None.
+
+    Iterative, so neither deep nesting nor many flat atoms recurse; nesting past a
+    generous depth is rejected (and so keeps the item) rather than trusted."""
+    tokens, pos = [], 0
+    for m in CFG_TOKEN.finditer(text):
+        if text[pos:m.start()].strip():
+            return None
+        tokens.append(m.group())
+        pos = m.end()
+    if text[pos:].strip() or not tokens:
+        return None
+    root, stack, expect_operand, i = None, [], True, 0  # stack frames: [kind, args, state]
+
+    def complete(node):
+        nonlocal root, expect_operand
+        if stack:
+            stack[-1][1].append(node)
+            stack[-1][2] = "arg"
+        else:
+            root = node
+        expect_operand = False
+
+    while i < len(tokens):
+        tok = tokens[i]
+        if expect_operand:
+            if tok == ")":  # empty all()/any(), or a trailing comma: all(x,)
+                if not stack or (stack[-1][0] == "not" and len(stack[-1][1]) != 1):
+                    return None
+                kind, args, _ = stack.pop()
+                i += 1
+                complete((kind, args))
+            elif re.fullmatch(r"[A-Za-z_]\w*", tok):
+                i += 1
+                if i < len(tokens) and tokens[i] == "=":
+                    if i + 1 >= len(tokens) or not tokens[i + 1].startswith('"'):
+                        return None
+                    complete(("atom", f"{tok}={tokens[i + 1]}"))
+                    i += 2
+                elif i < len(tokens) and tokens[i] == "(":
+                    if tok not in ("all", "any", "not") or len(stack) >= 200:
+                        return None
+                    stack.append([tok, [], "open"])
+                    i += 1
+                else:
+                    complete(("atom", tok))
+            else:
+                return None
+        elif tok == ",":
+            i += 1
+            if not stack:  # a trailing comma is valid: #[cfg(test,)], #[cfg(any(),)]
+                return root if i == len(tokens) else None
+            stack[-1][2] = "comma"
+            expect_operand = True
+        elif tok == ")":
+            if not stack or (stack[-1][0] == "not" and len(stack[-1][1]) != 1):
+                return None
+            kind, args, _ = stack.pop()
+            i += 1
+            complete((kind, args))
+        else:
+            return None
+    return root if root is not None and not stack and not expect_operand else None
+
+
+def _negate_cfg(node, cap=64):
+    """Negation of a simplified cfg node, or None if it is too large to be worth it."""
+    if node[0] == "const":
+        return ("const", not node[1])
+    if node[0] == "lit":
+        return ("lit", node[1], not node[2])
+    # Iterative post-order; depth is already bounded by the parser.
+    stack, results, seen = [(node, False)], [], 0
+    while stack:
+        current, expanded = stack.pop()
+        seen += 1
+        if seen > cap:
+            return None
+        if current[0] == "lit":
+            results.append(("lit", current[1], not current[2]))
+        elif current[0] == "const":
+            results.append(("const", not current[1]))
+        elif not expanded:
+            stack.append((current, True))
+            stack.extend((child, False) for child in reversed(current[1]))
+        else:
+            n = len(current[1])
+            children = tuple(results[-n:])
+            del results[-n:]
+            results.append(("any" if current[0] == "all" else "all", children))
+    return results[0]
+
+
+def _combine_cfg(kind, children):
+    """Simplified all/any of simplified children: flattened, deduplicated, with
+    constants folded and complementary pairs (x with not(x), at any size the
+    negation cap allows) resolved, so tautologies and contradictions collapse
+    before any search."""
+    identity = kind == "all"  # True for all, False for any
+    seen, kept = set(), []
+    for child in children:
+        for node in child[1] if child[0] == kind else (child,):
+            if node[0] == "const":
+                if node[1] != identity:
+                    return ("const", not identity)
+            elif node not in seen:
+                seen.add(node)
+                kept.append(node)
+    for node in kept:
+        negated = _negate_cfg(node)
+        if negated is not None and negated in seen:
+            return ("const", not identity)  # all(x, not(x)) is False; any(x, not(x)) is True
+    if not kept:
+        return ("const", identity)
+    return kept[0] if len(kept) == 1 else (kind, tuple(kept))
+
+
+def _simplify_cfg(root):
+    """Negation-normal simplified form: ("const", bool) / ("lit", name, sign) /
+    ("all"|"any", children). `test`/`false` are false and `true` is true in a
+    non-test build; every other atom is an unknown literal."""
+    known = {"test": False, "false": False, "true": True}
+    stack, results = [(root, True, False)], []
+    while stack:
+        node, polarity, expanded = stack.pop()
+        if node[0] == "atom":
+            if node[1] in known:
+                results.append(("const", known[node[1]] if polarity else not known[node[1]]))
+            else:
+                results.append(("lit", node[1], polarity))
+        elif node[0] == "not":
+            stack.append((node[1][0], not polarity, False))
+        elif not expanded:
+            stack.append((node, polarity, True))
+            stack.extend((arg, polarity, False) for arg in reversed(node[1]))
+        else:
+            n = len(node[1])
+            children = results[-n:] if n else []
+            if n:
+                del results[-n:]
+            kind = node[0] if polarity else ("any" if node[0] == "all" else "all")
+            results.append(_combine_cfg(kind, children))
+    return results[0]
+
+
+def _cfg_satisfiable(root, budget):
+    """True/False for a simplified predicate, or None when the shared work budget
+    (a one-element list counting node visits) runs out. Iterative DPLL: forced
+    literals from a root conjunction propagate, branching uses an explicit stack,
+    so neither many atoms nor deep nesting recurses."""
+    if root[0] == "const":
+        return root[1]
+    variables, seen, stack = [], set(), [root]
+    while stack:
+        node = stack.pop()
+        if node[0] == "lit":
+            if node[1] not in seen:
+                seen.add(node[1])
+                variables.append(node[1])
+        elif node[0] in ("all", "any"):
+            stack.extend(reversed(node[1]))
+    assignment, trail, frames = {}, [], []  # frames: [var, flipped, trail length]
+
+    def spend(amount=1):
+        budget[0] += amount
+        if budget[0] > _CFG_WORK_LIMIT:
+            raise _CfgBudgetExceeded
+
+    def evaluate():
+        stack, results = [(root, False)], []
+        while stack:
+            node, expanded = stack.pop()
+            spend()
+            if node[0] == "const":
+                results.append(node[1])
+            elif node[0] == "lit":
+                value = assignment.get(node[1])
+                results.append(None if value is None else value == node[2])
+            elif not expanded:
+                stack.append((node, True))
+                stack.extend((child, False) for child in reversed(node[1]))
+            else:
+                n = len(node[1])
+                values = results[-n:]
+                del results[-n:]
+                if node[0] == "all":
+                    results.append(False if False in values else True if all(v is True for v in values) else None)
+                else:
+                    results.append(True if True in values else False if all(v is False for v in values) else None)
+        return results[0]
+
+    def propagate():
+        """Assign literals forced by a root conjunction; False on conflict."""
+        if root[0] != "all":
+            return True
+        changed = True
+        while changed:
+            changed = False
+            for child in root[1]:
+                spend(1 + (len(child[1]) if child[0] == "any" else 0))
+                forced = None
+                if child[0] == "lit":
+                    forced = (child[1], child[2])
+                elif child[0] == "any" and all(c[0] == "lit" for c in child[1]):
+                    unassigned = [c for c in child[1] if c[1] not in assignment]
+                    if len(unassigned) == 1 and all(assignment[c[1]] != c[2] for c in child[1] if c[1] in assignment):
+                        forced = (unassigned[0][1], unassigned[0][2])
+                    elif not unassigned and all(assignment[c[1]] != c[2] for c in child[1]):
+                        return False
+                if forced:
+                    var, value = forced
+                    if var in assignment:
+                        if assignment[var] != value:
+                            return False
+                    else:
+                        assignment[var] = value
+                        trail.append(var)
+                        changed = True
+        return True
+
+    def choose_var():
+        # Branch inside a still-unsatisfied clause of the root conjunction first,
+        # so unrelated atoms are never enumerated.
+        if root[0] == "all":
+            for child in root[1]:
+                spend()
+                if child[0] == "any" and all(c[0] == "lit" for c in child[1]) \
+                        and not any(assignment.get(c[1]) == c[2] for c in child[1]):
+                    var = next((c[1] for c in child[1] if c[1] not in assignment), None)
+                    if var is not None:
+                        return var
+        return next((v for v in variables if v not in assignment), None)
+
+    try:
+        while True:
+            result = evaluate() if propagate() else False
+            if result is True:
+                return True
+            if result is False:
+                while True:
+                    if not frames:
+                        return False
+                    var, flipped, mark = frames[-1]
+                    while len(trail) > mark:
+                        del assignment[trail.pop()]
+                    if flipped:
+                        frames.pop()
+                        continue
+                    frames[-1][1] = True
+                    assignment[var] = False
+                    trail.append(var)
+                    break
+                continue
+            var = choose_var()
+            if var is None:
+                return True  # everything assigned and not false
+            frames.append([var, False, len(trail)])
+            assignment[var] = True
+            trail.append(var)
+    except _CfgBudgetExceeded:
+        return None
+
+
+def _cfg_never_in_production(*texts):
+    """True if cfg predicates, conjoined, cannot hold in a non-test build.
+
+    Stacked #[cfg(...)] attributes and enclosing-module predicates all must hold
+    at once, so they are evaluated as one conjunction: #[cfg(unix)] with
+    #[cfg(not(unix))] disables even though each holds alone. A single predicate
+    that cannot hold (all(test, unix), any(false, all(test, unix))) disables too,
+    while any(test, unix), not(test) and not(any(test, unix)) keep the item.
+    Unparseable predicates and searches that exhaust the work budget keep it:
+    giving up must never disable production code."""
+    budget, roots = [0], []
+    for text in texts:
+        root = _parse_cfg_predicate(text)
+        roots.append(root)
+        if root is not None and _cfg_satisfiable(_simplify_cfg(root), budget) is False:
+            return True
+    if len(roots) > 1 and all(root is not None for root in roots):
+        return _cfg_satisfiable(_simplify_cfg(("all", roots)), budget) is False
+    return False
+
+
+def _map_disabled(text, inherited=()):
+    """(disabled, inner_disabled, outer_cfg, inner_cfg) for a header segment.
+
+    An item is disabled by #[test] or by cfg predicates that cannot all hold in a
+    non-test build: its stacked #[cfg(...)] attributes conjoin with each other,
+    with any inner #![cfg(...)] in the segment, and with `inherited`, the
+    predicates already in force from enclosing scopes. Inner predicates that
+    cannot hold with `inherited` disable the enclosing module instead.
+    cfg_attr never disables the item itself, so it is ignored.
+    """
+    def closing(s, start, opener, closer):
+        """Index just past the closer matching the opener before `start`, or None."""
+        depth, i, in_string = 1, start, False
+        while i < len(s) and depth:
+            c = s[i]
+            if in_string:
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    in_string = False
+            elif c == '"':
+                in_string = True
+            elif c == opener:
+                depth += 1
+            elif c == closer:
+                depth -= 1
+            i += 1
+        return i if not depth else None
+
+    outer, inner = [], []
+    test = inner_test = False
+    pos = 0
+    while m := MAP_ATTR.search(text, pos):
+        if (i := closing(text, m.end(), "[", "]")) is None:
+            break
+        body = text[m.end():i - 1].strip()
+        pos = i
+        if body == "test":
+            if m.group(1):
+                inner_test = True
+            else:
+                test = True
+        elif cfg := re.match(r"cfg\s*\(", body):
+            j = closing(body, cfg.end(), "(", ")")
+            if j is not None and body[j:].strip() in ("", ","):
+                (inner if m.group(1) else outer).append(body[cfg.end():j - 1])
+    inner_disabled = inner_test or (bool(inner) and _cfg_never_in_production(*inherited, *inner))
+    disabled = test or inner_disabled or (
+        bool(outer or inner) and _cfg_never_in_production(*inherited, *inner, *outer))
+    return disabled, inner_disabled, outer, inner
 
 
 def _parse_rust_decls_at(root_and_path):
@@ -3094,11 +3480,27 @@ def _parse_rust_decls_at(root_and_path):
     """
     root_str, rel_path = root_and_path
     text = rust_path(rel_path, root_str).read_text(encoding="utf-8", errors="replace")
-    code, _, _ = blank_rust(text)
+    code, _, strings = blank_rust(text)
+    string_offsets = [offset for offset, _ in strings]
+    string_ids = {}
+
+    def segment(start, end):
+        # blank_rust blanks string literals; put back a placeholder per distinct
+        # value so cfg atoms like feature = "a" and feature = "b" stay distinct.
+        seg = code[start:end]
+        lo = bisect.bisect_left(string_offsets, start)
+        hi = bisect.bisect_left(string_offsets, end)
+        for offset, value in reversed(strings[lo:hi]):
+            ident = string_ids.setdefault(value, len(string_ids))
+            seg = seg[:offset - start] + f'"v{ident}"' + seg[offset - start:]
+        return seg
+
     decls = set()
-    # A tuple lists the allowed owners at item scope. None excludes the entire subtree
-    # (function bodies, macro token trees, disabled items and other expression blocks).
-    scopes = [("",)]
+    # Each scope is (allowed owners, cfg predicates in force there); inner #![cfg(...)]
+    # predicates accumulate into the enclosing scope as they are seen. None excludes
+    # the entire subtree (function bodies, macro token trees, disabled items and
+    # other expression blocks).
+    scopes = [(("",), ())]
     seg_start = 0
     paren = 0
     for i, c in enumerate(code):
@@ -3107,16 +3509,21 @@ def _parse_rust_decls_at(root_and_path):
         elif c in ")]":
             paren = max(0, paren - 1)
         elif c == "{":
-            owners = None
+            owners, cfg = None, ()
             if scopes[-1] is not None and not paren:
-                header = " ".join(code[seg_start:i].split())
-                disabled = MAP_DISABLED.search(header)
-                header = RUST_ATTR_PREFIX.sub("", header)
+                raw_header = code[seg_start:i]
+                if "#" in raw_header:
+                    disabled, inner_disabled, outer, inner = _map_disabled(segment(seg_start, i), scopes[-1][1])
+                else:
+                    disabled, inner_disabled, outer, inner = False, False, [], []
+                header = re.sub(r"^(?:#!?\[[^\]]*\]\s*)+", "", " ".join(raw_header.split()))
+                if inner:  # #![cfg(...)] also constrains the items that follow in this scope
+                    scopes[-1] = (scopes[-1][0], scopes[-1][1] + tuple(inner))
                 if disabled:
-                    if disabled.group(1):  # #![cfg(...)] applies to the enclosing module
+                    if inner_disabled:  # #![cfg(...)] applies to the enclosing module
                         scopes[-1] = None
                 elif fn := MAP_FN.match(header):
-                    decls.update((owner, fn.group(1)) for owner in scopes[-1])
+                    decls.update((owner, fn.group(1)) for owner in scopes[-1][0])
                 elif impl := RUST_IMPL.match(header):
                     owners = (impl.group(1).split("::")[-1],)
                     if pair := RUST_IMPL_FOR.match(header):
@@ -3125,7 +3532,9 @@ def _parse_rust_decls_at(root_and_path):
                     owners = (trait.group(1),)
                 elif RUST_MOD.match(header):
                     owners = ("",)
-            scopes.append(owners)
+                if owners is not None:
+                    cfg = scopes[-1][1] + tuple(outer)
+            scopes.append((owners, cfg) if owners is not None else None)
             seg_start = i + 1
         elif c == "}":
             if len(scopes) > 1:
@@ -3133,9 +3542,12 @@ def _parse_rust_decls_at(root_and_path):
             seg_start = i + 1
         elif c == ";" and paren == 0:
             # A disabled module can begin with an import, before its first item with braces.
-            if scopes[-1] is not None and (disabled := MAP_DISABLED.search(code, seg_start, i)):
-                if disabled.group(1):
+            if scopes[-1] is not None and "#" in code[seg_start:i]:
+                _, inner_disabled, _, inner = _map_disabled(segment(seg_start, i), scopes[-1][1])
+                if inner_disabled:
                     scopes[-1] = None
+                elif inner:
+                    scopes[-1] = (scopes[-1][0], scopes[-1][1] + tuple(inner))
             seg_start = i + 1
     return rel_path, decls
 

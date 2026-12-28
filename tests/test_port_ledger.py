@@ -518,21 +518,69 @@ class PortLedgerMapRustCheckTests(unittest.TestCase):
                 mod inner { pub fn real() { fn nested() {} } }
                 #[test] fn unit() {}
                 impl Widget { #[cfg(test)] fn helper(&self) {} }
+                #[cfg(all(test, unix))] pub fn compound_test() {}
+                #[cfg(all(false, unix))] pub fn compound_false() {}
+                #[cfg(any(false, all(test, unix)))] pub fn compound_nested() {}
+                mod compound_hidden { #![cfg(all(test, unix))] use super::*; fn compound_helper_only() {} }
+                impl Widget { #[cfg(all(test, unix))] fn compound_method(&self) {} }
+                #[cfg(test,)] pub fn trailing_comma() {}
+                #[cfg(any(),)] mod trailing_empty { fn trailing_hidden() {} }
+                mod trailing_inner { #![cfg(test,)] use super::*; fn trailing_helper() {} }
+                #[cfg(any(test, unix))] pub fn kept_any() {}
+                #[cfg(not(test))] pub fn kept_not() {}
+                #[cfg(all(not(test), unix))] pub fn kept_all_not() {}
+                #[cfg(not(any(test, unix)))] pub fn kept_not_any() {}
+                #[cfg(all(feature = "a", not(feature = "b")))] pub fn kept_features() {}
+                mod kept_inner_mod { #![cfg(any(test, unix))] pub fn kept_inner() {} }
+                #[cfg(unix)] #[cfg(not(unix))] pub fn stacked_conflict() {}
+                #[cfg(unix)] mod stacked_outer { #[cfg(not(unix))] pub fn stacked_nested() {} }
+                mod stacked_inner { #![cfg(unix)] #![cfg(not(unix))] pub fn stacked_inner_fn() {} }
+                mod stacked_inner2 { #![cfg(unix)] use super::*; #![cfg(not(unix))] pub fn stacked_inner2_fn() {} }
+                mod inner_outer { #![cfg(unix)] #[cfg(not(unix))] pub fn inner_outer_fn() {} }
+                #[cfg(all(mode = "a", not(mode = "\\x61")))] pub fn escaped_equal() {}
+                #[cfg(unix)] #[cfg(not(windows))] pub fn stacked_kept() {}
+                #[cfg(all(mode = r"\\x61", not(mode = "\\x61")))] pub fn raw_escaped_kept() {}
+                #[cfg(unix)] mod kept_outer { #[cfg(not(windows))] pub fn nested_kept() {} }
             """)
+            tautologies = ",".join(f"any(x{i},not(x{i}))" for i in range(17))
+            flat = ",".join(f"x{i}" for i in range(1100))
+            with rs.open("a") as f:
+                f.write(f"#[cfg(all({tautologies},all(z,not(z))))] pub fn tautology_contradiction() {{}}\n")
+                f.write(f"#[cfg(all({flat}))] pub fn flat_many_atoms() {{}}\n")
             self.track_sources(root)
             paths = ["../outside.rs", "crates/loose.rs", "crates/file.txt"]
             for name in paths:
                 (root / name).write_text("fn fake() {}")
             tsv = root / "tools/port_map/batch.tsv"
             tsv.parent.mkdir(parents=True)
-            names = ["single", "hidden", "generated", "nested", "unit", "helper", "helper_only"]
-            tsv.write_text("".join(f"Foo.{name}\tport\tcrates/demo/src/lib.rs::{name}\n" for name in names + ["real"])
+            names = ["single", "hidden", "generated", "nested", "unit", "helper", "helper_only",
+                     "compound_test", "compound_false", "compound_nested", "compound_helper_only",
+                     "compound_method", "trailing_comma", "trailing_hidden", "trailing_helper",
+                     "stacked_conflict", "stacked_nested", "stacked_inner_fn", "stacked_inner2_fn",
+                     "inner_outer_fn", "escaped_equal", "tautology_contradiction"]
+            kept = ["real", "kept_any", "kept_not", "kept_all_not", "kept_not_any", "kept_features",
+                    "kept_inner", "stacked_kept", "raw_escaped_kept", "nested_kept", "flat_many_atoms"]
+            tsv.write_text("".join(f"Foo.{name}\tport\tcrates/demo/src/lib.rs::{name}\n" for name in names + kept)
                            + "".join(f"Foo.fake{i}\tinline\t{path}::fake\n" for i, path in enumerate(paths))
                            + "Foo\thome\tcrates/demo/src/lib.rs, ../outside.rs\n")
             result = self.run_rust_check(root, "--json")
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertCountEqual([e["vanilla"] for e in json.loads(result.stdout)["errors"]],
                                   [f"Foo.{name}" for name in names] + ["Foo.fake0", "Foo.fake1", "Foo.fake2", "Foo"])
+
+    def test_cfg_search_is_bounded_and_conservative(self):
+        # Pigeonhole predicates: unsatisfiable, but the larger one exhausts the
+        # search budget, which must keep the item rather than disable it or stall.
+        def pigeonhole(pigeons, holes):
+            clauses = [f"any({','.join(f'p{p}_{h}' for h in range(holes))})" for p in range(pigeons)]
+            clauses += [f"any(not(p{p}_{h}),not(p{q}_{h}))"
+                        for h in range(holes) for p in range(pigeons) for q in range(p + 1, pigeons)]
+            return "all(" + ",".join(clauses) + ")"
+
+        self.assertTrue(port_ledger._cfg_never_in_production(pigeonhole(5, 4)))
+        self.assertFalse(port_ledger._cfg_never_in_production(pigeonhole(8, 7)))
+        # Deep nesting is rejected conservatively instead of recursing.
+        self.assertFalse(port_ledger._cfg_never_in_production("not(" * 5000 + "test" + ")" * 5000))
 
     def test_conflicting_verdicts_across_batches_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
