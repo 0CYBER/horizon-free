@@ -53,8 +53,16 @@ pub(super) fn normalize_legacy_ingredients(
         }
 
         let mut changed = false;
+        // A brewing slot is an object that keeps its ingredient in `item`.
+        let brewing = recipe["type"] == "minecraft:brewing";
         for key in INGREDIENT_KEYS {
-            if let Some(slot) = recipe.get_mut(key) {
+            let slot = recipe.get_mut(key);
+            let slot = if brewing {
+                slot.and_then(|slot| slot.get_mut("item"))
+            } else {
+                slot
+            };
+            if let Some(slot) = slot {
                 changed |= normalize_slot(slot);
             }
         }
@@ -166,6 +174,31 @@ mod tests {
 
         let recipe: Value = serde_json::from_slice(&files["data/ruby/recipe/stone.json"]).unwrap();
         assert_eq!(recipe["key"]["A"], "minecraft:stone");
+    }
+
+    #[test]
+    fn a_brewing_slot_keeps_its_object_around_the_ingredient() {
+        let mut files = BTreeMap::from([
+            (
+                "data/ruby/recipe/fizz.json".to_owned(),
+                br#"{"type":"minecraft:brewing","input":{"item":"minecraft:glass_bottle"},"reagent":{"item":{"tag":"c:gunpowders"}},"output":{"id":"minecraft:diamond"}}"#.to_vec(),
+            ),
+            (
+                "data/ruby/recipe/dyed.json".to_owned(),
+                br#"{"type":"minecraft:crafting_transmute","input":{"item":"minecraft:bundle"},"material":{"item":"minecraft:red_dye"},"result":{"id":"minecraft:red_bundle"}}"#.to_vec(),
+            ),
+        ]);
+
+        normalize_legacy_ingredients(&mut files).unwrap();
+
+        let recipe = |name: &str| -> Value { serde_json::from_slice(&files[name]).unwrap() };
+        let brewing = recipe("data/ruby/recipe/fizz.json");
+        assert_eq!(brewing["input"], json!({"item": "minecraft:glass_bottle"}));
+        assert_eq!(brewing["reagent"], json!({"item": "#c:gunpowders"}));
+        assert_eq!(
+            recipe("data/ruby/recipe/dyed.json")["input"],
+            "minecraft:bundle"
+        );
     }
 
     #[test]
