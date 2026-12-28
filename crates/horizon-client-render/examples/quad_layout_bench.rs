@@ -8,6 +8,12 @@
 //!
 //! It prints the median and the best time a quad of each step, and a hash of every record and
 //! vertex, which must be the same before and after a change.
+//!
+//! Add `--fetch` to time the GPU drawing the same retained faces from a storage
+//! page and from instance attributes. This runs instead of the CPU timings.
+#[path = "quad_layout_bench/fetch.rs"]
+mod fetch;
+
 use horizon_client_render::mesher::{OPAQUE_LAYER, SectionMesh, TerrainVertex, narrow, packed};
 use std::time::Instant;
 
@@ -156,6 +162,10 @@ fn main() {
     let (sections, rounds) = if small { (8, 3) } else { (256, 41) };
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let terrain: Vec<Terrain> = (0..sections).map(|_| terrain(&mut rng)).collect();
+    if std::env::args().any(|a| a == "--fetch") {
+        fetch::run(&terrain);
+        return;
+    }
     let quads: usize = terrain.iter().map(|t| t.solid.len() / 4).sum();
 
     let mut times = [const { Vec::<f64>::new() }; 4];
