@@ -226,10 +226,30 @@ def state_substitutes(old_blocks, new_blocks):
     return out
 
 
-def entries(report, registry):
+def predates_registry(version, registry):
+    version = {"1.20.4": "1.20.3", "1.20.5": "1.20.6", "1.21": "1.21.1"}.get(version, version)
+    # Earlier releases have no ids at all for these registries.
+    if version in ("1.20.2", "1.20.3") and registry in (
+            "minecraft:data_component_type", "minecraft:map_decoration_type"):
+        return True
+    if version in ("1.20.2", "1.20.3", "1.20.6") and registry == "minecraft:enchantment_effect_component_type":
+        return True
+    return version in ("1.20.2", "1.20.3", "1.20.6", "1.21.1") and registry in (
+        "minecraft:slot_display", "minecraft:recipe_display", "minecraft:recipe_book_category",
+        "minecraft:consume_effect_type",
+    )
+
+
+def entries(report, registry, version=None):
     """{name: id} of one registry, checked to number its entries 0..n."""
-    found = {name: e["protocol_id"] for name, e in report.get(registry, {}).get("entries", {}).items()}
-    assert sorted(found.values()) == list(range(len(found))), registry
+    if registry not in report and predates_registry(version, registry):
+        return {}
+    raw = report.get(registry, {}).get("entries")
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError(f"missing or empty registry: {registry}")
+    found = {name: e.get("protocol_id") for name, e in raw.items()}
+    if any(type(i) is not int for i in found.values()) or sorted(found.values()) != list(range(len(found))):
+        raise ValueError(f"invalid protocol ids in {registry}")
     return found
 
 
@@ -238,10 +258,15 @@ def states(blocks, renames=None):
     renames = renames or {}
     found = {}
     for name, block in blocks.items():
+        if not block.get("states"):
+            raise ValueError(f"missing block states: {name}")
         for state in block["states"]:
             key = (renames.get(name, name), tuple(sorted(state.get("properties", {}).items())))
-            found[key] = state["id"]
-    assert sorted(found.values()) == list(range(len(found)))
+            if key in found:
+                raise ValueError(f"duplicate block state: {key}")
+            found[key] = state.get("id")
+    if not found or any(type(i) is not int for i in found.values()) or sorted(found.values()) != list(range(len(found))):
+        raise ValueError("missing or invalid block state ids")
     return found
 
 
@@ -400,6 +425,8 @@ def main():
     parser.add_argument("--rename", action="append", default=[], metavar="REGISTRY:OLD=NEW",
                         help="an entry the pinned version knows by another name, e.g. "
                              "minecraft:command_argument_type:minecraft:color=minecraft:team_color")
+    parser.add_argument("--shared-rename", action="append", default=[], metavar="REGISTRY:OLD=NEW",
+                        help="as --rename, but also applied when generating the inherited module")
     parser.add_argument("--reassign", action="append", default=[], metavar="REGISTRY:OLD=NEW",
                         help="an old registry meaning moved to a new name while its old name was reused")
     parser.add_argument("--state-alias", action="append", default=[], metavar="OLD_STATE=NEW_STATE",
@@ -423,17 +450,29 @@ def main():
         lines.extend(pinned_constants(new_reg, PINNED_NAMES))
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return
-    renames = {}
-    reassign = {}
-    for specs, destination in ((args.rename, renames), (args.reassign, reassign)):
-        for spec in specs:
-            head, new = spec.split("=", 1)
-            registry, old_path = head.rsplit(":", 1)
-            registry, old_ns = registry.rsplit(":", 1)
-            destination.setdefault(registry, {})[f"{old_ns}:{old_path}"] = new
     old_reports = args.old / "datagen/reports"
     old_info = lab.version_info(args.old / "jars/client.jar")
     old_reg = json.loads((old_reports / "registries.json").read_text())
+    renames = {}
+    reassign = {}
+    changed = set()
+    for specs, destination, shared in ((args.rename, renames, False), (args.shared_rename, renames, True),
+                                       (args.reassign, reassign, False)):
+        for spec in specs:
+            head, sep, new = spec.partition("=")
+            parts = head.rsplit(":", 2)
+            if not sep or len(parts) != 3 or parts[0] not in REGISTRIES:
+                parser.error(f"invalid registry assignment: {spec}")
+            registry, namespace, path = parts
+            old = f"{namespace}:{path}"
+            if old in renames.get(registry, {}) or old in reassign.get(registry, {}):
+                parser.error(f"duplicate registry assignment: {head}")
+            if (old not in old_reg.get(registry, {}).get("entries", {})
+                    or new not in new_reg.get(registry, {}).get("entries", {})):
+                parser.error(f"registry assignment is absent from the reports: {spec}")
+            destination.setdefault(registry, {})[old] = new
+            if not shared:
+                changed.add(registry)
     inherited_reg = None
     inherited_states = None
     inherited_module = None
@@ -443,7 +482,7 @@ def main():
         inherited_reports = args.inherit / "datagen/reports"
         inherited_reg = json.loads((inherited_reports / "registries.json").read_text())
         inherited_states = states(json.loads((inherited_reports / "blocks.json").read_text()),
-                                  renames.get("minecraft:block"))
+                                  renames.get("minecraft:block") if "minecraft:block" not in changed else None)
     module = "v" + old_info["id"].replace(".", "_") + "_ids"
     out = args.out or ROOT / f"crates/horizon-protocol/src/adapter/{module}.rs"
     lines = [
@@ -454,7 +493,11 @@ def main():
     ]
     old_blocks = json.loads((old_reports / "blocks.json").read_text())
     new_blocks = json.loads((new_reports / "blocks.json").read_text())
-    old_states = states(old_blocks, renames.get("minecraft:block"))
+    block_renames = renames.get("minecraft:block", {}) | reassign.get("minecraft:block", {})
+    for old, new in block_renames.items():
+        if old not in old_blocks or new not in new_blocks:
+            parser.error(f"block assignment is absent from the blocks reports: {old}={new}")
+    old_states = states(old_blocks, block_renames)
     new_states = states(new_blocks)
     state_up, state_down = {}, {}
     for spec in args.state_alias:
@@ -463,7 +506,7 @@ def main():
             parser.error(f"state alias is absent from the reports: {spec}")
         state_up.setdefault(old, new)
         state_down.setdefault(new, old)
-    inherit_states = old_states == inherited_states and not args.state_alias
+    inherit_states = old_states == inherited_states and not args.state_alias and "minecraft:block" not in changed
     if not inherit_states:
         lines.append(f"/// Block states: {len(old_states)} in {old_info['id']}, {len(new_states)} pinned.")
         lines.append(f"pub const OLD_STATES: u32 = {len(old_states)};")
@@ -473,8 +516,9 @@ def main():
     same = []
     inherited = []
     for registry in REGISTRIES:
-        o, n = entries(old_reg, registry), entries(new_reg, registry)
-        if inherited_reg is not None and o == entries(inherited_reg, registry) and not reassign.get(registry):
+        o, n = entries(old_reg, registry, old_info["id"]), entries(new_reg, registry)
+        if (inherited_reg is not None and o == entries(inherited_reg, registry, inherited_info["id"])
+                and registry not in changed):
             inherited.append(registry)
             continue
         if o == n and not reassign.get(registry):
@@ -509,13 +553,11 @@ def main():
         lines.append("pub const NAME_ALIASES: &[(&str, &str, &str)] = &[")
         for registry in sorted(renames.keys() | reassign.keys()):
             aliases = renames.get(registry, {}) | reassign.get(registry, {})
-            source, target = entries(old_reg, registry), entries(new_reg, registry)
             for old, new in sorted(aliases.items()):
-                if old in source and new in target:
-                    lines.append("    (" + ", ".join(json.dumps(v) for v in (registry, old, new)) + "),")
+                lines.append("    (" + ", ".join(json.dumps(v) for v in (registry, old, new)) + "),")
         lines.append("];")
     # Data components the pinned version no longer has: the item readers read their values past and drop them.
-    old_components = entries(old_reg, "minecraft:data_component_type")
+    old_components = entries(old_reg, "minecraft:data_component_type", old_info["id"])
     new_components = entries(new_reg, "minecraft:data_component_type")
     known = renames.get("minecraft:data_component_type", {})
     dropped = sorted((i, name) for name, i in old_components.items()

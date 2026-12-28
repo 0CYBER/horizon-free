@@ -9,6 +9,7 @@ Nothing is downloaded. --check compares rustfmt output without changing the tree
 """
 
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -90,8 +91,16 @@ def release_args(version, versions):
             args.append(option)
     if version == "1.20.6":  # the oldest release a Horizon server lets join
         args.append("--lacked-names")
+    # The common lists span releases before and after the names existed.
+    # Only request applicable mappings, and distinguish those the parent also generates.
+    report = json.loads((versions / version / "datagen/reports/registries.json").read_text())
+    shared = set(RENAMES + RELEASES[inherit][3]) if inherit else set()
     for rename in RENAMES + renames:
-        args += ["--rename", "minecraft:" + rename]
+        registry, source = rename.split("=", 1)[0].split(":", 1)
+        if (rename in RENAMES or rename in COMPONENT_RENAMES or rename in LEGACY_RENAMES):
+            if source not in report.get("minecraft:" + registry, {}).get("entries", {}):
+                continue
+        args += ["--shared-rename" if rename in shared else "--rename", "minecraft:" + rename]
     for name in names.split():
         args += ["--registry-names", "minecraft:" + name]
     if version == "1.20.3":
