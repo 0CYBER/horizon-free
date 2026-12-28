@@ -118,17 +118,50 @@ impl From<bool> for Wait<'_> {
 }
 
 impl Outstanding {
-    /// A replacement of a refused record is still pending until it reaches disk.
-    /// Use the latest intended entities even if the rejection predates them.
-    pub(super) fn refused_snapshots(&self, queue: &PendingWrites) -> Vec<((i32, i32), Record)> {
+    /// The source still holds a fallback. A whole snapshot queued during
+    /// the move still wins, but inherits the same recovery data.
+    pub(super) fn defer_transfer(
+        &self,
+        queue: &PendingWrites,
+        (x, z): (i32, i32),
+        sequence: u64,
+        record: &Record,
+        error: &str,
+    ) {
+        let key = (Folder::Entities, x, z);
+        let mut pending = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, newer)) = pending.get_mut(&key)
+            && *at > sequence
+        {
+            if let Record::Limbo(_, old) = record {
+                *newer = newer.clone().inherit_originals(old);
+            }
+        } else {
+            pending.insert(key, (sequence, record.clone()));
+        }
+        let mut rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
+        rejected.insert(
+            key,
+            Rejection {
+                sequence,
+                error: error.to_owned(),
+            },
+        );
+    }
+
+    /// Whole snapshots that can still hold the destination of a refused transfer.
+    pub(super) fn pending_destinations(&self, queue: &PendingWrites) -> Vec<((i32, i32), Record)> {
         let pending = queue.lock().unwrap_or_else(|e| e.into_inner());
         let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
-        rejected
-            .keys()
-            .filter_map(|key| {
-                let (_, record) = pending.get(key)?;
-                (key.0 == Folder::Entities).then(|| ((key.1, key.2), record.clone()))
-            })
+        if !rejected.keys().any(|key| key.0 == Folder::Entities) {
+            return Vec::new();
+        }
+        // Registering a whole destination replaces its failed edit before
+        // the writer has tried that snapshot, so it need not be rejected yet.
+        pending
+            .iter()
+            .filter(|(key, _)| key.0 == Folder::Entities)
+            .map(|(key, (_, record))| ((key.1, key.2), record.clone()))
             .collect()
     }
 
@@ -494,13 +527,13 @@ impl SaveDir {
                         let pending = pending
                             .lock()
                             .map_err(|_| "pending writes poisoned".to_owned())?;
-                        for (index, &(key, ref record, seq, _)) in batch.iter().enumerate() {
+                        for (index, (key, record, seq, _)) in batch.iter_mut().enumerate() {
+                            let (key, seq) = (*key, *seq);
                             // Producers can submit out of registration order. A missing entry
                             // means a newer write already finished, including a deletion.
-                            if pending
-                                .get(&(kind, key.0, key.1))
-                                .is_none_or(|p| p.0 != seq)
-                            {
+                            let Some((_, current)) =
+                                pending.get(&(kind, key.0, key.1)).filter(|p| p.0 == seq)
+                            else {
                                 if reply.is_some() {
                                     errors.push(format!(
                                         "{folder} record {},{} superseded",
@@ -508,9 +541,13 @@ impl SaveDir {
                                     ));
                                 }
                                 continue;
+                            };
+                            // An earlier move may have failed since registration.
+                            if matches!(current, Record::Limbo(..)) {
+                                *record = current.clone();
                             }
                             current_seqs.insert(seq);
-                            records.push((key, record));
+                            records.push((key, &*record));
                             if let Some(snapshot) = poi.get(index) {
                                 claims.push((key, snapshot));
                             }
@@ -531,17 +568,6 @@ impl SaveDir {
                         &records,
                         &mut failures,
                     );
-                    if kind == Folder::Entities {
-                        together::restore_transfers(
-                            &around,
-                            backend.as_deref(),
-                            batch.iter().filter_map(|(key, record, seq, _)| {
-                                current_seqs.contains(seq).then_some((*key, record))
-                            }),
-                            std::iter::empty(),
-                            &mut failures,
-                        );
-                    }
                     if !claims.is_empty() {
                         resolved.reserve(claims.len());
                         for (key, snapshot) in claims {
@@ -569,6 +595,17 @@ impl SaveDir {
                             backend.as_deref(),
                             &records,
                             &mut poi_failures,
+                        );
+                    }
+                    if kind == Folder::Entities {
+                        together::restore_transfers(
+                            &around,
+                            backend.as_deref(),
+                            batch.iter().filter_map(|(key, record, seq, _)| {
+                                current_seqs.contains(seq).then_some((*key, record))
+                            }),
+                            std::iter::empty(),
+                            &mut failures,
                         );
                     }
                     Ok::<_, String>(current_seqs)

@@ -235,11 +235,10 @@ fn queue_cross_file_move(save: &SaveDir, entities: HashMap<(i32, i32), EntityEdi
     .unwrap();
 }
 
-/// A server killed between the two region files of a moved cart leaves the move half done: the source file no
-/// longer has it and the destination file never got it. Reopening the files shows readable regions, the staying cart
-/// with its rider still attached, and neither the moved cart nor its rider (#25473).
+/// The writer gets a reported error and can recover before flush returns.
+/// A process killed between file commits would not get that opportunity.
 #[test]
-fn an_interrupted_move_between_region_files_loses_the_cart_and_rider_on_a_crash() {
+fn a_refused_move_preserves_the_loaded_cart_and_rider_until_retry() {
     let dir = tempfile::tempdir().unwrap();
     let level = dir.path().join("level");
     let save = SaveDir::new(level.clone(), LevelShape::OVERWORLD);
@@ -278,20 +277,63 @@ fn an_interrupted_move_between_region_files_loses_the_cart_and_rider_on_a_crash(
     };
     let came = EntityEdit {
         remove: HashSet::new(),
-        add: vec![moved],
+        add: vec![moved.clone()],
     };
     queue_cross_file_move(&save, HashMap::from([(from, left), (to, came)]), true);
     save.flush().unwrap();
     faults::set(&level, None);
-    // What a restart reads: the source file committed without it, and the destination file did not get it.
-    let disk = SaveDir::new(level, LevelShape::OVERWORLD);
-    let source = disk.load_entities(from.0, from.1);
-    assert_eq!(source, [stays]);
+    assert_eq!(on_disk(&save, from.0), [stays.clone(), moved.clone()]);
+    assert!(on_disk(&save, to.0).is_empty());
     assert_eq!(
-        source[0].get("Passengers"),
-        Some(&Tag::List(vec![rider(11)]))
+        save.try_load_entities(from.0, 0).unwrap(),
+        std::slice::from_ref(&stays)
     );
-    assert!(disk.load_entities(to.0, to.1).is_empty());
+    retry_unblocked(&save);
+    assert_eq!(on_disk(&save, from.0), [stays]);
+    assert_eq!(on_disk(&save, to.0), [moved]);
+}
+
+#[test]
+fn a_moved_item_survives_repeated_refusals_and_a_whole_source_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let id = [0, 0, 0, 7];
+    let sword = |x| {
+        Tag::compound([
+            ("id", string("minecraft:item")),
+            ("UUID", uuid_tag(id)),
+            ("Pos", doubles(&[x, 65.0, 0.5])),
+            (
+                "Item",
+                Tag::compound([
+                    ("id", string("minecraft:diamond_sword")),
+                    ("count", Tag::Int(1)),
+                ]),
+            ),
+        ])
+    };
+    save.save_entities(vec![((0, 0), vec![sword(0.5)])])
+        .unwrap();
+    refuse_region(&save, 1);
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits.entry((0, 0)).or_default().remove.insert(id);
+    edits.entry((32, 0)).or_default().add.push(sword(512.5));
+    queue_cross_file_move(&save, edits, false);
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [sword(0.5)]);
+    assert!(save.try_load_entities(0, 0).unwrap().is_empty());
+    save.save_entities_later(vec![((0, 0), vec![cow()])])
+        .unwrap();
+    for _ in 0..2 {
+        save.write_refused(true).unwrap();
+        save.flush().unwrap();
+        assert_eq!(save.try_load_entities(0, 0).unwrap(), [cow()]);
+        assert_eq!(on_disk(&save, 0), [cow(), sword(0.5)]);
+        assert!(on_disk(&save, 32).is_empty());
+    }
+    retry_unblocked(&save);
+    assert_eq!(on_disk(&save, 0), [cow()]);
+    assert_eq!(on_disk(&save, 32), [sword(512.5)]);
 }
 
 fn cow() -> Tag {
@@ -415,6 +457,201 @@ fn a_second_merge_keeps_both_the_old_and_new_fallbacks() {
     retry_unblocked(&save);
     assert_eq!(on_disk(&save, 0), [sheep]);
     assert_eq!(on_disk(&save, 32), moved);
+}
+
+fn pause_before_refusal(
+    save: &SaveDir,
+    fail_on: &'static str,
+    x: i32,
+) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (tell, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    faults::set(
+        &save.root,
+        Some(Arc::new(move |_, kind, region| {
+            if kind != fail_on || region != (x, 0) {
+                return false;
+            }
+            tell.send(()).unwrap();
+            let _ = wait
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(30));
+            true
+        })),
+    );
+    (reached, resume)
+}
+
+fn queue_cart_move(save: &SaveDir) {
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits
+        .entry((0, 0))
+        .or_default()
+        .remove
+        .extend([CART, RIDER]);
+    edits.entry((32, 0)).or_default().add.push(cart(EXIT));
+    queue_cross_file_move(save, edits, false);
+}
+
+#[test]
+fn a_refused_whole_source_still_protects_the_next_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    save.save_entities(vec![((0, 0), vec![cart(ENTRY)])])
+        .unwrap();
+    refuse_region(&save, 0);
+    assert!(
+        save.save_entities(vec![((0, 0), vec![cow(), cart(ENTRY)])])
+            .is_err()
+    );
+    refuse_region(&save, 1);
+    queue_cart_move(&save);
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [cow(), cart(ENTRY)]);
+    assert_eq!(save.try_load_entities(0, 0).unwrap(), [cow()]);
+    assert!(on_disk(&save, 32).is_empty());
+    save.write_refused(true).unwrap();
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [cow(), cart(ENTRY)]);
+    retry_unblocked(&save);
+    assert_eq!(on_disk(&save, 0), [cow()]);
+    assert_eq!(on_disk(&save, 32), [cart(EXIT)]);
+}
+
+#[test]
+fn successive_moves_from_one_source_preserve_both_refused_trees() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    save.save_entities(vec![((0, 0), vec![cart(ENTRY), cow()])])
+        .unwrap();
+    faults::set(
+        dir.path(),
+        Some(Arc::new(|_, kind, region| {
+            kind == "entities" && matches!(region, (1, 0) | (2, 0))
+        })),
+    );
+    let check = || {
+        save.flush().unwrap();
+        let source = on_disk(&save, 0);
+        assert_eq!(source.len(), 2);
+        assert!(source.contains(&cart(ENTRY)));
+        assert!(source.contains(&cow()));
+        assert!(on_disk(&save, 32).is_empty());
+        assert!(on_disk(&save, 64).is_empty());
+    };
+    queue_cart_move(&save);
+    check();
+    assert_eq!(save.try_load_entities(0, 0).unwrap(), [cow()]);
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits.entry((0, 0)).or_default().remove.insert([0, 0, 0, 4]);
+    edits.entry((64, 0)).or_default().add.push(cow());
+    queue_cross_file_move(&save, edits, true);
+    check();
+    assert!(save.try_load_entities(0, 0).unwrap().is_empty());
+    save.write_refused(true).unwrap();
+    check();
+    retry_unblocked(&save);
+    assert!(on_disk(&save, 0).is_empty());
+    assert_eq!(on_disk(&save, 32), [cart(EXIT)]);
+    assert_eq!(on_disk(&save, 64), [cow()]);
+    save.ensure_durable().unwrap();
+}
+
+#[test]
+fn removing_a_refused_arrival_retires_its_source_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    save.save_entities(vec![((0, 0), vec![cart(ENTRY)])])
+        .unwrap();
+    refuse_region(&save, 1);
+    queue_cart_move(&save);
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [cart(ENTRY)]);
+    faults::set(dir.path(), None);
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits
+        .entry((32, 0))
+        .or_default()
+        .remove
+        .extend([CART, RIDER]);
+    queue_cross_file_move(&save, edits, false);
+    save.flush().unwrap();
+    assert!(on_disk(&save, 0).is_empty());
+    assert!(on_disk(&save, 32).is_empty());
+    save.ensure_durable().unwrap();
+}
+
+#[test]
+fn a_retried_removal_stays_hidden_while_another_gain_is_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    save.save_entities(vec![((0, 0), vec![cart(ENTRY)])])
+        .unwrap();
+    faults::set(
+        dir.path(),
+        Some(Arc::new(|_, kind, region| {
+            kind == faults::READ && region == (1, 0)
+        })),
+    );
+    queue_cart_move(&save);
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [cart(ENTRY)]);
+    assert!(save.try_load_entities(0, 0).unwrap().is_empty());
+
+    // The next job retries the removal before it writes the unrelated cow.
+    let (reached, resume) = pause_before_refusal(&save, "entities", 2);
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits.entry((64, 0)).or_default().add.push(cow());
+    queue_cross_file_move(&save, edits, true);
+    reached
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(save.try_load_entities(0, 0).unwrap().is_empty());
+    resume.send(()).unwrap();
+    save.flush().unwrap();
+    assert_eq!(on_disk(&save, 0), [cart(ENTRY)]);
+    retry_unblocked(&save);
+    assert!(on_disk(&save, 0).is_empty());
+    assert_eq!(on_disk(&save, 32), [cart(EXIT)]);
+    assert_eq!(on_disk(&save, 64), [cow()]);
+}
+
+#[test]
+fn whole_saves_queued_during_a_move_inherit_its_fallback() {
+    for fail_on in [faults::READ, "entities"] {
+        let dir = tempfile::tempdir().unwrap();
+        let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+        save.save_entities(vec![((0, 0), vec![cart(ENTRY)])])
+            .unwrap();
+        let (reached, resume) = pause_before_refusal(&save, fail_on, 1);
+        queue_cart_move(&save);
+        reached
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        let register = |key, tree| {
+            let record = Record::Tag(Arc::new(entity_record(key, vec![tree])));
+            save.register(Folder::Entities, vec![(key, record)], vec![])
+                .unwrap()
+        };
+        let source = register((0, 0), cow());
+        let destination = register((32, 0), cart(EXIT));
+        refuse_region(&save, 1);
+        resume.send(()).unwrap();
+        save.submit(source).unwrap();
+        save.flush().unwrap();
+        assert_eq!(on_disk(&save, 0), [cow(), cart(ENTRY)], "{fail_on}");
+        assert_eq!(save.try_load_entities(0, 0).unwrap(), [cow()]);
+        save.submit(destination).unwrap();
+        save.write_refused(true).unwrap();
+        save.flush().unwrap();
+        assert_eq!(on_disk(&save, 0), [cow(), cart(ENTRY)]);
+        assert!(on_disk(&save, 32).is_empty());
+        retry_unblocked(&save);
+        assert_eq!(on_disk(&save, 0), [cow()]);
+        assert_eq!(on_disk(&save, 32), [cart(EXIT)]);
+    }
 }
 
 #[test]
