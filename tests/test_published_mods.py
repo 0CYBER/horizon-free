@@ -161,7 +161,62 @@ class PublishedModsTests(unittest.TestCase):
         mod = {"id": "fine", "url": "https://example.invalid/mod", "sha256": "0" * 64}
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b"other")), \
                 self.assertRaisesRegex(SystemExit, "not the file"):
-            published_mods.download(mod, self.packages)
+            published_mods.download(mod, self.packages, limit=100)
+
+    def test_a_download_reads_no_further_than_the_limit(self):
+        class Body(io.BytesIO):
+            asked = []
+
+            def read(self, size=-1):
+                self.asked.append(size)
+                return super().read(size)
+
+        for length, kept in ((8, True), (9, False), (1000, False)):
+            with self.subTest(length=length), mock.patch.object(Body, "asked", []):
+                data = b"x" * length
+                mod = {"id": "big", "url": "https://example.invalid/mod", "sha256": hashlib.sha256(data).hexdigest()}
+                with mock.patch("urllib.request.urlopen", return_value=Body(data)), \
+                        contextlib.redirect_stderr(io.StringIO()) as said:
+                    path = published_mods.download(mod, self.packages, limit=8)
+                self.assertEqual(path, self.packages / f"{mod['sha256']}.hmod" if kept else None)
+                self.assertEqual(said.getvalue(), "" if kept else "big: https://example.invalid/mod is over 8 bytes\n")
+                self.assertEqual(Body.asked, [9])
+
+    def test_a_cached_package_over_the_limit_is_not_read(self):
+        data = b"x" * 9
+        mod = {"id": "big", "url": "https://example.invalid/mod", "sha256": hashlib.sha256(data).hexdigest()}
+        (self.packages / f"{mod['sha256']}.hmod").write_bytes(data)
+        self.assertIsNotNone(published_mods.download(mod, self.packages, limit=9))
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("read")), \
+                mock.patch("urllib.request.urlopen", side_effect=OSError):
+            self.assertIsNone(published_mods.download(mod, self.packages, limit=8))
+
+    def test_the_run_itself_has_the_download_limit(self):
+        self.publish("big")
+        package = self.packages / f"{self.mods[0]['sha256']}.hmod"
+        published = package.read_bytes()
+        package.unlink()
+        with mock.patch.object(published_mods, "MAX_BYTES", len(published) - 1), \
+                mock.patch("urllib.request.urlopen", side_effect=lambda *_, **__: io.BytesIO(published)), \
+                contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaisesRegex(SystemExit, "big"):
+            self.run_main(lambda *_: self.fail("compiled"), "--download-only")
+        self.assertIn(f"is over {len(published) - 1} bytes", said.getvalue())
+        self.assertFalse(package.exists())
+
+    def test_a_package_that_unpacks_to_too_much_is_refused_before_a_file_is_written(self):
+        package = self.work / "bomb.hmod"
+        with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("src/lib.rs", b"0" * 1000)
+            archive.writestr("src/more.rs", b"0" * 1000)
+        into = self.work / "unpacked"
+        for limit, value in (("MAX_BYTES", 1999), ("MAX_FILES", 1)):
+            with self.subTest(limit), mock.patch.object(published_mods, limit, value), \
+                    self.assertRaisesRegex(SystemExit, "bomb.hmod: over"):
+                published_mods.unpack(package, into)
+            self.assertFalse(into.exists())
+        with mock.patch.multiple(published_mods, MAX_BYTES=2000, MAX_FILES=2):
+            published_mods.unpack(package, into)
+        self.assertEqual(sorted(path.name for path in (into / "src").iterdir()), ["lib.rs", "more.rs"])
 
     def test_prepared_manifest_keeps_the_tables_around_a_standalone_workspace(self):
         manifest = self.work / "Cargo.toml"

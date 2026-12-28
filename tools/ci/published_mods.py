@@ -27,18 +27,24 @@ ROOT = Path(__file__).resolve().parents[2]
 SDK_PATH = re.compile(r"""(["'])[^"'\n]*?crates/(horizon-[a-z0-9-]+)/?\1""")
 # Errors shown of each mod: the first ones name the calls, the rest often follow from them.
 SHOWN = 12
+# What a package may weigh, as downloaded and again unpacked, and how many files it may hold: the game's own limits for a
+# native mod. The largest on the list has 2 MiB, 4 MiB unpacked and 2,700 files.
+MAX_BYTES = 64 << 20
+MAX_FILES = 65_536
 
 
-def download(mod: dict, packages: Path, *, limit: int | None = None) -> Path | None:
-    """The mod's package, from `packages` or its URL, or None when it can't be had. A file of another hash is refused."""
+def download(mod: dict, packages: Path, *, limit: int) -> Path | None:
+    """The mod's package, from `packages` or its URL, or None when it can't be had or is over `limit` bytes. A file of
+    another hash is refused."""
     path = packages / f"{mod['sha256']}.hmod"
-    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == mod["sha256"]:
+    if path.exists() and path.stat().st_size <= limit and hashlib.sha256(path.read_bytes()).hexdigest() == mod["sha256"]:
         return path
     for _ in range(3):
         try:
             with urllib.request.urlopen(mod["url"], timeout=60) as answer:
-                data = answer.read(limit + 1) if limit else answer.read()
-                if limit and len(data) > limit:
+                data = answer.read(limit + 1)
+                if len(data) > limit:
+                    print(f"{mod['id']}: {mod['url']} is over {limit} bytes", file=sys.stderr)
                     return None
         except OSError:
             continue
@@ -52,6 +58,10 @@ def download(mod: dict, packages: Path, *, limit: int | None = None) -> Path | N
 def unpack(package: Path, into: Path) -> None:
     """The package's files; its art and sounds stay out, as no source includes them but by name (`include_bytes!`)."""
     with zipfile.ZipFile(package) as archive:
+        # The sizes the package declares: zipfile extracts no more of an entry than that.
+        entries = archive.infolist()
+        if len(entries) > MAX_FILES or sum(entry.file_size for entry in entries) > MAX_BYTES:
+            raise SystemExit(f"{package.name}: over {MAX_FILES} files or {MAX_BYTES >> 20} MiB unpacked")
         for name in archive.namelist():
             path = PurePosixPath(name)
             if path.is_absolute() or ".." in path.parts or "\\" in name:
@@ -189,7 +199,8 @@ def main() -> int:
     packages.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(sources, ignore_errors=True)
     with concurrent.futures.ThreadPoolExecutor(16) as pool:
-        found = dict(zip([mod["id"] for mod in listed], pool.map(lambda mod: download(mod, packages), listed)))
+        found = dict(zip([mod["id"] for mod in listed], pool.map(
+            lambda mod: download(mod, packages, limit=MAX_BYTES), listed)))
     missing = sorted(mod for mod, package in found.items() if package is None)
     if len(missing) * 2 > len(found):
         raise SystemExit(f"Most mods could not be downloaded: {', '.join(missing)}")
