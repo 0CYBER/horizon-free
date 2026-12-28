@@ -21,7 +21,9 @@ folder, and not beside `tools/server_bench.py`: they share folders. It needs the
 3. It builds the programs again with the recording. Only this step counts for players, and it is shorter than a normal
    release build, since code that never ran gets less work.
 
-A recording can be made on Linux and macOS, not on Windows: `server_bench.py` needs `ps`.
+Make the recording on the system the build is for. Rust names functions differently on Windows than on Linux, so a
+recording from one doesn't fit the other as it is. A Linux recording with its names translated gained
+less on Windows than one made there.
 
 `--recording target/tuned/play.profdata` (in the same `tuned` folder as above) skips the first two steps. The build uses a
 copy in `used`, named after its content, so another recording always compiles again.
@@ -51,8 +53,29 @@ the Nether, an explosion of 3,072 TNT, zombies fighting iron golems, flowing wat
 test machine draws in software, so a real graphics card may show something else.
 
 The recording costs more than it saves once: step 1 takes about 19 minutes and step 2 about 8. Step 1 compiles the game's
-two largest crates one after the other. Both at once took 15 minutes, but 17.4 GB. The whole tool now stays under 10.0 GB
+two largest crates one after the other. Both at once took 15 minutes, but 17.4 GB. The whole tool now needs about 10 GB
 (commit `5bec7ec909`).
+
+### On Windows
+
+Windows x64 on GitHub's `windows-latest` (4 cores), Rust 1.99.1, commit `5bec7ec909`, on 2026-12-27, with a recording made
+on Windows. Each build was timed once. The two games took turns, on two machines. Speeds are the middle of 5 runs.
+
+| | Release build | Tuned build |
+| --- | --- | --- |
+| Build time (tuned: step 3 only) | 41 min | 36 min |
+| Peak memory of the build | 15.9 GB | 15.4 GB |
+| Game file | 238 MB | 202 MB |
+| `/pregen` 71x71, chunks per second, machine 1 | 799 | 859 |
+| The same on machine 2 | 447 | 475 |
+| 10 bots among mobs, ms per tick, machine 1 | 10.6 (8.6 to 11.8) | 8.7 (7.6 to 10.0) |
+| The same on machine 2 | 14.4 (12.3 to 17.8) | 12.5 (10.7 to 12.7) |
+
+In six such comparisons `/pregen` was 5 to 10% faster. All of 5,929 chunks from one seed had the same blocks and biomes.
+The frame rate wasn't measured, as these machines have no graphics card.
+
+The whole tool took 1 hour 47 minutes there: step 1 about 35 minutes, step 2 about 41, step 3 about 31. It used up to
+14.5 GB.
 
 ## What it can cost
 
@@ -60,4 +83,4 @@ two largest crates one after the other. Both at once took 15 minutes, but 17.4 G
   it in the tool: to `SERVER` (options of `server_bench.py`), to `FLIGHTS` (a flight in `SCENES` of
   `graphics_bench.py`) or to `SCENES` (a scene in `STRESS` of `stress_scenes.py`).
 - Native mods run on the SDK's build of the game ([native mods](native-mods.md)), which this tool doesn't build.
-- Measured on Linux x64 only.
+- Measured on Linux x64 and Windows x64 only.

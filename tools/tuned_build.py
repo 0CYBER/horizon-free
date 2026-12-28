@@ -111,12 +111,14 @@ def play_server(programs: Path, bots: Path, out: Path, raw: Path) -> None:
         if wrong or run.get("bots_joined") != run["bots"]:
             raise SystemExit(f"the server's recording is incomplete ({run['behaviour']}, {run.get('bots_joined')} of "
                              f"{run['bots']} bots joined): {wrong}. Report: {out}")
-    # In each pass horizon-server and the game under it run twice: to import the settings, and to play. A process that
-    # crashed, even while it was stopping, wrote no counts.
+    # In each pass horizon-server runs twice, to import the settings and to play, and so does the game: `--help`, to see
+    # that it starts, and to play. A process that crashed, even while it was stopping, wrote no counts. Nor does the game's
+    # `--help` on Windows: it ends with std::process::exit, which skips the writing there.
+    game = len(PASSES) if sys.platform == "win32" else 2 * len(PASSES)
     written = Counter(file.name.split("-")[1] for file in raw.glob("server-*.profraw"))
-    if sorted(written.values()) != [2 * len(PASSES)] * 2:
-        raise SystemExit(f"horizon-server and the game should each have written counts {2 * len(PASSES)} times to {raw}, "
-                         f"not {sorted(written.values())}")
+    if sorted(written.values()) != [game, 2 * len(PASSES)]:
+        raise SystemExit(f"the game should have written counts {game} times to {raw} and horizon-server {2 * len(PASSES)} "
+                         f"times, not {sorted(written.values())}")
 
 
 def play_game(programs: Path, raw: Path) -> None:
@@ -208,8 +210,6 @@ def main() -> int:
             parser.error(f"{recording}: no such recording")
     else:
         # Asked for now, not after half an hour of building.
-        if sys.platform == "win32":
-            parser.error("server_bench.py needs `ps`: make the recording on Linux or macOS")
         merge = profdata()
         if not lab.RESOURCES.is_dir():
             parser.error(f"{lab.RESOURCES}: the game files aren't prepared (docs/parity-workflow.md)")

@@ -251,6 +251,8 @@ GUEST_STACK = (128 + 8) * 1024 * 1024
 def stack_rss(root):
     """The guest-sized thread stacks of the tree (horizon_guest_stack, 136 MiB reserved each) from
     /proc/<pid>/smaps: how many, and the bytes of them resident. Linux only, else None."""
+    if not Path('/proc/self/smaps').exists():
+        return None
     count = rss = 0
     for pid in tree_pids(root):
         try:
