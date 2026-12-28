@@ -158,6 +158,17 @@ pub struct Measurement {
 }
 
 impl Measurement {
+    /// As [`Self::from_report`] makes them: every number positive, every range in order.
+    fn is_valid(&self) -> bool {
+        [self.avg_fps, self.low_1pct_fps, self.load_ms]
+            .iter()
+            .chain(&self.avg_range)
+            .chain(&self.low_range)
+            .all(|&value| positive(value))
+            && self.avg_range[0] <= self.avg_range[1]
+            && self.low_range[0] <= self.low_range[1]
+    }
+
     /// The relative spread of the repeats.
     fn spread(&self) -> f64 {
         (self.avg_range[1] - self.avg_range[0]) / self.avg_fps
@@ -200,7 +211,10 @@ pub struct Recommendation {
     pub basis: Basis,
 }
 
+/// Reading one checks it: the search over its trials relies on what [`Session::new`] and
+/// [`Session::finish_report`] keep true, which a damaged or edited file may not.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Saved")]
 pub struct Session {
     version: u32,
     identity: Identity,
@@ -209,11 +223,48 @@ pub struct Session {
     apis: Vec<String>,
     /// The render distance the cached benchmark world supports.
     world_rd: u32,
+    refresh_hz: Option<u32>,
+    trials: Vec<Trial>,
+    excluded: Vec<Profile>,
+}
+
+/// A [`Session`] as its file has it.
+#[derive(Deserialize)]
+struct Saved {
+    version: u32,
+    identity: Identity,
+    base: Profile,
+    mode: Mode,
+    apis: Vec<String>,
+    world_rd: u32,
     #[serde(default)]
     refresh_hz: Option<u32>,
     trials: Vec<Trial>,
     #[serde(default)]
     excluded: Vec<Profile>,
+}
+
+impl TryFrom<Saved> for Session {
+    type Error = &'static str;
+
+    fn try_from(saved: Saved) -> Result<Self, Self::Error> {
+        let session = Self {
+            version: saved.version,
+            identity: saved.identity,
+            base: saved.base,
+            mode: saved.mode,
+            apis: saved.apis,
+            world_rd: saved.world_rd,
+            refresh_hz: saved.refresh_hz,
+            trials: saved.trials,
+            excluded: saved.excluded,
+        };
+        // Another version has rules of its own, and the caller drops it by its number.
+        if session.version == SESSION_VERSION {
+            session.check()?;
+        }
+        Ok(session)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -304,6 +355,48 @@ impl Session {
             trials: Vec::new(),
             excluded: Vec::new(),
         }
+    }
+
+    /// Whether this is a session that `new` and the trials after it can have made.
+    fn check(&self) -> Result<(), &'static str> {
+        let once = |api: &String| self.apis.iter().filter(|a| *a == api).count() == 1;
+        if !self
+            .apis
+            .iter()
+            .all(|api| backend(api).is_some() && once(api))
+        {
+            return Err("the graphics APIs aren't a list of known ones");
+        }
+        if !(QUICK_RD..=MAX_RD).contains(&self.world_rd) {
+            return Err("the benchmark world's render distance is out of range");
+        }
+        if self.refresh_hz == Some(0) {
+            return Err("the refresh rate is zero");
+        }
+        if self.trials.len() > self.mode.max_trials() {
+            return Err("there are more trials than the mode runs");
+        }
+        for (index, trial) in self.trials.iter().enumerate() {
+            let Profile {
+                graphics_api,
+                render_distance,
+            } = &trial.profile;
+            if !self.apis.contains(graphics_api) || !(MIN_RD..=MAX_RD).contains(render_distance) {
+                return Err(
+                    "a trial's graphics API or render distance is not one the search tries",
+                );
+            }
+            match &trial.outcome {
+                None if index + 1 < self.trials.len() => {
+                    return Err("a trial before the last one has no outcome");
+                }
+                Some(Outcome::Measured(m)) if !m.is_valid() => {
+                    return Err("a trial's measurement is not a positive number");
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn version(&self) -> u32 {
@@ -988,6 +1081,85 @@ mod tests {
         let mut again = self::session(Mode::Quick, 32);
         again.reuse_exclusions(&session);
         assert_eq!(again.begin_trial().unwrap().profile.graphics_api, "opengl");
+    }
+
+    /// `session` read back from its JSON after `edit`.
+    fn reread(
+        session: &Session,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> serde_json::Result<Session> {
+        let mut saved = serde_json::to_value(session).unwrap();
+        edit(&mut saved);
+        serde_json::from_value(saved)
+    }
+
+    #[test]
+    fn a_session_reads_back_as_it_was_after_every_trial() {
+        for mode in [Mode::Quick, Mode::Thorough] {
+            for (world_rd, hz, cost) in [
+                (32, 144, (3.0, 0.005)),
+                (64, 60, (3.0, 0.005)),
+                (0, 60, (30.0, 0.01)),
+                (900, 400, (3.0, 0.5)),
+                (48, 240, (0.5, 0.0)),
+            ] {
+                let mut session = session(mode, world_rd);
+                loop {
+                    assert_eq!(reread(&session, |_| {}).unwrap(), session);
+                    let Some(trial) = session.begin_trial() else {
+                        break;
+                    };
+                    let rd = trial.profile.render_distance;
+                    let gl = trial.profile.graphics_api == "opengl";
+                    assert_eq!(reread(&session, |_| {}).unwrap(), session);
+                    let ms = cost.0 + cost.1 * f64::from(rd * rd);
+                    let backend = if gl { "gl" } else { "vulkan" };
+                    session.finish_report(&report(mode, backend, rd, ms as f32, hz));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_session_is_not_read() {
+        use serde_json::json;
+        let session = run(Mode::Quick, 32, 144, (30.0, 0.01), 1.5);
+        let last = session.trials.len() - 1;
+        for (at, value) in [
+            // A failing trial at 1 or 0 left the search no distance below it.
+            ("/trials/0/profile/render_distance", json!(1)),
+            ("/trials/0/profile/render_distance", json!(0)),
+            ("/trials/0/profile/render_distance", json!(MAX_RD + 1)),
+            ("/trials/0/profile/graphics_api", json!("auto")),
+            ("/trials/0/outcome", json!(null)),
+            ("/trials/0/outcome/result/avg_fps", json!(0.0)),
+            ("/trials/0/outcome/result/low_1pct_fps", json!(-1.0)),
+            ("/trials/0/outcome/result/load_ms", json!(0.0)),
+            ("/trials/0/outcome/result/avg_range", json!([2.0, 1.0])),
+            ("/trials/0/outcome/result/low_range", json!([0.0, 1.0])),
+            ("/world_rd", json!(0)),
+            ("/world_rd", json!(MAX_RD + 1)),
+            ("/refresh_hz", json!(0)),
+            ("/apis", json!(["vulkan", "opengl", "auto"])),
+            ("/apis", json!(["vulkan", "opengl", "vulkan"])),
+            ("/trials", json!(vec![session.trials[0].clone(); 9])),
+        ] {
+            let read = reread(&session, |saved| {
+                *saved.pointer_mut(at).unwrap() = value.clone();
+            });
+            assert!(read.is_err(), "{at} = {value}");
+        }
+        // The trial in flight when the game stopped is the last one, and stays readable.
+        let read = reread(&session, |saved| {
+            saved["trials"][last]["outcome"] = json!(null);
+        });
+        assert!(read.unwrap().pending().is_some());
+        // Another version is told by its number.
+        let old = reread(&session, |saved| {
+            saved["version"] = json!(1);
+            saved["world_rd"] = json!(0);
+        });
+        assert_eq!(old.unwrap().version(), 1);
     }
 
     #[test]
