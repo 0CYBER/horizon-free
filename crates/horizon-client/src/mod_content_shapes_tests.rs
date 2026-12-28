@@ -632,11 +632,10 @@ fn declared_waterlogged_validates_templates_and_populates_tables() {
         Err(e) => e.to_string(),
         Ok(_) => panic!("LiquidBlock template with declared waterlogged must fail"),
     };
-    assert!(
-        err.contains("wltest:bad_lava")
-            && err.contains("state_properties.waterlogged")
-            && err.contains("minecraft:lava"),
-        "{err}"
+    assert_eq!(
+        err,
+        "data/wltest/horizon/block/bad_lava.json: wltest:bad_lava: \
+         state_properties.waterlogged cannot be added to liquid template minecraft:lava"
     );
 
     // 2. All-water template (kelp) must be refused.
@@ -654,11 +653,10 @@ fn declared_waterlogged_validates_templates_and_populates_tables() {
         Err(e) => e.to_string(),
         Ok(_) => panic!("all-water template with declared waterlogged must fail"),
     };
-    assert!(
-        err.contains("wltest:bad_kelp")
-            && err.contains("state_properties.waterlogged")
-            && err.contains("minecraft:kelp"),
-        "{err}"
+    assert_eq!(
+        err,
+        "data/wltest/horizon/block/bad_kelp.json: wltest:bad_kelp: \
+         state_properties.waterlogged cannot be added to all-water template minecraft:kelp"
     );
 
     // 3. Dry templates (open poppy + blocked stone) succeed and populate all tables.

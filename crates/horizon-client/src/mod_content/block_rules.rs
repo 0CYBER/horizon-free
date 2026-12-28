@@ -113,6 +113,7 @@ pub(super) fn read_template_rules(base: &Path) -> Result<TemplateRules> {
 
 pub(super) fn validate_waterlogged(
     decl: &Block,
+    label: &str,
     states: &Range<u32>,
     rules: &TemplateRules,
 ) -> Result<bool> {
@@ -120,12 +121,12 @@ pub(super) fn validate_waterlogged(
         return Ok(false);
     };
     if !matches!(prop, StateProperty::Boolean) {
-        return Err(format!("{}: state_properties.waterlogged must be boolean", decl.id).into());
+        return Err(format!("{label}: state_properties.waterlogged must be boolean").into());
     }
     if rules.liquid_blocks.contains(&decl.template) {
         return Err(format!(
-            "{}: state_properties.waterlogged cannot be added to liquid template {}",
-            decl.id, decl.template
+            "{label}: state_properties.waterlogged cannot be added to liquid template {}",
+            decl.template
         )
         .into());
     }
@@ -139,8 +140,8 @@ pub(super) fn validate_waterlogged(
         })
     {
         return Err(format!(
-            "{}: state_properties.waterlogged cannot be added to all-water template {}",
-            decl.id, decl.template
+            "{label}: state_properties.waterlogged cannot be added to all-water template {}",
+            decl.template
         )
         .into());
     }

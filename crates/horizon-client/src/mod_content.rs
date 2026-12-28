@@ -1770,7 +1770,7 @@ impl<'a> Plan<'a> {
                     }
                 }
                 let declared_waterlogged =
-                    block_rules::validate_waterlogged(decl, &states, &rules)?;
+                    block_rules::validate_waterlogged(decl, &decl_label, &states, &rules)?;
                 let combos = combinations(&decl.state_properties, &decl.default_state)
                     .map_err(|e| format!("{decl_label}: {e}"))?;
                 // A `default_state` key the block itself declares is its own,
