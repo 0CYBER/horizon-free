@@ -42,12 +42,15 @@ impl Properties {
                 continue;
             }
             let mut line = String::from(first);
-            while ends_in_continuation(&line) {
+            let mut continued = ends_in_continuation(first);
+            while continued {
                 line.pop();
-                match lines.next() {
-                    Some(next) => line.push_str(next.trim_start_matches([' ', '\t', '\x0c'])),
-                    None => break,
-                }
+                let Some(next) = lines.next() else { break };
+                let next = next.trim_start_matches([' ', '\t', '\x0c']);
+                // An even number of backslashes is left before `next`, so `next` alone decides:
+                // counting the joined line's again for each one takes the square of the file's size.
+                continued = ends_in_continuation(next);
+                line.push_str(next);
             }
             let (key, value) = split(&line);
             let (key, value) = (
@@ -214,6 +217,22 @@ mod tests {
         assert_eq!(p.get("tiles"), Some("0-46"));
         assert_eq!(p.get("weights"), Some("2"));
         assert_eq!(p.entries.len(), 4);
+    }
+
+    /// A file of backslashes, where each line continues the one before: read once, not once a line.
+    #[test]
+    fn a_long_run_of_continued_backslashes_reads_in_linear_time() {
+        let n = 300_000;
+        let text = format!("k={}\n{}a=b", "\\".repeat(n + 1), "\\\n".repeat(n));
+        let p = Properties::parse(&text);
+        assert_eq!(p.entries.len(), 1);
+        let value = p.get("k").unwrap();
+        assert_eq!(value.len(), n / 2 + 3);
+        assert!(value.ends_with("\\a=b"));
+        // The run is even after the second line: it ends there.
+        let p = Properties::parse("k=x\\\\\\\n\\\\\na=b\n");
+        assert_eq!(p.get("k"), Some("x\\\\"));
+        assert_eq!(p.get("a"), Some("b"));
     }
 
     #[test]
