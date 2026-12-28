@@ -2778,7 +2778,7 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
     if changed & SHARED_INPUTS:
         return set(found)
     graph, stop = None, frozenset()
-    # Parses are keyed by content, so every worktree sharing the vanilla data shares them.
+    # Parses are keyed by parser version and content, so every worktree sharing the vanilla data shares them.
     cache_path = (SHARED if SHARED.is_dir() else STATE_DIR) / "reach-cache.json"
     if reach and any(path.startswith("crates/") for path in changed):
         try:

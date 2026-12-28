@@ -92,6 +92,100 @@ class ReachTests(unittest.TestCase):
         self.assertNotEqual(parity_reach.declarations(text + "pub fn f() {}\n", {"used"}, True),
                             parity_reach.declarations(text, {"used"}, True))
 
+    def test_an_attribute_spanning_lines_or_separated_from_its_module_still_counts(self):
+        # Dropping such an attribute changes the declaration, in both views: it is not lost on the way to `mod`.
+        for text in ("#[cfg(\n    test)]\nmod used;\n", "#[cfg(test)]\n// a note\nmod used;\n",
+                     "#[cfg(test)]\n\nmod used;\n", "#[cfg(test)]\n/* a note\n   spanning lines */\nmod used;\n"):
+            with self.subTest(text=text):
+                self.assertIn("#[cfg(", parity_reach.declarations(text, {"used"}, False))
+                self.assertNotEqual(parity_reach.declarations(text, {"used"}, False),
+                                    parity_reach.declarations("mod used;\n", {"used"}, False))
+                self.assertNotEqual(parity_reach.declarations(text, {"used"}, True),
+                                    parity_reach.declarations("mod used;\n", {"used"}, True))
+        # Another module's multiline attribute still goes with its declaration, and a comment above it stays.
+        text = "// a note\n#[cfg(\n    test)]\nmod other;\npub fn f() {}\n"
+        self.assertEqual(parity_reach.declarations(text, {"used"}, True), "// a note\npub fn f() {}")
+
+    def test_a_parse_from_an_older_parser_is_not_reused(self):
+        # Entries keyed by content alone, as before PARSE_VERSION, miss: the file is parsed again. What the
+        # current parser saves is keyed by its version and reused.
+        import hashlib
+        text = (self.root / "crates/a/src/lib.rs").read_text()
+        stale = {"declarations": [], "items": [], "glob": False, "file_names": []}
+        graph = parity_reach.SourceGraph(self.root, parity.rust_code,
+                                         {hashlib.sha256(text.encode()).hexdigest(): stale})
+        self.assertIn(["used", [], None, False], graph.parse("crates/a/src/lib.rs")["declarations"])
+        saved = graph.saved_cache()
+        self.assertTrue(saved and all(key.startswith(f"v{parity_reach.PARSE_VERSION}:") for key in saved))
+        calls = []
+        def counting(text):
+            calls.append(text)
+            return parity.rust_code(text)
+        again = parity_reach.SourceGraph(self.root, counting, saved)
+        self.assertIn(["used", [], None, False], again.parse("crates/a/src/lib.rs")["declarations"])
+        self.assertEqual(calls, [], "a current-version entry is reused, not parsed again")
+
+    def test_code_after_a_comment_or_attribute_on_its_line_still_counts(self):
+        # A comment or attribute closing on a line doesn't swallow the code after it, and delimiters or brackets
+        # inside a comment open nothing: the item (and the attribute above it) stays in the view, so changing the
+        # attribute counts, while another module's declaration after it still goes.
+        view = parity_reach.declarations
+        for text, names, keep_rest, present, absent in (
+                ('#[cfg(feature = "x")]\n/* note */ pub fn helper() {}\nmod tests;\n', set(), True,
+                 ('#[cfg(feature = "x")]', "pub fn helper"), ("mod tests",)),
+                ("#[repr(u8)]\n/* layout */ pub enum Kind { A }\nmod other;\n", set(), True,
+                 ("#[repr(u8)]", "pub enum Kind"), ("mod other",)),
+                ("#[allow(dead_code)] // [\npub mod used;\n// ]\nmod other;\n", {"used"}, False,
+                 ("#[allow(dead_code)]", "pub mod used;"), ("mod other",)),
+                ('#[path = "a.rs"] mod foo;\nfn x() {}\n', {"foo"}, False,
+                 ('#[path = "a.rs"] mod foo;',), ("fn x",)),
+                ('#[path = "a.rs"] mod foo;\nfn x() {}\n', set(), True,
+                 ("fn x() {}",), ("mod foo", "a.rs")),
+                ("#[cfg(test)]\n/* a note\n   spanning lines */ mod used;\n", {"used"}, False,
+                 ("#[cfg(test)]", "mod used;"), ()),
+                ("#[cfg(\n    // ]\n    test)]\nmod used;\n", {"used"}, False,
+                 ("#[cfg(", "mod used;"), ()),
+                ("/* outer /* inner */ still a comment */ mod used;\n", {"used"}, False,
+                 ("mod used;",), ()),
+        ):
+            with self.subTest(text=text):
+                result = view(text, names, keep_rest)
+                for wanted in present:
+                    self.assertIn(wanted, result)
+                for unwanted in absent:
+                    self.assertNotIn(unwanted, result)
+        # The delimiter in a line comment opens no block comment over the declaration after it.
+        self.assertEqual(view("/* note */ // /*\nmod used;\n", {"used"}, False), "mod used;")
+        # Changing such an attribute is a change to the view, not invisible beside the declaration it belongs to.
+        self.assertNotEqual(view('#[cfg(feature = "x")]\n/* note */ pub fn helper() {}\nmod tests;\n', set(), True),
+                            view('#[cfg(not(feature = "x"))]\n/* note */ pub fn helper() {}\nmod tests;\n', set(), True))
+        self.assertNotEqual(view('#[path = "a.rs"] mod foo;\nfn x() {}\n', {"foo"}, False),
+                            view('#[path = "b.rs"] mod foo;\nfn x() {}\n', {"foo"}, False))
+
+    def test_a_cached_parse_does_not_carry_requires_into_another_workspace(self):
+        # requires is computed from the workspace's crate and module names, so it isn't part of the cached parse:
+        # the same file bytes in a workspace without crate b need nothing for b::Tr, cache or no cache.
+        import shutil
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace(root, {
+                "crates/a/Cargo.toml": '[package]\nname = "a"\n',
+                "crates/a/src/lib.rs": "pub struct Foo;\nimpl b::Tr for Foo {}\n",
+                "crates/b/Cargo.toml": '[package]\nname = "b"\n',
+                "crates/b/src/lib.rs": "pub trait Tr {}\n",
+            })
+            def requirement(graph):
+                items = graph.parse("crates/a/src/lib.rs")["items"]
+                index, item = next((index, item) for index, item in enumerate(items) if item["kind"] == "impl")
+                return graph.requirement("crates/a/src/lib.rs", index, item)
+            graph = parity_reach.SourceGraph(root, parity.rust_code)
+            self.assertEqual(requirement(graph), [[[], ["Tr"]], [["Foo"], []]])
+            saved = graph.saved_cache()
+            self.assertTrue(all("requires" not in item for entry in saved.values() for item in entry["items"]))
+            shutil.rmtree(root / "crates/b")
+            again = parity_reach.SourceGraph(root, parity.rust_code, saved)
+            self.assertEqual(requirement(again), [[[], []], [["Foo"], []]])
+
     def test_a_new_file_counts_once_it_is_reached(self):
         (self.root / "crates/a/src/lib.rs").write_text("pub mod used;\nmod extra;\n")
         workspace(self.root, {"crates/a/src/extra.rs": "impl crate::used::Thing { pub fn method(&self) -> u32 { 5 } }\n"})

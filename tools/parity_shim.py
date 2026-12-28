@@ -112,6 +112,22 @@ INIT_SECONDS = 15
 # Setup's own waits on SQLite are short, so the deadline is checked between them: it runs over by about this at most.
 SETUP_BUSY_SECONDS = 0.1
 TABLE = "select 1 from sqlite_master where type = 'table' and name = 'hashes'"
+# A hash is reused only for the file it was taken from, unchanged since: its device and inode (a replacement or a
+# retargeted link is another file, whatever its size and mtime) and its ctime beside size and mtime (a same-size
+# rewrite that puts mtime back still moves ctime, which utime can't restore, on Linux and macOS, the systems the
+# shim runs on). Rows written before these columns existed hold none of them, so they never match: a miss.
+IDENTITY_COLUMNS = ("dev", "ino", "ctime")
+# Device and inode are unsigned, and on overlayfs an inode can pass 2**63 - 1, past SQLite's signed integers:
+# binding one raises OverflowError, which would fail the harness over an optional memo. They are stored offset by
+# 2**63, which maps every unsigned 64-bit value into the signed range losslessly (a text value in an integer
+# column would come back as a lossy real instead). Rows stored unoffset by an earlier shim then simply miss and
+# are replaced, as rows from before the columns do.
+IDENTITY_OFFSET = 1 << 63
+# Ctime granularity is the filesystem's, and can be coarse: a same-size rewrite that puts mtime back within the
+# same tick as the file's creation leaves the whole identity unchanged, and the recorded hash would answer for
+# other bytes (seen on a CI runner). Like git's racily-clean entries, a file whose ctime is this recent is
+# hashed uncached and never answered from the memo; once it is older than the window it memoizes as usual.
+RACY_CTIME_NS = 2_000_000_000
 
 
 class Uncached(Exception):
@@ -155,7 +171,13 @@ def prepare(path, deadline):
                     # Answers the mode it is in: still another while a connection keeps it from switching.
                     if db.execute("pragma journal_mode=wal").fetchone()[0] == "wal" and in_time():
                         db.execute("create table if not exists hashes (path text primary key, size int, mtime int, "
-                                   "sha text)")
+                                   "dev int, ino int, ctime int, sha text)")
+                        # A database from before the identity columns: add them in place (its rows keep none, so
+                        # they miss and are replaced as their files are hashed again).
+                        columns = {row[1] for row in db.execute("pragma table_info(hashes)")}
+                        for column in IDENTITY_COLUMNS:
+                            if column not in columns:
+                                db.execute(f"alter table hashes add column {column} int")
                         db.commit()
                         return
                 finally:
@@ -167,9 +189,10 @@ def prepare(path, deadline):
 
 
 class Hashes:
-    """Content hashes keyed by path, size and mtime, shared by parallel harnesses. Only a memo: when the database
-    fails in any way, at open or at any later lookup or store (a cache entry restored in part, a damaged page met
-    mid-run), this process hashes every file itself from then on: a miss, never a failure. A shim never removes or
+    """Content hashes keyed by path and the file's identity there (IDENTITY_COLUMNS), shared by parallel
+    harnesses. Only a memo: when the database fails in any way, at open or at any later lookup or store (a cache
+    entry restored in part, a damaged page met mid-run), this process hashes every file itself from then on: a
+    miss, never a failure. A shim never removes or
     makes the database again, since another may still have it open (removing a database and its WAL files under an
     open connection is one of the ways SQLite documents to corrupt it); tools/parity.py removes a damaged one before
     any shim runs (check_oracle_hashes)."""
@@ -186,11 +209,13 @@ class Hashes:
             self.close()
 
     def open(self, deadline):
-        # A warm cache: the header and one schema query, no lock.
+        # A warm cache: the header and one schema query, no lock. A table from before the identity columns goes
+        # through prepare, which adds them under the lock.
         if in_wal_mode(self.path):
             self.db = sqlite3.connect(self.path, timeout=60)
             try:
-                if self.db.execute(TABLE).fetchone():
+                columns = {row[1] for row in self.db.execute("pragma table_info(hashes)")}
+                if self.db.execute(TABLE).fetchone() and set(IDENTITY_COLUMNS) <= columns:
                     return
             except sqlite3.OperationalError as error:
                 if not busy(error):
@@ -208,22 +233,39 @@ class Hashes:
         self.db = None
 
     def file(self, path):
-        stat = os.stat(path)
-        if self.db is not None:
+        def identity(stat):
+            """The identity a hash is stored and matched under, or None when a value won't fit SQLite's signed
+            integers even offset (then the file is hashed uncached: a miss, never a failure)."""
+            if stat.st_ctime_ns > time.time_ns() - RACY_CTIME_NS:
+                return None
+            values = (stat.st_size, stat.st_mtime_ns, stat.st_dev - IDENTITY_OFFSET,
+                      stat.st_ino - IDENTITY_OFFSET, stat.st_ctime_ns)
+            return values if all(-IDENTITY_OFFSET <= value < IDENTITY_OFFSET for value in values) else None
+
+        looked_up = identity(os.stat(path))
+        if self.db is not None and looked_up is not None:
             try:
-                row = self.db.execute("select size, mtime, sha from hashes where path = ?", (path,)).fetchone()
-                if row and row[0] == stat.st_size and row[1] == stat.st_mtime_ns:
-                    return row[2]
+                row = self.db.execute("select size, mtime, dev, ino, ctime, sha from hashes where path = ?",
+                                      (path,)).fetchone()
+                if row and row[:5] == looked_up:
+                    return row[5]
             except sqlite3.Error:
                 self.close()
         with open(path, "rb") as stream:
+            # The identity recorded is the opened descriptor's, not a second stat of the path: the path may be
+            # relinked while hashing (and back), and the descriptor is bound to the bytes actually read.
+            opened = identity(os.fstat(stream.fileno()))
             sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        if self.db is not None:
+            # Recorded only if the opened file held still while it was hashed: a change meanwhile would leave
+            # this hash under an identity the bytes read never had. The hash itself is still returned, as the
+            # file's when read.
+            held_still = opened is not None and identity(os.fstat(stream.fileno())) == opened
+        if self.db is not None and held_still:
             try:
-                self.db.execute("insert or replace into hashes values (?, ?, ?, ?)",
-                                (path, stat.st_size, stat.st_mtime_ns, sha))
+                self.db.execute("insert or replace into hashes (path, size, mtime, dev, ino, ctime, sha) "
+                                "values (?, ?, ?, ?, ?, ?, ?)", (path, *opened, sha))
                 self.db.commit()
-            except sqlite3.Error:
+            except (sqlite3.Error, OverflowError):
                 self.close()
         return sha
 

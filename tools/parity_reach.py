@@ -31,6 +31,11 @@ from pathlib import Path
 import re
 import subprocess
 
+# The version of what parse() makes of a file's bytes, part of every reach-cache key: bump it whenever a change
+# here (or to the rust_code blanking parity.py passes in) would parse the same bytes differently, or entries an
+# older parser wrote would be trusted forever. Entries from before versioning, and from other versions, simply
+# never match a key: a miss, re-parsed and replaced in the saved cache.
+PARSE_VERSION = 2
 IDENT = r"[A-Za-z_]\w*"
 WORD = re.compile(rf"\b({IDENT})\b")
 MOD_DECLARATION = re.compile(rf"\bmod\s+({IDENT})\s*;")
@@ -225,8 +230,8 @@ class SourceGraph:
     """The workspace's Rust sources, parsed once: what each file names, defines and declares."""
 
     def __init__(self, root, rust_code, cache=None):
-        """cache: a dict of earlier parses by content digest, which the graph reuses and adds to (parity.py keeps it
-        in .local/parity-runner/reach-cache.json)."""
+        """cache: a dict of earlier parses by versioned content digest (PARSE_VERSION), which the graph reuses and
+        adds to (parity.py keeps it in .local/parity-runner/reach-cache.json)."""
         self.root = Path(root)
         self.rust_code = rust_code
         self.cache = {} if cache is None else cache
@@ -239,6 +244,7 @@ class SourceGraph:
                               for manifest in (self.root / "crates").glob("*/Cargo.toml")}
         self.target_cache = {}
         self.workspace_heads = None
+        self.requirements = {}  # (path, item index) -> requirement(): depends on the workspace, so never cached
         self.test_only = set()  # modules compiled into tests only
         self.tables = None
         self.root_of = {}  # source -> the root of its target (lib.rs, a bin's or an example's main file)
@@ -365,10 +371,12 @@ class SourceGraph:
         except OSError:
             self.files[path] = None
             return None
-        digest = hashlib.sha256(data).hexdigest()
+        digest = f"v{PARSE_VERSION}:{hashlib.sha256(data).hexdigest()}"
         self.used.add(digest)
         if digest in self.cache:
             self.files[path] = parsed = self.cache[digest]
+            for item in parsed["items"]:
+                item.pop("requires", None)  # a saved parse may carry one: it was computed for another workspace
             return parsed
         raw = data.decode("utf-8", errors="replace")
         code = self.rust_code(raw)  # same length as raw: literals and comments blanked
@@ -409,14 +417,14 @@ class SourceGraph:
         """The parses of the files this graph read, to keep for the next run."""
         return {digest: self.cache[digest] for digest in self.used if digest in self.cache}
 
-    def requirement(self, path, item):
+    def requirement(self, path, index, item):
         """For an impl: for its trait and for its type, [names the file defines, other workspace names], one of
         which must be a reached type or trait (of this file, of a crate it sees) before the impl can matter; both
         empty: nothing of the workspace is needed. A name is the workspace's when the path naming it starts in the
         workspace, or the file defines it, imports it from the workspace or may glob-import it; otherwise (std's,
         another crate's, the prelude's) it needs nothing."""
-        if "requires" in item:
-            return item["requires"]
+        if (path, index) in self.requirements:
+            return self.requirements[(path, index)]
         if self.workspace_heads is None:
             self.workspace_heads = {"crate", "self", "super"} | set(self.module_name.values()) | {
                 manifest.parent.name.replace("-", "_") for manifest in (self.root / "crates").glob("*/Cargo.toml")}
@@ -441,7 +449,9 @@ class SourceGraph:
                 elif name in workspace_imports or (parsed["glob"] and name not in STD_NAMES):
                     names.add(name)
             parts.append([sorted(own), sorted(names)])
-        item["requires"] = parts
+        # Kept per graph, not in the item: the item is the cached parse, shared with later runs whose workspace
+        # (crate and module names) may differ, and requires is computed from those names.
+        self.requirements[(path, index)] = parts
         return parts
 
     def index(self):
@@ -495,7 +505,7 @@ class SourceGraph:
                     for name in item["mentions"]:
                         by_type.setdefault(name, []).append(node)
                 elif item["kind"] == "impl":
-                    required = {name for own, foreign in self.requirement(path, item) for name in own + foreign}
+                    required = {name for own, foreign in self.requirement(path, index, item) for name in own + foreign}
                     members = [(path, index, member) for member in range(len(item["members"]))] if item["inherent"] else []
                     for member_node in members:
                         name = item["members"][member_node[2]]["name"]
@@ -581,7 +591,7 @@ class SourceGraph:
                 visible = visible_types(crate)
                 here = local_types.get(path, set())
                 if not all((not own and not foreign) or here.intersection(own) or visible.intersection(foreign)
-                           for own, foreign in self.requirement(path, item)):
+                           for own, foreign in self.requirement(path, index, item)):
                     return False
                 name = item["members"][member]["name"] if member is not None else None
                 return name is None or heard(mentioned, name, crate)  # a method: called by its name
@@ -785,23 +795,134 @@ def unrecorded(root, plain, changed):
 
 
 DECLARATION_LINE = re.compile(rf"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+({IDENT})\s*;")
+CHAR_LITERAL = re.compile(r"b?'(?:\\(?:u\{[0-9a-fA-F]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
+COMMENT_DELIMITER = re.compile(r"/\*|\*/")
+# What can start a comment, literal or attribute in code, and what else matters inside an attribute.
+CODE_SPECIAL = re.compile(r"[/\"\'#]")
+ATTRIBUTE_SPECIAL = re.compile(r"[/\"\'\[\]]")
+
+
+def _scan_declaration_line(line, comment_depth, attribute_depth, string):
+    """One line of declarations()'s input, scanned lexically: (the code outside comments and attributes, with
+    literals blanked to "" or '' so their contents count for nothing, whether the line holds attribute code, and
+    the comment depth, attribute bracket depth and open string -- None, or (is_raw, a raw string's #s) -- the
+    next line starts in). Block comments nest, as Rust's do; a delimiter or bracket inside a line comment, a
+    block comment or a literal opens and closes nothing, and code after a comment or attribute closes on the same
+    line is code, not part of the comment or attribute."""
+    code, attribute_code, index = [], False, 0
+    while index < len(line):
+        if string is not None:
+            raw, hashes = string
+            if raw:  # ends at " plus the same #s, nothing is escaped
+                closing = line.find('"' + hashes, index)
+                index = len(line) if closing < 0 else closing + 1 + len(hashes)
+                string = None if closing >= 0 else string
+            else:
+                while index < len(line) and line[index] != '"':
+                    index += 2 if line[index] == "\\" else 1
+                string = None if index < len(line) else string
+                index = min(index + 1, len(line))
+            if attribute_depth:
+                attribute_code = True
+            else:
+                code.append('""')
+            continue
+        if comment_depth:
+            delimiter = COMMENT_DELIMITER.search(line, index)
+            if not delimiter:
+                break
+            comment_depth += 1 if delimiter.group() == "/*" else -1
+            index = delimiter.end()
+            if not comment_depth and not attribute_depth:
+                code.append(" ")
+            continue
+        special = (ATTRIBUTE_SPECIAL if attribute_depth else CODE_SPECIAL).search(line, index)
+        stop = special.start() if special else len(line)
+        if stop > index:
+            if attribute_depth:
+                attribute_code = attribute_code or bool(line[index:stop].strip())
+            else:
+                code.append(line[index:stop])
+            index = stop
+            continue
+        character = line[index]
+        if character == "/":
+            if line.startswith("//", index):
+                break  # the rest of the line is a comment, whatever delimiters or brackets it holds
+            if line.startswith("/*", index):
+                comment_depth, index = 1, index + 2
+                continue
+        elif character == '"':
+            # Raw when the quote follows r, br and their #s (already scanned as ordinary code or attribute text).
+            before = index - 1
+            while before >= 0 and line[before] == "#":
+                before -= 1
+            raw = False
+            if before >= 0 and line[before] == "r":
+                start = before - 1 if before and line[before - 1] == "b" else before
+                raw = not start or not (line[start - 1].isalnum() or line[start - 1] == "_")
+            string = (raw, line[before + 1:index] if raw else "")
+            index += 1
+            continue
+        elif character == "'":
+            literal = CHAR_LITERAL.match(line, index)
+            if literal:
+                if attribute_depth:
+                    attribute_code = True
+                else:
+                    code.append("''")
+                index = literal.end()
+                continue
+        elif character == "#" and line.startswith("#[", index):
+            attribute_depth, attribute_code, index = 1, True, index + 2
+            continue
+        if attribute_depth:
+            attribute_code = True
+            attribute_depth += {"[": 1, "]": -1}.get(character, 0)
+        else:
+            code.append(character)
+        index += 1
+    return "".join(code), attribute_code, comment_depth, attribute_depth, string
 
 
 def declarations(text, names, keep_rest):
-    """A Rust file's `mod` declarations of names, each with the attribute lines just above it; with keep_rest, the
-    whole text except the declarations of other modules instead."""
-    lines, found, attributes = text.splitlines(), [], []
-    for line in lines:
-        if line.strip().startswith("#[") and not line.strip().startswith("#!["):
-            attributes.append(line.strip())
+    """A Rust file's `mod` declarations of names, each with the attributes above it; with keep_rest, the whole
+    text except the declarations of other modules instead. An attribute may span lines, share its line with its
+    declaration, or have comments or blank lines between it and its declaration: either way it still belongs to
+    that declaration, so adding or dropping it counts. Code sharing a line with a closing comment is code, not
+    comment. (Comments and blank lines are the rest of the text, kept with keep_rest even above another module's
+    declaration; above a named one they are kept only with keep_rest, as before.)"""
+    found, pending = [], []  # (is_attribute, line) waiting for the declaration or item they belong to
+    comment_depth = attribute_depth = 0  # inside a block comment, or a multiline attribute
+    string = None  # a literal left open at the end of the last line, as _scan_declaration_line reports it
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not (comment_depth or attribute_depth or string) and (not stripped or stripped.startswith("//")):
+            pending.append((False, line))
             continue
-        match = DECLARATION_LINE.match(line)
+        if not (comment_depth or attribute_depth or string) and not CODE_SPECIAL.search(line):
+            code, attribute_code = line, False
+        else:
+            code, attribute_code, comment_depth, attribute_depth, string = \
+                _scan_declaration_line(line, comment_depth, attribute_depth, string)
+        if not code.strip() and not attribute_code:
+            pending.append((False, line))  # blank, or comment only: the rest of the text, belonging to no item
+            continue
+        if not code.strip():
+            pending.append((True, stripped))  # attribute only, waiting for the item it belongs to
+            continue
+        match = DECLARATION_LINE.match(code.strip())
+        # A declaration with more code after it on the line is kept whole where dropping it would drop that code.
         if match and match.group(1) in names:
-            found += attributes + [line.strip()]
-        elif keep_rest and not match:
-            found += attributes + [line]
-        attributes = []
-    return "\n".join(found + attributes)
+            found += [pending_line for is_attribute, pending_line in pending if keep_rest or is_attribute]
+            found.append(stripped)
+        elif keep_rest and (not match or code.strip()[match.end():].strip()):
+            found += [pending_line for _, pending_line in pending] + [line]
+        elif keep_rest:  # another module's declaration goes, with its attributes; comments above it stay
+            found += [pending_line for is_attribute, pending_line in pending if not is_attribute]
+        pending = []
+    found += [pending_line for is_attribute, pending_line in pending if keep_rest or is_attribute]
+    return "\n".join(found)
 
 
 def declarations_changed(root, path, children, base, whole):
