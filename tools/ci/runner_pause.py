@@ -66,7 +66,9 @@ class Input:
 
     def __init__(self):
         self.devices = {}  # path -> file descriptor
-        self.last = 0.0  # the boot (the monotonic clock's zero on Linux) counts as input
+        # Unknown until the first bytes arrive: starting the watcher counts as input, so a restart long after
+        # boot waits IDLE_AFTER instead of assuming nobody touched the machine since the boot.
+        self.last = time.monotonic()
 
     def poll(self):
         try:
@@ -228,9 +230,10 @@ def pause_reason(hot, keys):
 
 def main():
     hot, keys = {}, Input()
-    # The boot counts as a sign: the runner starts RESUME_AFTER seconds after it at the earliest, which leaves time
-    # to log in after switching the machine on. Restarting this watcher later changes nothing for a running job.
-    last_sign = 0.0
+    # Starting counts as a sign: the runner starts RESUME_AFTER seconds after the boot (leaving time to log in
+    # after switching the machine on) and likewise after a watcher restart, which knows nothing of the signs
+    # before it. Seeding with the boot (0.0) would resume at once on any restart long after it.
+    last_sign = time.monotonic()
     paused = None
     while True:
         reason = pause_reason(hot, keys)

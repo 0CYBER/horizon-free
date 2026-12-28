@@ -10,9 +10,10 @@ from tools.ci import runner_pause
 class Machine:
     """A fake desktop: a clock, who is there, and the runner service. The watcher samples every 15 s."""
 
-    def __init__(self, signs):
+    def __init__(self, signs, start=0.0):
         self.signs = signs  # (from, until, reason): a sign of someone at the screen or playing
-        self.clock = 0.0
+        self.start = start  # when the watcher starts, on the monotonic clock (0 is the boot)
+        self.clock = start
         self.active = False
         self.job_until = None  # the runner is in a job until then
         self.throttles = []  # (clock, on)
@@ -32,7 +33,7 @@ class Machine:
 
     def sleep(self, seconds):
         self.clock += seconds
-        if self.clock > 2000:
+        if self.clock > self.start + 2000:
             raise StopIteration
 
     def run(self):
@@ -59,6 +60,13 @@ class RunnerPauseTests(unittest.TestCase):
         machine.run()
         self.assertEqual(machine.first("start"), 585 + 300)  # the last sample that saw him
 
+    def test_a_watcher_restart_long_after_boot_waits_resume_after(self):
+        # Restarted at 100_000 s it knows nothing of the signs before it (the user may have typed a minute
+        # earlier): its own start counts as a sign, as the boot does, instead of resuming at once.
+        machine = Machine([], start=100_000)
+        machine.run()
+        self.assertEqual(machine.first("start"), 100_000 + 300)
+
     def test_a_game_stops_an_idle_runner_at_once(self):
         machine = Machine([(1000, 1300, "process 42: wine64-preloader game.exe")])
         machine.run()
@@ -76,6 +84,21 @@ class RunnerPauseTests(unittest.TestCase):
         self.assertGreaterEqual(stop, 1200)  # and the runner stops once it ends, not before
         self.assertLess(stop, 1215)
         self.assertEqual(machine.throttles[-1], (1290 + 300, False))
+
+    def test_a_restarted_watcher_counts_its_start_as_input(self):
+        # Likewise the input clock: seeded at the boot, a restart would read the whole uptime as idle and
+        # free the desktop at once. Seeded at its start, someone counts as there for IDLE_AFTER.
+        class NoDevices:  # no /dev/input listing to read, so no bytes can arrive
+            def read_text(self):
+                raise OSError
+
+        with mock.patch.object(runner_pause.time, "monotonic", lambda: 100_000.0), \
+                mock.patch.object(runner_pause, "Path", lambda *_: NoDevices()), \
+                mock.patch.object(runner_pause, "seat_session", lambda: ("3", False)):
+            idle = runner_pause.Input().poll()
+            self.assertEqual(idle, 0)
+            self.assertIsNotNone(runner_pause.at_the_screen(idle + runner_pause.IDLE_AFTER - 1))
+            self.assertIsNone(runner_pause.at_the_screen(idle + runner_pause.IDLE_AFTER))
 
     def test_the_desktop_is_free_when_locked_or_untouched_for_15_minutes(self):
         cases = [  # (session, seconds since the last input, someone there)
