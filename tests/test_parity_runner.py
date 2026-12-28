@@ -44,7 +44,26 @@ class ParityRunnerTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 parity.save_state({"harnesses": Overlap(food={"status": object()})}, {})
             self.assertEqual(parity.load_state(), other)
-            self.assertEqual(list(Path(tmp).iterdir()), [parity.STATE])
+            self.assertCountEqual(Path(tmp).iterdir(), [parity.STATE, Path(tmp, "state.lock")])
+
+    def test_stale_inspection_and_other_runs_keep_newer_results(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+                parity, STATE_DIR=Path(tmp), STATE=Path(tmp, "state.json")):
+            parity.save_state({"harnesses": {"food": {"status": "pass"}, "alias": {}}, "hashes": {}})
+            inspection, run, other = (parity.load_state() for _ in range(3))
+            run["harnesses"]["food"] = {"status": "fail"}
+            del run["harnesses"]["alias"]
+            run["hashes"]["a"] = [[1, 2], "new"]
+            parity.save_state(run, {})
+            other["harnesses"]["water"] = {"status": "pass"}
+            parity.save_state(other, {})
+            inspection["harnesses"]["food"] = {"status": "pass", "shared": True}
+            inspection["hashes"]["b"] = [[3, 4], "other"]
+            parity.save_state(inspection)
+            self.assertEqual(parity.load_state(), {
+                "harnesses": {"food": {"status": "fail"}, "water": {"status": "pass"}},
+                "hashes": {"a": [[1, 2], "new"], "b": [[3, 4], "other"]},
+            })
 
     def test_checkpoints_include_edited_dependencies_and_diagnostic_retries(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(

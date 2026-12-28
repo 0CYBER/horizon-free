@@ -165,8 +165,48 @@ def base_name(name):
     return name.split("#")[0]
 
 
+def checkpoint_generation(info):
+    return (info.st_ino, info.st_mtime_ns, info.st_size) if info else None
+
+
+class Checkpoint(dict):
+    """Keep the last observed generation and its records out of the on-disk format."""
+
+    def remember(self, info):
+        self.generation = checkpoint_generation(info)
+        # The runner replaces records and hash entries. Diagnostic retries edit top-level fields in place.
+        self.original = {"harnesses": {k: v.copy() for k, v in self["harnesses"].items()},
+                         "hashes": self["hashes"].copy()}
+
+    def merge(self, latest):
+        # Keep the dictionaries held by run() and Hasher, including pending local edits and alias removals.
+        for field, before in self.original.items():
+            current = self[field]
+            for name in before.keys() | latest[field].keys():
+                if latest[field].get(name) == before.get(name):
+                    continue
+                # A pass discovered in the shared cache by stale() is never a new local result.
+                shared = field == "harnesses" and current.get(name, {}).get("shared")
+                if not shared and current.get(name) != before.get(name):
+                    continue
+                if name in latest[field]:
+                    current[name] = latest[field][name]
+                else:
+                    current.pop(name, None)
+
+
 def load_state():
-    return json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {"harnesses": {}, "hashes": {}}
+    try:
+        with STATE.open(encoding="utf-8") as stream:
+            data = stream.read()
+            info = os.fstat(stream.fileno())
+        # An open reader can block replacement on Windows.
+        state = Checkpoint(json.loads(data))
+        state.remember(info)
+    except FileNotFoundError:
+        state = Checkpoint(harnesses={}, hashes={})
+        state.remember(None)
+    return state
 
 
 def checkpoint_json(value):
@@ -190,7 +230,7 @@ def checkpoint_record(record, previous):
 
 
 def save_state(state, encoded=None):
-    """Replace the entire checkpoint after each result. Keep encoded records only during a batch."""
+    """Publish a complete checkpoint, merging concurrent saves only if our snapshot is stale."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     # A simultaneous --list or --status can also save. Give each writer a private file
     # so another writer cannot publish it while we are still streaming records.
@@ -199,7 +239,17 @@ def save_state(state, encoded=None):
     try:
         with stream:
             write_checkpoint(stream, state, encoded)
-        temporary.replace(STATE)
+        with (STATE_DIR / "state.lock").open("a") as lock:
+            file_lock.lock(lock)
+            if isinstance(state, Checkpoint):
+                info = STATE.stat() if STATE.exists() else None
+                if state.generation != checkpoint_generation(info):
+                    state.merge(load_state())
+                    with temporary.open("wb") as stream:
+                        write_checkpoint(stream, state, encoded)
+            temporary.replace(STATE)
+            if isinstance(state, Checkpoint):
+                state.remember(STATE.stat())
     finally:
         temporary.unlink(missing_ok=True)
 
