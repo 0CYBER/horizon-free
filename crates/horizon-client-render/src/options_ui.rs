@@ -1638,10 +1638,6 @@ pub(crate) enum Act {
     Key(&'static str),
     ResetKey(&'static str),
     ResetKeys,
-    /// PvP & HUD's PvP preset (`pvp::apply_preset`).
-    PvpPreset,
-    /// PvP & HUD's Edit HUD button.
-    HudEditor,
     /// A native mod's key (mod, key) waits for a key; a button of its page.
     /// A key a native mod registered (mod, mapping) waits for a key, or is reset.
     ModKey(usize, usize),
@@ -1964,6 +1960,7 @@ pub struct OptionsUi {
     controller: shell::Shell<crate::controller_ui::ControllerScreen>,
     /// Horizon Extras, on the settings shell.
     pub(crate) extras: shell::Shell<crate::extras_ui::ExtrasScreen>,
+    pub(crate) pvp: shell::Shell<crate::pvp_ui::PvpScreen>,
     /// A registered page of its own, on the settings shell.
     pub(crate) added: shell::Shell<crate::extras_ui::AddedScreen>,
     /// The radial menu's pages, on the settings shell.
@@ -2013,9 +2010,6 @@ pub struct OptionsUi {
     /// The list's rows as last laid out: each row's top and bottom (GUI
     /// pixels), for the narration's row under the mouse.
     row_bands: Vec<[f32; 2]>,
-    /// The PvP & HUD items that take a whole row (`wide_extras`), measured
-    /// when the page is drawn.
-    wide_extras: Vec<crate::extras::Item>,
     /// The page layout's revision: every change to an input the layout reads
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
@@ -2082,6 +2076,7 @@ impl Default for OptionsUi {
             graphics: Default::default(),
             controller: Default::default(),
             extras: Default::default(),
+            pvp: Default::default(),
             added: Default::default(),
             radial: Default::default(),
             radial_pick: Default::default(),
@@ -2106,7 +2101,6 @@ impl Default for OptionsUi {
             split_output: String::new(),
             split_directional: false,
             row_bands: Vec::new(),
-            wide_extras: Vec::new(),
             rev: 0,
             layout_cache: None,
             #[cfg(test)]
@@ -2143,37 +2137,6 @@ fn option_widget(s: &Settings, opt: Opt, x: f32, y: f32, w: f32) -> Widget {
 }
 /// The least GUI size a shell screen lays its keys out for, before it has been drawn at its own.
 const MIN_KEY_GUI: (f32, f32) = (480.0, 240.0);
-/// The PvP & HUD page's rows: its items under their headers.
-fn pvp_rows() -> Vec<Result<crate::extras::Item, &'static str>> {
-    crate::pvp::rows()
-        .into_iter()
-        .map(|r| r.map(crate::extras::Item::Pvp))
-        .collect()
-}
-/// The items of PvP & HUD's rows whose label, with any of their first values, is wider than a
-/// half-width button holds (`width` measures text with the screen's font): those take the
-/// whole row, so no label slides past its edges, in any language.
-fn wide_extras(s: &Settings, width: impl Fn(&str) -> f32) -> Vec<crate::extras::Item> {
-    // A button's label keeps 2 px off each edge (`AbstractButton.extractDefaultLabel`'s margin),
-    // past which it slides back and forth.
-    let room = 150.0 - 4.0;
-    pvp_rows()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|&item| {
-            let mut e = s.extras.clone();
-            (0..4).any(|_| {
-                let label = Text::option_name_value(
-                    Text::literal(item.caption_text()),
-                    Text::literal(item.value(&e)),
-                )
-                .plain();
-                item.cycle(&mut e, false);
-                width(&label) > room
-            })
-        })
-        .collect()
-}
 /// Rows of an OptionsList: (big?, options) or a header.
 enum Row {
     Big(Opt),
@@ -2252,8 +2215,6 @@ fn tooltip_text(ui: &OptionsUi, s: &Settings, wd: &Widget) -> Option<Text> {
             .map(|(i, j)| Opt::ModSetting(i, j).tooltip_key(s)),
         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
-        Act::PvpPreset => Some("horizon.pvp.preset.tooltip".into()),
-        Act::HudEditor => Some("horizon.pvp.editor.tooltip".into()),
         _ => None,
     };
     if let Some(key) = key.filter(|key| lang::has(key)) {
@@ -3171,67 +3132,6 @@ impl OptionsUi {
     fn list_rows(&self, s: &Settings) -> Vec<Row> {
         match self.page() {
             Page::SplitSetup => Vec::new(),
-            Page::Pvp => {
-                // Each section's switches two to a row, as vanilla's
-                // OptionsList.addSmall lays out an options screen; one whose label would run
-                // past half a row in this language (`wide_extras`) gets the whole row.
-                let extra = |item: crate::extras::Item, width: f32| {
-                    let value = Text::option_name_value(
-                        Text::literal(item.caption_text()),
-                        Text::literal(item.value(&s.extras)),
-                    )
-                    .plain();
-                    let label = if item.key_name().is_some() && self.selected_key == item.key_name()
-                    {
-                        Text::literal(format!("> {value} <")).with_color(text::YELLOW)
-                    } else {
-                        Text::literal(value)
-                    };
-                    let widget = button(0.0, 0.0, width, label, Act::Extra(item));
-                    // A setting of a switch that is off does nothing: inactive,
-                    // as vanilla greys out an option that can't apply.
-                    if item
-                        .parent()
-                        .is_some_and(|parent| parent.switch(&s.extras) == Some(false))
-                    {
-                        inactive(widget)
-                    } else {
-                        widget
-                    }
-                };
-                // PvP & HUD opens with its preset (Horizon Settings has the way there).
-                let preset = button(0.0, 0.0, 150.0, tr("horizon.pvp.preset"), Act::PvpPreset);
-                // The editor moves what the game shows: only from a world.
-                let edit = button(0.0, 0.0, 150.0, tr("horizon.pvp.editor"), Act::HudEditor);
-                let edit = if self.in_world { edit } else { inactive(edit) };
-                let mut rows = vec![Row::Buttons(preset, Some(edit))];
-                let mut section = Vec::new();
-                let flush = |rows: &mut Vec<Row>, section: &mut Vec<crate::extras::Item>| {
-                    let mut half = None;
-                    for item in section.drain(..) {
-                        if self.wide_extras.contains(&item) {
-                            rows.extend(half.take().map(|h| Row::Buttons(extra(h, 150.0), None)));
-                            rows.push(Row::Buttons(extra(item, 310.0), None));
-                        } else if let Some(h) = half.take() {
-                            rows.push(Row::Buttons(extra(h, 150.0), Some(extra(item, 150.0))));
-                        } else {
-                            half = Some(item);
-                        }
-                    }
-                    rows.extend(half.map(|h| Row::Buttons(extra(h, 150.0), None)));
-                };
-                for row in pvp_rows() {
-                    match row {
-                        Err(header) => {
-                            flush(&mut rows, &mut section);
-                            rows.push(Row::Header(header));
-                        }
-                        Ok(item) => section.push(item),
-                    }
-                }
-                flush(&mut rows, &mut section);
-                rows
-            }
             Page::Horizon => self.horizon_rows(s),
             Page::Agent => {
                 let mut rows = vec![Row::Buttons(
@@ -3974,11 +3874,6 @@ impl OptionsUi {
                                 events.push(Event::OpenModPage(l.page.clone()));
                             }
                         }
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
-                        Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -5113,11 +5008,6 @@ impl OptionsUi {
                                 events.push(Event::OpenModPage(l.page.clone()));
                             }
                         }
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
-                        Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -7080,6 +6970,7 @@ mod tests {
             Page::Controller,
             Page::ControllerRadial,
             Page::Extras,
+            Page::Pvp,
             Page::ShaderOptions,
             Page::PackOptions,
             Page::Mods,
@@ -7504,7 +7395,7 @@ mod tests {
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
-        ui.show(Page::Pvp);
+        ui.show(Page::Horizon);
         let (widgets, _, _, _) = ui.layout(&s, 480.0, 480.0);
         let extra = widgets
             .iter()
@@ -9285,47 +9176,6 @@ mod tests {
         assert_eq!(s.language, "en_us");
     }
 
-    /// An Extras or PvP & HUD label wider than half a row takes the whole row, so every label
-    /// fits its button: "Keep channels for UI sounds: Off" did not.
-    #[test]
-    fn pvp_labels_fit_their_buttons() {
-        // Vanilla's font: 6 px a glyph, a few narrower ones.
-        let width = |t: &str| {
-            t.chars()
-                .map(|c| match c {
-                    'i' | '\'' | ':' | '.' | ',' | '!' => 2.0,
-                    'l' => 3.0,
-                    ' ' | 't' | 'I' => 4.0,
-                    'f' | 'k' => 5.0,
-                    _ => 6.0,
-                })
-                .sum::<f32>()
-        };
-        let s = Settings::default();
-        let mut ui = OptionsUi::default();
-        {
-            ui.stack = vec![Page::Main, Page::Pvp];
-            ui.wide_extras = wide_extras(&s, width);
-            let rows = ui.list_rows(&s);
-            let buttons: Vec<&Widget> = rows
-                .iter()
-                .flat_map(|r| match r {
-                    Row::Buttons(a, b) => std::iter::once(a).chain(b.as_ref()).collect(),
-                    _ => Vec::new(),
-                })
-                .collect();
-            for b in &buttons {
-                let WKind::Button { label, .. } = &b.kind else {
-                    continue;
-                };
-                let label = label.plain();
-                assert!(width(&label) <= b.w - 4.0, "{label} on {}", b.w);
-            }
-            // Short ones keep vanilla's two to a row.
-            assert!(buttons.iter().any(|b| b.w == 150.0));
-        }
-    }
-
     /// Every setting a player reaches, from the Options screen through every button that opens
     /// a page, is in one place, and every page has one way in. Vanilla's own repeats stay as
     /// vanilla has them; the graphics screen stands for Video Settings, so the vanilla video
@@ -9368,6 +9218,9 @@ mod tests {
                 put(id, "Graphics");
             }
         }
+        for &opt in crate::pvp::Opt::ALL {
+            put(format!("extra:{:?}", crate::extras::Item::Pvp(opt)), "Pvp");
+        }
         // Every page from the Options screen, through its buttons.
         let mut seen = BTreeSet::new();
         let mut todo = vec![Page::Main];
@@ -9385,7 +9238,6 @@ mod tests {
                         Act::Cycle(Opt::GraphicsBackend) => "graphics-api".to_owned(),
                         Act::Cycle(opt) => format!("{opt:?}"),
                         Act::Extra(e) => format!("extra:{e:?}"),
-                        Act::PvpPreset => "pvp-preset".to_owned(),
                         Act::Push(to) => {
                             ways_in
                                 .entry(format!("{to:?}"))

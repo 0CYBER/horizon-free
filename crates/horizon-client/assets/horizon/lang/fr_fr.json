@@ -601,7 +601,7 @@
   "horizon.pages.pvp": "PvP et HUD",
   "horizon.pages.pvp.tooltip": "Réticule, HUD et réglages PvP, tous désactivés par défaut. Rien ici n'affiche ce que vanilla n'affiche pas.",
   "horizon.pages.settings": "Options Horizon",
-  "horizon.pages.settings.tooltip": "Les options propres à Horizon : graphismes, manettes, extras et mods.",
+  "horizon.pages.settings.tooltip": "Les options propres à Horizon : PvP et HUD, extras, écran partagé, catalogue de mods et agents IA.",
   "horizon.pages.shader_options": "Options des shaders",
   "horizon.pages.shader_packs": "Packs de shaders",
   "horizon.pages.shader_packs.tooltip": "Packs de shaders du dossier shaderpacks : ceux d'Horizon et ceux au format shaders/. Un seul fonctionne à la fois.",

@@ -18,6 +18,7 @@ impl OptionsUi {
     pub(super) fn shell(&self) -> Option<&dyn shell::Hosted> {
         match self.page() {
             Page::Extras => Some(&self.extras),
+            Page::Pvp => Some(&self.pvp),
             Page::Added(_) => Some(&self.added),
             page if Self::graphics_page(page).is_some() => Some(&self.graphics),
             Page::ControllerRadial => Some(&self.radial),
@@ -33,8 +34,10 @@ impl OptionsUi {
         self.shader.screen.rays = self.output.rays;
         self.extras.screen.glyphs = self.pad_glyphs;
         self.added.screen.glyphs = self.pad_glyphs;
+        self.pvp.screen.in_world = self.in_world;
         match self.page() {
             Page::Extras => Some(&mut self.extras),
+            Page::Pvp => Some(&mut self.pvp),
             Page::Added(i) => {
                 self.added.screen.page = i;
                 Some(&mut self.added)
@@ -73,8 +76,9 @@ impl OptionsUi {
             return;
         }
         // Every shell: the click may have changed the page.
-        let shells: [&mut dyn shell::Hosted; 8] = [
+        let shells: [&mut dyn shell::Hosted; 9] = [
             &mut self.extras,
+            &mut self.pvp,
             &mut self.added,
             &mut self.graphics,
             &mut self.controller,

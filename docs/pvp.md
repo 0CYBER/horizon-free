@@ -20,7 +20,7 @@ Each feature is built from what it visibly does, never from another client's or 
 | Part | Code |
 |---|---|
 | Settings, parsing, the page's rows | `crates/horizon-client-render/src/pvp.rs` (stored in `horizon-extras.txt`, see [extras.md](extras.md)) |
-| The page | `options_ui.rs` (`Page::Pvp`), the rows of `pvp::rows()` drawn like the Extras page |
+| The page | `pvp_ui.rs` (`Page::Pvp`) on the settings shell: a page for each header of `pvp::rows()`, HUD widgets first, with a search over all of them |
 | Game glue | `crates/horizon-client/src/game/entities/pvp.rs` |
 | What the engine draws differently | `horizon_hooks::look` (`Look`, PvP & HUD's fields set each frame from the options by `Pvp::apply`); the engine reads it only in `game/interface/look.rs`, under the `Game::pvp_*` names in `game/entities/pvp.rs` |
 
@@ -98,7 +98,7 @@ Layout: a widget moved by hand stays where it was put, as `hudPlace:<widget>,<x>
 are fractions of the room the screen leaves beside the widget, so it stays on screen after a resize; `corner` instead of them keeps the corner; scale in
 percent, 50 to 200). Widgets without such a line keep their corner. `pvp_hud::Layout`, `pvp_hud::snap`.
 
-**HUD editor**: the **Edit HUD** button on the PvP & HUD page beside the preset (in a world), or the **HUD editor key** (unbound by
+**HUD editor**: the **Edit HUD** button at the top of the PvP & HUD page, over the preset (in a world), or the **HUD editor key** (unbound by
 default). The game pauses where it can; each widget that is on gets a frame. Drag one anywhere: it snaps to the
 screen's edges and middle and to the other widgets' edges (the guides show where). The mouse wheel over a widget
 scales it by 10%, a right click puts it back in its corner at 100%, and the buttons set the text colour, shadow,

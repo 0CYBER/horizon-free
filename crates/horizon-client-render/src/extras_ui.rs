@@ -200,7 +200,8 @@ fn steps(page: usize, r: usize) -> bool {
     )
 }
 
-fn item_row(item: Item, s: &Settings) -> Row<ExtraRow> {
+/// An extra's row, under the `id` its page knows it by.
+pub(crate) fn item_row<R>(id: R, item: Item, s: &Settings) -> Row<R> {
     let e = &s.extras;
     let value = match (item.key_name(), item.switch(e)) {
         (Some(key), _) => Value::Binding(Binding::key(key, item.value(e))),
@@ -211,7 +212,7 @@ fn item_row(item: Item, s: &Settings) -> Row<ExtraRow> {
     let live = item
         .parent()
         .is_none_or(|parent| parent.switch(e) != Some(false));
-    Row::new(ExtraRow::Item(item), item.caption_text(), value)
+    Row::new(id, item.caption_text(), value)
         .about(item.description_text())
         .live(live)
 }
@@ -276,7 +277,7 @@ impl Screen for ExtrasScreen {
                 }),
                 Ok(item) => {
                     if let Some(group) = groups.last_mut() {
-                        group.rows.push(item_row(item, s));
+                        group.rows.push(item_row(ExtraRow::Item(item), item, s));
                     }
                 }
             }

@@ -71,6 +71,7 @@ pub mod java_text;
 mod jei_sprites;
 pub mod jigsaw_block;
 pub mod keypad;
+pub(crate) mod pvp_ui;
 pub mod terrain_model;
 pub mod terrain_tiers;
 pub use horizon_world::json_folder;
