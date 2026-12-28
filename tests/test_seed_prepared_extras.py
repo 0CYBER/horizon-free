@@ -83,6 +83,54 @@ class SeedPreparedExtrasTest(unittest.TestCase):
                 seed(source, target)
             self.assertFalse((inside / "minecraft/sounds/s.ogg").exists())
 
+    def test_symlinked_target_root_is_refused(self):
+        """The target tree itself being a link sends every write outside, wherever the link points."""
+        for exists in (True, False):
+            with self.subTest(exists=exists), tempfile.TemporaryDirectory() as scratch:
+                root, source, _ = self._tree(scratch, with_target_file=None)
+                outside = root / "private"
+                if exists:
+                    outside.mkdir()
+                link = root / "linked"
+                symlink_or_skip(link, outside, target_is_directory=True)
+
+                with self.assertRaisesRegex(ValueError, "symlink destination"):
+                    seed(source, link)
+                self.assertEqual(list(outside.rglob("*")), [])
+
+    def test_missing_target_root_is_created(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root, source, _ = self._tree(scratch, with_target_file=None)
+            seed(source, root / "new")
+            self.assertEqual((root / "new" / REL).read_bytes(), b"NEW")
+
+    def test_directory_destination_is_an_error(self):
+        """A folder where the extra belongs must not pass for the extra."""
+        for name in (None, "kept"):
+            with self.subTest(holds=name), tempfile.TemporaryDirectory() as scratch:
+                _, source, target = self._tree(scratch, with_target_file=None)
+                (target / REL).mkdir()
+                if name:
+                    (target / REL / name).write_bytes(b"OLD")
+                with self.assertRaisesRegex(ValueError, "no regular file"):
+                    seed(source, target)
+                self.assertTrue((target / REL).is_dir())
+
+    def test_a_refusal_copies_nothing(self):
+        """The extras beside a refused one are not copied, whichever the walk meets first."""
+        extras = (REL, "asset-index.json", "assets/minecraft/sounds/s.ogg")
+        for refused in extras:
+            with self.subTest(refused=refused), tempfile.TemporaryDirectory() as scratch:
+                _, source, target = self._tree(scratch, with_target_file=None)
+                for extra in extras:
+                    (source / extra).parent.mkdir(parents=True, exist_ok=True)
+                    (source / extra).write_bytes(b"NEW")
+                (target / refused).mkdir(parents=True)
+                before = sorted(target.rglob("*"))
+                with self.assertRaisesRegex(ValueError, "no regular file"):
+                    seed(source, target)
+                self.assertEqual(sorted(target.rglob("*")), before)
+
     def test_regular_destination_is_seeded_unchanged(self):
         """Normal copies still work: a missing launcher extra is created as before."""
         with tempfile.TemporaryDirectory() as scratch:

@@ -7,6 +7,11 @@ from tools.prepare_output import launcher_extra
 
 
 def seed(source: Path, target: Path):
+    # The tree itself, before the components below it: a link here sends every write elsewhere.
+    if target.is_symlink():
+        raise ValueError(f"refusing to seed through symlink destination: {target}")
+    # Every destination is checked before the first copy, so a refusal leaves the target as it was.
+    copies = []
     for path in source.rglob("*"):
         relative = path.relative_to(source)
         destination = target / relative
@@ -29,8 +34,13 @@ def seed(source: Path, target: Path):
             parent = parent / component
             if parent.is_symlink():
                 raise ValueError(f"refusing to seed through symlink destination: {parent}")
-        if destination.exists():
+        if destination.is_file():
             continue
+        # vanilla-data.sh takes any non-empty path for the extra, so a folder in its place would be kept as prepared.
+        if destination.exists():
+            raise ValueError(f"refusing to seed over a destination that is no regular file: {destination}")
+        copies.append((path, destination))
+    for path, destination in copies:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
 
