@@ -34,6 +34,13 @@ fn sync_dir(path: &Path) -> io::Result<()> {
 /// `to` may not exist yet. On Windows, a move refused while another handle
 /// holds either file for a moment is made again ([`retry_busy`]).
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    // The directory handle the rename is synced through (POSIX; Windows has
+    // no directory handle to sync, and its write-through move is journaled
+    // by NTFS) is opened before the move: a directory that can be searched
+    // but not read then refuses the replacement outright, instead of the
+    // rename committing and only its sync reporting the error.
+    #[cfg(unix)]
+    let directory = fs::File::open(parent_dir(to))?;
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -74,7 +81,9 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     }
     #[cfg(not(windows))]
     fs::rename(from, to)?;
-    sync_dir(parent_dir(to))
+    #[cfg(unix)]
+    directory.sync_all()?;
+    Ok(())
 }
 
 /// How long [`retry_busy`] waits before each new try, in milliseconds: about 2 s in all.
@@ -118,12 +127,27 @@ fn parent_dir(path: &Path) -> &Path {
 /// cannot keep them is not replaced, and the error says so. A failed
 /// publication removes the temporary.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_inner(path, bytes, true, false)
+}
+
+/// [`write`] for a file holding secrets (`server.properties`): a file that does not exist yet
+/// is its owner's only, never the default mode, and a link at `path` is replaced itself rather
+/// than written through, so a planted link cannot redirect the secrets elsewhere. An existing
+/// file keeps its permissions and, on Unix, its owner and group, as in [`write`].
+pub fn write_private_preserving(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_inner(path, bytes, false, true)
+}
+
+fn write_inner(path: &Path, bytes: &[u8], follow_link: bool, private_new: bool) -> io::Result<()> {
     use std::io::Write;
     // Through a link to the file it names, so the link is not replaced by a plain file. A link to
-    // nothing is replaced itself.
+    // nothing is replaced itself, as is any link when `follow_link` is off: what it names is
+    // neither written nor taken as the file being replaced, so its permissions and owner are
+    // not inherited either.
     let resolved;
+    let mut link_replaced = false;
     let path = match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => match fs::canonicalize(path) {
+        Ok(meta) if meta.file_type().is_symlink() && follow_link => match fs::canonicalize(path) {
             Ok(target) => {
                 resolved = target;
                 resolved.as_path()
@@ -131,17 +155,26 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => path,
             Err(error) => return Err(error),
         },
+        Ok(meta) if meta.file_type().is_symlink() => {
+            link_replaced = true;
+            path
+        }
         _ => path,
     };
     // A missing file is a new one; failing to look at one is an error, not a new file.
-    let old = match fs::metadata(path) {
-        Ok(meta) => Some(meta),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+    let old = if link_replaced {
+        None
+    } else {
+        match fs::metadata(path) {
+            Ok(meta) => Some(meta),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        }
     };
     // With a file to keep the permissions of, the temporary one is owner-only until it has them, so it
-    // is never more readable than what it replaces. A new file gets the default mode.
-    let (temporary, mut file) = create_sibling(path, NEW, old.is_some())?;
+    // is never more readable than what it replaces. A new file gets the default mode, or is
+    // owner-only when it holds secrets.
+    let (temporary, mut file) = create_sibling(path, NEW, private_new || old.is_some())?;
     let written = (|| {
         file.write_all(bytes)?;
         if let Some(old) = &old {
@@ -588,6 +621,31 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A secrets file made through `write_private_preserving` is owner-only when new, and a
+    /// link planted at its path is replaced itself: what it names is neither written nor
+    /// lends the new file its (wider) permissions.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_replaces_a_planted_link_instead_of_writing_through_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::durable::scratch_dir("private-durable-link");
+        let elsewhere = dir.join("elsewhere.txt");
+        std::fs::write(&elsewhere, "untouched").unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let path = dir.join("server.properties");
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        write_private_preserving(&path, b"secret").unwrap();
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "untouched");
+        let replaced = std::fs::symlink_metadata(&path).unwrap();
+        assert!(!replaced.file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "secret");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_existing_file_written_in_place_keeps_its_inode_and_a_new_one_is_created() {
@@ -707,5 +765,33 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory that can be searched and written but not read cannot be
+    /// opened for the rename's sync, so the replacement is refused before
+    /// anything is committed: the old file keeps its bytes and the new one
+    /// is still there to retry with.
+    #[cfg(unix)]
+    #[test]
+    fn a_replacement_into_an_unreadable_directory_commits_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::durable::scratch_dir("durable-unreadable-dir");
+        let from = dir.join("new");
+        let to = dir.join("server.properties");
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o311)).unwrap();
+        if std::fs::File::open(&dir).is_ok() {
+            // Root reads regardless of the mode; nothing to refuse.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
+        let refused = replace(&from, &to);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

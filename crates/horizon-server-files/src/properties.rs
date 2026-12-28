@@ -535,27 +535,14 @@ impl ServerProperties {
         )
     }
     /// Through a new file renamed over the old one: a crash or a full disk mid-write leaves the
-    /// old file, not a short one read as defaults (with a new management secret). A new file is
-    /// its owner's only, as it holds the RCON password and that secret; an existing one keeps its
-    /// permissions.
+    /// old file, not a short one read as defaults (with a new management secret). The temporary
+    /// file is made exclusively under a name of its own
+    /// ([`durable::write_private_preserving`](super::durable::write_private_preserving)), so a
+    /// link or file planted at a predictable temporary name is never written through. A new
+    /// file is its owner's only, as it holds the RCON password and that secret; an existing one
+    /// keeps its permissions.
     pub fn store(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let tmp = path.with_extension(format!("properties.{}.tmp", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options.open(&tmp).and_then(|mut file| {
-            std::io::Write::write_all(&mut file, self.stored(now_millis()).as_bytes())?;
-            file.sync_all()?;
-            if let Ok(meta) = std::fs::metadata(path) {
-                std::fs::set_permissions(&tmp, meta.permissions())?;
-            }
-            std::fs::rename(&tmp, path)
-        });
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        written
+        super::durable::write_private_preserving(path, self.stored(now_millis()).as_bytes())
     }
 
     /// MutableValue.update: change one key and re-read everything (the
@@ -700,6 +687,37 @@ mod tests {
             1,
             "no temporary file left"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The temporary file is made exclusively under a name of its own, so a link planted at
+    /// the old predictable `server.properties.<pid>.tmp` name is never written through, and
+    /// the stored file reads back whole.
+    #[cfg(unix)]
+    #[test]
+    fn store_does_not_write_through_a_link_at_the_old_tmp_name() {
+        let dir = crate::durable::scratch_dir("props-tmp-link");
+        let path = dir.join("server.properties");
+        let props = ServerProperties::from_file(&path, &mut Fixed).unwrap();
+        let elsewhere = dir.join("elsewhere.txt");
+        std::fs::write(&elsewhere, "untouched").unwrap();
+        let tmp = path.with_extension(format!("properties.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+        props.store(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "untouched");
+        assert!(
+            !std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the properties file is a plain file, not the planted link"
+        );
+        let reread = ServerProperties::from_file(&path, &mut Fixed).unwrap();
+        assert_eq!(
+            reread.management_server_secret,
+            props.management_server_secret
+        );
+        assert_eq!(reread.max_players, props.max_players);
         let _ = std::fs::remove_dir_all(&dir);
     }
     use horizon_java_properties::line_separator;
