@@ -11,6 +11,8 @@ use url::Url;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const REQUEST_HEAD: usize = 8 * 1024;
+/// What a connection gets to send its whole request head, so one that trickles it does not keep the viewer waiting.
+const REQUEST_TIME: Duration = Duration::from_secs(2);
 
 /// A capture waiting on 127.0.0.1 for the viewer to fetch it once.
 pub struct Offer {
@@ -92,7 +94,7 @@ fn serve(
     while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
         match accept() {
             Ok(stream) => {
-                if answer(stream, token, origin, bytes).unwrap_or(false) {
+                if answer(stream, token, origin, bytes, deadline).unwrap_or(false) {
                     return true;
                 }
             }
@@ -102,15 +104,48 @@ fn serve(
     false
 }
 
+/// A connection whose reads and writes all end by `deadline`: a timeout alone starts again with every byte the
+/// other side sends or takes.
+struct Timed {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Timed {
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 struct Head {
     method: String,
     path: String,
     origin: Option<String>,
 }
 
-fn read_head(stream: &mut TcpStream) -> io::Result<Option<Head>> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+fn read_head(stream: &mut impl Read) -> io::Result<Option<Head>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -141,11 +176,23 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Option<Head>> {
     }))
 }
 
-/// Answers one connection; `true` when it carried the capture away.
-fn answer(mut stream: TcpStream, token: &str, origin: &str, bytes: &[u8]) -> io::Result<bool> {
+/// Answers one connection by `deadline`; `true` when it carried the capture away.
+fn answer(
+    stream: TcpStream,
+    token: &str,
+    origin: &str,
+    bytes: &[u8],
+    deadline: Instant,
+) -> io::Result<bool> {
+    stream.set_nonblocking(false)?;
+    let mut stream = Timed {
+        stream,
+        deadline: deadline.min(Instant::now() + REQUEST_TIME),
+    };
     let Some(head) = read_head(&mut stream)? else {
         return Ok(false);
     };
+    stream.deadline = deadline;
     let right_path = head.path.strip_prefix('/') == Some(token);
     let right_origin = head.origin.as_deref().is_none_or(|o| o == origin);
     let cors = format!(
@@ -315,6 +362,62 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(status(&send(port, &get(&token, ""))), "HTTP/1.1 200 OK");
         assert!(server.join().unwrap());
+    }
+
+    /// Runs `offer` to its end and gives how long that took.
+    fn ended_after(offer: Offer, started: Instant) -> Duration {
+        assert!(!offer.wait());
+        started.elapsed()
+    }
+
+    #[test]
+    fn a_trickled_request_does_not_outlive_the_offer() {
+        let started = Instant::now();
+        let (offer, port, ..) = offer_of(b"capture", Duration::from_millis(400));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let trickle = std::thread::spawn(move || {
+            // A byte every 50 ms, until the offer hangs up or 5 s pass.
+            for _ in 0..100 {
+                if stream.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let took = ended_after(offer, started);
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        trickle.join().unwrap();
+    }
+
+    #[test]
+    fn a_viewer_that_stops_reading_does_not_outlive_the_offer() {
+        // More than the sockets hold, so the write waits for the reader.
+        let capture = vec![7; 32 << 20];
+        let started = Instant::now();
+        let (offer, port, token, _dir) = offer_of(&capture, Duration::from_millis(800));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(get(&token, "").as_bytes()).unwrap();
+        let watch = std::thread::spawn(move || ended_after(offer, started));
+        // Without a deadline the offer ends only once this side hangs up.
+        while !watch.is_finished() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(stream);
+        let took = watch.join().unwrap();
+        assert!(took < Duration::from_secs(4), "{took:?}");
+    }
+
+    #[test]
+    fn a_silent_connection_leaves_time_for_the_viewer() {
+        let (offer, port, token, _dir) = offer_of(b"capture", Duration::from_secs(30));
+        let mut idle = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        idle.write_all(b"GET /").unwrap();
+        let started = Instant::now();
+        let reply = send(port, &get(&token, ""));
+        assert_eq!(status(&reply), "HTTP/1.1 200 OK");
+        let took = started.elapsed();
+        assert!(took < REQUEST_TIME + Duration::from_secs(5), "{took:?}");
+        assert!(offer.wait());
     }
 
     #[test]
