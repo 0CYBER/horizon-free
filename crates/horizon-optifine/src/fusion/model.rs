@@ -135,7 +135,7 @@ mod tests {
     fn block(id: &str) -> Connection {
         Connection::Neighbour(vec![BlockMatch {
             id: id.into(),
-            states: vec![],
+            states: [].into(),
         }])
     }
 

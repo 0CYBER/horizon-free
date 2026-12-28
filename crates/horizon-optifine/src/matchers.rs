@@ -3,6 +3,7 @@
 //! (`items`, OptiFine's plain `biomes`) and block lists with block states (`matchBlocks`, `blocks`).
 
 use regex::{Regex, RegexBuilder};
+use std::sync::Arc;
 
 /// A name test: custom names (`name`, `nbt.display.Name`), entity names, NBT strings.
 #[derive(Clone, Debug)]
@@ -183,7 +184,8 @@ pub fn namespaced(id: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockMatch {
     pub id: String,
-    pub states: Vec<(String, Vec<String>)>,
+    /// Shared by the blocks of a Fusion predicate, which has one list of properties for all.
+    pub states: Arc<[(String, Vec<String>)]>,
 }
 
 impl BlockMatch {

@@ -10,6 +10,7 @@ use super::kind;
 use crate::BlockMatch;
 use crate::cem::json::Json;
 use crate::ctm::connect::{D, DL, DR, L, R, U, UL, UR};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection<B = Vec<BlockMatch>> {
@@ -98,11 +99,13 @@ fn blocks(json: &Json, states: bool) -> Result<Vec<BlockMatch>, String> {
             properties.push((key.clone(), values));
         }
     }
+    // One list for all the blocks: a copy each would take blocks times properties of memory.
+    let states: Arc<[_]> = properties.into();
     Ok(names(json, "block", "blocks")?
         .into_iter()
         .map(|name| BlockMatch {
             id: crate::matchers::namespaced(name),
-            states: properties.clone(),
+            states: states.clone(),
         })
         .collect())
 }
@@ -217,13 +220,14 @@ mod tests {
                 ]}
             ]"#,
         );
-        let states = vec![
+        let states: Arc<[_]> = [
             ("lit".to_owned(), vec!["false".to_owned()]),
             (
                 "facing".to_owned(),
                 vec!["north".to_owned(), "south".to_owned()],
             ),
-        ];
+        ]
+        .into();
         assert_eq!(
             p,
             Connection::Or(vec![
@@ -241,7 +245,7 @@ mod tests {
                 Connection::And(vec![
                     Connection::InFront(vec![BlockMatch {
                         id: "minecraft:sand".into(),
-                        states: vec![],
+                        states: [].into(),
                     }]),
                     Connection::Not(Box::new(Connection::Direction(U | DL))),
                     Connection::FaceVisible,
@@ -254,8 +258,28 @@ mod tests {
             parse(r#"{"type": "match_block", "block": "stone", "properties": {"a": "b"}}"#),
             Connection::Neighbour(vec![BlockMatch {
                 id: "minecraft:stone".into(),
-                states: vec![],
+                states: [].into(),
             }])
+        );
+    }
+
+    #[test]
+    fn a_predicates_blocks_share_its_properties() {
+        let blocks: Vec<String> = (0..2000).map(|i| format!(r#""b{i}""#)).collect();
+        let properties: Vec<String> = (0..2000).map(|i| format!(r#""p{i}": "v""#)).collect();
+        let p = parse(&format!(
+            r#"{{"type": "match_state", "blocks": [{}], "properties": {{{}}}}}"#,
+            blocks.join(","),
+            properties.join(",")
+        ));
+        let Connection::Neighbour(blocks) = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!((blocks.len(), blocks[0].states.len()), (2000, 2000));
+        assert!(
+            blocks
+                .iter()
+                .all(|b| Arc::ptr_eq(&b.states, &blocks[0].states))
         );
     }
 
@@ -283,10 +307,11 @@ mod tests {
             ),
             Connection::Neighbour(vec![BlockMatch {
                 id: "minecraft:light".into(),
-                states: vec![
+                states: [
                     ("waterlogged".into(), vec!["false".into()]),
                     ("level".into(), vec!["15".into()]),
-                ],
+                ]
+                .into(),
             }])
         );
     }

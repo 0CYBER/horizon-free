@@ -315,7 +315,7 @@ mod tests {
                 Connection::SameBlock,
                 Connection::Neighbour(vec![BlockMatch {
                     id: "minecraft:iron_block".into(),
-                    states: vec![],
+                    states: [].into(),
                 }]),
             ])
         );
