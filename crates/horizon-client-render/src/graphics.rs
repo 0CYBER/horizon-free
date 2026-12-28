@@ -684,9 +684,8 @@ impl RayTracingMode {
 static TRANSLUCENT_BATCHING_OFFERED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 /// Whether the device can batch translucent quads (`Graphics::translucent_batching`): set when
-/// the renderer starts; not without indirect multi-draw or on OpenGL, which loops over a
-/// multi-draw's entries on the CPU, nor where vanilla frames draw flat (they read the section
-/// arena's translucent quads). Where it can't, the settings grey its switch out.
+/// the renderer starts. OpenGL needs native indirect lists to avoid replaying each
+/// entry on the CPU. Where batching is unavailable the settings grey its switch out.
 pub fn offer_translucent_batching(on: bool) {
     TRANSLUCENT_BATCHING_OFFERED.store(on, std::sync::atomic::Ordering::Relaxed);
 }

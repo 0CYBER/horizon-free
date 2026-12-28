@@ -273,20 +273,21 @@ fn software_occlusion_culling_is_opt_in() {
     assert!(!super::occlusion_culling_requested(&discrete, Some("0")));
 }
 
-/// Translucent Batching is offered with indirect multi-draws that aren't OpenGL's, flat
-/// frames (Metal, Intel Gen11/Gen12 on Vulkan) included.
+/// GL needs native lists as well as indirect first-instance support.
 #[test]
-fn translucent_batching_is_offered_with_indirect_multi_draws_except_on_opengl() {
+fn translucent_batching_requires_native_lists_on_opengl() {
     let vulkan = adapter(wgpu::DeviceType::DiscreteGpu);
     let mut metal = adapter(wgpu::DeviceType::IntegratedGpu);
     metal.backend = wgpu::Backend::Metal;
     let mut gl = adapter(wgpu::DeviceType::DiscreteGpu);
     gl.backend = wgpu::Backend::Gl;
     let batchable = super::translucent_batchable;
-    assert!(batchable(&vulkan, true));
-    assert!(batchable(&metal, true));
-    assert!(!batchable(&vulkan, false));
-    assert!(!batchable(&gl, true));
+    assert!(batchable(&vulkan, true, false));
+    assert!(batchable(&metal, true, false));
+    assert!(!batchable(&vulkan, false, false));
+    assert!(!batchable(&gl, true, false));
+    assert!(!batchable(&gl, false, true));
+    assert!(batchable(&gl, true, true));
 }
 
 /// The two solid passes and the tiled culling gate are for Apple's GPUs only:
@@ -312,8 +313,8 @@ fn tiled_solid_passes_are_for_apple_gpus_on_metal_only() {
 }
 
 /// GPU culling is offered where the device draws counts the GPU wrote and runs compute
-/// shaders with storage buffers enough, where Translucent Batching is (indirect
-/// multi-draws that aren't OpenGL's) and vanilla frames are never drawn flat, and never
+/// shaders with storage buffers enough, outside OpenGL, where vanilla frames
+/// are never drawn flat, and never
 /// on Intel Gen11/Gen12's Vulkan driver, whose draws read instance-rate origins from the
 /// wrong first instance, even with flat draws off there, nor on DX12 with flat page
 /// groups, whose count draws leave the base vertex out of the pulled pipelines'

@@ -13,6 +13,13 @@ const GL_UNMASKED_VENDOR_WEBGL: u32 = 0x9245;
 const GL_UNMASKED_RENDERER_WEBGL: u32 = 0x9246;
 
 impl super::Adapter {
+    /// Horizon: desktop GL 4.3+ with the actual entry point used by the queue.
+    /// Older contexts may accelerate individual lists through an extension,
+    /// but keep their existing terrain layout.
+    pub fn supports_core_multi_draw(&self) -> bool {
+        self.core_multi_draw
+    }
+
     pub fn get_glsl_version(&self) -> naga::back::glsl::Version {
         self.shared.shading_language_version
     }
@@ -994,8 +1001,9 @@ impl super::Adapter {
         let max_samples = unsafe { gl.get_parameter_i32(glow::MAX_SAMPLES) };
 
         // Loaders may return a pointer for a function the context lacks.
+        let core_multi_draw = full_ver.is_some_and(|version| version >= (4, 3));
         let multi_draw_elements_indirect = multi_draw_elements_indirect.filter(|_| {
-            full_ver.is_some_and(|version| version >= (4, 3))
+            core_multi_draw
                 || full_ver.is_some() && extensions.contains("GL_ARB_multi_draw_indirect")
         });
 
@@ -1018,6 +1026,7 @@ impl super::Adapter {
 
         Some(crate::ExposedAdapter {
             adapter: super::Adapter {
+                core_multi_draw: core_multi_draw && multi_draw_elements_indirect.is_some(),
                 shared: Arc::new(super::AdapterShared {
                     context,
                     private_caps,

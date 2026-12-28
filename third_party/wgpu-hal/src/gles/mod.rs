@@ -387,6 +387,7 @@ impl fmt::Debug for AdapterShared {
 #[derive(Debug)]
 pub struct Adapter {
     shared: Arc<AdapterShared>,
+    core_multi_draw: bool,
 }
 
 #[derive(Debug)]

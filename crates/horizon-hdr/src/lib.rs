@@ -48,6 +48,14 @@ pub fn open_vulkan_device(
     Some(unsafe { adapter.create_device_from_hal(open, desc) })
 }
 
+/// Whether a desktop GL 4.3+ adapter can submit an indexed indirect list in one call.
+#[cfg(not(target_vendor = "apple"))]
+pub fn gl_multi_draw(adapter: &wgpu::Adapter) -> bool {
+    // Safety: only read a cached capability while holding the adapter guard.
+    unsafe { adapter.as_hal::<wgpu::hal::api::Gles>() }
+        .is_some_and(|gl| gl.supports_core_multi_draw())
+}
+
 /// The most draws one indirect multi-draw may hold on this Vulkan adapter and still be one
 /// command: `maxDrawIndirectCount` with the `multiDrawIndirect` feature, 0 without it. Past that,
 /// or without it, wgpu-hal issues one `vkCmdDrawIndexedIndirect` per draw
