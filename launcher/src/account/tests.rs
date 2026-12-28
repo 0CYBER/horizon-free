@@ -3136,6 +3136,18 @@ fn sign_outs_waiting_on_the_lock_do_not_undo_each_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn signing_out_the_account_that_plays_selects_the_next_one() {
+    let store = MemoryStore::default();
+    let mut accounts = signed_in(&store, &secrets("mc-token", true));
+    let alex = plain_account("other", "Alex");
+    accounts
+        .add(&store, alex, &secrets("mc-token", true))
+        .unwrap();
+    accounts.remove(&store, "other").unwrap();
+    assert_eq!(accounts.selected(), Some(&notch()));
+}
+
 /// An account list that can't be read stays as it is, and so does the credential.
 #[test]
 fn a_sign_out_from_an_unreadable_list_changes_nothing() {

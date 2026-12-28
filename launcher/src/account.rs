@@ -2622,7 +2622,8 @@ impl Accounts {
         store.delete(uuid)?;
         self.accounts.retain(|a| a.uuid != uuid);
         if self.selected.as_deref() == Some(uuid) {
-            self.selected = None;
+            // Whom Play would start as ([`launch_for_game`]), so that the window shows them.
+            self.selected = self.accounts.first().map(|a| a.uuid.clone());
         }
         Ok(())
     }
