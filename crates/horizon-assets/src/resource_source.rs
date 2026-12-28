@@ -3,6 +3,7 @@
 //! Diverges from upstream: asset and passive jar-data layers share this source.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::zip::Zip;
+mod directory;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
@@ -358,35 +359,9 @@ fn prefix_inside(prefix: &str) -> bool {
     prefix.is_empty() || stays_inside(prefix.trim_end_matches('/'))
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, active: &mut BTreeSet<PathBuf>) {
-    let Ok(canonical) = fs::canonicalize(dir) else {
-        return;
-    };
-    if !active.insert(canonical.clone()) {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        active.remove(&canonical);
-        return;
-    };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let path = entry.path();
-        let directory = match entry.file_type() {
-            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
-            _ => path.is_dir(),
-        };
-        if directory {
-            walk(root, &path, out, active);
-        } else if let Ok(relative) = path.strip_prefix(root) {
-            let name = relative.to_string_lossy().replace('\\', "/");
-            if stays_inside(&name) {
-                out.push(name);
-            }
-        }
-    }
-    active.remove(&canonical);
+fn valid_scope(top: &str, kinds: &[&str]) -> bool {
+    debug_assert!(kinds.is_sorted(), "kinds in walk order");
+    stays_inside(top) && kinds.iter().all(|kind| stays_inside(kind))
 }
 
 impl ResourceSource {
@@ -863,18 +838,7 @@ impl ResourceSource {
             return Vec::new();
         }
         match self.0.as_ref() {
-            Storage::Directory(root, _) => {
-                let mut out = Vec::new();
-                let directory = if prefix.ends_with('/') || prefix.is_empty() {
-                    prefix
-                } else {
-                    prefix.rsplit_once('/').map_or("", |(parent, _)| parent)
-                };
-                walk(root, &root.join(directory), &mut out, &mut BTreeSet::new());
-                out.retain(|name| name.starts_with(prefix));
-                out.sort();
-                out
-            }
+            Storage::Directory(root, _) => directory::list(root, prefix),
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => archive
                 .names()
@@ -899,26 +863,11 @@ impl ResourceSource {
     /// Namespace/kind listing. Folder layers visit only the requested kinds;
     /// archive layers filter their already indexed names without inflating files.
     pub fn list_under(&self, top: &str, kinds: &[&str]) -> Vec<String> {
-        debug_assert!(kinds.is_sorted(), "kinds in walk order");
-        if !stays_inside(top) || kinds.iter().any(|kind| !stays_inside(kind)) {
+        if !valid_scope(top, kinds) {
             return Vec::new();
         }
         match self.0.as_ref() {
-            Storage::Directory(root, _) => {
-                let Ok(entries) = fs::read_dir(root.join(top)) else {
-                    return Vec::new();
-                };
-                let mut namespaces: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-                namespaces.sort();
-                let mut out = Vec::new();
-                for namespace in namespaces {
-                    for kind in kinds {
-                        walk(root, &namespace.join(kind), &mut out, &mut BTreeSet::new());
-                    }
-                }
-                out.sort();
-                out
-            }
+            Storage::Directory(root, _) => directory::list_under(root, top, kinds),
             Storage::Overlaid(stack) => merged(stack, |layer| layer.list_under(top, kinds)),
             _ => self
                 .list(&format!("{top}/"))
@@ -942,13 +891,15 @@ impl ResourceSource {
     /// local to one operation: a later reload observes folder edits even when
     /// a source is shared, while archive identities follow their open readers.
     pub fn fingerprint_under(&self, top: &str, kinds: &[&str]) -> Option<u64> {
-        if let Storage::Directory(root, _) = self.0.as_ref()
-            && !root.join(top).is_dir()
-        {
-            return None;
+        if let Storage::Directory(root, _) = self.0.as_ref() {
+            if !valid_scope(top, kinds) || !root.join(top).is_dir() {
+                return None;
+            }
+            #[cfg(windows)]
+            return directory::fingerprint(root, &directory::list_under(root, top, kinds));
         }
-        let mut archives = HashMap::new();
         let mut hash = DefaultHasher::new();
+        let mut archives = HashMap::new();
         for name in self.list_under(top, kinds) {
             name.hash(&mut hash);
             self.file_fingerprint(&name, &mut archives)?.hash(&mut hash);
@@ -1113,6 +1064,13 @@ mod tests {
                 "assets/demo/textures/one.png"
             ]
         );
+        assert_eq!(
+            source.list_under("assets", &["textures"]),
+            [
+                "assets/alias/textures/one.png",
+                "assets/demo/textures/one.png"
+            ]
+        );
         let first = source.fingerprint_under("assets", &["textures"]).unwrap();
         fs::write(fixture.0.join("assets/demo/textures/one.png"), b"changed").unwrap();
         assert_ne!(
@@ -1122,11 +1080,56 @@ mod tests {
     }
 
     #[test]
+    fn texture_fingerprint_matches_sorted_file_stamps_across_reloads() {
+        let fixture = Fixture::new();
+        let source = ResourceSource::directory(fixture.0.clone());
+        let names = [
+            "assets/a/textures/block.png",
+            "assets/a/textures/block/stone.png",
+            "assets/z/textures/item/stick.png",
+        ];
+        let write = |name: &str, data: &[u8]| {
+            let path = fixture.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        };
+        for name in names.iter().rev() {
+            write(name, b"old");
+        }
+        write("assets/a/sounds/test.ogg", b"unrelated");
+        let check = || {
+            let mut expected = DefaultHasher::new();
+            for name in names {
+                name.hash(&mut expected);
+                metadata_fingerprint(&fs::metadata(fixture.0.join(name)).unwrap())
+                    .unwrap()
+                    .hash(&mut expected);
+            }
+            let actual = source.fingerprint_under("assets", &["textures"]);
+            assert_eq!(actual, Some(expected.finish()));
+            actual
+        };
+        let old = check();
+        let alias = fixture.0.join("other-link.png");
+        fs::hard_link(fixture.0.join(names[1]), &alias).unwrap();
+        fs::write(alias, b"changed").unwrap();
+        assert_ne!(check(), old);
+    }
+
+    #[test]
     fn folder_and_archive_have_identical_lookup_and_listing() {
         let fixture = Fixture::new();
         let files: &[(&str, &[u8])] = &[
             ("assets/demo/a/file.json", b"nested"),
             ("assets/demo/a.json", b"flat"),
+            (
+                "assets/demo/polytone/config_entries/nested/test.json",
+                b"config",
+            ),
+            (
+                "assets/other/Polytone/config_entries/test.json",
+                b"wrong case",
+            ),
             ("data/demo/tags/item/test.json", b"tag"),
             ("data/demo/recipe/test.json", b"recipe"),
         ];
@@ -1156,9 +1159,12 @@ mod tests {
                 );
             }
         }
-        assert_eq!(folder.namespaces("assets"), ["demo"]);
-        assert_eq!(archive.namespaces("assets"), ["demo"]);
         for source in [&folder, &archive] {
+            assert_eq!(source.namespaces("assets"), ["demo", "other"]);
+            assert_eq!(
+                source.list_under("assets", &["polytone/config_entries"]),
+                ["assets/demo/polytone/config_entries/nested/test.json"]
+            );
             assert!(!source.contains("missing"));
             assert!(!source.contains("../escape"));
             assert!(source.namespaces("../assets").is_empty());

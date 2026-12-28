@@ -665,7 +665,7 @@ pub fn polytone_configs(source: &Source) -> horizon_polytone::pack::Configs {
     let Ok(source) = source.open() else {
         return configs;
     };
-    for name in source.list("assets/") {
+    for name in source.list_under("assets", &["polytone/config_entries"]) {
         if let Some(id) = id_of(&name)
             && let Ok(bytes) = source.read(&name)
             && let Ok(json) = serde_json::from_slice(&bytes)

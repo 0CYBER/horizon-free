@@ -71,7 +71,7 @@ fn files(
     kind: &str,
 ) -> Vec<(String, Json)> {
     let mut out = Vec::new();
-    for relative in root.list("assets/") {
+    for relative in root.list_under("assets", &[&format!("polytone/{kind}")]) {
         let Some(id) = horizon_polytone::implicit_id(&relative, kind) else {
             continue;
         };
