@@ -1047,6 +1047,21 @@ fn select_creative_tab(
     clicks.skip_release();
 }
 
+/// A press on a tab, and whether it selected it: `ItemTabButton` takes only the left button.
+fn press_creative_tab(
+    creative: &mut Creative,
+    clicks: &mut horizon_client::container_screen::Clicks,
+    tab: usize,
+    right: bool,
+) -> bool {
+    if right {
+        clicks.skip_release();
+    } else {
+        select_creative_tab(creative, clicks, tab);
+    }
+    !right
+}
+
 /// The icon the Select World list shows for the world in play
 /// (`GameRenderer.tryTakeScreenshotIfNeeded`): its path in the save, and when
 /// the last frame grab was asked for.

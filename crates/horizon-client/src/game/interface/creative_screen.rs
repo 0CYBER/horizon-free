@@ -734,9 +734,10 @@ impl Game<'_> {
                 && cy < oy + ty + 32.0
         });
         if let Some(i) = clicked {
-            select_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i);
-            self.build_screen();
-            self.refresh_saved_hotbars();
+            if press_creative_tab(&mut self.creative_screen, &mut self.inv_clicks, i, right) {
+                self.build_screen();
+                self.refresh_saved_hotbars();
+            }
             self.inv_drag = None;
             self.last_inv_click = None;
             return;

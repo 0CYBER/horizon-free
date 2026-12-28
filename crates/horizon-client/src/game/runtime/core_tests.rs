@@ -953,12 +953,14 @@ fn selecting_creative_tabs_does_not_drop_the_carried_stack_on_release() {
         ]
     }))
     .unwrap();
-    for button in [Button::Left, Button::Right] {
+    for (button, right) in [(Button::Left, false), (Button::Right, true)] {
         let mut clicks = Clicks::default();
         for tab in [1, 1, 0, 1] {
-            select_creative_tab(&mut creative, &mut clicks, tab);
-            assert_eq!(creative.selected, tab);
-            assert_eq!(creative.tab().inventory, tab == 1);
+            // Only a left press selects the tab.
+            let shown = if right { creative.selected } else { tab };
+            let selected = press_creative_tab(&mut creative, &mut clicks, tab, right);
+            assert_eq!(selected, !right);
+            assert_eq!(creative.selected, shown);
             assert_eq!(
                 clicks.release(
                     &Target::<usize>::Outside,
