@@ -58,6 +58,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -616,6 +617,8 @@ def analyze_wall(results_dir, profile):
     phases = {}
     phase_unit = {}
     arm_measured = {"base": 0, "branch": 0}
+    phase_reference = None
+    reference_run = None
     for r in runs:
         try:
             measurements = read_measurements(r["_stdout"], r["_stderr"], profile)
@@ -626,6 +629,18 @@ def analyze_wall(results_dir, profile):
             oracle_ok = False
             notes.append(f"no wall measurements parsed for arm={r['arm']} seq={r['seq']} (bench {profile}); "
                          "refusing to pass an unmeasured repeat")
+        else:
+            # Repeats of the same benchmark must measure the same phases, with
+            # the same multiplicity; partial or duplicated rows bias medians.
+            counts = Counter((m["phase"], m["unit"]) for m in measurements)
+            if phase_reference is None:
+                phase_reference = counts
+                reference_run = r
+            elif counts != phase_reference:
+                oracle_ok = False
+                notes.append(f"wall phase counts differ for arm={r['arm']} seq={r['seq']} (bench {profile}); "
+                             f"reference arm={reference_run['arm']} seq={reference_run['seq']}: "
+                             f"missing {dict(phase_reference - counts)}, extra {dict(counts - phase_reference)}")
         arm_measured[r["arm"]] = arm_measured.get(r["arm"], 0) + len(measurements)
         for m in measurements:
             phases.setdefault(m["phase"], {}).setdefault(r["arm"], []).append(m)
