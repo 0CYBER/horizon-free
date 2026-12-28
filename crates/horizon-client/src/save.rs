@@ -859,6 +859,14 @@ fn merge_block_entity(original: &Tag, loaded: &Tag, current: &Tag) -> Tag {
         Some("minecraft:trial_spawner") => &["normal_config", "ominous_config"],
         Some("minecraft:lectern") => &["Page"],
         Some("minecraft:beacon") => &["Levels"],
+        // Both models now encode [] for an empty mod container, but an older
+        // save may have omitted the field. Don't restore that omission.
+        Some(id)
+            if !id.starts_with("minecraft:")
+                && matches!(current.get("Items"), Some(Tag::List(items)) if items.is_empty()) =>
+        {
+            &["Items"]
+        }
         _ => &[],
     };
     if let Tag::Compound(map) = &mut merged {

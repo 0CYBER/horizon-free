@@ -84,13 +84,32 @@ fn pending_mod_loot_round_trip_keeps_occupied_slots() {
     let pos = (1, 64, 2);
     let mut chunk = Chunk::empty(0, 0);
     chunk.set(pos.0, pos.1, pos.2, 2);
-    let mut entity = ModBlockEntity::new("test:machine".into(), ModBlockEntityFields::default());
-    entity
+    let mut entity = BlockEntity::Mod(Box::new(ModBlockEntity::new(
+        "test:machine".into(),
+        ModBlockEntityFields::default(),
+    )));
+    // A block with a menu owns slots even before anyone has opened it.
+    let empty = Tag::List(Vec::new());
+    let data = block_entity_data(pos, &entity, "test:crate", None);
+    assert_eq!(data.get("Items"), Some(&empty));
+    let legacy = block_entity_data(pos, &entity, "test:slotless", None);
+    assert!(legacy.get("Items").is_none());
+    let restored = full_block_entity_data(pos, &entity, "test:crate", Some(&legacy), None, None);
+    assert_eq!(restored.get("Items"), Some(&empty));
+    let BlockEntity::Mod(machine) = &mut entity else {
+        unreachable!()
+    };
+    machine.nbt.insert("Items".into(), Tag::Int(7));
+    let opaque = block_entity_data(pos, &entity, "test:crate", None);
+    assert_eq!(opaque.get("Items"), Some(&Tag::Int(7)));
+    let (_, mut entity) = decode_block_entity(&legacy).unwrap();
+    let BlockEntity::Mod(machine) = &mut entity else {
+        unreachable!()
+    };
+    machine
         .items
         .push(Some(crate::items::ItemStack::new("minecraft:stick", 3)));
-    chunk
-        .block_entities
-        .push((pos, BlockEntity::Mod(Box::new(entity))));
+    chunk.block_entities.push((pos, entity));
     let pending = PendingContainerLoot {
         table: string("test:loot"),
         seed: Some(Tag::Long(42)),
@@ -106,6 +125,32 @@ fn pending_mod_loot_round_trip_keeps_occupied_slots() {
     };
     assert_eq!(entity.items[0].as_ref().unwrap().count, 3);
     assert!(!entity.nbt.contains_key(&"LootTable".into()));
+
+    // Clear the last occupied slot while the table is still pending, then
+    // consume the table without receiving anything. Only the latter writes [].
+    let mut chunk = loaded;
+    let BlockEntity::Mod(machine) = &mut chunk.block_entities[0].1 else {
+        unreachable!()
+    };
+    machine.items[0] = None;
+    let saved = encode(&chunk, &registry, &biomes);
+    let Some(Tag::List(records)) = saved.tag.get("block_entities") else {
+        panic!("missing block entities");
+    };
+    assert!(records[0].get("Items").is_none());
+    assert_eq!(PendingContainerLoot::from_tag(&records[0]), Some(pending));
+    Arc::make_mut(chunk.saved.as_mut().unwrap())
+        .pending_loot
+        .clear();
+    for _ in 0..2 {
+        let saved = encode(&chunk, &registry, &biomes);
+        let Some(Tag::List(records)) = saved.tag.get("block_entities") else {
+            panic!("missing block entities");
+        };
+        assert_eq!(records[0].get("Items"), Some(&empty));
+        assert!(PendingContainerLoot::from_tag(&records[0]).is_none());
+        chunk = decode(&saved, &registry, &biomes).unwrap();
+    }
 }
 
 /// What a player put into a container whose loot table is missing is saved beside the table, and
