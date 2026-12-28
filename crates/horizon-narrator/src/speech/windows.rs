@@ -1,5 +1,6 @@
 //! `NarratorWindows`: SAPI's `SpVoice`, the voice and rate chosen in Windows'
 //! speech settings.
+use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Speech::{
     ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SpVoice,
 };
@@ -7,7 +8,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_HANDLER, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED,
     CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, Interface, w};
 
 use std::mem::ManuallyDrop;
 
@@ -46,6 +47,13 @@ impl Sapi {
 }
 
 impl super::Speech for Sapi {
+    fn ready(&mut self) -> bool {
+        // SAFETY: the voice belongs to this thread. The generated wrapper maps
+        // both S_OK (done) and S_FALSE (still speaking) to Ok(()).
+        let voice = &*self.voice;
+        unsafe { (voice.vtable().WaitUntilDone)(voice.as_raw(), 0) == S_OK }
+    }
+
     /// `Speak` asynchronously as plain text, purging what is queued when
     /// interrupting; the volume is set first, as `(short)(volume * 100.0F)`.
     fn say(&mut self, message: &str, interrupt: bool, volume: f32) {

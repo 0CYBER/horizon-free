@@ -5,8 +5,6 @@ use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LAZY};
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 
 use super::linux_split::units;
 
@@ -16,19 +14,9 @@ type Utterance = c_void;
 type Wave = c_void;
 
 pub(super) struct Flite {
-    /// The executor's queue: the pieces left to say, in order.
-    pieces: Sender<Piece>,
-    /// `executionBatch`: a piece is said only if no `clear` came after it was
-    /// queued.
-    batch: Arc<AtomicI32>,
-}
-
-/// One task of `say`: a piece of the message, the batch it belongs to and
-/// the volume it is said at.
-struct Piece {
-    text: CString,
-    batch: i32,
-    volume: f32,
+    library: FliteLibrary,
+    voice: *mut Voice,
+    queue: Arc<super::Queue>,
 }
 
 /// `FliteLibrary` and `FliteLibrary.CmuUsKal16`: flite's functions, kept with
@@ -43,17 +31,9 @@ struct FliteLibrary {
     delete_utterance: unsafe extern "C" fn(*mut Utterance),
 }
 
-/// The registered `cmu_us_kal16` voice, handed to the player thread.
-struct VoicePtr(*mut Voice);
-// SAFETY: the voice is registered on the narrator thread, then only read by
-// `flite_synth_text` on the player thread, which owns it from then on.
-unsafe impl Send for VoicePtr {}
-
 impl Flite {
-    /// The constructor: loads flite, then the voice; `flite_init` must return
-    /// 0 and `register_cmu_us_kal16(null)` a voice. The executor's thread
-    /// ("Narrator #0", a daemon: the game never waits for it) speaks.
-    pub(super) fn open() -> Result<Flite, String> {
+    /// Load flite and register the voice on the thread that will play it.
+    pub(super) fn open(queue: Arc<super::Queue>) -> Result<Flite, String> {
         // SAFETY: each symbol is looked up as the type flite declares it with
         // (`flite.h`, `cst_wave.h`, `cst_utterance.h`, `audio.h`), and the
         // pointers are kept no longer than the libraries they point into.
@@ -92,16 +72,13 @@ impl Flite {
             if voice.is_null() {
                 return Err("flite_cmu_us_kal16 failed to register".into());
             }
-            (library, VoicePtr(voice))
+            (library, voice)
         };
-        let batch = Arc::new(AtomicI32::new(0));
-        let (pieces, queue) = mpsc::channel();
-        let current = Arc::clone(&batch);
-        std::thread::Builder::new()
-            .name("Narrator #0".into())
-            .spawn(move || play(&library, &voice, &current, &queue))
-            .map_err(|e| format!("Failed to start the narrator's player: {e}"))?;
-        Ok(Flite { pieces, batch })
+        Ok(Flite {
+            library,
+            voice,
+            queue,
+        })
     }
 }
 
@@ -140,66 +117,39 @@ unsafe fn function<T: Copy>(library: &Library, symbol: &[u8]) -> Result<T, liblo
     unsafe { library.get::<T>(symbol).map(|f| *f) }
 }
 
-/// The executor: each piece still in the current batch is synthesised,
-/// rescaled to `(int)(volume * 65536.0F)` unless the volume is 1, and played
-/// to the end (`play_wave` blocks), so a `clear` lets the piece being said
-/// finish and skips the rest.
-fn play(library: &FliteLibrary, voice: &VoicePtr, batch: &AtomicI32, queue: &Receiver<Piece>) {
-    for piece in queue {
-        if piece.batch < batch.load(Ordering::SeqCst) {
-            continue;
-        }
-        // SAFETY: the functions are flite's, alive with `library`; the text
-        // is a C string that outlives the call; the wave belongs to the
-        // utterance, which is deleted last. A null utterance or wave (flite
-        // failed to synthesise) is not handed on.
-        unsafe {
-            let utterance = (library.synth_text)(piece.text.as_ptr(), voice.0);
-            if utterance.is_null() {
-                continue;
-            }
-            let wave = (library.utt_wave)(utterance);
-            if !wave.is_null() {
-                if piece.volume != 1.0 {
-                    (library.wave_rescale)(wave, (piece.volume * 65536.0) as c_int);
-                }
-                (library.play_wave)(wave);
-            }
-            (library.delete_utterance)(utterance);
-        }
-    }
-}
-
 impl super::Speech for Flite {
-    /// Interrupting clears first; the message is split at punctuation and
-    /// each piece queued in the batch current when `say` was called.
-    fn say(&mut self, message: &str, interrupt: bool, volume: f32) {
-        if interrupt {
-            self.clear();
-        }
-        let batch = self.batch.load(Ordering::SeqCst);
+    /// `play_wave` blocks until the current piece ends. Split lazily so an
+    /// interruption can skip the rest without queuing individual pieces.
+    fn say(&mut self, message: &str, _: bool, volume: f32) {
+        let library = &self.library;
         for unit in units(message) {
+            if self.queue.interrupted() {
+                break;
+            }
             // JNA hands flite the string up to its first NUL.
-            let text = unit.split('\0').next().unwrap_or_default();
-            let text = CString::new(text).expect("cut at the first NUL");
-            let _ = self.pieces.send(Piece {
-                text,
-                batch,
-                volume,
-            });
+            let text = CString::new(unit.split('\0').next().unwrap_or_default())
+                .expect("cut at the first NUL");
+            // SAFETY: the functions are flite's, alive with `library`; the text
+            // is a C string that outlives the call; the wave belongs to the
+            // utterance, which is deleted last. A null utterance or wave (flite
+            // failed to synthesise) is not handed on.
+            unsafe {
+                let utterance = (library.synth_text)(text.as_ptr(), self.voice);
+                if utterance.is_null() {
+                    continue;
+                }
+                let wave = (library.utt_wave)(utterance);
+                if !wave.is_null() {
+                    if volume != 1.0 {
+                        (library.wave_rescale)(wave, (volume * 65536.0) as c_int);
+                    }
+                    (library.play_wave)(wave);
+                }
+                (library.delete_utterance)(utterance);
+            }
         }
     }
-    /// `executionBatch.incrementAndGet()`: the piece being said finishes, the
-    /// queued ones are skipped.
-    fn clear(&mut self) {
-        self.batch.fetch_add(1, Ordering::SeqCst);
-    }
-}
 
-impl Drop for Flite {
-    /// `destroy`: `executor.shutdownNow()` drops the queued pieces; the one
-    /// being played finishes, then the player thread ends with the queue.
-    fn drop(&mut self) {
-        self.batch.fetch_add(1, Ordering::SeqCst);
-    }
+    // The piece in progress has finished by the time the worker reaches Clear.
+    fn clear(&mut self) {}
 }
