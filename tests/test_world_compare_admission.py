@@ -308,6 +308,28 @@ class AdmissionTests(unittest.TestCase):
         self.assertIn("1 chunks with biomes in both, 1 identical, 0 of 64 cells differ", ok.stdout)
         self.assertIn("RESULT: matches", ok.stdout)
 
+    def test_noise_floor_requires_the_reference_seed(self):
+        a = make_world(self.root, "A", chunk=full_chunk())
+        b = make_world(self.root, "B", chunk=full_chunk())
+        c = make_world(self.root, "C", chunk=status_chunk({"status": "minecraft:full"}, block="minecraft:deepslate"))
+
+        same = run_tool(self.root, a, b, "--noise", c)
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        self.assertIn("A vs C (the floor)", same.stdout)
+        self.assertRegex(same.stdout, r"minecraft:stone\s+100\.0%\s+0\.0%")
+
+        settings = c / "data/minecraft/world_gen_settings.dat"
+        settings.write_bytes(world_gen_settings(43))
+        for case in ("different", "missing"):
+            with self.subTest(seed=case):
+                if case == "missing":
+                    settings.unlink()
+                other = run_tool(self.root, a, b, "--noise", c)
+                self.assertEqual(other.returncode, 0, other.stdout + other.stderr)
+                self.assertIn("ignoring --noise", other.stdout)
+                self.assertNotIn("A vs C", other.stdout)
+                self.assertIn("RESULT: matches", other.stdout)
+
     def test_world_spawn_must_match_its_dimension_as_well_as_its_position(self):
         worlds = {}
         for label, dimension in (("overworld", "minecraft:overworld"), ("legacy", None),

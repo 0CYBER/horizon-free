@@ -333,6 +333,9 @@ def main():
     if info['A'][2] != info['B'][2]:
         print('MISMATCH: the spawn dimension differs between A and B')
         ok = False
+    if 'C' in info and (info['A'][0] is None or info['A'][0] != info['C'][0]):
+        print('WARNING: ignoring --noise because A and C must have the same known seed')
+        del worlds['C']
     folders = {k: region_folder(w, args.dimension) for k, w in worlds.items()}
     missing = [k for k, folder in folders.items() if folder is None]
     if missing:
