@@ -20,6 +20,7 @@ tempfile = "3"
 horizon-assets = { path = "../horizon-assets" }
 horizon-chunk-store = { path = "../horizon-chunk-store", features = ["test-support"] }
 horizon-client-render = { path = "../horizon-client-render", features = ["test-support"] }
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 
 [lints]
 workspace = true

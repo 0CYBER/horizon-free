@@ -110,15 +110,17 @@ impl RegistryStore {
         prefix: &str,
         hash: u64,
         bytes: &[u8],
-        verify_existing: impl FnOnce(&[u8]) -> io::Result<()>,
+        verify: impl FnOnce(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         let name = map_file_name(prefix, hash);
         let target = self.root.join(&name);
         if let Some(existing) = self.read_file(&target)? {
-            verify_existing(&existing)?;
+            verify(&existing)?;
             self.vfs.sync_existing_file_names(&self.root)?;
             return Ok(());
         }
+        // A map the reader refuses would leave every chunk saved with it unreadable.
+        verify(bytes)?;
         self.vfs.create_dir_all_durable(&self.root)?;
         let temporary = self.root.join(format!(".{name}.tmp"));
         match self.vfs.remove(&temporary) {
@@ -212,4 +214,72 @@ fn check_hash(actual: u64, expected: u64, what: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_chunk_store::vfs::{RealVfs, SyncMode};
+    use horizon_world::fluid::FluidKind;
+
+    #[test]
+    fn a_map_its_reader_refuses_is_not_written() {
+        let root = tempfile::tempdir().unwrap();
+        let store = RegistryStore::new(Arc::new(RealVfs::new(SyncMode::Full)), root.path(), false);
+        let refuse = |_: &[u8]| Err(io::Error::other("too many entries"));
+        let error = store.persist_map(FLUIDS_PREFIX, 1, b"map", refuse);
+        assert_eq!(error.unwrap_err().to_string(), "too many entries");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+        let same = |bytes: &[u8]| {
+            assert_eq!(bytes, b"map");
+            Ok(())
+        };
+        store.persist_map(FLUIDS_PREFIX, 1, b"map", same).unwrap();
+        assert!(store.map_path(FLUIDS_PREFIX, 1).exists());
+    }
+
+    /// A fluid table as 32,768 mod fluids make it, saved in one session and read in the next. It is
+    /// encoded here because registering that many fluids would reach every other test.
+    #[test]
+    fn a_fluid_table_past_65536_names_is_read_by_the_next_session() {
+        fn varint(out: &mut Vec<u8>, mut value: usize) {
+            while value >= 0x80 {
+                out.push(value as u8 | 0x80);
+                value >>= 7;
+            }
+            out.push(value as u8);
+        }
+        let mut names: Vec<String> = FluidKind::ALL.map(|kind| kind.name().into()).into();
+        names.extend(
+            (0..1 << 15).flat_map(|i| [format!("test:f{i}"), format!("test:flowing_f{i}")]),
+        );
+        assert!(names.len() > 1 << 16);
+        let mut body = Vec::new();
+        varint(&mut body, names.len());
+        for name in &names {
+            varint(&mut body, name.len());
+            body.extend_from_slice(name.as_bytes());
+        }
+        let hash = xxhash_rust::xxh3::xxh3_64(&body);
+        let mut bytes = b"HZNAMMP1".to_vec();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&hash.to_le_bytes());
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+
+        let root = tempfile::tempdir().unwrap();
+        let session =
+            || RegistryStore::new(Arc::new(RealVfs::new(SyncMode::Full)), root.path(), false);
+        let verify =
+            |bytes: &[u8]| check_hash(NameMap::decode(bytes)?.hash(), hash, "fluid table map");
+        session()
+            .persist_map(FLUIDS_PREFIX, hash, &bytes, verify)
+            .unwrap();
+        let next = session();
+        let read = next.fluids(hash).unwrap().unwrap();
+        assert!(read.names().iter().map(|name| &**name).eq(names));
+        // Saving with the same table again accepts the file that is there.
+        next.persist_map(FLUIDS_PREFIX, hash, &bytes, verify)
+            .unwrap();
+    }
 }

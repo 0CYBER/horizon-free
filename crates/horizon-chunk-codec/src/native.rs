@@ -33,11 +33,53 @@ use std::{
 const BLOCK_BIOMES: u8 = 0x80;
 const TAIL_FIELD: usize = 22;
 
+/// Memory the kept remaps of one kind may take. Vanilla's block remap takes one or two MiB.
+const REMAP_BUDGET: usize = 64 * 1024 * 1024;
+
 #[derive(Default)]
 struct RemapCache {
-    blocks: HashMap<(u64, u64), Arc<BlockRemap>>,
-    biomes: HashMap<(u64, u64), Arc<NameRemap>>,
-    fluids: HashMap<(u64, u64), Arc<NameRemap>>,
+    blocks: Remaps<BlockRemap>,
+    biomes: Remaps<NameRemap>,
+    fluids: Remaps<NameRemap>,
+}
+
+/// Remaps by record and active table hash, under [`REMAP_BUDGET`].
+struct Remaps<T> {
+    kept: HashMap<(u64, u64), Arc<T>>,
+    bytes: usize,
+}
+
+impl<T> Default for Remaps<T> {
+    fn default() -> Self {
+        Self {
+            kept: HashMap::new(),
+            bytes: 0,
+        }
+    }
+}
+
+impl<T> Remaps<T> {
+    fn get(&self, key: (u64, u64)) -> Option<Arc<T>> {
+        self.kept.get(&key).cloned()
+    }
+
+    /// Keeps `remap`, unless another thread was first. Past the budget the others go: they are read again when
+    /// a chunk needs them.
+    fn keep(&mut self, key: (u64, u64), remap: T, bytes: usize) -> Arc<T> {
+        if let Some(kept) = self.get(key) {
+            return kept;
+        }
+        if self.bytes + bytes > REMAP_BUDGET {
+            self.kept.clear();
+            self.bytes = 0;
+        }
+        let remap = Arc::new(remap);
+        if bytes <= REMAP_BUDGET {
+            self.bytes += bytes;
+            self.kept.insert(key, Arc::clone(&remap));
+        }
+        remap
+    }
 }
 
 /// A codec for one dimension. Each call supplies its current save context.
@@ -99,8 +141,8 @@ impl ChunkCodec {
         registry: &BlockRegistry,
     ) -> io::Result<Arc<BlockRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().blocks.get(&key) {
-            return Ok(Arc::clone(hit));
+        if let Some(hit) = self.remaps.read().unwrap().blocks.get(key) {
+            return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
             return Err(invalid("native record block state table mismatch"));
@@ -111,9 +153,10 @@ impl ChunkCodec {
         if map.hash() != record_hash || map.state_count() != record_states {
             return Err(invalid("native record block state table mismatch"));
         }
-        let remap = Arc::new(map.remap_to(registry));
+        let remap = map.remap_to(registry);
+        let bytes = remap.bytes();
         let mut cache = self.remaps.write().unwrap();
-        Ok(Arc::clone(cache.blocks.entry(key).or_insert(remap)))
+        Ok(cache.blocks.keep(key, remap, bytes))
     }
 
     fn resolve_biomes(
@@ -123,8 +166,8 @@ impl ChunkCodec {
         biomes: &Biomes,
     ) -> io::Result<Arc<NameRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().biomes.get(&key) {
-            return Ok(Arc::clone(hit));
+        if let Some(hit) = self.remaps.read().unwrap().biomes.get(key) {
+            return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
             return Err(invalid("native record biome table mismatch"));
@@ -135,15 +178,16 @@ impl ChunkCodec {
         if map.hash() != record_hash || map.is_empty() {
             return Err(invalid("native record biome table mismatch"));
         }
-        let remap = Arc::new(map.remap_biomes(biomes)?);
+        let remap = map.remap_biomes(biomes)?;
+        let bytes = remap.bytes();
         let mut cache = self.remaps.write().unwrap();
-        Ok(Arc::clone(cache.biomes.entry(key).or_insert(remap)))
+        Ok(cache.biomes.keep(key, remap, bytes))
     }
 
     fn resolve_fluids(&self, record_hash: u64, active_hash: u64) -> io::Result<Arc<NameRemap>> {
         let key = (record_hash, active_hash);
-        if let Some(hit) = self.remaps.read().unwrap().fluids.get(&key) {
-            return Ok(Arc::clone(hit));
+        if let Some(hit) = self.remaps.read().unwrap().fluids.get(key) {
+            return Ok(hit);
         }
         let Some(resolver) = &self.resolver else {
             return Err(invalid("native record fluid table mismatch"));
@@ -154,9 +198,10 @@ impl ChunkCodec {
         if map.hash() != record_hash || map.is_empty() {
             return Err(invalid("native record fluid table mismatch"));
         }
-        let remap = Arc::new(map.remap_fluids());
+        let remap = map.remap_fluids();
+        let bytes = remap.bytes();
         let mut cache = self.remaps.write().unwrap();
-        Ok(Arc::clone(cache.fluids.entry(key).or_insert(remap)))
+        Ok(cache.fluids.keep(key, remap, bytes))
     }
 
     /// Encode a full chunk. `blending` comes from `BackendRecord::Chunk`.
@@ -799,5 +844,24 @@ impl<'a> Reader<'a> {
             });
         }
         Ok(ticks)
+    }
+}
+
+#[cfg(test)]
+mod remap_tests {
+    use super::*;
+
+    #[test]
+    fn kept_remaps_stay_under_their_budget() {
+        let mut remaps = Remaps::default();
+        let half = REMAP_BUDGET / 2;
+        remaps.keep((1, 0), 'a', half);
+        remaps.keep((2, 0), 'b', half);
+        assert_eq!(*remaps.keep((1, 0), 'x', half), 'a');
+        assert_eq!((remaps.kept.len(), remaps.bytes), (2, 2 * half));
+        remaps.keep((3, 0), 'c', 1);
+        assert_eq!((remaps.kept.len(), remaps.bytes), (1, 1));
+        assert_eq!(*remaps.keep((4, 0), 'd', REMAP_BUDGET + 1), 'd');
+        assert_eq!((remaps.kept.len(), remaps.bytes), (0, 0));
     }
 }

@@ -17,6 +17,13 @@ const MAP_VERSION: u32 = 1;
 const MAP_HEADER: usize = 8 + 4 + 8 + 4;
 /// Maximum serialized byte length accepted for a persisted registry map file.
 pub const MAX_MAP_BYTES: usize = 64 * 1024 * 1024;
+/// Most entries a persisted map may declare. A byte of the file can stand for an entry that takes 16 in memory, so
+/// the file's size alone does not bound them. The block limits are over a hundred times vanilla's. Names are vanilla's
+/// fluids with a source and a flowing one for each 16-bit `ModFluid` ID, or biomes, whose IDs are 16-bit.
+const MAX_NAMES: usize = FluidKind::ALL.len() + 2 * (1 << 16);
+const MAX_BLOCK_STRINGS: usize = 1 << 20;
+const MAX_BLOCK_STATES: usize = 1 << 22;
+const MAX_BLOCK_PROPERTIES: usize = 1 << 24;
 
 type CountedHash = (usize, u64);
 
@@ -89,14 +96,14 @@ impl BlockMap {
         let mut reader = MapReader(body);
         let state_count = reader.varint()? as usize;
         let string_count = reader.varint()? as usize;
-        if string_count > body.len() {
+        if string_count > body.len().min(MAX_BLOCK_STRINGS) {
             return Err(invalid("block registry map string count out of bounds"));
         }
         let mut strings = Vec::with_capacity(string_count);
         for _ in 0..string_count {
             strings.push(reader.string()?);
         }
-        if state_count > body.len() {
+        if state_count > body.len().min(MAX_BLOCK_STATES) {
             return Err(invalid("block registry map state count out of bounds"));
         }
         let mut names = Vec::with_capacity(state_count);
@@ -119,7 +126,7 @@ impl BlockMap {
                     .map_err(|_| invalid("block registry map property table overflow"))?,
             );
             let prop_count = reader.varint()? as usize;
-            if prop_count > reader.0.len() / 2 {
+            if prop_count > (reader.0.len() / 2).min(MAX_BLOCK_PROPERTIES - properties.len()) {
                 return Err(invalid("block registry map property count out of bounds"));
             }
             for _ in 0..prop_count {
@@ -193,7 +200,7 @@ impl BlockMap {
         Some(&self.strings[*self.block_names.get(block_id as usize)? as usize])
     }
 
-    pub(crate) fn remap_to(&self, registry: &BlockRegistry) -> BlockRemap {
+    pub(crate) fn remap_to(self, registry: &BlockRegistry) -> BlockRemap {
         let mut props = Vec::new();
         let mut states = Vec::with_capacity(self.state_count());
         for id in 0..self.state_count() as u32 {
@@ -229,12 +236,29 @@ impl BlockMap {
         BlockRemap {
             states,
             blocks,
-            source: self.clone(),
+            source: self,
         }
     }
 }
 
+/// The memory `strings` take, slots and text.
+fn strings_bytes(strings: &Vec<Box<str>>) -> usize {
+    let text: usize = strings.iter().map(|text| text.len()).sum();
+    strings.capacity() * size_of::<Box<str>>() + text
+}
+
 impl BlockRemap {
+    /// About how much memory this takes.
+    pub(crate) fn bytes(&self) -> usize {
+        let source = &self.source;
+        // A vector's spare room counts too.
+        (self.states.capacity() + self.blocks.capacity()) * size_of::<Option<u32>>()
+            + (source.names.capacity() + source.starts.capacity() + source.block_names.capacity())
+                * size_of::<u32>()
+            + source.properties.capacity() * size_of::<(u32, u32)>()
+            + strings_bytes(&source.strings)
+    }
+
     pub(crate) fn old_block_count(&self) -> usize {
         self.blocks.len()
     }
@@ -287,12 +311,16 @@ impl NameMap {
         let (hash, body) = unwrap_map(bytes, NAME_MAP_MAGIC, "name table map")?;
         let mut reader = MapReader(body);
         let count = reader.varint()? as usize;
-        if count > body.len() {
+        if count > body.len().min(MAX_NAMES) {
             return Err(invalid("name table map entry count out of bounds"));
         }
         let mut names = Vec::with_capacity(count);
         for _ in 0..count {
-            names.push(reader.string()?);
+            let name = reader.string()?;
+            if name.is_empty() {
+                return Err(invalid("empty name in name table map"));
+            }
+            names.push(name);
         }
         if !reader.0.is_empty() {
             return Err(invalid("trailing bytes in name table map"));
@@ -316,7 +344,7 @@ impl NameMap {
         &self.names
     }
 
-    pub(crate) fn remap_biomes(&self, biomes: &Biomes) -> io::Result<NameRemap> {
+    pub(crate) fn remap_biomes(self, biomes: &Biomes) -> io::Result<NameRemap> {
         let active = biome_names(biomes)?;
         let index: HashMap<&str, u32> = active
             .iter()
@@ -328,13 +356,10 @@ impl NameMap {
             .iter()
             .map(|name| index.get(name.as_ref()).copied())
             .collect();
-        Ok(NameRemap {
-            ids,
-            source: self.clone(),
-        })
+        Ok(NameRemap { ids, source: self })
     }
 
-    pub(crate) fn remap_fluids(&self) -> NameRemap {
+    pub(crate) fn remap_fluids(self) -> NameRemap {
         with_mod_fluid_types(|fluids| {
             let index: HashMap<&str, u32> = fluid_names(fluids)
                 .enumerate()
@@ -350,15 +375,17 @@ impl NameMap {
                         .filter(|&new_id| new_id != 0)
                 })
                 .collect();
-            NameRemap {
-                ids,
-                source: self.clone(),
-            }
+            NameRemap { ids, source: self }
         })
     }
 }
 
 impl NameRemap {
+    /// About how much memory this takes.
+    pub(crate) fn bytes(&self) -> usize {
+        self.ids.capacity() * size_of::<Option<u32>>() + strings_bytes(&self.source.names)
+    }
+
     pub(crate) fn old_count(&self) -> usize {
         self.ids.len()
     }
@@ -697,6 +724,64 @@ fn hash_names(names: &[&str]) -> u64 {
 mod tests {
     use super::*;
     use horizon_world::fluid::ModFluidRules;
+
+    fn map(magic: &[u8; 8], counts: &[u32], rest: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for &count in counts {
+            put_varint(&mut body, count);
+        }
+        body.extend_from_slice(rest);
+        wrap_map(magic, xxh3_64(&body), &body)
+    }
+
+    #[test]
+    fn maps_with_more_entries_than_a_registry_holds_are_refused() {
+        let refused = |result: io::Result<()>, why: &str| {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().contains(why), "{error}");
+        };
+        let names = |count: usize, name: &[u8]| {
+            let bytes = map(NAME_MAP_MAGIC, &[count as u32], &name.repeat(count));
+            NameMap::decode(&bytes).map(drop)
+        };
+        names(MAX_NAMES, b"\x01a").unwrap();
+        refused(names(MAX_NAMES + 1, b"\x01a"), "entry count");
+        refused(names(1, b"\0"), "empty name");
+        let count = MAX_BLOCK_STRINGS + 1;
+        let strings = map(BLOCK_MAP_MAGIC, &[0, count as u32], &vec![0; count]);
+        refused(BlockMap::decode(&strings).map(drop), "string count");
+        let count = MAX_BLOCK_STATES + 1;
+        let mut rows = b"\x01a".to_vec();
+        rows.resize(2 + 2 * count, 0);
+        let states = map(BLOCK_MAP_MAGIC, &[count as u32, 1], &rows);
+        refused(BlockMap::decode(&states).map(drop), "state count");
+    }
+
+    #[test]
+    fn a_fluid_table_past_65536_names_is_read_back() {
+        let rules = ModFluidRules {
+            tick_delay: 5,
+            drop_off: 1,
+            slope_find_distance: 4,
+            converts_to_source: false,
+        };
+        let fluids: Vec<&'static ModFluidType> = (0..1 << 15)
+            .map(|i| {
+                &*Box::leak(Box::new(ModFluidType {
+                    id: format!("test:f{i}"),
+                    flowing_id: format!("test:flowing_f{i}"),
+                    bucket: None,
+                    rules,
+                }))
+            })
+            .collect();
+        let names: Vec<_> = fluid_names(&fluids).collect();
+        assert!(names.len() > 1 << 16);
+        let body = encode_name_body(&names);
+        let read = NameMap::decode(&wrap_map(NAME_MAP_MAGIC, xxh3_64(&body), &body)).unwrap();
+        assert!(read.names().iter().map(|name| &**name).eq(names));
+    }
 
     #[test]
     fn warm_fluid_names_detect_registration_and_replacement() {

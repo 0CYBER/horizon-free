@@ -2422,6 +2422,7 @@ dependencies = [
  "horizon-world",
  "rayon",
  "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]
