@@ -144,17 +144,18 @@ def compare(before, after):
     print(f"| RD | scene | avg FPS | 1% low FPS | p99 ms | CPU ms/frame | GPU ms/frame |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     cell = lambda x, y, f: f"{f(x)} → {f(y)}"
-    for rd, scenes in a["distances"].items():
-        for name, old in scenes.items():
+    old_runs, new_runs = a["distances"], b["distances"]
+    # Coverage in both directions: a scene or distance only one of the runs measured is named as missing in the
+    # other, instead of silently leaving its row out of a complete-looking table.
+    distances = sorted({*old_runs, *new_runs}, key=int)
+    for rd in distances:
+        olds, news = old_runs.get(rd, {}), new_runs.get(rd, {})
+        for name in dict.fromkeys([*olds, *news]):
             if name == "renderer":
                 continue
-            new = b["distances"].get(rd, {}).get(name)
-            if new is None:
-                # Measured in the baseline but absent from the new run: the
-                # benchmark stopped covering this scene. Show it instead of
-                # silently dropping the row and presenting a complete-looking
-                # table.
-                print(f"| {rd} | {name} | missing in {after} | | | | |")
+            old, new = olds.get(name), news.get(name)
+            if old is None or new is None:
+                print(f"| {rd} | {name} | missing in {before if old is None else after} | | | | |")
                 continue
             print(f"| {rd} | {name} | {cell(old['avg_fps'], new['avg_fps'], lambda v: f'{v:.0f}')} "
                   f"| {cell(old['low_1pct_fps'], new['low_1pct_fps'], lambda v: f'{v:.1f}')} "

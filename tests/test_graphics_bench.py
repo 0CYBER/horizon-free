@@ -47,6 +47,43 @@ class CompareMissingSceneTests(unittest.TestCase):
             self.assertNotIn("renderer", table)
 
 
+class CompareCoverageTests(unittest.TestCase):
+    BASE = {"8": {"renderer": "x", "village": _scene(), "forest": _scene()}}
+    AFTER = {"16": {"renderer": "x", "mountain": _scene()}, "8": {"renderer": "x", "village": _scene(90.0), "ocean": _scene()}}
+
+    def rows(self, before, after):
+        """compare()'s table rows: (distance, scene, average FPS or what is missing)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "benchmarks" / "graphics"
+            reports.mkdir(parents=True)
+            for label, distances in (("base", before), ("after", after)):
+                (reports / f"{label}.json").write_text(json.dumps({"distances": distances}))
+            with mock.patch.object(gb, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as out:
+                gb.compare("base", "after")
+        return [tuple(cell.strip() for cell in line.split("|")[1:4]) for line in out.getvalue().splitlines()[2:]]
+
+    def test_a_scene_or_distance_only_the_new_run_has_is_named(self):
+        self.assertEqual(self.rows(self.BASE, self.AFTER), [
+            ("8", "village", "60 \u2192 90"),
+            ("8", "forest", "missing in after"),
+            ("8", "ocean", "missing in base"),
+            ("16", "mountain", "missing in base"),
+        ])
+
+    def test_a_scene_or_distance_only_the_baseline_has_is_named(self):
+        self.assertEqual(self.rows(self.AFTER, self.BASE), [
+            ("8", "village", "90 \u2192 60"),
+            ("8", "ocean", "missing in after"),
+            ("8", "forest", "missing in base"),
+            ("16", "mountain", "missing in after"),
+        ])
+
+    def test_two_runs_of_the_same_scenes_have_nothing_missing(self):
+        self.assertEqual(self.rows(self.BASE, self.BASE), [
+            ("8", "village", "60 \u2192 60"), ("8", "forest", "60 \u2192 60")])
+
+
 class TimingDisplayTests(unittest.TestCase):
     def test_comparison_distinguishes_unavailable_timings_from_zero(self):
         before = {
