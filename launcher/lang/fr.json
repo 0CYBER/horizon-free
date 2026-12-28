@@ -1981,5 +1981,9 @@
   "The next build tries it, and switches it off if that fails.": "La prochaine compilation l'essaie, et le désactive en cas d'échec.",
   "The game closed unexpectedly: {error}. Its log may say more.": "Le jeu s'est fermé de façon inattendue : {error}. Son journal en dit peut-être plus.",
   "The mod's listing in your browser": "La page du mod dans votre navigateur",
-  "Finding the mod that stops the build": "Recherche du mod qui bloque la compilation"
+  "Finding the mod that stops the build": "Recherche du mod qui bloque la compilation",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo a besoin d’une seule version de {crate} pour ces mods, mais aucune des versions verrouillées ne répond à toutes les exigences ({requirements}). Les auteurs doivent s’entendre sur une version commune.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock : {crate} {version} ne répond pas aux exigences des mods.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod} : Cargo.lock ne déclare pas {crate} {version} comme dépendance de {parent}.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Aucun mod installé ne fournit les dépendances verrouillées de {crate} {version}."
 }

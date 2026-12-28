@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Šīm modifikācijām Cargo vajag vienu kopīgu {crate} versiju, taču neviena fiksētā versija neatbilst visām prasībām ({requirements}). Autoriem jāvienojas par versiju.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} neatbilst modifikāciju prasībām.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: failā Cargo.lock pakotne {crate} {version} nav norādīta kā {parent} atkarība.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Neviena instalētā modifikācija nenodrošina {crate} {version} fiksētās atkarības."
 }

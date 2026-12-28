@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo þarf eina útgáfu af {crate} fyrir þessar viðbætur en engin af föstu útgáfunum uppfyllir allar kröfur ({requirements}). Höfundarnir þurfa að koma sér saman um útgáfu.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} uppfyllir ekki kröfur viðbótanna.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock tilgreinir ekki {crate} {version} sem pakka sem {parent} er háð.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Engin uppsett viðbót býður upp á föstu útgáfurnar af pökkunum sem {crate} {version} er háð."
 }

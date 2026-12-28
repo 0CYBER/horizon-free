@@ -1418,5 +1418,9 @@
   "Asking your router to open the port…": "Dein Router wird gebeten, den Port zu öffnen…",
   "The port is opened once the server runs.": "Der Port wird geöffnet, sobald der Server läuft.",
   "This computer has no private network address, so there is no router to ask.": "Dieser Computer hat keine private Netzwerkadresse, daher gibt es keinen Router, der gefragt werden kann.",
-  "Finding the mod that stops the build": "Suche den Mod, an dem der Build scheitert"
+  "Finding the mod that stops the build": "Suche den Mod, an dem der Build scheitert",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo benötigt für diese Mods eine gemeinsame Version von {crate}, aber keine der festgelegten Versionen erfüllt alle Anforderungen ({requirements}). Die Autoren müssen sich auf eine Version einigen.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} erfüllt die Anforderungen der Mods nicht.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock führt {crate} {version} nicht als Abhängigkeit von {parent} auf.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Keine installierte Mod stellt die festgelegten Abhängigkeiten von {crate} {version} bereit."
 }

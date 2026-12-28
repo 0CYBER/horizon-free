@@ -28,10 +28,18 @@ A starter that uses only the launcher-owned SDK does not need registry pins unti
 registry dependency.
 
 Builds consume an existing lock; they never silently generate it or repin a missing dependency.
-The launcher may resolve registry **index metadata** online using an inert manifest whose
-requirements are exact pins. Before fetching crate archives, every resulting identity and
-checksum must match a supplied lock. Cargo checks downloaded archives against those checksums.
-Only after this fetch does the launcher resolve the actual staged workspace **offline**.
+The launcher may resolve registry **index metadata** online using the staged workspace's real
+requirements, aliases and features. Before fetching crate archives, every resulting identity,
+checksum and dependency must be accounted for by the supplied locks. Cargo checks downloaded
+archives against those checksums. The remaining build runs **offline**.
+
+If two mods lock different patches of a private crate, Cargo can use one version for both.
+For example, mods locked to `1.2.3` and `1.2.4` that both ask for `1.2` can share `1.2.4`, but
+cannot pick up an unpinned `1.2.5`. This also applies to dependencies of those crates. An installed
+mod must actually use the selected version in its lock, including any dependencies its features
+add. The launcher leaves the original files alone. Cargo can build separate versions such as
+`1.x` and `2.x` together, but cannot satisfy both `=1.2.3` and `=1.2.4` from crates.io in one
+build. In that case the authors need to allow a common version and refresh their locks.
 
 The game's locked packages, checksums and dependency graph stay immutable. A different mod-owned
 version may coexist where Cargo permits it. If a requested version would replace a game version,

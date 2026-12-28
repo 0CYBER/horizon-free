@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Bu modlar uchun Cargo’ga {crate} paketining bitta versiyasi kerak, ammo belgilangan versiyalarning hech biri barcha talablarga ({requirements}) javob bermaydi. Mualliflar bitta versiya bo‘yicha kelishib olishlari kerak.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} modlar talablariga javob bermaydi.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock faylida {crate} {version} paketi {parent} paketining bog‘liqligi sifatida ko‘rsatilmagan.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "O‘rnatilgan modlarning hech biri {crate} {version} uchun belgilangan bog‘liqliklarni taqdim etmaydi."
 }

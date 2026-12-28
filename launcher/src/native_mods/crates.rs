@@ -92,6 +92,8 @@ pub(super) fn check_game_graph_names(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Wanted {
     pub mod_id: String,
+    /// The local crate declaring the registry edge, not its alias or the mod's id.
+    pub parent: String,
     pub name: String,
     pub version: String,
     pub requirement: semver::VersionReq,
@@ -262,6 +264,12 @@ pub(super) fn wanted(
             })?;
             out.push(Wanted {
                 mod_id: mod_id.to_owned(),
+                parent: value
+                    .get("package")
+                    .and_then(|package| package.get("name"))
+                    .and_then(toml::Value::as_str)
+                    .ok_or_else(|| refused(format!("{name}: missing package name")))?
+                    .to_owned(),
                 name: get("package").unwrap_or(key).to_owned(),
                 version,
                 requirement,
@@ -522,6 +530,7 @@ mod tests {
     fn wants(mod_id: &str, name: &str, version: &str) -> Wanted {
         Wanted {
             mod_id: mod_id.into(),
+            parent: "helper".into(),
             name: name.into(),
             version: version.into(),
             requirement: semver::VersionReq::parse(version).unwrap(),

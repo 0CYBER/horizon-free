@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "ამ მოდებისთვის Cargo-ს სჭირდება {crate}-ის ერთი საერთო ვერსია, მაგრამ არც ერთი დაფიქსირებული ვერსია არ აკმაყოფილებს ყველა მოთხოვნას ({requirements}). ავტორები ერთ ვერსიაზე უნდა შეთანხმდნენ.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} არ აკმაყოფილებს მოდების მოთხოვნებს.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock-ში {crate} {version} არ არის მითითებული {parent}-ის დამოკიდებულებად.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "არცერთი დაყენებული მოდი არ უზრუნველყოფს {crate} {version}-ის დაფიქსირებულ დამოკიდებულებებს."
 }

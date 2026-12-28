@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo wuxuu u baahan yahay hal nooc oo {crate} ah si loo adeegsado mod-yadan, balse noocyada la xaddiday midkoodna ma buuxiyo dhammaan shuruudaha ({requirements}). Qorayaashu waa inay ku heshiiyaan hal nooc.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ma buuxiyo shuruudaha mod-yada.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock kuma qorna in {parent} uu ku tiirsan yahay {crate} {version}.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ma jiro mod rakiban oo bixiya xirmooyinka noocyadooda la xaddiday ee {crate} {version} ku tiirsan yahay."
 }

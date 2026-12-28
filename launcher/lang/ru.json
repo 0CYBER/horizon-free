@@ -2244,5 +2244,9 @@
   "{mod} is switched off here: it only takes {crate} {version}, which doesn't go together with the newer one this game has. Its author has to allow that one.": "{mod} здесь отключён: он принимает только {crate} {version}, а эта версия несовместима с более новой, которая есть в игре. Автору нужно разрешить более новую версию.",
   "It stays switched off until its author changes that.": "Он останется отключённым, пока автор это не изменит.",
   "The mod's listing in your browser": "Страница мода в браузере",
-  "Finding the mod that stops the build": "Ищем мод, который мешает компиляции"
+  "Finding the mod that stops the build": "Ищем мод, который мешает компиляции",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Для этих модов Cargo нужна одна версия {crate}, но ни одна из закреплённых версий не соответствует всем требованиям ({requirements}). Авторам нужно договориться об общей версии.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не соответствует требованиям модов.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: в Cargo.lock пакет {crate} {version} не указан как зависимость {parent}.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ни один установленный мод не предоставляет закреплённые зависимости {crate} {version}."
 }

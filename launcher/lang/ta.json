@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "இந்த மோடுகளுக்கு {crate} தொகுப்பின் ஒரே பதிப்பு Cargo-க்குத் தேவை. ஆனால் பூட்டப்பட்ட பதிப்புகளில் எதுவும் எல்லாத் தேவைகளையும் ({requirements}) பூர்த்தி செய்யவில்லை. படைப்பாளர்கள் ஒரு பொதுவான பதிப்பை ஒப்புக்கொள்ள வேண்டும்.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} மோடுகளின் தேவைகளைப் பூர்த்தி செய்யவில்லை.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock கோப்பில் {crate} {version} என்பது {parent} சார்ந்துள்ள தொகுப்பாகக் குறிப்பிடப்படவில்லை.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "நிறுவப்பட்ட எந்த மோடும் {crate} {version} சார்ந்துள்ள தொகுப்புகளின் பூட்டப்பட்ட பதிப்புகளை வழங்கவில்லை."
 }

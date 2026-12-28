@@ -9,6 +9,12 @@ use crate::i18n::trf;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+mod private;
+use private::Private;
+
+#[cfg(test)]
+mod private_tests;
+
 fn not_locked(mod_id: &str, name: &str, version: &str) -> String {
     trf(
         "{mod} is switched off here: its Cargo.lock doesn't list {crate} {version}. Its author has to renew that file.",
@@ -57,11 +63,13 @@ pub(super) struct Plan {
     pub mods: RegistryLock,
     pub allowed: RegistryLock,
     owned: Vec<Owned>,
+    private: Private,
+    patches: BTreeSet<String>,
     /// The crates a mod only takes at an older version than the game's.
     kept: BTreeSet<Identity>,
     roots: BTreeSet<String>,
-    /// The mods whose crates don't go together with the game's or another mod's as they locked
-    /// them: they take the game's versions. The others keep exactly what they locked.
+    /// Mods taking the game's versions in place of their own. Private workspace
+    /// substitutions are diagnostic only and never authorize omitting a mod.
     pub moved: BTreeSet<String>,
     /// Which crates those take at the game's version, in the words of the build log.
     pub notes: Vec<String>,
@@ -157,13 +165,20 @@ impl Plan {
         for owned in &owned {
             mods.extend(&owned.pins)?;
         }
+        // Check every supplied checksum before choosing a single seed for each
+        // private line. The originals remain the authority for Cargo's result.
         let mut allowed = game.clone();
         allowed.extend(&mods)?;
+        let private = Private::read(&game, &owned, wanted)?;
+        let choices = private.choices(None)?;
+        private.seed(&mut mods, &choices);
         Ok(Self {
             game,
             mods,
             allowed,
             owned,
+            private,
+            patches: BTreeSet::new(),
             kept,
             roots,
             moved,
@@ -239,10 +254,11 @@ impl Plan {
             })
             .collect();
         self.allowed.allow_game_patch_edges(&self.game, &names);
+        self.patches = names;
     }
 
-    /// Each mod's closure is pinned by the game or its own lock; the edges each adds to
-    /// game-locked packages come only from its own lock, for packages it reaches.
+    /// Check the game, each mod's own pins, and the graphs below shared private
+    /// packages against the installed mods that supplied those exact versions.
     pub fn check(&self, resolved: &RegistryLock) -> Result<(), Stopped> {
         self.check_pins(resolved)
             .map_err(|error| self.misfit(resolved).unwrap_or(error))
@@ -250,13 +266,18 @@ impl Plan {
 
     fn check_pins(&self, resolved: &RegistryLock) -> Result<(), Stopped> {
         let mut extra = ModEdges::new();
-        for Owned {
-            id,
-            root,
-            pins,
-            taken,
-        } in &self.owned
-        {
+        let mut supplied = ModEdges::new();
+        let choices = self.private.choices(Some(resolved))?;
+        for owner in &self.owned {
+            let Owned {
+                id,
+                root,
+                pins,
+                taken,
+            } = owner;
+            let shared = self
+                .private
+                .witnesses(owner, resolved, &choices, &mut supplied)?;
             let mut skip_local: BTreeSet<String> = self
                 .roots
                 .iter()
@@ -269,15 +290,54 @@ impl Plan {
                     .map(|(package, _)| (*package).to_owned()),
             );
             skip_local.insert(super::internals::package(id));
-            let mut owned_pins = self.game.clone();
-            owned_pins.extend(pins)?;
-            resolved.check_mod(id, root, &skip_local, &owned_pins)?;
+            // Only the subgraph below a proven hand-off may come from another
+            // mod. Its exact checksums and edges are checked below, before fetch.
+            resolved.check_mod(
+                id,
+                root,
+                &skip_local,
+                &[&self.game, pins],
+                &resolved.used(shared),
+            )?;
             // What this can't follow is the mod's own lock.
             resolved
                 .mod_edges(id, root, &skip_local, pins, &self.game, taken, &mut extra)
                 .map_err(|why| Stopped::refused(id, why))?;
         }
-        let fits = &self.allowed;
+        if choices.is_empty() {
+            return Ok(self
+                .allowed
+                .check_partial_resolution_with(resolved, &self.game, &extra)?);
+        }
+        let mut fits = self.allowed.clone();
+        fits.select_private(&choices);
+        for id in resolved.used(choices.values().cloned()) {
+            if self.game.packages.contains_key(&id) {
+                continue;
+            }
+            let missing = || {
+                trf(
+                    "No installed mod supplies the locked dependencies of {crate} {version}.",
+                    &[("crate", &id.name), ("version", &id.version.to_string())],
+                )
+            };
+            let mut edges = supplied.remove(&id).ok_or_else(missing)?;
+            let pin = fits.packages.get_mut(&id).ok_or_else(missing)?;
+            // Only an SDK substitution below can introduce a local edge.
+            edges.retain(|edge| !edge.source.is_empty());
+            pin.edges = edges;
+        }
+        // The supplier's evidence is its original registry lock. Apply the
+        // SDK's exact source substitutions only after collecting those edges.
+        if !self.patches.is_empty() {
+            fits.allow_game_patch_edges(&self.game, &self.patches);
+        }
+        for edges in extra.values_mut() {
+            *edges = edges
+                .iter()
+                .map(|edge| choices.get(edge).unwrap_or(edge).clone())
+                .collect();
+        }
         Ok(fits.check_partial_resolution_with(resolved, &self.game, &extra)?)
     }
 
@@ -296,6 +356,11 @@ impl Plan {
         });
         let older = || Some(needs_older(id, self.kept.first()?));
         Some(Stopped::because(id, newer.or_else(older)?))
+    }
+
+    /// Record the actual versions Cargo took, not earlier candidate seeds.
+    pub(super) fn private_changes(&self, resolved: &RegistryLock) -> Result<Vec<String>, String> {
+        self.private.changes(&self.owned, resolved)
     }
 
     pub fn explain_resolution(&self, error: String) -> String {
@@ -352,10 +417,27 @@ impl Plan {
         mut cargo: impl FnMut(&str) -> std::process::Command,
         verbose: bool,
     ) -> Result<(), Stopped> {
-        let mut index = cargo("update");
-        index.arg("--workspace");
-        super::run_verbose(index, super::culprit::RESOLVING, verbose, |_| {})
-            .map_err(|error| self.explain_resolution(error))?;
+        let mut choices = self.private.choices(None)?;
+        loop {
+            let mut index = cargo("update");
+            index.arg("--workspace");
+            match super::run_verbose(index, super::culprit::RESOLVING, verbose, |_| {}) {
+                Ok(()) => break,
+                Err(error) if self.private.lower(&error, &mut choices) => {
+                    let mut seed = RegistryLock::default();
+                    for owner in &self.owned {
+                        seed.extend(&owner.pins)?;
+                    }
+                    self.private.seed(&mut seed, &choices);
+                    std::fs::write(
+                        directory.join("Cargo.lock"),
+                        seed.seed("version=4\npackage=[]\n")?,
+                    )
+                    .map_err(|error| error.to_string())?;
+                }
+                Err(error) => return Err(self.explain_resolution(error).into()),
+            }
+        }
         let pins = RegistryLock::parse(&super::read_lock(directory)?)?;
         self.check(&pins)?;
         let mut fetch = cargo("fetch");
@@ -385,7 +467,7 @@ mod tests {
     use super::*;
 
     /// Lock records `(name, version, checksum digit, edges)`; `' '` makes a local package.
-    fn lock(packages: &[(&str, &str, char, &str)]) -> RegistryLock {
+    pub(super) fn lock(packages: &[(&str, &str, char, &str)]) -> RegistryLock {
         let mut text = String::from("version=4\n");
         for (name, version, checksum, edges) in packages {
             text.push_str(&format!(
@@ -413,6 +495,8 @@ mod tests {
             game: game.clone(),
             mods: all,
             allowed,
+            private: Private::default(),
+            patches: BTreeSet::new(),
             owned: mods
                 .iter()
                 .map(|(id, pins)| Owned {
@@ -1042,10 +1126,10 @@ mod tests {
     }
 
     /// A mod's id, what it asks for and its lock.
-    type Locked<'a> = (&'a str, &'a [(&'a str, &'a str)], String);
+    pub(super) type Locked<'a> = (&'a str, &'a [(&'a str, &'a str)], String);
 
     /// [`Plan::read`] of real mod folders.
-    fn read(game: &str, mods: &[Locked<'_>]) -> Result<Plan, Stopped> {
+    pub(super) fn read(game: &str, mods: &[Locked<'_>]) -> Result<Plan, Stopped> {
         let dir = tempfile::tempdir().unwrap();
         let mut wanted = Vec::new();
         for (id, asks, lock) in mods {
@@ -1055,6 +1139,7 @@ mod tests {
             std::fs::write(folder.join("Cargo.lock"), lock).unwrap();
             wanted.extend(asks.iter().map(|(name, version)| Wanted {
                 mod_id: (*id).into(),
+                parent: (*id).into(),
                 name: (*name).into(),
                 version: (*version).into(),
                 requirement: semver::VersionReq::parse(version).unwrap(),
@@ -1066,7 +1151,7 @@ mod tests {
     }
 
     /// The text of lock records `(name, version, checksum digit, edges)`; `' '` is a local one.
-    fn text(packages: &[(&str, &str, char, &str)]) -> String {
+    pub(super) fn text(packages: &[(&str, &str, char, &str)]) -> String {
         let records = packages.iter().map(|(name, version, checksum, edges)| {
             let from = match checksum {
                 ' ' => String::new(),
@@ -1341,6 +1426,7 @@ mod tests {
         let projects = [Project::read(&bundle).unwrap()];
         let wanted = [Wanted {
             mod_id: "example".into(),
+            parent: "example".into(),
             name: "itoa".into(),
             version: "1".into(),
             requirement: semver::VersionReq::parse("1").unwrap(),

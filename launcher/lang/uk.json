@@ -1739,5 +1739,9 @@
   "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.": "Версія Minecraft {version} застаріла й більше не підтримується. Змініть версію в налаштуваннях екземпляра.",
   "Show outdated Minecraft versions": "Показувати застарілі версії Minecraft",
   "Older Minecraft versions are hidden by default (Settings).": "Старіші версії Minecraft типово приховано (див. налаштування).",
-  "Finding the mod that stops the build": "Шукаємо мод, через який не вдається збірка"
+  "Finding the mod that stops the build": "Шукаємо мод, через який не вдається збірка",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Для цих модів Cargo потрібна одна версія {crate}, але жодна із зафіксованих версій не відповідає всім вимогам ({requirements}). Авторам потрібно узгодити спільну версію.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не відповідає вимогам модів.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: у Cargo.lock пакет {crate} {version} не зазначено як залежність {parent}.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Жоден установлений мод не надає зафіксованих залежностей {crate} {version}."
 }

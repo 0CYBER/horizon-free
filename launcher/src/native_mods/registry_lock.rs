@@ -14,7 +14,7 @@ pub(super) struct Identity {
 #[derive(Clone, Debug)]
 pub(super) struct Record {
     checksum: Option<String>,
-    edges: std::collections::BTreeSet<Identity>,
+    pub(super) edges: std::collections::BTreeSet<Identity>,
     raw: toml::Table,
 }
 
@@ -26,11 +26,17 @@ impl Record {
 
     /// Names every crates.io dependency in its lock entry with its version, for a lock that can
     /// hold two.
-    fn qualify(&mut self) {
+    fn seed(&self) -> toml::Value {
+        let mut raw = self.raw.clone();
         let edges = self.edges.iter().filter(|edge| !edge.source.is_empty());
         let named = edges.map(|edge| format!("{} {}", edge.name, edge.version).into());
         let named: Vec<toml::Value> = named.collect();
-        self.raw.insert("dependencies".into(), named.into());
+        if named.is_empty() {
+            raw.remove("dependencies");
+        } else {
+            raw.insert("dependencies".into(), named.into());
+        }
+        toml::Value::Table(raw)
     }
 }
 
@@ -87,7 +93,7 @@ pub(super) type ModEdges = BTreeMap<Identity, std::collections::BTreeSet<Identit
 #[derive(Clone, Debug, Default)]
 pub(super) struct RegistryLock {
     pub packages: BTreeMap<Identity, Record>,
-    local: BTreeMap<Identity, Record>,
+    pub(super) local: BTreeMap<Identity, Record>,
 }
 
 impl RegistryLock {
@@ -347,6 +353,30 @@ impl RegistryLock {
         used
     }
 
+    /// Cargo treats the edges of registry packages in its starting lock as hard pins.
+    /// Merge before seeding, not just when checking Cargo's output. Only private
+    /// targets can move, never a package the game uses or an SDK path.
+    pub(super) fn select_private(&mut self, choices: &BTreeMap<Identity, Identity>) {
+        if choices.is_empty() {
+            return;
+        }
+        self.packages
+            .retain(|id, _| choices.get(id).is_none_or(|selected| selected == id));
+        for record in self.packages.values_mut().chain(self.local.values_mut()) {
+            if record
+                .edges
+                .iter()
+                .any(|edge| choices.get(edge).is_some_and(|new| new != edge))
+            {
+                record.edges = record
+                    .edges
+                    .iter()
+                    .map(|edge| choices.get(edge).unwrap_or(edge).clone())
+                    .collect();
+            }
+        }
+    }
+
     /// Takes out the crates `unwanted` names, and what the others say of them.
     pub fn leave_out(&mut self, unwanted: impl Fn(&Identity) -> bool) {
         self.packages.retain(|id, _| !unwanted(id));
@@ -357,7 +387,6 @@ impl RegistryLock {
     fn keep_edges(&mut self, held: impl Fn(&Identity) -> bool) {
         for record in self.packages.values_mut().chain(self.local.values_mut()) {
             record.edges.retain(&held);
-            record.qualify();
         }
     }
 
@@ -574,13 +603,17 @@ impl RegistryLock {
         mod_id: &str,
         root: &str,
         skip_local: &std::collections::BTreeSet<String>,
-        pins: &Self,
+        pins: &[&Self],
+        shared: &std::collections::BTreeSet<Identity>,
     ) -> Result<(), String> {
         for id in self.closure(mod_id, root, skip_local)? {
-            if !id.source.is_empty() && !pins.packages.contains_key(&id) {
+            if !id.source.is_empty()
+                && !shared.contains(&id)
+                && !pins.iter().any(|lock| lock.packages.contains_key(&id))
+            {
                 let versions = pins
-                    .packages
-                    .keys()
+                    .iter()
+                    .flat_map(|lock| lock.packages.keys())
                     .filter(|pin| pin.name == id.name)
                     .map(|pin| pin.version.to_string())
                     .collect::<Vec<_>>()
@@ -602,8 +635,8 @@ impl RegistryLock {
     /// locks consistent (Cargo writes no orphan records); it doesn't stop a hand-edited lock, and
     /// once two mods reach a package, either one's lock authorises edges on it. What protects
     /// the build is elsewhere: every crates.io package must still be pinned, with its checksum,
-    /// by the game's lock or a mod's lock, and every one a mod reaches by the game's lock or that
-    /// mod's own (`check_resolved`'s pin loop and `check_mod`, which never read these edges);
+    /// by the game's lock or a mod's lock. Each mod needs its own pins outside the game and
+    /// verified private subgraphs (`check_resolved`'s pin loop and `check_mod`);
     /// and these edges only accept an edge already in the lock Cargo wrote for the staged
     /// workspace, never add one.
     ///
@@ -661,11 +694,10 @@ impl RegistryLock {
             .and_then(toml::Value::as_array_mut)
             .ok_or("Cargo.lock: missing packages")?;
         records.retain(|record| record.get("source").is_none());
-        records.extend(
-            self.packages
-                .values()
-                .map(|record| toml::Value::Table(record.raw.clone())),
-        );
+        // Even an unchanged parent may have named its dependency without a
+        // version while its lock contained just one. In a combined seed that
+        // name alone can be ambiguous (e.g. 0.3 and 0.4 installed together).
+        records.extend(self.packages.values().map(Record::seed));
         Ok(lock.to_string())
     }
 }
@@ -696,7 +728,9 @@ mod tests {
         broken.packages.clear();
         let none = std::collections::BTreeSet::new();
         let nothing = RegistryLock::default();
-        let error = broken.check_mod("ore", "ore", &none, &nothing).unwrap_err();
+        let error = broken
+            .check_mod("ore", "ore", &none, &[&nothing], &Default::default())
+            .unwrap_err();
         assert!(error.contains("itoa 1.0.15"), "{error}");
         let edges = whole.mod_edges(
             "ore",
@@ -799,7 +833,13 @@ mod tests {
         ))
         .unwrap();
         let error = resolved
-            .check_mod("example", "mod", &Default::default(), &owned)
+            .check_mod(
+                "example",
+                "mod",
+                &Default::default(),
+                &[&owned],
+                &Default::default(),
+            )
             .unwrap_err();
         for detail in ["example", "itoa", "1.0.15", "0.4.8"] {
             assert!(error.contains(detail), "{error}");
@@ -814,7 +854,8 @@ mod tests {
                 "example",
                 "mod",
                 &std::collections::BTreeSet::from(["sdk".into(), "other".into()]),
-                &RegistryLock::default(),
+                &[],
+                &Default::default(),
             )
             .unwrap();
     }

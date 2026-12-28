@@ -1387,5 +1387,9 @@
   "Asking your router to open the port…": "Asking your router to open the port…",
   "The port is opened once the server runs.": "The port is opened once the server runs.",
   "This computer has no private network address, so there is no router to ask.": "This computer has no private network address, so there is no router to ask.",
-  "Finding the mod that stops the build": "Finding the mod that stops the build"
+  "Finding the mod that stops the build": "Finding the mod that stops the build",
+  "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo jeħtieġ verżjoni waħda ta’ {crate} għal dawn il-mods, iżda ebda verżjoni msakkra ma tissodisfa r-rekwiżiti kollha ({requirements}). L-awturi jridu jaqblu fuq verżjoni waħda.",
+  "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ma jissodisfax ir-rekwiżiti tal-mods.",
+  "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ma jiddikjarax {crate} {version} bħala dipendenza ta’ {parent}.",
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "L-ebda mod installat ma jipprovdi d-dipendenzi msakkra ta’ {crate} {version}."
 }
