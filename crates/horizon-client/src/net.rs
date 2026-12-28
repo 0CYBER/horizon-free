@@ -1298,7 +1298,10 @@ fn pinned_older_server(
 
 /// The older release a server speaks, by its status ping, when Horizon can translate it; `None` for the
 /// pinned version, an unknown one, a failed ping, or with the feature off.
-fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersion> {
+fn older_server(
+    address: &str,
+    keep_on_disk: bool,
+) -> Option<horizon_protocol::adapter::ServerVersion> {
     if !older_servers_enabled() {
         return None;
     }
@@ -1308,7 +1311,7 @@ fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersio
     {
         return pinned;
     }
-    server_version::ask(address)
+    server_version::ask(address, keep_on_disk)
 }
 
 /// The release a status ping states. horizon-server's proxy answers for a game that is restarting with the
@@ -1566,7 +1569,7 @@ fn login_once(
         }
         let lookup = (!address.starts_with(FRIEND)).then(|| {
             asked.map_or_else(
-                || server_version::Lookup::start(address),
+                || server_version::Lookup::start(address, !lan),
                 server_version::Lookup::Settled,
             )
         });
@@ -1907,7 +1910,7 @@ fn run(
             && asked.is_none()
             && !cancelled.load(Ordering::Acquire)
             && let Some(used) = guess
-            && let Some(version) = server_version::changed(address, used)
+            && let Some(version) = server_version::changed(address, used, !lan)
         {
             asked = Some(version);
             reached.store(Reached::Connecting as u8, Ordering::Release);
@@ -3334,6 +3337,13 @@ pub fn load_language(resources: &std::path::Path) -> Language {
         .clone()
 }
 
+/// Keep the release each server speaks between launches, under the game's `home`: a join then
+/// need not wait for its status ping. Without this call nothing is read or written.
+#[doc(hidden)]
+pub fn keep_releases_in(home: &std::path::Path) {
+    server_version::keep_releases_in(home);
+}
+
 /// Ask a server for its status (ServerStatusPinger): MOTD, players and the
 /// round trip time in milliseconds.
 /// A host name that resolves to nothing fails with [`horizon_protocol::Error::is_unknown_host`].
@@ -3343,7 +3353,7 @@ pub fn ping(
 ) -> Result<(serde_json::Value, u128), horizon_protocol::Error> {
     use horizon_protocol::packets::status;
     let (mut c, json) = status_exchange(address, timeout)?;
-    server_version::remember(address, &json);
+    server_version::remember(address, &json, true);
     let start = std::time::Instant::now();
     c.send(&status::Serverbound::PingRequest(status::Ping { time: 1 }).encode())?;
     let _ = c.recv()?;
@@ -3539,6 +3549,7 @@ mod tests {
         server_version::remember(
             &address,
             &serde_json::json!({"version": {"protocol": 777, "name": "26.3"}}),
+            true,
         );
         let session = Session::connect(
             &address,
