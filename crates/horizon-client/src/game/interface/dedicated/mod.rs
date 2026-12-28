@@ -3974,7 +3974,7 @@ impl Game<'_> {
                 Ok(()) => log("INFO", "rng-tape done"),
                 Err(e) => log("WARN", &format!("rng-tape: {e}")),
             }
-            return;
+            return true;
         }
         match command {
             // Horizon's own, unlike its tree entry also here without the supervisor, to say why it does nothing.
