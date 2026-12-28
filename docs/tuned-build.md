@@ -25,11 +25,36 @@ Make the recording on the system the build is for. Rust names functions differen
 recording from one doesn't fit the other as it is. A Linux recording with its names translated gained
 less on Windows than one made there.
 
-`--recording target/tuned/play.profdata` (in the same `tuned` folder as above) skips the first two steps. The build uses a
-copy in `used`, named after its content, so another recording always compiles again.
+### With a stored recording
 
-A recording finds a function by its name, and Cargo changes the names in a crate when its version, features, dependencies or profile
-change, or the Rust version does. Those crates are then compiled as if there were no recording for them, without an error.
+`--recording F` skips the first two steps, so the tuned build takes about as long as a normal one. `F` is the `play.profdata`
+(in the same `tuned` folder as above) of this commit or an earlier one. Keep it somewhere and use it for the next builds.
+
+A recording finds a function by its name and the shape of its code. Cargo changes the names in a crate when its version,
+features, dependencies or profile change, and in every crate that uses it. After 12 hours and 123 commits only 38% of the
+functions that ran still had their counts. So the tool first corrects the names (`tools/recording_fit.py`), and then 95% had
+them. For that, Cargo goes through the build once without compiling anything: 15 seconds on 4 cores.
+
+A function whose code changed is compiled as in a normal build. Make a new recording now and then, and always for a new
+version of Rust: the tool stops when the recording is from another version, or from another system. The build uses a copy in
+`used`, named after its content, so another recording always compiles again.
+
+Measured with a recording 104 commits old, on GitHub's machines with 4 cores, commit `8cd4cdeea1`, on 2026-12-28. Both builds
+ran one after the other on the same machine. The build time is for the whole tool, the correction included. These
+builds had counts for 93% of the functions: a mistake in the correction was fixed after them.
+
+| | Release build | Tuned build with a stored recording |
+| --- | --- | --- |
+| Build time, Linux, two machines | 25 min 11 s, 22 min 11 s | 22 min 9 s, 19 min 57 s |
+| Build time, Windows, two machines | 48 min 0 s, 53 min 7 s | 42 min 24 s, 45 min 52 s |
+| Game file, Linux and Windows | 280 MB, 239 MB | 239 MB, 207 MB |
+| `/pregen` 71x71, processor ms per chunk, Linux, two machines | 8.5, 5.9 | 7.7, 5.7 |
+| The same on Windows, two machines | 8.6, 8.8 | 7.9, 8.0 |
+| 10 bots among mobs, ms per tick, Linux, two machines | 11.3, 9.3 | 11.0, 8.3 |
+| The same on Windows, two machines | 13.6, 16.0 | 11.7, 14.2 |
+
+Speeds are the mean of 5 runs, and the two games took turns. The runs of the mobs overlap on all four machines, so take
+them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes.
 
 ## What it gains
 
@@ -52,7 +77,7 @@ All of 3,249 chunks from one seed had the same blocks and biomes. Things that th
 the Nether, an explosion of 3,072 TNT, zombies fighting iron golems, flowing water. The frame rate was the same, but the
 test machine draws in software, so a real graphics card may show something else.
 
-The recording costs more than it saves once: step 1 takes about 19 minutes and step 2 about 8. Step 1 compiles the game's
+The recording costs more than it saves once: step 1 takes about 19 minutes and step 2 about 5. Step 1 compiles the game's
 two largest crates one after the other. Both at once took 15 minutes, but 17.4 GB. The whole tool now needs about 10 GB
 (commit `5bec7ec909`).
 
@@ -75,7 +100,7 @@ In six such comparisons `/pregen` was 5 to 10% faster. All of 5,929 chunks from 
 The frame rate wasn't measured, as these machines have no graphics card.
 
 The whole tool took 1 hour 47 minutes there: step 1 about 35 minutes, step 2 about 41, step 3 about 31. It used up to
-14.5 GB.
+14.5 GB. That was before the scenes of step 2 ran as functions of a data pack: its game part now takes 3 minutes there, not 37.
 
 ## What it can cost
 

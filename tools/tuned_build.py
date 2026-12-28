@@ -3,12 +3,15 @@
 
     rustup component add llvm-tools
     python3 tools/tuned_build.py                  # the release's four programs, in target/tuned/<platform>/release
-    python3 tools/tuned_build.py --recording F    # the same with an earlier recording of this very commit
+    python3 tools/tuned_build.py --recording F    # the same with an earlier recording, without steps 1 and 2
 
 1. Builds the release's programs so that they count what they do (target/tuned/recording).
 2. Plays them for a few minutes with Horizon's own benchmarks: bots on a server that explore, build and stand among
    mobs, then flights and the many-entity scenes in the game, drawn offscreen.
 3. Builds the programs again with the counts. The settings are the release's own, so nothing else differs.
+
+An earlier recording first gets the names that the functions have now (recording_fit.py). What it gains then, and how long
+it lasts: docs/tuned-build.md.
 
 Run it once at a time in a checkout and target folder, and not beside server_bench.py: they share folders.
 
@@ -28,10 +31,11 @@ from collections import Counter
 from pathlib import Path
 
 try:
-    from . import graphics_bench, lab, stress_scenes
+    from . import graphics_bench, lab, recording_fit, stress_scenes
 except ImportError:
     import graphics_bench
     import lab
+    import recording_fit
     import stress_scenes
 
 PROGRAMS = ("horizon-official", "horizon-ctl", "horizon-prepare", "horizon-server")
@@ -45,6 +49,8 @@ SCENES = ("stress_mob_ai", "stress_held", "stress_frames", "stress_chests", "str
 # Below it, the game leaves out entities that the scenes hold in view (stress_scenes.py).
 SCENE_DISTANCE = 16
 SECONDS = 6
+# A machine without a graphics card draws on its processor: a small picture runs the game's own code just the same.
+PICTURE = ("--width", "320", "--height", "180")
 START_SECONDS = 300
 # No optimisation across crates in the programs that only count: with it, their build needed more than 16 GB. Compiler flags
 # and not cargo's setting, because cargo's settings are part of every function's name, by which the counts are found again.
@@ -53,9 +59,8 @@ COUNTING = ("-Clinker-plugin-lto=no", "-Clto=off")
 STACK = str(128 << 20)
 
 
-def build(target: Path, *extra: str, apart: bool = False) -> Path:
-    """The release workflow's build with `extra` compiler flags; the folder the programs are in. `apart` compiles the
-    game's second largest crate before the largest one: slower, but both at once need much more memory."""
+def release(target: Path, *extra: str) -> tuple[list, dict[str, str]]:
+    """The release workflow's cargo command for the programs, with `extra` compiler flags, and its environment."""
     # The caller's own flags stay: Windows releases link the C runtime in. Cargo prefers the encoded ones too, and only
     # they can hold a path with a space. Flags of a cargo config are replaced, as in the other release builds
     # (.cargo/config.toml).
@@ -67,6 +72,13 @@ def build(target: Path, *extra: str, apart: bool = False) -> Path:
     command = ["cargo", "build", "--release", "--locked", "--target", host()]
     for program in PROGRAMS:
         command += ["-p", program]
+    return command, environment
+
+
+def build(target: Path, *extra: str, apart: bool = False) -> Path:
+    """Build the programs; the folder they are in. `apart` compiles the game's second largest crate before the largest one:
+    slower, but both at once need much more memory."""
+    command, environment = release(target, *extra)
     if apart:
         # Any program of horizon-client-lib will do. The others are named too, or the crates would get other features.
         subprocess.run([*command, "-p", "horizon-client-lib", "--bin", "chunk_install_bench"], cwd=lab.ROOT, env=environment,
@@ -78,6 +90,26 @@ def build(target: Path, *extra: str, apart: bool = False) -> Path:
     # Players, the server and the benchmarks know the official game by this name (.github/workflows/game-build.yml).
     shutil.copy2(lab.binary(folder, "horizon-official"), lab.binary(folder, "horizon-client"))
     return folder
+
+
+def fitted(recording: Path, folder: Path, merge: Path) -> Path:
+    """`recording`, of an earlier commit, with the names that Rust gives the functions now."""
+    # Cargo goes through the whole build in a folder of its own, with a program in place of rustc that compiles nothing.
+    numbers = folder / "numbers"
+    shutil.rmtree(numbers, ignore_errors=True)
+    numbers.mkdir(parents=True)
+    wrapper = lab.binary(numbers, "crate_numbers")
+    subprocess.run(["rustc", "-O", "--edition", "2024", "-o", wrapper, lab.ROOT / "tools/crate_numbers.rs"], cwd=lab.ROOT,
+                   check=True)
+    command, environment = release(numbers / "build")
+    for program in PROGRAMS:
+        command += ["--bin", program]
+    subprocess.run(command, cwd=lab.ROOT, check=True,
+                   env={**environment, "RUSTC_WRAPPER": str(wrapper), "CRATE_NUMBERS": str(numbers)})
+    result = folder / "fitted.profdata"
+    recording_fit.fit(recording, result, merge, numbers, merge.parent.parent / "lib")
+    shutil.rmtree(numbers)
+    return result
 
 
 def rustc(*arguments: str) -> str:
@@ -121,6 +153,28 @@ def play_server(programs: Path, bots: Path, out: Path, raw: Path) -> None:
                          f"times, not {sorted(written.values())}")
 
 
+def write_scenes(world: Path) -> None:
+    """Each scene's Minecraft commands as functions of a data pack. The game runs one command a tick when it is told each,
+    and the 2,000 of all scenes took most of the play: two minutes, and half an hour where pictures are drawn slowly."""
+    functions = world / "datapacks/tuned/data/tuned/function"
+    functions.mkdir(parents=True)
+    # From data packs of format 101 on, for any later version of the game.
+    (world / "datapacks/tuned/pack.mcmeta").write_text(
+        json.dumps({"pack": {"description": "scenes", "min_format": 101, "max_format": 999999}}), encoding="utf-8")
+    for name in SCENES:
+        for step, lines in (("setup", stress_scenes.setup(name, first=name == SCENES[0])), ("cleanup", stress_scenes.cleanup(name))):
+            # The last line answers: the function ran to its end. One with a line that the game can't read isn't there at all.
+            # A command that finds nothing to do says nothing, as before with one command at a time.
+            (functions / f"{name}_{step}.mcfunction").write_text("\n".join([*lines, f'tellraw @a "{name} {step} done"']) + "\n",
+                                                                 encoding="utf-8")
+
+
+def run_scene(game: graphics_bench.Game, name: str, step: str) -> None:
+    reply = game.run("command", f"function tuned:{name}_{step}")
+    if f"{name} {step} done" not in reply.get("chat", ()):
+        raise SystemExit(f"the {step} of the scene {name} didn't run: {reply}")
+
+
 def play_game(programs: Path, raw: Path) -> None:
     """Fly over new land, then stand in front of mobs, frames, chests, signs and particles. Not with perf_bench.py: it
     waits until no chunk is meshed any more, which a game drawn in software may never reach."""
@@ -135,13 +189,15 @@ def play_game(programs: Path, raw: Path) -> None:
         process = subprocess.Popen(
             [lab.binary(programs, "horizon-client"), "--control-socket", socket, "--world", "Tuned", "--seed", graphics_bench.SEED,
              "--creative", "--render-distance", str(FLIGHT_DISTANCE), "--resources", lab.RESOURCES, "--no-pause", "--weather",
-             "clear", "--time", "6000", "--offscreen"], cwd=folder, env=environment, stdin=subprocess.DEVNULL)
+             "clear", "--time", "6000", "--offscreen", *PICTURE], cwd=folder, env=environment, stdin=subprocess.DEVNULL)
         try:
             for _ in range(START_SECONDS):
                 if process.poll() is not None or "error" not in game.run("status", check=False):
                     break
                 time.sleep(1)
             game.run("wait-ready", 300)
+            write_scenes(folder / "saves/Tuned")
+            game.run("command", "reload")
             scenes = [scene for scene in graphics_bench.SCENES if scene[0] in FLIGHTS] + list(map(stress_scenes.scene, SCENES))
             for name, start, end, pitch in scenes:
                 print(f"recording {name}", flush=True)
@@ -149,11 +205,11 @@ def play_game(programs: Path, raw: Path) -> None:
                     game.run("render-distance", SCENE_DISTANCE)
                 game.run("tp", *start)
                 game.run("wait-ready", 300)
-                for line in stress_scenes.setup(name, first=name == SCENES[0]) if name in SCENES else ():
-                    game.run("command", line)
+                if name in SCENES:
+                    run_scene(game, name, "setup")
                 game.run("fly", *start, *end, SECONDS, pitch)
-                for line in stress_scenes.cleanup(name) if name in SCENES else ():
-                    game.run("command", line)
+                if name in SCENES:
+                    run_scene(game, name, "cleanup")
             game.run("quit")
             if process.wait(timeout=300):
                 raise SystemExit(f"the game ended with {process.returncode}")
@@ -191,8 +247,7 @@ def named(recording: Path, folder: Path) -> Path:
     """A copy of the recording that is named after what it holds: Cargo compiles again when a flag changes, and is not
     known to when only a file that a flag names does."""
     folder.mkdir(parents=True, exist_ok=True)
-    with recording.open("rb") as file:
-        copy = folder / f"{hashlib.file_digest(file, 'sha256').hexdigest()[:16]}.profdata"
+    copy = folder / f"{hashlib.sha256(recording.read_bytes()).hexdigest()[:16]}.profdata"
     if not copy.exists():
         # Under its name only when it is whole.
         os.replace(shutil.copy2(recording, folder / "copying"), copy)
@@ -201,16 +256,17 @@ def named(recording: Path, folder: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--recording", type=Path, help="use this recording instead of making one")
+    parser.add_argument("--recording", type=Path, help="use this recording, of this commit or an earlier one, instead of making one")
     args = parser.parse_args()
     folder = lab.cargo_target() / "tuned"
+    # Asked for now, not after half an hour of building.
+    merge = profdata()
     if args.recording:
         recording = args.recording.resolve()
         if not recording.is_file():
             parser.error(f"{recording}: no such recording")
+        recording = fitted(recording, folder, merge)
     else:
-        # Asked for now, not after half an hour of building.
-        merge = profdata()
         if not lab.RESOURCES.is_dir():
             parser.error(f"{lab.RESOURCES}: the game files aren't prepared (docs/parity-workflow.md)")
         recording = record(folder, merge)
