@@ -7,7 +7,7 @@
 Releases from before signing carry no SHA256SUMS.sig, so the launcher and `horizon-server update` can't check them
 against Horizon's key. Their archives' SHA-256s, as GitHub computed them at upload, are built into the binaries
 instead, so a rollback to one stays possible and nobody can swap its files later. Every release with a
-SHA256SUMS.sig is left out: its signature is what counts. Run it once, just before the launcher starts refusing
+SHA256SUMS.sig or a SHA256SUMS.v2.sig is left out: its signature is what counts. Run it once, just before the launcher starts refusing
 unsigned releases, when every release since the first signed one is signed; after that the file never changes.
 """
 
@@ -21,6 +21,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "crates" / "horizon-release-sign" / "legacy-releases.txt"
 REPO = "horizon-rust/horizon"
+# A mod index Nightly has only the second one, and Nightlies will (docs/security.md, "The changeover").
+SIGNATURES = {"SHA256SUMS.sig", "SHA256SUMS.v2.sig"}
 HEADER = """\
 # Releases published before signing began, with their archives' SHA-256 as GitHub computed them at upload:
 # `<tag> <asset> <sha256>` per line, written by tools/ci/legacy_releases.py. The launcher and horizon-server
@@ -51,7 +53,7 @@ def entries(releases):
         if release["draft"]:
             continue
         names = {asset["name"] for asset in release["assets"]}
-        if "SHA256SUMS.sig" in names:
+        if names & SIGNATURES:
             continue
         for asset in release["assets"]:
             digest = asset.get("digest") or ""

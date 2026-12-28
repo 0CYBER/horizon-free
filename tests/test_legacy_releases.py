@@ -39,8 +39,14 @@ class EntriesTests(unittest.TestCase):
         self.assertEqual(lines, [])
 
     def test_a_signed_release_is_left_out(self):
-        signed = release("v1.0.0", [asset("horizon.tar.gz"), asset("SHA256SUMS.sig")])
-        self.assertEqual(legacy.entries([signed]), [])
+        for signatures in (["SHA256SUMS.sig"], ["SHA256SUMS.v2.sig"], ["SHA256SUMS.sig", "SHA256SUMS.v2.sig"]):
+            with self.subTest(signatures=signatures):
+                signed = release("v1.0.0", [asset("horizon.tar.gz"), asset("SHA256SUMS"), *map(asset, signatures)])
+                self.assertEqual(legacy.entries([signed]), [])
+
+    def test_a_release_with_checksums_but_no_signature_is_pinned(self):
+        lines = legacy.entries([release("v1.0.0", [asset("horizon.tar.gz"), asset("SHA256SUMS")])])
+        self.assertEqual([line.split()[1] for line in lines], ["SHA256SUMS", "horizon.tar.gz"])
 
     def test_an_unsigned_release_keeps_its_digest(self):
         lines = legacy.entries([release("v1.0.0", [asset("horizon.tar.gz")])])
