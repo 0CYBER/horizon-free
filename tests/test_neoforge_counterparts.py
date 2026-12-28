@@ -84,6 +84,40 @@ fn draw();
         self.assertNotIn("`fake`", content)
         self.assertIn("1 hooks: 1 name a counterpart, 0 say they have none.", content)
 
+    def test_a_raw_string_names_a_counterpart_like_an_ordinary_one(self):
+        for declared, listed in (('"GuiLayer.render"', "`GuiLayer.render`"),
+                                 ('r"GuiLayer.render"', "`GuiLayer.render`"),
+                                 ('r#"GuiLayer.render"#', "`GuiLayer.render`"),
+                                 ('[r"First", "Second", r##"Third"##]', "`First, Second, Third`"),
+                                 ('r#"none (it has "no" event, neoforge = "Fake")"#',
+                                  'it has "no" event, neoforge = "Fake"'),
+                                 (r'"none (it has \"no\" event)"', 'it has "no" event'),
+                                 (r'"\x47ui\u{4c}ayer.\u{00_72}ender"', "`GuiLayer.render`"),
+                                 ('"GuiLayer\\\n      .render"', "`GuiLayer.render`"),
+                                 (r'"none (\\x47 is \'G\')"', r"\x47 is 'G'")):
+            for side in ('"client"', 'r"client"', 'r#"client"#'):
+                with self.subTest(declared=declared, side=side):
+                    self.hooks.write_text(
+                        f'#[hook(contract = "listen", neoforge = {declared}, side = {side})]\nfn draw();\n')
+                    content = self.chapter()["content"]
+                    self.assertIn(f"| `draw` | client | {listed} |", content)
+                    named = "0 name a counterpart, 1 say" if "none" in declared else "1 name a counterpart, 0 say"
+                    self.assertIn(f"1 hooks: {named} they have none.", content)
+
+    def test_a_repeated_key_counts_with_its_last_value(self):
+        for keys in ('neoforge = "First", side = "client", neoforge = "Last", side = "server"',
+                     'neoforge = "First", side = "client", neoforge = ["Last"], side = "server"',
+                     'neoforge = ["First", "Second"], side = "server", neoforge = "Last"'):
+            with self.subTest(keys=keys):
+                self.hooks.write_text(f"#[hook({keys})] fn draw();")
+                self.assertIn("| `draw` | server | `Last` |", self.chapter()["content"])
+
+    def test_a_key_named_inside_another_string_is_not_the_hooks(self):
+        self.hooks.write_text("""#[hook(contract = r#"neoforge = "Fake""#, side = "client")] fn draw();""")
+        content = self.chapter()["content"]
+        self.assertIn("1 hooks: 0 name a counterpart, 0 say they have none.", content)
+        self.assertNotIn("Fake", content)
+
     def test_context_root_is_independent_of_the_callers_working_directory(self):
         self.hooks.write_text('''
 #[hook(side = "both", neoforge = ["FirstEvent", "SecondEvent"])] fn first();
