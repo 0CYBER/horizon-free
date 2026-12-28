@@ -87,6 +87,10 @@ fn generic_root_moves_specialized_vehicle_before_its_mob() {
         let skeleton = id(g, 1102).unwrap();
         assert_eq!(g.passenger_vehicle(cart), Some(root));
         assert_eq!(g.passenger_vehicle(skeleton), Some(cart));
+        // A cart seats its riders once it has ticked.
+        let ticks = g.ticks;
+        let slot = g.carts.iter().position(|c| c.id == cart).unwrap();
+        g.carts.update(slot, |c| c.last_tick = Some(ticks));
         for [x, y, z] in [[4.5, 200.0, 4.5], [8.5, 205.0, 7.5]] {
             g.place_saved_passenger(g.level_entity(root as i32).unwrap(), Vec3::new(x, y, z));
             g.sync_riders();

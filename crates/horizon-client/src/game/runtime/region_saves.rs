@@ -785,6 +785,7 @@ mod tests {
                 game.lan_guest_joined(12, &[], [3.0, 64.0, 5.0]);
                 let refused = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
                 assert!(refused.disconnect_pending && !refused.placed);
+                game.regions.worker = true;
                 game.take_save_ask((1, 1));
                 game.save_region_if_due();
                 assert_eq!(game.regions.saves.saved, 1);
@@ -1137,10 +1138,8 @@ mod tests {
             assert!(!game.regions.saves.resave);
 
             // A standalone server-game `write_crossed_entities` failure keeps `resave = true`
-            // and succeeds once the write obstruction is removed.
-            let entities_path = root.path().join("entities");
-            std::fs::write(&entities_path, b"not-a-directory").unwrap();
-            let item = horizon_client::entities::ItemEntity {
+            // and succeeds once the record that could not be encoded is replaced.
+            let mut item = horizon_client::entities::ItemEntity {
                 attachment_lifetime: Default::default(),
                 fall_distance: 0.0,
                 random: horizon_core::random::EntityRandom::own(
@@ -1172,12 +1171,15 @@ mod tests {
                 support: Default::default(),
                 size_answer: None,
             };
+            item.stack
+                .data_mut()
+                .set_other("minecraft:custom_data", Some(Tag::End));
             game.dropped.push(item);
             game.regions.saves.resave = true;
             game.write_crossed_entities();
             assert!(game.regions.saves.resave);
 
-            std::fs::remove_file(&entities_path).unwrap();
+            game.dropped[0].stack.extra = None;
             game.write_crossed_entities();
             assert!(!game.regions.saves.resave);
             game.save.flush_durable().unwrap();

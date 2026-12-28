@@ -838,6 +838,8 @@ fn held_parcel_survives_stop_region_landing_and_spent_reuse() {
             let round = a.ask_regions_to_save(true);
             assert!(round >= 1);
             b.regions.saves.saved = 0;
+            // B's stop above left round 1 asked for, and a landing writes what is asked for first.
+            b.regions.saves.due = None;
             a.mobs
                 .push(Mob::new(902, cow, Vec3::new(4.5, 64.0, 4.5), 0.0));
             a.persist.uuids.insert(902, uuid_land);

@@ -2487,6 +2487,8 @@ mod tests {
             let mut t = super::ThrownTrident::remote(102, Vec3::new(0.5, 64.9, 3.5), 0.0, 0.0);
             t.velocity = Vec3::new(0.0, 0.0, -3.0);
             t.fire_ticks = 100;
+            // `SulfurCube.knockback` is silent for a trident nobody threw.
+            t.owner_uuid = game.level.player_uuid;
             game.tridents.push(t);
             game.audio.capture = Some(Vec::new());
             game.tick_tridents();

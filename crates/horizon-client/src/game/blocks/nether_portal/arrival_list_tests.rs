@@ -423,29 +423,35 @@ fn resident(server: &mut Game<'_>, region: Box<Game<'static>>, shared: Arc<SetSh
     server.regions.resident.insert(server.dim, set);
 }
 
-/// An autosave has begun, and the region comes home before it has written its part. Then the server dies.
+/// An autosave has begun, and the region comes home before it has written its part: it does so then, unless that
+/// fails. Then the server dies.
 #[test]
 #[ignore = "daily"]
 fn an_arrival_in_a_region_that_came_home_before_its_save_is_kept() {
-    with_region(|server, mut region, shared| {
-        let uuid = cow_leaves(server, 930, server.dim);
-        server.route_portal_arrivals(Some(&shared));
-        region.run_region_tasks();
-        light_the_exit(&mut region);
-        region.land_portal_arrivals();
-        assert_eq!(cows(&region, uuid), 1);
-        resident(server, region, shared);
-        server.save_game_with(false).unwrap();
-        server.land_residents();
-        assert_eq!(cows(server, uuid), 1);
-        assert_eq!(on_the_disk(server, uuid), 0);
-        server.finish_arrivals_save();
-        save(server);
-        assert_eq!(on_their_way(server, &[uuid]), [true]);
-        server.save_game().unwrap();
-        assert_eq!(on_the_disk(server, uuid), 1);
-        assert_eq!(on_their_way(server, &[uuid]), [false]);
-    });
+    for fails in [false, true] {
+        with_region(move |server, mut region, shared| {
+            let uuid = cow_leaves(server, 930, server.dim);
+            server.route_portal_arrivals(Some(&shared));
+            region.run_region_tasks();
+            light_the_exit(&mut region);
+            region.land_portal_arrivals();
+            assert_eq!(cows(&region, uuid), 1);
+            resident(server, region, shared);
+            server.save_game_with(false).unwrap();
+            // A save with an entity pass outstanding fails.
+            let pass = fails.then(horizon_client::join_seq::visibility::PassLease::enter);
+            server.land_residents();
+            drop(pass);
+            assert_eq!(cows(server, uuid), 1);
+            assert_eq!(on_the_disk(server, uuid), usize::from(!fails));
+            server.finish_arrivals_save();
+            save(server);
+            assert_eq!(on_their_way(server, &[uuid]), [fails]);
+            server.save_game().unwrap();
+            assert_eq!(on_the_disk(server, uuid), 1);
+            assert_eq!(on_their_way(server, &[uuid]), [false]);
+        });
+    }
 }
 
 /// The region splits while a save runs, and only the part without the arrival has written the save. The server's

@@ -1402,7 +1402,9 @@ mod lazy_passenger_tests {
             game.position_saved_passengers();
             assert_eq!(game.armor_stands[0].position, ticking);
 
-            // Its rider tick already ran before it passed out of range.
+            // Its rider tick already ran, after its boat's, before it passed out of range.
+            let ticks = game.ticks;
+            game.boats.update(0, |b| b.last_tick = Some(ticks));
             game.creatures.ticked.insert(202);
             let seat = Vec3::new(136.5, 64.0 + f64::from(0.86875_f32), 8.5);
             game.position_riders();

@@ -269,7 +269,8 @@ fn nested_nonmob_tree_dismount_remove_and_root_vehicle() {
         assert_eq!(wrapper.get("Entity"), Some(&body));
         // Pinned EntityType.PIG passenger attachment, Entity's default zero
         // rider attachment, and ArmorStand's 1.975F height. This exercises the
-        // seating phase directly without pretending a non-ticking chunk ticked.
+        // seating phase directly: riders are seated once their root has ticked.
+        g.creatures.ticked.insert(root);
         g.sync_riders();
         let seat = 200.0 + f64::from(0.86875_f32);
         assert_eq!(
