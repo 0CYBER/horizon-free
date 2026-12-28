@@ -460,7 +460,7 @@ pub struct NativeFrame {
     reflection_sampler: wgpu::Sampler,
     /// The shadow map the stages read, and the camera that draws it when the pack asks for one.
     pub shadow_map: super::native_shadow::ShadowMap,
-    shadow_camera: Option<horizon_shaders::Shadow>,
+    pub(super) shadow_camera: Option<horizon_shaders::Shadow>,
     /// `[sky] sun_path_rotation`, degrees: the tilt of the sun's and moon's path.
     sun_path_rotation: f32,
     /// This frame's `shadow_view_proj` (`write`), the Shadow Cache's key.

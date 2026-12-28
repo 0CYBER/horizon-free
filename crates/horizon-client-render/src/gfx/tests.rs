@@ -108,8 +108,11 @@ fn shaders_translate_to_hlsl_for_directx_12_and_glsl_for_opengl() {
             sources.push((path, super::entity_shader() + &text));
         } else if name == "still_skull.wgsl" {
             sources.push((path, super::static_entity_shader() + &text));
-        } else if name == "visbuffer.wgsl" || name == "quad_cull.wgsl" {
-            // Appended to terrain.wgsl (gfx/visbuffer.rs, gfx/quad_cull.rs).
+        } else if matches!(
+            name,
+            "visbuffer.wgsl" | "quad_cull.wgsl" | "shadow_cull.wgsl"
+        ) {
+            // All three kernels use the terrain record decoder.
             sources.push((path, super::terrain_shader() + &text));
         } else if name == "oit_border.wgsl" {
             let base = super::border_shader() + include_str!("../oit.wgsl");

@@ -33,6 +33,8 @@ fn next_block_table_generation() -> u64 {
 mod binding_cache;
 use binding_cache::BindingKey;
 
+pub(super) mod shadow;
+
 /// One section draw for `flatten.wgsl`: index count, first sorted index (or
 /// `QUADS` for a solid draw; phase 2: its entry in phase 2's draws), base
 /// vertex, first index in the list (phase 2: its draw call in phase 2).
@@ -45,6 +47,8 @@ enum Source {
     Quads,
     /// Occlusion culling's phase 2: quads, of the sections its test saw.
     Seen,
+    /// The native shadow map's solid casters on one arena page.
+    Shadow(u32),
     /// Translucent draws: this sorted index page.
     Sorted(u32),
 }
@@ -143,7 +147,7 @@ fn direct_plan(ranges: &[Range], segments: &[(Source, u64, u64)], direct: &mut V
         let sorted = match source {
             Source::Quads => None,
             Source::Sorted(page) => Some(page),
-            Source::Seen => continue,
+            Source::Seen | Source::Shadow(_) => continue,
         };
         let ranges = &ranges[first as usize..(first + count) as usize];
         direct.extend(ranges.iter().map(|&[count, first, base, at]| Direct {
@@ -197,6 +201,8 @@ pub struct Flat {
     /// Bindings reused while the range and all GPU buffers are unchanged.
     phase2_group: Option<CachedGroup<4>>,
     groups: Vec<CachedGroup<3>>,
+    shadow_filter: std::sync::OnceLock<Option<shadow::Filter>>,
+    shadow_groups: Vec<CachedGroup<6>>,
     /// The layout of a page's bind group 1 (shader packs' terrain pipelines share it).
     pub(super) draw_layout: wgpu::BindGroupLayout,
     blocks_per_page: u64,
@@ -469,6 +475,7 @@ fn plan(
     marks: [usize; MARKS],
     passes: [usize; 3],
     skip: std::ops::Range<usize>,
+    cull_shadow: bool,
     align: u64,
     key: impl Fn(u32, Option<u32>) -> u32,
     calls: &mut Vec<Call>,
@@ -538,6 +545,12 @@ fn plan(
                     (calls.len() - 1 - phase1_calls.unwrap_or(0)) as u32,
                 ],
             ),
+            None if cull_shadow && (marks[0]..marks[2]).contains(&i) => {
+                // The light's calls follow the camera's phase 2 indirect draws.
+                let preceding = solid_calls.unwrap() - phase1_calls.unwrap();
+                let call = preceding + (calls.len() - 1 - mark_calls[0].unwrap());
+                (Source::Shadow(page), [d[0] / 6, 0, d[3], call as u32])
+            }
             None => (Source::Quads, [d[0], QUADS, d[3], total as u32]),
         };
         if by_source.get(list_at).is_none_or(|(s, _)| *s != source) {
@@ -547,7 +560,16 @@ fn plan(
                 by_source.len() - 1
             });
         }
-        by_source[list_at].1.push(range);
+        let list = &mut by_source[list_at].1;
+        if let Source::Shadow(_) = source {
+            // Four quads per lane in a workgroup of 64.
+            let [quads, _, base, call] = range;
+            for first in (0..quads).step_by(256) {
+                list.push([(quads - first).min(256), first, base, call]);
+            }
+        } else {
+            list.push(range);
+        }
         total += u64::from(d[0]);
     }
     for (source, list) in by_source.iter() {
@@ -802,6 +824,8 @@ impl Flat {
             indirect_execution,
             phase2_group: None,
             groups: Vec::new(),
+            shadow_filter: std::sync::OnceLock::new(),
+            shadow_groups: Vec::new(),
             draw_layout,
             blocks_per_page: page_vertices.div_ceil(GRAIN),
             translucent_blocks_per_page: page_vertices.div_ceil(GRAIN),
@@ -930,6 +954,7 @@ impl Flat {
         self.looks.clear();
         self.looks_state = None;
         self.groups.clear();
+        self.shadow_groups.clear();
         self.phase2_group = None;
         self.free_ids.clear();
         self.next_id = 0;
@@ -1065,6 +1090,7 @@ impl Flat {
         self.drop_direct();
         self.phase2_group = None;
         self.groups.clear();
+        self.shadow_groups.clear();
         self.calls.clear();
         self.mirror_calls.clear();
         self.phase1_calls = 0;
@@ -1089,7 +1115,7 @@ impl Flat {
     /// turns down by the draw's first instance (wholly below the water, which it cuts away).
     /// `quads`: the shared quad indices. `reads_list`: something may read the index list itself
     /// (a shader pack's geometry stage), so it is made even where the draws are direct.
-    pub fn prepare(
+    pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -1108,9 +1134,18 @@ impl Flat {
         sorted_page: impl Fn(u32) -> wgpu::Buffer,
         quads: &wgpu::Buffer,
         reads_list: bool,
+        shadow: Option<(&super::arena::Arena, shadow::View)>,
         timing: Option<&mut super::pack_timing::PassTiming>,
     ) -> bool {
         let phase2 = phase2.filter(|_| self.indirect_execution);
+        let shadow = shadow.filter(|_| {
+            self.indirect_execution
+                && !self.direct
+                && self
+                    .shadow_filter
+                    .get_or_init(|| shadow::Filter::new(device))
+                    .is_some()
+        });
         let phase1_draws = if phase2.is_some() {
             phase1_draws
         } else {
@@ -1135,6 +1170,7 @@ impl Flat {
             marks,
             passes,
             skip.clone(),
+            shadow.is_some(),
             self.range_align,
             // Translucent draws, and only they, have sorted indices.
             |page, sorted| match sorted {
@@ -1186,7 +1222,12 @@ impl Flat {
         // Each table that has to grow is made before any is kept: without the room for one
         // (#13624) the frame draws section by section, and the old ones stay.
         let ranges = self.range_data.len() as u64;
-        let phase2_calls = (solid_calls - phase1_calls) as u64;
+        let filtered = if shadow.is_some() {
+            &self.calls[mark_calls[0]..mark_calls[2]]
+        } else {
+            &[]
+        };
+        let phase2_calls = (solid_calls - phase1_calls + filtered.len()) as u64;
         let phase2_usage = wgpu::BufferUsages::STORAGE
             | if self.indirect_execution {
                 wgpu::BufferUsages::INDIRECT
@@ -1253,6 +1294,7 @@ impl Flat {
         if !list {
             self.phase2_group = None;
             self.groups.clear();
+            self.shadow_groups.clear();
             return true;
         }
         uploads.buffer(
@@ -1269,6 +1311,8 @@ impl Flat {
                 .iter()
                 .map(|c| [0, 1, c.first, 0, if page_instances { c.page } else { 0 }]),
         );
+        self.phase2_call_data
+            .extend(filtered.iter().map(|c| [0, 1, c.first, 0, 0]));
         debug_assert_eq!(self.phase2_call_data.len() as u64, phase2_calls);
         if phase2_calls > 0 {
             uploads.buffer(
@@ -1333,7 +1377,7 @@ impl Flat {
         for &(source, first, count) in &self.segments {
             let sorted = match source {
                 Source::Quads => None,
-                Source::Seen => continue,
+                Source::Seen | Source::Shadow(_) => continue,
                 Source::Sorted(page) => Some(sorted_page(page)),
             };
             let buffers = [
@@ -1381,6 +1425,11 @@ impl Flat {
             groups += 1;
         }
         self.groups.truncate(groups);
+        if let Some((arena, view)) = shadow {
+            self.prepare_shadow(device, encoder, uploads, arena, view);
+        } else {
+            self.shadow_groups.clear();
+        }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Flatten section draws"),
             timestamp_writes: timing.and_then(|t| t.compute_writes("Flatten")),
@@ -1610,14 +1659,27 @@ impl Flat {
         calls: std::ops::Range<usize>,
         vertices: impl Fn(u32) -> wgpu::BufferSlice<'a>,
     ) {
-        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         let first = self.phase1_calls + calls.start;
-        for (k, call) in self.calls[first..self.phase1_calls + calls.end]
-            .iter()
-            .enumerate()
-        {
+        self.draw_indirect(
+            pass,
+            &self.calls[first..self.phase1_calls + calls.end],
+            calls.start,
+            vertices,
+        );
+    }
+
+    // The camera's phase 2 calls and the filtered shadow calls share a buffer.
+    fn draw_indirect<'a>(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        calls: &[Call],
+        offset: usize,
+        vertices: impl Fn(u32) -> wgpu::BufferSlice<'a>,
+    ) {
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for (k, call) in calls.iter().enumerate() {
             self.bind_page(pass, call.page, &vertices);
-            pass.draw_indexed_indirect(&self.phase2_calls, (calls.start + k) as u64 * 20);
+            pass.draw_indexed_indirect(&self.phase2_calls, (offset + k) as u64 * 20);
         }
     }
     fn bind_page<'a>(
@@ -1872,6 +1934,7 @@ mod tests {
                 [draws.len(); MARKS],
                 [draws.len(), 0, solid],
                 0..0,
+                false,
                 align,
                 |page, _| page,
                 &mut self.calls,
@@ -1972,6 +2035,7 @@ mod tests {
             [draws.len(); MARKS],
             [draws.len(), 0, 1],
             0..0,
+            false,
             4,
             |page, sorted| match sorted {
                 Some(_) => page + TRANSLUCENT_KEYS,
@@ -2023,6 +2087,7 @@ mod tests {
             [draws.len(); MARKS],
             [3, 1, solid],
             0..0,
+            false,
             4,
             |page, _| page,
             &mut calls,
@@ -2065,6 +2130,7 @@ mod tests {
             marks,
             [camera, 0, solid],
             0..0,
+            false,
             4,
             |page, _| page,
             &mut calls,
@@ -2095,6 +2161,58 @@ mod tests {
         assert_eq!(plan.total, 6 * 19);
     }
 
+    #[test]
+    fn shadow_chunks_use_their_page_and_follow_the_camera_calls() {
+        let mut buffers = PlanBuffers::default();
+        // A phase 1 draw, a phase 2 draw, translucent terrain, two opaque
+        // casters, a cutout caster, a translucent shadow and a world view.
+        let draws = [1, 1, 1, 513, 1, 3, 1, 1].map(|n| [6 * n, 1, 0, 0, 0]);
+        let mut pages = [(0, None); 8];
+        pages[2].1 = Some(0);
+        pages[5].0 = 1;
+        pages[6].1 = Some(0);
+        let mut marks = [usize::MAX; MARKS];
+        marks[..4].copy_from_slice(&[3, 5, 6, 7]);
+        let planned = plan(
+            &draws,
+            &pages,
+            1,
+            2,
+            marks,
+            [1, 1, 2],
+            0..0,
+            true,
+            4,
+            |page, _| page,
+            &mut buffers.calls,
+            &mut buffers.ranges,
+            &mut buffers.segments,
+            &mut buffers.by_source,
+        );
+        assert_eq!(planned.total, 522 * 6);
+        assert_eq!(&planned.marks[..4], &[3, 4, 5, 6]);
+        let ranges = |page| {
+            let (_, first, count) = *buffers
+                .segments
+                .iter()
+                .find(|(s, ..)| *s == Source::Shadow(page))
+                .unwrap();
+            &buffers.ranges[first as usize..(first + count) as usize]
+        };
+        assert_eq!(
+            ranges(0),
+            &[
+                [256, 0, 0, 1],
+                [256, 256, 0, 1],
+                [1, 512, 0, 1],
+                [1, 0, 0, 1]
+            ]
+        );
+        assert_eq!(ranges(1), &[[3, 0, 0, 2]]);
+        assert_eq!(buffers.calls[3].first, 18);
+        assert_eq!(buffers.calls[4].first, 18 + 514 * 6);
+    }
+
     /// The shadow camera's solid draws a shader pack draws indirectly (`skip`) get no indices
     /// and no calls: the list packs every other draw's as before, and the shadow's translucent
     /// calls and the view's begin where its solid ones would have.
@@ -2117,6 +2235,7 @@ mod tests {
             marks,
             [camera, 0, solid],
             camera..camera + 2,
+            false,
             4,
             |page, _| page,
             &mut calls,
@@ -2465,6 +2584,7 @@ mod tests {
                                 entry(4, calls_buffer.as_entire_binding()),
                             ],
                         ),
+                        Source::Shadow(_) => unreachable!(),
                         Source::Quads | Source::Sorted(_) => {
                             let page = match source {
                                 Source::Sorted(p) => p as usize,
@@ -2700,6 +2820,7 @@ mod tests {
                 |_| sorted.clone(),
                 &sorted,
                 false,
+                None,
                 None,
             );
             uploads.finish(&encoder);

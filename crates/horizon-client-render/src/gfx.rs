@@ -11238,6 +11238,12 @@ impl Renderer {
                 shadow_solid_draws.end,
                 frame_targets::Kind::ShadowDraws,
             );
+        let shadow_texels = shadow_view.as_ref().and_then(|view| {
+            if pack_post || shadow_indirect || shadow_solid == 0 {
+                return None;
+            }
+            flat::shadow::View::new(self.external.as_deref()?, view)
+        });
         let flat_frame = match &mut self.flat {
             Some(flat)
                 if self.flat_on
@@ -11301,6 +11307,7 @@ impl Renderer {
                         |page| sorted.buffer(page).clone(),
                         &self.indices,
                         pack_terrain || shadow_view.is_some(),
+                        shadow_texels.map(|light| (&self.arena, light)),
                         self.own_timing.as_mut(),
                     )
                 })

@@ -1002,6 +1002,13 @@ impl super::native_pack::NativePack {
         let map = &self.frame.shadow_map;
         let sections = &lists.sections;
         let [first, solid, translucent] = lists.draws;
+        // The shadow cache can serve the terrain without a draw. Only build
+        // the filtered lists on a miss, immediately before consuming them.
+        if lists.flat_frame
+            && let Some(flat) = sections.flat
+        {
+            flat.flatten_shadow(encoder);
+        }
         let mut pass = map.begin(encoder, "Native shader pack shadow", timing.as_deref_mut());
         pass.set_bind_group(0, lists.group, &[]);
         pass.set_bind_group(GROUP, &shadow.group, &[]);
@@ -1010,12 +1017,7 @@ impl super::native_pack::NativePack {
             && let Some(pipeline) = &shadow.flat
         {
             pass.set_pipeline(pipeline);
-            let [first, _, translucent] = flat.shadow_calls;
-            flat.draw(
-                &mut pass,
-                &flat.calls[first..translucent],
-                sections.flat_vertices(),
-            );
+            flat.draw_shadow_solid(&mut pass, sections.flat_vertices());
         } else if !lists.flat_frame {
             pass.set_pipeline(&shadow.solid);
             pass.set_index_buffer(sections.indices.slice(..), wgpu::IndexFormat::Uint32);
