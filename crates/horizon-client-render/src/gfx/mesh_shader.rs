@@ -3172,6 +3172,21 @@ mod tests {
         })
     }
 
+    fn draw_plain_page_zero<'a>(
+        terrain: &'a MeshTerrain,
+        pass: &mut wgpu::RenderPass<'a>,
+        group0: &wgpu::BindGroup,
+        group1: &'a wgpu::BindGroup,
+    ) {
+        pass.set_bind_group(0, group0, &[]);
+        terrain.draw_passes(
+            pass,
+            |p| (p == 0).then_some(group1),
+            &terrain.opaque_plain,
+            &terrain.cutout_plain,
+        );
+    }
+
     fn read_buffer_u32(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -3489,13 +3504,7 @@ mod tests {
                     &[clear_target(&color_view, wgpu::Color::BLACK)],
                     &depth_view,
                 );
-                rpass.set_bind_group(0, &group0, &[]);
-                terrain.draw_passes(
-                    &mut rpass,
-                    |p| (p == 0).then_some(&group1),
-                    &terrain.opaque_plain,
-                    &terrain.cutout_plain,
-                );
+                draw_plain_page_zero(&terrain, &mut rpass, &group0, &group1);
             }
             cull.build_hiz(&mut enc, None);
             let hiz = cull.hiz_read_group().expect("hiz read group");
@@ -3524,13 +3533,7 @@ mod tests {
                     }),
                     ..Default::default()
                 });
-                rpass.set_bind_group(0, &group0, &[]);
-                terrain.draw_passes(
-                    &mut rpass,
-                    |p| (p == 0).then_some(&group1),
-                    &terrain.opaque_plain,
-                    &terrain.cutout_plain,
-                );
+                draw_plain_page_zero(&terrain, &mut rpass, &group0, &group1);
             }
             uploads.finish(&enc);
             queue.submit([enc.finish()]);
@@ -5116,13 +5119,7 @@ mod tests {
                     &[clear_target(&color_view, wgpu::Color::BLACK)],
                     &depth_view,
                 );
-                rpass.set_bind_group(0, &group0, &[]);
-                terrain.draw_passes(
-                    &mut rpass,
-                    |p| (p == 0).then_some(&group1),
-                    &terrain.opaque_plain,
-                    &terrain.cutout_plain,
-                );
+                draw_plain_page_zero(&terrain, &mut rpass, &group0, &group1);
             }
             uploads.finish(&enc);
             queue.submit([enc.finish()]);
@@ -5224,13 +5221,7 @@ mod tests {
                     &[clear_target(&color_view, wgpu::Color::BLACK)],
                     &depth_view,
                 );
-                rpass.set_bind_group(0, &group0, &[]);
-                terrain.draw_passes(
-                    &mut rpass,
-                    |p| (p == 0).then_some(&group1),
-                    &terrain.opaque_plain,
-                    &terrain.cutout_plain,
-                );
+                draw_plain_page_zero(&terrain, &mut rpass, &group0, &group1);
             }
             queue.submit([enc.finish()]);
         }
