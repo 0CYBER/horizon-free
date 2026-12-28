@@ -10038,6 +10038,7 @@ impl Game<'_> {
                 models.set_rotation_cache_enabled(!self.settings.horizon.taa);
                 models.begin(&mut self.skin_frame.borrow_mut(), stored);
                 models.tagged = renderer.is_some_and(|r| r.skins_tagged());
+                models.creeper_poses = false;
             }
             None => self.skin_frame.borrow_mut().clear_draws(),
         }
@@ -10154,6 +10155,15 @@ impl Game<'_> {
         let section_precheck = !self.occlusion.shadow_casters.0
             && self.entity_culling_mode() != EntityCullingMode::Off;
         let mob_packs = horizon_client::mobs::render::packs(mob_data);
+        // Retained poses translate each part independently. Leave them,
+        // mod hooks and packs on the ordinary matrix walk.
+        self.skin_models.borrow_mut().creeper_poses = skinning
+            && self.settings.horizon.simple_distant_mobs == 0
+            && self.pack_ids.is_none()
+            && self.native_shaders.picked.is_empty()
+            && !atlas.core_models().entity
+            && !mob_packs.has_cem()
+            && mod_api::__private::mods().is_empty();
         // What custom entity model animations read of the frame (only when CEM packs are loaded).
         if mob_packs.has_cem() {
             horizon_client::mobs::cem_anim::set_frame(horizon_client::mobs::cem_anim::Frame {

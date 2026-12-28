@@ -14,6 +14,8 @@ use crate::gfx::entity_skin::{SkinFrame, SkinJob, SkinPart, SkinVertex};
 use horizon_assets::item_bake::BakedItemModel;
 use std::sync::Arc;
 
+mod creeper;
+
 /// Unique ID for each [`Stored`] model's precomputed pose table.
 static NEXT_STORED_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -21,6 +23,7 @@ static NEXT_STORED_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// own vertices and the end of its subtree, for the walk.
 struct Stored {
     first: u32,
+    creeper: Option<Box<creeper::Rig>>,
     table_id: u64,
     parts: Vec<StoredPart>,
     /// First right and left arms in draw order and their parent parts.
@@ -67,6 +70,8 @@ pub struct SkinModels {
     /// render type's (spiders', endermen's...) as [`SkinJob::FLAT_MODEL`] draws, and
     /// `entityTranslucent` layers (a horse's markings, a slime's outer cube).
     pub tagged: bool,
+    /// Plain world frames without hooks or retained poses.
+    pub creeper_poses: bool,
     /// Counts the store's restarts: draws kept from before one point at
     /// vertices that are gone.
     generation: u32,
@@ -435,6 +440,7 @@ fn flatten(model: &Part, first: u32, out: &mut Vec<SkinVertex>) -> Option<Stored
     });
     Some(Stored {
         first,
+        creeper: creeper::Rig::new(&parts, &bounds),
         table_id,
         parts,
         arms,
@@ -753,6 +759,7 @@ impl<'a> Skin<'a> {
             }
             return true;
         }
+        let compact = self.models().creeper_poses;
         let cache_enabled = !self.models().rotation_cache_disabled;
         let entry = match &mut self.store {
             Store::Own(models) => models.entry(model, self.frame),
@@ -769,11 +776,34 @@ impl<'a> Skin<'a> {
         };
         let jobs = self.frame.jobs.len();
         let first_part = self.frame.parts.len() as u32;
+        let direct = stored.table_id != 0 && poses.table_id() == stored.table_id;
+        if compact
+            && let Some(rig) = &stored.creeper
+            && let Some((pose, normal)) = rig.pose(stored, poses, direct, base)
+        {
+            let mut job = paint.job(
+                stored.first,
+                rig.vertices,
+                first_part,
+                u32::from(stored.cull),
+            );
+            job.mode = SkinJob::CREEPER;
+            job.dst = self.frame.vertices;
+            self.frame.parts.push(SkinPart::new(base, normal));
+            self.frame
+                .parts
+                .extend(bytemuck::cast::<_, [SkinPart; 2]>(pose));
+            self.frame.jobs.push(job);
+            self.frame.vertices += job.count;
+            self.last = None;
+            let bounds = rig.bounds;
+            self.grow_bounds(base, bounds);
+            return true;
+        }
         self.frame.parts.resize(
             self.frame.parts.len() + stored.parts.len(),
             bytemuck::Zeroable::zeroed(),
         );
-        let direct = stored.table_id != 0 && poses.table_id() == stored.table_id;
         if cache_enabled {
             let mut walk = CachedWalk {
                 rotations,
@@ -1252,6 +1282,91 @@ mod tests {
                 bytemuck::cast_slice::<_, u8>(&expand(&store, &frame)),
                 bytemuck::cast_slice::<_, u8>(&expected),
             );
+        }
+    }
+
+    #[test]
+    fn a_rigid_creeper_uses_the_same_vertices_and_falls_back_when_edited() {
+        let mut root = Part::parse(
+            "root",
+            &serde_json::json!({
+                "pose": [0,0,0,0,0,0,1,1,1]
+            }),
+        );
+        for (i, name) in [
+            "left_front_leg",
+            "body",
+            "head",
+            "right_front_leg",
+            "left_hind_leg",
+            "right_hind_leg",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            root.children.push(Part::parse(
+                name,
+                &serde_json::json!({
+                    "pose": [i,6,2,0,0,0,1,1,1],
+                    "polygons": [[[0,0,0,0,0], [0,16,0,0,1], [0,16,16,1,1], [0,0,16,1,0]]],
+                    "normals": [[1,0,0]]
+                }),
+            ));
+        }
+        let model = Arc::new(root);
+        let paint = Paint {
+            uv: [0., 0., 0.5, 0.5],
+            scroll: 0.,
+            color: 0xfffedcba,
+            light: 0x70a0,
+            overlay: 0,
+        };
+        for case in 0..5 {
+            let mut poses = Poses::new(&model);
+            poses.xrot("head", -0.19);
+            poses.yrot("head", 0.83);
+            poses.xrot("left_hind_leg", 0.91);
+            poses.xrot("right_front_leg", 0.91);
+            let mut base = glam::Mat4::from_rotation_y(-1.13);
+            match case {
+                1 => poses.visible("head", false),
+                2 => poses.xrot("left_front_leg", -0.75),
+                3 => base *= glam::Mat4::from_scale(glam::Vec3::new(1., 1.1, 1.)),
+                4 => poses.get("body")[1] += 2.0,
+                _ => {}
+            }
+            let mut frame = SkinFrame::default();
+            let mut models = SkinModels {
+                creeper_poses: true,
+                ..Default::default()
+            };
+            let mut skin = Skin::new(&mut models, &mut frame);
+            assert!(skin.draw(&model, base, &poses, paint));
+            let (lo, hi) = skin.bounds.unwrap();
+            assert_eq!(frame.parts.len(), if case == 0 { 3 } else { 7 });
+            let mut expected = Vec::new();
+            render::draw(
+                &model,
+                base,
+                &poses,
+                paint.uv,
+                paint.color,
+                paint.light,
+                paint.overlay,
+                &mut expected,
+            );
+            let actual = expand(&frame.new_model, &frame);
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&actual),
+                bytemuck::cast_slice::<_, u8>(&expected)
+            );
+            for v in actual {
+                let p = glam::Vec3::from_array(v.pos);
+                assert!(
+                    p.cmpge(lo - glam::Vec3::splat(1e-5)).all()
+                        && p.cmple(hi + glam::Vec3::splat(1e-5)).all()
+                );
+            }
         }
     }
 

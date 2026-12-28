@@ -16,7 +16,7 @@ const PART_WORDS: u32 = 21u;
 // A job (16 words): first model vertex, vertex count, first part, first output
 // vertex, the texture rect (4 floats), scroll, colour, light, overlay,
 // whether the overlay is the armour glint (its model UV in `glint_uv`), the mode
-// (`SkinJob::mode`: 0 a model, 1 an item's quads, 2 flat, 3 a flat model),
+// (low bits: 0 a model, 1 an item's quads, 2 flat, 3 a flat model),
 // whether its quads cull back faces (`SkinJob::cull`), 1 spare (0: `keep`'s).
 const JOB_WORDS: u32 = 16u;
 // `mesher::Vertex` (11 words): pos (3), uv (2), layer, color, light, normal
@@ -48,6 +48,62 @@ fn r3(v: vec3<f32>) -> vec3<f32> {
 
 fn part_f(part: u32, i: u32) -> f32 {
     return f(parts[part * PART_WORDS + i]);
+}
+
+fn column(part: u32, i: u32) -> vec3<f32> {
+    return vec3(part_f(part, i), part_f(part, i+1u), part_f(part, i+2u));
+}
+
+fn compose(part: u32, start: u32, v: vec3<f32>) -> vec3<f32> {
+    let x = r3(column(part,start) * v.x);
+    let xy = r3(x + r3(column(part,start+3u) * v.y));
+    return r3(xy + r3(column(part,start+6u) * v.z));
+}
+
+// glam assumes a unit rotation for positions. JOML keeps the length
+// for normals, which matters when truncating them to signed bytes.
+fn rotation(q: vec4<f32>, normal: bool) -> mat3x3<f32> {
+    let x = r3(q.xyz * q.x);
+    let y = r(q.y * q.y);
+    let yz = r(q.y * q.z);
+    let z = r(q.z * q.z);
+    let w = r3(q.xyz * q.w);
+    let ww = r(q.w * q.w);
+    var d = vec3(1.0 - r((y+y)+(z+z)), 1.0 - r((x.x+x.x)+(z+z)),
+                 1.0 - r((x.x+x.x)+(y+y)));
+    if normal {
+        d = vec3(r(r(ww+x.x)-z)-y, r(r(y-z)+ww)-x.x, r(r(z-y)-x.x)+ww);
+    }
+    return mat3x3<f32>(
+        r3(vec3(d.x, (x.y+x.y)+(w.z+w.z), (x.z+x.z)-(w.y+w.y))),
+        r3(vec3((x.y+x.y)-(w.z+w.z), d.y, (yz+yz)+(w.x+w.x))),
+        r3(vec3((x.z+x.z)+(w.y+w.y), (yz+yz)-(w.x+w.x), d.z)));
+}
+
+// CreeperPose follows the root. Six lanes compose the rigid parts once
+// and share their seven columns with every vertex of this job.
+var<workgroup> posed: array<array<vec3<f32>, 7>, 6>;
+fn pose_creeper(root: u32, id: u32) {
+    let data = root+1u;
+    let pivot = column(data, id*3u);
+    let kind = parts[data*PART_WORDS+18u+id];
+    var q = vec4(0.0,0.0,0.0,1.0);
+    var n = q;
+    if kind == 1u {
+        q = vec4(column(data,24u),part_f(data,27u));
+        n = vec4(column(data,28u),part_f(data,31u));
+    } else if kind >= 2u {
+        let i = 32u + (kind-2u)*4u;
+        q = vec4(part_f(data,i),0.0,0.0,part_f(data,i+1u));
+        n = vec4(part_f(data,i+2u),0.0,0.0,part_f(data,i+3u));
+    }
+    let p = rotation(q,false);
+    let t = rotation(n,true);
+    posed[id][3] = r3(compose(root,0u,pivot)+column(root,9u));
+    for (var i=0u; i<3u; i++) {
+        posed[id][i] = compose(root,0u,p[i]);
+        posed[id][i+4u] = compose(root,12u,t[i]);
+    }
 }
 
 // `mobs::render::scroll_u`.
@@ -88,7 +144,8 @@ fn skin(
     let light = jobs[j + 10u];
     let overlay = jobs[j + 11u];
     let glint = jobs[j + 12u] != 0u;
-    let mode = jobs[j + 13u];
+    let mode = jobs[j + 13u] & 3u;
+    let compact = (jobs[j + 13u] & 4u) != 0u;
     let cull = jobs[j + 14u] != 0u;
     // Match the CPU model walk: signed V identifies the source rect for core/entity.
     // The overlay is the layer's low 16 bits: the HDR tier and `OIT_ENTITY` ride above it.
@@ -98,20 +155,31 @@ fn skin(
     let core = (mode == 0u || mode == 3u) && scroll == 0.0
         && ordinary && rect.x < rect.z && rect.y < rect.w;
     keep = jobs[j + 15u];
+    if compact {
+        if lane < 6u { pose_creeper(first_part,lane); }
+        workgroupBarrier();
+    }
     for (var k = lane; k < count; k += 64u) {
         let v = (first + k) * MODEL_WORDS;
         let p = vec3(f(model[v]), f(model[v + 1u]), f(model[v + 2u]));
         let uv = vec2(f(model[v + 3u]), f(model[v + 4u]));
         let axis = model[v + 5u];
-        let part = first_part + model[v + 6u];
+        let id = model[v + 6u];
+        let part = first_part + id;
         // glam's Mat4::transform_point3, in its order, each operation rounded.
-        var pos = r3(vec3(part_f(part, 0u), part_f(part, 1u), part_f(part, 2u)) * p.x);
-        pos = r3(r3(vec3(part_f(part, 3u), part_f(part, 4u), part_f(part, 5u)) * p.y) + pos);
-        pos = r3(r3(vec3(part_f(part, 6u), part_f(part, 7u), part_f(part, 8u)) * p.z) + pos);
-        pos = r3(vec3(part_f(part, 9u), part_f(part, 10u), part_f(part, 11u)) + pos);
-        // An axis normal times the normal matrix is that column, exactly.
-        let c = 12u + (axis % 3u) * 3u;
-        var n = vec3(part_f(part, c), part_f(part, c + 1u), part_f(part, c + 2u));
+        var pos: vec3<f32>;
+        var n: vec3<f32>;
+        if compact {
+            let limb = id-1u;
+            pos = r3(posed[limb][0]*p.x);
+            pos = r3(pos + r3(posed[limb][1]*p.y));
+            pos = r3(pos + r3(posed[limb][2]*p.z));
+            pos = r3(pos + posed[limb][3]);
+            n = posed[limb][4u+axis%3u];
+        } else {
+            pos = r3(compose(part,0u,p)+column(part,9u));
+            n = column(part,12u+(axis%3u)*3u);
+        }
         if axis >= 3u {
             n = -n;
         }

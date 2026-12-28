@@ -53,6 +53,11 @@ impl ModelNormals {
         }
     }
     pub(super) fn rotation(x: f32, y: f32, z: f32) -> glam::Mat3 {
+        crate::gfx::entity_skin::normal_rotation(Self::rotation_quaternion(x, y, z))
+    }
+
+    #[inline]
+    pub(super) fn rotation_quaternion(x: f32, y: f32, z: f32) -> [f32; 4] {
         // JOML derives cosine from the rounded sine, then retains quaternion length.
         // Assuming an exactly unit quaternion changes a packed normal by one byte.
         let sin_cos = |angle: f32| {
@@ -84,19 +89,7 @@ impl ModelNormals {
             cx * sycz + sx * cysz,
             cx * cysz - sx * sycz,
         );
-        let (ww, xx, yy, zz) = (w * w, x * x, y * y, z * z);
-        let (xy, xz, xw, yz, yw, zw) = (x * y, x * z, x * w, y * z, y * w, z * w);
-        glam::Mat3::from_cols_array(&[
-            ww + xx - zz - yy,
-            (xy + xy) + (zw + zw),
-            (xz + xz) - (yw + yw),
-            (xy + xy) - (zw + zw),
-            yy - zz + ww - xx,
-            (yz + yz) + (xw + xw),
-            (yw + yw) + (xz + xz),
-            (yz + yz) - (xw + xw),
-            zz - yy - xx + ww,
-        ])
+        [x, y, z, w]
     }
     pub(super) fn part(mut self, pose: [f32; 9]) -> Self {
         self.matrix *= Self::rotation(pose[3], pose[4], pose[5]);
