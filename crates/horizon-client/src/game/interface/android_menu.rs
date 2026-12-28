@@ -11,15 +11,14 @@
 //! Out of this slice: the auxiliary key grid and touch on-screen
 //! keyboard (part 9b), and the layout editor (6a/6b/11c). Play touch is
 //! part 11a, beside this in `android_touch.rs`.
-use super::{Game, Screen};
 use super::event_loop::EventLoopCtl;
+use super::{Game, Screen};
 use std::time::{Duration, Instant};
 use winit::event::{Touch, TouchPhase};
 
 /// GUI pixels of two-finger travel per wheel line.
 const WHEEL_LINE_PX: f32 = 18.0;
-/// A two-finger tap: both fingers down and up inside this, moving less than
-/// `TAP_SLOP_PX`, is a right click rather than a scroll.
+/// A tap runs from the first press to the first lift of the pair.
 const TAP_TIME: Duration = Duration::from_millis(400);
 const TAP_SLOP_PX: f32 = 12.0;
 
@@ -48,8 +47,9 @@ struct Finger {
 pub(super) struct MenuTouch {
     /// The finger driving the pointer, its left press held.
     primary: Option<Finger>,
-    /// The second finger of a two-finger gesture, with the gesture's start.
+    /// The second finger of a two-finger gesture.
     second: Option<Finger>,
+    /// When the gesture's first finger landed (`TAP_TIME` runs from here).
     two_since: Option<Instant>,
     two_start_mid: (f32, f32),
     two_travel: f32,
@@ -96,15 +96,16 @@ impl MenuTouch {
         match (self.primary, self.second) {
             (None, _) => {
                 self.primary = Some(Finger { id, at });
+                self.two_since = Some(now);
                 self.primary_start = at;
                 self.primary_moved = false;
                 vec![Intent::Press(at)]
             }
             (Some(_), None) => {
                 // The second finger gives up the press and starts a
-                // two-finger gesture from the fingers' midpoint.
+                // two-finger gesture from the fingers' midpoint; `two_since`
+                // stays at the first finger's contact time.
                 self.second = Some(Finger { id, at });
-                self.two_since = Some(now);
                 self.two_start_mid = midpoint(self.primary.unwrap().at, at);
                 self.two_travel = 0.0;
                 self.wheel_rest = 0.0;
@@ -180,6 +181,7 @@ impl MenuTouch {
         }
         if self.second.is_none() {
             self.primary = None;
+            self.two_since = None;
             return if clean {
                 vec![Intent::Release(at)]
             } else {
@@ -190,24 +192,24 @@ impl MenuTouch {
         // A quick, still pair of fingers was a right click; anything else
         // was a scroll (or a cancel) and clicks nothing. The finger still
         // down is dead until it lifts.
-        let mid = midpoint(self.primary.unwrap().at, self.second.unwrap().at);
-        let tap = clean
-            && self.two_tap
-            && self.two_travel < TAP_SLOP_PX
-            && self
-                .two_since
-                .is_some_and(|since| now.duration_since(since) < TAP_TIME);
-        let other = if was_primary {
-            self.second.unwrap().id
+        let primary = self.primary.take().unwrap();
+        let second = self.second.take().unwrap();
+        let since = self.two_since.take();
+        let (lifted, other) = if was_primary {
+            (primary, second)
         } else {
-            self.primary.unwrap().id
+            (second, primary)
         };
-        self.primary = None;
-        self.second = None;
-        self.two_since = None;
-        self.dead.push(other);
-        if tap {
-            vec![Intent::RightClick(mid)]
+        // The final position can arrive only on Ended. As in moved(), a
+        // single finger's displacement moves the midpoint half as far.
+        let last_travel = (at.0 - lifted.at.0).hypot(at.1 - lifted.at.1) / 2.0;
+        self.dead.push(other.id);
+        if clean
+            && self.two_tap
+            && self.two_travel + last_travel < TAP_SLOP_PX
+            && since.is_some_and(|s| now.duration_since(s) < TAP_TIME)
+        {
+            vec![Intent::RightClick(midpoint(at, other.at))]
         } else {
             Vec::new()
         }
@@ -387,6 +389,48 @@ mod tests {
             touch.on_touch(1, TouchPhase::Ended, at(10.0, 10.0), now),
             vec![Intent::RightClick(at(20.0, 10.0))]
         );
+    }
+
+    #[test]
+    fn tap_window_starts_with_the_first_finger() {
+        let mut touch = MenuTouch::default();
+        let now = Instant::now();
+        touch.on_touch(1, TouchPhase::Started, at(10.0, 10.0), now);
+        let later = now + Duration::from_millis(350);
+        assert_eq!(
+            touch.on_touch(2, TouchPhase::Started, at(30.0, 10.0), later),
+            vec![Intent::CancelPress]
+        );
+        let end = now + Duration::from_millis(400);
+        assert!(
+            touch
+                .on_touch(2, TouchPhase::Ended, at(30.0, 10.0), end)
+                .is_empty()
+        );
+        assert!(
+            touch
+                .on_touch(1, TouchPhase::Ended, at(10.0, 10.0), end)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn either_lift_updates_the_tap_midpoint_and_travel() {
+        for (id, start_x) in [(1, 10.0), (2, 30.0)] {
+            for (dx, expected) in [
+                (4.0, vec![Intent::RightClick(at(22.0, 10.0))]),
+                (30.0, Vec::new()),
+            ] {
+                let mut touch = MenuTouch::default();
+                let now = Instant::now();
+                touch.on_touch(1, TouchPhase::Started, at(10.0, 10.0), now);
+                touch.on_touch(2, TouchPhase::Started, at(30.0, 10.0), now);
+                assert_eq!(
+                    touch.on_touch(id, TouchPhase::Ended, at(start_x + dx, 10.0), now),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
