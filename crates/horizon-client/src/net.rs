@@ -3617,9 +3617,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Reads a login's profile from `server` and finishes the login, without a session check.
-    fn finish_login(server: &mut Connection) {
-        server.recv().unwrap(); // login profile
+    fn send_probe_login_finished(server: &mut Connection) {
         server
             .send(
                 &login::Clientbound::LoginFinished(login::LoginFinished {
@@ -3634,6 +3632,12 @@ mod tests {
                 .encode(),
             )
             .unwrap();
+    }
+
+    /// Reads a login's profile from `server` and finishes the login, without a session check.
+    fn finish_login(server: &mut Connection) {
+        server.recv().unwrap(); // login profile
+        send_probe_login_finished(server);
         let (id, body) = server.recv().unwrap();
         assert!(matches!(
             login::Serverbound::decode(id, &body).unwrap(),
@@ -5025,26 +5029,7 @@ mod tests {
             );
             let (mut server, packet) = accept_login(&listener, Duration::from_secs(5));
             assert_eq!((packet.host.as_str(), packet.port), ("localhost", port));
-            server.recv().unwrap(); // login profile
-            server
-                .send(
-                    &login::Clientbound::LoginFinished(login::LoginFinished {
-                        profile: login::GameProfile {
-                            uuid: 1,
-                            name: "Probe".into(),
-                            properties: vec![],
-                        },
-                        session: 1,
-                        options: 0,
-                    })
-                    .encode(),
-                )
-                .unwrap();
-            let (id, body) = server.recv().unwrap();
-            assert!(matches!(
-                login::Serverbound::decode(id, &body).unwrap(),
-                login::Serverbound::LoginAcknowledged(_)
-            ));
+            finish_login(&mut server);
             // handleLoginFinished: the brand, then vanilla's mod list, then the information.
             let (id, body) = server.recv().unwrap();
             assert_eq!(
@@ -7358,20 +7343,7 @@ mod tests {
             server.recv().unwrap(); // the handshake
             server.recv().unwrap(); // the login hello
             if finish {
-                server
-                    .send(
-                        &login::Clientbound::LoginFinished(login::LoginFinished {
-                            profile: login::GameProfile {
-                                uuid: 1,
-                                name: "Probe".into(),
-                                properties: vec![],
-                            },
-                            session: 1,
-                            options: 0,
-                        })
-                        .encode(),
-                    )
-                    .unwrap();
+                send_probe_login_finished(&mut server);
                 server.recv().unwrap(); // LoginAcknowledged
                 server
                     .send(
