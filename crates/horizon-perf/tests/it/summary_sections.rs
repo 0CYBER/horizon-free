@@ -238,3 +238,57 @@ fn a_thread_that_does_not_exist_is_refused_with_the_threads_there_are() {
         Err(Error::NoSuchSide { side: Side::Client })
     );
 }
+
+fn net_summary_for_rates(rates: &[u64]) -> String {
+    let mut fields = bots::capture();
+    let net = fields
+        .iter_mut()
+        .find_map(|field| match field {
+            horizon_perf_format::Field::Net(net) => Some(net),
+            _ => None,
+        })
+        .unwrap();
+    net.players.truncate(rates.len());
+    assert_eq!(net.players.len(), rates.len());
+    for (player, &rate) in net.players.iter_mut().zip(rates) {
+        player.bytes_out.fill(rate * 5 * 1024);
+    }
+    let out = text(&fields, &SummaryOptions::default());
+    line_starting(&out, "net").to_owned()
+}
+
+#[test]
+fn per_player_summary_uses_nearest_rank_p50() {
+    let line = net_summary_for_rates(&[10, 20, 30, 40]);
+    assert!(
+        line.contains("per player out p50 20 KiB/s p95 40 KiB/s max 40 KiB/s [n:p4 max]"),
+        "{line}"
+    );
+}
+
+#[test]
+fn per_player_summary_p95_does_not_select_the_maximum_at_exact_rank() {
+    let mut rates: Vec<u64> = (1..=19).map(|i| i * 10).collect();
+    rates.push(1000);
+    let line = net_summary_for_rates(&rates);
+    assert!(
+        line.contains("per player out p50 100 KiB/s p95 190 KiB/s max 1000 KiB/s [n:p20 max]"),
+        "{line}"
+    );
+}
+
+#[test]
+fn per_player_summary_keeps_non_boundary_and_empty_controls() {
+    let three = net_summary_for_rates(&[10, 20, 30]);
+    assert!(
+        three.contains("per player out p50 20 KiB/s p95 30 KiB/s max 30 KiB/s"),
+        "{three}"
+    );
+    let one = net_summary_for_rates(&[10]);
+    assert!(
+        one.contains("per player out p50 10 KiB/s p95 10 KiB/s max 10 KiB/s"),
+        "{one}"
+    );
+    let empty = net_summary_for_rates(&[]);
+    assert!(!empty.contains("per player out"), "{empty}");
+}

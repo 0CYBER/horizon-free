@@ -334,9 +334,12 @@ fn rate(kib_s: f64) -> String {
     }
 }
 
-fn percentile(sorted: &[f64], q: f64) -> f64 {
-    let at = ((sorted.len() as f64 * q) as usize).min(sorted.len().saturating_sub(1));
-    sorted.get(at).copied().unwrap_or(0.0)
+fn percentile(sorted: &[f64], pct: usize) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = (pct * sorted.len()).div_ceil(100).clamp(1, sorted.len());
+    sorted[rank - 1]
 }
 
 fn net(view: &View, side: Side) -> Vec<Line> {
@@ -359,8 +362,8 @@ fn net(view: &View, side: Side) -> Vec<Line> {
         let sorted: Vec<f64> = ranked.iter().map(|r| r.0).collect();
         text.push_str(&format!(
             " · per player out p50 {} p95 {} max {} [{} max]",
-            rate(percentile(&sorted, 0.5)),
-            rate(percentile(&sorted, 0.95)),
+            rate(percentile(&sorted, 50)),
+            rate(percentile(&sorted, 95)),
             rate(max),
             ids::Id::new(ids::Kind::Player, format!("p{index}"))
         ));
