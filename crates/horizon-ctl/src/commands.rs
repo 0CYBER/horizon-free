@@ -983,6 +983,12 @@ pub fn line_for(c: &Cmd, args: &Value) -> Result<Vec<String>, String> {
                 ));
             }
         };
+        // The control socket is line-framed, so a line break in any value —
+        // free text and flag values included, which no single-word check
+        // below covers — would reach the game as a second command.
+        if text.contains(['\n', '\r', '\0']) {
+            return Err(format!("{} must not contain line breaks", p.name));
+        }
         match p.ty {
             // A boolean word is sent only for `true` (above): `"middle": "right"` must not
             // send `right`.
@@ -1240,6 +1246,38 @@ mod tests {
                 .unwrap_err()
                 .contains("seed")
         );
+    }
+
+    #[test]
+    fn mcp_values_cannot_inject_command_lines() {
+        // The control socket is line-framed: a line break inside a value
+        // would reach the game as a second command, and its reply would
+        // desync the next command's. Free text (`Rest`) and flag values
+        // are the ones no single-word check covers.
+        let chat = find("chat").unwrap();
+        assert_eq!(
+            line_for(chat, &json!({ "text": "hello everyone" })).unwrap(),
+            ["chat", "hello everyone"]
+        );
+        let place = find("place").unwrap();
+        assert_eq!(
+            line_for(
+                place,
+                &json!({ "x": 1, "y": 2, "z": 3, "item": "oak_planks" })
+            )
+            .unwrap(),
+            ["place", "1", "2", "3", "--item", "oak_planks"]
+        );
+        for bad in ["hi\nquit", "hi\rquit", "hi\r\nquit", "hi\0quit"] {
+            assert!(
+                line_for(chat, &json!({ "text": bad })).is_err(),
+                "chat text {bad:?}"
+            );
+            assert!(
+                line_for(place, &json!({ "x": 1, "y": 2, "z": 3, "item": bad })).is_err(),
+                "place --item {bad:?}"
+            );
+        }
     }
 
     #[test]

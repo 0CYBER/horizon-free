@@ -83,6 +83,14 @@ impl Client {
     }
     /// Send one line and read its JSON reply.
     fn send(&mut self, line: &str) -> Result<Value, Failure> {
+        // One line in, one reply out: an embedded break would be a second
+        // command whose reply desyncs the next one. Refuse before writing
+        // anything, so the connection stays usable.
+        if line.contains(['\n', '\r', '\0']) {
+            return Err(Failure::usage(
+                "a command must be one line, without line breaks",
+            ));
+        }
         writeln!(self.writer, "{line}").map_err(|e| Failure::unreachable(e.to_string()))?;
         let mut reply = String::new();
         let n = self.reader.read_line(&mut reply).map_err(|e| {
@@ -1238,6 +1246,25 @@ mod tests {
     fn without_api_the_game_is_not_asked_hello() {
         let (path, game) = fake_game("noapi", r#"{"ok":true}"#);
         let mut s = Session::new(path.clone(), Some(Duration::from_secs(5)));
+        s.game("state").unwrap();
+        drop(s);
+        assert_eq!(game.join().unwrap(), ["state"]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_line_break_never_reaches_the_game() {
+        // Defense in depth behind the MCP argument checks: whatever built
+        // the line (a script word, a path), an embedded break would be a
+        // second command on the line-framed socket.
+        let (path, game) = fake_game("inject", r#"{"ok":true}"#);
+        let mut s = Session::new(path.clone(), Some(Duration::from_secs(5)));
+        for line in ["chat hi\nquit", "chat hi\rquit", "chat hi\0quit"] {
+            let f = s.game(line).unwrap_err();
+            assert_eq!(f.status, USAGE, "{line:?}");
+        }
+        // Nothing was written, so the connection is still in sync.
         s.game("state").unwrap();
         drop(s);
         assert_eq!(game.join().unwrap(), ["state"]);
