@@ -4718,6 +4718,10 @@ impl OptionsUi {
         }
 
         if key == K::Escape {
+            // LanguageSelectScreen.onClose leaves the selection unconfirmed.
+            if self.page() == Page::Language {
+                self.language_choice = None;
+            }
             return self.back(s);
         }
 
@@ -9230,6 +9234,19 @@ mod tests {
         assert!(events.contains(&Event::Language("de_de".into())));
         assert!(events.contains(&Event::Close));
         assert_eq!(s.language, "de_de");
+    }
+
+    #[test]
+    fn escape_leaves_the_language_as_it_was() {
+        let atlas = HudAtlas::boot();
+        let mut ui = OptionsUi::default();
+        let mut s = Settings::default();
+        ui.open_at(false, Page::Language);
+        ui.language_choice = Some("de_de".into());
+        let events = ui.key(&mut s, &atlas, KeyCode::Escape, None);
+        assert!(events.contains(&Event::Close));
+        assert!(!events.iter().any(|e| matches!(e, Event::Language(_))));
+        assert_eq!(s.language, "en_us");
     }
 
     /// An Extras or PvP & HUD label wider than half a row takes the whole row, so every label
