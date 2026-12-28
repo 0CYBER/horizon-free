@@ -84,7 +84,7 @@ pub(super) struct Wardrobe {
 
 /// What a background trip to the service brings back.
 struct Trip {
-    /// The account it was started for: a reply for another one is not this page's.
+    /// The account it was started for.
     uuid: String,
     saved: Saved,
     /// The changes already waiting when it started, which its own sync takes care
@@ -365,7 +365,7 @@ fn title_case(id: &str) -> String {
 /// The service answered: the game learns whether the account owns a cosmetic, and what it keeps
 /// for Show my cosmetics is what the game's switch shows and what the game knows is confirmed,
 /// unless a newer wish still waits to be sent.
-fn tell_the_game(uuid: &str, saved: &Saved) {
+fn tell_the_game(uuid: &str, saved: &Saved, selected: bool) {
     let Some(me) = &saved.me else {
         return;
     };
@@ -384,8 +384,9 @@ fn tell_the_game(uuid: &str, saved: &Saved) {
     if let Err(e) = prefs::set_confirmed(&home, uuid, me.visible) {
         eprintln!("Horizon: the cosmetics confirmation is not saved: {e}");
     }
+    // The players share one switch: it shows the selected one's.
     let wish = Prefs::load(&home);
-    if wish.mine != me.visible {
+    if selected && wish.mine != me.visible {
         let switches = Prefs {
             mine: me.visible,
             ..wish
@@ -467,7 +468,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let (trip, skin) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(w) = this.wardrobe.as_mut() {
+                if let Some(w) = this.wardrobe_of(&trip.uuid) {
                     if !same_skin(&w.skin, &skin) {
                         w.skin = skin;
                     }
@@ -539,16 +540,45 @@ impl Launcher {
         self.accounts.selected().cloned()
     }
 
-    /// A trip came back: keep what it learnt, say how it went.
-    fn wardrobe_back(&mut self, trip: Trip, done: Option<String>) {
-        let Some(w) = self.wardrobe.as_mut() else {
-            return;
-        };
-        // The player switched accounts while it was away: its outfit is not this
-        // page's, and its changes were saved under its own account already.
-        if w.uuid != trip.uuid {
+    /// The page can stay open while another player is selected (the account menu, a sign-in or
+    /// sign-out, another window): show that player's outfit before anything is clicked. The
+    /// last player's is set aside with whatever is still on its way, so that a player has one
+    /// Wardrobe and one trip at a time.
+    fn follow_selected_player(&mut self) {
+        let selected = self.accounts.selected().map(|a| &a.uuid);
+        if self.wardrobe.as_ref().map(|w| &w.uuid) == selected {
             return;
         }
+        let kept = (self.wardrobes_aside.iter()).position(|w| Some(&w.uuid) == selected);
+        let kept = kept.map(|i| self.wardrobes_aside.swap_remove(i));
+        if let Some(mut last) = std::mem::replace(&mut self.wardrobe, kept) {
+            last.hover = None;
+            last.dragging = false;
+            self.wardrobes_aside.push(last);
+        }
+        self.wardrobe_reload = true;
+    }
+
+    /// The open Wardrobe, if it is still the selected player's.
+    fn selected_wardrobe(&mut self) -> Option<&mut Wardrobe> {
+        let selected = &self.accounts.selected()?.uuid;
+        self.wardrobe.as_mut().filter(|w| &w.uuid == selected)
+    }
+
+    /// `uuid`'s Wardrobe, open or set aside.
+    fn wardrobe_of(&mut self, uuid: &str) -> Option<&mut Wardrobe> {
+        (self.wardrobe.iter_mut())
+            .chain(&mut self.wardrobes_aside)
+            .find(|w| w.uuid == uuid)
+    }
+
+    /// A trip came back: keep what it learnt, say how it went.
+    fn wardrobe_back(&mut self, trip: Trip, done: Option<String>) {
+        // Selected on another page, its Wardrobe may still be set aside.
+        let selected = (self.accounts.selected()).is_some_and(|a| a.uuid == trip.uuid);
+        let Some(w) = self.wardrobe_of(&trip.uuid) else {
+            return;
+        };
         w.busy = false;
         if !trip.items.is_empty() {
             w.items = trip.items;
@@ -563,7 +593,7 @@ impl Launcher {
         }
         w.saved = saved;
         if trip.result.is_ok() {
-            tell_the_game(&w.uuid, &w.saved);
+            tell_the_game(&w.uuid, &w.saved, selected);
         }
         w.status = match trip.result {
             Ok(()) => Status::Ready,
@@ -595,7 +625,7 @@ impl Launcher {
     /// here and on disk, then on the service.
     fn wardrobe_change(&mut self, change: Change, cx: &mut Context<Self>) {
         let lang = game_language();
-        let Some(w) = self.wardrobe.as_mut() else {
+        let Some(w) = self.selected_wardrobe() else {
             return;
         };
         let done: String = match &change {
@@ -658,7 +688,7 @@ impl Launcher {
                 saved,
                 started_with,
                 items: HashMap::new(),
-                session: None,
+                session: result.is_ok().then_some(session),
                 result,
             }
         });
@@ -668,7 +698,7 @@ impl Launcher {
     /// "Claim for free" (only where `Claim::here`: the service says Paddle doesn't sell where the
     /// player is): the founder set at once, through the session proved with Mojang.
     fn wardrobe_claim(&mut self, cx: &mut Context<Self>) {
-        let Some(w) = self.wardrobe.as_mut() else {
+        let Some(w) = self.selected_wardrobe() else {
             return;
         };
         if w.busy {
@@ -706,7 +736,7 @@ impl Launcher {
                 saved,
                 started_with,
                 items: HashMap::new(),
-                session: None,
+                session: result.is_ok().then_some(session),
                 // The page itself still stands when the service refuses: say why instead.
                 result: result.or_else(|e| if e.retry_later() { Err(e) } else { Ok(()) }),
             };
@@ -875,6 +905,7 @@ impl Launcher {
             self.shop.preview();
         }
         self.accounts.accounts.push(account.clone());
+        self.accounts.selected = Some(account.uuid.clone());
         self.owner = Some(true);
         self.wardrobe = Some(Wardrobe {
             uuid: account.uuid.clone(),
@@ -946,6 +977,7 @@ impl Launcher {
 
     pub(super) fn wardrobe_page(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        self.follow_selected_player();
         let signed_out = self.wardrobe.is_none() && self.wardrobe_account().is_none();
         let reload = std::mem::take(&mut self.wardrobe_reload);
         if !signed_out && (reload || self.wardrobe.is_none()) {
@@ -1507,7 +1539,8 @@ impl Launcher {
             return disabled(b);
         }
         b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.open_wardrobe(cx);
+            // The next draw asks again, for the player selected by then.
+            this.wardrobe_reload = true;
             cx.notify();
         }))
     }
@@ -1635,5 +1668,249 @@ mod tests {
         let mut pet = worn_ids(&equipped, Some(&("shoulder", Some("moth".to_owned()))));
         pet.sort();
         assert_eq!(pet, ["moth", "pack", "visor"]);
+    }
+
+    const A: &str = "0123456789abcdef0123456789abcdef";
+    const B: &str = "fedcba9876543210fedcba9876543210";
+
+    /// A cosmetics service that is down for refreshes, but takes the visibility switch and a
+    /// claim; it keeps the bodies it was sent.
+    fn cosmetics_service() -> Arc<std::sync::Mutex<Vec<String>>> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::env::set_var(
+            "HORIZON_COSMETICS_API",
+            format!("http://{}", listener.local_addr().unwrap()),
+        );
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = sent.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut head, mut length) = (String::new(), 0);
+                while reader.read_line(&mut head).unwrap() > 2 {}
+                for line in head.to_ascii_lowercase().lines() {
+                    if let Some(n) = line.strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let claimed = head.starts_with("POST /v1/claim ");
+                let (status, answer) = if claimed || head.starts_with("PUT /v1/visible ") {
+                    let asked: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    log.lock().unwrap().push(String::from_utf8(body).unwrap());
+                    let me = serde_json::json!({
+                        "uuid": A, "name": "A", "owned": [], "equipped": {}, "visible": asked["visible"].as_bool().unwrap_or(true),
+                        "claim": {"state": "open", "items": [], "starts_at": null, "ends_at": null,
+                                  "claimed": claimed},
+                    });
+                    (200, me.to_string())
+                } else {
+                    (503, r#"{"error":"down"}"#.to_owned())
+                };
+                let length = answer.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                     Content-Length: {length}\r\nConnection: close\r\n\r\n{answer}"
+                );
+            }
+        });
+        sent
+    }
+
+    /// Runs `test` in a child process with two players signed in (the launcher's homes are
+    /// process-global). None in the parent.
+    fn two_players(test: &str) -> Option<Arc<std::sync::Mutex<Vec<String>>>> {
+        const CHILD: &str = "HORIZON_WARDROBE_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let test = format!("wardrobe_page::tests::{test}");
+            crate::launcher_messages::tests::run_status_test(&test, CHILD, "A");
+            return None;
+        }
+        let player = |uuid, name| serde_json::json!({"uuid": uuid, "name": name, "skin": null, "cape": null});
+        let accounts =
+            serde_json::json!({"accounts": [player(A, "A"), player(B, "B")], "selected": A});
+        std::fs::write(
+            backend::data_dir().join("accounts.json"),
+            accounts.to_string(),
+        )
+        .unwrap();
+        Some(cosmetics_service())
+    }
+
+    fn bare(slot: &str) -> Change {
+        Change::Equip {
+            slot: slot.into(),
+            item: None,
+        }
+    }
+
+    fn waiting(uuid: &str) -> Vec<Change> {
+        Saved::load(&dir(), uuid).pending
+    }
+
+    #[gpui::test]
+    fn each_players_changes_stay_theirs_while_replies_are_late(cx: &mut gpui::TestAppContext) {
+        if two_players("each_players_changes_stay_theirs_while_replies_are_late").is_none() {
+            return;
+        }
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        // Nothing the pages ask for is answered until the end.
+        launcher.update(cx, |this, cx| {
+            let _ = this.wardrobe_page(cx);
+            this.wardrobe_change(bare("head"), cx);
+            this.play_as(B);
+            let _ = this.wardrobe_page(cx);
+            this.wardrobe_change(bare("back"), cx);
+            // Another window, or a sign-in, selects A again; the Shop is open.
+            let mut accounts = Accounts::load();
+            accounts.play_as(A).unwrap();
+            accounts.save().unwrap();
+            this.accounts = accounts;
+            let _ = this.shop_page(cx);
+            this.wardrobe_change(bare("torso"), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), [bare("head"), bare("torso")]);
+        assert_eq!(waiting(B), [bare("back")]);
+        launcher.update(cx, |this, _| {
+            let w = this.wardrobe.as_ref().unwrap();
+            assert_eq!(w.uuid, A);
+            assert_eq!(w.saved.pending, [bare("head"), bare("torso")]);
+            assert!(!w.busy);
+        });
+    }
+
+    #[gpui::test]
+    fn changes_after_the_first_are_sent_too(cx: &mut gpui::TestAppContext) {
+        let Some(sent) = two_players("changes_after_the_first_are_sent_too") else {
+            return;
+        };
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| drop(this.wardrobe_page(cx)));
+        cx.run_until_parked();
+        launcher.update(cx, |this, _| {
+            let w = this.wardrobe.as_mut().unwrap();
+            w.session = Some(Arc::new(Session::preview(A, "A")));
+        });
+        for on in [false, true] {
+            launcher.update(cx, |this, cx| this.wardrobe_change(Change::Visible(on), cx));
+            cx.run_until_parked();
+            assert_eq!(waiting(A), []);
+        }
+        // A switch while the third is on its way: it was sent, so it doesn't wait again.
+        launcher.update(cx, |this, cx| {
+            this.wardrobe_change(Change::Visible(false), cx);
+            this.play_as(B);
+            let _ = this.wardrobe_page(cx);
+        });
+        assert_eq!(prefs::confirmed(&backend::game_home(), A), Some(true));
+        cx.run_until_parked();
+        assert_eq!(prefs::confirmed(&backend::game_home(), A), Some(false));
+        assert_eq!(waiting(A), []);
+        assert_eq!(waiting(B), []);
+        // A is selected again on another page before its fourth answer: the shared switch, which
+        // B's own answer turned off meanwhile, is A's again.
+        launcher.update(cx, |this, cx| {
+            this.play_as(A);
+            let _ = this.wardrobe_page(cx);
+        });
+        cx.run_until_parked();
+        let home = backend::game_home();
+        launcher.update(cx, |this, cx| {
+            this.wardrobe_change(Change::Visible(true), cx);
+            this.play_as(B);
+            let _ = this.wardrobe_page(cx);
+            let switches = Prefs {
+                mine: false,
+                ..Prefs::load(&home)
+            };
+            switches.save(&home).unwrap();
+            this.play_as(A);
+        });
+        cx.run_until_parked();
+        assert_eq!(prefs::confirmed(&home, A), Some(true));
+        assert!(Prefs::load(&home).mine);
+        let sent = sent.lock().unwrap();
+        let visible: Vec<serde_json::Value> = sent
+            .iter()
+            .map(|b| serde_json::from_str(b).unwrap())
+            .collect();
+        let visible: Vec<_> = visible.iter().map(|v| v["visible"].as_bool()).collect();
+        assert_eq!(visible, [Some(false), Some(true), Some(false), Some(true)]);
+    }
+
+    fn sign_in(launcher: &mut Launcher) {
+        let w = launcher.wardrobe.as_mut().unwrap();
+        w.session = Some(Arc::new(Session::preview(&w.uuid, "A")));
+    }
+
+    #[gpui::test]
+    fn a_late_reply_counts_after_switching_away_and_back(cx: &mut gpui::TestAppContext) {
+        let Some(sent) = two_players("a_late_reply_counts_after_switching_away_and_back") else {
+            return;
+        };
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| drop(this.wardrobe_page(cx)));
+        cx.run_until_parked();
+        let away_and_back = |this: &mut Launcher, cx: &mut Context<Launcher>| {
+            for uuid in [B, A] {
+                this.play_as(uuid);
+                let _ = this.wardrobe_page(cx);
+            }
+            // The same Wardrobe is back, with its request still running: no second one starts.
+            let w = this.wardrobe.as_ref().unwrap();
+            assert!(w.busy && w.session.is_some());
+        };
+        launcher.update(cx, |this, cx| {
+            sign_in(this);
+            this.wardrobe_change(Change::Visible(false), cx);
+            away_and_back(this, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), []);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        launcher.update(cx, |this, cx| {
+            assert!(this.wardrobe.as_ref().unwrap().session.is_some());
+            this.wardrobe_claim(cx);
+            away_and_back(this, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(sent.lock().unwrap().len(), 2);
+        let claimed = |saved: &Saved| saved.me.as_ref().unwrap().claim.claimed;
+        assert_eq!(claimed(&Saved::load(&dir(), A)), Some(true));
+        launcher.update(cx, |this, _| {
+            assert_eq!(claimed(&this.wardrobe.as_ref().unwrap().saved), Some(true));
+        });
+    }
+
+    #[gpui::test]
+    fn nothing_is_sent_for_a_player_who_signed_out(cx: &mut gpui::TestAppContext) {
+        let Some(sent) = two_players("nothing_is_sent_for_a_player_who_signed_out") else {
+            return;
+        };
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| drop(this.wardrobe_page(cx)));
+        cx.run_until_parked();
+        launcher.update(cx, |this, cx| {
+            sign_in(this);
+            this.wardrobe_change(Change::Visible(false), cx);
+            this.accounts = Accounts::default();
+        });
+        cx.run_until_parked();
+        // The page may not have been drawn since.
+        launcher.update(cx, |this, cx| {
+            this.wardrobe_change(Change::Visible(true), cx);
+            this.wardrobe_claim(cx);
+            let _ = this.wardrobe_page(cx);
+            assert!(this.wardrobe.is_none());
+            this.wardrobe_change(Change::Visible(true), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert_eq!(waiting(A), []);
     }
 }

@@ -239,6 +239,7 @@ impl Launcher {
             look: horizon_theme::glass::Glass::default_look(),
             menu_closed_at: None,
             wardrobe: None,
+            wardrobes_aside: Vec::new(),
             wardrobe_marks: Default::default(),
             wardrobe_reload: false,
             shop: Default::default(),

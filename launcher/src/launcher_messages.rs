@@ -1128,7 +1128,7 @@ fn measures(disk: &[(String, u64)], installed: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[test]
     fn a_disk_measurement_of_an_earlier_installed_list_is_dropped() {
         let of = |tags: &[&str]| tags.iter().map(|t| (t.to_string(), 7)).collect::<Vec<_>>();
@@ -1173,7 +1173,7 @@ mod tests {
 
     /// Runs one window-level status test in a child process: the launcher's homes and page
     /// environment are process-global, and the specimen page skips startup threads.
-    fn run_status_test(test: &str, marker: &str, initial_name: &str) {
+    pub(crate) fn run_status_test(test: &str, marker: &str, initial_name: &str) {
         let root = tempfile::tempdir().unwrap();
         let launcher_home = root.path().join("launcher");
         write_accounts(&launcher_home, initial_name);
