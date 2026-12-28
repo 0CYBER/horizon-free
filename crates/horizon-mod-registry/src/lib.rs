@@ -818,11 +818,14 @@ async fn receive(
                 images.add(&part, &name, bytes).map_err(bad)?;
             }
             Some("entry") => {
-                let text = field.text().await.map_err(torn)?;
-                if text.len() > MAX_FORM {
-                    return Err(bad("the page's text is too long"));
+                let mut text = Vec::new();
+                while let Some(chunk) = field.chunk().await.map_err(torn)? {
+                    if text.len() + chunk.len() > MAX_FORM {
+                        return Err(bad("the page's text is too long"));
+                    }
+                    text.extend_from_slice(&chunk);
                 }
-                form = Some(serde_json::from_str::<Form>(&text).map_err(|e| bad(e.to_string()))?);
+                form = Some(serde_json::from_slice::<Form>(&text).map_err(|e| bad(e.to_string()))?);
             }
             Some("file") => {
                 let path = dir.join("upload");

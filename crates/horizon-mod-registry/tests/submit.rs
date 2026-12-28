@@ -776,6 +776,56 @@ async fn what_the_form_refuses() {
     );
 }
 
+/// The page's text is refused where it passes its limit, not once all of it is held: an upload
+/// that breaks off after that point would otherwise be told only that it broke off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_text_over_the_limit_is_refused_where_it_passes_it() {
+    use std::io::{Read, Write};
+    let (mut client, mock) = setup().await;
+    let csrf = client.sign_in().await;
+    let cookie = client.cookie_header();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, client.app).await.unwrap() });
+    // How an upload whose text is `size` spaces is answered, sent as a slow line would.
+    let submit = |size: usize, end: &'static str| {
+        let (csrf, cookie) = (csrf.clone(), cookie.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut body =
+                b"--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n".to_vec();
+            body.resize(body.len() + size, b' ');
+            body.extend_from_slice(end.as_bytes());
+            let mut stream = std::net::TcpStream::connect(at).unwrap();
+            write!(
+                stream,
+                "POST /api/mods/submit HTTP/1.1\r\nHost: x\r\nConnection: close\r\nOrigin: {PUBLIC}\r\nCookie: {cookie}\r\nX-Csrf-Token: {csrf}\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            for part in body.chunks(8 << 10) {
+                stream.write_all(part).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        })
+    };
+    let too_long = "the page's text is too long";
+    for (size, end, expected) in [
+        (64 << 10, "\r\n--x--\r\n", "EOF while parsing"),
+        ((64 << 10) + 1, "\r\n--x--\r\n", too_long),
+        (64 << 10, "", "incomplete data"),
+        (512 << 10, "", too_long),
+    ] {
+        let answer = submit(size, end).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400"), "{size}: {answer}");
+        assert!(answer.contains(expected), "{size}: {answer}");
+    }
+    let m = mock.lock().unwrap();
+    assert!(m.assets.is_empty() && m.pulls.is_empty());
+}
+
 /// The origin gate in front of a submission, before the sign-in and the
 /// form: how the answer to a request from `origin`.
 /// The mod's file with a symlink beside its files: refused before any kind's
