@@ -371,7 +371,9 @@ class LangFile:
             return
         try:
             data = json.loads(body)
-        except json.JSONDecodeError as error:
+        except (ValueError, RecursionError) as error:
+            # JSONDecodeError is a ValueError; a huge number is refused with a plain
+            # ValueError and deep nesting with RecursionError, and both are corrupt here.
             self.problem = f"not JSON: {error}"
             return
         if not isinstance(data, dict) or not all(

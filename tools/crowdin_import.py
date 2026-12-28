@@ -21,7 +21,13 @@ reported, and so is one with a control character (`lang_coverage.stray_controls`
 the English sentence itself (Crowdin fills an untranslated string with its source unless the export skips it).
 Either way the language keeps the text it had. An export that is not a flat map of key to text, is
 larger than MAX_EXPORT_BYTES or holds a string longer than MAX_TEXT_CHARS fails the run, naming the
-language, before anything is written.
+language, before anything is written. So does an export folder that does not exist, holds a file
+that is not a `<locale>.json` export, or (for `--approved`) names a language `--translations`
+does not: a partial export must never look like proofreads withdrawn in bulk (a language the
+approved folder omits withdraws its marks only within `withdrawal_cap`). A lang file that exists but
+does not parse fails the run too, rather than being overwritten from an empty reading of it, and
+the writes themselves are staged beside their targets and renamed into place only once every one
+of them is ready.
 
 `--scope launcher` runs the same sync over the launcher catalog (`launcher/lang`, source
 `en.json`, record `tools/lang_review/launcher`), with the launcher's `{hole}` rules instead
@@ -35,7 +41,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 try:  # imported as `tools.crowdin_import` by the tests, run as a script by the workflow
@@ -334,7 +342,9 @@ class ExportError(Exception):
 
 
 class InventoryError(ExportError):
-    """An export folder whose files do not name one known language each."""
+    """An input the import cannot trust as a whole: an export folder that is missing, holds an
+    unexpected file or names a language the other folder does not, or a lang file that exists
+    but does not parse. Like ExportError, the run stops writing nothing."""
 
     def __init__(self, problem: str):
         Exception.__init__(self, problem)
@@ -412,11 +422,24 @@ def read_export(code: str, path: Path, wanted: set[str]) -> dict[str, str]:
 
 def inventory(folder: Path, table: dict[str, str],
               excluded: frozenset[str] = frozenset()) -> dict[str, Path]:
-    """The export files in `folder` by the game's code, or InventoryError when a file names no
-    language the table knows or two files name the same one."""
+    """The export files in `folder` by the game's code, or InventoryError when the folder does not
+    exist, holds anything but `<locale>.json` files (`fr_FR.JSON`, a `.json.bak`: a `*.json` glob
+    would silently skip both), a file names no language the table knows, or two files name the
+    same one. A missing folder is never an empty export: read as one, a `--approved` path that
+    was never downloaded would withdraw every proofread mark."""
+    if not folder.is_dir():
+        raise InventoryError(f"{folder}: export folder does not exist; nothing was downloaded "
+                             "there, or the path is wrong")
     found: dict[str, Path] = {}
-    unmapped, twice = [], []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    unmapped, twice, unexpected = [], [], []
+    try:
+        paths = sorted(folder.iterdir())
+    except OSError as error:  # exists, but cannot be listed: as untrustworthy as missing
+        raise InventoryError(f"{folder}: cannot list the export folder: {error}") from None
+    for path in paths:
+        if not path.is_file() or path.suffix != ".json":
+            unexpected.append(f"{folder.name}/{path.name}")
+            continue
         if key(path.stem) in excluded:
             print(f"{folder.name}/{path.name}: no local catalog in this scope; skipped", file=sys.stderr)
             continue
@@ -428,6 +451,9 @@ def inventory(folder: Path, table: dict[str, str],
         else:
             found[code] = path
     problems = []
+    if unexpected:
+        problems.append(f"not a Crowdin export file: {', '.join(unexpected)} — an export folder "
+                        "holds one <locale>.json per language and nothing else")
     if unmapped:
         problems.append(f"not a Crowdin language this table knows: {', '.join(unmapped)} — add it "
                         "to LOCALES in tools/crowdin_import.py and run again")
@@ -478,39 +504,112 @@ def merge(existing: dict[str, str], incoming: dict[str, str],
 
 
 def read_keys(path: Path) -> list[str]:
-    """The keys the sync recorded in one language last run (a missing or broken file means none)."""
+    """The keys the sync recorded in one language last run. A missing file is a first sync and
+    means none; a file that exists but cannot be read, does not parse or is not a list of keys
+    is InventoryError — read as none, it would leave every withdrawn approval's mark in place."""
+    if not os.path.lexists(path):
+        return []
     try:
         keys = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    return [key for key in keys if isinstance(key, str)] if isinstance(keys, list) else []
+    except (OSError, ValueError, RecursionError) as error:
+        raise InventoryError(f"{path}: cannot read the sync record: {error}; "
+                             "refusing to guess which marks it owns") from None
+    if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+        raise InventoryError(f"{path}: the sync record is not a list of keys; "
+                             "refusing to guess which marks it owns")
+    return keys
 
 
-def write_keys(path: Path, keys: list[str]) -> None:
-    if keys:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((json.dumps(keys, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-    elif path.exists():
-        path.unlink()
+def keys_bytes(keys: list[str]) -> bytes | None:
+    """The recorded proofread keys, or None for no file at all when there are none."""
+    if not keys:
+        return None
+    return (json.dumps(keys, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def write_record(path: Path, entries: dict[str, str], order: list[str]) -> None:
-    """The record in the lang file's order, one entry per line; no file when nothing is checked."""
+def record_bytes(entries: dict[str, str], order: list[str]) -> bytes | None:
+    """The record in the lang file's order, one entry per line; None (no file) when nothing is
+    checked."""
     ordered = {name: entries[name] for name in order if name in entries}
-    if ordered:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((json.dumps(ordered, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-    elif path.exists():
-        path.unlink()
+    if not ordered:
+        return None
+    return (json.dumps(ordered, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def translations(path: Path) -> dict[str, str]:
-    """What a lang file holds, nothing when there is none yet. Stops on one that can't be read: taken as empty, it
-    would be written over, or seed the project with nothing."""
-    file = lang_coverage.LangFile(path)
-    if file.problem and not file.entries and path.exists():
-        raise SystemExit(f"{path}: {file.problem}")
-    return file.entries
+def write_all(writes: list[tuple[Path, bytes | None]]) -> None:
+    """Every planned write (None deletes the file), staged as a temp file beside its target and
+    renamed into place with `os.replace` only once all of them are staged: a failure while
+    staging — a full disk, a folder that cannot be created — leaves the tree as it was instead
+    of half-synced, and no reader ever sees a lang file mid-write. A failure while committing
+    (a replace, or a deletion after the replaces) restores every target already changed from
+    the bytes it had, so that cannot leave a half-synced tree either."""
+    staged: list[tuple[Path, Path]] = []
+    changed: list[Path] = []
+    originals: dict[Path, tuple[bytes, int] | None] = {}
+    try:
+        for path, data in writes:
+            if data is None:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.",
+                                            suffix=".tmp")
+            temporary = Path(name)
+            staged.append((temporary, path))
+            with os.fdopen(handle, "wb") as file:
+                file.write(data)
+            # mkstemp makes the temp file owner-only; the file it replaces keeps its own mode.
+            os.chmod(temporary, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        # What each target holds now, before the first change, so a later failure can put it
+        # back. These are lang files and records, small enough to hold.
+        for path, _ in writes:
+            if path not in originals:
+                originals[path] = ((path.read_bytes(), path.stat().st_mode & 0o777)
+                                   if path.is_file() else None)
+        for temporary, path in staged:
+            os.replace(temporary, path)
+            changed.append(path)
+        for path, data in writes:
+            if data is None and path.exists():
+                path.unlink()
+                changed.append(path)
+    except BaseException:
+        for path in reversed(changed):
+            try:
+                original = originals[path]
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    data, mode = original
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.",
+                                                    suffix=".tmp")
+                    temporary = Path(name)
+                    try:
+                        with os.fdopen(handle, "wb") as file:
+                            file.write(data)
+                        os.chmod(temporary, mode)
+                        os.replace(temporary, path)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+            except OSError:
+                pass  # best effort: the failure that brought us here is the one reported
+        raise
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
+
+
+def existing_entries(target: Path) -> dict[str, str]:
+    """The entries of a lang file that is already there. A file that does not exist yet is a
+    language with nothing written; a file that exists but does not parse is InventoryError —
+    read through `.entries` alone it looks empty, and the sync would overwrite it, losing every
+    hand-kept key the export does not carry."""
+    if not os.path.lexists(target):
+        return {}
+    current = lang_coverage.LangFile(target)
+    if current.problem:
+        raise InventoryError(f"{target}: {current.problem}; refusing to overwrite it")
+    return current.entries
 
 
 def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
@@ -518,8 +617,20 @@ def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str]
                   launcher: bool = False) -> dict:
     """One language: its exported text into `lang/<code>.json`, its proofread keys into the record.
     `proofread` is None when Crowdin exported no approved file for it."""
+    row, writes = plan_language(code, exported, proofread, lang, review, english,
+                                launcher=launcher)
+    if write:
+        write_all(writes)
+    return row
+
+
+def plan_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
+                  lang: Path, review: Path, english: dict[str, str],
+                  launcher: bool = False) -> tuple[dict, list[tuple[Path, bytes | None]]]:
+    """One language worked out without writing: its row, and the writes `write_all` would make.
+    `sync` plans every language before writing any of them."""
     target = lang / f"{code}.json"
-    existing = translations(target)
+    existing = existing_entries(target)
     incoming: dict[str, str] = {}
     dropped: list[str] = []
     plain = set() if launcher else lang_coverage.unformattable()
@@ -546,18 +657,20 @@ def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str]
     record = review / f"{code}.json"
     state = review.parent / ("crowdin-launcher" if launcher else "crowdin") / f"{code}.json"
     ours = set(read_keys(state))
-    before = lang_coverage.reviewed(record)
-    if write:
-        # Bytes, not text: `write_text` would translate the "\n" of a CRLF file into a second "\r".
-        target.write_bytes(render(merged, newline_of(target)).encode("utf-8"))
-        # The record is rewritten for the keys the sync wrote last time, so a withdrawn approval
-        # takes its mark back, and left alone for every entry a person put there by hand.
-        kept = {name: text for name, text in before.items()
-                if name not in ours and merged.get(name) == text}
-        kept.update({name: merged[name] for name in checked})
-        write_record(record, kept, list(merged))
-        write_keys(state, checked)
-    return {
+    try:
+        before = lang_coverage.reviewed(record)
+    except ValueError as error:  # a record that exists but does not parse, as a lang file above
+        raise InventoryError(f"{error}; refusing to overwrite it") from None
+    # The record is rewritten for the keys the sync wrote last time, so a withdrawn approval
+    # takes its mark back, and left alone for every entry a person put there by hand.
+    kept = {name: text for name, text in before.items()
+            if name not in ours and merged.get(name) == text}
+    kept.update({name: merged[name] for name in checked})
+    # Bytes, not text: `write_text` would translate the "\n" of a CRLF file into a second "\r".
+    writes = [(target, render(merged, newline_of(target)).encode("utf-8")),
+              (record, record_bytes(kept, list(merged))),
+              (state, keys_bytes(checked))]
+    row = {
         "code": code,
         "keys": len(existing),
         "written": len(merged),
@@ -569,6 +682,7 @@ def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str]
         "recorded": len(ours),
         "withdrawn": sorted(ours - set(checked)),
     }
+    return row, writes
 
 
 # The most review marks one run may take back in a language, of those the sync recorded: this many,
@@ -589,26 +703,39 @@ class WithdrawalError(InventoryError):
 def sync(translations: Path, approved: Path, lang: Path = LANG, review: Path = REVIEW,
          write: bool = True, allow_withdrawals: bool = False,
          launcher: bool = False) -> list[dict]:
-    """Every exported language under `translations`. Both folders' files are mapped, every export
-    read and checked, and every language worked out before the first one is written: a broken export
-    (ExportError) or one that would take back more marks than `withdrawal_cap` allows
-    (WithdrawalError, unless `allow_withdrawals`) stops the run with the repository as it was."""
+    """Every exported language under `translations`. Both folders must exist and are mapped, every
+    export read and checked, and every language worked out before the first one is written: a
+    broken export (ExportError), a proofread language the translations export does not carry, or
+    one that would take back more marks than `withdrawal_cap` allows (WithdrawalError, unless
+    `allow_withdrawals`) stops the run with the repository as it was. The writes then go through
+    `write_all`, so a failure staging them cannot leave a half-synced tree either."""
     table = index(LAUNCHER_LOCALES if launcher else None)
     english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
     english_file = lang_coverage.LangFile(lang / english_name)
     if english_file.problem:
-        raise SystemExit(f"{lang / english_name}: {english_file.problem}")
+        raise InventoryError(f"{lang / english_name}: {english_file.problem}")
     english = english_file.entries
     excluded = LAUNCHER_EXCLUDED_EXPORTS if launcher else PROJECT_ONLY_EXPORTS
     exported = inventory(translations, table, excluded)
     proofread = inventory(approved, table, excluded)
-    # Every file in both folders, a proofread one without a translations file included.
+    # Every file in both folders is read and checked first, a proofread one without a
+    # translations file included, so a broken export is named as broken either way.
     wanted = set(english)
     exports = {code: read_export(code, path, wanted) for code, path in sorted(exported.items())}
     checked = {code: read_export(code, path, wanted) for code, path in sorted(proofread.items())}
-    rows = [sync_language(code, entries, checked.get(code), lang, review, english, write=False,
-                          launcher=launcher)
-            for code, entries in exports.items()]
+    # A proofread language with no translations file is one export of the project disagreeing
+    # with the other — a partial download, not a language to skip in silence. The other way
+    # round is ordinary: Crowdin writes no approved file for a language nothing is proofread
+    # in, and `withdrawal_cap` is what keeps that from withdrawing marks in bulk.
+    unexported = sorted(set(proofread) - set(exported))
+    if unexported:
+        raise InventoryError(
+            f"{approved.name}: proofread export carries {', '.join(unexported)}, which "
+            f"{translations.name} does not; an incomplete translations export?")
+    planned = [plan_language(code, entries, checked.get(code), lang, review, english,
+                             launcher=launcher)
+               for code, entries in exports.items()]
+    rows = [row for row, _ in planned]
     over = [row for row in rows if len(row["withdrawn"]) > withdrawal_cap(row["recorded"])]
     if over and not allow_withdrawals:
         raise WithdrawalError("\n".join(
@@ -616,11 +743,9 @@ def sync(translations: Path, approved: Path, lang: Path = LANG, review: Path = R
             f"{row['recorded']} proofread marks, more than the {withdrawal_cap(row['recorded'])} one "
             f"run may; an incomplete approved export? Run by hand with allow_withdrawals if the "
             f"approvals really were withdrawn" for row in over))
-    if not write:
-        return rows
-    return [sync_language(code, entries, checked.get(code), lang, review, english, write=True,
-                          launcher=launcher)
-            for code, entries in exports.items()]
+    if write:
+        write_all([planned_write for _, writes in planned for planned_write in writes])
+    return rows
 
 
 def stage(lang: Path, folder: Path, write: bool = True,
@@ -636,39 +761,46 @@ def stage(lang: Path, folder: Path, write: bool = True,
     english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
     source = lang_coverage.LangFile(lang / english_name)
     if source.problem:
-        raise SystemExit(f"{lang / english_name}: {source.problem}")
+        raise InventoryError(f"{lang / english_name}: {source.problem}")
     english = source.entries
     rows: list[dict] = []
-    staged: dict[str, bytes] = {}
     hand_kept: list[str] = []
+    writes: list[tuple[Path, bytes | None]] = []
     for path in sorted(lang.glob("*.json")):
         code = path.stem
         if code == Path(english_name).stem:
             continue
-        if code not in locales:
+        if code in NOT_IN_CROWDIN:
             hand_kept.append(code)  # `lmo`, `szl`: no Crowdin language to upload them to
             continue
-        entries = translations(path)
+        if code not in locales:
+            # As `check` has it: a lang file nobody has placed must not seed nothing in silence.
+            raise InventoryError(f"no Crowdin language for lang file {code}: add it to "
+                                 "tools/crowdin_import.py")
+        entries = existing_entries(path)
         # Keys the source no longer (or never) had cannot seed the project.
         entries = {name: text for name, text in entries.items() if name in english}
         name = locales[code][0].replace("-", "_") + ".json"
-        staged[name] = render(entries, "\n").encode("utf-8")
+        writes.append((folder / name, render(entries, "\n").encode("utf-8")))
         rows.append({"code": code, "file": name, "keys": len(entries)})
-    if write and staged:
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, body in staged.items():
-            (folder / name).write_bytes(body)
+    if write:
+        write_all(writes)
     return rows, hand_kept
 
 
 def check(lang: Path = LANG, launcher: bool = False) -> list[str]:
     """The table and the lang folder against each other: both directions have to line up."""
     locales = LAUNCHER_LOCALES if launcher else LOCALES
-    english_stem = Path(LAUNCHER_ENGLISH if launcher else GAME_ENGLISH).stem
-    problems = [f"no Crowdin language for lang file {path.stem}: add it to tools/crowdin_import.py"
-                for path in sorted(lang.glob("*.json"))
-                if path.stem != english_stem and path.stem not in locales
-                and path.stem not in NOT_IN_CROWDIN]
+    english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
+    english_stem = Path(english_name).stem
+    # The source itself first: without it every other file lines up against nothing, and a
+    # missing or corrupt `en_us.json` used to pass this check in silence.
+    source = lang_coverage.LangFile(lang / english_name)
+    problems = [f"{english_name}: {source.problem}"] if source.problem else []
+    problems += [f"no Crowdin language for lang file {path.stem}: add it to tools/crowdin_import.py"
+                 for path in sorted(lang.glob("*.json"))
+                 if path.stem != english_stem and path.stem not in locales
+                 and path.stem not in NOT_IN_CROWDIN]
     problems += [f"lang file missing for Crowdin language {code}: {names[0]}"
                  for code, names in sorted(locales.items())
                  if not (lang / f"{code}.json").exists()]
@@ -708,7 +840,12 @@ def main(argv: list[str] | None = None) -> int:
     stage_dir = arguments.stage_dir or (ROOT / "l10n/launcher" if launcher else ROOT / "l10n/game")
 
     if arguments.stage:
-        rows, hand_kept = stage(lang, stage_dir, write=not arguments.dry_run, launcher=launcher)
+        try:
+            rows, hand_kept = stage(lang, stage_dir, write=not arguments.dry_run,
+                                    launcher=launcher)
+        except ExportError as error:
+            print(f"{error}; nothing was written", file=sys.stderr)
+            return 1
         print(f"  {'code':<10}{'keys':>6}  file")
         for row in rows:
             print(f"  {row['code']:<10}{row['keys']:>6}  {row['file']}")
@@ -725,10 +862,6 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(list(lang.glob('*.json'))) - 1} lang files, "
               f"hand-kept: {kept}, {len(problems)} problems")
         return 1 if problems else 0
-
-    if not translations.is_dir():
-        print(f"{translations} does not exist: nothing to import", file=sys.stderr)
-        return 1
 
     try:
         rows = sync(translations, approved, lang, review,
