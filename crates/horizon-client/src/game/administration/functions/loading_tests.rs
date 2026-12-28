@@ -369,6 +369,7 @@ mod broken_mod_files {
         };
         let (_, skipped) = registry_graph::check(
             &stack.selected_packs(),
+            None,
             Default::default(),
             &LoadConditions::new([]),
             &mod_data,
@@ -406,6 +407,7 @@ mod broken_mod_files {
             };
             let (_, skipped) = registry_graph::check(
                 &stack.selected_packs(),
+                None,
                 Default::default(),
                 &LoadConditions::new([]),
                 &mod_data,

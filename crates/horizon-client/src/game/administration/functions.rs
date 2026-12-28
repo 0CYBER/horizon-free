@@ -4,6 +4,7 @@
 mod loading;
 #[path = "functions/registry_graph.rs"]
 mod registry_graph;
+pub(super) use registry_graph::PreparedFiles;
 #[path = "functions/slot_sources.rs"]
 mod slot_sources;
 
@@ -298,6 +299,8 @@ pub(super) struct PackStack {
     skipped_recipes: std::sync::OnceLock<SkippedRecipes>,
     /// The same for the mods' loot tables, predicates, advancements and the like.
     skipped_files: std::sync::OnceLock<registry_graph::SkippedFiles>,
+    /// The registries' files of the built-in pack, when they were read ahead (loading.rs).
+    prepared: std::sync::Mutex<Option<PreparedFiles>>,
 }
 impl PackStack {
     /// The enabled packs in `enabled` (the selected) order, later overriding
@@ -424,6 +427,7 @@ pub(super) fn pack_stack_with(
         tags: Default::default(),
         skipped_recipes: Default::default(),
         skipped_files: Default::default(),
+        prepared: Default::default(),
     }
 }
 
@@ -603,14 +607,24 @@ impl Game<'_> {
         }
         let _ = self.reload_datapacks(false, &self.level.enabled_features.clone());
     }
+    /// Loads the opened world's data packs, reading all of their files now.
     pub(super) fn open_world_datapacks(
         &mut self,
         enabled_features: &[String],
     ) -> Result<PackStack, ReloadStageError> {
+        self.open_world_datapacks_with(enabled_features, None)
+    }
+    /// Loads the opened world's data packs. `prepared`: the built-in pack's registry files, when
+    /// they were read ahead.
+    pub(super) fn open_world_datapacks_with(
+        &mut self,
+        enabled_features: &[String],
+        prepared: Option<PreparedFiles>,
+    ) -> Result<PackStack, ReloadStageError> {
         // Function admission parses commands immediately, including block arguments.
         // Populate static registries on first open; admission synchronizes pack IDs.
         horizon_client::spans::startup::time("dp.registries", || self.build_registries());
-        self.load_datapacks(enabled_features, PackLoad::OpenWorld)
+        self.load_datapacks(enabled_features, PackLoad::OpenWorld, prepared)
             .inspect_err(|error| {
                 if let ReloadStageError::DataSource(reason) = error {
                     log::error!("{reason}");
@@ -631,7 +645,7 @@ impl Game<'_> {
         } else {
             PackLoad::LibraryOnly
         };
-        self.load_datapacks(enabled_features, mode)
+        self.load_datapacks(enabled_features, mode, None)
     }
 
     /// `ServerFunctionLibrary.reload`: the world's registry and tags must be
@@ -640,6 +654,7 @@ impl Game<'_> {
         &mut self,
         enabled_features: &[String],
         mode: PackLoad,
+        prepared: Option<PreparedFiles>,
     ) -> Result<PackStack, ReloadStageError> {
         let jars_step = horizon_client::spans::startup::step("dp.check_jars");
         horizon_client::mod_content::check_jars(
@@ -684,6 +699,7 @@ impl Game<'_> {
             enabled_features,
             &additional,
         );
+        stack.prepared = std::sync::Mutex::new(prepared);
         if mode == PackLoad::Reload && self.cmds.vanilla_disabled {
             // The saved selection has no `vanilla` to take the place from, so
             // it would read as 0 and flip the packs below it (and the passive

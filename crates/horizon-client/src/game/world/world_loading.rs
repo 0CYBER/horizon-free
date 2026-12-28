@@ -37,6 +37,8 @@ pub(super) struct PreparedWorld {
     pub rand_sequences: horizon_client::random_sequences::RandomSequences,
     pub locator: Option<Arc<VanillaTerrain>>,
     pub loot: horizon_client::structure_blocks::LootSnapshot,
+    /// The built-in data pack's registry files, for the check of the world's selected packs.
+    pub registry_files: Option<functions::PreparedFiles>,
     /// The owner's offline UUID and the account's, when an older world moved its
     /// owner at open (`playerdata::migrate_owner`): entities migrate as they load.
     pub owner_migration: Option<(u128, u128)>,
@@ -130,16 +132,29 @@ impl WorldRequest {
             loot();
             return self.prepare_world(res, pack, options, settings, upgrade);
         }
-        // The loot data does not need the world: it loads beside it (the generator's decoration
-        // keeps one core busy) and is done before it opens.
+        // The loot data and the built-in pack's registry files do not need the world: they load
+        // beside it (the generator's decoration keeps one core busy) and are done before it opens.
         std::thread::scope(|scope| {
             let loot = horizon_guest_stack::builder()
                 .spawn_scoped(scope, loot)
                 .expect("loot loader thread");
+            let registry_files = horizon_guest_stack::builder()
+                .spawn_scoped(scope, || {
+                    startup::time("world.registry_files", || {
+                        functions::PreparedFiles::read(&pack.data_source)
+                    })
+                })
+                .expect("registry file loader thread");
             let prepared = self.prepare_world(res, pack, options, settings, upgrade);
             loot.join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            prepared
+            let registry_files = registry_files
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            prepared.map(|prepared| PreparedWorld {
+                registry_files: Some(registry_files),
+                ..prepared
+            })
         })
     }
 
@@ -508,6 +523,7 @@ impl WorldRequest {
             rand_sequences,
             locator,
             loot,
+            registry_files: None,
             owner_migration,
         })
     }

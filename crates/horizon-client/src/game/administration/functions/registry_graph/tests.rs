@@ -418,7 +418,7 @@ fn only_the_highest_resource_and_replaced_tag_entries_are_admitted() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
+        check(packs, None, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
     };
     assert!(check(&[&low, &high]).is_ok());
     assert!(check(&[&high, &low]).is_err());
@@ -482,6 +482,7 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
         let pack = DataPack::from_source(id.into(), source.clone());
         check(
             &[&pack],
+            None,
             Registries::default(),
             &LoadConditions::default(),
             &mod_data,
@@ -565,7 +566,7 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
+        check(packs, None, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
     };
     let user = || json!({"type":"minecraft:any_of","terms":"#minecraft:t"});
     let (tags, skipped) = check(&[&content]).unwrap();
@@ -677,6 +678,7 @@ fn a_skipped_registered_override_respects_the_packs_filter() {
     };
     let (_, skipped) = check(
         &[&vanilla, &upper],
+        None,
         Registries::default(),
         &LoadConditions::default(),
         &data,
@@ -706,6 +708,7 @@ fn a_mod_predicate_leading_into_a_cycle_survives_the_override_being_skipped() {
     let upper = pack("mod/p:pack", [("a", refers("p:b")), ("b", refers("p:c"))]);
     let (_, skipped) = check(
         &[&world, &upper],
+        None,
         Registries::default(),
         &LoadConditions::default(),
         &ModData {
@@ -739,6 +742,7 @@ fn loot_pack_binds_model_color_providers_alongside_rgb_triples() {
         let world = DataPack::from_source("world".into(), source);
         check(
             &[&world],
+            None,
             Registries::default(),
             &LoadConditions::default(),
             &ModData {
@@ -791,6 +795,7 @@ fn an_advancement_asking_about_items_is_checked_when_they_are_there() {
     for empty in [false, true] {
         let (_, skipped) = check(
             &[&DataPack::from_source("vanilla".into(), source.clone())],
+            None,
             Registries::default(),
             &LoadConditions::default(),
             &ModData {
@@ -803,5 +808,38 @@ fn an_advancement_asking_about_items_is_checked_when_they_are_there() {
         )
         .unwrap();
         assert_eq!(skipped.contains("advancement/p:x"), !empty);
+    }
+}
+
+/// The built-in pack's files read ahead stand for reading that pack, and for no other one.
+#[test]
+fn files_read_ahead_are_only_used_for_their_own_pack() {
+    use horizon_assets::resource_source::Resource;
+    let source = |json: Value| {
+        let file = Resource::bytes(json.to_string().into_bytes());
+        ResourceSource::indexed([("data/p/predicate/x.json".to_owned(), file)].into())
+    };
+    let good = source(json!({"type":"minecraft:random_chance","chance":0.5}));
+    let bad = source(json!({"type":"minecraft:inverted","term":"p:missing"}));
+    let valid = |pack: &ResourceSource, prepared: Option<&ResourceSource>| {
+        check(
+            &[&DataPack::from_source("vanilla".into(), pack.clone())],
+            prepared.map(PreparedFiles::read),
+            Registries::default(),
+            &LoadConditions::default(),
+            &ModData {
+                source: &ResourceSource::default(),
+                root: std::path::Path::new(""),
+                items: None,
+            },
+            &BTreeMap::new(),
+            &mut Default::default(),
+        )
+        .is_ok()
+    };
+    for (pack, expected) in [(&good, true), (&bad, false)] {
+        for (from, prepared) in [("none", None), ("good", Some(&good)), ("bad", Some(&bad))] {
+            assert_eq!(valid(pack, prepared), expected, "read ahead: {from}");
+        }
     }
 }

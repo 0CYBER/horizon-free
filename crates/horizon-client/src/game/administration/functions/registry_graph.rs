@@ -363,12 +363,69 @@ pub(super) fn warning_lines(warnings: &BTreeSet<String>) -> Vec<String> {
     lines
 }
 
+/// One file of the registries in a pack: its key and path, whether it could be read, and what it
+/// holds.
+type RegistryFile = (Key, String, bool, Result<Value, String>);
+
+/// `pack`'s files of the registries, parsed on the helpers (there are thousands), in the
+/// listing's order.
+fn read_files(pack: &DataPack) -> Vec<RegistryFile> {
+    let mut files = Vec::new();
+    for registry in Registry::ALL {
+        let elements = registry.directory().to_owned();
+        let tags = format!("tags/{elements}");
+        for (directory, tag) in [(elements, false), (tags, true)] {
+            for path in pack.list_folder(&directory) {
+                if let Some(id) = file_id(&path, &directory) {
+                    files.push((Key { registry, id, tag }, path));
+                }
+            }
+        }
+    }
+    let lanes = horizon_client::parallel::helper_lanes().min(8);
+    horizon_client::parallel::par_map_on(&files, 64, lanes, |part, out| {
+        out.extend(part.iter().map(|(key, path)| {
+            let (read, result) = match pack.source().read(path) {
+                Ok(bytes) => (
+                    true,
+                    serde_json::from_slice::<Value>(&bytes).map_err(|error| error.to_string()),
+                ),
+                Err(error) => (false, Err(error.to_string())),
+            };
+            (key.clone(), path.clone(), read, result)
+        }));
+    })
+}
+
+/// The built-in pack's files of the registries, read while the world is prepared.
+pub(in crate::game) struct PreparedFiles {
+    source: ResourceSource,
+    files: Vec<RegistryFile>,
+}
+
+impl PreparedFiles {
+    pub(in crate::game) fn read(source: &ResourceSource) -> Self {
+        let files = read_files(&DataPack::from_source("vanilla".into(), source.clone()));
+        Self {
+            source: source.clone(),
+            files,
+        }
+    }
+
+    /// Whether these are what reading `pack` now gives.
+    fn of(&self, pack: &DataPack) -> bool {
+        self.source.same_generation(pack.source())
+    }
+}
+
 /// `RegistryDataLoader.load`: read the selected resources and bind their holders before validation.
 /// Includes the same built-in registries as the candidate function library.
 /// A content mod's invalid file is left out and logged instead of refusing the load, and so are its
-/// slot sources in `refused`, which gives why each is invalid.
+/// slot sources in `refused`, which gives why each is invalid. `prepared` stands for reading the
+/// pack it was read from.
 pub(super) fn check(
     packs: &[&DataPack],
+    mut prepared: Option<PreparedFiles>,
     registries: Registries,
     conditions: &LoadConditions,
     mod_data: &ModData<'_>,
@@ -398,31 +455,14 @@ pub(super) fn check(
             graph.mods.retain(|key, _| visible(key));
             graph.tag_mods.retain(|key, _| tag_visible(key));
         }
-        let mut files = Vec::new();
-        for registry in Registry::ALL {
-            let elements = registry.directory().to_owned();
-            let tags = format!("tags/{elements}");
-            for (directory, tag) in [(elements, false), (tags, true)] {
-                for path in pack.list_folder(&directory) {
-                    if let Some(id) = file_id(&path, &directory) {
-                        files.push((Key { registry, id, tag }, path));
-                    }
-                }
+        let files = match prepared.take() {
+            Some(prepared) if prepared.of(pack) => prepared.files,
+            other => {
+                prepared = other;
+                read_files(pack)
             }
-        }
-        // Thousands of files: read and parsed on the helpers, then taken here in the listing's
-        // order.
-        let lanes = horizon_client::parallel::helper_lanes().min(8);
-        let parsed = horizon_client::parallel::par_map_on(&files, 64, lanes, |part, out| {
-            out.extend(part.iter().map(|(_, path)| match pack.source().read(path) {
-                Ok(bytes) => (
-                    true,
-                    serde_json::from_slice::<Value>(&bytes).map_err(|error| error.to_string()),
-                ),
-                Err(error) => (false, Err(error.to_string())),
-            }));
-        });
-        for ((key, path), (supplied_bytes, result)) in files.into_iter().zip(parsed) {
+        };
+        for (key, path, supplied_bytes, result) in files {
             let owner = mod_data.owner(pack, &path);
             let registered = pack.registering_mod().is_some();
             if key.tag {
