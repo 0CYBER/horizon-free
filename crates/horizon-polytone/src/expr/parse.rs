@@ -81,10 +81,7 @@ struct Parser {
 
 /// The statements and how many local slots they use.
 pub(super) fn parse(src: &str) -> Result<(Vec<Stmt>, usize), String> {
-    let tokens = tokens(src)?;
-    if tokens.len() > TOKENS {
-        return Err(format!("expression too long: {} tokens", tokens.len()));
-    }
+    let tokens = tokens(src, TOKENS)?;
     let mut p = Parser {
         legacy: legacy::is_legacy(&tokens),
         tokens,

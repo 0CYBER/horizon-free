@@ -14,8 +14,9 @@ const PUNCT: [&str; 29] = [
     "?", ":", "+", "-", "*", "/", "%", "^", "!", "=", "<", ">",
 ];
 
-/// The tokens and the byte offset each starts at.
-pub(super) fn tokens(src: &str) -> Result<Vec<(Token, usize)>, String> {
+/// The tokens and the byte offset each starts at. A source with more than `most` is refused where
+/// it passes them: a pack's expression can be as long as its file.
+pub(super) fn tokens(src: &str, most: usize) -> Result<Vec<(Token, usize)>, String> {
     let bytes = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -25,6 +26,9 @@ pub(super) fn tokens(src: &str) -> Result<Vec<(Token, usize)>, String> {
         if c.is_ascii_whitespace() {
             i += 1;
             continue;
+        }
+        if out.len() == most {
+            return Err(format!("expression too long: over {most} tokens"));
         }
         let token = if c == b'0' && matches!(bytes.get(i + 1), Some(b'x' | b'X')) {
             i += 2;

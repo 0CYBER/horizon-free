@@ -376,6 +376,20 @@ fn long_operator_chains_are_capped_so_evaluation_and_drop_stay_shallow() {
 }
 
 #[test]
+fn a_source_with_too_many_tokens_is_not_read_to_its_end() {
+    // 512 tokens, then spaces. What comes after them isn't looked at, so no other error is told.
+    let most = format!("{};  ", vec!["1"; 256].join("+"));
+    assert!(Program::compile(&most).is_ok());
+    for past in [";", "1", "'unclosed", "#"] {
+        assert_eq!(
+            Program::compile(&format!("{most}{past}")).err().as_deref(),
+            Some("expression too long: over 512 tokens"),
+            "{past}"
+        );
+    }
+}
+
+#[test]
 fn nesting_within_the_limit_still_parses() {
     let src = format!("{}1{}", "(".repeat(30), ")".repeat(30));
     assert!(Program::compile(&src).is_ok());
