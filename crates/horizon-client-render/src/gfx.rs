@@ -9508,16 +9508,15 @@ impl Renderer {
                 + shadow_visible.len()
                 + self.world_views.sections.sections().size_hint().0,
         );
+        let lod_instances = visible_lods
+            .iter()
+            .chain(&shadow_lods)
+            .map(lod::Visible::instance);
         if !fading_in && !fading_over_lods {
             for v in &visible {
                 self.origins.push(section_instance(v.origin, 0, 1.0));
             }
-            for v in &visible_lods {
-                self.origins.push(v.instance());
-            }
-            for v in &shadow_lods {
-                self.origins.push(v.instance());
-            }
+            self.origins.extend(lod_instances);
             for v in &shadow_visible {
                 self.origins.push(section_instance(v.origin, 0, 1.0));
             }
@@ -9534,12 +9533,7 @@ impl Renderer {
                 self.origins
                     .push(section_instance(v.origin, code, visibility(section)));
             }
-            for v in &visible_lods {
-                self.origins.push(v.instance());
-            }
-            for v in &shadow_lods {
-                self.origins.push(v.instance());
-            }
+            self.origins.extend(lod_instances);
             for v in &shadow_visible {
                 self.origins.push(section_instance(
                     v.origin,
