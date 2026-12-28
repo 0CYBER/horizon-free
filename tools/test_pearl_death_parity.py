@@ -45,7 +45,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'An ender pearl in flight when its thrower dies and '
                                'respawns on a dedicated server, with ender_pearls_vanish_on_death true: the pearl '
-                               'vanishes and never teleports the player.')
+                               'vanishes and never teleports the player.', share=True)
     print(f'pearl death: {len(lines)} lines identical')
 
 

@@ -56,7 +56,7 @@ def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A player wind-charge throw on a dedicated '
                                'server: the throw sound a vanilla client receives (event, source, '
                                'position at the thrower\'s feet, volume) matches vanilla\'s.',
-                               step_seconds=1.0)
+                               step_seconds=1.0, share=True)
     print(f'wind charge throw sound: {len(lines)} lines identical')
 
 

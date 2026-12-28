@@ -87,7 +87,7 @@ def check(vanilla, _):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A dead player on a dedicated server: the commands it runs '
                                'and the selectors that find it, before and after its body is removed.',
-                               step_seconds=0.05)
+                               step_seconds=0.05, share=True)
     print(f'dead player commands: {len(lines)} lines identical')
 
 

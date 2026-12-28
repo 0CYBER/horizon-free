@@ -67,7 +67,8 @@ def check(vanilla, vanilla_all):
 
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A fishing bobber cast onto a floor of target blocks on '
-                               'a dedicated server: the target_hit statistic its landing awards.', step_seconds=3.0)
+                               'a dedicated server: the target_hit statistic its landing awards.', step_seconds=3.0,
+                               share=True)
     print(f'fishing hook blocks: {len(lines)} lines identical')
 
 

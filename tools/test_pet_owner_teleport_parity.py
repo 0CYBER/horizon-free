@@ -101,7 +101,7 @@ def facts(server, timeout=10.0):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'Tame wolves (free, leashed, in a boat) left 40 blocks '
                                'behind by their owner on a dedicated server: which ones teleport to her.',
-                               step_seconds=5.0, facts=facts)
+                               step_seconds=5.0, facts=facts, share=True)
     print(f'pet owner teleport: {len(lines)} lines identical')
 
 

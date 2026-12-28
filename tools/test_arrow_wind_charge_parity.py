@@ -53,7 +53,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A crossbow arrow fired straight up into a still wind '
                                'charge on a dedicated server: the charge turns along the shooter\'s look and '
-                               'speeds up, and the arrow bounces off it.', step_seconds=1.0)
+                               'speeds up, and the arrow bounces off it.', step_seconds=1.0, share=True)
     print(f'arrow wind charge: {len(lines)} lines identical')
 
 

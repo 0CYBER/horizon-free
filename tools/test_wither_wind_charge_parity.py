@@ -69,7 +69,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'Wind charges flying into summoned withers on a dedicated '
                                'server: a powered wither refuses a wind_charge, and takes a breeze_wind_charge as '
-                               'one above half health takes a wind_charge.', step_seconds=1.0)
+                               'one above half health takes a wind_charge.', step_seconds=1.0, share=True)
     print(f'wither wind charge: {len(lines)} lines identical')
 
 

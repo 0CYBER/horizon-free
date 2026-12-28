@@ -55,7 +55,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'An ender pearl thrown straight up into a still wind '
                                'charge on a dedicated server: it takes the thrower to where they met, and the '
-                               'charge turns along their look and speeds up.', step_seconds=1.0)
+                               'charge turns along their look and speeds up.', step_seconds=1.0, share=True)
     print(f'pearl wind charge: {len(lines)} lines identical')
 
 

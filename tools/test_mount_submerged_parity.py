@@ -14,7 +14,8 @@ except ImportError:
     import test_locator_bar_parity as net
 
 # one_player waits on game time. Keep the minimum ticks per step and run them faster.
-SCRIPT = [('setup', ['cmd Alice tick rate 80', 'cmd Alice gamerule spawn_mobs false'])]
+RATE = 80
+SCRIPT = [('setup', [f'cmd Alice tick rate {RATE}', 'cmd Alice gamerule spawn_mobs false'])]
 EXPECTED = []
 PROBES = []
 
@@ -82,7 +83,8 @@ def check(native, all_lines):
 
 
 def main():
-    lines = net.one_player('mount-submerged-parity', SCRIPT, shown, check, __doc__, step_seconds=1.0)
+    lines = net.one_player('mount-submerged-parity', SCRIPT, shown, check, __doc__, step_seconds=1.0,
+                           share=True, after_setup_rate=RATE)
     print(f'mount submersion: {len(lines)} passenger observations match vanilla')
 
 

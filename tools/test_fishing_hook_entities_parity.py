@@ -108,7 +108,7 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A fishing bobber cast at an armor stand, a marker armor '
                                'stand and a boat on a dedicated server: the entity it hooks and where reeling in '
-                               'leaves it; selectors and /kill on a ground cast.', step_seconds=3.0)
+                               'leaves it; selectors and /kill on a ground cast.', step_seconds=3.0, share=True)
     print(f'fishing hook entities: {len(lines)} lines identical')
 
 

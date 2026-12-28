@@ -100,7 +100,7 @@ def check_vanilla(native, all_lines):
 
 def main():
     lines = net.one_player('armor-stand-turtle-egg-parity', SCRIPT, shown, check_vanilla, __doc__,
-                           step_seconds=STEP_SECONDS)
+                           step_seconds=STEP_SECONDS, share=True)
     print(f'armor-stand turtle eggs: {len(lines)} results match vanilla')
 
 

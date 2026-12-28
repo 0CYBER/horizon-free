@@ -47,7 +47,7 @@ def check(vanilla, _):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, 'A player dying with a stack on the inventory menu cursor '
                                '(keep_inventory off) and respawning on a dedicated server: the stack is dropped '
-                               'where it died, not kept.')
+                               'where it died, not kept.', share=True)
     print(f'cursor death: {len(lines)} lines identical')
 
 

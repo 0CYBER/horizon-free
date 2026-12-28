@@ -76,7 +76,8 @@ def check(vanilla, vanilla_all):
 def main():
     lines = locator.one_player(NAME, SCRIPT, shown, check, "A player's spear stabs on a dedicated server reach as "
                                'far as the held stack\'s attack_range: plain, patched long and short, and with the '
-                               'component removed, against vanilla\'s ClientboundDamageEventPackets.', step_seconds=2.0)
+                               'component removed, against vanilla\'s ClientboundDamageEventPackets.', step_seconds=2.0,
+                               share=True)
     print(f'spear stab range: {len(lines)} lines identical')
 
 

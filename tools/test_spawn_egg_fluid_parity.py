@@ -80,7 +80,7 @@ def check(native, all_lines):
 
 
 def main():
-    lines = net.one_player('spawn-egg-fluid-parity', SCRIPT, shown, check, __doc__, step_seconds=0.5)
+    lines = net.one_player('spawn-egg-fluid-parity', SCRIPT, shown, check, __doc__, step_seconds=0.5, share=True)
     print(f'spawn eggs in fluids: {len(CASES)} cases, {len(lines)} results match vanilla')
 
 
