@@ -304,8 +304,11 @@ impl Game<'_> {
             return;
         };
         let (x, y, w, h) = Self::tooltip_geometry(atlas, &lines, at, screen, [0.0; 2]);
-        self.tooltip_box(batch, None, x, y, w, h);
-        Self::tooltip_text(batch, atlas, &lines, x, y);
+        let (scale, offset) = self.tooltip_transform(None, [x, y, w, h], screen);
+        batch.draw_transformed([x, y], scale, offset, |batch| {
+            self.tooltip_box(batch, None, x, y, w, h);
+            Self::tooltip_text(batch, atlas, &lines, x, y);
+        });
     }
     /// `CreativeModeInventoryScreen.getTooltipFromContainerItem`: the lines
     /// that follow the item's name, none for a category tab's own grid slots

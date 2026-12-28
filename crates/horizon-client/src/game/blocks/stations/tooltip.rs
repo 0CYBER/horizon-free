@@ -72,6 +72,42 @@ impl Game<'_> {
         })
     }
 
+    /// The scale and offset `render_tooltip_transform` answers for a tooltip of content box
+    /// `[x, y, w, h]`, to draw it with [`HudBatch::draw_transformed`].
+    pub(in crate::game) fn tooltip_transform(
+        &self,
+        stack: Option<&ItemStack>,
+        [x, y, w, h]: [f32; 4],
+        screen: (f32, f32),
+    ) -> (f32, [f32; 2]) {
+        let none = (1.0, [0.0; 2]);
+        if !mod_api::__private::listened(mod_api::HookId::RenderTooltipTransform) {
+            return none;
+        }
+        let Ok(stack) = stack.try_into_api() else {
+            return none;
+        };
+        let (mut scale, mut offset) = none;
+        self.native_render_tooltip_transform(mod_api::__private::RenderTooltipTransformCall {
+            stack: stack.as_ref(),
+            screen_width: screen.0 as i32,
+            screen_height: screen.1 as i32,
+            x: x as i32,
+            y: y as i32,
+            width: w as i32,
+            height: h as i32,
+            scale: &mut scale,
+            offset: &mut offset,
+        });
+        if !(scale.is_finite() && scale > 0.0) {
+            scale = 1.0;
+        }
+        if !offset.iter().all(|v| v.is_finite()) {
+            offset = [0.0; 2];
+        }
+        (scale, offset)
+    }
+
     /// A stack's tooltip: its ordered lines and a bundle's contents
     /// (`ClientBundleTooltip`: the 4 wide grid, the `+N` of what it leaves
     /// out, and the weight bar).
@@ -179,22 +215,32 @@ impl Game<'_> {
         let (size, offsets) = layout(&sizes, title_lines);
         let (w, h) = (size[0].ceil(), size[1].ceil());
         let (x, y) = tooltip_position(at, screen, (w, h));
-        self.tooltip_box(batch, Some(stack), x, y, w, h);
-        passes(
-            &elements,
-            &offsets,
-            [x, y],
-            [w, h],
-            |element, image_pass, origin, size| match (element, image_pass) {
-                (Element::Text(text, color), false) => {
-                    batch.text_styled(&self.gui.atlas, text, origin[0], origin[1], *color, true);
-                }
-                (Element::Image(image), true) => {
-                    self.draw_tooltip_image(batch, image, origin, size);
-                }
-                _ => {}
-            },
-        );
+        let (scale, offset) = self.tooltip_transform(Some(stack), [x, y, w, h], screen);
+        batch.draw_transformed([x, y], scale, offset, |batch| {
+            self.tooltip_box(batch, Some(stack), x, y, w, h);
+            passes(
+                &elements,
+                &offsets,
+                [x, y],
+                [w, h],
+                |element, image_pass, origin, size| match (element, image_pass) {
+                    (Element::Text(text, color), false) => {
+                        batch.text_styled(
+                            &self.gui.atlas,
+                            text,
+                            origin[0],
+                            origin[1],
+                            *color,
+                            true,
+                        );
+                    }
+                    (Element::Image(image), true) => {
+                        self.draw_tooltip_image(batch, image, origin, size);
+                    }
+                    _ => {}
+                },
+            );
+        });
     }
 
     fn draw_tooltip_image(
@@ -606,6 +652,10 @@ pub(super) fn draw_tooltip_box(
 #[cfg(test)]
 #[path = "tooltip_bundle_tests.rs"]
 mod bundle_tests;
+
+#[cfg(test)]
+#[path = "tooltip_transform_tests.rs"]
+mod transform_tests;
 
 #[cfg(test)]
 #[path = "tooltip_wrap_tests.rs"]

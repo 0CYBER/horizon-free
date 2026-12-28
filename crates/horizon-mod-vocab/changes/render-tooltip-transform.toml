@@ -1,0 +1,3 @@
+ids = ["hook:render_tooltip_transform", "type:RenderTooltipTransformEvent"]
+why = "A client mod can scale a tooltip and move it after the positioner has placed it, so one taller than the screen can be shrunk or scrolled (horizon-rust/horizon#30324). TooltipPlace and render_tooltip_pre are unchanged."
+migrate = "Additive. Implement Hooks::render_tooltip_transform and set event.scale and event.offset."

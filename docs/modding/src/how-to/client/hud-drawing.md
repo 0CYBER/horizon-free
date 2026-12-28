@@ -505,3 +505,24 @@ their own (`client_chat_received`, `render_name_tag`).
 
 `tab_list_players(entries)` runs while the player list is held up, with every listed player in vanilla's order. Reorder
 `entries` or remove some, and the rows, faces and narration follow. The list still stops at 80 rows.
+
+## Scaling and scrolling a tooltip
+
+`render_tooltip_transform` runs once the positioner has placed a tooltip. `x`, `y`, `width` and `height` are its
+content box (the frame's sprites reach up to 12 further on every side; vanilla's own art paints about 4 of them, a
+resource pack or tooltip style may use all 12); set `scale` to shrink or grow the whole tooltip about `(x, y)` and `offset`
+to move it afterwards. Nothing keeps the result on screen, which is what lets a mod scroll a tooltip taller than the
+screen:
+
+```rust
+fn render_tooltip_transform(&self, _: &dyn ClientHost, event: &mut RenderTooltipTransformEvent<'_>) {
+    // Shrink a tall tooltip towards half size; the wheel reaches what still hangs off.
+    event.scale = (event.screen_height as f32 / (event.height + 8) as f32).clamp(0.5, 1.0);
+    // Where the frame ends on screen: its sprites reach 12 past the box.
+    let bottom = event.y as f32 + (event.height + 12) as f32 * event.scale;
+    let hidden = (bottom - event.screen_height as f32).max(0.0);
+    event.offset[1] = -self.scrolled().min(hidden);
+}
+```
+
+Here `scrolled` is the mod's own count of what `screen_mouse_scrolled_pre` heard while the tooltip showed.

@@ -1,0 +1,2 @@
+# The render_tooltip_transform hook test boots a client Game with prepared resources.
+horizon-client game::stations::tooltip::transform_tests::a_mod_scales_and_scrolls_a_tooltip_taller_than_the_screen lib daily resources
