@@ -144,6 +144,60 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(names(source, ["isolated_test", "fixture::cached_answer"]),
                          [("by_alias", "isolated"), ("by_path", "fixture::cached_answer")])
 
+    def test_a_helper_called_through_a_self_or_super_path_is_named(self):
+        source = """\
+            fn helper() { std::process::Command::new("x").output().unwrap(); }
+            mod sub { pub fn nested() { std::process::Command::new("x").status().unwrap(); } }
+            #[test] fn by_self() { self::helper(); }
+            #[test] fn by_self_spaced() { self :: helper (); }
+            #[test] fn by_self_module() { self::sub::nested(); }
+            #[test] fn by_super_module() { super::sub::nested(); }
+            #[test] fn by_other_module() { other::helper(); }
+            """
+        self.assertEqual(names(source), [("by_self", "helper -> runs a Command"),
+                                         ("by_self_spaced", "helper -> runs a Command"),
+                                         ("by_self_module", "nested -> runs a Command"),
+                                         ("by_super_module", "nested -> runs a Command")])
+
+    def test_a_command_imported_under_another_name_still_starts_a_process(self):
+        source = """\
+            use std::process::Command as Cmd;
+            use std::{fs, process::{Command as Grouped, Stdio}};
+            fn run() { Cmd::new("x").output().unwrap(); }
+            fn stage() -> Cmd { Cmd::new("x") }
+            fn finish(command: &mut Cmd) { command.status().unwrap(); }
+            #[test] fn direct() { Cmd::new("x").output().unwrap(); }
+            #[test] fn grouped() { Grouped::new("x").status().unwrap(); }
+            #[test] fn through_a_helper() { run(); }
+            #[test] fn direct_builder() { stage().output().unwrap(); }
+            #[test] fn from_parameter() { finish(&mut stage()); }
+            #[test] fn fn_local() { use std::process::Command as Local; Local::new("x").output().unwrap(); }
+            #[test] fn builds_only() { let _ = Cmd::new("x"); }
+            #[test] #[ignore = "daily"] fn moved() { Cmd::new("x").output().unwrap(); }
+            """
+        self.assertEqual(names(source), [("direct", "runs a Command"), ("grouped", "runs a Command"),
+                                         ("through_a_helper", "run -> runs a Command"),
+                                         ("direct_builder", "runs a Command"),
+                                         ("from_parameter", "finish -> runs a Command"),
+                                         ("fn_local", "runs a Command")])
+
+    def test_a_command_alias_from_elsewhere_is_not_a_process(self):
+        # Only an alias of `process::Command` counts: a same-named type imported from another module, a local
+        # type, and an alias mentioned in a comment are not child processes.
+        source = """\
+            use mod_api::Command as ModCommand;
+            use super::Command as Parent;
+            use crate::process::Command as Crate;
+            // use std::process::Command as Commented;
+            struct Local;
+            impl Local { fn new(_: &str) -> Self { Local } fn output(&self) {} }
+            #[test] fn mod_api() { ModCommand::new("x").output(); }
+            #[test] fn parent() { Parent::new("x").output(); }
+            #[test] fn crate_module() { Crate::new("x").output(); }
+            #[test] fn local() { Local::new("x").output(); }
+            """
+        self.assertEqual(names(source), [])
+
     def test_the_committed_tree_has_no_process_starting_unit_test(self):
         result = subprocess.run([sys.executable, str(ROOT / "tools/ci/check_process_tests.py")],
                                 capture_output=True, text=True)

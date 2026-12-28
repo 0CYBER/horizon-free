@@ -4,19 +4,21 @@
 Fails naming every `#[test]` function that is not `#[ignore]`d and starts a process, directly or through a helper
 function of the same file. A function starts one when its body:
 - runs a built `Command`: `.spawn()` (a thread's `spawn` takes its closure, so an empty one is a process's), or
-  `.output()` / `.status()` in a file that names `Command` and a body that builds one (`Command`, `.arg(`, `.args(`,
-  `.env(`, `.current_dir(`), as other types have methods of those two names (a status effect's `.status()`);
-  a direct finish on an explicitly Command-typed parameter or a bare same-file Command-returning helper also counts;
+  `.output()` / `.status()` in a file that names `Command` and a body that builds one (`Command` or a name it is
+  imported under, `use std::process::Command as Cmd;`, `.arg(`, `.args(`, `.env(`, `.current_dir(`), as other types
+  have methods of those two names (a status effect's `.status()`); a direct finish on an explicitly Command-typed
+  parameter (an imported alias counts as the type too) or a bare same-file Command-returning helper also counts;
 - calls a helper listed in tools/ci/process-spawns.txt (one file: a helper in another file or package that starts a
   process; a `use ... as` alias of one counts too);
-- calls a function of the same file that starts one (bare, `self.`, `Self::`, `super::` or `Type::`), until nothing
-  changes.
+- calls a function of the same file that starts one (bare, `self.`, `self::`, `Self::`, `super::` or `Type::`, with
+  further path segments after `self::`/`super::`), until nothing changes.
 Starting a process on a loaded machine can take ten times its measured time (cargo-horizon-mod's internals test:
 0.5 s measured, 5.47 s on the runner), so the daily run, not `verify`, runs these tests. Move one with
 `#[ignore = "daily"]` and its row, `python3 tools/ci/move_to_daily.py apply LIST`, reason `child-process`.
 
 Limits (tools/ci/rust_tests.py reads the source, it does not compile it): calls are matched by name, so a
-same-file helper `new` that starts a process also matches another type's `new(` in that file; a helper in another
+same-file helper `new` that starts a process also matches another type's `new(` in that file, and a `Command` alias
+imported anywhere in the file counts under that name throughout it; a helper in another
 file is followed only through the list, and a call through a trait object, a stored closure or a macro is not
 followed. A Windows-only test (`#[cfg(windows)]`) is not checked: `verify` runs on Linux, the Windows jobs run it. The
 launcher (its own workspace) is not read: its process-starting `tests/` targets run in its Windows jobs. Builds
@@ -43,9 +45,13 @@ FINISH = re.compile(r"\.\s*(?:output|status)\s*\(\s*\)")
 BUILDS = re.compile(r"\bCommand\b|\.\s*(?:args?|env|current_dir)\s*\(")
 COMMAND = re.compile(r"\bCommand\b")
 COMMAND_TYPE = r"(?:(?:(?:std|tokio)\s*::\s*)?process\s*::\s*)?Command"
-COMMAND_PARAM = re.compile(r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*"
-                           r"(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?" + COMMAND_TYPE + r"\s*")
+COMMAND_PARAM_PREFIX = r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?"
+COMMAND_PARAM = re.compile(COMMAND_PARAM_PREFIX + COMMAND_TYPE + r"\s*")
 COMMAND_RETURN = re.compile(r"\s*->\s*" + COMMAND_TYPE + r"\s*(?:where\b.*)?", re.S)
+USE = re.compile(r"\buse\s+([^;]*);")
+# The paths an imported `Command` alias must come from: another crate's `Command` (a mod API's, say) is not one.
+COMMAND_PATHS = frozenset({("std", "process", "Command"), ("tokio", "process", "Command"),
+                           ("process", "Command")})
 PARENS = re.compile(r"[()]")
 SIGNATURE_DELIMITERS = re.compile(r"->|[<>(){},\[\]]")
 GROUP_END = {"<": ">", "(": ")", "[": "]", "{": "}"}
@@ -122,9 +128,12 @@ def outer_signature(signature):
 
 
 def local_call(name):
-    """A call of the same file's function `name`: bare, as a method of `self`, or through `Self::`, `super::` or a
-    type (`Scene::new(`); never through a module path (`thread::spawn(` is not a helper `spawn`)."""
-    return re.compile(r"(?<![\w$:.])(?:(?:Self|super|[A-Z]\w*)\s*::\s*|self\s*\.\s*)?" + re.escape(name)
+    """A call of the same file's function `name`: bare, as a method of `self`, or through `self::`, `Self::`,
+    `super::` or a type (`Scene::new(`); further path segments may follow `self::`/`super::`
+    (`self::sub::helper(` is the same file's `helper` when `sub` is written in it), but never a plain module path
+    (`thread::spawn(` is not a helper `spawn`)."""
+    return re.compile(r"(?<![\w$:.])(?:(?:Self|[A-Z]\w*)\s*::\s*"
+                      r"|(?:self|super)\s*::\s*(?:[A-Za-z_]\w*\s*::\s*)*|self\s*\.\s*)?" + re.escape(name)
                       + CALL_ARGS)
 
 
@@ -153,6 +162,49 @@ def direct_finish(body, name, call=False):
     return False
 
 
+def use_leaves(tree, prefix=()):
+    """(path, alias) for every leaf of a `use` tree: `std::{fs, process::Command as Cmd}` gives
+    `(("std", "fs"), None)` and `(("std", "process", "Command"), "Cmd")`. A `self` leaf is its prefix itself."""
+    leaves = []
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(tree):
+        depth += (char == "{") - (char == "}")
+        if char == "," and not depth:
+            parts.append(tree[start:index])
+            start = index + 1
+    parts.append(tree[start:])
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if "{" in part:
+            head, _, rest = part.partition("{")
+            segments = tuple(segment.strip() for segment in head.split("::") if segment.strip())
+            leaves += use_leaves(rest.rpartition("}")[0], prefix + segments)
+        else:
+            split = re.split(r"\s+as\s+", part, maxsplit=1)
+            name, alias = split if len(split) == 2 else (part, "")
+            segments = tuple(segment.strip() for segment in name.split("::") if segment.strip())
+            leaves.append((prefix if segments == ("self",) else prefix + segments, alias.strip() or None))
+    return leaves
+
+
+def command_aliases(text):
+    """The names `Command` is imported under in blanked `text` (`use std::process::Command as Cmd;`, grouped
+    forms included), so a body building one through the alias is seen building a `Command`."""
+    return [alias for statement in USE.findall(text) for path, alias in use_leaves(statement)
+            if alias and alias != "_" and path in COMMAND_PATHS and re.fullmatch(r"[A-Za-z_]\w*", alias)]
+
+
+def aliased_patterns(aliases):
+    """BUILDS, COMMAND_PARAM and COMMAND_RETURN widened to the imported `Command` aliases."""
+    names = "|".join(re.escape(alias) for alias in aliases)
+    type_ = r"(?:" + COMMAND_TYPE + r"|" + names + r")"
+    return (re.compile(r"\b(?:" + names + r")\b|" + BUILDS.pattern),
+            re.compile(COMMAND_PARAM_PREFIX + type_ + r"\s*"),
+            re.compile(r"\s*->\s*" + type_ + r"\s*(?:where\b.*)?", re.S))
+
+
 def offenders_in(source, listed):
     """(test function, how it starts a process) for every un-ignored test in `source` that starts one."""
     if not TEST_HINT.search(source):
@@ -165,7 +217,12 @@ def offenders_in(source, listed):
     # already blanked by rust_tests.functions), so decide this on a comment/string-free view of the source.
     # Plain substrings first, as `rust_tests.blank` is slow and most test files have nothing to find.
     spawns = "spawn" in source and bool(SPAWN.search(source))
-    command = "Command" in source and bool(COMMAND.search(rust_tests.blank(source)))
+    blanked = rust_tests.blank(source) if "Command" in source else ""
+    command = bool(COMMAND.search(blanked))
+    # An alias is imported by naming `Command`, so `command` already holds wherever one is found.
+    aliases = command_aliases(blanked) if command else []
+    builds, command_param, command_return = aliased_patterns(aliases) if aliases else \
+        (BUILDS, COMMAND_PARAM, COMMAND_RETURN)
     if not spawns and not command and not any(
             all(part in source for part in name.split("::")) for name in names):
         return []
@@ -179,13 +236,13 @@ def offenders_in(source, listed):
         for function in found:
             parameters, tail = outer_signature(function.signature)
             command_parameters[id(function)] = [match[1] for parameter in parameters
-                                                  if (match := COMMAND_PARAM.fullmatch(parameter))]
-            if name_counts[function.name] == 1 and COMMAND_RETURN.fullmatch(tail):
+                                                  if (match := command_param.fullmatch(parameter))]
+            if name_counts[function.name] == 1 and command_return.fullmatch(tail):
                 builders.append(function.name)
     starting = {}
 
     def how(function):
-        if SPAWN.search(function.body) or command and FINISH.search(function.body) and BUILDS.search(function.body):
+        if SPAWN.search(function.body) or command and FINISH.search(function.body) and builds.search(function.body):
             return "runs a Command"
         if command and FINISH.search(function.body) and (
             any(direct_finish(function.body, parameter) for parameter in command_parameters[id(function)])
