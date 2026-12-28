@@ -2419,15 +2419,24 @@ fn check_mod_consents(
     }
     check_cancelled()?;
     if let Some(grant) = approval::build_grant(home, target, external, mods) {
+        // Each installed mod's own record too, as the window keeps: a pack turns a mod on by it.
+        // It never permits a build, only the group's grant does.
+        let mut records = vec![grant.clone()];
+        if target == Target::Client && !external {
+            let own = |(id, digest): &(_, Option<_>)| Some((String::clone(id), digest.clone()?));
+            records.extend(mods.iter().filter_map(own));
+        }
         let settings = if explicit {
             // An administrator or another window may have revoked native builds
             // while this one was waiting. Never restore that switch here.
             backend::Settings::edit(|saved| {
                 check_cancelled()?;
-                if saved.native_mods_allowed_at.is_none() || approval::granted(saved, &grant) {
+                if saved.native_mods_allowed_at.is_none()
+                    || records.iter().all(|r| approval::granted(saved, r))
+                {
                     return Ok(false);
                 }
-                saved.record_consents(std::slice::from_ref(&grant));
+                saved.record_consents(&records);
                 saved.native_consents_migrated = true;
                 Ok(true)
             })?
@@ -7545,6 +7554,48 @@ pub(crate) mod tests {
         assert!(backend::Settings::load().native_mods_allowed_at.is_none());
         original.save().unwrap();
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// `--trust-native-code` keeps what the window's approval keeps: an installed build's group,
+    /// and each of its mods, which is what a new pack turns one on by.
+    #[test]
+    fn approving_an_installed_build_from_the_command_line_records_its_mods() {
+        if !in_own_home(
+            "native_mods::tests::approving_an_installed_build_from_the_command_line_records_its_mods",
+        ) {
+            return;
+        }
+        backend::Settings::load().allow_native_mods().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mods = ["gems", "maps"].map(|id| (id.to_owned(), Some(id.repeat(16))));
+        let recorded = |mods: &[(String, Option<String>)]| {
+            let settings = backend::Settings::load();
+            mods.iter()
+                .filter(|(id, d)| settings.native_mod_consented(id, d.as_ref().unwrap()))
+                .count()
+        };
+        let trusted = |target, external, mods: &[_]| {
+            trust_native_code();
+            check_mod_consents(home.path(), target, external, mods).unwrap();
+        };
+        // A chosen folder and a server build say nothing about the installed mods.
+        trusted(Target::Client, true, &mods);
+        trusted(Target::Server, false, &mods);
+        assert_eq!(recorded(&mods), 0);
+        trusted(Target::Client, false, &mods);
+        assert_eq!(recorded(&mods), 2);
+        // A group an older launcher approved gets its mods' records with the next approval, not
+        // from a build that asks nothing.
+        let older = [("hud".to_owned(), Some("a".repeat(64)))];
+        let grant = installed_build_grant(home.path(), &older).unwrap();
+        let mut settings = backend::Settings::load();
+        settings.record_native_mod_consents(&[grant]).unwrap();
+        check_mod_consents(home.path(), Target::Client, false, &older).unwrap();
+        assert_eq!(recorded(&older), 0);
+        trusted(Target::Client, false, &older);
+        assert_eq!(recorded(&older), 1);
+        // One mod's record alone permits no build of another group.
+        assert!(check_mod_consents(home.path(), Target::Client, false, &mods[..1]).is_err());
     }
 
     /// The build log ([`clear_log`], [`append_log`]): fresh for every attempt, and an early
