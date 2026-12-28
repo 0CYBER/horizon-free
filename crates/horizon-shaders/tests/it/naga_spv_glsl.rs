@@ -46,6 +46,40 @@ fn member_decoration(words: &[u32], ty: u32, member: u32, kind: Decoration) -> u
         .1[3]
 }
 
+/// Trace the matrix operand of each product to the uniform indices loaded for each column.
+/// Multiplying by an all-ones vector alone cannot distinguish a permutation of the columns.
+fn assert_matrix_columns(words: &[u32], columns: usize) {
+    // These instructions all start with a result type and a result id.
+    let operands = |op, id| {
+        let (_, args) = instructions(words)
+            .find(|(kind, args)| *kind == op && args[1] == id)
+            .unwrap_or_else(|| panic!("expected {op:?} producing %{id}"));
+        &args[2..]
+    };
+    let mut sources = Vec::new();
+    for (_, product) in instructions(words).filter(|(op, _)| *op == Op::MatrixTimesVector) {
+        let matrix = operands(Op::CompositeConstruct, product[2]);
+        assert_eq!(matrix.len(), columns);
+        let mut source = None;
+        for (i, &column) in matrix.iter().enumerate() {
+            let pointer = operands(Op::Load, column)[0];
+            let chain = operands(Op::AccessChain, pointer);
+            let (&index, base) = chain.split_last().unwrap();
+            assert_eq!(operands(Op::Constant, index), [i as u32]);
+            assert_eq!(*source.get_or_insert(base), base, "mixed matrix sources");
+        }
+        let indices = &source.unwrap()[1..]; // skip the uniform block pointer
+        sources.push(
+            indices
+                .iter()
+                .map(|&id| operands(Op::Constant, id)[0])
+                .collect::<Vec<_>>(),
+        );
+    }
+    sources.sort_unstable();
+    assert_eq!(sources, [vec![1], vec![3, 0, 1, 1]]); // direct, items[0].pair[1]
+}
+
 #[test]
 fn std140_two_row_matrices_keep_padded_columns_and_nested_array_strides() {
     for (matrix, columns, matrix_bytes, item_bytes) in [
@@ -96,12 +130,7 @@ fn std140_two_row_matrices_keep_padded_columns_and_nested_array_strides() {
         assert_eq!(stride, matrix_bytes);
         assert_eq!(array(element).1, 16);
         assert_eq!(offset(item_id, 2), 16 + 2 * matrix_bytes);
-        assert_eq!(
-            instructions(&words)
-                .filter(|(op, _)| *op == Op::MatrixTimesVector)
-                .count(),
-            2
-        );
+        assert_matrix_columns(&words, columns);
     }
 }
 
