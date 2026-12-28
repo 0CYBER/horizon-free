@@ -1,5 +1,5 @@
-//! Skulls and heads that do not move, kept per section and drawn as instances: each distinct
-//! model's vertices once, and 20 bytes a head. A section is built again only when its blocks,
+//! Still heads and lectern books, kept per section and drawn as instances: each distinct
+//! model's vertices once, and 20 bytes a block. A section is built again only when its blocks,
 //! light or block entities change, or a player head's skin does, so a wall of heads costs a
 //! frame nothing per head (`gfx/still_skulls.rs` draws them).
 
@@ -12,7 +12,7 @@ const MAX_CORNERS: usize = 1 << 17;
 /// A mesh vertex as the shader reads it: a [`Vertex`]'s eleven words and a spare one.
 pub type SkullCorner = [u32; 12];
 
-/// One still head: its block, where its mesh starts and the block's light as
+/// One still model, with its block, where its mesh starts and the block's light in
 /// [`vertex_light`]'s form.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -22,7 +22,7 @@ pub struct SkullInstance {
     pub light: u32,
 }
 
-/// Heads of one section whose meshes have the same number of vertices: one draw.
+/// Models of one section with the same vertex count share a draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SkullRun {
     pub vertices: u32,
@@ -30,7 +30,7 @@ pub struct SkullRun {
     pub count: u32,
 }
 
-/// The still heads of a section.
+/// The still heads and books of a section.
 #[derive(Clone, Debug)]
 pub struct SkullSection {
     pub section: [i32; 3],
@@ -40,7 +40,7 @@ pub struct SkullSection {
     pub runs: Arc<[SkullRun]>,
 }
 
-/// The still heads a frame draws.
+/// The still heads and books a frame draws.
 #[derive(Clone, Debug, Default)]
 pub struct StillSkullFrame {
     pub corners: Arc<Vec<SkullCorner>>,
@@ -95,12 +95,15 @@ type SkinLook = (Option<String>, Option<[u32; 6]>);
 #[derive(Default)]
 struct KeptSection {
     revision: StaticSectionRevision,
-    /// `None` where the section has no still head: its blocks all draw every frame.
+    /// `None` where the section has no instances: its blocks all draw every frame.
     rest: Option<Arc<[([i32; 3], u32)]>>,
     drawn: Option<SkullSection>,
     /// The kept heads' positions, states and profiles, checked when the block entity data
     /// changes: one may be gone before the remesh, and a blank head may have gained a profile.
     heads: Vec<([i32; 3], u32, Option<u64>)>,
+    /// Taking a book changes the block state without bumping the skull data revision.
+    /// Check just the lecterns against the live blocks while waiting for a remesh.
+    books: Vec<([i32; 3], u32)>,
     /// Each distinct profile of the section's heads, a head with it and the skin it was built
     /// with.
     skins: Vec<(u64, [i32; 3], SkinLook)>,
@@ -155,7 +158,7 @@ fn skin_look(scene: &Scene, pos: [i32; 3]) -> SkinLook {
 }
 
 impl BlockEntityRenderer {
-    /// Sorts the frame's sections of block entities into still heads, kept and drawn as
+    /// Sorts the frame's sections of block entities into still heads and books, drawn as
     /// instances, and the rest, which the caller draws as before. The rest comes back in the
     /// sections' order, one entry each.
     pub fn still_skulls<'a>(
@@ -192,6 +195,10 @@ impl BlockEntityRenderer {
                 .get(&candidate.section)
                 .is_some_and(|section| {
                     section.revision == candidate.revision
+                        && section
+                            .books
+                            .iter()
+                            .all(|&(pos, state)| (world.live)(pos, state))
                         && (!data_changed
                             || section.heads.iter().all(|&(pos, state, profile)| {
                                 (world.live)(pos, state)
@@ -269,12 +276,17 @@ impl BlockEntityRenderer {
         };
         let mut rest = Vec::new();
         // Vertex count, then instance.
-        let mut heads = Vec::<(u32, SkullInstance)>::new();
+        let mut instances = Vec::<(u32, SkullInstance)>::new();
         for &(pos, state) in candidate.blocks {
-            let head = self.still_skull(kept, shapes, scene, world, pos, state, looks);
-            match head {
+            match self.still_mesh(kept, shapes, scene, world, pos, state, looks) {
                 Some((mesh, vertices, profile)) => {
+                    let book = matches!(self.kind(state), Kind::Lectern { .. });
                     if !(world.live)(pos, state) {
+                        // A book can return before the remesh. The ordinary list checks
+                        // liveness on every visit, including when this section is reused.
+                        if book {
+                            rest.push((pos, state));
+                        }
                         continue;
                     }
                     let id = profile.as_ref().map(|(profile, _)| *profile);
@@ -285,18 +297,22 @@ impl BlockEntityRenderer {
                     }
                     let light = vertex_light(scene.world.light(pos[0], pos[1], pos[2]));
                     let block = pos;
-                    heads.push((vertices, SkullInstance { block, mesh, light }));
-                    section.heads.push((pos, state, id));
+                    instances.push((vertices, SkullInstance { block, mesh, light }));
+                    if book {
+                        section.books.push((pos, state));
+                    } else {
+                        section.heads.push((pos, state, id));
+                    }
                 }
                 None => rest.push((pos, state)),
             }
         }
-        if heads.is_empty() {
+        if instances.is_empty() {
             return section;
         }
-        heads.sort_by_key(|(vertices, _)| *vertices);
+        instances.sort_by_key(|(vertices, _)| *vertices);
         let mut runs = Vec::<SkullRun>::new();
-        for (index, (vertices, _)) in heads.iter().enumerate() {
+        for (index, (vertices, _)) in instances.iter().enumerate() {
             match runs.last_mut() {
                 Some(run) if run.vertices == *vertices => run.count += 1,
                 _ => runs.push(SkullRun {
@@ -310,7 +326,7 @@ impl BlockEntityRenderer {
         section.drawn = Some(SkullSection {
             section: candidate.section,
             revision: next_static_snapshot_revision(),
-            instances: heads.into_iter().map(|(_, head)| head).collect(),
+            instances: instances.into_iter().map(|(_, item)| item).collect(),
             runs: runs.into(),
         });
         section
@@ -327,8 +343,8 @@ impl BlockEntityRenderer {
         }
     }
 
-    /// The mesh of the head at `pos` if it holds still, with its profile's look.
-    fn still_skull(
+    /// The mesh at `pos` if it holds still, with the profile's look for player heads.
+    fn still_mesh(
         &self,
         kept: &mut StillSkulls,
         shapes: &BlockEntityShapes,
@@ -339,19 +355,17 @@ impl BlockEntityRenderer {
         looks: &mut FxHashMap<u64, SkinLook>,
     ) -> Option<(u32, u32, Option<(u64, SkinLook)>)> {
         let kind = self.kind(state);
-        let Kind::Skull {
-            kind: skull,
-            powered,
-            ..
-        } = kind
-        else {
-            return None;
-        };
-        // A dragon or piglin head moves while powered, and then stays where it stopped.
-        if matches!(skull, SkullType::Dragon | SkullType::Piglin)
-            && (*powered || (scene.anim)(pos, AnimKind::Skull).skull != (false, 0))
-        {
-            return None;
+        match kind {
+            // A dragon or piglin head moves while powered, and then stays where it stopped.
+            Kind::Skull {
+                kind: SkullType::Dragon | SkullType::Piglin,
+                powered,
+                ..
+            } if *powered || (scene.anim)(pos, AnimKind::Skull).skull != (false, 0) => return None,
+            // Only a lectern with a book has this kind. Its pose and facing are fixed
+            // by the state, unlike the enchanting table's animated copy of the model.
+            Kind::Skull { .. } | Kind::Lectern { .. } => {}
+            _ => return None,
         }
         let profile = self.profile(world, pos, state);
         if profile.is_some() && world.profiles_every_frame {
