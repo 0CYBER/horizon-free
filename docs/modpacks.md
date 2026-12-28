@@ -352,6 +352,14 @@ It upgrades 26.2 packs to 26.3 ([data pack upgrade](datapack-upgrade.md)) and co
 A content mod an earlier port carried from the same jar is removed, and so is a pack in that folder
 whose jar is no longer a data-only one of the pack: `port` owns the folder.
 
+Tectonic is a data-tier content mod even though its jar has loader classes. `port` installs the
+embedded `resourcepacks/tectonic/` pack into the same new-world folder, applying the imported
+`config/tectonic.json` and turning its loader-specific conditions into vanilla overlays. A
+compatibility overlay is included only when the companion mod was carried or installed as a data
+pack; config overlays follow the staged Tectonic settings. Import stages no arbitrary overrides: it
+selects only `config/tectonic.json` from supported instance, Modrinth, CurseForge and Prism sources.
+For Modrinth packs, common, then client, then server override precedence applies.
+
 `home/` is the profile's game folder. The game copies its `new-world-datapacks/` into each world it
 creates there: Create New World shows them selected in its Data Packs screen, and a world made
 without that screen (`--world`, the control socket) gets them all. Worlds made before keep what
@@ -571,6 +579,8 @@ Per jar, without decompiling:
 - **Known mods:** a reviewed table in the repo (id → class, tier, Horizon equivalent: "sodium:
   performance, built in", "jei: client-ui, recipe viewer built in") wins over heuristics. It
   starts with ATM10's 495 rows.
+- **Tectonic:** its loader classes do not change its worldgen role; it is classified as content,
+  data tier, and `port` converts its embedded world pack.
 
 Class rules, in order: the known-mods table; client-only side → client-ui; server-only side →
 server-only; mixins only, into rendering or ticking, no content → performance; no content and

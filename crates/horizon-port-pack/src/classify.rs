@@ -50,6 +50,8 @@ impl Known {
             by_key.insert(normalise(&f[0]), value.clone());
             by_key.entry(normalise(&f[1])).or_insert(value);
         }
+        // Tectonic's loader classes only select and configure its world data pack.
+        by_key.insert("tectonic".into(), ("content".into(), "data".into()));
         Known { by_key }
     }
 
@@ -221,6 +223,17 @@ mod tests {
             ("content", "data", "categories")
         );
         assert_eq!(f("", "", &[]).0, "unknown");
+    }
+
+    #[test]
+    fn tectonic_is_data_tier_even_without_project_categories() {
+        let known = Known::atm10();
+        assert_eq!(
+            known
+                .get(&["tectonic"])
+                .map(|(class, tier)| (class.as_str(), tier.as_str())),
+            Some(("content", "data"))
+        );
     }
 
     #[test]

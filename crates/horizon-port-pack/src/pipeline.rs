@@ -23,8 +23,12 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Strin
 
 /// Step 1: the pack at `pack` to `<work>/pack.json`.
 pub fn import(source: &Path, work: &Path, log: Log) -> Result<import::Pack, String> {
-    let pack = import::import_with_jars(source, Some(work))?;
+    let mut pack = import::import_with_jars(source, Some(work))?;
     fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
+    if let Err(e) = import::stage_tectonic_config(source, work, &pack) {
+        log(format!("Tectonic config not staged: {e}"));
+        pack.tectonic_config_error = Some(e);
+    }
     // A bad resource-pack entry must not stop the pack's mods from importing.
     match crate::resourcepacks::stage(source, work, &pack).and_then(|r| r.save(work)) {
         Ok(()) => {}
@@ -139,7 +143,7 @@ pub fn carry(
     let minecraft = minecraft(work);
     // A data-only jar is a data pack (`datapacks`), never also a content mod.
     let chosen = |r: &inventory::Record| {
-        !datapacks::is_data_only(r, &minecraft)
+        !datapacks::is_data_mod(r, &minecraft)
             && if only.is_empty() {
                 r.class == "content"
             } else {
@@ -237,7 +241,15 @@ pub fn carry(
                     report.outside.len()
                 ));
             }
-            Err(e) => log(format!("{}: {e}", r.key)),
+            Err(e) => {
+                let carry = work.join("mods").join(&r.key).join("carry");
+                if let Err(cleanup) = fs::remove_dir_all(&carry)
+                    && cleanup.kind() != std::io::ErrorKind::NotFound
+                {
+                    log(format!("{}: stale carry cleanup failed: {cleanup}", r.key));
+                }
+                log(format!("{}: {e}", r.key));
+            }
         }
     }
     log(format!(
@@ -351,15 +363,16 @@ pub fn port(
     // The jars tell classes and tiers better than metadata alone.
     let records = inventory(work, true, log)?;
     let minecraft = minecraft(work);
-    let packs = datapacks::install(work, &records, &minecraft, log)?;
     let only: Vec<String> = records
         .iter()
-        .filter(|r| portable(r) && r.jar.is_some() && !datapacks::is_data_only(r, &minecraft))
+        .filter(|r| portable(r) && r.jar.is_some() && !datapacks::is_data_mod(r, &minecraft))
         .map(|r| r.key.clone())
         .collect();
     if !only.is_empty() {
         carry(work, resources, &only, log)?;
-    } else if packs == 0 {
+    }
+    let packs = datapacks::install(work, &records, &minecraft, log)?;
+    if only.is_empty() && packs == 0 {
         log("no portable mod has its jar: nothing to carry over".into());
     }
     Ok((fetched, report(work, log)?))
@@ -444,5 +457,51 @@ mod tests {
         assert_eq!(off.len(), 1);
         assert!(off[0].contains("unsupported executable file"), "{off:?}");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_carry_refresh_clears_only_the_stale_generated_carry() {
+        let root = std::env::temp_dir().join(format!(
+            "port-pack-stale-carry-refresh-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let work = root.join("work");
+        let carry_dir = work.join("mods/example/carry");
+        let authored = work.join("mods/example/port/source.rs");
+        fs::create_dir_all(&carry_dir).unwrap();
+        fs::create_dir_all(authored.parent().unwrap()).unwrap();
+        fs::write(carry_dir.join("horizon-mod.toml"), "old carry").unwrap();
+        fs::write(&authored, "authored work").unwrap();
+        let jar = root.join("broken.jar");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&jar, "not a jar").unwrap();
+        write_json(
+            &work.join("inventory.json"),
+            &vec![inventory::Record {
+                key: "example".into(),
+                class: "content".into(),
+                tier: "data".into(),
+                jar: Some(jar),
+                info: Some(crate::jar::JarInfo {
+                    mod_id: "example".into(),
+                    ..crate::jar::JarInfo::default()
+                }),
+                ..inventory::Record::default()
+            }],
+        )
+        .unwrap();
+        write_json(
+            &work.join("pack.json"),
+            &import::Pack {
+                minecraft: "26.4.1".into(),
+                ..import::Pack::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(carry(&work, None, &["example".into()], &|_| {}), Ok(0));
+        assert!(!carry_dir.exists());
+        assert!(authored.is_file());
+        fs::remove_dir_all(root).unwrap();
     }
 }

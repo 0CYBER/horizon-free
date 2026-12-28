@@ -171,7 +171,17 @@ impl<'a> Context<'a> {
         let Some(t) = kind(v) else {
             return v.clone();
         };
-        let arg = |name: &str| o.get(name).cloned().unwrap_or(Value::Null);
+        let arg = |name: &str| {
+            o.get(name)
+                .or_else(|| match name {
+                    "argument" => o.get("input"),
+                    "argument1" => o.get("left"),
+                    "argument2" => o.get("right"),
+                    _ => None,
+                })
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
         let unary = |this: &mut Self, report: &mut Report, to: &str| {
             let input = this.density(&arg("argument"), report);
             json!({"type": format!("minecraft:{to}"), "input": input})

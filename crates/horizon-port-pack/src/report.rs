@@ -336,6 +336,12 @@ fn carried(work: &Path, key: &str) -> Option<(Status, String)> {
 
 /// A data-only jar: on in new worlds, partial because nobody compared it with the Java pack.
 fn data_pack(installed: &Installed) -> (Status, String) {
+    if installed.disabled {
+        return (
+            Status::NotNeeded,
+            "data pack disabled by its config; not installed in new worlds".into(),
+        );
+    }
     if !installed.error.is_empty() {
         return (
             Status::NotYet,
@@ -713,6 +719,33 @@ mod tests {
             "{md}"
         );
         std::fs::remove_dir_all(&work).unwrap();
+    }
+
+    #[test]
+    fn disabled_data_pack_is_not_reported_as_installed() {
+        let work = std::env::temp_dir().join(format!(
+            "horizon-report-disabled-data-pack-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(
+            work.join("datapacks.json"),
+            serde_json::to_vec(&BTreeMap::from([(
+                "tectonic".to_owned(),
+                Installed {
+                    disabled: true,
+                    ..Installed::default()
+                },
+            )]))
+            .unwrap(),
+        )
+        .unwrap();
+        let rows = build(&[record("tectonic", "content", "data", &[])], &work);
+        assert_eq!(rows[0].status, Status::NotNeeded);
+        assert!(rows[0].reason.contains("disabled by its config"));
+        assert!(!rows[0].reason.contains("on in new worlds"));
+        std::fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -24,6 +25,10 @@ pub struct Pack {
     /// manifest lists, when the files came from the pack's own mod list.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub curseforge_files: usize,
+    /// A Tectonic config we could not stage from the imported source. Prevents Port from treating
+    /// a missing staged file as the user's defaults (or reusing a stale staged config).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tectonic_config_error: Option<String>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -116,6 +121,171 @@ pub(crate) fn import_with_jars(path: &Path, work: Option<&Path>) -> Result<Pack,
         "{}: no Modrinth, CurseForge or Prism pack metadata",
         path.display()
     ))
+}
+
+const MAX_TECTONIC_CONFIG: u64 = 1 << 20;
+
+/// Stages only the world-generation config used by the Tectonic data-pack conversion.
+/// Pack import deliberately does not copy arbitrary config overrides into the work folder.
+pub(crate) fn stage_tectonic_config(source: &Path, work: &Path, pack: &Pack) -> Result<(), String> {
+    // Read before touching the destination: `source` and `work` may be the same instance.
+    let bytes = if source.is_dir() {
+        read_instance_tectonic_config(source)?
+    } else {
+        read_archive_tectonic_config(source, pack)?
+    };
+    let out = work.join("config/tectonic.json");
+    let parent = out.parent().ok_or("config/tectonic.json: no parent")?;
+    match fs::symlink_metadata(parent) {
+        Ok(_) => crate::resourcepacks::directory(work, parent)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", parent.display())),
+    }
+    match fs::symlink_metadata(&out) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+        Ok(_) => {
+            return Err(format!(
+                "{}: expected an ordinary config file",
+                out.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", out.display())),
+    }
+
+    let Some(bytes) = bytes else {
+        match fs::remove_file(&out) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", out.display())),
+        }
+        return Ok(());
+    };
+    crate::resourcepacks::directory(work, parent)?;
+    fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+fn read_instance_tectonic_config(source: &Path) -> Result<Option<Vec<u8>>, String> {
+    let source_meta =
+        fs::symlink_metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    if !source_meta.is_dir() || source_meta.file_type().is_symlink() {
+        return Err(format!(
+            "{}: expected an ordinary instance folder",
+            source.display()
+        ));
+    }
+    let game = game_dir(source)?;
+    for directory in [game.clone(), game.join("config")] {
+        match fs::symlink_metadata(&directory) {
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{}: symbolic links and non-directories are not allowed in config selection",
+                    directory.display()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", directory.display())),
+        }
+    }
+    let path = game.join("config/tectonic.json");
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(format!(
+            "{}: expected an ordinary config file",
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_TECTONIC_CONFIG {
+        return Err(format!("{}: config exceeds 1 MiB", path.display()));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .take(MAX_TECTONIC_CONFIG + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() as u64 > MAX_TECTONIC_CONFIG {
+        return Err(format!("{}: config exceeds 1 MiB", path.display()));
+    }
+    Ok(Some(bytes))
+}
+
+fn read_archive_tectonic_config(source: &Path, pack: &Pack) -> Result<Option<Vec<u8>>, String> {
+    if !matches!(pack.format.as_str(), "mrpack" | "curseforge" | "prism") {
+        return Ok(None);
+    }
+    let file = fs::File::open(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let mut zip =
+        crate::zip_intake::open(file).map_err(|e| format!("{}: {e}", source.display()))?;
+    crate::resourcepacks::reject_duplicate_entries(&zip)?;
+    let names = names(&zip)?;
+    let roots: Vec<String> = match pack.format.as_str() {
+        "mrpack" => ["overrides/", "client-overrides/", "server-overrides/"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        "curseforge" => {
+            let manifest = read_json(&mut zip, "manifest.json")?
+                .ok_or("CurseForge archive has no manifest.json")?;
+            let root = manifest["overrides"].as_str().unwrap_or("overrides");
+            crate::resourcepacks::check_path(root.trim_end_matches('/'))?;
+            vec![format!("{}/", root.trim_end_matches('/'))]
+        }
+        "prism" => {
+            let (_, game) = prism_archive_layout(&names)?.ok_or("missing Prism instance")?;
+            vec![game]
+        }
+        _ => Vec::new(),
+    };
+
+    let mut selected = None;
+    for root in roots {
+        let expected = format!("{root}config/tectonic.json");
+        let matches: Vec<usize> = names
+            .iter()
+            .enumerate()
+            .filter(|(_, raw)| raw.replace('\\', "/") == expected)
+            .map(|(index, _)| index)
+            .collect();
+        if matches.len() > 1 {
+            return Err(format!("{expected}: duplicate normalized config paths"));
+        }
+        let Some(index) = matches.first().copied() else {
+            continue;
+        };
+        let mut entry = zip.by_index(index).map_err(|e| e.to_string())?;
+        let raw = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .replace('\\', "/");
+        crate::resourcepacks::check_path(raw.trim_end_matches('/'))?;
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| !matches!(mode & 0o170000, 0 | 0o100000))
+        {
+            return Err(format!("{raw}: config symlink refused"));
+        }
+        if entry.size() > MAX_TECTONIC_CONFIG {
+            return Err(format!("{raw}: config exceeds 1 MiB"));
+        }
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry
+            .by_ref()
+            .take(MAX_TECTONIC_CONFIG + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("{raw}: {e}"))?;
+        if bytes.len() as u64 > MAX_TECTONIC_CONFIG {
+            return Err(format!("{raw}: config exceeds 1 MiB"));
+        }
+        // Later override roots take precedence, as in the existing staging order.
+        selected = Some(bytes);
+    }
+    Ok(selected)
 }
 
 /// The archive prefix of the instance and its game directory. Prism exports may
@@ -558,6 +728,157 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stages_only_the_highest_priority_tectonic_config_and_removes_stale_config() {
+        use std::io::Write;
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        let root =
+            std::env::temp_dir().join(format!("port-pack-tectonic-config-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("pack.mrpack");
+        let mut zip = ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (path, text) in [
+            (
+                "overrides/config/tectonic.json",
+                r#"{"general":{"snow_start_offset":160}}"#,
+            ),
+            (
+                "client-overrides/config/tectonic.json",
+                r#"{"general":{"snow_start_offset":180}}"#,
+            ),
+            (
+                "server-overrides/config/tectonic.json",
+                r#"{"general":{"snow_start_offset":200}}"#,
+            ),
+            ("overrides/config/other.json", "{}"),
+        ] {
+            zip.start_file(path, SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let work = root.join("work");
+        let pack = Pack {
+            format: "mrpack".into(),
+            ..Pack::default()
+        };
+        stage_tectonic_config(&archive, &work, &pack).unwrap();
+        let config: Value =
+            serde_json::from_slice(&fs::read(work.join("config/tectonic.json")).unwrap()).unwrap();
+        assert_eq!(config["general"]["snow_start_offset"], 200);
+        assert!(!work.join("config/other.json").exists());
+
+        let empty = root.join("empty.mrpack");
+        let mut zip = ZipWriter::new(fs::File::create(&empty).unwrap());
+        zip.start_file("overrides/config/other.json", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"{}").unwrap();
+        zip.finish().unwrap();
+        stage_tectonic_config(&empty, &work, &pack).unwrap();
+        assert!(!work.join("config/tectonic.json").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn staging_an_instance_into_itself_keeps_its_tectonic_config() {
+        let root = std::env::temp_dir().join(format!(
+            "port-pack-tectonic-self-import-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("mods")).unwrap();
+        fs::create_dir_all(root.join("config")).unwrap();
+        let expected = br#"{"general":{"snow_start_offset":240}}"#;
+        fs::write(root.join("config/tectonic.json"), expected).unwrap();
+        stage_tectonic_config(
+            &root,
+            &root,
+            &Pack {
+                format: "instance".into(),
+                ..Pack::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(root.join("config/tectonic.json")).unwrap(),
+            expected
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn archive_config_rejects_duplicate_normalized_paths_without_replacing_staged_config() {
+        use std::io::Write;
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        let root = std::env::temp_dir().join(format!(
+            "port-pack-tectonic-duplicate-config-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("work/config")).unwrap();
+        let old = br#"{"general":{"snow_start_offset":100}}"#;
+        fs::write(root.join("work/config/tectonic.json"), old).unwrap();
+        let archive = root.join("duplicate.mrpack");
+        let mut zip = ZipWriter::new(fs::File::create(&archive).unwrap());
+        for (path, value) in [
+            ("overrides/config/tectonic.json", b"{}".as_slice()),
+            (
+                "overrides\\config\\tectonic.json",
+                br#"{"general":{"mod_enabled":false}}"#,
+            ),
+        ] {
+            zip.start_file(path, SimpleFileOptions::default()).unwrap();
+            zip.write_all(value).unwrap();
+        }
+        zip.finish().unwrap();
+        let error = stage_tectonic_config(
+            &archive,
+            &root.join("work"),
+            &Pack {
+                format: "mrpack".into(),
+                ..Pack::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("duplicate normalized config paths"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read(root.join("work/config/tectonic.json")).unwrap(),
+            old
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn import_persists_a_rejected_config_for_the_port_step() {
+        let source = instance_with("rejected-tectonic-config", &[]);
+        fs::create_dir_all(source.join("config")).unwrap();
+        fs::write(
+            source.join("config/tectonic.json"),
+            vec![b' '; MAX_TECTONIC_CONFIG as usize + 1],
+        )
+        .unwrap();
+        let work = source.with_file_name(format!(
+            "{}-work",
+            source.file_name().unwrap().to_string_lossy()
+        ));
+        let pack = crate::pipeline::import(&source, &work, &|_| {}).unwrap();
+        assert!(
+            pack.tectonic_config_error
+                .as_deref()
+                .is_some_and(|error| error.contains("config exceeds 1 MiB"))
+        );
+        let saved: Pack = crate::pipeline::read_json(&work.join("pack.json")).unwrap();
+        assert_eq!(saved.tectonic_config_error, pack.tectonic_config_error);
+        fs::remove_dir_all(source).unwrap();
+        fs::remove_dir_all(work).unwrap();
+    }
 
     #[test]
     fn prism_zip_feeds_the_native_port_inventory() {

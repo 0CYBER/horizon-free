@@ -6,9 +6,11 @@
 //! as it is: its terrain was generated without them.
 use crate::{inventory::Record, pipeline, pipeline::Log, upgrade};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -31,6 +33,9 @@ pub struct Installed {
     /// The jar also has `assets/`, which a data pack cannot load.
     #[serde(default)]
     pub assets: bool,
+    /// The user disabled this data pack in its source config.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// `<work>/datapacks.json`: what happened to each data-only jar, by record key.
@@ -62,6 +67,22 @@ pub fn is_data_only(r: &Record, minecraft: &str) -> bool {
         })
 }
 
+/// Whether this content mod is installed as a data pack for new worlds rather than as a carry.
+pub fn is_data_mod(r: &Record, minecraft: &str) -> bool {
+    is_data_only(r, minecraft) || is_tectonic(r, minecraft)
+}
+
+/// Tectonic has loader classes but its world generation is its embedded data pack.
+fn is_tectonic(r: &Record, minecraft: &str) -> bool {
+    upgrades(minecraft).is_some()
+        && r.class == "content"
+        && r.tier == "data"
+        && r.jar.is_some()
+        && r.info
+            .as_ref()
+            .is_some_and(|info| info.mod_id.eq_ignore_ascii_case("tectonic"))
+}
+
 /// A record key is a folder name here, and it comes from the jar's own metadata: one plain name
 /// only, never a path.
 fn plain_name(key: &str) -> bool {
@@ -75,11 +96,18 @@ fn plain_name(key: &str) -> bool {
 
 /// The content mod an older build carried from the same jar, which would load beside the pack.
 fn drop_carry(work: &Path, key: &str) -> Result<(), String> {
-    let carried = work.join("mods").join(key);
-    if carried.exists() {
-        fs::remove_dir_all(&carried).map_err(|e| format!("{}: {e}", carried.display()))?;
+    remove_pack_folder(&work.join("mods").join(key).join("carry"))
+}
+
+fn remove_pack_folder(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            fs::remove_dir_all(path).map_err(|error| format!("{}: {error}", path.display()))
+        }
+        Ok(_) => fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
     }
-    Ok(())
 }
 
 /// Drops the packs of jars that are no longer data-only in this pack (gone from it, or read again
@@ -122,6 +150,175 @@ fn install_one(jar: &Path, out: &Path, upgrade_it: bool) -> Result<Vec<String>, 
     Ok(lossy.chain(unknown).collect())
 }
 
+fn install_tectonic(
+    work: &Path,
+    key: &str,
+    jar: &Path,
+    out: &Path,
+    config: Option<&Value>,
+    loaded_mods: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let staged = sibling_pack_path(out, "stage")?;
+    let report = match upgrade::upgrade_tectonic_resourcepack_into_with_config(
+        jar,
+        &staged,
+        config,
+        loaded_mods,
+    ) {
+        Ok(report) => report,
+        Err(error) => {
+            let _ = remove_pack_folder(&staged);
+            return Err(error);
+        }
+    };
+    if let Err(error) = drop_carry(work, key).and_then(|()| publish_pack(&staged, out)) {
+        let _ = remove_pack_folder(&staged);
+        return Err(error);
+    }
+    let lossy = report
+        .lossy
+        .iter()
+        .map(|(what, count)| format!("{what} ({count}x)"));
+    let unknown = report.unknown.keys().cloned();
+    Ok(lossy.chain(unknown).collect())
+}
+
+fn sibling_pack_path(out: &Path, purpose: &str) -> Result<PathBuf, String> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let parent = out
+        .parent()
+        .ok_or_else(|| format!("{}: no parent", out.display()))?;
+    let name = out
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{}: invalid pack folder name", out.display()))?;
+    for _ in 0..128 {
+        let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".{name}.tectonic-{purpose}-{}-{serial}",
+            std::process::id()
+        ));
+        match fs::symlink_metadata(&candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Ok(_) => continue,
+            Err(error) => return Err(format!("{}: {error}", candidate.display())),
+        }
+    }
+    Err(format!(
+        "{}: could not reserve a staging path",
+        out.display()
+    ))
+}
+
+fn publish_pack(staged: &Path, out: &Path) -> Result<(), String> {
+    let backup = sibling_pack_path(out, "backup")?;
+    let had_old = match fs::symlink_metadata(out) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("{}: {error}", out.display())),
+    };
+    if had_old {
+        fs::rename(out, &backup).map_err(|error| format!("{}: {error}", out.display()))?;
+    }
+    if let Err(error) = fs::rename(staged, out) {
+        if had_old {
+            let _ = fs::rename(&backup, out);
+        }
+        return Err(format!("{}: {error}", out.display()));
+    }
+    if had_old {
+        let _ = remove_pack_folder(&backup);
+    }
+    Ok(())
+}
+
+fn tectonic_enabled(config: Option<&Value>) -> bool {
+    config
+        .and_then(|value| value.get("general"))
+        .and_then(|value| value.get("mod_enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+fn config(work: &Path) -> Result<Option<Value>, String> {
+    let pack_path = work.join("pack.json");
+    match fs::symlink_metadata(&pack_path) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+            let pack = pipeline::read_json::<crate::import::Pack>(&pack_path)?;
+            if let Some(error) = pack.tectonic_config_error {
+                return Err(error);
+            }
+        }
+        Ok(_) => {
+            return Err(format!(
+                "{}: expected an ordinary pack metadata file",
+                pack_path.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{}: {error}", pack_path.display())),
+    }
+    let path = work.join("config/tectonic.json");
+    crate::resourcepacks::directory(work, &work.join("config"))?;
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(format!(
+            "{}: expected an ordinary config file",
+            path.display()
+        ));
+    }
+    if meta.len() > (1 << 20) {
+        return Err(format!("{}: config exceeds 1 MiB", path.display()));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?
+        .take((1 << 20) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() > (1 << 20) {
+        return Err(format!("{}: config exceeds 1 MiB", path.display()));
+    }
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Mod ids whose data packs installed or whose validated carried package will load.
+fn ported_mods(work: &Path, records: &[Record], minecraft: &str) -> BTreeSet<String> {
+    let mut carries: Vec<_> = fs::read_dir(work.join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("carry"))
+        .filter(|path| path.join("horizon-mod.toml").is_file())
+        .collect();
+    carries.sort();
+    let (loadable, _) = pipeline::loadable(&carries);
+    let mut loaded: BTreeSet<String> = loadable
+        .iter()
+        .filter_map(|path| {
+            horizon_mod_package::Package::read(path)
+                .ok()
+                .map(|package| package.manifest.id.to_ascii_lowercase())
+        })
+        .collect();
+    loaded.extend(records.iter().filter_map(|record| {
+        let info = record.info.as_ref()?;
+        if info.mod_id.is_empty() || !plain_name(&record.key) {
+            return None;
+        }
+        let installed_data = is_data_only(record, minecraft)
+            && folder(work).join(&record.key).join("pack.mcmeta").is_file();
+        installed_data.then(|| info.mod_id.to_ascii_lowercase())
+    }));
+    loaded
+}
+
 /// Every data-only jar of `records` into [`folder`]. A jar that fails is reported and the others go
 /// on. A content mod an older build carried from the same jar goes, or both would load. Returns
 /// how many are installed.
@@ -131,14 +328,18 @@ pub fn install(
     minecraft: &str,
     log: Log,
 ) -> Result<usize, String> {
+    crate::resourcepacks::directory(work, &folder(work))?;
     let mut report = BTreeMap::new();
     let keys: Vec<&str> = records
         .iter()
-        .filter(|r| is_data_only(r, minecraft))
+        .filter(|r| is_data_mod(r, minecraft))
         .map(|r| r.key.as_str())
         .collect();
     prune(work, &keys)?;
-    for r in records.iter().filter(|r| is_data_only(r, minecraft)) {
+    for r in records
+        .iter()
+        .filter(|r| is_data_only(r, minecraft) && !is_tectonic(r, minecraft))
+    {
         let (Some(jar), Some(info)) = (&r.jar, &r.info) else {
             continue;
         };
@@ -169,9 +370,67 @@ pub fn install(
         }
         report.insert(r.key.clone(), installed);
     }
-    let done = report.values().filter(|i| i.error.is_empty()).count();
+
+    let tectonic_records: Vec<_> = records
+        .iter()
+        .filter(|record| is_tectonic(record, minecraft))
+        .collect();
+    if !tectonic_records.is_empty() {
+        let config = config(work);
+        let loaded_mods = ported_mods(work, records, minecraft);
+        for record in tectonic_records {
+            let (Some(jar), Some(info)) = (&record.jar, &record.info) else {
+                continue;
+            };
+            let mut installed = Installed {
+                assets: info.census.textures + info.census.languages > 0,
+                ..Installed::default()
+            };
+            let result = if !plain_name(&record.key) {
+                Err(format!("{:?} is not a plain folder name", record.key))
+            } else {
+                let out = folder(work).join(&record.key);
+                match &config {
+                    Ok(config) if !tectonic_enabled(config.as_ref()) => remove_pack_folder(&out)
+                        .and_then(|()| drop_carry(work, &record.key))
+                        .map(|()| {
+                            installed.disabled = true;
+                            Vec::new()
+                        }),
+                    Ok(config) => install_tectonic(
+                        work,
+                        &record.key,
+                        jar,
+                        &out,
+                        config.as_ref(),
+                        &loaded_mods,
+                    ),
+                    Err(error) => Err(error.clone()),
+                }
+            };
+            match result {
+                Ok(notes) => {
+                    if installed.disabled {
+                        log(format!("{}: Tectonic disabled by config", record.key));
+                    } else {
+                        log(format!(
+                            "{}: Tectonic world pack for new worlds ({} notes)",
+                            record.key,
+                            notes.len()
+                        ));
+                        installed.notes = notes;
+                    }
+                }
+                Err(error) => {
+                    log(format!("{}: {error}", record.key));
+                    installed.error = error;
+                }
+            }
+            report.insert(record.key.clone(), installed);
+        }
+    }
     pipeline::write_json(&work.join(REPORT), &report)?;
-    Ok(done)
+    Ok(installed(work))
 }
 
 /// The packs in [`folder`], the ones new worlds in this profile start with.
@@ -215,6 +474,64 @@ mod tests {
         }
     }
 
+    fn tectonic_jar(root: &Path, name: &str) -> PathBuf {
+        let meta = r#"{
+          "pack":{"pack_format":15},
+          "overlays":{"entries":[{"directory":"overlay.26_2","formats":[107,999]}]},
+          "neoforge:overlays":{"entries":[
+            {"directory":"overlay.no_carvers","formats":[1,999],"neoforge:conditions":[{"type":"tectonic:config","key":"no_carvers"}]},
+            {"directory":"overlay.terratonic","formats":[1,999],"neoforge:conditions":[{"type":"neoforge:mod_loaded","modid":"terralith"}]},
+            {"directory":"overlay.ultrasmooth","formats":[1,999],"neoforge:conditions":[{"type":"tectonic:config","key":"ultrasmooth"}]}
+          ]},
+          "fabric:overlays":{"entries":[
+            {"directory":"overlay.no_carvers","condition":{"condition":"tectonic:config","key":"no_carvers"}},
+            {"directory":"overlay.terratonic","condition":{"condition":"fabric:all_mods_loaded","values":["terralith"]}},
+            {"directory":"overlay.ultrasmooth","condition":{"condition":"tectonic:config","key":"ultrasmooth"}}
+          ]}
+        }"#;
+        jar(
+            root,
+            name,
+            &[
+                ("fabric.mod.json", r#"{"id":"tectonic","version":"3.0.28"}"#),
+                ("resourcepacks/tectonic/pack.mcmeta", meta),
+                (
+                    "resourcepacks/tectonic/data/tectonic/worldgen/density_function/configured.json",
+                    r#"{"type":"tectonic:config_constant","key":"min_y"}"#,
+                ),
+                ("resourcepacks/tectonic/overlay.26_2/pack.mcmeta", META),
+                (
+                    "resourcepacks/tectonic/overlay.26_2/data/tectonic/worldgen/density_function/compat.json",
+                    r#"{"type":"tectonic:config_constant","key":"min_y"}"#,
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.no_carvers/pack.mcmeta",
+                    META,
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.no_carvers/data/tectonic/marker.json",
+                    "true",
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.terratonic/pack.mcmeta",
+                    META,
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.terratonic/data/terralith/worldgen/density_function/marker.json",
+                    "1",
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.ultrasmooth/pack.mcmeta",
+                    META,
+                ),
+                (
+                    "resourcepacks/tectonic/overlay.ultrasmooth/data/tectonic/marker.json",
+                    "true",
+                ),
+            ],
+        )
+    }
+
     const META: &str = r#"{"pack": {"description": "Void", "pack_format": 107}}"#;
     const NOISE: &str = r#"{"firstOctave": -7, "amplitudes": [1.0]}"#;
 
@@ -252,6 +569,270 @@ mod tests {
         assert!(!is_data_only(&r(info(1, true, 3)), "26.2"));
         assert!(!is_data_only(&r(info(0, false, 3)), "26.2"));
         assert!(!is_data_only(&r(info(0, true, 0)), "26.2"));
+    }
+
+    #[test]
+    fn tectonic_is_a_data_mod_on_supported_horizon_versions() {
+        let info = crate::jar::JarInfo {
+            mod_id: "tectonic".into(),
+            ..crate::jar::JarInfo::default()
+        };
+        let record = Record {
+            key: "tectonic".into(),
+            class: "content".into(),
+            tier: "data".into(),
+            jar: Some(PathBuf::from("tectonic.jar")),
+            info: Some(info),
+            ..Record::default()
+        };
+        assert!(is_data_mod(&record, "26.2"));
+        assert!(is_data_mod(&record, "26.4.1"));
+        assert!(!is_data_mod(&record, "1.21.1"));
+    }
+
+    #[test]
+    fn tectonic_world_pack_uses_config_and_only_ported_mod_overlays() {
+        let root = root("tectonic-overlays");
+        let work = root.join("work");
+        let tectonic = record("tectonic", tectonic_jar(&root, "tectonic"));
+        let terralith = Record {
+            key: "terralith".into(),
+            class: "content".into(),
+            tier: "data".into(),
+            jar: Some(PathBuf::from("terralith.jar")),
+            info: Some(crate::jar::JarInfo {
+                mod_id: "terralith".into(),
+                ..crate::jar::JarInfo::default()
+            }),
+            ..Record::default()
+        };
+        let carry = work.join("mods/terralith/carry");
+        fs::create_dir_all(&carry).unwrap();
+        fs::write(
+            carry.join("horizon-mod.toml"),
+            "id = \"terralith\"\nname = \"Terralith\"\nversion = \"1\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\n",
+        )
+        .unwrap();
+        let authored = work.join("mods/tectonic/port/source.rs");
+        fs::create_dir_all(authored.parent().unwrap()).unwrap();
+        fs::write(&authored, "authored port source").unwrap();
+        fs::create_dir_all(work.join("mods/tectonic/carry")).unwrap();
+        fs::create_dir_all(work.join("config")).unwrap();
+        fs::write(
+            work.join("config/tectonic.json"),
+            r#"{"global_terrain":{"min_y":-80,"ultrasmooth":true},"caves":{"carvers_enabled":false},"general":{"snow_start_offset":192},"oceans":{"monument_offset":-48}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            install(&work, &[tectonic, terralith], "26.2", &|_| {}),
+            Ok(1)
+        );
+        let output = folder(&work).join("tectonic");
+        let density: serde_json::Value = pipeline::read_json(
+            &output.join("data/tectonic/worldgen/density_function/configured.json"),
+        )
+        .unwrap();
+        assert_eq!(density, serde_json::json!(-80));
+        let snow_start: serde_json::Value = pipeline::read_json(
+            &output.join("data/horizon/worldgen/density_function/tectonic/snow_start_offset.json"),
+        )
+        .unwrap();
+        let monument: serde_json::Value = pipeline::read_json(
+            &output.join("data/horizon/worldgen/density_function/tectonic/monument_offset.json"),
+        )
+        .unwrap();
+        assert_eq!(snow_start, serde_json::json!(192));
+        assert_eq!(monument, serde_json::json!(-48));
+        assert!(
+            output
+                .join("overlay.terratonic/data/terralith/worldgen/density_function/marker.json")
+                .is_file()
+        );
+        assert!(
+            output
+                .join("overlay.ultrasmooth/data/tectonic/marker.json")
+                .is_file()
+        );
+        assert!(
+            output
+                .join("overlay.no_carvers/data/tectonic/marker.json")
+                .is_file()
+        );
+        assert!(
+            output
+                .join("overlay.26_2/data/tectonic/worldgen/density_function/compat.json")
+                .is_file()
+        );
+        let metadata: serde_json::Value = pipeline::read_json(&output.join("pack.mcmeta")).unwrap();
+        assert!(metadata.get("neoforge:overlays").is_none());
+        assert!(metadata.get("fabric:overlays").is_none());
+        assert!(
+            metadata["overlays"]["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["directory"] == "overlay.terratonic")
+        );
+        assert!(authored.is_file());
+        assert!(!work.join("mods/tectonic/carry").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tectonic_omits_overlay_for_a_rejected_carried_companion() {
+        let root = root("tectonic-invalid-companion");
+        let work = root.join("work");
+        let tectonic = record("tectonic", tectonic_jar(&root, "tectonic"));
+        let terralith = Record {
+            key: "terralith".into(),
+            class: "content".into(),
+            tier: "data".into(),
+            jar: Some(PathBuf::from("terralith.jar")),
+            info: Some(crate::jar::JarInfo {
+                mod_id: "terralith".into(),
+                ..crate::jar::JarInfo::default()
+            }),
+            ..Record::default()
+        };
+        let carry = work.join("mods/terralith/carry");
+        fs::create_dir_all(&carry).unwrap();
+        fs::write(carry.join("horizon-mod.toml"), "id = \"terralith\"\n").unwrap();
+        assert_eq!(
+            install(&work, &[tectonic, terralith], "26.2", &|_| {}),
+            Ok(1)
+        );
+        let output = folder(&work).join("tectonic");
+        assert!(!output.join("overlay.terratonic").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tectonic_omits_compatibility_overlay_when_companion_was_not_carried() {
+        let root = root("tectonic-no-companion");
+        let work = root.join("work");
+        let tectonic = record("tectonic", tectonic_jar(&root, "tectonic"));
+        let terralith = Record {
+            key: "terralith".into(),
+            info: Some(crate::jar::JarInfo {
+                mod_id: "terralith".into(),
+                ..crate::jar::JarInfo::default()
+            }),
+            ..Record::default()
+        };
+        assert_eq!(
+            install(&work, &[tectonic, terralith], "26.2", &|_| {}),
+            Ok(1)
+        );
+        let output = folder(&work).join("tectonic");
+        assert!(!output.join("overlay.terratonic").exists());
+        assert!(!output.join("overlay.ultrasmooth").exists());
+        assert!(!output.join("overlay.no_carvers").exists());
+        let metadata: serde_json::Value = pipeline::read_json(&output.join("pack.mcmeta")).unwrap();
+        assert!(
+            !metadata["overlays"]["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["directory"] == "overlay.terratonic")
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn disabling_tectonic_removes_its_previous_new_world_pack() {
+        let root = root("tectonic-disabled");
+        let work = root.join("work");
+        let jar = tectonic_jar(&root, "tectonic");
+        assert_eq!(
+            install(&work, &[record("tectonic", jar.clone())], "26.2", &|_| {}),
+            Ok(1)
+        );
+        fs::create_dir_all(work.join("config")).unwrap();
+        fs::write(
+            work.join("config/tectonic.json"),
+            r#"{"general":{"mod_enabled":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            install(&work, &[record("tectonic", jar)], "26.2", &|_| {}),
+            Ok(0)
+        );
+        assert!(!folder(&work).join("tectonic").exists());
+        let disabled = load(&work).remove("tectonic").unwrap();
+        assert!(disabled.disabled);
+        assert!(disabled.error.is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejected_config_does_not_fall_back_to_a_stale_staged_file() {
+        let root = root("tectonic-rejected-config");
+        let work = root.join("work");
+        fs::create_dir_all(work.join("config")).unwrap();
+        fs::write(work.join("config/tectonic.json"), "{}").unwrap();
+        pipeline::write_json(
+            &work.join("pack.json"),
+            &crate::import::Pack {
+                tectonic_config_error: Some("config exceeds 1 MiB".into()),
+                ..crate::import::Pack::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(config(&work).unwrap_err(), "config exceeds 1 MiB");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_pack_metadata_does_not_fall_back_to_a_stale_staged_file() {
+        let root = root("tectonic-invalid-pack-metadata");
+        let work = root.join("work");
+        fs::create_dir_all(work.join("config")).unwrap();
+        fs::write(work.join("config/tectonic.json"), "{}").unwrap();
+        fs::write(work.join("pack.json"), "not json").unwrap();
+        assert!(config(&work).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_tectonic_conversion_keeps_the_complete_previous_pack() {
+        let root = root("tectonic-failed-replacement");
+        let work = root.join("work");
+        let output = folder(&work).join("tectonic");
+        fs::create_dir_all(output.join("data/tectonic")).unwrap();
+        fs::write(output.join("pack.mcmeta"), META).unwrap();
+        fs::write(output.join("data/tectonic/previous.json"), "true").unwrap();
+        let authored = work.join("mods/tectonic/port/source.rs");
+        fs::create_dir_all(authored.parent().unwrap()).unwrap();
+        fs::write(&authored, "authored port source").unwrap();
+        let bad_jar = root.join("broken.jar");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&bad_jar, "not a jar").unwrap();
+        let tectonic = Record {
+            key: "tectonic".into(),
+            class: "content".into(),
+            tier: "data".into(),
+            jar: Some(bad_jar),
+            info: Some(crate::jar::JarInfo {
+                mod_id: "tectonic".into(),
+                ..crate::jar::JarInfo::default()
+            }),
+            ..Record::default()
+        };
+        assert_eq!(install(&work, &[tectonic], "26.2", &|_| {}), Ok(1));
+        assert!(output.join("data/tectonic/previous.json").is_file());
+        assert!(authored.is_file());
+        assert!(!work.join("mods/tectonic/carry").exists());
+        assert!(
+            !fs::read_dir(folder(&work))
+                .unwrap()
+                .flatten()
+                .any(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains("tectonic-stage"))
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
