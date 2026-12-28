@@ -61,7 +61,9 @@ def main():
         f.writelines(f'{k}={v}\n' for k, v in props.items())
     with subprocess.Popen(
         ['java', '-Xmx2G', '-jar', os.path.abspath(args.jar), '--nogui'], cwd=args.dir,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        # A byte that isn't UTF-8 must not end the log: what comes after it is checked too.
+        encoding='utf-8', errors='replace') as proc:
         try:
             return check_server(proc, args, port)
         finally:
@@ -90,6 +92,7 @@ def check_server(proc, args, port):
         print('\n'.join(lines))
         print('server did not start', file=sys.stderr)
         return 1
+    command_error = None
     for command in args.command:
         if command.startswith('sleep '):
             time.sleep(float(command.split()[1]))
@@ -107,8 +110,12 @@ def check_server(proc, args, port):
 
             threading.Thread(target=run, daemon=True).start()
             continue
-        proc.stdin.write(command + '\n')
-        proc.stdin.flush()
+        try:
+            proc.stdin.write(command + '\n')
+            proc.stdin.flush()
+        except OSError as exc:
+            command_error = f'could not send {command!r}: {exc}'
+            break
         time.sleep(0.5)
     time.sleep(args.wait_after)
     shutdown_error = None
@@ -127,15 +134,15 @@ def check_server(proc, args, port):
         if status:
             shutdown_error = f'server exited with status {status}'
     reader.join()
-    if shutdown_error:
-        print(shutdown_error, file=sys.stderr)
+    for error in filter(None, (command_error, shutdown_error)):
+        print(error, file=sys.stderr)
     problems = [l for l in lines if SUSPICIOUS.search(l) and not BENIGN.search(l)]
-    with open(os.path.join(args.dir, 'check.log'), 'w') as f:
+    with open(os.path.join(args.dir, 'check.log'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     for l in problems:
         print(l)
     print(f'{len(lines)} log lines, {len(problems)} suspicious')
-    return 1 if problems or shutdown_error else 0
+    return 1 if problems or command_error or shutdown_error else 0
 
 
 if __name__ == '__main__':

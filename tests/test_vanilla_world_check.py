@@ -18,7 +18,7 @@ print('saving world')
 
 
 class WorldCheckTests(unittest.TestCase):
-    def check_server(self, script):
+    def check_server(self, script, *arguments):
         popen = subprocess.Popen
 
         def launch_server(command, **kwargs):
@@ -26,12 +26,12 @@ class WorldCheckTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as root:
             argv = ['vanilla_world_check.py', '--dir', root, '--jar', 'server.jar',
-                    '--port', '12345', '--wait-after', '0', '--timeout', '2']
+                    '--port', '12345', '--wait-after', '0', '--timeout', '2', *arguments]
             output = io.StringIO()
             with patch.object(sys, 'argv', argv), patch.object(subprocess, 'Popen', launch_server), \
                     redirect_stdout(output), redirect_stderr(output):
                 status = vanilla_world_check.main()
-            return status, output.getvalue(), (Path(root) / 'check.log').read_text()
+            return status, output.getvalue(), (Path(root) / 'check.log').read_text(encoding='utf-8')
 
     def test_clean_stop_drains_the_log(self):
         status, output, log = self.check_server(SERVER + "print('saved')")
@@ -63,3 +63,18 @@ class WorldCheckTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         self.assertIn('ERROR saving chunk', output)
         self.assertTrue(log.endswith('ERROR saving chunk\n'))
+
+    def test_log_after_a_byte_that_is_not_utf_8_is_checked(self):
+        status, output, log = self.check_server(
+            SERVER + "import sys\nsys.stdout.buffer.write(b'\\xff bad\\nERROR saving chunk\\n')")
+        self.assertEqual(status, 1, output)
+        self.assertIn('ERROR saving chunk', output)
+        self.assertTrue(log.endswith('\ufffd bad\nERROR saving chunk\n'), log)
+
+    def test_server_that_ends_before_a_command_fails_and_preserves_the_log(self):
+        status, output, log = self.check_server(
+            "import os, threading\nos.close(0)\nprint('Done (1.0s)!')\nthreading.Event().wait(0.5)\n",
+            '--command', 'save-all')
+        self.assertEqual(status, 1, output)
+        self.assertIn("could not send 'save-all'", output)
+        self.assertIn('Done (1.0s)!', log)
