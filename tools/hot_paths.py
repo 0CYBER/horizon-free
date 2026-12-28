@@ -200,27 +200,34 @@ def measure(args):
         game = install(game, work)
 
         def take(rows, mods, sample):
+            """The workloads whose sample did the recorded work: only their numbers belong in the record."""
+            same = set()
             for name, row in rows.items():
-                seen = checksums.setdefault(name, row['checksum'])
-                if seen != row['checksum']:
-                    notes.append(f'{name}: sample {mods}/{sample} did different work (checksum differs)')
+                # Operations and checksum are one sample's identity: the first sample's pair is the record's.
+                if checksums.setdefault(name, row['checksum']) != row['checksum']:
+                    differs = 'checksum'
+                elif operations.setdefault(name, row['operations']) != row['operations']:
+                    differs = 'operation count'
+                else:
+                    same.add(name)
                     continue
-                # Operations and checksum are one sample's identity. Overwriting operations on every
-                # sample while keeping the first checksum published a pair no run ever produced.
-                operations[name] = row['operations']
+                notes.append(f'{name}: sample {mods}/{sample} did different work ({differs} differs)')
+            return same
 
         for mods in ('none', 'native'):
             for sample in range(args.wall_samples):
                 rows = run_game(game, resources, work / f'wall-{mods}-{sample}', mods, args.only)
-                take(rows, mods, sample)
-                for name, row in rows.items():
+                for name in sorted(take(rows, mods, sample)):
+                    row = rows[name]
                     samples.setdefault((name, 'wall_ns'), []).append(row['wall_ns'] / row['operations'])
             if not valgrind:
                 continue
             for sample in range(args.count_samples):
                 counted, rows = callgrind(valgrind, game, resources, work / f'count-{mods}-{sample}', mods, args.only)
-                take(rows, mods, f'callgrind-{sample}')
+                same = take(rows, mods, f'callgrind-{sample}')
                 for name, (instructions, allocations) in counted.items():
+                    if name not in same:
+                        continue
                     samples.setdefault((name, 'instructions'), []).append(instructions / rows[name]['operations'])
                     samples.setdefault((name, 'allocations'), []).append(allocations / rows[name]['operations'])
     if not valgrind:
@@ -281,7 +288,8 @@ def clean(result):
         raise ValueError('notes: malformed')
     # A note is one of this tool's own sentences about a workload; anything else is dropped.
     notes = [note for note in notes if isinstance(note, str)
-             and re.fullmatch(r'[a-z0-9_.]{1,80}: sample [a-z0-9/-]{1,40} did different work \(checksum differs\)'
+             and re.fullmatch(r'[a-z0-9_.]{1,80}: sample [a-z0-9/-]{1,40} did different work '
+                              r'\((?:checksum|operation count) differs\)'
                               r'|instructions and allocations not measured: no valgrind on this machine', note)]
     return {'schema': SCHEMA, 'commit': commit, 'date': date, 'run': run, 'host': text('host', 64),
             'cpu': text('cpu', optional=True), 'kernel': text('kernel', optional=True),
@@ -332,10 +340,14 @@ def series(runs, name):
     workload, _, metric = name.rpartition('.')
     kept = []
     for run in reversed(runs):
-        if name not in run['metrics']:
+        measured = name in run['metrics']
+        # A run can know the workload's work and lack this metric (no sample of it did that work).
+        if kept and (measured or workload in run['workloads']) and (
+                run['workloads'].get(workload) != kept[0][0]['workloads'][workload]):
+            break
+        if not measured:
             continue
-        if kept and (run['workloads'].get(workload) != kept[0][0]['workloads'][workload]
-                     or setting(run, metric) != setting(kept[0][0], metric)):
+        if kept and setting(run, metric) != setting(kept[0][0], metric):
             break
         values = run['metrics'][name]
         kept.append((run, middle(values), spread(values)))

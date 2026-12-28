@@ -1,6 +1,8 @@
 """tools/hot_paths.py: what a published record may hold, which runs a trend compares, and what a dump counts."""
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -83,6 +85,72 @@ def _next_row(sequence):
     return {row['name']: row}
 
 
+class OtherWork(unittest.TestCase):
+    """A sample that did other work than the record's adds to none of its metrics."""
+    NAME = 'server.tick.mobs_128'
+
+    def record(self, wall, counted):
+        """measure(), cleaned. `wall` and `counted` hold each mode's samples as (operations, checksum, cost),
+        cost being what one operation took: ns, instructions and allocations alike."""
+        wall, counted = iter(wall * 2), iter(counted * 2)
+
+        def row(sample):
+            operations, checksum, cost = sample
+            return {'operations': operations, 'checksum': checksum * 16, 'wall_ns': float(operations * cost)}
+
+        def run_game(game, resources, work, mods, only):
+            return {self.NAME: row(next(wall))}
+
+        def callgrind(valgrind, game, resources, work, mods, only):
+            operations, checksum, cost = next(counted)
+            return ({self.NAME: (operations * cost, operations * cost)},
+                    {self.NAME: row((operations, checksum, cost))})
+
+        with tempfile.TemporaryDirectory(prefix='hot-other-work-') as folder:
+            args = SimpleNamespace(game='client', resources='resources', valgrind='valgrind', work=folder,
+                                   wall_samples=3, count_samples=3, commit='c' * 40, run='1', host='host', only=None,
+                                   out=str(Path(folder) / 'result.json'))
+            with mock.patch.object(hot_paths, 'install', side_effect=lambda game, work: game), \
+                    mock.patch.object(hot_paths.shutil, 'which', return_value='/usr/bin/valgrind'), \
+                    mock.patch.object(hot_paths, 'run_game', side_effect=run_game), \
+                    mock.patch.object(hot_paths, 'callgrind', side_effect=callgrind), \
+                    mock.patch.object(hot_paths, 'first_line', return_value=None), \
+                    mock.patch.object(hot_paths, 'cpu_model', return_value='CPU'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                hot_paths.measure(args)
+            result = hot_paths.clean(json.loads(Path(args.out).read_text()))
+        self.assertEqual(result['workloads'], {self.NAME: {'operations': 100, 'checksum': 'a' * 16}})
+        return ({name.rpartition('.')[2]: values for name, values in result['metrics'].items()}, result['notes'])
+
+    def test_samples_of_the_same_work_all_count(self):
+        same = [(100, 'a', 10)] * 3
+        metrics, notes = self.record(same, same)
+        self.assertEqual(metrics, dict.fromkeys(('wall_ns', 'instructions', 'allocations'), [10.0] * 6))
+        self.assertEqual(notes, [])
+
+    def test_a_wall_sample_with_another_checksum_is_left_out(self):
+        metrics, notes = self.record([(100, 'a', 10), (100, 'b', 100), (100, 'b', 100)], [(100, 'a', 10)] * 3)
+        self.assertEqual(metrics, {'wall_ns': [10.0] * 2, 'instructions': [10.0] * 6, 'allocations': [10.0] * 6})
+        self.assertEqual(notes, [f'{self.NAME}: sample {mods}/{sample} did different work (checksum differs)'
+                                 for mods in ('none', 'native') for sample in (1, 2)])
+
+    def test_a_counted_sample_with_another_checksum_is_left_out(self):
+        metrics, notes = self.record([(100, 'a', 10)] * 3, [(100, 'a', 10), (100, 'b', 100), (100, 'b', 100)])
+        self.assertEqual(metrics, {'wall_ns': [10.0] * 6, 'instructions': [10.0] * 2, 'allocations': [10.0] * 2})
+        self.assertEqual(len(notes), 4)
+        self.assertIn(f'{self.NAME}: sample native/callgrind-2 did different work (checksum differs)', notes)
+
+    def test_a_sample_with_another_operation_count_is_left_out(self):
+        other = [(100, 'a', 10), (200, 'a', 100), (100, 'a', 10)]
+        metrics, notes = self.record(other, other)
+        self.assertEqual(metrics, dict.fromkeys(('wall_ns', 'instructions', 'allocations'), [10.0] * 4))
+        self.assertIn(f'{self.NAME}: sample none/1 did different work (operation count differs)', notes)
+
+    def test_a_metric_no_sample_measured_on_the_recorded_work_is_absent(self):
+        metrics, _ = self.record([(100, 'a', 10)] * 3, [(100, 'b', 100)] * 3)
+        self.assertEqual(metrics, {'wall_ns': [10.0] * 6})
+
+
 class Trend(unittest.TestCase):
     NAME = 'server.tick.mobs_128.instructions'
 
@@ -107,6 +175,22 @@ class Trend(unittest.TestCase):
         points = hot_paths.series(runs, self.NAME)
         self.assertEqual(len(points), 1)
         self.assertFalse(hot_paths.stepped(points))
+
+    def test_a_changed_workload_ends_the_series_when_the_metric_was_not_measured(self):
+        def between(checksum, workload=True):
+            runs = [run('a', '2026-11-10T10:00:00Z', 5000.0), run('b', '2026-11-11T10:00:00Z', 9000.0, checksum=checksum),
+                    run('c', '2026-11-12T10:00:00Z', 5500.0)]
+            del runs[1]['metrics'][self.NAME]
+            if not workload:
+                runs[1]['workloads'].clear()
+            return hot_paths.series(runs, self.NAME)
+
+        points = between('1' * 16)
+        self.assertEqual([run['commit'][0] for run, _, _ in points], ['c'])
+        self.assertFalse(hot_paths.stepped(points))
+        # The same work without this metric (no Valgrind there), or a run without the workload, changes nothing.
+        self.assertEqual([run['commit'][0] for run, _, _ in between('0' * 16)], ['a', 'c'])
+        self.assertEqual([run['commit'][0] for run, _, _ in between('0' * 16, workload=False)], ['a', 'c'])
 
     def test_wall_time_is_compared_within_one_host_label_only(self):
         runs = [run('a', '2026-11-10T10:00:00Z', 5000.0, host='alpha'), run('b', '2026-11-11T10:00:00Z', 5000.0, host='beta'),
