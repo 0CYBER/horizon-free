@@ -29,11 +29,58 @@ const KEPT: usize = 64;
 /// A longer address is not kept, so the file stays small.
 const KEPT_ADDRESS: usize = 512;
 
-/// The releases kept between launches: a `protocol address` line each, the oldest first. A
-/// protocol, not "current", so an update of Horizon reads it for what it was.
+/// A longer login key is not kept either; an RSA key of 4096 bits is 550 bytes.
+const KEPT_KEY: usize = 1024;
+
+/// What is kept of a server between launches: a `protocol address` line, or `protocol:key address`
+/// with the key in hex. A protocol, not "current", so an update of Horizon reads it for what it was.
+struct KeptServer {
+    address: String,
+    protocol: i32,
+    /// The public key of its last login, for [`super::early_join`]; empty when there is none.
+    key: Vec<u8>,
+}
+
+impl KeptServer {
+    fn parse(line: &str) -> Option<Self> {
+        let (release, address) = line.split_once(' ')?;
+        let (protocol, key) = release.split_once(':').unwrap_or((release, ""));
+        Some(Self {
+            address: address.to_owned(),
+            protocol: protocol.parse().ok()?,
+            key: from_hex(key).unwrap_or_default(),
+        })
+    }
+
+    fn line(&self) -> String {
+        let Self {
+            address,
+            protocol,
+            key,
+        } = self;
+        if key.is_empty() {
+            return format!("{protocol} {address}\n");
+        }
+        let key: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        format!("{protocol}:{key} {address}\n")
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    let digits: Option<Vec<u8>> = text
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect();
+    let (pairs, []) = digits.as_deref()?.as_chunks() else {
+        return None;
+    };
+    Some(pairs.iter().map(|[high, low]| high << 4 | low).collect())
+}
+
+/// The servers kept between launches, the oldest first.
 struct Kept {
     file: PathBuf,
-    releases: Vec<(String, i32)>,
+    releases: Vec<KeptServer>,
 }
 
 /// `None` until [`keep_releases_in`]: nothing is read or written.
@@ -43,32 +90,33 @@ impl Kept {
     /// A missing or unreadable file, and any line that says nothing, is no memory.
     fn load(file: PathBuf) -> Self {
         let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let mut releases: Vec<_> = text
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .filter_map(|(protocol, address)| Some((address.to_owned(), protocol.parse().ok()?)))
-            .collect();
+        let mut releases: Vec<_> = text.lines().filter_map(KeptServer::parse).collect();
         releases.drain(..releases.len().saturating_sub(KEPT));
         Self { file, releases }
     }
 
-    /// Keep or forget `address`'s protocol; whether that changed anything.
+    /// Keep or forget `address`'s protocol; whether that changed anything. Another release means
+    /// the server restarted, and so has another key.
     fn set(&mut self, address: &str, protocol: Option<i32>) -> bool {
         let protocol =
             protocol.filter(|_| address.len() <= KEPT_ADDRESS && !address.contains(['\n', '\r']));
-        let at = self.releases.iter().position(|(a, _)| a == address);
+        let at = self.releases.iter().position(|s| s.address == address);
         let unchanged = match (at, protocol) {
-            (Some(at), Some(p)) => at + 1 == self.releases.len() && self.releases[at].1 == p,
+            (Some(at), Some(p)) => at + 1 == self.releases.len() && self.releases[at].protocol == p,
             (at, protocol) => at.is_none() && protocol.is_none(),
         };
         if unchanged {
             return false;
         }
-        if let Some(at) = at {
-            self.releases.remove(at);
-        }
+        let before = at.map(|at| self.releases.remove(at));
         if let Some(protocol) = protocol {
-            self.releases.push((address.to_owned(), protocol));
+            self.releases.push(KeptServer {
+                address: address.to_owned(),
+                protocol,
+                key: before
+                    .filter(|s| s.protocol == protocol)
+                    .map_or_else(Vec::new, |s| s.key),
+            });
             self.releases
                 .drain(..self.releases.len().saturating_sub(KEPT));
         }
@@ -85,12 +133,9 @@ pub(super) fn keep_releases_in(home: &Path) {
 /// The release kept for `address` (`Some(None)`: the current one).
 fn kept(address: &str) -> Option<Option<ServerVersion>> {
     let on_disk = ON_DISK.lock().unwrap();
-    let (_, protocol) = on_disk
-        .as_ref()?
-        .releases
-        .iter()
-        .find(|(a, _)| a == address)?;
-    let version = ServerVersion::from_protocol(*protocol)?;
+    let servers = &on_disk.as_ref()?.releases;
+    let protocol = servers.iter().find(|s| s.address == address)?.protocol;
+    let version = ServerVersion::from_protocol(protocol)?;
     Some((version != ServerVersion::Current).then_some(version))
 }
 
@@ -100,6 +145,32 @@ fn keep(address: &str, protocol: Option<i32>) {
         .unwrap()
         .as_mut()
         .is_some_and(|kept| kept.set(address, protocol));
+    save_soon(changed);
+}
+
+/// The public key `address` showed at its last login.
+pub(super) fn key(address: &str) -> Option<Vec<u8>> {
+    let on_disk = ON_DISK.lock().unwrap();
+    let servers = &on_disk.as_ref()?.releases;
+    let server = servers.iter().find(|s| s.address == address)?;
+    (!server.key.is_empty()).then(|| server.key.clone())
+}
+
+/// Keep the public key `address` showed, beside its release: a server without one kept has no
+/// early join.
+pub(super) fn keep_key(address: &str, key: &[u8]) {
+    let mut on_disk = ON_DISK.lock().unwrap();
+    let mut servers = on_disk.iter_mut().flat_map(|kept| &mut kept.releases);
+    let server = servers.find(|s| s.address == address && s.key != key && key.len() <= KEPT_KEY);
+    let changed = server.is_some();
+    if let Some(server) = server {
+        server.key = key.to_vec();
+    }
+    drop(on_disk);
+    save_soon(changed);
+}
+
+fn save_soon(changed: bool) {
     if changed {
         // Off the join's path. A thread that cannot start leaves the file as it was.
         let _ = std::thread::Builder::new()
@@ -113,8 +184,7 @@ fn save() {
     static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap();
     let Some((file, text)) = ON_DISK.lock().unwrap().as_ref().map(|kept| {
-        let lines = kept.releases.iter();
-        let text: String = lines.map(|(a, p)| format!("{p} {a}\n")).collect();
+        let text: String = kept.releases.iter().map(KeptServer::line).collect();
         (kept.file.clone(), text)
     }) else {
         return;
@@ -318,12 +388,22 @@ mod tests {
 
         let status = serde_json::json!({"version": {"protocol": 777, "name": "26.3"}});
         remember(&address, &status, true);
+        keep_key(&address, &[0x30, 0x0f]);
         save();
         // The next launch.
         SEEN.lock().unwrap().remove(&address);
         keep_releases_in(&home);
         let lookup = Lookup::start(&address, true);
         assert_eq!(lookup.finish(), (Some(ServerVersion::V26_3), true));
+        assert_eq!(key(&address), Some(vec![0x30, 0x0f]));
+        // The same release again keeps the key; an updated server has made another.
+        remember(&address, &status, true);
+        assert_eq!(key(&address), Some(vec![0x30, 0x0f]));
+        let updated = serde_json::json!({"version": {"protocol": PROTOCOL_VERSION}});
+        remember(&address, &updated, true);
+        assert_eq!(key(&address), None);
+        remember(&address, &status, true);
+        SEEN.lock().unwrap().remove(&address);
         // A LAN game's join reads and keeps nothing.
         assert!(matches!(Lookup::start(&address, false), Lookup::Pinging(_)));
 

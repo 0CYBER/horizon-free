@@ -12,6 +12,7 @@ pub mod ingress;
 mod known_packs;
 pub use known_packs::with_own_entry;
 use known_packs::{fill_known_entries, select_known_packs, type_attribute_values};
+mod early_join;
 #[cfg(test)]
 #[path = "net/mod_packet_tests.rs"]
 mod mod_packet_tests;
@@ -1461,6 +1462,7 @@ fn join_server_waiting(
         // No account: nothing joins, LAN included.
         return Err(Reason::keyed("horizon.multiplayer.not_signed_in", lang));
     };
+    early_join::settle();
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Err(aborted(lang));
@@ -1532,6 +1534,7 @@ fn login_once(
 ) -> Result<LoginAttempt, Reason> {
     let fresh_socket = local.is_none();
     let mut query_suffix = String::new();
+    let mut early_join = None;
     let (host, port, mut c) = if let Some(pipe) = local {
         (address.to_owned(), 0, Connection::local(pipe))
     } else {
@@ -1568,8 +1571,13 @@ fn login_once(
                 (host, port, Vec::new())
             }
         };
-        if auth.is_some() {
+        if let Some(account) = auth {
             crate::auth::warm_session();
+            // Once: a login made again joins with the key it is shown.
+            if !lan && asked.is_none() && *rate_limit_waits == 0 {
+                early_join = server_version::key(address)
+                    .and_then(|key| early_join::EarlyJoin::start(key, account));
+            }
         }
         let lookup = (!address.starts_with(FRIEND)).then(|| {
             asked.map_or_else(
@@ -1700,8 +1708,18 @@ fn login_once(
                         .map_err(e)?;
                     let key = RsaPublicKey::from_der(&public_key)
                         .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
-                    let secret = generate_secret().map_err(e)?;
-                    if should_authenticate {
+                    let joined = early_join
+                        .take()
+                        .filter(|_| should_authenticate)
+                        .and_then(|early| early.finish(&server_id, &public_key));
+                    if should_authenticate && server_id.is_empty() && !lan {
+                        server_version::keep_key(address, &public_key);
+                    }
+                    let secret = match joined {
+                        Some(secret) => secret,
+                        None => generate_secret().map_err(e)?,
+                    };
+                    if should_authenticate && joined.is_none() {
                         let hash = server_hash(&server_id, &secret, &public_key);
                         rate_limited = join_server_waiting(
                             auth,

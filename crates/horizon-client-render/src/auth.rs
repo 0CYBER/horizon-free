@@ -15,6 +15,7 @@ pub const DEFAULT_DISCOVERY: &str = "https://discovery.minecraftservices.com/min
 const MAX_SESSION_FILE_AGE: Duration = Duration::from_secs(120);
 
 /// A signed-in account (vanilla's User with type msa).
+#[derive(Clone)]
 pub struct AuthSession {
     pub name: String,
     pub uuid: u128,
