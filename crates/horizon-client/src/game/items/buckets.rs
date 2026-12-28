@@ -78,3 +78,6 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/bucket_spawn_protection_tests.rs"]
 mod bucket_spawn_protection_tests;
+#[cfg(test)]
+#[path = "tests/waterlogged_gap_tests.rs"]
+mod waterlogged_gap_tests;

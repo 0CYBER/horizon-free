@@ -7213,65 +7213,65 @@ impl Game<'_> {
     }
     /// Voxel traversal that also stops at fluid source blocks (bucket pick).
     fn pick_fluid(&self) -> Option<Hit> {
+        use horizon_core::geometry::{Vec3, traverse_blocks};
         let (origin, dir) = self.aim()?;
-        let mut t = 0.0;
-        let mut last = origin.map(|v| v.floor() as i32);
-        let mut first = true;
-        while t <= self.reach() {
-            let p = [
-                origin[0] + dir[0] * t,
-                origin[1] + dir[1] * t,
-                origin[2] + dir[2] * t,
-            ];
-            let b = p.map(|v| v.floor() as i32);
-            // `BlockGetter.traverseBlocks` visits the block the ray starts in
-            // first: the eyes' own water, under water (#3787).
-            if first || b != last {
-                let state = self.world.block(b[0], b[1], b[2]);
-                let f = self.res.facts().get(state);
-                let face = [last[0] - b[0], last[1] - b[1], last[2] - b[2]];
-                if f.fluid != Fluid::None
-                    && f.fluid_level == 8
-                    && !f.fluid_falling
-                    && !f.waterlogged
-                {
-                    if !first {
-                        return Some(Hit {
-                            pos: b,
-                            face,
-                            point: p,
-                            inside: false,
-                        });
-                    }
-                    let above = self.world.block(b[0], b[1] + 1, b[2]);
-                    let same_above = self.res.facts().get(above).fluid == f.fluid;
-                    if let Some((face, point)) =
-                        clip_start_source(origin, dir, self.reach(), b, same_above)
-                    {
-                        return Some(Hit {
-                            pos: b,
-                            face,
-                            point,
-                            // A start in the shape hits at the eyes.
-                            inside: point == origin,
-                        });
-                    }
-                } else if !first && !self.res.facts().is_air(state) && f.fluid == Fluid::None {
-                    // `ClipContext.Block.OUTLINE`: the ray stops at the block's
-                    // outline, not its cell; it passes through the empty part
-                    // of a torch, a fence or a flower to the water behind.
-                    if let Some(hit) =
-                        outline_stop(origin, dir, self.reach(), b, face, || self.outline_boxes(b))
-                    {
-                        return Some(hit);
-                    }
-                }
-                last = b;
-                first = false;
+        let reach = self.reach();
+        let end: [f64; 3] = std::array::from_fn(|i| origin[i] + dir[i] * reach);
+        let [start, end] = [origin, end].map(|p| Vec3::new(p[0], p[1], p[2]));
+        // The block before, for the face the ray enters by. `BlockGetter.traverseBlocks`
+        // visits the block the ray starts in first: the eyes' own water, under water (#3787).
+        let mut last: Option<[i32; 3]> = None;
+        let hit = traverse_blocks(start, end, 1_000_000, |p| {
+            let b = [p.x, p.y, p.z];
+            let state = self.world.block(b[0], b[1], b[2]);
+            let f = self.res.facts().get(state);
+            let entered = last
+                .replace(b)
+                .map(|l| std::array::from_fn(|i| l[i] - b[i]));
+            if f.fluid != Fluid::None && f.fluid_level == 8 && !f.fluid_falling {
+                // `BlockGetter.clip` tests the fluid's shape along with the block's outline
+                // (`pick`'s hit, which the callers compare): a ray through the gap of
+                // waterlogged bars or a fence stops at the water in it.
+                let height = self.fluid_shape_height(state, b);
+                let Some(face) = entered else {
+                    let (face, point) = clip_start_source(origin, dir, reach, b, height)?;
+                    return Some(Hit {
+                        pos: b,
+                        face,
+                        point,
+                        // A start in the shape hits at the eyes.
+                        inside: point == origin,
+                    });
+                };
+                let [x, y, z] = b.map(f64::from);
+                let shape = [x, y, z, x + 1.0, y + height, z + 1.0];
+                outline_stop(origin, dir, reach, b, face, || vec![shape])
+            } else if !self.res.facts().is_air(state) && f.fluid == Fluid::None {
+                // `ClipContext.Block.OUTLINE`: the ray stops at the block's
+                // outline, not its cell; it passes through the empty part
+                // of a torch, a fence or a flower to the water behind.
+                outline_stop(origin, dir, reach, b, entered?, || self.outline_boxes(b))
+            } else {
+                None
             }
-            t += 0.05;
-        }
-        None
+        });
+        hit.ok().flatten()
+    }
+    /// How tall the fluid's `FlowingFluid.getShape` is at `pos`. The game keeps the shape of
+    /// each fluid state's first query, so a source first met under more water stays a whole
+    /// block tall in the open, and one first met in the open stays 8/9 tall under water.
+    fn fluid_shape_height(&self, state: BlockStateId, pos: [i32; 3]) -> f64 {
+        use horizon_client::motion::{FluidClip, FluidRayProvider};
+        let fluids = &self.res.motion().fluids;
+        let mut clip = FluidClip {
+            world: &self.world,
+            fluids: fluids.states(),
+            water_tag: None,
+            shapes: &fluids.shapes,
+        };
+        let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+        clip.fluid_shape(fluids.fluid(state), at)
+            .map_or(0.0, |shape| shape.max(horizon_core::geometry::Axis::Y))
     }
     /// The cauldron at `pos`, and whether water is above it
     /// (`CauldronInteractions.isUnderWater`).
@@ -13463,8 +13463,7 @@ fn outline_stop(
 }
 /// `VoxelShape.clip` of a fluid source's shape for a ray that starts in the
 /// source's own block `cell`: the face and point it hits, in `pick_fluid`'s
-/// `Hit` terms. `FlowingFluid.getShape` is the whole block under the same
-/// fluid and `getOwnHeight` (8/9) tall otherwise. A start inside the shape
+/// `Hit` terms. The shape is `height` tall (`fluid_shape_height`). A start inside the shape
 /// (tested 1e-7 of the way along) hits at the start, on the face opposite
 /// `Direction.getApproximateNearest(dir)`; from above it, a ray going down
 /// enters through the top while still in this block.
@@ -13473,13 +13472,8 @@ fn clip_start_source(
     dir: [f64; 3],
     reach: f64,
     cell: [i32; 3],
-    same_above: bool,
+    height: f64,
 ) -> Option<([i32; 3], [f64; 3])> {
-    let height = if same_above {
-        1.0
-    } else {
-        f64::from(8.0f32 / 9.0f32)
-    };
     let probe_y = eye[1] + dir[1] * reach * 1.0e-7;
     if probe_y - f64::from(cell[1]) < height {
         // Direction.values() order; the first of equal dot products wins.

@@ -1,0 +1,2 @@
+horizon-client game::buckets::waterlogged_gap_tests::a_bucket_takes_the_water_in_the_gap_of_a_waterlogged_block lib daily resources
+horizon-client game::buckets::waterlogged_gap_tests::the_water_in_a_waterlogged_block_keeps_the_height_of_its_first_query lib daily resources

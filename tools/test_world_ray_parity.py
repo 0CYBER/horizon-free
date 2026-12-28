@@ -41,6 +41,47 @@ def corpus():
         yield row(state(collider=sh[0],outline=sh[1],visual=sh[2],interaction=sh[3],fluid_shape=sh[4],reset=bool(rng.randrange(2)),gateway=bool(rng.randrange(2)),end=bool(rng.randrange(2)),nether=bool(rng.randrange(2)),source=bool(rng.randrange(2)),empty=bool(rng.randrange(2)),water=bool(rng.randrange(2)),amount=rng.randrange(1,9)),block_mode=rng.randrange(4),fluid_mode=rng.randrange(4),entity=bool(rng.randrange(2)),player=bool(rng.randrange(2)),server=bool(rng.randrange(2)),delay=rng.choice([-1,0,1,80]),cells={rng.choice(['0 0 0','-1 -1 -1','1 1 1']):1 for _ in range(3)},fail=rng.randrange(-1,30),**{'from':list(map(bits,p)),'to':list(map(bits,q))})
 
 
+def bucket_cases():
+    """An empty bucket's `SOURCE_ONLY` outline ray among real blocks: (name, fresh, cells, eye, yaw, pitch), a cell
+    being (x, y, z, block, waterlogged). `fresh` forgets the shapes `FlowingFluid.getShape` kept from the cases
+    before it, so the rays of one group also check which height the first query left for the later ones."""
+    bars,above,behind=(8,100,9),(8,101,9),(8,100,10)
+    level=lambda height,x=8.2:((x,100+height,8.5),0.0,0.0)
+    down=lambda x=8.2,z=9.2:((x,102.62,z),0.0,90.0)
+    stone,wet=(*behind,'stone',False),(*bars,'iron_bars',True)
+    over=(*above,'water',False)
+    under=(8,99,9,'water',False)
+    for block in ['iron_bars','oak_fence','cobblestone_wall']:
+        soaked,dry=(*bars,block,True),(*bars,block,False)
+        yield (f'{block}: gap',True,[soaked,stone],*level(.8,8.1))
+        yield (f'{block}: solid part',True,[soaked,stone],*level(.8,8.5))
+        yield (f'{block}: dry gap',True,[dry,stone],*level(.8,8.1))
+        yield (f'{block}: dry solid part',True,[dry,stone],*level(.8,8.5))
+        yield (f'{block}: gap from above',True,[soaked,under],*down(8.1,9.1))
+        yield (f'{block}: solid part from above',True,[soaked,under],*down(8.5,9.5))
+        yield (f'{block}: dry gap from above, water under it',True,[dry,under],*down(8.1,9.1))
+    for name,cell in [('waterlogged bars',wet),('water',(*bars,'water',False)),('lava',(*bars,'lava',False))]:
+        lid=(*above,'lava' if name=='lava' else 'water',False)
+        yield (f'{name}, open first: in it',True,[cell,stone],*level(.8))
+        yield (f'{name}, open first: over the surface',False,[cell,stone],*level(.95))
+        yield (f'{name}, open first: then more above',False,[cell,stone,lid],*level(.95))
+        yield (f'{name}, covered first: near the top',True,[cell,stone,lid],*level(.95))
+        yield (f'{name}, covered first: then open',False,[cell,stone],*level(.95))
+        yield (f'{name}, covered first: from above',False,[cell],*down())
+    yield ('water shares its shape: open water first',True,[(*bars,'water',False),stone],*level(.8))
+    yield ('water shares its shape: then covered bars',False,[wet,stone,over],*level(.95))
+    yield ('eyes in the gap',True,[wet],(8.2,100.5,9.2),0.0,0.0)
+    yield ('eyes in the bars\' cell, over the water, looking down',True,[wet],(8.2,100.95,9.2),0.0,90.0)
+    yield ('eyes in the bars\' cell, over the water, looking ahead',False,[wet,stone],(8.2,100.95,9.2),0.0,0.0)
+    yield ('slab: over its top',True,[(*bars,'oak_slab',True),stone],*level(.7))
+    yield ('slab: its side',True,[(*bars,'oak_slab',True),stone],*level(.3))
+    yield ('leaves',True,[(*bars,'oak_leaves',True),stone],*level(.8))
+    rng=random.Random(0x4255434b4554)
+    for case in range(400):
+        cells=[(x,y,9+z,rng.choice(['iron_bars','oak_fence','cobblestone_wall','oak_slab']),rng.random()<.6) if rng.random()<.6 else (x,y,9+z,rng.choice(['water','stone','air']),False) for x in [8] for y in [99,100,101] for z in range(3)]
+        yield (f'random {case}',rng.random()<.5,cells,(8+rng.uniform(.05,.95),101+rng.uniform(-.9,1.6),7+rng.uniform(.05,.95)),rng.uniform(-20,20),rng.uniform(-10,60))
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--prepare',action='store_true');args=parser.parse_args()
     build=lab.LOCAL/'rust-world-ray-parity';build.mkdir(parents=True,exist_ok=True)
@@ -48,7 +89,7 @@ def main():
     if args.prepare:lab.prepare()
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaWorldRayOracle.java'
-    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/world_ray_fixture.rs',lab.ROOT/'crates/horizon-client/src/motion/fluids.rs',lab.ROOT/'crates/horizon-client/src/game/modding/native_entity_motion.rs']
+    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/world_ray_fixture.rs',lab.ROOT/'crates/horizon-client/src/motion/fluids.rs',lab.ROOT/'crates/horizon-client/src/game/modding/native_entity_motion.rs',lab.ROOT/'crates/horizon-client/src/game.rs',lab.ROOT/'crates/horizon-client/src/game/items/buckets.rs',lab.ROOT/'crates/horizon-client/src/game/items/tests/waterlogged_gap_tests.rs']
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
     def run(command,name):
@@ -58,7 +99,8 @@ def main():
     def java(side,mode,path):
         run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jars[side]),dependency_path]),'dev.horizonlab.parity.VanillaWorldRayOracle',mode,path],side+'-'+mode)
     fixtures=list(corpus());inputs=build/'inputs.txt';inputs.write_text(''.join(json.dumps(value,separators=(',',':'))+'\n' for value in fixtures),encoding='utf-8')
-    fixture_paths=[inputs];tested_fixtures=base.source_hashes(fixture_paths)
+    bucket_inputs=build/'bucket-inputs.txt';bucket_inputs.write_text(''.join(json.dumps(dict(zip(['name','fresh','cells','eye','yaw','pitch'],case)),separators=(',',':'))+'\n' for case in bucket_cases()),encoding='utf-8')
+    fixture_paths=[inputs,bucket_inputs];tested_fixtures=base.source_hashes(fixture_paths)
     run(['cargo','build','--profile','fast','-p','horizon-world','--example','world_probe'],'compile-rust')
     metadata=json.loads(subprocess.check_output(['cargo','metadata','--no-deps','--format-version','1'],cwd=lab.ROOT,text=True))
     binary=Path(metadata['target_directory'])/'fast/examples'/('world_probe.exe' if os.name=='nt' else 'world_probe')
@@ -73,10 +115,15 @@ def main():
             with (build/f'{side}-{case}.log').open('w') as log:
                 subprocess.run(['cargo','test','-p',package,'--lib',case],cwd=lab.ROOT,check=True,
                                env={**os.environ,key:expected},stdout=log,stderr=subprocess.STDOUT)
+        # `Game::bucket_hit`, the block and face an empty bucket's use picks, against the actual clip.
+        with (build/f'{side}-bucket.log').open('w') as log:
+            subprocess.run(['cargo','test','-p','horizon-client','--lib','bucket_rays_match_vanilla'],cwd=lab.ROOT,check=True,
+                           env={**os.environ,'HORIZON_BUCKET_RAYS':f'{bucket_inputs},{build/f"{side}-bucket.txt"}'},stdout=log,stderr=subprocess.STDOUT)
+        if 'bucket_rays_match_vanilla ... ok' not in (build/f'{side}-bucket.log').read_text():raise AssertionError('the bucket ray test did not run')
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} world-ray output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual BlockGetter.clip, clipWithInteractionOverride and native ClipContext block/fluid selection. Covers collision/outline/visual clip modes, none/source/any/water fluid modes, nearest-hit ties, face-only interaction overrides, inside hits, misses, zero/signed-zero/tiny rays, ordered block/fluid reads and provider failures. Fall-reset mode (removed as a clip mode in 26.4) runs the actual ServerPlayer.fallDamageResettingHack over controlled providers: block tag, end portals/gateways, nether-portal delay with lazy rule queries, entity-inside shapes and swept fluid boxes. Registered outline/visual/interaction shapes, live world binding and gameplay integration remain separate work. Nonfinite rays and exhausted visit budgets return explicit Rust errors rather than fabricated misses.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual BlockGetter.clip, clipWithInteractionOverride and native ClipContext block/fluid selection. Covers collision/outline/visual clip modes, none/source/any/water fluid modes, nearest-hit ties, face-only interaction overrides, inside hits, misses, zero/signed-zero/tiny rays, ordered block/fluid reads and provider failures. Fall-reset mode (removed as a clip mode in 26.4) runs the actual ServerPlayer.fallDamageResettingHack over controlled providers: block tag, end portals/gateways, nether-portal delay with lazy rule queries, entity-inside shapes and swept fluid boxes. Registered outline/visual/interaction shapes, live world binding and gameplay integration remain separate work, except the block and face an empty bucket picks (Game::bucket_hit), compared over real waterlogged, dry and fluid blocks in both orders of the first fluid shape query. Nonfinite rays and exhausted visit budgets return explicit Rust errors rather than fabricated misses.'}
     lab.write_json(report_path,report);print(f'Scoped world ray parity passed: {report_path}')
 
 

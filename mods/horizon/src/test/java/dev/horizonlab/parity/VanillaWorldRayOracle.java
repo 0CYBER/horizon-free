@@ -84,6 +84,28 @@ public final class VanillaWorldRayOracle {
         @Override public boolean isDescending(){return false;}
     }
     static void setField(Object target,Class<?> owner,String name,Object value)throws Exception{var f=owner.getDeclaredField(name);var m=Class.forName("sun.misc.Unsafe").getMethod("objectFieldOffset",java.lang.reflect.Field.class);var off=(Long)m.invoke(unsafe,f);Class.forName("sun.misc.Unsafe").getMethod("putObject",Object.class,long.class,Object.class).invoke(unsafe,target,off,value);}
+    /** `Item.getPlayerPOVHitResult`'s ray with `ClipContext.Fluid.SOURCE_ONLY` (`BucketItem.use`) among registered blocks. */
+    static void bucket(Path input,Path output)throws Exception {
+        var kept=FlowingFluid.class.getDeclaredField("shapes");kept.setAccessible(true);
+        try(var out=new PrintWriter(Files.newBufferedWriter(output))){for(var line:Files.readAllLines(input)){
+            var f=JsonParser.parseString(line).getAsJsonObject();
+            if(f.get("fresh").getAsBoolean())for(var fluid:BuiltInRegistries.FLUID)if(fluid instanceof FlowingFluid)((Map<?,?>)kept.get(fluid)).clear();
+            var cells=new HashMap<BlockPos,BlockState>();
+            for(var value:f.getAsJsonArray("cells")){var c=value.getAsJsonArray();var name=c.get(3).getAsString();
+                var block=BuiltInRegistries.BLOCK.stream().filter(b->BuiltInRegistries.BLOCK.getKey(b).getPath().equals(name)).findFirst().orElseThrow();
+                var state=block.defaultBlockState();
+                if(c.get(4).getAsBoolean())state=state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED,true);
+                cells.put(new BlockPos(c.get(0).getAsInt(),c.get(1).getAsInt(),c.get(2).getAsInt()),state);}
+            var world=(BlockGetter)Proxy.newProxyInstance(BlockGetter.class.getClassLoader(),new Class<?>[]{BlockGetter.class},(proxy,method,values)->{
+                if(method.isDefault())return InvocationHandler.invokeDefault(proxy,method,values);
+                var state=cells.getOrDefault(values[0],Blocks.AIR.defaultBlockState());
+                return switch(method.getName()){case "getBlockState"->state;case "getFluidState"->state.getFluidState();default->throw new AssertionError(method);};});
+            var e=f.getAsJsonArray("eye");var eye=new Vec3(e.get(0).getAsDouble(),e.get(1).getAsDouble(),e.get(2).getAsDouble());
+            var end=eye.add(Vec3.directionFromRotation(f.get("pitch").getAsFloat(),f.get("yaw").getAsFloat()).scale(4.5));
+            var hit=world.clip(new ClipContext(eye,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.SOURCE_ONLY,CollisionContext.empty()));
+            out.println(hit.getType()==HitResult.Type.MISS?"miss":pos(hit.getBlockPos())+" "+hit.getDirection().getSerializedName());
+        }}
+    }
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();var allocator=Class.forName("sun.misc.Unsafe");var field=allocator.getDeclaredField("theUnsafe");field.setAccessible(true);unsafe=field.get(null);allocate=allocator.getMethod("allocateInstance",Class.class);
         BuiltInRegistries.FLUID.prepareTagReload(new TagLoader.LoadResult<>(Registries.FLUID,Map.of(FluidTags.WATER,List.of(Fluids.WATER.builtInRegistryHolder())))).apply();var position=Entity.class.getDeclaredField("position");position.setAccessible(true);Path dir=Path.of(args[1]);
@@ -116,6 +138,7 @@ public final class VanillaWorldRayOracle {
                 }
             }
         }
+        bucket(dir.resolve("bucket-inputs.txt"),dir.resolve(args[0]+"-bucket.txt"));
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){
             var f=JsonParser.parseString(line).getAsJsonObject();var d=new Data();d.f=f;d.out=out;var entries=f.getAsJsonArray("states");d.states=new State[entries.size()];d.fluids=new FluidState[entries.size()];for(int i=0;i<entries.size();i++){var data=entries.get(i).getAsJsonObject();var s=make(State.class);s.d=d;s.id=i;s.shapes=new VoxelShape[]{shape(data.get("collider")),shape(data.get("outline")),shape(data.get("visual")),shape(data.get("interaction"))};d.states[i]=s;var fluid=make(Fluid.class);fluid.d=d;fluid.id=i;fluid.shape=shape(data.get("fluid_shape"));d.fluids[i]=new FluidState(fluid,new net.minecraft.world.level.block.state.properties.Property<?>[]{FlowingFluid.LEVEL},new Comparable<?>[]{data.has("amount")?data.get("amount").getAsInt():8});}
             d.rules=make(Rules.class);d.rules.d=d;BlockGetter world;if(f.get("server").getAsBoolean()){var w=make(ServerWorld.class);w.d=d;world=w;}else{world=(BlockGetter)Proxy.newProxyInstance(BlockGetter.class.getClassLoader(),new Class<?>[]{BlockGetter.class},(proxy,method,values)->{if(method.getName().equals("getBlockState"))return d.block((BlockPos)values[0]);if(method.getName().equals("getFluidState"))return d.fluid((BlockPos)values[0]);if(method.isDefault())return InvocationHandler.invokeDefault(proxy,method,values);throw new AssertionError(method);});}

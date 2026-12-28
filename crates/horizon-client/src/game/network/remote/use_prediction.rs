@@ -460,8 +460,8 @@ impl Game<'_> {
         };
         let source = |want: Option<Fluid>| {
             let fluid_hit = self.pick_fluid();
-            // pick_fluid steps through waterlogged blocks, but their water is
-            // a source the SOURCE_ONLY ray stops at (and a BucketPickup).
+            // pick_fluid tests a waterlogged block's water, not its outline, but
+            // the SOURCE_ONLY ray stops at both (and the block is a BucketPickup).
             if let Some(hit) = self.pick_without_ghosts()
                 && facts(hit.pos).waterlogged
             {
