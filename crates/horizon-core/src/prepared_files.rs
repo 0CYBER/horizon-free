@@ -226,14 +226,31 @@ impl PreparedFiles {
         let (count, root_len, source_len, pool_len) =
             (u32_at(12) as u64, u64_at(16), u64_at(24), u64_at(32));
         let index_len = count * ENTRY as u64;
-        let index_end = HEADER as u64 + pad(root_len) + pad(source_len) + index_len + pad(pool_len);
+        // The header is attacker-controlled (a pack's or mod's mirror root):
+        // every length is checked before it sizes a read or a split, and any
+        // overflow or overrun refuses the file instead of panicking.
+        let (Some(root_pad), Some(source_pad), Some(pool_pad)) = (
+            root_len.checked_next_multiple_of(8),
+            source_len.checked_next_multiple_of(8),
+            pool_len.checked_next_multiple_of(8),
+        ) else {
+            return Ok(None);
+        };
+        let Some(index_end) = (HEADER as u64)
+            .checked_add(root_pad)
+            .and_then(|end| end.checked_add(source_pad))
+            .and_then(|end| end.checked_add(index_len))
+            .and_then(|end| end.checked_add(pool_pad))
+        else {
+            return Ok(None);
+        };
         if index_end > size {
             return Ok(None);
         }
         let mut index = vec![0; (index_end - HEADER as u64) as usize];
         file.read_exact(&mut index)?;
-        let (written_root, rest) = index.split_at(pad(root_len) as usize);
-        let (source, rest) = rest.split_at(pad(source_len) as usize);
+        let (written_root, rest) = index.split_at(root_pad as usize);
+        let (source, rest) = rest.split_at(source_pad as usize);
         let (raw_entries, pool) = rest.split_at(index_len as usize);
         if (written_root[..root_len as usize] != *canonical
             && fs::read(root.join(ADOPTED)).ok().as_deref() != Some(canonical))
@@ -680,6 +697,36 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crafted header whose lengths overflow or overrun the file is refused
+    /// (`Ok(None)`), never a panic: the file can come from a pack's or mod's
+    /// mirror root, so its header fields are attacker-controlled.
+    #[test]
+    fn a_crafted_header_is_refused_not_a_panic() {
+        let root = root("crafted");
+        let header = |count: u32, root_len: u64, source_len: u64, pool_len: u64| {
+            let mut bytes = Vec::with_capacity(HEADER);
+            bytes.extend_from_slice(&MAGIC);
+            bytes.extend_from_slice(&VERSION.to_le_bytes());
+            bytes.extend_from_slice(&count.to_le_bytes());
+            bytes.extend_from_slice(&root_len.to_le_bytes());
+            bytes.extend_from_slice(&source_len.to_le_bytes());
+            bytes.extend_from_slice(&pool_len.to_le_bytes());
+            bytes
+        };
+        for bytes in [
+            // The padded lengths wrap back under the file size in release.
+            header(0, 1 << 63, 1 << 63, 0),
+            // `pad` itself overflows.
+            header(0, u64::MAX, 0, 0),
+            // The entry index alone overruns the file.
+            header(u32::MAX, 0, 0, 0),
+        ] {
+            fs::write(root.join(FILE_NAME), &bytes).unwrap();
+            assert!(PreparedFiles::open_as(&root, b"crafted").unwrap().is_none());
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 
     /// A second root with the same files shares the first one's file; a folder that only got
     /// the files copied, or one from another preparation, does not.
