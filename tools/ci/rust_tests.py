@@ -198,8 +198,8 @@ def conditional_attributes(attribute):
     return found
 
 
-def functions(source, keep=frozenset()):
-    """Every function with a body in `source`, nested ones included (a nested one's text is also its parent's)."""
+def functions(source, keep=frozenset(), *, body_starts=None):
+    """Every function with a body in `source`, nested ones included; optionally record body offsets."""
     text = blank(source, keep)
     attribute_spans = attribute_token_trees(text)
     found = []
@@ -261,4 +261,6 @@ def functions(source, keep=frozenset()):
                            if not any(start < attribute.start() < end for start, end in outer))
         found.append(Function(match[1], text.count("\n", 0, match.start()) + 1, attributes, prefix,
                               text[brace + 1:end - 1], text[match.end():brace]))
+        if body_starts is not None:
+            body_starts.append(brace + 1)
     return found

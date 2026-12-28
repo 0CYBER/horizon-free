@@ -4,10 +4,10 @@
 Fails naming every `#[test]` function that is not `#[ignore]`d and starts a process, directly or through a helper
 function of the same file. A function starts one when its body:
 - runs a built `Command`: `.spawn()` (a thread's `spawn` takes its closure, so an empty one is a process's), or
-  `.output()` / `.status()` in a file that names `Command` and a body that builds one (`Command` or a name it is
-  imported under, `use std::process::Command as Cmd;`, `.arg(`, `.args(`, `.env(`, `.current_dir(`), as other types
-  have methods of those two names (a status effect's `.status()`); a direct finish on an explicitly Command-typed
-  parameter (an imported alias counts as the type too) or a bare same-file Command-returning helper also counts;
+  `.output()` / `.status()` in a file that names `Command` and a body that builds one (`Command`, `.arg(`, `.args(`,
+  `.env(`, `.current_dir(`, or construction through an explicit `std::process::Command` import alias). Other types also
+  have these methods, such as a status effect's `.status()`;
+  A direct finish on an explicitly Command-typed parameter or a bare same-file Command-returning helper also counts;
 - calls a helper listed in tools/ci/process-spawns.txt (one file: a helper in another file or package that starts a
   process; a `use ... as` alias of one counts too);
 - calls a function of the same file that starts one (bare, `self.`, `self::`, `Self::`, `super::` or `Type::`, with
@@ -17,8 +17,7 @@ Starting a process on a loaded machine can take ten times its measured time (car
 `#[ignore = "daily"]` and its row, `python3 tools/ci/move_to_daily.py apply LIST`, reason `child-process`.
 
 Limits (tools/ci/rust_tests.py reads the source, it does not compile it): calls are matched by name, so a
-same-file helper `new` that starts a process also matches another type's `new(` in that file, and a `Command` alias
-imported anywhere in the file counts under that name throughout it; a helper in another
+same-file helper `new` that starts a process also matches another type's `new(` in that file; a helper in another
 file is followed only through the list, and a call through a trait object, a stored closure or a macro is not
 followed. A Windows-only test (`#[cfg(windows)]`) is not checked: `verify` runs on Linux, the Windows jobs run it. The
 launcher (its own workspace) is not read: its process-starting `tests/` targets run in its Windows jobs. Builds
@@ -31,12 +30,14 @@ import re
 import subprocess
 import sys
 import tomllib
+from bisect import bisect_right
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import check_game_boot_tests, rust_tests  # noqa: E402
+from tools.layering.rust_text import use_leaves  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SPAWNS = Path(__file__).with_name("process-spawns.txt")
@@ -44,14 +45,21 @@ SPAWN = re.compile(r"\.\s*spawn\s*\(\s*\)")
 FINISH = re.compile(r"\.\s*(?:output|status)\s*\(\s*\)")
 BUILDS = re.compile(r"\bCommand\b|\.\s*(?:args?|env|current_dir)\s*\(")
 COMMAND = re.compile(r"\bCommand\b")
-COMMAND_TYPE = r"(?:(?:(?:std|tokio)\s*::\s*)?process\s*::\s*)?Command"
-COMMAND_PARAM_PREFIX = r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?"
-COMMAND_PARAM = re.compile(COMMAND_PARAM_PREFIX + COMMAND_TYPE + r"\s*")
-COMMAND_RETURN = re.compile(r"\s*->\s*" + COMMAND_TYPE + r"\s*(?:where\b.*)?", re.S)
-USE = re.compile(r"\buse\s+([^;]*);")
-# The paths an imported `Command` alias must come from: another crate's `Command` (a mod API's, say) is not one.
+COMMAND_ALIAS = re.compile(r"\bCommand\s+as\b")
 COMMAND_PATHS = frozenset({("std", "process", "Command"), ("tokio", "process", "Command"),
                            ("process", "Command")})
+IDENT = r"(?:r#)?[^\W\d]\w*"
+SCOPE_EVENT = re.compile(
+    rf"\buse\s+(?P<imports>[^;]+);|(?P<module>\bmod\s+{IDENT}\s*\{{)"
+    rf"|\b(?:struct|enum|union|trait|type|mod)\s+(?P<binding>{IDENT})|(?P<brace>[{{}}])"
+)
+RUST_TOKEN = re.compile(rf"{IDENT}|::|==|=>|[^\s]")
+COMMAND_METHODS = {"arg", "args", "env", "envs", "env_remove", "env_clear", "current_dir", "stdin", "stdout", "stderr"}
+COMMAND_TYPE = r"(?:(?:(?:std|tokio)\s*::\s*)?process\s*::\s*)?Command"
+SIGNATURE_TYPE = rf"(?:{COMMAND_TYPE}|{IDENT})"
+COMMAND_PARAM = re.compile(r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*"
+                           r"(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?" + "(" + SIGNATURE_TYPE + r")\s*")
+COMMAND_RETURN = re.compile(r"\s*->\s*(" + SIGNATURE_TYPE + r")\s*(?:where\b.*)?", re.S)
 PARENS = re.compile(r"[()]")
 SIGNATURE_DELIMITERS = re.compile(r"->|[<>(){},\[\]]")
 GROUP_END = {"<": ">", "(": ")", "[": "]", "{": "}"}
@@ -92,6 +100,33 @@ def signature_group_end(text, start):
         elif not stack:
             return match.end()
     return None
+
+
+def generic_type_parameters(signature):
+    """Names of outer type parameters, not names in their nested bounds."""
+    text = signature.lstrip()
+    if not text.startswith("<"):
+        return set()
+    stop = signature_group_end(text, 0)
+    if stop is None:
+        return set()
+    names = set()
+    start = offset = 1
+    while match := SIGNATURE_DELIMITERS.search(text, offset, stop):
+        token = match[0]
+        offset = match.end()
+        if token in GROUP_END:
+            offset = signature_group_end(text, match.start())
+            if offset is None:
+                return set()
+        elif token in {",", ">"}:
+            # Lifetime and const parameters don't shadow a type alias.
+            if (name := re.match(rf"\s*({IDENT})(?!\w)", text[start:match.start()])) and name[1] != "const":
+                names.add(name[1].removeprefix("r#"))
+            start = offset
+            if token == ">":
+                break
+    return names
 
 
 def outer_signature(signature):
@@ -162,47 +197,266 @@ def direct_finish(body, name, call=False):
     return False
 
 
-def use_leaves(tree, prefix=()):
-    """(path, alias) for every leaf of a `use` tree: `std::{fs, process::Command as Cmd}` gives
-    `(("std", "fs"), None)` and `(("std", "process", "Command"), "Cmd")`. A `self` leaf is its prefix itself."""
-    leaves = []
-    parts, depth, start = [], 0, 0
-    for index, char in enumerate(tree):
-        depth += (char == "{") - (char == "}")
-        if char == "," and not depth:
-            parts.append(tree[start:index])
-            start = index + 1
-    parts.append(tree[start:])
-    for part in parts:
-        part = part.strip()
-        if not part:
+def command_alias_scopes(source):
+    """Resolve explicit process aliases to their lexical block or module."""
+    events = list(SCOPE_EVENT.finditer(source))
+    imports = {event.start(): use_leaves(event["imports"].replace("r#", ""))
+               for event in events if event["imports"]}
+    names = {name for leaves in imports.values() for path, name in leaves
+             if path in COMMAND_PATHS and name not in ("Command", "_")}
+    if not names:
+        return names, None
+
+    frames = [({},)]
+    offsets, scopes = [0], [frames[-1]]
+    for event in events:
+        if event["imports"]:
+            frames[-1][-1].update((name, path in COMMAND_PATHS) for path, name in imports[event.start()]
+                                   if name in names)
             continue
-        if "{" in part:
-            head, _, rest = part.partition("{")
-            segments = tuple(segment.strip() for segment in head.split("::") if segment.strip())
-            leaves += use_leaves(rest.rpartition("}")[0], prefix + segments)
+        if binding := event["binding"]:
+            name = binding.removeprefix("r#")
+            if name in names:
+                frames[-1][-1][name] = False
+            continue
+        if event["module"]:
+            frames.append(({},))  # A child module has its own import namespace.
+        elif event["brace"] == "{":
+            frames.append((*frames[-1], {}))
+        elif len(frames) > 1:
+            frames.pop()
+        offsets.append(event.end())
+        scopes.append(frames[-1])
+
+    def resolves(offset, name):
+        frames = scopes[bisect_right(offsets, offset) - 1]
+        return next((frame[name] for frame in reversed(frames) if name in frame), False)
+
+    return names, resolves
+
+
+def pattern_scopes(values, ends, size):
+    """Recognize lexical shadows in loops, conditional patterns, let-else and match arms.
+
+    Only explicit pattern bindings are needed here; the checker does not infer a pattern
+    binding's type. Skip nested groups while locating the enclosing expression delimiters.
+    """
+    starts, stops, locals_after, pattern_lets = {}, {}, {}, set()
+
+    def top_level(start, stop):
+        while start < stop:
+            yield start
+            start = ends.get(start, start + 1)
+
+    def bindings_in(start, stop):
+        return {values[i]: False for i in range(start, stop) if values[i].isidentifier()
+                and values[i] not in {"mut", "ref", "_", "true", "false"}
+                and values[i - 1] not in {"::", "."}
+                and values[i + 1] not in {"::", ":", "(", "{"}}
+
+    def shadow(start, stop, visible_from, visible_to):
+        names = bindings_in(start, stop)
+        if names and visible_from < visible_to:
+            starts.setdefault(visible_from, []).append(names)
+            stops[visible_to] = stops.get(visible_to, 0) + 1
+
+    def arms(opening):
+        stop = ends[opening] - 1
+        # The direct tokens of a match body contain its arrows. Nested matches
+        # are handled separately, not mistaken for arms of this match.
+        direct = list(top_level(opening + 1, stop))
+        if not any(values[i] == "=>" for i in direct):
+            return False
+        arm = 0
+        while arm < len(direct):
+            arrow = next((j for j in range(arm, len(direct)) if values[direct[j]] in {"=>", ","}), None)
+            if arrow is None or values[direct[arrow]] != "=>":
+                break
+            guard = next((direct[j] for j in range(arm, arrow) if values[direct[j]] == "if"), direct[arrow])
+            value = arrow + 1
+            if value == len(direct):
+                break
+            end = value
+            while end < len(direct):
+                at = direct[end]
+                if values[at] == ",":
+                    break
+                if values[at] == "=>":
+                    # An unsupported comma-less compound arm: do not extend
+                    # the preceding pattern into the next arm.
+                    return True
+                end += 1
+                if values[at] == "{" and (end == len(direct) or
+                        values[direct[end]] not in {".", "?", "(", "[", "+", "-", "*", "/", "%", "&", "|",
+                                                    "^", "<", ">", "=", "==", "!", "as", "else"}):
+                    # Block-valued arms can omit the comma.
+                    break
+            visible_to = direct[end] if end < len(direct) else stop
+            shadow(direct[arm], guard, guard if guard != direct[arrow] else direct[value], visible_to)
+            arm = end + (end < len(direct) and values[direct[end]] == ",")
+        return True
+
+    # A conditional pattern binds only in its successful body, not the
+    # scrutinee or else branch. For let-else the pattern binds after the
+    # diverging else block, for the rest of the surrounding lexical block.
+    # Inspect conditional lets first so they are not treated as statements.
+    for i in range(size):
+        if values[i] in {"if", "while"} and values[i + 1] == "let":
+            pattern_lets.add(i + 1)
+            separator = next((j for j in top_level(i + 2, size) if values[j] in {"=", ";", "}", "=>"}), None)
+            if separator is None or values[separator] != "=":
+                continue
+            opening = next((j for j in top_level(separator + 1, size)
+                            if values[j] in {"{", ";", "}", "=>"}), None)
+            if opening is None or values[opening] != "{" or opening not in ends:
+                continue
+            if values[separator + 1] == "{":
+                opening = ends[opening]
+                if values[opening] != "{" or opening not in ends:
+                    continue
+            elif values[separator + 1] in {"if", "match", "loop", "unsafe", "async", "const"}:
+                continue  # Complex scrutinee: don't guess which block is the body.
+            shadow(i + 2, separator, opening + 1, ends[opening] - 1)
+        elif values[i] == "let" and i not in pattern_lets:
+            separator = next((j for j in top_level(i + 1, size) if values[j] in {"=", ";", "}", "=>"}), None)
+            if separator is None or values[separator] != "=":
+                continue
+            # The else must end this statement. In particular do not take an
+            # ordinary if-expression's else as the diverging let-else branch.
+            if values[separator + 1] == "if":
+                continue
+            following = next((j for j in top_level(separator + 1, size)
+                              if values[j] in {"else", ";", "}", "=>"}), None)
+            if (following is not None and values[following] == "else"
+                    and values[following + 1] == "{" and following + 1 in ends
+                    and values[ends[following + 1]] == ";"):
+                pattern_lets.add(i)
+                locals_after.setdefault(ends[following + 1] + 1, {}).update(bindings_in(i + 1, separator))
+
+    seen_matches = set()
+    for i in reversed(range(size)):
+        if values[i] == "for":
+            separator = next((j for j in top_level(i + 1, size)
+                              if values[j] in {"in", "{", ";", "}", "=>"}), None)
+            if separator is None or values[separator] != "in":
+                continue
+            opening = next((j for j in top_level(separator + 1, size)
+                            if values[j] in {"{", ";", "}", "=>"}), None)
+            if opening is None or values[opening] != "{" or opening not in ends:
+                continue
+            # A block-valued iterable is evaluated before the pattern binds.
+            # Only peel such a block when the iterable starts as a block
+            # expression; a separate block following a normal loop is not its body.
+            if values[separator + 1] in {"{", "if", "match", "loop", "unsafe", "async", "const"}:
+                following = ends[opening]
+                if values[following] != "{" or following not in ends:
+                    continue  # More complex iterable expression: don't guess.
+                opening = following
+            shadow(i + 1, separator, opening + 1, ends[opening] - 1)
+        elif values[i] == "match":
+            for j in top_level(i + 1, size):
+                if values[j] in {";", "}", "=>", ","}:
+                    break
+                if values[j] == "{" and j in ends and j not in seen_matches and arms(j):
+                    seen_matches.add(j)
+                    break
+    return starts, stops, locals_after, pattern_lets
+
+
+def command_alias_activity(body, body_start, names, resolves, parameters=()):
+    """Find a finishing call and any builder calls on known command alias receivers."""
+    tokens = list(RUST_TOKEN.finditer(body))
+    values = [token[0].removeprefix("r#") for token in tokens] + ["", "", ""]
+    ends, groups = {}, []
+    for i, value in enumerate(values):
+        if value in ("(", "[", "{"):
+            groups.append(i)
+        elif value in (")", "]", "}") and groups:
+            ends[groups.pop()] = i + 1
+    starts, stops, locals_after, pattern_lets = pattern_scopes(values, ends, len(tokens))
+    bindings, builder_calls = [dict.fromkeys(parameters, True)], set()
+
+    def expression(start):
+        if start >= len(tokens) or (start and values[start - 1] in (".", "::")):
+            return False, False
+        receiver = start
+        closing = []
+        if values[start] == "(":
+            previous = values[start - 1] if start else ""
+            # The parentheses of a call or macro do not group its argument as a receiver.
+            if previous in {")", "]", ">", "!", "?"} or (
+                previous.isidentifier() and previous not in {"return", "break", "yield"}
+            ):
+                return False, False
+        # Peel nested groups, references and explicit dereferences, including
+        # an ungrouped borrow on a binding or assignment RHS. A tuple or
+        # unrelated expression cannot stand in for a Command receiver.
+        while values[receiver] in ("(", "&", "*"):
+            if values[receiver] == "(":
+                end = ends.get(receiver)
+                if end is None:
+                    return False, False
+                closing.append(end)
+                receiver += 1
+            else:
+                borrow = values[receiver] == "&"
+                receiver += 1
+                if borrow and values[receiver] == "mut":
+                    receiver += 1
+        name = values[receiver]
+        if (name in names and values[receiver + 1:receiver + 4] == ["::", "new", "("]
+                and resolves(body_start + tokens[receiver].start(), name)):
+            after = ends.get(receiver + 3)
         else:
-            split = re.split(r"\s+as\s+", part, maxsplit=1)
-            name, alias = split if len(split) == 2 else (part, "")
-            segments = tuple(segment.strip() for segment in name.split("::") if segment.strip())
-            leaves.append((prefix if segments == ("self",) else prefix + segments, alias.strip() or None))
-    return leaves
+            if not next((block[name] for block in reversed(bindings) if name in block), False):
+                return False, False
+            after = receiver + 1
+        while after is not None:
+            if closing and after == closing[-1] - 1:
+                after = closing.pop()
+                continue
+            if values[after] != "." or values[after + 2] != "(":
+                break
+            method = values[after + 1]
+            if method in ("status", "output"):
+                return False, True
+            if method not in COMMAND_METHODS:
+                return False, False
+            builder_calls.add(tokens[after].start())
+            after = ends.get(after + 2)
+        return after is not None and not closing, False
 
-
-def command_aliases(text):
-    """The names `Command` is imported under in blanked `text` (`use std::process::Command as Cmd;`, grouped
-    forms included), so a body building one through the alias is seen building a `Command`."""
-    return [alias for statement in USE.findall(text) for path, alias in use_leaves(statement)
-            if alias and alias != "_" and path in COMMAND_PATHS and re.fullmatch(r"[A-Za-z_]\w*", alias)]
-
-
-def aliased_patterns(aliases):
-    """BUILDS, COMMAND_PARAM and COMMAND_RETURN widened to the imported `Command` aliases."""
-    names = "|".join(re.escape(alias) for alias in aliases)
-    type_ = r"(?:" + COMMAND_TYPE + r"|" + names + r")"
-    return (re.compile(r"\b(?:" + names + r")\b|" + BUILDS.pattern),
-            re.compile(COMMAND_PARAM_PREFIX + type_ + r"\s*"),
-            re.compile(r"\s*->\s*" + type_ + r"\s*(?:where\b.*)?", re.S))
+    for i, value in enumerate(values[:len(tokens)]):
+        for _ in range(stops.get(i, 0)):
+            bindings.pop()
+        bindings.extend(starts.get(i, ()))
+        bindings[-1].update(locals_after.get(i, {}))
+        if value == "{":
+            bindings.append({})
+        elif value == "}" and len(bindings) > 1:
+            bindings.pop()
+        elif value == "let" and i not in pattern_lets:
+            name_at = i + (2 if values[i + 1] == "mut" else 1)
+            name, after = values[name_at], name_at + 1
+            if name.isidentifier() and values[after] in (":", "=", ";"):
+                while values[after] not in ("=", ";", "{", "}", ""):
+                    after += 1
+                builder, ran = expression(after + 1) if values[after] == "=" else (False, False)
+                if ran:
+                    return True, builder_calls
+                bindings[-1][name] = builder
+        elif value == "(" and expression(i)[1]:
+            return True, builder_calls
+        elif value.isidentifier():
+            if values[i + 1] == "=" and values[i - 1] not in ("let", "mut", ".", "::"):
+                scope = next((block for block in reversed(bindings) if value in block), None)
+                if scope is not None:
+                    scope[value], ran = expression(i + 2)
+                    if ran:
+                        return True, builder_calls
+            elif expression(i)[1]:
+                return True, builder_calls
+    return False, builder_calls
 
 
 def offenders_in(source, listed):
@@ -215,44 +469,73 @@ def offenders_in(source, listed):
                         for alias in re.findall(rf"{re.escape(short)}(?<!\w{re.escape(short)})\s+as\s+(\w+)", source))]
     # A `Command` in a comment or a string literal is not a constructed process (the bodies checked below are
     # already blanked by rust_tests.functions), so decide this on a comment/string-free view of the source.
-    # Plain substrings first, as `rust_tests.blank` is slow and most test files have nothing to find.
+    # Plain substrings first, as rust_tests.blank is slow and most test files have nothing to find.
     spawns = "spawn" in source and bool(SPAWN.search(source))
-    blanked = rust_tests.blank(source) if "Command" in source else ""
-    command = bool(COMMAND.search(blanked))
-    # An alias is imported by naming `Command`, so `command` already holds wherever one is found.
-    aliases = command_aliases(blanked) if command else []
-    builds, command_param, command_return = aliased_patterns(aliases) if aliases else \
-        (BUILDS, COMMAND_PARAM, COMMAND_RETURN)
+    clean = rust_tests.blank(source) if "Command" in source else ""
+    command = bool(clean and COMMAND.search(clean))
     if not spawns and not command and not any(
             all(part in source for part in name.split("::")) for name in names):
         return []
+    aliases, resolves = command_alias_scopes(clean) if command and COMMAND_ALIAS.search(clean) else ((), None)
     # A regex search per function and name is most of the scan's time: a body without the name's last part can't match.
     patterns = {name: (name.rsplit("::", 1)[-1], check_game_boot_tests.call(name)) for name in names}
-    found = rust_tests.functions(source, WINDOWS)
+    body_starts = [] if aliases else None
+    found = rust_tests.functions(source, WINDOWS, body_starts=body_starts)
     # Only unique names: two same-file helpers with the same name may return different types.
     name_counts = Counter(function.name for function in found) if command else {}
-    builders, command_parameters = [], {}
+    builders, command_parameters, alias_activity = [], {}, {}
     if command:
-        for function in found:
+        for index, function in enumerate(found):
+            offset = body_starts[index] if aliases else None
             parameters, tail = outer_signature(function.signature)
-            command_parameters[id(function)] = [match[1] for parameter in parameters
-                                                  if (match := command_param.fullmatch(parameter))]
-            if name_counts[function.name] == 1 and command_return.fullmatch(tail):
-                builders.append(function.name)
+            visible_aliases = set(aliases) - generic_type_parameters(function.signature) if aliases else ()
+
+            def alias_type(type_name):
+                name = type_name.removeprefix("r#")
+                return bool(name in visible_aliases and resolves(offset - 1, name))
+
+            command_parameters[id(function)] = []
+            alias_parameters = []
+            for parameter in parameters:
+                if match := COMMAND_PARAM.fullmatch(parameter):
+                    if re.fullmatch(COMMAND_TYPE, match[2]):
+                        command_parameters[id(function)].append(match[1])
+                    elif alias_type(match[2]):
+                        alias_parameters.append(match[1])
+            if name_counts[function.name] == 1 and (returned := COMMAND_RETURN.fullmatch(tail)):
+                if re.fullmatch(COMMAND_TYPE, returned[1]) or alias_type(returned[1]):
+                    builders.append(function.name)
+            if visible_aliases and FINISH.search(function.body) and (
+                    alias_parameters or any(alias in function.body for alias in visible_aliases)):
+                alias_activity[id(function)] = command_alias_activity(
+                    function.body, offset, visible_aliases, resolves, alias_parameters)
     starting = {}
 
     def how(function):
-        if SPAWN.search(function.body) or command and FINISH.search(function.body) and builds.search(function.body):
+        body = function.body
+        ran_alias, alias_builders = alias_activity.get(id(function), (False, ()))
+        if SPAWN.search(body) or ran_alias:
             return "runs a Command"
+        if command and FINISH.search(body):
+            # Alias constructors and their builder calls need an actual finishing call on the same receiver.
+            direct_body = body
+            if aliases and "use" in body:
+                direct_body = check_game_boot_tests.USE.sub(lambda match: " " * len(match[0]), body)
+            if alias_builders:
+                builds_direct = any(match.start() not in alias_builders for match in BUILDS.finditer(direct_body))
+            else:
+                builds_direct = BUILDS.search(direct_body)
+            if builds_direct:
+                return "runs a Command"
         if command and FINISH.search(function.body) and (
             any(direct_finish(function.body, parameter) for parameter in command_parameters[id(function)])
             or any(name in function.body and direct_finish(function.body, name, call=True) for name in builders)
         ):
             return "runs a Command"
         return next((name for name, (short, pattern) in patterns.items()
-                     if short in function.body and pattern.search(function.body)), None) or next(
+                     if short in body and pattern.search(body)), None) or next(
             (f"{name} -> {chain}" for name, chain in starting.items()
-             if name in function.body and local_call(name).search(function.body)), None)
+             if name in body and local_call(name).search(body)), None)
 
     changed = True
     while changed:
