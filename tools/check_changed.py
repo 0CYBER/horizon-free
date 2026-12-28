@@ -41,6 +41,10 @@ def plan(workspace, paths):
             ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
             ["cargo", "test", "--locked", "--workspace", "--lib", "--bins", "--tests"],
         ], why
+    if not chosen:
+        # Without a `-p`, Cargo would take the whole workspace.
+        return [], ["No crate of this workspace owns or reads the changed files: nothing to check here "
+                    "(tools/pr_ready.py checks the launcher)."]
     changed = set()
     for path in paths:
         changed |= workspace.owners(path) | workspace.readers(path)
