@@ -63,6 +63,7 @@ const GLSL_GLUE: crate::core_shader::Glue<'static> = crate::core_shader::Glue {
 /// coverage clamped to [0, 1]) while keeping light above 1.0 intact (docs/hdr-passes.md).
 const GLSL_FRAGMENT_GLUE: crate::core_shader::FragmentGlue<'static> =
     crate::core_shader::FragmentGlue {
+        bottom_up: false,
         prelude: "",
         color: "vec4(pow(vec3(\
             hz_color.r > 0.0 ? min(hz_color.r, 65504.0) : 0.0,\

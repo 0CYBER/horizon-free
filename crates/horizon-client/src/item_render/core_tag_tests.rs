@@ -10,6 +10,7 @@ fn quad(entity_sprite: Option<[f32; 2]>, oit: bool) -> ItemQuad {
         uv: [[0.1, 0.2], [0.3, 0.2], [0.3, 0.4], [0.1, 0.4]],
         foil_uv: [[0.0; 2]; 4],
         gui_glint_uv: None,
+        gui_blocks: false,
         normal: Vec3::Z,
         color: 0xFF80_4020,
         foil: Foil::None,

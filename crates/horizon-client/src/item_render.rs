@@ -64,6 +64,8 @@ pub struct ItemQuad {
     /// On an unenchanted GUI model this is instead the optional `core/item` UV
     /// in the same stitched sheet.
     pub gui_glint_uv: Option<[[f32; 2]; 4]>,
+    /// `gui_glint_uv` is on the blocks atlas's sheet, not the items one (`core/item` only).
+    pub gui_blocks: bool,
     pub normal: Vec3,
     pub color: u32,
     pub foil: Foil,
@@ -661,7 +663,7 @@ fn submit_quads(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     });
-    let mut last_glint: Option<(&str, Option<Rect>)> = None;
+    let mut last_glint: Option<(&str, Option<(Rect, bool)>)> = None;
     for q in &baked.quads {
         let rect = match last_rect {
             Some((sprite, rect)) if sprite == q.material.sprite => rect,
@@ -709,29 +711,30 @@ fn submit_quads(
         // dripleaf, #4855; the inside of a held hay block, #4801) and stacks a
         // jelly shell's partial alpha until it looks opaque (#4508).
         let translucent = translucent || q.material.force_translucent;
+        let gui_sprite = (atlas.is_some() || core_atlas.is_some())
+            .then(|| match last_glint {
+                Some((sprite, found)) if sprite == q.material.sprite => found,
+                _ => {
+                    let name = sprite_name(&q.material.sprite);
+                    let found = match (&core_atlas, &atlas) {
+                        (Some(core_atlas), _) => core_atlas.get(name).copied(),
+                        (None, Some(atlas)) => atlas.sprites.get(name).map(|r| (*r, false)),
+                        (None, None) => None,
+                    };
+                    last_glint = Some((&q.material.sprite, found));
+                    found
+                }
+            })
+            .flatten();
         sink.quad(ItemQuad {
             pos,
             uv,
             foil_uv: q.uv,
             nested: layer.nested,
-            gui_glint_uv: (atlas.is_some() || core_atlas.is_some())
-                .then(|| match last_glint {
-                    Some((sprite, rect)) if sprite == q.material.sprite => rect,
-                    _ => {
-                        let name = sprite_name(&q.material.sprite);
-                        let rect = match (&core_atlas, &atlas) {
-                            (Some(core_atlas), _) => core_atlas.get(name).copied(),
-                            (None, Some(atlas)) => atlas.sprites.get(name).copied(),
-                            (None, None) => None,
-                        };
-                        last_glint = Some((&q.material.sprite, rect));
-                        rect
-                    }
-                })
-                .flatten()
-                .map(|r| {
-                    q.uv.map(|[u, v]| [r.u0 + (r.u1 - r.u0) * u, r.v0 + (r.v1 - r.v0) * v])
-                }),
+            gui_glint_uv: gui_sprite.map(|(r, _)| {
+                q.uv.map(|[u, v]| [r.u0 + (r.u1 - r.u0) * u, r.v0 + (r.v1 - r.v0) * v])
+            }),
+            gui_blocks: gui_sprite.is_some_and(|(_, blocks)| blocks),
             normal: normals.face(q.facing),
             color: argb(color),
             foil,
@@ -962,7 +965,7 @@ pub struct ItemRenderer {
     /// without rules.
     pub cit: Option<cit::CitModels>,
     glint_atlas: Mutex<GlintAtlas>,
-    core_gui_atlas: Mutex<HashMap<String, Rect>>,
+    core_gui_atlas: Mutex<crate::hud::ItemSprites>,
     core_gui: std::sync::atomic::AtomicBool,
 }
 
@@ -1028,18 +1031,26 @@ impl ItemRenderer {
     }
 
     /// Prepare the GPU-side GUI atlas without changing the items the current renderer draws.
+    /// `build` gets the items atlas's layout and, for a pack with a `core/item`, the blocks one's.
     pub fn prepare_core_gui(
         &self,
-        build: impl FnOnce(&HashMap<String, Rect>) -> HashMap<String, Rect>,
-    ) -> HashMap<String, Rect> {
+        hud: &crate::hud::HudAtlas,
+        build: impl FnOnce([&HashMap<String, Rect>; 2]) -> crate::hud::ItemSprites,
+    ) -> crate::hud::ItemSprites {
         let atlas = self
             .glint_atlas
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        build(&atlas.sprites)
+        let blocks = match atlas.laid_out {
+            Some((maximum, padding)) if hud.has_item_shader() => {
+                glint_atlas::blocks(&self.sprites.root, hud, padding, maximum)
+            }
+            _ => HashMap::new(),
+        };
+        build([&atlas.sprites, &blocks])
     }
 
-    pub fn install_core_gui(&self, installed: HashMap<String, Rect>) {
+    pub fn install_core_gui(&self, installed: crate::hud::ItemSprites) {
         let enabled = !installed.is_empty();
         *self
             .core_gui_atlas
@@ -2993,6 +3004,7 @@ mod tests {
             uv: [[0.0, 0.0]; 4],
             foil_uv: [[0.0, 0.0]; 4],
             gui_glint_uv: None,
+            gui_blocks: false,
             normal: Vec3::Z,
             color: 0x00FF_FFFF,
             foil: Foil::None,

@@ -12,6 +12,7 @@ pub(crate) mod uniforms;
 // would also light the pixels the pack discarded. Finish the live fragment instead.
 // `hdr_look.wgsl`: glow ink is the low tier, with an 8-bit mark and 1.6 peak gain.
 pub(crate) const WORLD_COLOR: crate::core_shader::FragmentGlue = crate::core_shader::FragmentGlue {
+    bottom_up: false,
     prelude: concat!(
         "layout(std140,set=0,binding=10) uniform HorizonTextFrame { vec4 hz_reserved[3]; vec4 hz_text; };
 vec4 hz_text_color(vec4 color) {

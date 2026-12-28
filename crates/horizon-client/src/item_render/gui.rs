@@ -438,7 +438,8 @@ fn draw_now(
     } else {
         items_flat_lights()
     };
-    let rect = if state.oversized_in_gui {
+    let bounds = oversized_bounds(state, x, y);
+    let rect = if bounds.is_some() {
         [
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
@@ -473,21 +474,59 @@ fn draw_now(
         rules: &models.rules.rules,
         millis: time * 1000.0,
     });
-    draw_quads_with(
-        &quads,
-        lights,
-        batch,
-        rect,
-        glint.as_ref(),
-        cit,
-        renderer.core_gui_enabled().then_some(block_light),
-    );
+    let pack_light = renderer.core_gui_enabled().then_some(block_light);
+    let draw = |batch: &mut HudBatch| {
+        draw_quads_with(&quads, lights, batch, rect, glint.as_ref(), cit, pack_light);
+    };
+    if pack_light.is_some()
+        && state.cit_glint.is_none()
+        && let Some(bounds) = bounds
+        && quads
+            .iter()
+            .all(|q| q.gui_glint_uv.is_some() && q.foil == Foil::None)
+    {
+        let faces = quads.iter().map(|q| {
+            let [a, r, g, b] = q.color.to_be_bytes();
+            (
+                q.pos.map(|p| p.to_array()),
+                q.gui_glint_uv.expect("checked core item UVs"),
+                q.normal.to_array(),
+                crate::hud::rgba(r, g, b, if q.translucent { a } else { 255 }),
+                crate::hud::ItemMaterial {
+                    block_light,
+                    blocks: q.gui_blocks,
+                },
+            )
+        });
+        batch.item_picture(bounds, scissor, faces, draw);
+    } else {
+        draw(batch);
+    }
     QUADS.set(quads);
 }
 
 thread_local! {
     /// [`draw_now`]'s quad list, for its capacity.
     static QUADS: std::cell::Cell<Vec<ItemQuad>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// `GuiItemRenderState.calculateOversizedItemBounds`: the span is rounded up independently
+/// of the origin. Do not expand to the union of the model and its slot.
+fn oversized_bounds(state: &ItemRenderState, x: f32, y: f32) -> Option<[f32; 4]> {
+    if !state.oversized_in_gui {
+        return None;
+    }
+    let (min, max) = state.bounding_box();
+    let size = ((max - min) * 16.0).ceil();
+    if !size.is_finite() || size.x <= 0.0 || size.y <= 0.0 || (size.x <= 16.0 && size.y <= 16.0) {
+        return None;
+    }
+    Some([
+        x + (min.x * 16.0).floor() + 8.0,
+        y - (max.y * 16.0).floor() + 8.0,
+        size.x,
+        size.y,
+    ])
 }
 
 /// Lights, culls, sorts far to near and clips `quads` (GUI positions) to
@@ -555,7 +594,10 @@ fn draw_quads_with(
                         corners.map(|v| v.glint_uv),
                         q.normal.to_array(),
                         tint,
-                        block_light,
+                        crate::hud::ItemMaterial {
+                            block_light,
+                            blocks: q.gui_blocks,
+                        },
                     );
                 }
             } else {
@@ -732,6 +774,7 @@ mod tests {
             uv: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
             foil_uv: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
             gui_glint_uv: None,
+            gui_blocks: false,
             normal: Vec3::Z,
             color,
             foil: Foil::None,
@@ -1042,6 +1085,28 @@ mod tests {
             hdr_tier: 0,
             hdr_light: 0,
         }
+    }
+
+    #[test]
+    fn oversized_picture_uses_model_span_not_distance_from_slot() {
+        let baked = test_baked_quad_model("minecraft:item/apple", 0, 0.0);
+        let mut layer = test_layer(baked, vec![], Mat4::IDENTITY, false);
+        layer.extents = Arc::new(vec![Vec3::new(1.02, -0.5, 0.0), Vec3::new(2.07, 0.26, 0.0)]);
+        let mut state = test_state(vec![layer]);
+        // The flag is required even if one dimension exceeds a slot.
+        assert_eq!(oversized_bounds(&state, 10.0, 20.0), None);
+        state.oversized_in_gui = true;
+        // floor(min_x * 16) = 16, floor(max_y * 16) = 4; ceil(spans) = (17, 13).
+        assert_eq!(
+            oversized_bounds(&state, 10.0, 20.0),
+            Some([34.0, 24.0, 17.0, 13.0])
+        );
+        state.layers[0].extents = Arc::new(vec![Vec3::X, Vec3::new(2.0, 1.0, 0.0)]);
+        assert_eq!(
+            oversized_bounds(&state, 10.0, 20.0),
+            None,
+            "16-by-16 uses the normal item atlas, even when translated"
+        );
     }
 
     fn hash_of(value: &impl std::hash::Hash) -> u64 {

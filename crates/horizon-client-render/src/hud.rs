@@ -29,12 +29,14 @@ pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
 pub use gui_sprite::gui_id;
+mod item_pictures;
 #[cfg(test)]
 mod material_name_tests;
 mod menu_pictures;
 mod model_reducing;
 mod pack_text;
 pub mod pictures;
+pub use item_pictures::ItemPictureFace;
 pub(crate) mod sprite_modifiers;
 mod tint;
 pub use tint::{multiply_abgr, rgba};
@@ -1126,6 +1128,10 @@ impl HudAtlas {
             item: self.model_shaders.has_world_item(),
             entity: self.model_shaders.has_entity(),
         }
+    }
+    /// Whether a pack's `core/item` draws GUI items.
+    pub fn has_item_shader(&self) -> bool {
+        self.model_shaders.has_item()
     }
     /// `TextureAtlas.dumpContents` for this atlas: `dir` is `screenshots/debug`,
     /// the folder `TextureUtil.getDebugTexturePath` names.
@@ -2481,6 +2487,7 @@ impl HudGlyphScratch {
 /// One frame of overlay geometry in GUI pixels.
 pub struct HudBatch {
     pub pictures: Vec<Arc<pictures::Picture>>,
+    item_pictures: Vec<Arc<item_pictures::ItemPicture>>,
     pub vertices: Vec<HudVertex>,
     pub scale: f32,
     pub width: f32,
@@ -2572,9 +2579,12 @@ pub enum Blend {
     /// The same blit as the atlas tiles it draws natively, translucent: drawn unless the pack's
     /// shader draws the `PackBlit` of picture `id` after it.
     PackBlitNative(u64),
-    /// A baked GUI item material, with `Lighting.Entry.ITEMS_3D` when true
-    /// and `ITEMS_FLAT` when false.
-    ItemModel(bool),
+    /// The oversized item picture `id`, drawn by the pack's `core/position_tex_color`.
+    ItemPicture(u64, Option<[u32; 4]>),
+    /// The same item drawn straight on the HUD, when its picture could not be made.
+    ItemPictureNative(u64, ItemMaterial, Option<[u32; 4]>),
+    /// A baked GUI item drawn by the pack's `core/item`.
+    ItemModel(ItemMaterial),
     /// [`HudBatch::blur_region`]: not drawn with the batch. The renderer blurs what was drawn
     /// before it under these quads, by the strength whose bits this holds.
     Region(u32),
@@ -2588,10 +2598,24 @@ pub enum GuiFill {
     Additive,
 }
 
+/// Where `core/item` finds a sprite: its place in the sheet, and whether that is the blocks one.
+pub type ItemSprites = HashMap<String, (Rect, bool)>;
+
+/// What `core/item` is bound with for a GUI item's face.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ItemMaterial {
+    /// `Lighting.Entry.ITEMS_3D`, else `ITEMS_FLAT`.
+    pub block_light: bool,
+    /// The sprite is on the blocks atlas (`Sheets.cutoutBlockItemSheet`), not the items one.
+    pub blocks: bool,
+}
+
 impl Blend {
     fn core_scissor(self) -> Option<[u32; 4]> {
         match self {
-            Self::GuiFill(_, clip) => clip,
+            Self::GuiFill(_, clip)
+            | Self::ItemPicture(_, clip)
+            | Self::ItemPictureNative(_, _, clip) => clip,
             Self::PackBlitClipped(_, clip) => Some(clip),
             _ => None,
         }
@@ -2645,6 +2669,8 @@ impl Blend {
         *self = match *self {
             Self::GuiFill(mode, _) => Self::GuiFill(mode, Some(clip)),
             Self::PackBlit(id) | Self::PackBlitClipped(id, _) => Self::PackBlitClipped(id, clip),
+            Self::ItemPicture(id, _) => Self::ItemPicture(id, Some(clip)),
+            Self::ItemPictureNative(id, light, _) => Self::ItemPictureNative(id, light, Some(clip)),
             _ => return,
         };
     }
@@ -2780,6 +2806,7 @@ impl HudBatch {
             glint_colour: 0,
             game_time: 0.0,
             text_blocks: Vec::new(),
+            item_pictures: Vec::new(),
             blur_at: 0,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
@@ -2809,6 +2836,7 @@ impl HudBatch {
         self.glint_colour = 0;
         self.game_time = 0.0;
         self.text_blocks.clear();
+        self.item_pictures.clear();
         self.blur_at = 0;
         self.inline_profiles.clear();
         self.stock_hotbar_origin = None;
@@ -2835,6 +2863,7 @@ impl HudBatch {
         self.vertices.append(&mut other.vertices);
         self.patches.append(&mut other.patches);
         self.pictures.append(&mut other.pictures);
+        self.item_pictures.append(&mut other.item_pictures);
         self.inline_profiles.append(&mut other.inline_profiles);
     }
     /// Takes back the geometry in `vertices`: what follows moves down, with its blends.
@@ -3078,17 +3107,15 @@ impl HudBatch {
         uv: [[f32; 2]; 4],
         normal: [f32; 3],
         color: u32,
-        block_light: bool,
+        material: ItemMaterial,
     ) {
         let start = self.vertices.len();
         self.quad_3d(p, uv, color);
-        let normal = normal.into_iter().enumerate().fold(0u32, |bits, (i, n)| {
-            bits | (((n.clamp(-1.0, 1.0) * 127.0).round() as i32 + 127) as u32) << (i * 8)
-        });
+        let normal = item_normal(normal);
         for v in &mut self.vertices[start..] {
-            v.glint_uv[0] = normal as f32;
+            v.glint_uv[0] = normal;
         }
-        self.blend_since(start, Blend::ItemModel(block_light));
+        self.blend_since(start, Blend::ItemModel(material));
     }
     /// `RenderTypes.armorCutoutNoCullGlint` (and the items' glint types) over a
     /// [`Self::quad_3d`] face: `uv` is the face's atlas UV,
@@ -4371,6 +4398,12 @@ impl HudUniform {
 use crate::gfx::hud_coverage::{self, Pipeline};
 use crate::gfx::reuse::{side_by_side, together};
 
+fn item_normal(normal: [f32; 3]) -> f32 {
+    normal.into_iter().enumerate().fold(0u32, |bits, (i, n)| {
+        bits | (((n.clamp(-1.0, 1.0) * 127.0).round() as i32 + 127) as u32) << (i * 8)
+    }) as f32
+}
+
 /// `BlendFunction.INVERT`: ONE_MINUS_DST_COLOR, ONE_MINUS_SRC_COLOR, ONE, ZERO.
 const GUI_INVERT: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
@@ -4438,6 +4471,7 @@ pub struct HudRenderer {
     pack_blit: Option<pack_text::PackText>,
     pack_blit_groups: HashMap<u64, wgpu::BindGroup>,
     pub(crate) pack_item: Option<crate::gfx::core_models::Gui>,
+    item_pictures: item_pictures::Pictures,
     /// Target pixels per window pixel: above 1 for a screenshot drawn larger than the
     /// window (`Renderer::screenshot_quality`).
     pub zoom: f32,
@@ -4757,6 +4791,7 @@ impl HudRenderer {
             pack_blit: None,
             pack_blit_groups: HashMap::new(),
             pack_item: None,
+            item_pictures: Default::default(),
             zoom: 1.0,
         })
     }
@@ -4857,6 +4892,7 @@ impl HudRenderer {
         // The pictures are made again with the new shader's bind groups.
         self.pictures.clear();
         self.pack_blit_groups.clear();
+        self.item_pictures.clear();
         self.pack_blit = shader.and_then(|shader| {
             pack_text::PackText::new(
                 device,
@@ -4989,7 +5025,17 @@ impl HudRenderer {
             pack.prepare(uploads, encoder, batch, size, batch.scale * self.zoom);
         }
         if let Some(item) = &self.pack_item {
+            self.item_pictures.prepare(
+                device,
+                uploads,
+                encoder,
+                batch,
+                item,
+                self.pack_blit.as_ref(),
+            );
             item.prepare(uploads, encoder, batch, size, batch.scale * self.zoom);
+        } else {
+            self.item_pictures.clear();
         }
     }
     /// Draw the batch `prepare` staged.
@@ -5140,9 +5186,14 @@ impl HudRenderer {
                     } => &self.through_walls_overlay_pipeline,
                     Blend::Vignette => &self.vignette_pipeline,
                     Blend::EndPortal => &self.end_portal_pipeline,
-                    Blend::ItemModel(block_light) => {
+                    Blend::ItemPictureNative(id, _, _)
+                        if self.item_pictures.group(*id).is_some() =>
+                    {
+                        continue;
+                    }
+                    Blend::ItemModel(material) | Blend::ItemPictureNative(_, material, _) => {
                         if let Some(item) = &self.pack_item {
-                            item.draw(&mut pass, range.clone(), *block_light, coverage.is_some());
+                            item.draw(&mut pass, range.clone(), *material, coverage.is_some());
                             pass.set_bind_group(0, &self.group, &[]);
                             continue;
                         }
@@ -5181,6 +5232,20 @@ impl HudRenderer {
                         continue;
                     }
                     Blend::PackBlitNative(_) => &self.pipeline,
+                    Blend::ItemPicture(id, _) => {
+                        if let (Some(pack), Some(group)) =
+                            (&self.pack_blit, self.item_pictures.group(*id))
+                        {
+                            pack.draw_item_picture(
+                                &mut pass,
+                                group,
+                                range.clone(),
+                                coverage.is_some(),
+                            );
+                            pass.set_bind_group(0, &self.group, &[]);
+                        }
+                        continue;
+                    }
                 };
                 let pipeline = pipeline.get(coverage.is_some());
                 if *blend == Blend::Alpha
@@ -8890,6 +8955,7 @@ texture=wide",
                 glint_colour: 0,
                 game_time: 0.0,
                 text_blocks: Vec::new(),
+                item_pictures: Vec::new(),
                 blur_at: 0,
                 inline_profiles: Vec::new(),
                 stock_hotbar_origin: None,
@@ -8938,6 +9004,7 @@ texture=wide",
             glint_colour: 0,
             game_time: 0.0,
             text_blocks: Vec::new(),
+            item_pictures: Vec::new(),
             blur_at: 0,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,

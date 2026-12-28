@@ -344,6 +344,7 @@ const BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
 /// The pipeline and its resources.
 pub(super) struct PackText {
     pipeline: Pipeline,
+    premultiplied: Option<Pipeline>,
     /// Uniforms, and the default texture for GUI text.
     group: wgpu::BindGroup,
     fills: Option<[Pipeline; 2]>,
@@ -507,6 +508,9 @@ impl PackText {
             Pipeline::new(device, &desc, source, coverage)
         };
         let pipeline = create(wgpu::BlendState::ALPHA_BLENDING);
+        let premultiplied = (kind == Kind::Blit)
+            .then(|| create(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+            .flatten();
         let fills = gui
             .then(|| Some([create(super::GUI_INVERT)?, create(super::GUI_ADDITIVE)?]))
             .flatten();
@@ -523,6 +527,7 @@ impl PackText {
         }
         Some(Self {
             pipeline,
+            premultiplied,
             group,
             fills,
             layout,
@@ -599,6 +604,22 @@ impl PackText {
         if let Some(modifiers) = &self.modifiers {
             pass.set_bind_group(1, &modifiers.group, &[]);
         }
+        pass.draw(range.clone(), range.start..range.start + 1);
+    }
+
+    pub(super) fn draw_item_picture(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        group: &wgpu::BindGroup,
+        range: std::ops::Range<u32>,
+        coverage: bool,
+    ) {
+        let pipeline = self
+            .premultiplied
+            .as_ref()
+            .expect("GUI_TEXTURED picture pipeline");
+        pass.set_pipeline(pipeline.get(coverage));
+        pass.set_bind_group(0, group, &[]);
         pass.draw(range.clone(), range.start..range.start + 1);
     }
 }

@@ -147,6 +147,7 @@ fn draw(
             foil_uv: poly.map(|v| [v[3], v[4]]),
             nested: false,
             gui_glint_uv: None,
+            gui_blocks: false,
             normal,
             color,
             foil,

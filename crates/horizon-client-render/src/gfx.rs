@@ -6530,9 +6530,9 @@ impl Renderer {
     pub fn set_core_model_shaders(
         &mut self,
         atlas: &crate::hud::HudAtlas,
-        item_sheet: &std::collections::HashMap<String, crate::hud::Rect>,
+        item_sheets: [&std::collections::HashMap<String, crate::hud::Rect>; 2],
         gui_lights: [[glam::Vec3; 2]; 2],
-    ) -> std::collections::HashMap<String, crate::hud::Rect> {
+    ) -> crate::hud::ItemSprites {
         self.core_models = self.hud.atlas_texture.as_ref().and_then(|source| {
             core_models::World::new(
                 &self.device,
@@ -6551,7 +6551,7 @@ impl Renderer {
                 self.hud.pack_model_coverage(),
                 source,
                 atlas,
-                item_sheet,
+                item_sheets,
                 gui_lights,
                 (&self.lightmap_view, &self.lightmap_sampler),
             )

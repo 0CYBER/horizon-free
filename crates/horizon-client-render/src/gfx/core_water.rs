@@ -23,6 +23,7 @@ pub(crate) const GLUE: Glue = Glue {
 
 /// The colour as the native overlay writes it.
 pub(crate) const OUTPUT: FragmentGlue = FragmentGlue {
+    bottom_up: false,
     prelude: "",
     color: "hz_color",
 };

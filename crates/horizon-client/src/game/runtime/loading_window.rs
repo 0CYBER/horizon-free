@@ -123,10 +123,10 @@ pub(super) fn build_renderer(
         })?;
         let model_lights = horizon_client::item_render::gui::items_flat_lights();
         let block_lights = horizon_client::item_render::gui::items_3d_lights();
-        let sprites = pack.item_renderer.prepare_core_gui(|sheet| {
+        let sprites = pack.item_renderer.prepare_core_gui(atlas, |sheets| {
             renderer.set_core_model_shaders(
                 atlas,
-                sheet,
+                sheets,
                 [
                     [model_lights.0, model_lights.1],
                     [block_lights.0, block_lights.1],

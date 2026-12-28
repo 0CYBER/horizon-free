@@ -90,6 +90,34 @@ pub(super) fn load(
     Ok(sprites)
 }
 
+/// The blocks atlas's sprites, for a pack's `core/item`. `atlas` already holds them, so their
+/// sizes come from there and no texture is read again.
+pub(super) fn blocks(
+    root: &ResourceSource,
+    atlas: &crate::hud::HudAtlas,
+    padding: u32,
+    maximum: u32,
+) -> HashMap<String, Rect> {
+    let sources = atlas_sources::atlases(root);
+    let Some(sources) = sources.get("minecraft:blocks") else {
+        return HashMap::new();
+    };
+    let textures = atlas_sources::list_textures(root);
+    let mut entries: Vec<Entry> = vec![("minecraft:missingno".into(), 16, 16)];
+    for (id, _) in atlas_sources::list(sources, &textures, &mut atlas_sources::unasked) {
+        if let Some(rect) = atlas.sprites.get(super::sprite_name(&id)) {
+            let (w, h) = rect.texels((atlas.width, atlas.height));
+            if w > 0 && h > 0 {
+                entries.push((id, w, h));
+            }
+        }
+    }
+    stitch(&entries, padding, maximum).unwrap_or_else(|| {
+        log::warn!("the blocks atlas does not fit texture limit {maximum}: core/item skips it");
+        HashMap::new()
+    })
+}
+
 /// `TextureMetadataSection.CODEC`: invalid fields reject the sprite, even without mipmaps.
 fn texture_metadata(section: &serde_json::Value) -> Option<()> {
     let fields = section.as_object()?;

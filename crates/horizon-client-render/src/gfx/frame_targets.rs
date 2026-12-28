@@ -28,6 +28,7 @@ pub(crate) enum Kind {
     Buffers,
     SceneDepth,
     PackAtlas,
+    ItemPicture,
     Pack,
 }
 
@@ -55,6 +56,9 @@ impl Kind {
                 "mod pipelines read the scene depth as sky until there is room for it"
             }
             Kind::PackAtlas => "no room for the shader pack's block atlas; the pack is not loaded",
+            Kind::ItemPicture => {
+                "an oversized item draws directly instead of through its own texture"
+            }
             Kind::Pack => {
                 "no room for what the shader pack draws into; frames are skipped until there is"
             }
