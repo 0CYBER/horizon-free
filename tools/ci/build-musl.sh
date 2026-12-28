@@ -2,18 +2,29 @@
 # Called inside rust:alpine3.22 by game-build.yml, without release credentials.
 set -eu
 
-apk add --no-cache build-base cmake pkgconf linux-headers alsa-lib-dev eudev-dev python3 git bash
+apk add --no-cache build-base cmake pkgconf linux-headers alsa-lib-dev eudev-dev python3 git bash jemalloc
 git config --global --add safe.directory /work
 # Match the shared release/SDK pin, not the image's bundled Rust or the moving stable channel.
 bash tools/ci/rustup_install.sh --profile minimal --component llvm-tools
 export RUSTUP_TOOLCHAIN="$(cat tools/ci/rust-version)"
+
+# Parallel rustc spends much of this build in musl's allocator. Preload jemalloc for
+# compiler invocations only. The packaged programs and their startup checks never preload it.
+test -r /usr/lib/libjemalloc.so.2
+compiler=$(mktemp)
+trap 'rm -f "$compiler"' EXIT
+cat > "$compiler" <<'EOF'
+#!/bin/sh
+exec env LD_PRELOAD=/usr/lib/libjemalloc.so.2 "$@"
+EOF
+chmod +x "$compiler"
 
 # Static musl cannot dlopen the graphics/window libraries. Keep audio and controllers,
 # and link against Alpine's native libraries rather than Ubuntu's glibc libraries.
 export RUSTFLAGS='-C target-feature=-crt-static'
 target=x86_64-unknown-linux-musl
 bin="target/$target/release"
-cargo build --release --locked --target "$target" \
+RUSTC_WRAPPER="$compiler" cargo build --release --locked --target "$target" \
   -p horizon-official --bin horizon-official -p horizon-ctl --bin horizon-ctl \
   -p horizon-prepare --bin horizon-prepare -p horizon-server --bin horizon-server
 # The official game (horizon-client's with Horizon's own parts, docs/layers.md) is what players
@@ -40,6 +51,6 @@ for binary in horizon-prepare horizon-server; do
   test "$("$bin/$binary" --version)" = "$binary $HORIZON_VERSION"
 done
 
-cargo run --locked --target "$target" -p xtask -- package \
+RUSTC_WRAPPER="$compiler" cargo run --locked --target "$target" -p xtask -- package \
   "$bin/horizon-client" dist/horizon-linux-musl-x86_64
 tar -C dist -czf dist/horizon-linux-musl-x86_64.tar.gz horizon-linux-musl-x86_64

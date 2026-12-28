@@ -43,7 +43,8 @@ maintainers' vanilla data.
   decide or sign what players download. `tests/test_ci_runners.py` pins it.
   Not on GitHub's own runners, as the one exception: [hosted parity](#hosted-parity)'s fetch step, on Blacksmith's,
   holds the vanilla data's two secrets. It decides, signs and publishes nothing, and its token only reads.
-- **Release builds**: Linux on Blacksmith's `blacksmith-16vcpu-ubuntu-2204` (GitHub's Ubuntu 22.04 image, glibc
+- **Release builds**: Linux on Blacksmith's `blacksmith-16vcpu-ubuntu-2204`, except Alpine on
+  `blacksmith-8vcpu-ubuntu-2204` (GitHub's Ubuntu 22.04 image, glibc
   2.35 baseline; players' binaries must link against its older glibc, and our Linux machines have newer ones;
   Blacksmith lists the 22.04 image as deprecated with no removal date, and a retired pool would leave jobs queued
   and hold later Nightlies, so the way back is changing the five labels in game-build.yml and prebuilt-game-build.yml

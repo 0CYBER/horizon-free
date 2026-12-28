@@ -418,7 +418,7 @@ class UntrustedBuildTests(unittest.TestCase):
         # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
         # 2026-12): only the named ephemeral images. The data jobs stay on GitHub.
         hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "blacksmith-16vcpu-windows-2025", "windows-11-vs2026-arm",
-                  "blacksmith-12vcpu-macos-15"}
+                  "blacksmith-12vcpu-macos-15", "blacksmith-8vcpu-ubuntu-2204"}
 
         def problems(game):
             found = []
@@ -443,7 +443,7 @@ class UntrustedBuildTests(unittest.TestCase):
         # The Linux legs on Blacksmith's Ubuntu 22.04 image: glibc 2.35 baseline kept.
         linux, = game["jobs"]["linux"]["strategy"]["matrix"]["include"]
         self.assertEqual((linux["os"], legs["linux-musl"]["os"]),
-                         ("blacksmith-16vcpu-ubuntu-2204", "blacksmith-16vcpu-ubuntu-2204"))
+                         ("blacksmith-16vcpu-ubuntu-2204", "blacksmith-8vcpu-ubuntu-2204"))
         for change in ({"runs-on": ["self-hosted", "macOS", "horizon-nightly"]}, {"runs-on": "${{ vars.MAC_RUNNER }}"}):
             with self.subTest(change=change):
                 mutated = copy.deepcopy(game)

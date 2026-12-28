@@ -360,7 +360,7 @@ jobs:
       matrix:
         include:
           - name: linux-musl
-            os: blacksmith-16vcpu-ubuntu-2204
+            os: blacksmith-8vcpu-ubuntu-2204
             musl: true
             # Keep the optional server fields in the shared steps' matrix schema.
             server_dir: ''
