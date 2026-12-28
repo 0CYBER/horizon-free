@@ -1,5 +1,7 @@
 """tools/cpu_bench_compare.py and tools/cpu_bench_callgrind.py verdict/parse logic (no box is used)."""
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -519,7 +521,8 @@ class CallgrindParseTests(unittest.TestCase):
                 "80 200\n"
                 "totals: 1210\n"
             )
-            total, top = callgrind.collect_ir(root, "branch")
+            total, top, without_total = callgrind.collect_ir(root, "branch")
+        self.assertEqual(without_total, [])
         self.assertEqual(total, 1210)
         self.assertEqual(top, [("hot", 910), ("other", 200), ("helper", 100)])
 
@@ -528,10 +531,11 @@ class CallgrindParseTests(unittest.TestCase):
             root = Path(tmp)
             write_callgrind(root / "callgrind-base.out.1", 100, "fn=foo\n10 70\nfn=bar\n10 30\n")
             write_callgrind(root / "callgrind-base.out.2", 50, "fn=foo\n10 10\n")
-            total, top = callgrind.collect_ir(root, "base")
-            missing_total, missing_top = callgrind.collect_ir(root, "branch")
+            total, top, without_total = callgrind.collect_ir(root, "base")
+            missing_total, missing_top, _ = callgrind.collect_ir(root, "branch")
         self.assertEqual(total, 150)
         self.assertEqual(top, [("foo", 80), ("bar", 30)])
+        self.assertEqual(without_total, [])
         self.assertIsNone(missing_total)
         self.assertEqual(missing_top, [])
 
@@ -566,6 +570,56 @@ class CallgrindAnalyzeTests(unittest.TestCase):
             summary = callgrind.analyze(root, write_callgrind_compare(root, branch_exit=3))
         self.assertTrue(summary["verdict"].startswith("INCOMPLETE"))
         self.assertEqual(summary["delta_ir"], -100)
+
+    def test_a_file_without_a_total_makes_its_side_incomplete(self):
+        # The second process: its header without the summary line, without a usable Ir total in it, and the empty file
+        # that Valgrind leaves behind for a process that was killed.
+        for name, damaged in (("no summary", "events: Ir\nfn=foo\n10 500\ntotals: 500\n"),
+                              ("no Ir event", "events: Dr\nsummary: 500\nfn=foo\n10 500\n"),
+                              ("summary without Ir", "events: Dr Ir\nsummary: 500\nfn=foo\n10 1 500\n"),
+                              ("empty summary", "events: Ir\nsummary:\nfn=foo\n10 500\n"),
+                              ("damaged summary", "events: Ir\nsummary: 12x\nfn=foo\n10 500\n"),
+                              ("empty", "")):
+            for side in ("base", "branch"):
+                with self.subTest(case=name, side=side), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    cfg = write_callgrind_compare(root, base_ir=1000, branch_ir=600)
+                    (root / f"callgrind-{side}.out.333").write_text(damaged)
+                    (root / "config.json").write_text(json.dumps(cfg))
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        self.assertEqual(callgrind.main(["--analyze-only", str(root)]), 0)
+                    summary = json.loads((root / "summary.json").read_text())
+                    self.assertTrue(summary["verdict"].startswith("INCOMPLETE"), summary["verdict"])
+                    self.assertEqual(summary[side]["files_without_total"], [f"callgrind-{side}.out.333"])
+                    self.assertIn(f"no Ir total in callgrind-{side}.out.333", out.getvalue())
+                    self.assertNotIn("WIN", out.getvalue())
+
+    def test_every_file_with_a_total_is_compared_as_the_sum(self):
+        for branch_child, verdict in ((500, "NO WIN"), (300, "WIN (Ir drop)")):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cfg = write_callgrind_compare(root, base_ir=600, branch_ir=600)
+                write_callgrind(root / "callgrind-base.out.333", 400)
+                write_callgrind(root / "callgrind-branch.out.333", branch_child)
+                summary = callgrind.analyze(root, cfg)
+                self.assertEqual((summary["base"]["ir"], summary["branch"]["ir"]), (1000, 600 + branch_child))
+                self.assertEqual(summary["verdict"], verdict)
+
+    def test_profile_all_leaves_a_profile_with_a_file_without_a_total_out_of_the_ranking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for index, preset in enumerate(callgrind.PROFILE_PRESETS):
+                label = f"preset{index}-{preset['name']}"
+                write_callgrind(root / f"callgrind-{label}.out.1", 100)
+                (root / f"exit-{label}.txt").write_text("0\n")
+            damaged = callgrind.PROFILE_PRESETS[0]["name"]
+            (root / f"callgrind-preset0-{damaged}.out.2").write_text("")
+            summary = callgrind.analyze(root, {"mode": "profile-all"})
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                callgrind.print_summary(summary)
+        self.assertEqual([row["bench"] for row in summary["partial_profiles"]], [damaged])
+        self.assertEqual(summary["total_ir"], 100 * (len(callgrind.PROFILE_PRESETS) - 1))
+        self.assertIn(f"no Ir total in callgrind-preset0-{damaged}.out.2", out.getvalue())
 
     def test_profile_all_excludes_partial_profiles_from_ranking(self):
         with tempfile.TemporaryDirectory() as tmp:

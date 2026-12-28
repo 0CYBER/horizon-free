@@ -281,9 +281,11 @@ def parse_callgrind_file(path: Path):
         if line.startswith("events:"):
             events = line.split(":", 1)[1].split()
         elif line.startswith("summary:"):
-            vals = [int(x) for x in line.split(":", 1)[1].split()]
             if events and "Ir" in events and summary is None:
-                summary = vals[events.index("Ir")]
+                # A line cut short or damaged is no total, like a missing one.
+                count = line.split(":", 1)[1].split()[events.index("Ir"):][:1]
+                if count and re.fullmatch(r"[0-9]+", count[0]):
+                    summary = int(count[0])
         elif line.startswith("fn="):
             name, _ = _fn_ref(line[3:], idmap)
             current = name if name is not None else "?"
@@ -311,19 +313,26 @@ def parse_callgrind_file(path: Path):
 
 
 def collect_ir(results_dir: Path, label: str):
-    """Sum Ir over all callgrind files for *label*; aggregate top functions."""
+    """Sum Ir over all callgrind files for *label*; aggregate top functions.
+
+    Returns (total, top, without_total): the last names the files that give no
+    Ir total. Valgrind writes one file per process, so any such file leaves the
+    sum short and the profile incomplete."""
     total = 0
     seen = False
+    without_total = []
     funcs: dict = {}
     for path in sorted(results_dir.glob(f"callgrind-{label}.out.*")):
         ir, fns = parse_callgrind_file(path)
         if ir is not None:
             total += ir
             seen = True
+        else:
+            without_total.append(path.name)
         for name, v in fns.items():
             funcs[name] = funcs.get(name, 0) + v
     top = sorted(funcs.items(), key=lambda kv: -kv[1])[:15]
-    return (total if seen else None), top
+    return (total if seen else None), top, without_total
 
 
 def stdout_hash(results_dir: Path, label: str):
@@ -412,21 +421,22 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
         rows = []
         for preset in PROFILE_PRESETS:
             label = f"preset{PROFILE_PRESETS.index(preset)}-{preset['name']}"
-            ir, top = collect_ir(results_dir, label)
+            ir, top, without_total = collect_ir(results_dir, label)
             exitf = results_dir / f"exit-{label}.txt"
             rows.append({
                 "bench": preset["name"],
                 "package": preset["package"],
                 "ir": ir,
+                "files_without_total": without_total,
                 "exit": int(exitf.read_text().strip()) if exitf.is_file() else None,
                 "stdout_sha256": stdout_hash(results_dir, label),
                 "top_functions": [[demangle_short(n), v] for n, v in top],
             })
-        # Partial profiles (nonzero exit or no Ir) keep their counts and hot
+        # Partial profiles (nonzero exit, no Ir or a file without its total) keep their counts and hot
         # functions for diagnosis but are excluded from the completed-work
         # ranking, total and shares.
         for r in rows:
-            r["completed"] = r["exit"] == 0 and r["ir"] is not None
+            r["completed"] = r["exit"] == 0 and r["ir"] is not None and not r["files_without_total"]
         completed = sorted(
             (r for r in rows if r["completed"]), key=lambda r: -r["ir"]
         )
@@ -448,10 +458,11 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
     sides = ["base", "branch"] if cfg.get("mode") == "compare" else ["branch"]
     irs = {}
     for side in sides:
-        ir, top = collect_ir(results_dir, side)
+        ir, top, without_total = collect_ir(results_dir, side)
         irs[side] = ir
         out[side] = {
             "ir": ir,
+            "files_without_total": without_total,
             "exit": int((results_dir / f"exit-{side}.txt").read_text().strip())
             if (results_dir / f"exit-{side}.txt").is_file() else None,
             "stdout_sha256": stdout_hash(results_dir, side),
@@ -474,7 +485,8 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
 
     if cfg.get("mode") == "compare":
         both_completed = all(
-            out[s]["exit"] == 0 and out[s]["ir"] is not None for s in ("base", "branch")
+            out[s]["exit"] == 0 and out[s]["ir"] is not None and not out[s]["files_without_total"]
+            for s in ("base", "branch")
         )
         if irs.get("base") and irs.get("branch") is not None:
             out["delta_ir"] = irs["branch"] - irs["base"]
@@ -483,7 +495,8 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
         # differs (or whose checksum reading is missing) is not a win.
         checksum_identical = oracle(out["base"]["checksum"], out["branch"]["checksum"]) if regex else None
         if not both_completed:
-            out["verdict"] = "INCOMPLETE (a side exited nonzero or produced no Ir; partial counts kept for diagnosis)"
+            out["verdict"] = ("INCOMPLETE (a side exited nonzero, produced no Ir or has a profile without its total; "
+                              "partial counts kept for diagnosis)")
         elif regex and checksum_identical is False:
             out["verdict"] = "INCONCLUSIVE (checksum oracle mismatch)"
         elif regex and checksum_identical is None:
@@ -501,19 +514,25 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
     return out
 
 
+def _without_total(profile: dict) -> None:
+    if profile["files_without_total"]:
+        print(f"    no Ir total in {', '.join(profile['files_without_total'])}: the Ir above leaves it out")
+
+
 def print_summary(summary: dict) -> None:
     if summary.get("mode") == "profile-all":
         def _row(r):
             top = r["top_functions"][0] if r["top_functions"] else ["-", 0]
             share = f"{r['share_pct']:.1f}%" if r.get("share_pct") is not None else "-"
             print(f"{r['bench']:<22} exit={r['exit']} Ir={r['ir']} share={share}  top: {top[0]} ({top[1]:,})")
+            _without_total(r)
 
         print("\ncompleted profiles ranked by total Ir (descending):")
         for r in summary["ranked_by_ir"]:
             _row(r)
         print(f"total Ir (completed only): {summary['total_ir']:,}")
         if summary.get("partial_profiles"):
-            print("\npartial profiles (nonzero exit / no Ir; excluded from totals above):")
+            print("\npartial profiles (nonzero exit / no Ir / a file without its total; excluded from totals above):")
             for r in summary["partial_profiles"]:
                 _row(r)
         return
@@ -521,6 +540,7 @@ def print_summary(summary: dict) -> None:
         if side in summary:
             s = summary[side]
             print(f"{side}: Ir={s['ir']} exit={s['exit']} stdout_sha256={s['stdout_sha256']} checksum={s['checksum']}")
+            _without_total(s)
             for name, v in s["top_functions"][:5]:
                 print(f"    {v:>14,}  {name}")
     if "delta_pct" in summary:
