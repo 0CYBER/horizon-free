@@ -3,6 +3,7 @@
 //! order (a repeated key keeps its first place and its last value), integers keep every digit,
 //! floats print as Python's `repr`, and strings are escaped as `ensure_ascii=True` escapes them.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 #[derive(Clone, Debug)]
@@ -100,6 +101,7 @@ pub fn loads(text: &str) -> Result<Value, String> {
     let mut parser = Parser {
         text: text.as_bytes(),
         at: 0,
+        depth: 0,
     };
     parser.space();
     let value = parser.value()?;
@@ -110,9 +112,17 @@ pub fn loads(text: &str) -> Result<Value, String> {
     Ok(value)
 }
 
+/// How deep arrays and objects may nest. Each level is a call of [`Parser::value`], and running out
+/// of stack can't be handled; Python refuses such a file too, with its recursion limit.
+const MAX_DEPTH: usize = 256;
+
+/// An object with more fields than this is looked up by a map while it is read.
+const FEW_FIELDS: usize = 16;
+
 struct Parser<'a> {
     text: &'a [u8],
     at: usize,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -136,14 +146,25 @@ impl Parser<'_> {
     }
 
     fn value(&mut self) -> Result<Value, String> {
+        if self.depth == MAX_DEPTH {
+            return Err(self.error("Nested too deeply"));
+        }
+        self.depth += 1;
+        let value = self.nested_value();
+        self.depth -= 1;
+        value
+    }
+
+    fn nested_value(&mut self) -> Result<Value, String> {
         match self.text.get(self.at) {
             Some(b'{') => {
                 self.at += 1;
-                let mut object = Value::Object(Vec::new());
+                let mut fields: Vec<(String, Value)> = Vec::new();
+                let mut places: HashMap<String, usize> = HashMap::new();
                 self.space();
                 if self.text.get(self.at) == Some(&b'}') {
                     self.at += 1;
-                    return Ok(object);
+                    return Ok(Value::Object(fields));
                 }
                 loop {
                     self.space();
@@ -158,13 +179,30 @@ impl Parser<'_> {
                     self.at += 1;
                     self.space();
                     let value = self.value()?;
-                    object.insert(&key, value);
+                    // `Value::insert`, without a walk over every field of a large object.
+                    if fields.len() == FEW_FIELDS && places.is_empty() {
+                        places.extend(fields.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)));
+                    }
+                    let place = if places.is_empty() {
+                        fields.iter().position(|(k, _)| *k == key)
+                    } else {
+                        places.get(&key).copied()
+                    };
+                    match place {
+                        Some(place) => fields[place].1 = value,
+                        None => {
+                            if !places.is_empty() {
+                                places.insert(key.clone(), fields.len());
+                            }
+                            fields.push((key, value));
+                        }
+                    }
                     self.space();
                     match self.text.get(self.at) {
                         Some(b',') => self.at += 1,
                         Some(b'}') => {
                             self.at += 1;
-                            return Ok(object);
+                            return Ok(Value::Object(fields));
                         }
                         _ => return Err(self.error("Expecting ',' delimiter")),
                     }
@@ -520,6 +558,39 @@ mod tests {
         let mut out = String::new();
         write_string(&mut out, "a\"\\\n\u{7f}é\u{1F600}\u{1}");
         assert_eq!(out, "\"a\\\"\\\\\\n\\u007f\\u00e9\\ud83d\\ude00\\u0001\"");
+    }
+
+    #[test]
+    fn a_file_nested_too_deeply_is_an_error() {
+        for (open, close) in [("[", "]"), ("{\"a\":", "}")] {
+            let nested = |depth: usize| format!("{}1{}", open.repeat(depth), close.repeat(depth));
+            // The number is a level of its own.
+            assert!(loads(&nested(MAX_DEPTH - 1)).is_ok());
+            assert!(loads(&nested(MAX_DEPTH))
+                .unwrap_err()
+                .starts_with("Nested too deeply"));
+            assert!(loads(&open.repeat(1_000_000)).is_err());
+        }
+        // Side by side is not nested.
+        assert!(loads(&format!("[{}[]]", "[],".repeat(10 * MAX_DEPTH))).is_ok());
+    }
+
+    #[test]
+    fn a_large_object_reads_as_a_small_one_and_in_linear_time() {
+        for fields in [FEW_FIELDS - 1, FEW_FIELDS, FEW_FIELDS + 1, 200_000] {
+            let text = |value: usize| {
+                let all: Vec<_> = (0..fields).map(|i| format!("\"k{i}\":{value}")).collect();
+                all.join(",")
+            };
+            // Every key twice: the first place, the last value.
+            let read = loads(&format!("{{{},{}}}", text(1), text(2))).unwrap();
+            let read = read.as_object().unwrap();
+            assert_eq!(read.len(), fields);
+            for (i, (key, value)) in read.iter().enumerate() {
+                assert_eq!(*key, format!("k{i}"));
+                assert_eq!(value.as_i64(), Some(2));
+            }
+        }
     }
 
     #[test]

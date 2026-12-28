@@ -306,6 +306,11 @@ pub fn pack_facts(resources: &Path, out: &Path, log: Log) -> Result<PathBuf, Str
     Ok(out.to_path_buf())
 }
 
+/// The most a facts archive's index may unpack to.
+const MAX_INDEX: u64 = 16 << 20;
+/// The most a facts archive's tables may unpack to together.
+const MAX_TABLES: u64 = 1 << 30;
+
 /// A facts archive's index, read and checked against the files it names.
 struct Facts {
     manifest: Value,
@@ -317,7 +322,8 @@ struct Facts {
 /// version, every named file a computed table, and no member the index does not name.
 fn read_facts(path: &Path) -> Result<Facts, String> {
     let mut archive = crate::open_zip(path)?;
-    let text = crate::zip_text(&mut archive, INDEX)?;
+    let text = crate::zip_bytes_within(&mut archive, INDEX, MAX_INDEX)?;
+    let text = String::from_utf8(text).map_err(|e| format!("{INDEX}: {e}"))?;
     let index = pyjson::loads(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     if index.get("schema").and_then(Value::as_i64) != Some(FACTS_SCHEMA) {
         return Err(format!(
@@ -412,10 +418,18 @@ fn read_facts(path: &Path) -> Result<Facts, String> {
     })
 }
 
-/// Every table in `facts` is the one its index hashed.
-fn verify(archive: &mut crate::Jar, facts: &Facts) -> Result<(), String> {
+/// Every table in `facts` is the one its index hashed, and together they are at most `limit` bytes.
+fn verify(archive: &mut crate::Jar, facts: &Facts, limit: u64) -> Result<(), String> {
+    let mut total = 0;
     for (name, hash) in &facts.files {
         let data = crate::zip_bytes(archive, name)?;
+        total += data.len() as u64;
+        if total > limit {
+            return Err(format!(
+                "the facts archive's tables are over {} MiB unpacked",
+                limit >> 20
+            ));
+        }
         if crate::sha256_hex(&data) != *hash {
             return Err(format!("{name} is not the table the facts index names"));
         }
@@ -449,7 +463,7 @@ pub fn assemble(
     let facts = read_facts(sources.facts)?;
     let mut archive = crate::open_zip(sources.facts)?;
     // Nothing is written from a damaged or foreign archive.
-    verify(&mut archive, &facts)?;
+    verify(&mut archive, &facts, MAX_TABLES)?;
     let client_sha256 = crate::digest(sources.client_jar, "sha256")?;
     if let Some(pinned) = facts.manifest.get("client_sha256").and_then(Value::as_str) {
         if pinned != client_sha256 {
@@ -1006,6 +1020,36 @@ mod tests {
             Ok(_) => panic!("an archive without the baseline tables was read"),
         };
         assert!(error.contains("not a complete preparation"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_facts_archive_that_unpacks_to_too_much_is_refused() {
+        let dir = folder("too-much");
+        let resources = preparation("too-much-prep", "c");
+        let facts = dir.join("facts.zip");
+        pack_facts(&resources, &facts, &empty_log).unwrap();
+        let read = read_facts(&facts).unwrap();
+        let mut zip = crate::open_zip(&facts).unwrap();
+        let total: u64 = read
+            .files
+            .iter()
+            .map(|(name, _)| zip.by_name(name).unwrap().size())
+            .sum();
+        assert!(verify(&mut zip, &read, total).is_ok());
+        let error = verify(&mut zip, &read, total - 1).unwrap_err();
+        assert!(error.contains("tables are over"), "{error}");
+
+        // An index of spaces is small in the archive.
+        let padded = dir.join("padded.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&padded).unwrap());
+        zip.start_file(INDEX, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&vec![b' '; MAX_INDEX as usize + 1]).unwrap();
+        zip.finish().unwrap();
+        assert!(fs::metadata(&padded).unwrap().len() < 1 << 20);
+        let error = read_facts(&padded).err().unwrap();
+        assert_eq!(error, format!("{INDEX} is over 16 MiB unpacked"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
