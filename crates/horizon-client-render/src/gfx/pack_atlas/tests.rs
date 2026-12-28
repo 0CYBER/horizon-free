@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn partial_terrain_record_decodes_to_the_original_vertices_on_gpu() {
-    use crate::gfx::test_gpu;
     use crate::mesher::{TerrainVertex, packed};
 
     let positions = [
@@ -91,11 +90,76 @@ void main() {{
             &glsl,
         )
         .expect("GLSL decoder parses");
+    check_corner_outputs(
+        &vertices,
+        None,
+        [
+            wgpu::ShaderSource::Wgsl(wgsl.into()),
+            wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(glsl)),
+        ],
+    );
+}
+
+#[test]
+fn narrow_corners_match_the_full_records_on_gpu() {
+    use crate::mesher::{narrow, packed};
+
+    // Every start, winding, axis and side. Vary the UV selectors, shade
+    // and light by corner. Two alpha-coded faces take the indirect path.
+    let mut records: Vec<_> = (0..96u32)
+        .map(|i| {
+            let orient = 0x325 | ((i / 8 % 3) << 12) | ((i / 24 % 2) << 14) | (i % 8) << 15;
+            let uv = if i < 48 { 0xe4 } else { 0x1b };
+            let alpha = if matches!(i, 4 | 83) { 1 << 28 } else { 0 };
+            [
+                0xff48_aac3,
+                0x7f99_3319 + i % 7,
+                (uv << 24) | (32 << 18) | (32 << 6),
+                0x0456_8155 | alpha,
+                0x00de_fabc,
+                (orient << 12) | 0x321,
+            ]
+        })
+        .collect();
+    let vertices: Vec<_> = records
+        .iter()
+        .flat_map(|w| (0..4).map(move |c| packed::packed_vertex(w, c)))
+        .collect();
+    assert!(narrow::narrow(&mut records, vertices.len() / 4, &[]));
+    let source = super::super::terrain_shader()
+        + "
+@group(0) @binding(29) var<storage, read_write> decoded: array<u32>;
+@compute @workgroup_size(8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let v = section_corner(NARROW_BASE + id.x).c;
+    let j = 6u * id.x;
+    decoded[j] = v.p.x;
+    decoded[j + 1u] = v.p.y;
+    decoded[j + 2u] = v.p.z;
+    decoded[j + 3u] = v.r.x;
+    decoded[j + 4u] = v.r.y;
+    decoded[j + 5u] = v.r.z;
+}";
+    check_corner_outputs(
+        &vertices,
+        Some(&records),
+        [wgpu::ShaderSource::Wgsl(source.into())],
+    );
+}
+
+fn check_corner_outputs<const N: usize>(
+    vertices: &[crate::mesher::TerrainVertex],
+    records: Option<&[[u32; 6]]>,
+    sources: [wgpu::ShaderSource<'_>; N],
+) {
+    use crate::gfx::test_gpu;
+    use wgpu::util::DeviceExt;
+
     let _gpu = test_gpu::lock();
     let Some((_, device, queue)) = test_gpu::optional_device() else {
         return;
     };
-    let size = std::mem::size_of_val(vertices.as_slice()) as u64;
+    let size = std::mem::size_of_val(vertices) as u64;
     let buffer = |usage| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -106,10 +170,7 @@ void main() {{
     };
     let output = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
     let read = buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
-    for source in [
-        wgpu::ShaderSource::Wgsl(wgsl.into()),
-        wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(glsl)),
-    ] {
+    for source in sources {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source,
@@ -130,12 +191,30 @@ void main() {{
                 resource: output.as_entire_binding(),
             }],
         });
+        let page = records.map(|records| {
+            let arena = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                usage: wgpu::BufferUsages::STORAGE,
+                contents: bytemuck::cast_slice(records),
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(1),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 19,
+                    resource: arena.as_entire_binding(),
+                }],
+            })
+        });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
+            if let Some(page) = &page {
+                pass.set_bind_group(1, page, &[]);
+            }
+            pass.dispatch_workgroups(vertices.len() as u32 / 8, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &read, 0, size);
         queue.submit([encoder.finish()]);
@@ -147,7 +226,7 @@ void main() {{
         rx.recv().unwrap().unwrap();
         assert_eq!(
             &*read.get_mapped_range(..).unwrap(),
-            bytemuck::cast_slice::<_, u8>(vertices.as_slice())
+            bytemuck::cast_slice::<_, u8>(vertices)
         );
         read.unmap();
     }

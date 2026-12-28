@@ -732,6 +732,15 @@ fn arena_three(w: u32) -> vec3<u32> {
     let odd = (w & 1u) != 0u;
     return vec3(select(a.x, a.y, odd), select(a.y, b.x, odd), select(b.x, b.y, odd));
 }
+// Tint, grey levels, UV and layer shared by the whole-face and single-corner readers.
+fn narrow_palette(w: vec3<u32>, slot: u32) -> vec4<u32> {
+    let base = 6u * ((slot & ~3u) + 4u * ((w.z >> 21u) & 0x3ffu));
+    let material = arena_three(base - 3u * ((w.x >> 24u) + 1u));
+    let gray_at = base + ((w.y >> 24u) | (((w.z >> 18u) & 7u) << 8u));
+    let grays = arena_page[gray_at >> 1u];
+    return vec4(material.x, select(grays.x, grays.y, (gray_at & 1u) != 0u),
+        material.y, material.z);
+}
 // `narrow::wide_record`: the page's `r`th 12-byte record.
 fn narrow_record(r: u32) -> Record {
     let w = arena_three(3u * r);
@@ -739,16 +748,12 @@ fn narrow_record(r: u32) -> Record {
     if (w.z & 0x80000000u) != 0u {
         return slot_record(slot + w.x);
     }
-    let base = 6u * ((slot & ~3u) + 4u * ((w.z >> 21u) & 0x3ffu));
-    let material = arena_three(base - 3u * ((w.x >> 24u) + 1u));
-    let gray_at = base + ((w.y >> 24u) | (((w.z >> 18u) & 7u) << 8u));
-    let grays = arena_page[gray_at >> 1u];
-    let lo = vec3(material.x, select(grays.x, grays.y, (gray_at & 1u) != 0u), material.y);
+    let palette = narrow_palette(w, slot);
     let hi = vec3(
-        material.z | ((w.x & 0xfffu) << 16u),
+        palette.w | ((w.x & 0xfffu) << 16u),
         ((w.x >> 12u) & 0xfffu) | ((w.y & 0xfffu) << 12u),
         ((w.y >> 12u) & 0xfffu) | ((w.z & 0x3ffffu) << 12u));
-    return Record(lo, hi, slot);
+    return Record(palette.xyz, hi, slot);
 }
 // `lod::packed::wide_record`: the page's `r`th 12-byte far record, expanded to its 24-byte form.
 fn far_narrow_record(r: u32) -> Record {
@@ -821,6 +826,27 @@ struct SectionCorner {
     slot: u32,
     packed: bool,
 }
+// A direct narrow record is always a cube face. Select just this corner's
+// light, shade and UV pair and start the winding here. Passing corner zero
+// to packed_corner then needs neither the other lights nor their alpha codes.
+fn narrow_corner(w: vec3<u32>, slot: u32, corner: u32) -> ArenaCorner {
+    let palette = narrow_palette(w, slot);
+    let light = (select(w.x, w.y, corner >= 2u) >> (12u * (corner & 1u))) & 0xfffu;
+    let step = ((w.z >> 15u) + select(corner, 4u - corner, (w.z & 0x20000u) != 0u)) & 3u;
+    let orient = (w.z & 0x7fffu) | (step << 15u);
+    let uv = (palette.z & 0xffffffu) | ((palette.z >> (2u * corner)) & 0xff000000u);
+    let lo = vec3(palette.x, palette.y >> (8u * corner), uv);
+    let hi = vec3(palette.w | (light << 16u), 0u, orient << 12u);
+    return packed_corner(lo, hi, 0u);
+}
+fn slot_corner(slot: u32, corner: u32) -> SectionCorner {
+    let q = slot_record(slot);
+    // `packed::FULL`: a box quad, or the quad's four vertices.
+    if (q.hi.z & 0x80000000u) != 0u {
+        return SectionCorner(full_corner(q.slot, q.lo, q.hi, corner), q.slot, true);
+    }
+    return SectionCorner(packed_corner(q.lo, q.hi, corner), q.slot, true);
+}
 fn section_corner(vertex: u32) -> SectionCorner {
     if vertex < PACKED_BASE {
         return SectionCorner(arena_vertex(vertex), vertex, false);
@@ -852,12 +878,16 @@ fn section_corner(vertex: u32) -> SectionCorner {
         let r = (vertex - RECORD_BASE) >> 2u;
         return SectionCorner(record_corner(r, corner), r / 3u, true);
     }
-    let q = vertex_record(vertex);
-    // `packed::FULL`: a box quad, or the quad's four vertices.
-    if (q.hi.z & 0x80000000u) != 0u {
-        return SectionCorner(full_corner(q.slot, q.lo, q.hi, corner), q.slot, true);
+    if vertex >= NARROW_BASE {
+        let r = (vertex - NARROW_BASE) >> 2u;
+        let w = arena_three(3u * r);
+        let slot = r >> 1u;
+        if (w.z & 0x80000000u) != 0u {
+            return slot_corner(slot + w.x, corner);
+        }
+        return SectionCorner(narrow_corner(w, slot, corner), slot, true);
     }
-    return SectionCorner(packed_corner(q.lo, q.hi, corner), q.slot, true);
+    return slot_corner((vertex - PACKED_BASE) >> 2u, corner);
 }
 // The colour as the vertex fetch converts a Unorm8x4 attribute, bit for bit (Apple's M1:
 // times 1/255; `unpack4x8unorm` and the correctly rounded c / 255 each differ from it for
