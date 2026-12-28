@@ -61,6 +61,14 @@ def write_build_data(root: Path, identity: dict | None = None, commit: str = COM
 
 
 class StageToolTests(unittest.TestCase):
+    def test_native_toolchain_only_applies_to_the_requested_source_pass(self):
+        tool = Path("explicit")
+        with sdk_environment(HORIZON_SDK_STAGE_TOOLCHAIN="stable-aarch64-apple-darwin"):
+            self.assertEqual(prebuilt_game.stage_command(None)[:3], ["cargo", "+stable-aarch64-apple-darwin", "run"])
+            self.assertEqual(prebuilt_game.stage_command(tool), [str(tool.resolve())])
+        with sdk_environment(HORIZON_SDK_STAGE_TOOLCHAIN=""):
+            self.assertEqual(prebuilt_game.stage_command(None)[:2], ["cargo", "run"])
+
     def test_tracked_blobs_drains_tar_padding_before_waiting_for_git(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

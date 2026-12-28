@@ -148,6 +148,14 @@ jobs:
         run: arch -x86_64 /usr/bin/true
       - id: rust
         run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - name: Install native Rust for the Intel SDK's source generator
+        id: stage
+        if: matrix.name == 'macos-x64'
+        env:
+          NATIVE: ${{ steps.rust.outputs.version }}-aarch64-apple-darwin
+        run: |
+          rustup toolchain install "$NATIVE" --profile minimal
+          echo "toolchain=$NATIVE" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: ${{ steps.rust.outputs.version }}-${{ matrix.target }}
@@ -174,6 +182,8 @@ jobs:
           esac
       - name: Build and collect
         env:
+          # Only horizon-stage runs natively. The SDK and its proc macros need Intel rustc.
+          HORIZON_SDK_STAGE_TOOLCHAIN: ${{ steps.stage.outputs.toolchain }}
           # The `cargo rustc --timings` report on dry runs only: cargo fails a build that can't write it.
           HORIZON_SDK_TIMINGS: ${{ inputs.dry_run && '1' || '' }}
         run: python tools/prebuilt_game.py build prebuilt ${{ matrix.server && '--server' || '' }}

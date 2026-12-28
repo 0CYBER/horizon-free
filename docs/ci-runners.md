@@ -54,6 +54,7 @@ maintainers' vanilla data.
   both Mac architectures on `blacksmith-12vcpu-macos-15`. Windows ARM64 stays on GitHub's `windows-11-vs2026-arm`.
   The Intel SDK runs x86-64 rustc under Rosetta and checks its host before compiling. The Intel game uses the
   ARM compiler with an x86-64 target. Both start their Intel binaries under Rosetta.
+  The Intel SDK uses the pinned ARM64 toolchain only for `horizon-stage`, the source generator it reuses for the API export.
   The secret-holding `exporters` and `smoke` jobs stay on GitHub's `ubuntu-24.04` for the vanilla data's two
   secrets, by [hosted parity](#hosted-parity)'s rules ([the game build's data](#the-game-builds-data)); `smoke` still
   executes the Blacksmith-built Linux archive against the private resources, so Blacksmith is trusted for the
