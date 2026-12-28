@@ -225,6 +225,42 @@ class SourcePublication(unittest.TestCase):
                 self.assertEqual((world / 'level.dat').read_text(), 'fresh')
                 self.assertEqual((manual / 'level.dat').read_text(), 'supplied')
 
+    def test_build_problems_are_not_stamped_or_reused(self):
+        import shutil
+
+        def generate(contents, problems):
+            def build(name):
+                world = datafix_worlds.worlds_dir(name) / name
+                shutil.rmtree(world, ignore_errors=True)
+                world.mkdir(parents=True)
+                (world / 'level.dat').write_text(contents)
+                (world / 'datafix-source.json').write_text(json.dumps({'problems': problems}))
+                return problems
+            return build
+
+        problems = [['setblock 1 100 1 minecraft:chest', ['Unknown block']]]
+        stamp = self.root / 'locks/26.3.sha256'
+        for force in (False, True):
+            with (mock.patch.object(datafix_worlds, 'build', generate('missing scene', problems)),
+                  self.assertRaisesRegex(ValueError, '26.3.*1 problem'),
+                  datafix_worlds.source('26.3', force=force)):
+                self.fail('accepted a world whose scene generation reported problems')
+            self.assertEqual(stamp.read_bytes(), b'pending')
+            with (mock.patch.object(datafix_worlds, 'build', generate('fresh', [])),
+                  contextlib.redirect_stdout(io.StringIO()),
+                  datafix_worlds.source('26.3', force=force) as world):
+                self.assertEqual((world / 'level.dat').read_text(), 'fresh')
+        # Both rejected saves were kept aside with their problems, not reused or
+        # deleted — including the one a forced retry replaced.
+        backups = list((self.root / 'gen').glob('unverified-*/26.3/datafix-source.json'))
+        self.assertEqual([json.loads(path.read_text())['problems'] for path in backups], [problems, problems])
+
+    def test_overload_warning_is_not_a_scene_failure(self):
+        lines = ["[12:00:00] [Server thread/WARN]: Can't keep up! Is the server overloaded? "
+                 "Running 2345ms or 46 ticks behind",
+                 "[12:00:01] [Server thread/INFO]: Unknown block type 'minecraft:chest'"]
+        self.assertEqual(datafix_worlds.failed(lines), [lines[1]])
+
     def test_legacy_probes_do_not_move_or_filter_the_next_1_12_scene(self):
         scene = datafix_worlds.scene12
 

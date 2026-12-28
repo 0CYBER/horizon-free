@@ -292,8 +292,12 @@ class Server:
 
 
 def failed(lines):
-    return [l for l in lines if re.search(r'(Unknown|Expected|Incorrect|Invalid|Could not|Unable|Failed|That block|'
-                                          r'error|Malformed|Can\'t)', l, re.I)]
+    # Vanilla's overload warning ("Can't keep up! Is the server overloaded?") is
+    # asynchronous log noise on slow hosts, not a failed scene command; the
+    # legacy builder excludes it the same way (datafix_scene_12.FINE).
+    return [l for l in lines if "can't keep up" not in l.lower()
+            and re.search(r'(Unknown|Expected|Incorrect|Invalid|Could not|Unable|Failed|That block|'
+                          r'error|Malformed|Can\'t)', l, re.I)]
 
 
 # ------------------------------------------------------------------ minimal bot
@@ -550,21 +554,32 @@ def prepared_source(name, stamp, force):
     """Called under the source lock. The receipt lives outside the vanilla input."""
     world = worlds_dir(name) / name
     prefix = f'{name}:{INITIAL_RECIPE}:'.encode()
-    if world.exists() and (not force or not stamp.is_file()):
+    if world.exists():
         saved = stamp.read_bytes() if stamp.is_file() else b''
         if saved.startswith(prefix):
-            return world, saved[len(prefix):].decode('ascii')
-        # An old recipe, an unstamped save or a stop between rename and stamp.
-        # Keep it outside discovery and the hosted oracle archive (gen is disposable there).
-        scratch = LOCAL / 'gen'
-        scratch.mkdir(exist_ok=True)
-        backup = Path(tempfile.mkdtemp(prefix='unverified-', dir=scratch)) / name
-        world.rename(backup)
-        print(f'{name}: kept unverified source at {backup}')
+            if not force:
+                return world, saved[len(prefix):].decode('ascii')
+        else:
+            # An old recipe, an unstamped save, a rejected build (pending stamp)
+            # or a stop between rename and stamp. Keep it outside discovery and
+            # the hosted oracle archive (gen is disposable there) — also on a
+            # forced retry, which must not delete the rejected save.
+            scratch = LOCAL / 'gen'
+            scratch.mkdir(exist_ok=True)
+            backup = Path(tempfile.mkdtemp(prefix='unverified-', dir=scratch)) / name
+            world.rename(backup)
+            print(f'{name}: kept unverified source at {backup}')
     # Even outside WORLDS a failed replacement must remain recognizable as
     # generated. Only a genuinely hand-supplied save has no receipt.
     publish(stamp, b'pending')
-    build(name)  # both builders rename a complete .partial tree into place
+    problems = build(name)  # both builders rename a complete .partial tree into place
+    if problems:
+        # A failed scene command means missing content: never stamp such a
+        # world valid. The stamp stays pending, so the next attempt keeps
+        # this save aside as unverified (its datafix-source.json lists the
+        # problems) and rebuilds instead of reusing it.
+        raise ValueError(f'{name}: scene generation reported {len(problems)} problem(s), '
+                         f'refusing to stamp the world valid: {problems[0]!r}')
     expected = source_digest(world)
     check_recipe()
     publish(stamp, prefix + expected.encode())
