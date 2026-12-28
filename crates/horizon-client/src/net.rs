@@ -194,6 +194,9 @@ pub enum Event {
         /// The reason's translation key, when it had one
         /// (`reconnect::allowed` classifies by it).
         key: Option<String>,
+        /// The server's component as JSON ([`Reason::component`]), for the screen to draw
+        /// styled; None for a reason of the client's own.
+        component: Option<String>,
         from_server: bool,
         /// The exception that ended it ([`Reason::exception`]): the game writes a disconnect
         /// report and offers it on the screen.
@@ -262,11 +265,13 @@ impl Event {
             Self::Disconnected {
                 reason,
                 key,
+                component,
                 from_server: _,
                 exception,
             } => reason
                 .capacity()
                 .saturating_add(key.owned_heap_bytes())
+                .saturating_add(component.owned_heap_bytes())
                 .saturating_add(exception.owned_heap_bytes()),
             Self::Bundle(events) => {
                 let mut bytes = events.len().saturating_mul(size_of::<Self>());
@@ -1056,6 +1061,8 @@ fn tr(lang: &Language, key: &str) -> String {
 pub struct Reason {
     pub text: String,
     pub key: Option<String>,
+    /// The server's disconnect component as JSON, when it sent one that reads as text.
+    pub server_component: Option<String>,
     /// The exception that ended the connection (`Connection.exceptionCaught`), when one did:
     /// the game writes a disconnect report for it (`storeDisconnectionReport`). None for a
     /// kick, a timeout, a closed stream or a refusal.
@@ -1066,6 +1073,7 @@ impl Reason {
         Self {
             text: text.into(),
             key: None,
+            server_component: None,
             exception: None,
         }
     }
@@ -1082,6 +1090,7 @@ impl Reason {
         Self {
             text: tr(lang, key),
             key: Some(key.to_owned()),
+            server_component: None,
             exception: None,
         }
     }
@@ -1112,6 +1121,7 @@ impl Reason {
         Self {
             text: plain(&translatable(wrapper, &[&reason]), lang),
             key: Some(key.to_owned()),
+            server_component: None,
             exception: None,
         }
     }
@@ -1124,6 +1134,7 @@ impl Reason {
                 let text = json_text(&v, lang);
                 let root = v.as_array().and_then(|a| a.first()).unwrap_or(&v);
                 Self {
+                    server_component: (!text.is_empty()).then(|| reason_json.to_owned()),
                     text: if text.is_empty()
                         && !is_json_component(&v, 0)
                         && !reason_json.trim().is_empty()
@@ -1157,8 +1168,38 @@ impl Reason {
         Self {
             text: plain(tag, lang),
             key,
+            server_component: Some(component_json(tag).to_string()),
             exception: None,
         }
+    }
+}
+
+/// A component's NBT as the JSON `Text` reads: `NbtOps`' `{"": value}` wrappers from mixed
+/// lists unwrapped, and bytes booleans only as style flags (else a number argument).
+fn component_json(tag: &Tag) -> serde_json::Value {
+    use serde_json::Value;
+    match tag {
+        Tag::Byte(b) => Value::from(*b),
+        Tag::List(items) => Value::Array(items.iter().map(component_json).collect()),
+        Tag::Compound(map) => {
+            if let (1, Some(wrapped)) = (map.len(), map.get(&JavaString::from(""))) {
+                return component_json(wrapped);
+            }
+            let object = map.iter().map(|(key, value)| {
+                let key = key.to_string_lossy();
+                let flag = matches!(
+                    key.as_str(),
+                    "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated"
+                );
+                let value = match value {
+                    Tag::Byte(b) if flag => Value::Bool(*b != 0),
+                    value => component_json(value),
+                };
+                (key, value)
+            });
+            Value::Object(object.collect())
+        }
+        other => crate::scoreboard::tag_to_json(other),
     }
 }
 
@@ -1224,6 +1265,7 @@ fn connect_failed(e: &horizon_protocol::Error, lang: &Language) -> Reason {
         Reason {
             text: plain(&translatable("disconnect.genericReason", &[&unknown]), lang),
             key: Some("disconnect.unknownHost".to_owned()),
+            server_component: None,
             exception: None,
         }
     } else {
@@ -2558,6 +2600,7 @@ fn receive_play(
                     events.push(Event::Disconnected {
                         reason: reason.text.clone(),
                         key: reason.key.clone(),
+                        component: reason.server_component.clone(),
                         from_server: true,
                         exception: None,
                     });
@@ -2702,6 +2745,7 @@ fn publish_disconnect(send: &ingress::Producer<Event>, why: Reason, from_server:
     let _ = send.send_over_budget(Event::Disconnected {
         reason: why.text,
         key: why.key,
+        component: why.server_component,
         from_server,
         exception: why.exception,
     });
@@ -3126,6 +3170,7 @@ fn negotiation_refused(
         });
     match text {
         Some(text) => Reason {
+            server_component: None,
             text: text.plain(),
             key: Some(crate::build_mismatch::KEY.to_owned()),
             exception: None,
@@ -5113,6 +5158,28 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// The screen's styled component reads as the logged reason does: a number argument
+    /// stays a number, and a mixed list's wrapped string is not dropped.
+    #[test]
+    fn a_styled_disconnect_reason_reads_as_the_plain_one() {
+        let text = |s: &str| Tag::String(s.into());
+        let tag = Tag::compound([
+            ("translate", text("test.wait")),
+            ("fallback", text("Wait %s seconds")),
+            ("with", Tag::List(vec![Tag::Byte(5)])),
+            (
+                "extra",
+                Tag::List(vec![Tag::compound([("", text(", Alex"))])]),
+            ),
+        ]);
+        let reason = Reason::tag(&tag, &Language::default());
+        let json = reason.server_component.unwrap();
+        let shown =
+            crate::text::Text::from(serde_json::from_str::<serde_json::Value>(&json).unwrap());
+        assert_eq!(shown.plain(), "Wait 5 seconds, Alex");
+        assert_eq!(reason.text, shown.plain());
+    }
+
     #[test]
     fn lost_connections_read_like_vanillas_disconnect_reasons() {
         let lang = disconnect_language();
@@ -6815,7 +6882,10 @@ mod tests {
         } = bundle_receiver(data, send, crate::raw_payloads::Transport::empty());
         let delimiter = play::Clientbound::BundleDelimiter(Empty).encode();
         let disconnect = play::Clientbound::Disconnect(cfg::Disconnect {
-            reason: Tag::String("Closed by the server".into()),
+            reason: Tag::compound([
+                ("text", Tag::String("Closed by the server".into())),
+                ("color", Tag::String("red".into())),
+            ]),
         })
         .encode();
         server.send(&delimiter).unwrap();
@@ -6855,8 +6925,18 @@ mod tests {
         assert!(
             matches!(
                 &bundle[2],
-                Event::Disconnected { reason, key: None, from_server: true, .. }
-                    if reason == "Closed by the server"
+                Event::Disconnected {
+                    reason,
+                    key: None,
+                    component: Some(component),
+                    from_server: true,
+                    ..
+                } if reason == "Closed by the server"
+                    && crate::text::Text::from(serde_json::from_str::<serde_json::Value>(component).unwrap())
+                        .spans[0]
+                        .style
+                        .color
+                        .is_some()
             ),
             "the disconnect is not after the events it closed"
         );

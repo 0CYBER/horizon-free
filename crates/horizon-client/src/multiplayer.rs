@@ -1804,8 +1804,9 @@ impl Screen {
             } => {
                 // DisconnectedScreen: the reason wraps to width - 50, rendered in the language
                 // the player has now, not the one it was resolved in.
-                let reason = reason_plain(reason);
-                let wrapped = wrap(&reason, (w.ceil() - 50.0).max(1.0), atlas);
+                let wrapped = atlas
+                    .font
+                    .split_formatted(&reason_text(reason), (w.ceil() - 50.0).max(1.0));
                 lines.set(wrapped.len());
                 let l = disconnected_layout(
                     h,
@@ -1813,9 +1814,13 @@ impl Screen {
                     retry.is_some(),
                     disconnected_extra_buttons(report, bug_report).len(),
                 );
-                centered(batch, &title.text(), l.title, rgba(170, 170, 170, 255));
+                // StringWidget and MultiLineTextWidget: white unless the component
+                // says otherwise.
+                centered(batch, &title.text(), l.title, u32::MAX);
                 for (i, line) in wrapped.iter().enumerate() {
-                    centered(batch, line, l.message + i as f32 * 9.0, u32::MAX);
+                    let x = centered_x(w, atlas.font.width_text(line));
+                    let y = l.message + i as f32 * 9.0;
+                    batch.text_styled(atlas, line, x, y, u32::MAX, true);
                 }
                 if let Some(r) = retry {
                     let now = std::time::Instant::now();
@@ -2604,11 +2609,16 @@ fn disconnected_layout(h: f32, lines: usize, retry: bool, extra: usize) -> Disco
 /// decoded again here, at the moment it draws and narrates, as `DisconnectedScreen` renders its
 /// own component every frame.
 pub fn reason_plain(reason: &Text) -> String {
+    reason_text(reason).plain()
+}
+
+/// [`reason_plain`] with the component's styles.
+fn reason_text(reason: &Text) -> Text {
     match reason.source_component() {
         // The resolver `Text::from(Value)` uses: a selector reads as its own text.
-        Some(source) => crate::component::to_text(source, &mut |s| Text::literal(s)).plain(),
+        Some(source) => crate::component::to_text(source, &mut |s| Text::literal(s)),
         // Span-only text keeps no component to resolve again: nothing in it to translate.
-        None => reason.plain(),
+        None => reason.clone(),
     }
 }
 

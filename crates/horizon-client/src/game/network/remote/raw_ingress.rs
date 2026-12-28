@@ -487,6 +487,7 @@ impl Game<'_> {
                 Event::Disconnected {
                     reason,
                     key,
+                    component,
                     from_server,
                     exception,
                 } => {
@@ -518,7 +519,10 @@ impl Game<'_> {
                         self.store_disconnection_report(exception);
                     }
                     let plan = self.last_server.ended(&reason, key.as_deref(), from_server);
-                    self.leave_server(Some(Text::literal(reason)))?;
+                    let shown = component
+                        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+                        .map_or_else(|| Text::literal(reason), Text::from);
+                    self.leave_server(Some(shown))?;
                     horizon_client::last_server::offer(self.title.as_mut(), plan);
                     return Ok(());
                 }
@@ -705,6 +709,7 @@ mod tests {
             Event::Disconnected {
                 reason: String::from("test"),
                 key: None,
+                component: None,
                 from_server: true,
                 exception: None,
             },

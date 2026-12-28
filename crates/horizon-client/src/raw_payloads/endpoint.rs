@@ -262,6 +262,7 @@ impl Endpoint {
                 let _ = events.send(Event::Disconnected {
                     reason: reason.plain(),
                     key: None,
+                    component: None,
                     from_server: false,
                     exception: None,
                 });
