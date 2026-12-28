@@ -513,7 +513,8 @@ impl Facts {
 
     /// The vanilla block that best stands in for `id`: the same vanilla
     /// class and states, then the most states with the same outline and
-    /// collision, then the same sounds, set type, wood type and hardness.
+    /// collision, then the same way of opening, then the same sounds, set type,
+    /// wood type and hardness.
     /// `None` when no vanilla block has its class and states.
     pub fn template(&self, id: &str, allowed: &dyn Fn(&str) -> bool) -> Option<Choice> {
         let block = self.blocks.get(id)?;
@@ -558,7 +559,8 @@ impl Facts {
             let same_set = match (&block.block_set_type, &v.block_set_type) {
                 (Some(a), Some(b)) => {
                     (a.name == b.name) as i64 * 2
-                        + (a.can_open_by_hand == b.can_open_by_hand) as i64 * 8
+                        // Worth more than the same sound (100): it is what the block does.
+                        + (a.can_open_by_hand == b.can_open_by_hand) as i64 * 20
                 }
                 _ => 0,
             };
@@ -575,6 +577,7 @@ impl Facts {
                 + same_set * 10
                 + (block.wood_type.is_some() && block.wood_type == v.wood_type) as i64 * 20
                 + (td.hardness == ours.hardness) as i64 * 5
+                + (td.requires_tool == ours.requires_tool) as i64 * 3
                 + (td.map_color_id == ours.map_color_id) as i64;
             if best.is_none_or(|(s, n, _)| score > s || (score == s && name < n)) {
                 best = Some((score, name, v));
@@ -931,6 +934,35 @@ mod tests {
             .unwrap();
         assert_eq!(tile.template, "minecraft:stone");
         assert_eq!(tile.differences[0], "sounds: no vanilla block has them");
+    }
+
+    /// A metal door that opens by hand sounds like the iron one, which does not: what a hand can do
+    /// comes before the sound, and the sound is then said to differ. A wooden one, which needs no
+    /// pickaxe, is further off than copper.
+    #[test]
+    fn a_door_that_opens_by_hand_is_no_iron_door() {
+        let class = ["net.minecraft.world.level.block.DoorBlock"];
+        let door = |sound: &str, set: &str, by_hand: bool| {
+            let shape = json!([[0, 0, 0, 1, 1, 0.1875]]);
+            let mut b = block(&class, json!({}), json!({"": state(5.0, sound, shape)}));
+            b["block_set_type"] = json!({"name": set, "can_open_by_hand": by_hand});
+            b["states"][""]["requires_tool"] = json!(sound != "wood");
+            b
+        };
+        let facts: Facts = serde_json::from_value(json!({
+            "blocks": {
+                "minecraft:iron_door": door("metal", "iron", false),
+                "minecraft:acacia_door": door("wood", "acacia", true),
+                "minecraft:copper_door": door("copper", "copper", true),
+                "m:door": door("metal", "metal", true),
+                "m:locked_door": door("metal", "gold", false),
+            },
+            "items": {}
+        }))
+        .unwrap();
+        let template = |id: &str| facts.template(id, &|_: &str| true).unwrap().template;
+        assert_eq!(template("m:door"), "minecraft:copper_door");
+        assert_eq!(template("m:locked_door"), "minecraft:iron_door");
     }
 
     /// The oracle runs 1.21.1, whose chain 26.3 renamed: a chain-like block
