@@ -1575,7 +1575,7 @@ fn login_once(
             crate::auth::warm_session();
             // Once: a login made again joins with the key it is shown.
             if !lan && asked.is_none() && *rate_limit_waits == 0 {
-                early_join = server_version::key(address)
+                early_join = server_version::take_key(address)
                     .and_then(|key| early_join::EarlyJoin::start(key, account));
             }
         }
@@ -1708,11 +1708,12 @@ fn login_once(
                         .map_err(e)?;
                     let key = RsaPublicKey::from_der(&public_key)
                         .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
-                    let joined = early_join
-                        .take()
-                        .filter(|_| should_authenticate)
-                        .and_then(|early| early.finish(&server_id, &public_key));
-                    if should_authenticate && server_id.is_empty() && !lan {
+                    let early = early_join.take().filter(|_| should_authenticate);
+                    // Not the key expected: several servers may share the address, so this one is
+                    // kept only when a login without an early join shows it.
+                    let expected = early.as_ref().is_none_or(|early| early.key == public_key);
+                    let joined = early.and_then(|early| early.finish(&server_id, &public_key));
+                    if should_authenticate && server_id.is_empty() && !lan && expected {
                         server_version::keep_key(address, &public_key);
                     }
                     let secret = match joined {

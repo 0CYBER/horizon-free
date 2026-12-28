@@ -1,6 +1,6 @@
 //! The session join for a server up to 26.3, made while its connection opens. Its hash covers only
 //! the secret the client picks and the server's public key, which stays the same until the server
-//! restarts. So with the key kept from the last login ([`super::server_version::key`]) the join
+//! restarts. So with the key kept from the last login ([`super::server_version::take_key`]) the join
 //! needs nothing from this connection. From 26.4 the hash also covers a salt made for each login.
 
 use crate::auth::{AuthSession, JoinError};
@@ -14,7 +14,7 @@ use std::{
 static LAST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 pub(super) struct EarlyJoin {
-    key: Vec<u8>,
+    pub(super) key: Vec<u8>,
     secret: [u8; 16],
     joined: mpsc::Receiver<Result<(), JoinError>>,
 }

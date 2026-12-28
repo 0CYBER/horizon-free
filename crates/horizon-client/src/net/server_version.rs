@@ -148,12 +148,17 @@ fn keep(address: &str, protocol: Option<i32>) {
     save_soon(changed);
 }
 
-/// The public key `address` showed at its last login.
-pub(super) fn key(address: &str) -> Option<Vec<u8>> {
-    let on_disk = ON_DISK.lock().unwrap();
-    let servers = &on_disk.as_ref()?.releases;
-    let server = servers.iter().find(|s| s.address == address)?;
-    (!server.key.is_empty()).then(|| server.key.clone())
+/// Take the public key `address` showed at its last login, for one early join: a login that shows it
+/// again keeps it again. So a server that is down, or no longer asks for a session, costs one join in
+/// vain, not one each time.
+pub(super) fn take_key(address: &str) -> Option<Vec<u8>> {
+    let key = {
+        let mut on_disk = ON_DISK.lock().unwrap();
+        let mut servers = on_disk.iter_mut().flat_map(|kept| &mut kept.releases);
+        std::mem::take(&mut servers.find(|s| s.address == address)?.key)
+    };
+    save_soon(!key.is_empty());
+    (!key.is_empty()).then_some(key)
 }
 
 /// Keep the public key `address` showed, beside its release: a server without one kept has no
@@ -395,13 +400,15 @@ mod tests {
         keep_releases_in(&home);
         let lookup = Lookup::start(&address, true);
         assert_eq!(lookup.finish(), (Some(ServerVersion::V26_3), true));
-        assert_eq!(key(&address), Some(vec![0x30, 0x0f]));
-        // The same release again keeps the key; an updated server has made another.
+        // The same release again keeps the key, for one early join.
         remember(&address, &status, true);
-        assert_eq!(key(&address), Some(vec![0x30, 0x0f]));
+        assert_eq!(take_key(&address), Some(vec![0x30, 0x0f]));
+        assert_eq!(take_key(&address), None);
+        // An updated server has made another.
+        keep_key(&address, &[0x30, 0x0f]);
         let updated = serde_json::json!({"version": {"protocol": PROTOCOL_VERSION}});
         remember(&address, &updated, true);
-        assert_eq!(key(&address), None);
+        assert_eq!(take_key(&address), None);
         remember(&address, &status, true);
         SEEN.lock().unwrap().remove(&address);
         // A LAN game's join reads and keeps nothing.
