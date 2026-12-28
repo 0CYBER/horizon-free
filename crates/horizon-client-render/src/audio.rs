@@ -707,14 +707,21 @@ struct StreamDecode {
     mixer: Arc<Mutex<Mixer>>,
     channel: Option<ChannelId>,
     pending: Weak<()>,
+    /// Where a refused file is named.
+    cache: Arc<Mutex<SoundCache>>,
 }
 
 impl StreamDecode {
     fn run(mut self, source: &ResourceSource, path: &str, looping: bool) {
         let mut pcm = StreamPcm::new(self.budget.clone());
-        let samples = decode(source, path, DecodeLimits::STREAM, Some(&mut pcm), || {
-            self.cancelled()
-        });
+        let samples = decode(
+            source,
+            path,
+            DecodeLimits::STREAM,
+            &self.cache,
+            Some(&mut pcm),
+            || self.cancelled(),
+        );
         self.finish(samples.map(|(s, r, c)| ((Arc::new(s), r, c), pcm)), looping);
     }
 
@@ -930,6 +937,7 @@ struct DecodeLimits {
     encoded_bytes: u64,
     pcm_samples: usize,
     seconds: u32,
+    streamed: bool,
 }
 
 impl DecodeLimits {
@@ -937,6 +945,7 @@ impl DecodeLimits {
         encoded_bytes: 4 << 20,
         pcm_samples: (16 << 20) / size_of::<f32>(),
         seconds: 90,
+        streamed: false,
     };
     // The longest prepared track is about 15 minutes at stereo 44.1 kHz
     // (~304 MiB of PCM, ~11 MiB on disk). Leave room for longer pack music.
@@ -944,7 +953,16 @@ impl DecodeLimits {
         encoded_bytes: 24 << 20,
         pcm_samples: (384 << 20) / size_of::<f32>(),
         seconds: 20 * 60,
+        streamed: true,
     };
+    /// What to do about a file over a limit, ending the warning that names it.
+    fn advice(self) -> &'static str {
+        if self.streamed {
+            ""
+        } else {
+            "; mark it `\"stream\": true` in sounds.json, which allows larger and longer sounds"
+        }
+    }
 }
 
 struct DecodedPcm {
@@ -971,6 +989,22 @@ impl DecodedPcm {
             rate,
             source_channels,
             limit: limits.pcm_samples.min(duration_samples),
+        })
+    }
+
+    /// Why the next packet, of `frames` frames, does not fit, when it is the file that is too long.
+    fn over_limit(&self, frames: usize) -> Option<String> {
+        let channels = self.source_channels.min(2);
+        let required = frames
+            .saturating_mul(channels)
+            .saturating_add(self.samples.len());
+        (required > self.limit).then(|| {
+            let seconds = self.limit / channels / self.rate as usize;
+            let kind = if channels == 1 { "mono" } else { "stereo" };
+            format!(
+                "it is longer than {seconds} seconds, the most for {kind} at {} Hz",
+                self.rate
+            )
         })
     }
 
@@ -1141,6 +1175,7 @@ impl MixerBackend {
             mixer: self.mixer.clone(),
             channel: Some(channel),
             pending: weak,
+            cache: self.cache.clone(),
         })
     }
 }
@@ -1348,11 +1383,15 @@ impl Backend for MixerBackend {
                         // Queued twice before the first decode finished.
                         let cached = cache.lock().ok().and_then(|mut c| c.get(&job.key));
                         let samples = cached.unwrap_or_else(|| {
-                            let samples =
-                                decode(&job.source, &job.path, DecodeLimits::STATIC, None, || {
-                                    false
-                                })
-                                .map(|(s, r, c)| (Arc::new(s), r, c));
+                            let samples = decode(
+                                &job.source,
+                                &job.path,
+                                DecodeLimits::STATIC,
+                                &cache,
+                                None,
+                                || false,
+                            )
+                            .map(|(s, r, c)| (Arc::new(s), r, c));
                             if let Ok(mut c) = cache.lock() {
                                 c.insert(job.key, samples.clone());
                             }
@@ -2309,9 +2348,14 @@ pub fn play_once(
     }
     std::thread::spawn(move || {
         let source = ResourceSource::directory(root);
-        let Some((samples, rate, channels)) =
-            decode(&source, path, DecodeLimits::STATIC, None, || false)
-        else {
+        let Some((samples, rate, channels)) = decode(
+            &source,
+            path,
+            DecodeLimits::STATIC,
+            &Mutex::default(),
+            None,
+            || false,
+        ) else {
             log::info!("Horizon: boot sound skipped, {path} is not prepared yet");
             return;
         };

@@ -1,4 +1,5 @@
 use super::*;
+use horizon_assets::resource_source::Resource;
 
 /// A run of backend errors close together is a dead stream; one or two, or errors far apart,
 /// are hiccups.
@@ -143,8 +144,15 @@ fn archive_sound_decodes_like_the_original_without_unpacking() {
         .find(|name| name.ends_with(".ogg"))
         .expect("imported ogg");
     let bytes = source.read(&name).unwrap();
-    let original =
-        decode(&source, &name, DecodeLimits::STATIC, None, || false).expect("vanilla ogg decodes");
+    let original = decode(
+        &source,
+        &name,
+        DecodeLimits::STATIC,
+        &Mutex::default(),
+        None,
+        || false,
+    )
+    .expect("vanilla ogg decodes");
     assert!(!original.0.is_empty());
     let folder = std::env::temp_dir().join(format!(
         "horizon-archive-sound-{}-{}",
@@ -164,8 +172,15 @@ fn archive_sound_decodes_like_the_original_without_unpacking() {
     writer.finish().unwrap();
     let archive = ResourceSource::archive(&jar).unwrap();
     std::fs::remove_file(&jar).unwrap();
-    let archived = decode(&archive, &name, DecodeLimits::STATIC, None, || false)
-        .expect("retained archive ogg decodes");
+    let archived = decode(
+        &archive,
+        &name,
+        DecodeLimits::STATIC,
+        &Mutex::default(),
+        None,
+        || false,
+    )
+    .expect("retained archive ogg decodes");
     assert_eq!(archived, original);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     std::fs::remove_dir(&folder).unwrap();
@@ -2287,4 +2302,156 @@ fn refused_mix_format_keeps_the_device_at_its_original_rate_and_channels() {
         },
     );
     assert_eq!(result.unwrap(), (F::F32, 2, 48000));
+}
+
+/// 50 seconds of silence, stereo at 44.1 kHz: past an ordinary sound's 16 MiB of samples (47
+/// seconds of it) and inside a stream's. Vanilla plays it either way.
+const LONG_OGG: &[u8] = include_bytes!("fixtures/silence-50s-stereo.ogg");
+
+#[test]
+fn a_sound_over_a_limit_is_named_in_the_log() {
+    let name = "assets/test/sounds/long.ogg";
+    let source_of = |bytes: Vec<u8>| {
+        ResourceSource::indexed([(name.to_owned(), Resource::bytes(bytes))].into())
+    };
+    let cache = Mutex::<SoundCache>::default();
+    let named = |streamed| {
+        let cache = cache.lock().unwrap();
+        cache.refused.contains(&(name.to_owned(), streamed))
+    };
+    let source = source_of(LONG_OGG.to_vec());
+
+    let (samples, rate, channels) =
+        decode(&source, name, DecodeLimits::STREAM, &cache, None, || false)
+            .expect("a stream has room");
+    assert_eq!((rate, channels), (44_100, 2));
+    assert!(samples.len() >= 50 * 44_100 * 2);
+    assert!(!named(true));
+
+    assert!(decode(&source, name, DecodeLimits::STATIC, &cache, None, || false).is_none());
+    assert!(named(false));
+
+    // The same file over a stream's limit too is a warning of its own.
+    let big = source_of(vec![0; (24 << 20) + 1]);
+    assert!(decode(&big, name, DecodeLimits::STREAM, &cache, None, || false).is_none());
+    assert!(named(true));
+
+    // A missing file is not this warning's.
+    let missing = "assets/test/sounds/missing.ogg";
+    assert!(
+        decode(&source, missing, DecodeLimits::STATIC, &cache, None, || {
+            false
+        })
+        .is_none()
+    );
+    assert_eq!(cache.lock().unwrap().refused.len(), 2);
+}
+
+/// Somebody shortening a file reloads the packs in the same game: still too long, it is named again.
+#[test]
+fn a_reload_names_a_sound_still_over_a_limit_again() {
+    let files = |stream: usize| {
+        let file = |n: &str, bytes| {
+            (
+                format!("assets/minecraft/sounds/{n}.ogg"),
+                Resource::bytes(bytes),
+            )
+        };
+        ResourceSource::indexed(
+            [
+                file("long", LONG_OGG.to_vec()),
+                file("big", vec![0; stream]),
+            ]
+            .into(),
+        )
+    };
+    let sound = |name: &str, stream| Sound {
+        location: format!("minecraft:{name}"),
+        volume: crate::sound_events::Sampled::Constant(1.0),
+        pitch: crate::sound_events::Sampled::Constant(1.0),
+        weight: 1,
+        event: false,
+        stream,
+        preload: false,
+        attenuation_distance: 16,
+    };
+    let play_both = |audio: &mut Audio| {
+        for (name, stream) in [("long", false), ("big", true)] {
+            let channel = audio.backend.create(stream).unwrap();
+            audio.backend.start(channel, &sound(name, stream), false);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !audio.backend.stopped(channel) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{name} was not refused"
+                );
+                std::thread::yield_now();
+            }
+        }
+        audio.backend.cache.lock().unwrap().refused.clone()
+    };
+    let both = std::collections::BTreeSet::from([
+        ("assets/minecraft/sounds/big.ogg".to_owned(), true),
+        ("assets/minecraft/sounds/long.ogg".to_owned(), false),
+    ]);
+
+    let mut audio = Audio::silent(&files((24 << 20) + 1));
+    audio.backend.live = true;
+    assert_eq!(play_both(&mut audio), both);
+    let guest = audio.share(1);
+    assert_eq!(guest.backend.cache.lock().unwrap().refused, both);
+
+    audio.reload_with(&files((24 << 20) + 2), audio.engine.registry.clone());
+    assert!(audio.backend.cache.lock().unwrap().refused.is_empty());
+    assert_eq!(play_both(&mut audio), both);
+}
+
+/// The size error is told by its text, which each kind of source words itself: a plain file in a
+/// folder and an entry of a zip.
+#[test]
+fn a_file_over_the_size_limit_is_advised_to_stream_and_a_broken_one_is_not() {
+    use std::io::Write;
+    let folder = tempfile::tempdir().unwrap();
+    let name = "big.ogg";
+    std::fs::write(folder.path().join(name), vec![0; (4 << 20) + 1]).unwrap();
+    let jar = folder.path().join("sound.jar");
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+    writer
+        .start_file(name, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(&vec![0; (4 << 20) + 1]).unwrap();
+    writer.finish().unwrap();
+    let indexed = [(name.to_owned(), Resource::bytes(vec![0; (4 << 20) + 1]))];
+    for source in [
+        ResourceSource::directory(folder.path().to_path_buf()),
+        ResourceSource::archive(&jar).unwrap(),
+        ResourceSource::indexed(indexed.into()),
+    ] {
+        let error = source
+            .read_limited(name, DecodeLimits::STATIC.encoded_bytes)
+            .unwrap_err();
+        let why = decode::unread(&error, DecodeLimits::STATIC).unwrap();
+        assert!(
+            why.starts_with("its file is over 4 MiB; mark it `\"stream\""),
+            "{why}"
+        );
+        let why = decode::unread(&error, DecodeLimits::STREAM).unwrap();
+        assert_eq!(why, "its file is over 24 MiB");
+    }
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "not yours");
+    let why = decode::unread(&denied, DecodeLimits::STATIC);
+    assert_eq!(why.as_deref(), Some("not yours"));
+    let missing = std::io::ErrorKind::NotFound.into();
+    assert_eq!(decode::unread(&missing, DecodeLimits::STATIC), None);
+}
+
+#[test]
+fn the_warning_gives_the_length_that_fits() {
+    let mut pcm = DecodedPcm::new(44_100, 2, DecodeLimits::STATIC).unwrap();
+    assert_eq!(pcm.over_limit(64), None);
+    pcm.samples = vec![0.0; pcm.limit - 127];
+    assert_eq!(
+        pcm.over_limit(64).as_deref(),
+        Some("it is longer than 47 seconds, the most for stereo at 44100 Hz")
+    );
 }
