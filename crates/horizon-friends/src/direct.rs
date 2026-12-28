@@ -64,16 +64,28 @@ pub fn listen(port: u16) -> io::Result<(Vec<TcpListener>, u16)> {
     Ok((out, port))
 }
 
+/// The metadata services of cloud hosts that aren't at a link-local address: Alibaba Cloud's and
+/// AWS's over IPv6. The networks around them can be a friend's (CGNAT, unique local addresses).
+const METADATA: [IpAddr; 2] = [
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+];
+
 /// Whether an address another player's code or client names may be dialled. This computer's own
-/// services (`loopback` allows them, for tests with both ends on one machine) and link-local ones
-/// (a cloud host's metadata) are never where a friend's world is; a LAN's are.
+/// services (`loopback` allows them, for tests with both ends on one machine), link-local ones and
+/// a cloud host's metadata are never where a friend's world is; a LAN's are.
 pub fn dialable(ip: IpAddr, loopback: bool) -> bool {
     let ip = ip.to_canonical();
-    let link_local = match ip {
-        IpAddr::V4(ip) => ip.is_link_local() || ip.is_broadcast(),
+    let refused = match ip {
+        // 0.0.0.0/8 is "this host", which a system may take for 127.0.0.1.
+        IpAddr::V4(ip) => ip.is_link_local() || ip.is_broadcast() || ip.octets()[0] == 0,
         IpAddr::V6(ip) => ip.is_unicast_link_local(),
     };
-    !link_local && !ip.is_unspecified() && !ip.is_multicast() && (loopback || !ip.is_loopback())
+    !refused
+        && !METADATA.contains(&ip)
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && (loopback || !ip.is_loopback())
 }
 
 /// Connect to `to` from local `port` (shared with the listener), or from any
@@ -359,6 +371,8 @@ mod tests {
             "192.168.1.20",
             "10.0.0.2",
             "100.64.0.7",
+            "100.100.100.201",
+            "fd00:ec2::253",
             "2001:db8::1",
             "fd00::1",
         ] {
@@ -370,6 +384,11 @@ mod tests {
         }
         for ip in [
             "0.0.0.0",
+            "0.0.0.1",
+            "0.127.0.1",
+            "::ffff:0.0.0.1",
+            "100.100.100.200",
+            "fd00:ec2::254",
             "::",
             "169.254.169.254",
             "::ffff:169.254.169.254",
