@@ -262,6 +262,56 @@ class CompareAnalyzeTests(unittest.TestCase):
                 write_compare_results(Path(tmp), branch_by_pair={4: 110}), compare_cfg())
         self.assertEqual(summary["verdict"], "NO WIN")
 
+    def test_negative_metrics_are_invalid_not_a_win_for_a_worse_branch(self):
+        # Branch -90 is higher (worse) than base -100, but (branch-base)/base
+        # is -10%: a negative base flips the delta sign and the spread.
+        cfg = compare_cfg(metric_regex=r"metric=(?P<value>-?[0-9.]+)")
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = compare.analyze(
+                write_compare_results(Path(tmp), base=-100, branch=-90), cfg)
+        self.assertEqual(summary["verdict"], "INCONCLUSIVE (incomplete evidence)")
+        self.assertFalse(summary["complete_evidence"])
+        self.assertEqual(summary["valid_runs"], 0)
+        self.assertEqual(summary["spread_pct"], 0.0)
+        # The .timing fallback is a difference and can likewise go negative.
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            (runs / "pair1-base-1.out").write_text("")
+            (runs / "pair1-base-1.timing").write_text("10.0 5.0\n")
+            with self.assertRaises(ValueError):
+                compare.extract_value(runs, "pair1-base-1", {}, "metric")
+
+    def test_non_finite_metric_is_incomplete_evidence(self):
+        cfg = compare_cfg(metric_regex=r"metric=(?P<value>\S+)")
+        for bad in ("NaN", "inf", "-inf"):
+            with self.subTest(metric=bad), tempfile.TemporaryDirectory() as tmp:
+                summary = compare.analyze(
+                    write_compare_results(Path(tmp), base_by_pair={1: bad}), cfg)
+                self.assertEqual(summary["verdict"], "INCONCLUSIVE (incomplete evidence)")
+                self.assertFalse(summary["complete_evidence"])
+                self.assertEqual(summary["valid_runs"], 14)
+                self.assertEqual(summary["failed_runs"], ["pair1-base-1", "pair1-base-2"])
+
+    def test_identical_binaries_gate_win_only_when_require_differ(self):
+        cases = (
+            # (branch sha differs, require_differ, verdict)
+            (False, True, "INCONCLUSIVE (binaries identical)"),
+            (False, False, "WIN"),  # base-vs-base smoke test
+            (True, True, "WIN"),  # normal positive win still wins
+        )
+        for differs, require_differ, verdict in cases:
+            with self.subTest(differs=differs, require_differ=require_differ), \
+                    tempfile.TemporaryDirectory() as tmp:
+                root = write_compare_results(Path(tmp))
+                branch_sha = "b" * 64 if differs else "a" * 64
+                (root / "sha256.txt").write_text(
+                    "a" * 64 + " base\n" + branch_sha + " branch\n", encoding="utf-8")
+                summary = compare.analyze(root, compare_cfg(require_differ=require_differ))
+                self.assertEqual(summary["verdict"], verdict)
+                self.assertTrue(summary["complete_evidence"])
+                self.assertEqual(summary["binaries_differ"], differs)
+                self.assertEqual(summary["config"]["require_differ"], require_differ)
+
     def test_analyze_cli_keeps_partial_summary_with_invalid_exit_status(self):
         for contents in (b"", b"not an exit code\n", b"\xff", None):
             with self.subTest(contents=contents), tempfile.TemporaryDirectory() as tmp:
@@ -365,7 +415,9 @@ class CompareAnalyzeTests(unittest.TestCase):
                 other = "base" if changed_side == "branch" else "branch"
                 self.assertEqual(changed[f"{other}_valid_repeats"], [1, 2])
 
-    def test_analyze_cli_reports_a_zero_baseline_without_a_percent_delta(self):
+    def test_analyze_cli_reports_a_zero_baseline_as_invalid_evidence(self):
+        # A zero metric is non-positive, hence an invalid sample (like a
+        # negative or NaN one), not a valid run without a percent delta.
         with tempfile.TemporaryDirectory() as tmp:
             root = write_compare_results(Path(tmp), base_by_pair={1: 0})
             (root / "config.json").write_text(json.dumps(compare_cfg()), encoding="utf-8")
@@ -374,11 +426,13 @@ class CompareAnalyzeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
 
-        self.assertIn(["1", "ABBA", "0", "90", "n/a"], [line.split() for line in result.stdout.splitlines()])
+        self.assertIn(["1", "ABBA", "n/a", "90", "n/a"], [line.split() for line in result.stdout.splitlines()])
         self.assertIn(["2", "BAAB", "100", "90", "-10.000"], [line.split() for line in result.stdout.splitlines()])
         self.assertEqual(summary["verdict"], "INCONCLUSIVE (incomplete evidence)")
-        self.assertEqual(summary["valid_runs"], 16)
-        self.assertIsNone(summary["pairs"][0]["delta_pct"])
+        self.assertEqual(summary["valid_runs"], 14)
+        self.assertEqual(summary["failed_runs"], ["pair1-base-1", "pair1-base-2"])
+        self.assertEqual(summary["pairs"][0]["base"], [])
+        self.assertNotIn("delta_pct", summary["pairs"][0])
 
 
 def write_callgrind(path, summary_ir, body="fn=foo\n10 1\n"):

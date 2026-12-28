@@ -39,6 +39,7 @@ unless --stop-on-error).  Results land in <out-dir>/summary.json.
 import argparse
 import base64
 import json
+import math
 import re
 import statistics
 import subprocess
@@ -554,19 +555,32 @@ def extract_value(run_dir: Path, stem: str, cfg: dict, what: str):
         key = cfg.get("metric_json_key")
         if key:
             try:
-                return float(_json_value((json_text, text), key))
+                raw = _json_value((json_text, text), key)
             except KeyError:
                 raise ValueError(f"{stem}: metric key {key!r} not found") from None
-        if cfg.get("metric_regex"):
+        elif cfg.get("metric_regex"):
             m = re.search(cfg["metric_regex"], text)
             if not m:
                 raise ValueError(f"{stem}: metric regex no match")
-            return float(m.group("value"))
-        timing = run_dir / f"{stem}.timing"
-        if timing.is_file():
+            raw = m.group("value")
+        else:
+            timing = run_dir / f"{stem}.timing"
+            if not timing.is_file():
+                raise ValueError(f"{stem}: no metric configured and no .timing file")
             a, b = timing.read_text().split()
-            return float(b) - float(a)
-        raise ValueError(f"{stem}: no metric configured and no .timing file")
+            raw = float(b) - float(a)
+        # A metric is a duration/cost: non-finite or non-positive values are
+        # invalid evidence, not samples. NaN/inf slip through float() and the
+        # JSON parser, a regex can capture a negative, and the .timing
+        # difference can go negative -- and a negative base flips the sign of
+        # delta_pct, so a worse branch would "win". Raising here makes
+        # analyze() mark the run invalid (incomplete evidence).
+        if isinstance(raw, bool):
+            raise ValueError(f"{stem}: metric is not a number: {raw!r}")
+        value = float(raw)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{stem}: metric must be finite and positive, got {value!r}")
+        return value
     else:
         key = cfg.get("checksum_json_key")
         regex = cfg.get("checksum_regex")
@@ -647,11 +661,12 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
                 if e.get("checksum"):
                     checksums.add(e["checksum"])
                     checksum_present += 1
+        if row["base"]:
+            row["base_mean"] = statistics.fmean(row["base"])
+        if row["branch"]:
+            row["branch_mean"] = statistics.fmean(row["branch"])
         if row["base"] and row["branch"]:
-            b = statistics.fmean(row["base"])
-            n = statistics.fmean(row["branch"])
-            row["base_mean"] = b
-            row["branch_mean"] = n
+            b, n = row["base_mean"], row["branch_mean"]
             row["delta"] = n - b
             row["delta_pct"] = (n - b) / b * 100.0 if b else None
         pairs_out.append(row)
@@ -660,7 +675,7 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
         if len(vals) < 2:
             return 0.0
         med = statistics.median(vals)
-        return (max(vals) - min(vals)) / med * 100.0 if med else 0.0
+        return (max(vals) - min(vals)) / abs(med) * 100.0 if med else 0.0
 
     spread = max(spread_pct(base_vals), spread_pct(branch_vals))
     expected_pairs = int(cfg.get("pairs") or len(pairs_out))
@@ -685,10 +700,25 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
         oracle_identical = len(checksums) == 1
     oracle_mismatch = oracle_identical is False
     oracle_missing = checksum_configured and oracle_identical is None
-    if complete and beyond_spread and not oracle_mismatch and not oracle_missing:
+    sha_lines = []
+    sha_file = results_dir / "sha256.txt"
+    if sha_file.is_file():
+        sha_lines = [ln.strip() for ln in sha_file.read_text().splitlines() if ln.strip()]
+    binaries_differ = (sha_lines[0].split()[0] != sha_lines[1].split()[0]
+                       if len(sha_lines) == 2 else None)
+    # require_differ defaults true (the CLI default); only an explicit false
+    # (base-vs-base smoke test) waives it. Identical binaries gate WIN like a
+    # checksum mismatch does; unknown (no usable sha256.txt) does not, since
+    # the remote job already refuses to run in that state when required.
+    require_differ = cfg.get("require_differ") is not False
+    binaries_identical = require_differ and binaries_differ is False
+    if complete and beyond_spread and not oracle_mismatch and not oracle_missing \
+            and not binaries_identical:
         verdict = "WIN"
     elif not complete:
         verdict = "INCONCLUSIVE (incomplete evidence)"
+    elif binaries_identical:
+        verdict = "INCONCLUSIVE (binaries identical)"
     elif oracle_mismatch:
         verdict = "INCONCLUSIVE (checksum oracle mismatch)"
     elif oracle_missing:
@@ -705,16 +735,18 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
             "at least four pairs, every requested pair number (1..n) "
             "with exactly repetitions 1 and 2 valid per side"
         )
+    elif verdict == "INCONCLUSIVE (binaries identical)":
+        evidence = "base and branch binaries are identical (sha256) and require_differ is set; identical binaries cannot win (pass --no-require-differ for a base-vs-base smoke test)"
     elif verdict == "INCONCLUSIVE (checksum oracle mismatch)":
         evidence = "checksum oracle readings differ across valid runs; a faster run that changes output is not a win"
     elif verdict == "INCONCLUSIVE (checksum oracle unavailable)":
         evidence = "checksum oracle configured but missing on some valid runs; WIN requires every valid run to produce a checksum"
     else:
         evidence = "no win: not every pair lower beyond spread"
-    sha_lines = []
-    sha_file = results_dir / "sha256.txt"
-    if sha_file.is_file():
-        sha_lines = [ln.strip() for ln in sha_file.read_text().splitlines() if ln.strip()]
+    summary_config = {k: cfg.get(k) for k in (
+        "package", "example", "profile", "base_ref", "pairs", "bench_args",
+        "metric_json_key", "metric_regex", "checksum_json_key", "box_id")}
+    summary_config["require_differ"] = require_differ
     summary = {
         "verdict": verdict,
         "evidence": evidence,
@@ -727,15 +759,12 @@ def analyze(results_dir: Path, cfg: dict) -> dict:
         "spread_pct": spread,
         "base_median": statistics.median(base_vals) if base_vals else None,
         "branch_median": statistics.median(branch_vals) if branch_vals else None,
-        "binaries_differ": (sha_lines[0].split()[0] != sha_lines[1].split()[0]
-                            if len(sha_lines) == 2 else None),
+        "binaries_differ": binaries_differ,
         "sha256": sha_lines,
         "checksums": sorted(checksums),
         "checksum_present": checksum_present,
         "oracle_checksum_identical": oracle_identical,
-        "config": {k: cfg.get(k) for k in (
-            "package", "example", "profile", "base_ref", "pairs", "bench_args",
-            "metric_json_key", "metric_regex", "checksum_json_key", "box_id")},
+        "config": summary_config,
     }
     return summary
 
@@ -759,11 +788,11 @@ def print_table(summary: dict) -> None:
     print("\npair  order      base mean      branch mean    delta %")
     for row in summary["pairs"]:
         order = "ABBA" if row["pair"] % 2 == 1 else "BAAB"
-        delta = row.get("delta_pct", float("nan"))
+        delta = row.get("delta_pct")
         delta_text = "n/a" if delta is None else f"{delta:.3f}"
         print(
-            f"{row['pair']:>4}  {order}  {row.get('base_mean', float('nan')):>12.6g} "
-            f"{row.get('branch_mean', float('nan')):>14.6g}  {delta_text:>8}"
+            f"{row['pair']:>4}  {order}  {_fmt_med(row.get('base_mean')):>12} "
+            f"{_fmt_med(row.get('branch_mean')):>14}  {delta_text:>8}"
         )
 
 
