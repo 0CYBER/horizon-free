@@ -113,6 +113,62 @@ class RunTestBinariesTests(unittest.TestCase):
                                 for line in summary), summary)
             self.assertFalse(any("(passing)" in line for line in summary))
 
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("timeout") and shutil.which("prlimit"),
+                         "hosted Linux test tools")
+    def test_verify_bounds_only_the_seeded_shader_test_and_requires_its_result(self):
+        name = "translator_fuzzer::seeded_pack_mutations_preserve_translator_invariants"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "crates/horizon-shaders").mkdir(parents=True)
+            binary = root / "it"
+            binary.write_text(f"""#!{sys.executable}
+import os, resource, signal, sys
+name = {name!r}
+args = sys.argv[1:]
+print('fixture pid', os.getpid())
+if not args or ('--skip' in args and name in args) or 'ordinary' in args:
+    print('test ordinary ... ok')
+if not args or ('--exact' in args and '--skip' not in args and name in args):
+    print('address space', resource.getrlimit(resource.RLIMIT_AS)[0], flush=True)
+    mode = os.environ.get('FIXTURE_MODE')
+    if mode == 'wait':
+        signal.alarm(3)
+        signal.pause()
+    if mode == 'fail':
+        print('test', name, '... FAILED')
+        sys.exit(101)
+    if mode != 'missing':
+        print('test', name, '... ok')
+""")
+            binary.chmod(0o755)
+            cargo = self.fake_toolchain(root, [])
+            record = json.loads(artifact(str(binary), name="horizon-shaders", kind="test").replace("/repo", str(root)))
+            record["target"]["name"] = "it"
+            messages = root / "messages.json"
+            messages.write_text(json.dumps(record) + '\n{"reason":"build-finished","success":true}\n')
+            args = ["--jobs", "2", "--from-messages", str(messages), "--", str(cargo), "test"]
+            with patched_environment(GITHUB_ACTIONS="false"):
+                code, output = self.run_main(*args)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(output.count("fixture pid"), 1)
+            with patched_environment(GITHUB_ACTIONS="true"):
+                code, output = self.run_main(*args)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(len({line for line in output.splitlines() if line.startswith("fixture pid")}), 2)
+                self.assertIn("address space 2147483648", output)
+                self.assertEqual(output.count(f"test {name} ... ok"), 1)
+                self.assertEqual(output.count("test ordinary ... ok"), 1)
+                code, output = self.run_main(*args, "--", "ordinary")
+                self.assertEqual(code, 0, output)
+                self.assertNotIn("address space", output)
+                for mode, reason in [("missing", "did not run"), ("fail", "exit 101"), ("wait", "timed out")]:
+                    with self.subTest(mode=mode), patched_environment(FIXTURE_MODE=mode), \
+                            unittest.mock.patch.object(runner, "SHADER_TEST_SECONDS", 0.5 if mode == "wait" else 120):
+                        code, output = self.run_main(*args)
+                        self.assertEqual(code, 1, output)
+                        self.assertIn(reason, output)
+                        self.assertIn("test ordinary ... ok", output)
+
     def test_report_names_failed_tests_with_or_without_a_time(self):
         output = tempfile.TemporaryFile("w+")
         output.write("test a::fast ... ok <0.012s>\ntest a::bad ... FAILED <0.100s>\ntest a::plain ... FAILED\n"

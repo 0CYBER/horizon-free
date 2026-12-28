@@ -17,7 +17,8 @@ binary and is printed whole when the binary ends. Binaries start largest first, 
 Every binary runs; one that fails, crashes, is killed or cannot start fails the run, and the run ends with a list of
 the failing binaries and their failed tests' names. A listing with no test binaries fails too.
 
-Hosted `verify-test` uses `--jobs 4` and `--from-messages`. The following guards are available for standalone runs.
+Hosted `verify-test` uses `--jobs 4` and `--from-messages`. In its unfiltered Linux run, the seeded shader test
+gets a separate invocation bounded by timeout and prlimit. The following guards are available for standalone runs.
 
 `--network-guard LIBRARY` preloads each Linux binary and records inet and resolver calls. Green
 binaries run normally, with the same timing logs and output. Only a binary recording a violation is rerun one
@@ -63,6 +64,9 @@ import network_guard
 # libtest threads' fixtures plus its child processes; 1 GiB leaves room for the usual ones and is a flag's
 # value away from the heavy ones.
 JOB_MIB = 1024
+
+SHADER_TEST = "translator_fuzzer::seeded_pack_mutations_preserve_translator_invariants"
+SHADER_TEST_SECONDS = 120
 
 
 def _host_memory_bytes() -> int:
@@ -217,9 +221,16 @@ def run_one(binary: dict, extra_env: dict, test_args: list[str], timed: bool = F
         handle, log = tempfile.mkstemp(prefix="libtest-", suffix=".log")
         os.close(handle)
         test_args = [*test_args, "--logfile", log]
+    command = [binary["executable"], *test_args]
+    if bounded := binary.get("bounded_test"):
+        # Limit the child before it starts. A preexec_fn would be unsafe in this threaded runner.
+        command = ["timeout", "--kill-after=5s", f"{SHADER_TEST_SECONDS}s", "prlimit", f"--as={2 << 30}",
+                   "--", *command, "--exact", bounded]
+    elif skip := binary.get("skip_test"):
+        command.extend(["--exact", "--skip", skip])
     started = time.monotonic()
     try:
-        process = subprocess.Popen([binary["executable"], *test_args], cwd=binary["cwd"],
+        process = subprocess.Popen(command, cwd=binary["cwd"],
                                    env=env, stdout=result["output"], stderr=subprocess.STDOUT)
     except OSError as error:
         result.update(status=f"could not start ({error.strerror or error})", seconds=0.0)
@@ -234,6 +245,13 @@ def run_one(binary: dict, extra_env: dict, test_args: list[str], timed: bool = F
     else:
         code = process.wait()
     status = "ok" if code == 0 else f"killed by signal {-code}" if code < 0 else f"exit {code}"
+    if bounded and code == 124:
+        status = f"timed out after {SHADER_TEST_SECONDS}s"
+    if bounded and code == 0:
+        # A stale --exact filter also exits successfully, with zero tests.
+        result["output"].seek(0)
+        if not any(line.rstrip() == f"test {bounded} ... ok" for line in result["output"]):
+            status = f"{bounded} did not run"
     result.update(status=status, seconds=time.monotonic() - started)
     if log:
         result["log"] = read_log(Path(log).read_text(errors="replace"))
@@ -443,6 +461,19 @@ def main(argv: list[str]) -> int:
                  "CARGO": str(toolchain_cargo) if toolchain_cargo.is_file() else os.environ.get("CARGO", "cargo")}
     if limits:
         extra_env["RUSTC_BOOTSTRAP"] = "1"
+    # Split only the ordinary hosted verify pass. Keep caller filters, timing reruns and
+    # network-guard PID tracking unchanged. Both invocations use the same job budget.
+    if (sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true" and args.from_messages
+            and not (test_args or limits or args.network_guard)):
+        for index, binary in enumerate(binaries):
+            env = binary["env"]
+            if binary["libtest"] and env["CARGO_PKG_NAME"] == "horizon-shaders" and env["CARGO_CRATE_NAME"] == "it":
+                # Keep both jobs in size order instead of leaving the slow one until the end.
+                binaries[index:index + 1] = [
+                    {**binary, "skip_test": SHADER_TEST},
+                    {**binary, "bounded_test": SHADER_TEST, "label": f"{binary['label']}: {SHADER_TEST}"},
+                ]
+                break
     print(f"running {len(binaries)} test binaries, {jobs} at a time", flush=True)
     failures, peaks, times, missing, data_skips, started = [], [], [], [], [], time.monotonic()
     def results():
