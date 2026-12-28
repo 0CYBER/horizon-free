@@ -1,4 +1,5 @@
 use super::*;
+use crate::command::{Dispatcher, Suggests};
 use crate::{font::Font, hud::Rect};
 use std::collections::HashMap;
 use winit::keyboard::KeyCode as K;
@@ -13,6 +14,25 @@ fn game_commands(registries: &Registries) -> Commands<'_> {
         dispatcher: crate::command::vanilla::game_dispatcher(),
         registries,
     }
+}
+
+fn press(screen: &mut ChatScreen, m: &Measure, c: &Commands, key: K) -> ChatAction {
+    screen.key(m, c, &VecDeque::new(), key, false, false)
+}
+
+fn suggestion_dispatcher(path: [&str; 3], provider: Suggests) -> Dispatcher {
+    let mut d = crate::command::vanilla::game_dispatcher().clone();
+    let mut node = 0;
+    for name in path {
+        node = d.nodes[node]
+            .children
+            .iter()
+            .copied()
+            .find(|&child| d.nodes[child].name() == name)
+            .expect(name);
+    }
+    d.suggests(node, provider);
+    d
 }
 
 #[test]
@@ -37,7 +57,7 @@ fn accepted_suggestions_report_utf16_ranges_and_tab_cycles() {
     let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
     screen.type_text(&m, &c, "😀 hi st");
     assert!(screen.take_suggestion_completion().is_none());
-    screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut screen, &m, &c, K::Tab);
     assert!(
         screen.take_suggestion_completion().is_none(),
         "opening is not accepting"
@@ -59,12 +79,12 @@ fn accepted_suggestions_report_utf16_ranges_and_tab_cycles() {
             "reported once"
         );
     }
-    screen.key(&m, &c, &VecDeque::new(), K::ArrowDown, false, false);
+    press(&mut screen, &m, &c, K::ArrowDown);
     assert!(
         screen.take_suggestion_completion().is_none(),
         "selection is not accepting"
     );
-    screen.key(&m, &c, &VecDeque::new(), K::Escape, false, false);
+    press(&mut screen, &m, &c, K::Escape);
     assert!(screen.take_suggestion_completion().is_none());
 }
 
@@ -80,7 +100,7 @@ fn clicked_suggestion_reports_the_actual_length_limited_input() {
     let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
     screen.input.max_length = 6;
     screen.type_text(&m, &c, "hi st");
-    screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut screen, &m, &c, K::Tab);
     let [x, y, _, _] = screen.suggestions.as_ref().unwrap().rect;
     assert!(screen.click(&m, &c, f64::from(x + 1), f64::from(y + 1)));
     assert_eq!(screen.value(), "hi Ste");
@@ -336,14 +356,7 @@ fn locate_coordinates_fill_chat_with_teleport_without_submitting() {
         assert_eq!(screen.input.highlight, screen.input.cursor);
         // Submission is a separate, explicit Enter press.
         assert_eq!(
-            screen.key(
-                &m,
-                &commands,
-                &VecDeque::new(),
-                winit::keyboard::KeyCode::Enter,
-                false,
-                false
-            ),
+            press(&mut screen, &m, &commands, K::Enter),
             ChatAction::Submit(expected.to_owned())
         );
     }
@@ -561,8 +574,6 @@ fn chat_history_capacity_is_shared_by_messages_display_and_recall() {
 /// Editing the draft (`onEdited`) ends both.
 #[test]
 fn a_restored_draft_is_grey_italic_and_one_backspace_clears_it() {
-    use winit::keyboard::KeyCode::Backspace;
-
     let font = font();
     let m = Measure(&font);
     let registries = Registries::default();
@@ -600,17 +611,11 @@ fn a_restored_draft_is_grey_italic_and_one_backspace_clears_it() {
         !typed.spans.iter().any(|s| s.style.is_italic()),
         "an edited draft is not grey italic"
     );
-    assert_eq!(
-        screen.key(&m, &c, &VecDeque::new(), Backspace, false, false),
-        ChatAction::None
-    );
+    assert_eq!(press(&mut screen, &m, &c, K::Backspace), ChatAction::None);
     assert_eq!(screen.value(), "half-written");
     // A draft left alone clears whole on its first Backspace.
     let mut screen = ChatScreen::new(&m, &c, "half-written", true, 0, 640, 360, full());
-    assert_eq!(
-        screen.key(&m, &c, &VecDeque::new(), Backspace, false, false),
-        ChatAction::None
-    );
+    assert_eq!(press(&mut screen, &m, &c, K::Backspace), ChatAction::None);
     assert_eq!(screen.value(), "", "the first Backspace clears the draft");
     // The flag is gone with it: typing is ordinary text, and Backspace eats
     // one character.
@@ -618,18 +623,12 @@ fn a_restored_draft_is_grey_italic_and_one_backspace_clears_it() {
     assert_eq!(screen.value(), "hi");
     let typed = input_text(&mut screen);
     assert!(!typed.spans.iter().any(|s| s.style.is_italic()));
-    assert_eq!(
-        screen.key(&m, &c, &VecDeque::new(), Backspace, false, false),
-        ChatAction::None
-    );
+    assert_eq!(press(&mut screen, &m, &c, K::Backspace), ChatAction::None);
     assert_eq!(screen.value(), "h");
     // A box opened on ordinary text deletes one character at a time.
     let mut screen = ChatScreen::new(&m, &c, "half-written", false, 0, 640, 360, full());
     assert!(!draft_style(&input_text(&mut screen)));
-    assert_eq!(
-        screen.key(&m, &c, &VecDeque::new(), Backspace, false, false),
-        ChatAction::None
-    );
+    assert_eq!(press(&mut screen, &m, &c, K::Backspace), ChatAction::None);
     assert_eq!(screen.value(), "half-writte");
     // A command draft is grey italic as a whole: `formatChat` is registered
     // before `CommandSuggestions.formatText`, so it wins over the argument
@@ -653,7 +652,7 @@ fn mod_commands_are_coloured_and_complete_like_vanilla_ones() {
             .iter()
             .any(|s| s.style.color == Some(text::RED))
     };
-    let typed = |dispatcher: &crate::command::Dispatcher, line: &str| {
+    let typed = |dispatcher: &Dispatcher, line: &str| {
         let c = Commands {
             dispatcher,
             registries: &registries,
@@ -672,14 +671,7 @@ fn mod_commands_are_coloured_and_complete_like_vanilla_ones() {
         registries: &registries,
     };
     let mut screen = typed(&modded, "/coo");
-    screen.key(
-        &m,
-        &c,
-        &VecDeque::new(),
-        winit::keyboard::KeyCode::Tab,
-        false,
-        false,
-    );
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), "/coords");
 }
 
@@ -710,23 +702,12 @@ fn chat_completes_the_servers_custom_completions_with_the_players() {
         ["#trade", "Notch", "Steve", "Zuri"]
     );
     let completed = |registries: &Registries, line: &str| {
-        let dispatcher = crate::command::vanilla::game_dispatcher();
-        let c = Commands {
-            dispatcher,
-            registries,
-        };
+        let c = game_commands(registries);
         let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
         screen.type_text(&m, &c, line);
         // Chat shows no list by itself: Tab shows it, Tab again uses it.
         for _ in 0..2 {
-            screen.key(
-                &m,
-                &c,
-                &VecDeque::new(),
-                winit::keyboard::KeyCode::Tab,
-                false,
-                false,
-            );
+            press(&mut screen, &m, &c, K::Tab);
         }
         screen.value().to_owned()
     };
@@ -752,30 +733,10 @@ fn ask_server_nodes_wait_for_the_servers_completions() {
         permission: 4,
         ..Registries::default()
     };
-    let mut d = crate::command::vanilla::game_dispatcher().clone();
-    let child = |d: &crate::command::Dispatcher, n: usize, name: &str| {
-        d.nodes[n]
-            .children
-            .iter()
-            .copied()
-            .find(|&c| d.nodes[c].name() == name)
-            .expect(name)
-    };
-    let id = child(&d, child(&d, child(&d, 0, "bossbar"), "get"), "id");
-    d.nodes[id].suggests = Some(crate::command::Suggests::AskServer);
+    let d = suggestion_dispatcher(["bossbar", "get", "id"], Suggests::AskServer);
     let c = Commands {
         dispatcher: &d,
         registries: &registries,
-    };
-    let tab = |screen: &mut ChatScreen| {
-        screen.key(
-            &m,
-            &c,
-            &VecDeque::new(),
-            winit::keyboard::KeyCode::Tab,
-            false,
-            false,
-        );
     };
     let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
     screen.type_text(&m, &c, "/bossbar get pt");
@@ -783,16 +744,16 @@ fn ask_server_nodes_wait_for_the_servers_completions() {
     assert_eq!(sent, "/bossbar get pt");
     assert_eq!(screen.take_request(), None);
     // Nothing to complete until the reply.
-    tab(&mut screen);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), "/bossbar get pt");
     // A reply to an older request is dropped; the range is in UTF-16 units.
     let reply = |text: &str| vec![(text.to_owned(), None)];
     screen.server_suggestions(&m, &c, request - 1, (13, 2), reply("pt6:old"));
-    tab(&mut screen);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), "/bossbar get pt");
     screen.server_suggestions(&m, &c, request, (13, 2), reply("pt6:check"));
     assert!(screen.take_suggestion_completion().is_none());
-    tab(&mut screen);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), "/bossbar get pt6:check");
     assert_eq!(
         screen.take_suggestion_completion(),
@@ -804,11 +765,7 @@ fn ask_server_nodes_wait_for_the_servers_completions() {
         })
     );
     // Without the server's provider the local list is done at once.
-    let local = crate::command::vanilla::game_dispatcher();
-    let c = Commands {
-        dispatcher: local,
-        registries: &registries,
-    };
+    let c = game_commands(&registries);
     let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
     screen.type_text(&m, &c, "/bossbar get pt");
     assert_eq!(screen.take_request(), None);
@@ -864,16 +821,6 @@ fn the_chat_option_decides_what_may_be_sent() {
     let m = Measure(&font);
     let registries = Registries::default();
     let c = game_commands(&registries);
-    let enter = |screen: &mut ChatScreen| {
-        screen.key(
-            &m,
-            &c,
-            &VecDeque::new(),
-            winit::keyboard::KeyCode::Enter,
-            false,
-            false,
-        )
-    };
     for (visibility, chat, command) in [
         (ChatVisibility::Full, true, true),
         (ChatVisibility::System, false, true),
@@ -885,7 +832,7 @@ fn the_chat_option_decides_what_may_be_sent() {
         for (line, allowed) in [("hi", chat), ("/time set day", command)] {
             let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, abilities);
             screen.type_text(&m, &c, line);
-            match enter(&mut screen) {
+            match press(&mut screen, &m, &c, K::Enter) {
                 ChatAction::Submit(sent) => {
                     assert!(allowed, "{visibility:?} sent {sent}");
                     assert_eq!(sent, line);
@@ -1643,10 +1590,10 @@ fn mods_chat_suggestions_join_the_players_in_vanillas_order() {
     assert_eq!(screen.take_chat_query(), None, "asked once per change");
     let entries = ["stack", "Strider", "st", "Steve", ":star:"].map(String::from);
     screen.add_chat_suggestions(&input, cursor, entries.to_vec());
-    screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut screen, &m, &c, K::Tab);
     // "st" only repeats the word and "Steve" is listed once.
     assert_eq!(shown(&screen), ["stack", ":star:", "Steve", "Strider"]);
-    screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), "hi stack");
     assert_eq!(
         screen.take_suggestion_completion(),
@@ -1675,7 +1622,7 @@ fn a_mods_chat_suggestion_replaces_the_word_before_the_cursor() {
     assert_eq!((input.as_str(), cursor), ("hi :sm there", 6));
     screen.add_chat_suggestions(&input, cursor, vec!["😄".into()]);
     for _ in 0..2 {
-        screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+        press(&mut screen, &m, &c, K::Tab);
     }
     assert_eq!(screen.value(), "hi 😄 there");
     assert_eq!(
@@ -1709,8 +1656,8 @@ fn chat_suggestions_leave_commands_blank_text_and_stale_answers_alone() {
     assert_eq!(command.take_chat_query(), None, "a command");
     command.add_chat_suggestions("/gamem", 6, vec!["gamemodes".into()]);
     // Escape hides the list; Tab shows it again from what is pending.
-    command.key(&m, &c, &VecDeque::new(), K::Escape, false, false);
-    command.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut command, &m, &c, K::Escape);
+    press(&mut command, &m, &c, K::Tab);
     assert_eq!(shown(&command), ["gamemode"]);
 
     let mut blank = new("", false);
@@ -1727,7 +1674,7 @@ fn chat_suggestions_leave_commands_blank_text_and_stale_answers_alone() {
     stale.type_text(&m, &c, "a");
     stale.add_chat_suggestions(&input, cursor, vec!["stack".into()]);
     assert_eq!(stale.take_chat_query(), Some(("hi sta".into(), 6)));
-    stale.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut stale, &m, &c, K::Tab);
     assert!(shown(&stale).is_empty());
     assert_eq!(stale.value(), "hi sta");
 }
@@ -1750,7 +1697,7 @@ fn after_a_completion_mods_are_asked_at_the_lists_cursor() {
     screen.type_text(&m, &c, "hi al ther");
     screen.edit_input(&m, &c, |field| field.set_cursor_and_highlight(&m, 5));
     for _ in 0..2 {
-        screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+        press(&mut screen, &m, &c, K::Tab);
     }
     assert_eq!(screen.value(), "hi Alex ther");
     assert_eq!(
@@ -1761,8 +1708,8 @@ fn after_a_completion_mods_are_asked_at_the_lists_cursor() {
     assert_eq!((input.as_str(), cursor), ("hi Alex ther", 12));
     screen.add_chat_suggestions(&input, cursor, vec!["Theo".into()]);
     // Escape hides the list; Tab shows it again from what is pending.
-    screen.key(&m, &c, &VecDeque::new(), K::Escape, false, false);
-    screen.key(&m, &c, &VecDeque::new(), K::Tab, false, false);
+    press(&mut screen, &m, &c, K::Escape);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(shown(&screen), ["Theo", "Theresa"]);
 }
 
@@ -2174,36 +2121,16 @@ fn a_late_reply_does_not_change_an_accepted_completion() {
         ..Registries::default()
     };
     // The client completes biomes itself and asks the server as well.
-    let mut d = crate::command::vanilla::game_dispatcher().clone();
-    let child = |d: &crate::command::Dispatcher, n: usize, name: &str| {
-        d.nodes[n]
-            .children
-            .iter()
-            .copied()
-            .find(|&c| d.nodes[c].name() == name)
-            .expect(name)
-    };
-    let biome = child(&d, child(&d, child(&d, 0, "locate"), "biome"), "biome");
-    d.nodes[biome].suggests = Some(crate::command::Suggests::AskServerLocal);
+    let d = suggestion_dispatcher(["locate", "biome", "biome"], Suggests::AskServerLocal);
     let c = Commands {
         dispatcher: &d,
         registries: &registries,
-    };
-    let tab = |screen: &mut ChatScreen| {
-        screen.key(
-            &m,
-            &c,
-            &VecDeque::new(),
-            winit::keyboard::KeyCode::Tab,
-            false,
-            false,
-        );
     };
     let done = "/locate biome minecraft:plains";
     let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
     screen.type_text(&m, &c, "/locate biome minecraft:plai");
     let (request, _) = screen.take_request().expect("the server is asked");
-    tab(&mut screen);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), done);
     screen.server_suggestions(
         &m,
@@ -2212,17 +2139,10 @@ fn a_late_reply_does_not_change_an_accepted_completion() {
         (14, 14),
         vec![("minecraft:plains".into(), None)],
     );
-    tab(&mut screen);
+    press(&mut screen, &m, &c, K::Tab);
     assert_eq!(screen.value(), done);
     // The next edit asks again.
     screen.type_text(&m, &c, " ");
-    screen.key(
-        &m,
-        &c,
-        &VecDeque::new(),
-        winit::keyboard::KeyCode::Backspace,
-        false,
-        false,
-    );
+    press(&mut screen, &m, &c, K::Backspace);
     assert!(screen.take_request().is_some());
 }
