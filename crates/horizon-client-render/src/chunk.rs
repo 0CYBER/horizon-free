@@ -6,6 +6,7 @@ use horizon_core::nbt::{Compound, Tag};
 use horizon_core::paletted::{Kind, PalettedContainer, Strategy};
 use horizon_simd::prefetch::prefetch_read;
 use horizon_world::registry::BlockStateId;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -106,15 +107,14 @@ impl LevelShape {
     }
 }
 
-/// The shapes of a world's levels, from its dimension types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A snapshot of a world's level shapes. Clones share the extra levels, so a reader can
+/// keep its snapshot when the server opens or closes another level.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LevelShapes {
     pub overworld: LevelShape,
     pub nether: LevelShape,
     pub end: LevelShape,
-    /// The levels past vanilla's three that the world's data packs give, by id.
-    /// Leaked once per world opened, so the shapes stay `Copy`.
-    pub extra: &'static [ExtraLevel],
+    extra: Option<Arc<[ExtraLevel]>>,
 }
 /// A level past vanilla's three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,13 +124,68 @@ pub struct ExtraLevel {
     pub dimension_type: &'static str,
     pub shape: LevelShape,
 }
+
+/// Reopening a runtime level often restores the preceding layout. Keep the 64 most
+/// recently published layouts, in order from oldest to newest. Only writers consult
+/// this cache; eviction drops its reference without disturbing any readers.
+#[derive(Default)]
+struct RecentLayouts(VecDeque<Arc<[ExtraLevel]>>);
+
+impl RecentLayouts {
+    /// Compare the two parts in place so adding or removing a level needs no scratch
+    /// table. Order matters: clients can refer to levels by their index at login.
+    fn intern(&mut self, before: &[ExtraLevel], after: &[ExtraLevel]) -> Arc<[ExtraLevel]> {
+        let len = before.len() + after.len();
+        let table = if let Some(index) = self.0.iter().rposition(|table| {
+            table.len() == len && table.starts_with(before) && table.ends_with(after)
+        }) {
+            self.0.remove(index).unwrap()
+        } else {
+            if self.0.len() == 64 {
+                self.0.pop_front();
+            }
+            before.iter().chain(after).copied().collect()
+        };
+        self.0.push_back(Arc::clone(&table));
+        table
+    }
+}
+
+fn shared_extras(before: &[ExtraLevel], after: &[ExtraLevel]) -> Option<Arc<[ExtraLevel]>> {
+    if before.is_empty() && after.is_empty() {
+        return None;
+    }
+    static RECENT: Mutex<RecentLayouts> = Mutex::new(RecentLayouts(VecDeque::new()));
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    Some(recent.intern(before, after))
+}
+
 impl LevelShapes {
     pub const VANILLA: Self = Self {
         overworld: LevelShape::OVERWORLD,
         nether: LevelShape::NETHER,
         end: LevelShape::END,
-        extra: &[],
+        extra: None,
     };
+    /// Levels past vanilla's three, in the order sent at login.
+    pub fn extra(&self) -> &[ExtraLevel] {
+        self.extra.as_deref().unwrap_or_default()
+    }
+    /// Install a world's data pack and mod levels.
+    pub fn set_extra(&mut self, levels: &[ExtraLevel]) {
+        self.extra = shared_extras(levels, &[]);
+    }
+    /// Append a newly opened runtime level.
+    pub fn push_extra(&mut self, level: ExtraLevel) {
+        self.extra = shared_extras(self.extra(), &[level]);
+    }
+    /// Forget a runtime level, preserving the order of the remaining levels.
+    pub fn remove_extra(&mut self, id: &str) {
+        let levels = self.extra();
+        if let Some(index) = levels.iter().position(|level| level.id == id) {
+            self.extra = shared_extras(&levels[..index], &levels[index + 1..]);
+        }
+    }
     /// The shape of the level `id` (`minecraft:overworld`,
     /// `minecraft:the_nether`, `minecraft:the_end`); others get the
     /// Overworld's.
@@ -139,7 +194,7 @@ impl LevelShapes {
             "minecraft:the_nether" => self.nether,
             "minecraft:the_end" => self.end,
             _ => self
-                .extra
+                .extra()
                 .iter()
                 .find(|level| level.id == id)
                 .map_or(self.overworld, |level| level.shape),
@@ -150,7 +205,7 @@ impl LevelShapes {
         matches!(
             id,
             "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end"
-        ) || self.extra.iter().any(|level| level.id == id)
+        ) || self.extra().iter().any(|level| level.id == id)
     }
     /// The dimension type of the level `id`: a vanilla level's is its own name, unless its stem
     /// names another.
@@ -174,7 +229,7 @@ impl LevelShapes {
                 }
             }
             _ => self
-                .extra
+                .extra()
                 .iter()
                 .find(|level| level.id == id)
                 .map_or(id, |level| level.dimension_type),
@@ -1978,15 +2033,12 @@ mod tests {
     #[test]
     fn a_worlds_extra_levels_keep_their_shape_and_type() {
         let shape = super::LevelShape::new(-128, 448, 448, true, false).unwrap();
-        let levels = super::LevelShapes {
-            extra: vec![super::ExtraLevel {
-                id: "test:pocket",
-                dimension_type: "test:small",
-                shape,
-            }]
-            .leak(),
-            ..super::LevelShapes::VANILLA
-        };
+        let mut levels = super::LevelShapes::VANILLA;
+        levels.set_extra(&[super::ExtraLevel {
+            id: "test:pocket",
+            dimension_type: "test:small",
+            shape,
+        }]);
         assert_eq!(levels.get("test:pocket"), shape);
         assert_eq!(levels.dimension_type("test:pocket"), "test:small");
         assert_eq!(
@@ -2000,6 +2052,102 @@ mod tests {
     }
 
     use super::*;
+
+    fn pocket(logical_height: i32) -> ExtraLevel {
+        ExtraLevel {
+            id: "test:pocket",
+            dimension_type: "test:small",
+            shape: LevelShape {
+                logical_height,
+                ..LevelShape::END
+            },
+        }
+    }
+
+    #[test]
+    fn closing_a_middle_level_keeps_login_order_and_the_previous_snapshot() {
+        let start = pocket(100);
+        let b = ExtraLevel {
+            id: "test:b",
+            ..start
+        };
+        let a = ExtraLevel {
+            id: "test:a",
+            ..start
+        };
+        let mut world = LevelShapes::VANILLA;
+        world.set_extra(&[start, b]);
+        world.push_extra(a);
+        let login = world.clone();
+        world.remove_extra("test:b");
+        assert_eq!(world.extra(), &[start, a]);
+        assert_eq!(login.extra(), &[start, b, a]);
+    }
+
+    #[test]
+    fn recent_layouts_reuse_the_same_ordered_contents() {
+        let mut cache = RecentLayouts::default();
+        let a = pocket(100);
+        let b = ExtraLevel { id: "test:b", ..a };
+        let original = cache.intern(&[a, b], &[]);
+        for changed in [
+            [b, a],
+            [pocket(101), b],
+            [
+                ExtraLevel {
+                    dimension_type: "test:other",
+                    ..a
+                },
+                b,
+            ],
+        ] {
+            let other = cache.intern(&changed, &[]);
+            assert_eq!(&*other, &changed);
+        }
+        let reopened = cache.intern(&[a], &[b]);
+        assert!(Arc::ptr_eq(&original, &reopened));
+    }
+
+    #[test]
+    fn recent_layouts_evict_the_least_recently_used_after_64() {
+        let mut cache = RecentLayouts::default();
+        let first = cache.intern(&[pocket(0)], &[]);
+        let second = Arc::downgrade(&cache.intern(&[pocket(1)], &[]));
+        for n in 2..64 {
+            cache.intern(&[pocket(n)], &[]);
+        }
+        assert!(second.upgrade().is_some());
+        assert!(Arc::ptr_eq(&first, &cache.intern(&[pocket(0)], &[])));
+        cache.intern(&[pocket(64)], &[]);
+        assert!(second.upgrade().is_none());
+        assert!(Arc::ptr_eq(&first, &cache.intern(&[pocket(0)], &[])));
+        for n in 65..200 {
+            cache.intern(&[pocket(n)], &[]);
+        }
+        assert_eq!(cache.0.len(), 64);
+    }
+
+    #[test]
+    fn an_evicted_layout_lives_until_its_last_reader_drops() {
+        let mut cache = RecentLayouts::default();
+        let mut world = LevelShapes {
+            extra: Some(cache.intern(&[pocket(42)], &[])),
+            ..LevelShapes::VANILLA
+        };
+        let weak = Arc::downgrade(world.extra.as_ref().unwrap());
+        let reader = world.clone();
+        world.remove_extra("test:pocket");
+        assert_eq!(world, LevelShapes::VANILLA);
+        for n in 100..164 {
+            cache.intern(&[pocket(n)], &[]);
+        }
+        assert!(weak.upgrade().is_some());
+        assert_eq!(reader.get("test:pocket").logical_height, 42);
+        assert_eq!(reader.dimension_type("test:pocket"), "test:small");
+        drop(reader);
+        assert!(weak.upgrade().is_none());
+    }
+
     #[test]
     fn the_global_unknown_scan_matches_reading_every_entry() {
         let mut state = 0x853c_49e6_748f_ea9bu64;

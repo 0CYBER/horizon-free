@@ -562,7 +562,7 @@ fn serve(game: &mut Game<'_>) -> u16 {
         seed: 1,
         max_players: 8,
         integrated: false,
-        levels: game.level_shapes,
+        levels: game.level_shapes.clone(),
         level_seeds: game.levels.runtime.seeds(),
     };
     game.lan_host(settings, net, hub).unwrap();
@@ -886,7 +886,7 @@ fn serve_by_regions<'a>(
         seed: 1,
         max_players: 8,
         integrated: false,
-        levels: game.level_shapes,
+        levels: game.level_shapes.clone(),
         level_seeds: game.levels.runtime.seeds(),
     };
     game.lan_host(settings, net, hub).unwrap();

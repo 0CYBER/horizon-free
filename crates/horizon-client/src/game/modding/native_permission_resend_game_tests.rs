@@ -415,7 +415,7 @@ fn load_hosted_world(game: &mut Game<'_>, scratch: &std::path::Path, packs: &[(&
             seed: 0,
             max_players: 2,
             integrated: true,
-            levels: game.level_shapes,
+            levels: game.level_shapes.clone(),
             level_seeds: game.levels.runtime.seeds(),
         },
     )

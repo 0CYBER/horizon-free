@@ -13,7 +13,7 @@ impl Hub {
             .chain(
                 self.config
                     .levels
-                    .extra
+                    .extra()
                     .iter()
                     .map(|level| level.id.to_owned()),
             )

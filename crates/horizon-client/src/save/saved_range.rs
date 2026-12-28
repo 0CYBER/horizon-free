@@ -18,7 +18,7 @@ pub fn check_saved_ranges(world: &Path, shapes: &crate::chunk::LevelShapes) -> R
         "minecraft:the_end",
     ]
     .into_iter()
-    .chain(shapes.extra.iter().map(|level| level.id))
+    .chain(shapes.extra().iter().map(|level| level.id))
     .try_for_each(|level| check(&dimension_dir(world, level), level, shapes.get(level)))
 }
 

@@ -55,7 +55,7 @@ fn with_server(role: ExecutionRole, test: impl FnOnce(&mut Game<'_>)) {
             seed: 0,
             max_players: 2,
             integrated: role == ExecutionRole::IntegratedServer,
-            levels: game.level_shapes,
+            levels: game.level_shapes.clone(),
             level_seeds: game.levels.runtime.seeds(),
         };
         game.lan_host(

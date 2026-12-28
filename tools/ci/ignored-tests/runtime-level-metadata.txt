@@ -1,1 +1,1 @@
-horizon-client game::runtime_levels_tests::reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked lib daily resources
+horizon-client game::runtime_levels_tests::reopening_one_id_with_any_seed_reuses_its_recent_layout_and_static_metadata lib daily resources

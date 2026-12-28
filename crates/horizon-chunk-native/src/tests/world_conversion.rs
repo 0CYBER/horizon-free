@@ -39,15 +39,15 @@ const DIMS: [(&str, LevelShape); 3] = [
 ];
 
 fn world_context() -> (WorldContext<'static>, LevelShapes) {
+    static VANILLA: LevelShapes = LevelShapes::VANILLA;
     let base = tables();
-    let shapes = LevelShapes::default();
     let ctx = WorldContext {
         registry: base.registry,
         biomes: base.biomes,
         tables: base.tables.unwrap(),
-        shapes: Box::leak(Box::new(LevelShapes::default())),
+        shapes: &VANILLA,
     };
-    (ctx, shapes)
+    (ctx, LevelShapes::VANILLA)
 }
 
 fn shaped_chunk(shape: LevelShape, pos: (i32, i32), seed: u64) -> Chunk {

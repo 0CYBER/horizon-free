@@ -432,7 +432,7 @@ impl WorldRequest {
                 level.world_gen_settings.as_ref(),
             )
         });
-        Dim::set_extra(shapes.extra.iter().map(|level| level.id));
+        Dim::set_extra(shapes.extra().iter().map(|level| level.id));
         // The bounded registry-loader leaf slice: fail world preparation before streaming,
         // rather than letting the flat-generator fallback swallow a selected pack's codec error.
         let (overrides, _) = worldgen_overrides_of(
@@ -1192,7 +1192,7 @@ pub(super) fn shapes_of(
             })
         })
         .collect();
-    shapes.extra = extra.leak();
+    shapes.set_extra(&extra);
     shapes
 }
 
@@ -1221,7 +1221,7 @@ fn set_level_types(
         "minecraft:the_end",
     ]
     .into_iter()
-    .chain(shapes.extra.iter().map(|level| level.id))
+    .chain(shapes.extra().iter().map(|level| level.id))
     .collect();
     let mut facts = Vec::new();
     for level in &levels {

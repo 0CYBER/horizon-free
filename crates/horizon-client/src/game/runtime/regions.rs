@@ -588,6 +588,7 @@ impl Spares {
         let dormant = game.streaming.dormant();
         let old_streaming = std::mem::replace(&mut game.streaming, dormant);
         drop_off_thread(old_streaming);
+        game.release_region_layout();
         if let Some(host) = game.lan.as_mut() {
             host.hub.reset_region_shell();
             host.hub.abandoned = None;
@@ -1375,7 +1376,7 @@ impl Game<'_> {
     /// (copied again when they change: `/gamerule`, `/difficulty`, `/reload`).
     pub(super) fn copy_world_settings_from(&mut self, from: &Game<'_>) {
         self.level.clone_from(&from.level);
-        self.level_shapes = from.level_shapes;
+        self.level_shapes.clone_from(&from.level_shapes);
         self.world_root.clone_from(&from.world_root);
         // The level's save folder: the region saves the chunks and entities it unloads itself.
         self.save = Arc::clone(&from.save);
@@ -2655,6 +2656,15 @@ impl Game<'_> {
         }
     }
 
+    /// A spare or abandoned game no longer reads its world's layout. Both the simulation
+    /// and its packet encoder's hub would otherwise keep the old snapshot alive.
+    fn release_region_layout(&mut self) {
+        self.level_shapes = horizon_client::chunk::LevelShapes::VANILLA;
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.config.levels = horizon_client::chunk::LevelShapes::VANILLA;
+        }
+    }
+
     /// Region `k` of `set`, let go by the watchdog, alone: its players are disconnected (not saved: their files
     /// are as the last save left them) and the others told they left; its sections are freed, so its chunks and
     /// entities are read again from disk by whichever game needs them next. `game` is its game as its failed tick
@@ -2713,6 +2723,7 @@ impl Game<'_> {
                 if let Some(shell) = w.lan.as_mut() {
                     kicked = shell.hub.drop_all_unsaved(&reason);
                 }
+                w.release_region_layout();
                 // It may hold anything half done: it is not dropped (a drop may write), only forgotten.
                 std::mem::forget(w);
             }
@@ -7912,6 +7923,14 @@ pub(super) mod tests {
                 let chunk = Arc::new(horizon_client::chunk::Chunk::empty(3, 4));
                 spare.world.chunks.insert((3, 4), Arc::clone(&chunk));
                 let mut shell = game.lan.as_ref().unwrap().region_shell();
+                let pocket = horizon_client::chunk::ExtraLevel {
+                    id: "test:pocket",
+                    dimension_type: "minecraft:overworld",
+                    shape: horizon_client::chunk::LevelShape::OVERWORLD,
+                };
+                spare.level_shapes.set_extra(&[pocket]);
+                shell.hub.config.levels.clone_from(&spare.level_shapes);
+                shell.hub.set_dimension(pocket.id);
                 shell.hub.encoder.set_zones(vec![(-128, -128, 128, 128)]);
                 let _ = shell.hub.encoder.body_in(&chunk, &spare.world);
                 assert!(
@@ -7951,6 +7970,8 @@ pub(super) mod tests {
                 assert!(reused.streaming.paused, "dormant streamer is paused");
                 assert!(reused.streaming.own.is_none());
                 let reused_lan = reused.lan.as_ref().expect("region shell retained");
+                assert!(reused.level_shapes.extra().is_empty());
+                assert!(reused_lan.hub.config.levels.extra().is_empty());
                 assert_eq!(
                     reused_lan.hub.encoder.cache_census(),
                     [(0, 0), (0, 0)],
@@ -7982,6 +8003,26 @@ pub(super) mod tests {
                 assert!(
                     !drained.is_empty(),
                     "rebound owners still emit residency events after reset"
+                );
+
+                // Reopen the same id with a different shape. The recycled encoder must now
+                // send the new number of sections, even though the dimension name matches.
+                game.level_shapes
+                    .set_extra(&[horizon_client::chunk::ExtraLevel {
+                        dimension_type: "minecraft:the_nether",
+                        shape: horizon_client::chunk::LevelShape::NETHER,
+                        ..pocket
+                    }]);
+                reused.copy_world_settings_from(game);
+                let host = game.lan.as_mut().unwrap();
+                host.hub.config.levels.clone_from(&game.level_shapes);
+                host.hub.set_dimension(pocket.id);
+                let shell = reused.lan.as_mut().unwrap();
+                host.lend_region(shell, &[], &[], game.dim, Vec::new());
+                assert_eq!(shell.hub.config.levels, reused.level_shapes);
+                assert_eq!(
+                    shell.hub.encoder.body_alone(&chunk),
+                    host.hub.encoder.body_alone(&chunk)
                 );
 
                 // Giving more than MAX_SPARES caps retained shells at MAX_SPARES when idle,

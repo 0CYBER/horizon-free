@@ -1049,7 +1049,7 @@ fn open_levels(hub: &mut Hub, ids: &[&'static str]) {
             shape: crate::chunk::LevelShape::OVERWORLD,
         })
         .collect();
-    hub.config.levels.extra = extra.leak();
+    hub.config.levels.set_extra(&extra);
 }
 
 /// Guest `i`'s client logged in now: it was told the levels open now.
@@ -1106,7 +1106,7 @@ fn a_viewed_level_keeps_its_login_index_after_a_level_before_it_closes() {
     let (mut hub, rx) = hub_with(&[1], 2);
     open_levels(&mut hub, &["test:a", "test:b"]);
     log_in_now(&mut hub, 0);
-    open_levels(&mut hub, &["test:b"]);
+    hub.config.levels.remove_extra("test:a");
     hub.close_views_of("test:a");
     let areas = vec![area("test:b", (0, 0), 1, ChunkAreaMode::Loaded)];
     hub.set_viewed_areas(1, "test:portal", areas).unwrap();

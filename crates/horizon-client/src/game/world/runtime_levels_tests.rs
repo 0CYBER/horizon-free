@@ -542,7 +542,7 @@ fn failed_construction_rolls_back_every_published_table() {
         assert!(
             !game
                 .level_shapes
-                .extra
+                .extra()
                 .iter()
                 .any(|level| level.id == "rollback:a")
         );
@@ -1310,16 +1310,16 @@ fn a_level_the_player_left_in_single_player_still_unloads_and_deletes() {
     });
 }
 
-/// Opening and unloading one id again and again, with a new seed each time, leaks its names,
-/// facts and level table once: every later open hands the game the same copies, and the level
-/// reads the seed of the open it is in (arismoko/horizon#4019).
+/// Opening and unloading one id again and again reuses its names and facts and the recent
+/// shape table, but reads the seed of the current open (arismoko/horizon#4019).
 #[test]
 #[ignore = "daily"]
-fn reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked() {
+fn reopening_one_id_with_any_seed_reuses_its_recent_layout_and_static_metadata() {
     with_opener("cycle", "cycle:a", flat(), |game, seen| {
         let _facts_lock = crate::game::world_loading::dimension_facts_test_lock();
         seen.mode.store(IDLE, Ordering::SeqCst);
         let key = horizon_core::LevelKey::parse("cycle:a").unwrap();
+        let mut first_layout = None;
         let mut first = None;
         for seed in [1, 2, 3, i64::MIN, i64::MAX] {
             let level = RuntimeLevel::new("minecraft:overworld", RuntimeGenerator::Flat, seed);
@@ -1333,11 +1333,12 @@ fn reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked() {
                 game.levels.runtime.seeds().get("cycle:a").copied(),
                 Some(seed)
             );
-            let table = game.level_shapes.extra;
+            let reader = first_layout.get_or_insert_with(|| game.level_shapes.clone());
+            let table = game.level_shapes.extra();
+            assert!(std::ptr::eq(reader.extra(), table));
             let level = table.iter().find(|level| level.id == "cycle:a").unwrap();
             let facts = horizon_world::dimension_type::DimensionFacts::of_level(key);
             let leaked = (
-                table.as_ptr(),
                 level.id.as_ptr(),
                 level.dimension_type.as_ptr(),
                 std::ptr::from_ref(facts),
@@ -1346,6 +1347,8 @@ fn reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked() {
             unload_as(game, "cycle", "cycle:a").unwrap();
             game.apply_runtime_levels();
             assert!(!game.runtime_level_is_open("cycle:a"));
+            assert!(!game.level_shapes.has("cycle:a"));
+            assert!(reader.has("cycle:a"));
             assert_eq!(game.levels.runtime.seeds().get("cycle:a").copied(), None);
         }
     });
