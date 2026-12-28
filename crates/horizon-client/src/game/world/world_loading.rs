@@ -1536,6 +1536,13 @@ pub(super) fn make_streaming(
     } else {
         None
     };
+    let register_snow_start_offset = |terrain: Option<&VanillaTerrain>| {
+        if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
+            let offset =
+                terrain.and_then(|t| t.generator_data().tectonic_settings().snow_start_offset);
+            horizon_world::level::register_tectonic_snow_start_offset(key, offset);
+        }
+    };
     let flat_vanilla = if let (Some(settings), Some((overrides, level_type))) =
         (flat_settings, &flat_overrides)
     {
@@ -1549,15 +1556,7 @@ pub(super) fn make_streaming(
         ) {
             Ok(mut terrain) => {
                 terrain.add_mod_signs(res.facts());
-                if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
-                    horizon_world::level::register_tectonic_snow_start_offset(
-                        key,
-                        terrain
-                            .generator_data()
-                            .tectonic_settings()
-                            .snow_start_offset,
-                    );
-                }
+                register_snow_start_offset(Some(&terrain));
                 Some(Arc::new(terrain))
             }
             Err(e) if automatic_structures && settings.structure_candidates.is_some() => {
@@ -1578,11 +1577,6 @@ pub(super) fn make_streaming(
     let register_sea_level = |sea_level: i32| {
         if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
             horizon_world::level::register_sea_level(key, sea_level);
-        }
-    };
-    let register_snow_start_offset = |offset: Option<i32>| {
-        if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
-            horizon_world::level::register_tectonic_snow_start_offset(key, offset);
         }
     };
     let register_flat_sea_level = || {
@@ -1728,9 +1722,7 @@ pub(super) fn make_streaming(
                 configure_seeds(&inner)?;
                 inner.add_mod_signs(res.facts());
                 register_sea_level(inner.sea_level());
-                register_snow_start_offset(
-                    inner.generator_data().tectonic_settings().snow_start_offset,
-                );
+                register_snow_start_offset(Some(&inner));
                 let inner = Arc::new(inner);
                 inner.load_structure_mobs_behind();
                 inner.set_alias(alias.clone());
@@ -1814,7 +1806,7 @@ pub(super) fn make_streaming(
         inner.add_mod_signs(res.facts());
         configure_seeds(&inner)?;
         register_sea_level(inner.sea_level());
-        register_snow_start_offset(inner.generator_data().tectonic_settings().snow_start_offset);
+        register_snow_start_offset(Some(&inner));
         let inner = Arc::new(inner);
         // The first mob a fresh chunk generates needs the mob data: read it now,
         // off the server's tick (#13857). The End's chunks generate none.

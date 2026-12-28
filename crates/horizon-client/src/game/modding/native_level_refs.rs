@@ -26,6 +26,12 @@ fn block_pos([x, y, z]: [i32; 3]) -> BlockPos {
     BlockPos::new(x, y, z)
 }
 
+fn snow_start_offset(level: LevelRef) -> Option<i32> {
+    horizon_core::LevelKey::parse(level.dimension_id())
+        .ok()
+        .and_then(horizon_world::level::client_tectonic_snow_start_offset_of)
+}
+
 /// Whether chunk `pos` lies inside the world (`/forceload`'s 30 million block bound).
 pub(super) fn chunk_in_world(pos: [i32; 2]) -> bool {
     const LIMIT: i32 = 30_000_000 >> 4;
@@ -581,9 +587,7 @@ impl Game<'_> {
                 .temperature_at_with_snow_start_offset(
                     block_pos(pos),
                     sea_level,
-                    horizon_core::LevelKey::parse(level.dimension_id())
-                        .ok()
-                        .and_then(horizon_world::level::client_tectonic_snow_start_offset_of),
+                    snow_start_offset(level),
                 ),
         )
     }
@@ -594,6 +598,8 @@ impl Game<'_> {
         level: LevelRef,
         pos: [i32; 3],
     ) -> Option<mod_api::BiomePrecipitation> {
+        use horizon_world::worldgen::biome_temperature::Precipitation;
+
         let biome = self.native_biome_index(level, pos, true)?;
         let sea_level = crate::game::Dim::sea_level_of_id(level.dimension_id());
         Some(
@@ -602,19 +608,11 @@ impl Game<'_> {
                 .precipitation_at_with_snow_start_offset(
                     block_pos(pos),
                     sea_level,
-                    horizon_core::LevelKey::parse(level.dimension_id())
-                        .ok()
-                        .and_then(horizon_world::level::client_tectonic_snow_start_offset_of),
+                    snow_start_offset(level),
                 ) {
-                horizon_world::worldgen::biome_temperature::Precipitation::None => {
-                    mod_api::BiomePrecipitation::None
-                }
-                horizon_world::worldgen::biome_temperature::Precipitation::Rain => {
-                    mod_api::BiomePrecipitation::Rain
-                }
-                horizon_world::worldgen::biome_temperature::Precipitation::Snow => {
-                    mod_api::BiomePrecipitation::Snow
-                }
+                Precipitation::None => mod_api::BiomePrecipitation::None,
+                Precipitation::Rain => mod_api::BiomePrecipitation::Rain,
+                Precipitation::Snow => mod_api::BiomePrecipitation::Snow,
             },
         )
     }
