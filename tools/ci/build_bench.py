@@ -306,6 +306,9 @@ cfg = json.loads(Path(sys.argv[1]).read_text())
 BOX = Path.home() / "bb" / cfg["run_id"]
 BOX.mkdir(parents=True, exist_ok=True)
 JSONL = BOX / "results.jsonl"
+# setup_command waits for this: it runs, with its output open.
+print("runner started", flush=True)
+(BOX / "started").touch()
 HOME = Path.home()
 SYNC = Path(sys.argv[2]) if len(sys.argv) > 2 else Path.cwd()
 
@@ -464,7 +467,9 @@ def main():
     def clean(side, tag):
         if cfg.get("cold") and tag == "cargo":
             return  # the pair loop wipes both target dirs before each pair
-        logged(cfg["clean_argv"], wt[side], env_for(side), f"clean-{side}-{tag}.log")
+        secs, code, log = logged(cfg["clean_argv"], wt[side], env_for(side), f"clean-{side}-{tag}.log")
+        if code != 0:  # the run after it would find its artifacts in place and measure nothing
+            raise RuntimeError(f"cargo clean of {side} before {tag} failed: " + tail(log, 400))
 
     def timed_run(side, phase, pair):
         clean(side, phase)
@@ -515,6 +520,8 @@ def main():
             # run rebuilds dependencies cold, not just pair 0.
             for target in targets.values():
                 shutil.rmtree(target, ignore_errors=True)
+                if target.exists():
+                    raise RuntimeError(f"{target} could not be wiped before pair {pair}")
         order = ["base", "branch"] if pair % 2 == 0 else ["branch", "base"]
         for side in order:
             timed_run(side, "cargo", pair)
@@ -526,6 +533,10 @@ except Exception as exc:  # emit + done marker so the poller stops with the erro
 finally:
     (BOX / "done").write_text("done\n")
 '''
+
+
+# How long the box's shell waits for the runner to say that it started, in seconds.
+LAUNCH_WAIT = 20
 
 
 def setup_command(run_id: str, config: dict, sync_dir: str = None) -> str:
@@ -552,12 +563,22 @@ def setup_command(run_id: str, config: dict, sync_dir: str = None) -> str:
             "for d in \"$HOME\"/_work/*/*; do "
             "if [ -f \"$d/Cargo.toml\" ]; then BB_SYNC=$d; break; fi; done; fi; "
         )
+    # One chain: BB_LAUNCHED only follows when every step before it worked. A background job counts as started once it
+    # is forked, whatever becomes of it, so the runner itself says that it runs. Without that word the wait ends as
+    # soon as the job is gone (with a second's grace: setsid may fork), or after LAUNCH_WAIT seconds.
     return (
         f"mkdir -p {remote} && "
-        f"cat > {remote}/runner.py <<'BBEOF'\n{RUNNER_SRC.rstrip()}\nBBEOF\n"
-        f"cat > {remote}/config.json <<'BBEOF2'\n{payload}\nBBEOF2\n"
-        f"{resolve}cd $HOME && setsid nohup python3 {remote}/runner.py {remote}/config.json \"$BB_SYNC\" "
-        f"</dev/null >{remote}/runner.log 2>&1 & echo BB_LAUNCHED; true"
+        f"cat > {remote}/runner.py <<'BBEOF' &&\n{RUNNER_SRC.rstrip()}\nBBEOF\n"
+        f"cat > {remote}/config.json <<'BBEOF2' &&\n{payload}\nBBEOF2\n"
+        f"{{ {resolve}cd $HOME; }} && command -v setsid >/dev/null && command -v nohup >/dev/null && "
+        f"command -v python3 >/dev/null && rm -f {remote}/started && "
+        f"{{ setsid nohup python3 {remote}/runner.py {remote}/config.json \"$BB_SYNC\" "
+        f"</dev/null >{remote}/runner.log 2>&1 & }} && BB_PID=$! && "
+        f"{{ BB_TRIES=0; until [ -e {remote}/started ] || [ $BB_TRIES -ge {LAUNCH_WAIT * 10} ]; do "
+        f"sleep 0.1; BB_TRIES=$((BB_TRIES + 1)); "
+        f"kill -0 $BB_PID 2>/dev/null || {{ sleep 1; break; }}; done; "
+        f"if [ -e {remote}/started ]; then echo BB_LAUNCHED; else kill $BB_PID 2>/dev/null; "
+        f"echo 'the runner did not start:' >&2; tail -c 2000 {remote}/runner.log >&2; false; fi; }}"
     )
 
 
