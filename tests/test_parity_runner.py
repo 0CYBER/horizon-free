@@ -1280,6 +1280,25 @@ class TraceTests(unittest.TestCase):
 
 
 class DependencyPathTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX resolves the symlink before ..")
+    def test_resolved_directory_boundaries_use_whole_components(self):
+        from tests.symlinks import symlink_or_skip
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "repo"
+            for name in ("targeted/a.rs", ".local-copy/b.rs", "src/target/c.rs", "src/.local/d.rs",
+                         "target/build.rs", ".local/output.rs", "../repo-copy/outside.rs"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            symlink_or_skip(root / "alias", root / "src/target", target_is_directory=True)
+            trace = {"modules": [], "commands": [], "read": [
+                "targeted/a.rs", ".local-copy/b.rs", "alias/c.rs", "alias/../.local/d.rs",
+                "target/build.rs", ".local/output.rs", "../repo-copy/outside.rs", "src/target", "missing.rs",
+            ]}
+            with mock.patch.multiple(parity, ROOT=root, LOCAL=root / ".local"):
+                self.assertEqual(parity.dependencies(trace),
+                                 ([".local-copy/b.rs", "src/.local/d.rs", "src/target/c.rs", "targeted/a.rs"], []))
+
     def test_checkpoint_uses_link_targets_and_excludes_build_outputs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "repo"

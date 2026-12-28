@@ -1115,19 +1115,29 @@ def dependencies(trace, scope=None):
     for kind, name, profile, *_ in artifacts:
         if name:
             found.update(dep_info(artifact_path(kind, name, profile)))
+    root, local, target = ROOT.parts, LOCAL.parts, (ROOT / "target").parts
     kept = set()
     for path in found:
         path = Path(path) if os.path.isabs(path) else ROOT / path
         if "__pycache__" in path.parts:  # bytecode caches vary; their sources are dependencies already
             continue
-        # A probe can name thousands of files. Resolve each once for all three containment checks.
+        # A probe can name thousands of files. Compare whole components after resolving each path
+        # to avoid walking its ancestors three times. Keep native drive and case rules on Windows.
         try:
             resolved = path.resolve()
-            relative = resolved.relative_to(ROOT)
+            if os.name == "posix":
+                parts = resolved.parts
+                if parts[:len(root)] != root or parts[:len(local)] == local or parts[:len(target)] == target:
+                    continue
+                relative = "/".join(parts[len(root):])
+            else:
+                relative = resolved.relative_to(ROOT).as_posix()
+                if resolved.is_relative_to(LOCAL) or resolved.is_relative_to(ROOT / "target"):
+                    continue
         except (ValueError, OSError):
             continue
-        if not resolved.is_relative_to(LOCAL) and not resolved.is_relative_to(ROOT / "target") and path.is_file():
-            kept.add(relative.as_posix())
+        if path.is_file():
+            kept.add(relative)
     unique = []
     for artifact in artifacts:
         if artifact not in unique:
