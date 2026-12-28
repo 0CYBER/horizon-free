@@ -4,7 +4,7 @@ name: published-mods
 # the two APIs' surfaces, where a change with a note passes: this shows what it does to real mods. It is not part of
 # `verify`, so a break that is meant can still merge. Mods broken before the change never fail it.
 # The compile step runs only for crates native mods compile. The mods and the crates they need are other people's code,
-# and those crates' build scripts and macros run: nothing they could have written is kept. The one cache holds the
+# and those crates' build scripts and macros run: nothing they could have written is kept. Its cache holds the
 # downloaded mods, is saved before anything compiles and is checked by hash again when it is read. The compile step
 # runs last, with none of the job's environment, and the job has no secrets.
 on:
@@ -19,9 +19,14 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Cargo.lock'
+      - 'tools/ci/patch_impact.py'
+      - 'crates/horizon-platform/examples/patch_impact.rs'
       - 'crates/horizon-core/**'
       - 'crates/horizon-mod-api/**'
       - 'crates/horizon-mod-api-gen/**'
+      - 'crates/horizon-mod-source/**'
+      - 'crates/horizon-game-discovery/**'
       - 'crates/horizon-mod-api-macros/**'
       - 'crates/horizon-mod-runtime/**'
       - 'crates/horizon-mod-vocab/**'
@@ -45,8 +50,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - id: scope
+        env:
+          BASE: ${{ github.event.before || 'HEAD^1' }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push ]] || ! git diff --quiet HEAD^1 HEAD -- \
+          # A multi-commit push can put BASE outside this shallow checkout.
+          # A missing base runs the compile, just like a matching change.
+          if ! git diff --quiet "$BASE" HEAD -- Cargo.lock \
             crates/horizon-{core,mod-api,mod-api-gen,mod-api-macros,mod-runtime,mod-vocab} \
             'tools/ci/published*mods.*' .github/workflows/published-mods.yml; then
             echo "compile=true" >> "$GITHUB_OUTPUT"
@@ -66,7 +75,7 @@ jobs:
         if: steps.scope.outputs.compile
         run: python3 tools/ci/published_mods.py --download-only
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.mods.outputs.cache-hit != 'true'
+        if: steps.scope.outputs.compile && github.ref == 'refs/heads/main' && steps.mods.outputs.cache-hit != 'true'
         with:
           path: target/published-mods/packages
           key: ${{ steps.mods.outputs.cache-primary-key }}
@@ -76,7 +85,6 @@ jobs:
 
   patch-impact:
     name: published native patch impact (advisory)
-    if: github.event_name == 'pull_request'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     continue-on-error: true
@@ -88,5 +96,38 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
         with:
           toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: patch-impact
+          save-if: ${{ github.event_name == 'push' }}
+      - name: Check whether any indexed function or module file changed
+        if: github.event_name == 'pull_request'
+        id: scope
+        run: python3 -m tools.ci.patch_impact --scope
+      # Main refreshes the cache at most once a day per indexer. A PR can
+      # fill its own misses, but never saves a cache for other runs.
+      - id: snapshot
+        if: github.event_name == 'push' || steps.scope.outputs.compare
+        env:
+          INDEXER: ${{ hashFiles('Cargo.lock', 'crates/horizon-core/src/version.rs', 'crates/horizon-mod-api-gen/**', 'crates/horizon-mod-source/**', 'crates/horizon-game-discovery/**', 'crates/horizon-platform/examples/patch_impact.rs', 'tools/ci/patch_impact.py') }}
+        run: |
+          echo "prefix=patch-impact-$INDEXER-" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.snapshot.outputs.prefix
+        id: patches
+        with:
+          path: ${{ runner.temp }}/patch-impact/cache
+          key: ${{ steps.snapshot.outputs.prefix }}${{ steps.snapshot.outputs.day }}
+          restore-keys: ${{ steps.snapshot.outputs.prefix }}
       - name: Compare patch targets with the base and each mod's pin
-        run: python3 -m tools.ci.patch_impact
+        if: steps.scope.outputs.compare
+        run: python3 -m tools.ci.patch_impact --compare
+      - name: Refresh pinned sources and packages for pull requests
+        if: github.event_name == 'push' && steps.patches.outputs.cache-hit != 'true'
+        run: python3 -m tools.ci.patch_impact --warm
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.patches.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/patch-impact/cache
+          key: ${{ steps.patches.outputs.cache-primary-key }}
