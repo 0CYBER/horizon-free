@@ -284,6 +284,7 @@ fn routing_actor() {
     if std::env::var("ROUTING_MODE").as_deref() == Ok("launcher") {
         let mut game = Command::new(root.join("install/actor"));
         game.args(["--exact", "run_leases::tests::routing_actor"])
+            // reexec_include_ignored: skip, the engine reads these words in pairs.
             .env("ROUTING_MODE", "game")
             .current_dir(root.join("instances/player"));
         let mut game = crate::launch::wrap(game, &crate::launch::Launch::default()).unwrap();

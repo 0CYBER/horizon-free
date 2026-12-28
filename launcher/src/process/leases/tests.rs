@@ -53,6 +53,7 @@ fn child_keeps_gate_and_tree_after_creator_closes_its_copies() {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args([
+            "--include-ignored",
             "--exact",
             "process::leases::tests::bridge_actor",
             "--nocapture",
