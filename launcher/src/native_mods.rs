@@ -797,7 +797,8 @@ fn across_targets(
 #[cfg(test)]
 mod across_target_tests {
     use super::*;
-    use horizon_platform::mod_package::{manifest::Manifest, selection::SelectedPackage, Package};
+    use horizon_platform::mod_package::manifest::{Dependency, Manifest, Side};
+    use horizon_platform::mod_package::{selection::SelectedPackage, Package};
 
     fn manifest(id: &str, native: bool) -> Manifest {
         let header = format!(
@@ -818,31 +819,38 @@ mod across_target_tests {
         .unwrap()
     }
 
-    #[test]
-    fn a_failed_patch_leaves_its_wasm_dependents_out_of_the_retry() {
-        use horizon_platform::mod_package::manifest::{Dependency, Side};
-        let broken = manifest("broken", true);
-        let mut map = manifest("map", false);
-        map.dependencies.insert(
-            "broken".into(),
-            Dependency::Version(semver::VersionReq::STAR),
-        );
+    fn add_dependency(owner: &mut Manifest, id: &str) {
+        owner
+            .dependencies
+            .insert(id.into(), Dependency::Version(semver::VersionReq::STAR));
+    }
+
+    fn pins_requiring_map() -> Manifest {
         let mut pins = manifest("pins", true);
-        pins.dependencies
-            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
-        let other = manifest("other", true);
-        let mut textures = manifest("textures", false);
-        textures.wasm = None;
-        textures.dependencies.insert(
-            "broken".into(),
-            Dependency::Version(semver::VersionReq::STAR),
-        );
-        let all = [&broken, &map, &pins, &other, &textures];
-        let failed = LeftOut {
+        add_dependency(&mut pins, "map");
+        pins
+    }
+
+    fn failed_patch() -> LeftOut {
+        LeftOut {
             id: "broken".into(),
             version: "1".into(),
             why: Why::DidNotBuild(None),
-        };
+        }
+    }
+
+    #[test]
+    fn a_failed_patch_leaves_its_wasm_dependents_out_of_the_retry() {
+        let broken = manifest("broken", true);
+        let mut map = manifest("map", false);
+        add_dependency(&mut map, "broken");
+        let pins = pins_requiring_map();
+        let other = manifest("other", true);
+        let mut textures = manifest("textures", false);
+        textures.wasm = None;
+        add_dependency(&mut textures, "broken");
+        let all = [&broken, &map, &pins, &other, &textures];
+        let failed = failed_patch();
         let out = isolate::affected(&[failed], &all, Side::Client);
         let kept: Vec<_> = all
             .into_iter()
@@ -855,16 +863,9 @@ mod across_target_tests {
 
     #[test]
     fn a_new_wasm_requirement_stops_the_retry_before_it_can_drop_another_mod() {
-        use horizon_platform::mod_package::manifest::{Dependency, Side};
         let mut map = manifest("map", false);
-        let mut pins = manifest("pins", true);
-        pins.dependencies
-            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
-        let broken = LeftOut {
-            id: "broken".into(),
-            version: "1".into(),
-            why: Why::DidNotBuild(None),
-        };
+        let pins = pins_requiring_map();
+        let broken = failed_patch();
         let observed = isolate::Requirements::default();
         let attempt = |map: &Manifest| {
             observed.check([map].into_iter())?;
@@ -875,30 +876,17 @@ mod across_target_tests {
             ))
         };
         assert_eq!(attempt(&map).unwrap(), std::slice::from_ref(&broken));
-        map.dependencies.insert(
-            "broken".into(),
-            Dependency::Version(semver::VersionReq::STAR),
-        );
+        add_dependency(&mut map, "broken");
         assert!(attempt(&map).is_err());
     }
 
     #[test]
     fn changing_a_wasm_requirement_cannot_reuse_a_build_with_the_wrong_patches() {
-        use horizon_platform::mod_package::manifest::{Dependency, Side};
         let mut map = manifest("map", false);
-        let mut pins = manifest("pins", true);
-        pins.dependencies
-            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
-        let failed = LeftOut {
-            id: "broken".into(),
-            version: "1".into(),
-            why: Why::DidNotBuild(None),
-        };
+        let pins = pins_requiring_map();
+        let failed = failed_patch();
         let before = isolate::cross_target_key(&[&map, &pins], Side::Client);
-        map.dependencies.insert(
-            "broken".into(),
-            Dependency::Version(semver::VersionReq::STAR),
-        );
+        add_dependency(&mut map, "broken");
         let after = isolate::cross_target_key(&[&map, &pins], Side::Client);
         let gone = isolate::affected(&[failed], &[&map, &pins], Side::Client);
         assert!(gone.iter().any(|m| m.id == "pins"));
