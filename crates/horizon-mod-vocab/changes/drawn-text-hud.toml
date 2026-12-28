@@ -1,0 +1,2 @@
+ids = ["type:DrawnTextKind"]
+why = "drawn_text now also covers the action bar, title, subtitle and boss bar names (DrawnTextKind::ActionBar, Title, Subtitle, BossBarName), so a client mod can rewrite them as drawn (horizon-rust/horizon#30323). Additive: DrawnTextKind is non_exhaustive and nothing changes without a listener."

@@ -32,7 +32,9 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let draws = self.titles.overlay_message(w, h, partial, font, background);
+        let replaced = self.replaced_overlay_message();
+        let titles = replaced.as_ref().unwrap_or(&self.titles);
+        let draws = titles.overlay_message(w, h, partial, font, background);
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// `Hud.extractTitle`.
@@ -41,8 +43,50 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let draws = self.titles.title(w, h, partial, font, background);
+        let replaced = self.replaced_title();
+        let titles = replaced.as_ref().unwrap_or(&self.titles);
+        let draws = titles.title(w, h, partial, font, background);
         hud_layout::paint(batch, &self.gui.atlas, &draws);
+    }
+    /// The action bar as `drawn_text` listeners have it drawn, while it shows and one listens.
+    fn replaced_overlay_message(&self) -> Option<Titles> {
+        let shown = self.titles.overlay_time > 0;
+        let message = self.titles.overlay.as_ref().filter(|_| shown)?;
+        if !mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            return None;
+        }
+        let mut titles = self.titles.clone();
+        titles.overlay = self.replaced_line(mod_api::DrawnTextKind::ActionBar, message);
+        Some(titles)
+    }
+    /// The title and subtitle as `drawn_text` listeners have them drawn, while they show and one
+    /// listens.
+    fn replaced_title(&self) -> Option<Titles> {
+        let shown = self.titles.time > 0;
+        let title = self.titles.title.as_ref().filter(|_| shown)?;
+        if !mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            return None;
+        }
+        let mut titles = self.titles.clone();
+        // `Titles::title` draws the subtitle only under a title, so an emptied title stays.
+        let replaced = self.replaced_line(mod_api::DrawnTextKind::Title, title);
+        titles.title = Some(replaced.unwrap_or_else(|| Text::literal("")));
+        titles.subtitle = self
+            .titles
+            .subtitle
+            .as_ref()
+            .and_then(|s| self.replaced_line(mod_api::DrawnTextKind::Subtitle, s));
+        Some(titles)
+    }
+    /// `text` after the `drawn_text` listeners, or `None` when they emptied it: then nothing is
+    /// drawn, not even the backdrop.
+    fn replaced_line(&self, kind: mod_api::DrawnTextKind, text: &Text) -> Option<Text> {
+        let stock = text.resolve_legacy();
+        let mut drawn = stock.clone();
+        self.drawn_text(kind, &mut drawn);
+        // An answer of legacy codes alone draws nothing, so resolve them before asking.
+        let drawn = drawn.resolve_legacy();
+        (!drawn.is_empty() || stock.is_empty()).then_some(drawn)
     }
     /// `Hud.extractSavingIndicator`, under the screens: the option, then the
     /// fading "Saving world" text.

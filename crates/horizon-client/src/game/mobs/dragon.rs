@@ -4256,7 +4256,13 @@ impl Game<'_> {
     /// The boss bars' draws on a `w` x `h` GUI.
     pub(super) fn boss_bar_draws(&self, w: i32, h: i32) -> Vec<hud_layout::GuiDraw> {
         let now = horizon_client::boss_overlay::now_millis();
-        let bars = self.boss_overlay.bars(now);
+        let mut bars = self.boss_overlay.bars(now);
+        if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            for bar in &mut bars {
+                bar.name = bar.name.resolve_legacy();
+                self.drawn_text(mod_api::DrawnTextKind::BossBarName, &mut bar.name);
+            }
+        }
         // NeoForge's `CustomizeGuiOverlayEvent.BossEventProgress`, asked per
         // bar only while a mod listens.
         let customized = mod_api::__private::listened(mod_api::HookId::CustomizeBossEventProgress);
