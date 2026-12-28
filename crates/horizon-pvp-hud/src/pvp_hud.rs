@@ -139,7 +139,10 @@ pub fn durability(damage: u32, max: u32, mode: Durability) -> Option<String> {
     let left = max.saturating_sub(damage);
     Some(match mode {
         Durability::Number => left.to_string(),
-        Durability::Percent => format!("{}%", (left * 100 + max / 2) / max),
+        Durability::Percent => {
+            let (left, max) = (u64::from(left), u64::from(max));
+            format!("{}%", (left * 100 + max / 2) / max)
+        }
     })
 }
 /// The colour of a durability text: `ItemStack.getBarColor`'s hue, green full to red empty.
@@ -197,7 +200,7 @@ impl Combo {
         };
         if confirmed {
             self.target = None;
-            self.count += 1;
+            self.count = self.count(now) + 1;
             self.last_hit = now;
         }
     }
@@ -555,6 +558,11 @@ mod tests {
             durability(528, 528, Durability::Number).as_deref(),
             Some("0")
         );
+        // The most uses a server can give an item.
+        assert_eq!(
+            durability(0, i32::MAX as u32, Durability::Percent).as_deref(),
+            Some("100%")
+        );
         assert_eq!(
             durability(0, 0, Durability::Number),
             None,
@@ -609,6 +617,9 @@ mod tests {
         c.attacked(7, 8.5);
         c.hurt(7, Some(false), 8.6);
         assert_eq!(c.count(8.7), 1);
+        // Hits more than 3 s apart start over, also when nothing asked for the count between them.
+        c.hurt(7, Some(true), 20.0);
+        assert_eq!(c.count(20.0), 1);
     }
 
     #[test]
