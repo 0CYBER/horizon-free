@@ -40,8 +40,18 @@ def main():
     for binary in args.binaries:
         result = subprocess.run([readelf, "--wide", "--version-info", "--", binary], text=True, capture_output=True,
                                 env={**os.environ, "LC_ALL": "C"})
-        if result.returncode:
+        # readelf exits 0 on a truncated ELF while reporting the damage on
+        # stderr and printing no version needs, which would read as "fits".
+        # Any diagnostic, or output with no recognizable version report, is
+        # a corrupt artifact, not a passing baseline.
+        recognized = any(line.startswith("Version ") or
+                         line.startswith("No version information")
+                         for line in result.stdout.splitlines())
+        if result.returncode or result.stderr.strip() or not recognized:
             print(result.stderr, file=sys.stderr, end="")
+            if not result.stderr.strip():
+                print(f"{binary}: readelf produced no version report; "
+                      "the artifact is not a readable ELF", file=sys.stderr)
             failed = True
             continue
         incompatible = incompatible_versions(result.stdout)

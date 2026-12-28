@@ -50,6 +50,34 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertIn("glibc 2.35 (Ubuntu 22.04)", errors.getvalue())
         self.assertNotIn("client:", errors.getvalue())
 
+    def test_truncated_elf_is_not_a_passing_baseline(self):
+        # readelf exits 0 on a truncated ELF, errors on stderr, and prints
+        # no version needs; that must not read as fitting the floor.
+        result = subprocess.CompletedProcess(
+            [], 0, "", "readelf: Error: Reading 1984 bytes extends past end of file\n")
+        errors = io.StringIO()
+        with mock.patch("sys.argv", ["check_glibc.py", "truncated"]), \
+                mock.patch.object(check_glibc.shutil, "which", return_value="readelf"), \
+                mock.patch.object(check_glibc.subprocess, "run", return_value=result), \
+                contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(errors):
+            self.assertEqual(check_glibc.main(), 1)
+        self.assertIn("extends past end of file", errors.getvalue())
+        self.assertNotIn("fit Ubuntu", out.getvalue())
+
+    def test_missing_version_report_is_not_a_passing_baseline(self):
+        for stdout in ["", "unexpected readelf output\n"]:
+            with self.subTest(stdout=stdout):
+                result = subprocess.CompletedProcess([], 0, stdout, "")
+                errors = io.StringIO()
+                with mock.patch("sys.argv", ["check_glibc.py", "odd"]), \
+                        mock.patch.object(check_glibc.shutil, "which", return_value="readelf"), \
+                        mock.patch.object(check_glibc.subprocess, "run", return_value=result), \
+                        contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(errors):
+                    self.assertEqual(check_glibc.main(), 1)
+                self.assertIn("odd: readelf produced no version report", errors.getvalue())
+
     def test_unreadable_elf_is_not_a_passing_baseline(self):
         result = subprocess.CompletedProcess([], 1, "", "readelf: not an ELF file\n")
         errors = io.StringIO()
