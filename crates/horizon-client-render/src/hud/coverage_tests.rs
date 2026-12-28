@@ -770,6 +770,66 @@ void main() {
 }
 
 #[test]
+fn pack_text_global_initializers_see_each_glyph_vertex_uv() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(mut gpu) = Gpu::new() else { return };
+    let (dir, _) = crate::font::marker_font_atlas(true);
+    write_gui_fixture_shader(
+        dir.path(),
+        "text",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         in vec3 Position; in vec2 UV0;\n\
+         out vec2 fromGlobal; out vec2 fromMain;\n\
+         vec2 glyphUV = UV0;\n\
+         vec2 shiftedUV = glyphUV + vec2(0.25);\n\
+         void main() {\n\
+             gl_Position = ProjMat * vec4(Position, 1.0);\n\
+             fromGlobal = shiftedUV;\n\
+             fromMain = UV0 + vec2(0.25);\n\
+         }\n",
+        "#version 330\n\
+         in vec2 fromGlobal; in vec2 fromMain; out vec4 fragColor;\n\
+         vec2 pixel = gl_FragCoord.xy;\n\
+         void main() {\n\
+             bool matchesUV = distance(fromGlobal, fromMain) < 0.0001;\n\
+             fragColor = vec4(pixel * 64.0 / 255.0, matchesUV ? 1.0 : 0.0, 1);\n\
+         }\n",
+    );
+    let root = crate::resource_source::ResourceSource::directory(dir.path().to_owned());
+    let atlas = HudAtlas::build_over(&root, &Default::default()).unwrap();
+    gpu.hud.set_text_shaders(&gpu.device, &atlas.text_shaders);
+    assert!(gpu.hud.pack_text.is_some());
+    let mut batch = HudBatch::scratch([4, 2]);
+    batch.text_styled(
+        &atlas,
+        &crate::font::marker_text("one"),
+        0.0,
+        -5.0,
+        u32::MAX,
+        false,
+    );
+    gpu.hud
+        .font_pages()
+        .unwrap()
+        .upload(&gpu.device, &gpu.queue);
+    gpu.prepare(&batch);
+    let (pixels, _) = gpu.draw(&batch, 0.0, 0.0, true);
+    let clear = [0; 4];
+    // Red and green hold the global's `gl_FragCoord` in 64ths of a pixel, blue the UV match. GL
+    // counts pixel centres from the bottom left, so the top row of the 4x2 target is y = 1.5.
+    let at = |x: f32, y: f32| [(x * 64.0) as u8, (y * 64.0) as u8, 255, 255];
+    assert_eq!(
+        pixels.as_chunks::<4>().0,
+        [
+            [at(0.5, 1.5), at(1.5, 1.5), clear, clear],
+            [at(0.5, 0.5), at(1.5, 0.5), clear, clear],
+        ]
+        .concat(),
+    );
+}
+
+#[test]
 fn translated_gui_text_uses_each_fonts_page_and_stock_needs_no_page() {
     let _gpu = crate::gfx::test_gpu::lock();
     let Some(mut gpu) = Gpu::new() else { return };

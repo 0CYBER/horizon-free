@@ -15,6 +15,7 @@ mod length_array_sizes;
 mod local_constants;
 mod mip_reads;
 mod naga_glsl_atomics;
+mod naga_glsl_global_initializers;
 mod naga_glsl_hidden_types;
 mod naga_glsl_overloads;
 mod naga_glsl_precision_members;

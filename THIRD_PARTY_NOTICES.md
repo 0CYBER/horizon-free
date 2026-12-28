@@ -120,6 +120,8 @@ The GLSL frontend also resets the common type for each comma-separated declarato
 variable's array specifier does not change later variables.
 It reads a name as a type only while no variable of that name is in scope, so
 `faceData faceData = ...; faceData.light` reads the variable's member.
+A global whose initializer is not a constant (`vec2 a = fract(UV0);`) is set in the entry point
+before `main` runs, where the initializer was dropped without an error.
 
 The HLSL backend also avoids emitting a duplicate `SV_GroupIndex` parameter and call argument in
 nested mesh/task shader wrappers when the entry point already declares `@builtin(local_invocation_index)`.

@@ -256,7 +256,18 @@ impl ParsingContext<'_> {
             } else if ctx.external {
                 decl_initializer =
                     init.and_then(|expr| ctx.ctx.lift_up_const_expression(expr).ok());
-                late_initializer = None;
+                // Horizon: a global's initializer that is no constant (`vec2 a = fract(UV0);`)
+                // runs in the entry point, after the inputs are read and before `main`
+                // (`add_entry_point`), where it was dropped and the global read as zero.
+                late_initializer = match ctx.qualifiers.storage.0 {
+                    StorageQualifier::AddressSpace(AddressSpace::Function)
+                    | StorageQualifier::Output
+                        if decl_initializer.is_none() =>
+                    {
+                        init
+                    }
+                    _ => None,
+                };
             } else if let Some(init) = init {
                 // A loop runs a declaration again on each pass; a `const` keeps its value.
                 let is_const = ctx.qualifiers.storage.0 == StorageQualifier::Const;
