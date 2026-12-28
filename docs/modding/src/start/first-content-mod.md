@@ -7,8 +7,9 @@ You need Rust 1.95 or newer with Cargo and the Horizon launcher with an instance
 
 ## 1. Install the mod tool
 
-[Install `cargo horizon-mod` from Git or a local checkout](../tutorials/01-setup.md#1-install-the-tool)
-and check that it lists the available commands. Content mods need no SDK.
+[Install and check `cargo horizon-mod`](../tutorials/01-setup.md#1-install-the-tool).
+Use the source instructions unless a separate tool release has a prebuilt archive for your platform.
+Content mods need no SDK.
 
 ## 2. Make the project
 
