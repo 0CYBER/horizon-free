@@ -29,7 +29,7 @@ class WorldgenPresetPacksTest(unittest.TestCase):
 
     def test_mutation_self_test_catches_every_mutation(self):
         results = packs.self_test(ROOT)
-        self.assertEqual(len(results), 23)
+        self.assertEqual(len(results), 42)
         for name, caught in results:
             with self.subTest(mutation=name):
                 self.assertTrue(caught, "mutation not caught: " + name)

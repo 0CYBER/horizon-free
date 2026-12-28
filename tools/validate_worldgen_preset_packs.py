@@ -16,6 +16,8 @@ mutation (or any error on the pristine catalog) fails the run.
 """
 import argparse
 import json
+import math
+import re
 import shutil
 import sys
 import tempfile
@@ -73,8 +75,57 @@ def expected_files(name):
     }
 
 
+def reject_constant(token):
+    raise ValueError("invalid JSON number " + token)
+
+
+def is_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def resource_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", value)
+
+
+def record(value, **fields):
+    return (isinstance(value, dict) and value.keys() == fields.keys()
+            and all(check(value[key]) for key, check in fields.items()))
+
+
+def density(value):
+    """Only the inline density forms used by this catalog."""
+    if not isinstance(value, dict):
+        return is_number(value) or resource_id(value)
+    kind = value.get("type")
+    fields = {k: v for k, v in value.items() if k != "type"}
+    if kind in ("minecraft:add", "minecraft:sub", "minecraft:mul", "minecraft:min", "minecraft:max"):
+        return record(fields, left=density, right=density)
+    if kind in ("minecraft:abs", "minecraft:squeeze", "minecraft:blend_density"):
+        return record(fields, input=density)
+    if kind == "minecraft:interpolated":
+        return record(fields, input=density, cell_size_xz=is_positive, cell_size_y=is_positive)
+    if kind == "minecraft:lerp":
+        return record(fields, alpha=density, first=density, second=density)
+    if kind == "minecraft:gradient":
+        return (record(fields, axis=lambda a: a in ("x", "y", "z"), from_coordinate=is_int,
+                       to_coordinate=is_int, from_value=is_number, to_value=is_number)
+                and value["from_coordinate"] != value["to_coordinate"])
+    if kind == "minecraft:noise":
+        return record(fields, noise=resource_id, xz_scale=is_number, y_scale=is_number)
+    return kind == "minecraft:beardifier" and not fields
+
+
+def interval(value):
+    return is_number(value) or (isinstance(value, list) and len(value) == 2
+                                and all(map(is_number, value)) and value[0] <= value[1])
+
+
 def is_int(value):
     return type(value) is int
+
+
+def is_positive(value):
+    return is_int(value) and value >= 1
 
 
 def is_catalog_pack_format(value):
@@ -97,7 +148,7 @@ def check_settings(obj, where, errors):
     if not is_int(sea) or not -64 <= sea <= 320:
         errors.append(where + ": sea_level must be an int in [-64, 320], got " + repr(sea))
     noise = obj.get("noise")
-    if not isinstance(noise, dict) or not is_int(noise.get("min_y")) or not is_int(noise.get("height")):
+    if not record(noise, min_y=is_int, height=is_int):
         errors.append(where + ": noise must carry int min_y and height")
     else:
         if not -64 <= noise["min_y"] <= 320 or not 1 <= noise["height"] <= 384:
@@ -108,18 +159,25 @@ def check_settings(obj, where, errors):
             errors.append(where + ": noise min_y and height must be multiples of 16: " + repr(noise))
     for key in ("default_block", "default_fluid", "material_rule"):
         value = obj.get(key)
-        if not isinstance(value, str) or ":" not in value:
+        if not resource_id(value):
             errors.append(where + ": " + key + " must be a resource id, got " + repr(value))
     for key in ("disable_mob_generation", "legacy_random_source"):
         if key in obj and type(obj[key]) is not bool:
             errors.append(where + ": " + key + " must be a bool")
-    router = obj.get("noise_router")
-    if not isinstance(router, dict):
-        errors.append(where + ": noise_router must be an object, got " + repr(router))
-    else:
-        for key in ROUTER_REQUIRED:
-            if router.get(key) is None:
-                errors.append(where + ": noise_router is missing " + key)
+    aquifer_fields = ("barrier", "fluid_level_floodedness", "fluid_level_spread",
+                      "lava", "exclusion", "surface_level")
+    for key, fields in (("noise_router", ROUTER_REQUIRED), ("aquifers", aquifer_fields)):
+        if key in obj and not record(obj[key], **dict.fromkeys(fields, density)):
+            errors.append(where + ": invalid density fields in " + key)
+    debug = obj.get("debug_functions")
+    if not isinstance(debug, list) or not all(
+            record(entry, label=lambda s: isinstance(s, str), function=density) for entry in debug):
+        errors.append(where + ": invalid debug_functions")
+    targets = obj.get("spawn_target", [])
+    if not isinstance(targets, list) or not all(
+            isinstance(point, dict) and point and all(resource_id(k) and interval(v) for k, v in point.items())
+            for point in targets):
+        errors.append(where + ": invalid spawn_target")
 
 
 def check_preset(obj, pack, where, errors):
@@ -145,7 +203,8 @@ def check_preset(obj, pack, where, errors):
         if stem["type"] != dim_id:
             errors.append(at + ": stem type must be " + dim_id + ", got " + repr(stem["type"]))
         gen = stem["generator"]
-        if not isinstance(gen, dict) or gen.get("type") != "minecraft:noise":
+        if (not isinstance(gen, dict) or set(gen) != {"type", "settings", "biome_source"}
+                or gen["type"] != "minecraft:noise"):
             errors.append(at + ": generator must be minecraft:noise")
             continue
         if gen.get("settings") != settings:
@@ -158,6 +217,29 @@ def check_preset(obj, pack, where, errors):
             errors.append(at + ": biome_source must be " + repr(want_source) + ", got " + repr(source))
 
 
+def uniform(value):
+    return (record(value, type=lambda t: t == "minecraft:uniform",
+                   min_inclusive=is_number, max_exclusive=is_number)
+            and value["min_inclusive"] < value["max_exclusive"])
+
+
+def thickness(value):
+    return (record(value, type=lambda t: t == "minecraft:trapezoid", min=is_number, max=is_number, plateau=is_number)
+            and 0 <= value["plateau"] <= value["max"] - value["min"])
+
+
+def cave_count(value):
+    return (record(value, type=lambda t: t == "minecraft:very_biased_to_bottom",
+                   min_inclusive=is_int, max_inclusive=is_int)
+            and value["min_inclusive"] <= value["max_inclusive"])
+
+
+def canyon_shape(value):
+    return record(value, distance_factor=uniform, horizontal_radius_factor=uniform, thickness=thickness,
+                  vertical_radius_center_factor=is_number, vertical_radius_default_factor=is_number,
+                  width_smoothness=is_positive, y_scale=is_number)
+
+
 def check_carver(obj, stem_name, where, errors):
     if not isinstance(obj, dict):
         errors.append(where + ": not an object")
@@ -165,12 +247,20 @@ def check_carver(obj, stem_name, where, errors):
     if obj.get("type") != CARVER_TYPES[stem_name]:
         errors.append(where + ": type must be " + CARVER_TYPES[stem_name] +
                       ", got " + repr(obj.get("type")))
+    fields = {k: v for k, v in obj.items() if k not in ("type", "probability", "y")}
+    if stem_name == "canyon":
+        if not record(fields, shape=canyon_shape, vertical_rotation=uniform):
+            errors.append(where + ": invalid canyon fields")
+    elif not record(fields, count=cave_count, floor_level=uniform, horizontal_radius_multiplier=uniform,
+                    vertical_radius_multiplier=uniform, room_vertical_radius_multiplier=uniform,
+                    thickness=thickness, weird_thickness_bias=lambda b: type(b) is bool):
+        errors.append(where + ": invalid cave fields")
     probability = obj.get("probability")
     if type(probability) not in (int, float) or not 0 <= probability <= 1:
         errors.append(where + ": probability must be in [0, 1], got " + repr(probability))
     y = obj.get("y")
-    if not isinstance(y, dict):
-        errors.append(where + ": y must be an object, got " + repr(y))
+    if not isinstance(y, dict) or set(y) != {"type", "min_inclusive", "max_inclusive"}:
+        errors.append(where + ": invalid height provider " + repr(y))
         y = {}
     bounds = {}
     for side in ("min_inclusive", "max_inclusive"):
@@ -190,27 +280,29 @@ def validate_pack(pack_dir):
     name = pack_dir.name
     errors = []
     want_files = expected_files(name)
-    actual = {p.relative_to(pack_dir).as_posix() for p in pack_dir.rglob("*.json")}
-    if actual != want_files:
-        errors.append(name + ": JSON inventory mismatch, missing " +
-                      repr(sorted(want_files - actual)) + " extra " + repr(sorted(actual - want_files)))
+    allowed = want_files | {"README.md", "pack.mcmeta"}
+    actual = {p.relative_to(pack_dir).as_posix() for p in pack_dir.rglob("*")
+              if not p.is_dir() or p.is_symlink()}
+    if actual != allowed:
+        errors.append(name + ": file inventory mismatch, missing " +
+                      repr(sorted(allowed - actual)) + " extra " + repr(sorted(actual - allowed)))
     mcmeta_path = pack_dir / "pack.mcmeta"
     if not mcmeta_path.is_file():
         errors.append(name + ": missing pack.mcmeta")
     else:
         try:
-            mcmeta = json.loads(mcmeta_path.read_text())
-            if not isinstance(mcmeta, dict):
+            mcmeta = json.loads(mcmeta_path.read_text(), parse_constant=reject_constant)
+            if not isinstance(mcmeta, dict) or set(mcmeta) != {"pack"}:
                 errors.append(name + ": pack.mcmeta must be an object")
                 mcmeta = {}
             pack = mcmeta.get("pack")
-            if not isinstance(pack, dict):
+            if not isinstance(pack, dict) or set(pack) != {"min_format", "max_format", "description"}:
                 errors.append(name + ": pack.mcmeta must carry a pack object")
                 pack = {}
             for bound in ("min_format", "max_format"):
                 if not is_catalog_pack_format(pack.get(bound)):
                     errors.append(name + ": pack." + bound + " must be 121, got " + repr(pack.get(bound)))
-            if name not in str(pack.get("description", "")):
+            if not isinstance(pack.get("description"), str) or name not in pack["description"]:
                 errors.append(name + ": pack description must name the pack")
         except (OSError, ValueError) as exc:
             errors.append(name + ": unreadable pack.mcmeta: " + str(exc))
@@ -220,7 +312,7 @@ def validate_pack(pack_dir):
     for rel in sorted(want_files & actual):
         where = name + ": " + rel
         try:
-            obj = json.loads((pack_dir / rel).read_text())
+            obj = json.loads((pack_dir / rel).read_text(), parse_constant=reject_constant)
         except (OSError, ValueError) as exc:
             errors.append(where + ": invalid JSON: " + str(exc))
             continue
@@ -295,7 +387,28 @@ def self_test(root):
     def preset(pack):
         return "data/horizonwow/worldgen/world_preset/" + pack + ".json"
 
+    def extra_file(directory, relative):
+        path = directory / "data/minecraft" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"extra")
+
     mutations = [
+        ("extra_structure", "summit_peaks", lambda d: extra_file(d, "structure/evil.nbt")),
+        ("extra_function", "summit_peaks", lambda d: extra_file(d, "function/evil.mcfunction")),
+        ("settings_boolean_density", "summit_peaks",
+         lambda d: _mutate(d / settings("summit_peaks"), lambda o: o["noise_router"].update(temperature=False))),
+        ("settings_nested_density", "sky_garden",
+         lambda d: _mutate(d / settings("sky_garden"),
+                            lambda o: o["noise_router"]["final_density"].update(left=None))),
+        ("preset_extra_generator_key", "summit_peaks",
+         lambda d: _mutate(d / preset("summit_peaks"),
+                            lambda o: o["dimensions"]["minecraft:overworld"]["generator"].update(bogus_key=1))),
+        ("hollow_bad_shape", "hollow_depths",
+         lambda d: _mutate(d / "data/minecraft/worldgen/carver/canyon.json",
+                            lambda o: o["shape"].update(thickness=None))),
+        ("hollow_zero_smoothness", "hollow_depths",
+         lambda d: _mutate(d / "data/minecraft/worldgen/carver/canyon.json",
+                            lambda o: o["shape"].update(width_smoothness=0))),
         ("pack_mcmeta_format", "summit_peaks",
          lambda d: _mutate(d / "pack.mcmeta", lambda o: o["pack"].__setitem__("min_format", 99))),
         ("pack_mcmeta_float_format", "summit_peaks",
@@ -354,6 +467,26 @@ def self_test(root):
         ("invalid_json", "flooded_archipelago",
          lambda d: (d / settings("flooded_archipelago")).write_text("{not json")),
     ]
+    for label, change in (
+        ("nonfinite", {"spawn_target": float("nan")}), ("spawn_target", {"spawn_target": "bogus"}),
+        ("spawn_interval", {"spawn_target": [{"minecraft:overworld/ridges": [1, False]}]}),
+        ("aquifers", {"aquifers": None}), ("block_id", {"default_block": ":"}),
+        ("debug_functions", {"debug_functions": 12345}), ("debug_entry", {"debug_functions": [{}]}),
+    ):
+        mutations.append(("settings_" + label, "summit_peaks",
+                          lambda d, change=change: _mutate(d / settings("summit_peaks"), lambda o: o.update(change))))
+    for label, value in (
+        ("empty_cell", {"type": "minecraft:interpolated", "input": 0, "cell_size_xz": 0, "cell_size_y": 1}),
+        ("flat_gradient", {"type": "minecraft:gradient", "axis": "y", "from_coordinate": 0, "to_coordinate": 0,
+                           "from_value": 0, "to_value": 1}),
+    ):
+        mutations.append(("settings_" + label, "summit_peaks",
+                          lambda d, v=value: _mutate(d / settings("summit_peaks"),
+                                                     lambda o: o["noise_router"].update(temperature=v))))
+    for key, value in (("count", "lots"), ("thickness", None), ("bogus_key", 1)):
+        mutations.append(("hollow_" + key, "hollow_depths",
+                          lambda d, k=key, v=value: _mutate(d / "data/minecraft/worldgen/carver/cave.json",
+                                                            lambda o: o.update({k: v}))))
     results = []
     with tempfile.TemporaryDirectory() as tmp:
         for mut_name, pack, mutate in mutations:

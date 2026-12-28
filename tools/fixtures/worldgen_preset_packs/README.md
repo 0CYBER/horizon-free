@@ -22,7 +22,7 @@ records; their digests must be re-checked against a live generation
 run before any parity claim. No live-generation renders are claimed:
 this is static validation only.
 
-Validate the catalog (pristine pass plus the 17-mutation self-test):
+Validate the catalog (pristine pass plus the mutation self-test):
 
     python3 tools/validate_worldgen_preset_packs.py --self-test
 
