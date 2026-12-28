@@ -6362,7 +6362,7 @@ impl Game<'_> {
                     static_block_entities,
                     visible_static_block_entity_sections,
                     static_block_entity_stats,
-                ) = renderer.render_with_gpu_cache_options(
+                ) = renderer.render_with_gpu_cache_and_banners(
                     &scene,
                     visible
                         .iter()
@@ -6372,6 +6372,13 @@ impl Game<'_> {
                     r.block_entity_revision(),
                     section_revision,
                     &mut out,
+                    // Waving flags still need the moving-block eligibility checks.
+                    self.instances_blocks()
+                        .then_some(horizon_client::gfx::BannerDraws::new(
+                            &mut self.block_instances.borrow_mut(),
+                            &mut self.prepared_model_draws.borrow_mut(),
+                            &|blocks| r.reserve_block_instances(blocks, 1),
+                        )),
                 );
                 static_block_entity_stats.static_entities_drawn += still_skulls
                     .sections

@@ -10,6 +10,9 @@ use super::{
 use crate::{mesher::Vertex, render_slots};
 use bytemuck::Zeroable;
 
+mod banners;
+pub use banners::BannerDraws;
+
 /// [`PreparedModelDraw::generation`] of a run of blocks; its `slot` numbers the run.
 const RUN: u64 = u64::MAX;
 /// The models one frame can hold: a 49,152-byte uniform, more than the 16,384 bytes Vulkan
@@ -27,6 +30,8 @@ type Corner = [u32; 8];
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, Zeroable)]
 struct Instance {
+    /// For a flag, these seven words carry the sprite, pose and mesh,
+    /// tint and light instead (see [`BannerDraws`]).
     origin: [f32; 3],
     mesh: u32,
     /// Six packed face lights, or a beam section's vertical span, scale and colour.
@@ -50,6 +55,8 @@ pub struct BlockInstances {
     runs: Vec<Run>,
     /// All the world's beacons have the same sprite and animation time.
     beam: Option<u32>,
+    /// A larger instance buffer, secured before replacing any vertices.
+    pub(super) replacement: Option<wgpu::Buffer>,
 }
 
 impl BlockInstances {
@@ -67,6 +74,7 @@ impl BlockInstances {
         self.instances.clear();
         self.runs.clear();
         self.beam = None;
+        self.replacement = None;
     }
 
     /// The frame's mesh of the model `key` names, made by `model` the first time: its vertices at
@@ -233,6 +241,16 @@ pub(super) struct BlockDraws {
     runs: Vec<Run>,
 }
 
+impl super::Renderer {
+    /// Flags, beams and transient blocks share one instance buffer. A failed
+    /// growth must leave enough room to draw everything already staged.
+    pub fn reserve_block_instances(&self, staged: &mut BlockInstances, additional: usize) -> bool {
+        let current = self.block_draws.as_ref().map(|draws| &draws.instances);
+        let count = staged.instances.len().saturating_add(additional);
+        reserve_instances(&self.device, current, &mut staged.replacement, count)
+    }
+}
+
 impl BlockDraws {
     pub(super) fn new(
         device: &wgpu::Device,
@@ -240,6 +258,7 @@ impl BlockDraws {
         bindings: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         linear: bool,
+        reserved: Option<wgpu::Buffer>,
     ) -> Self {
         let mesh_bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Block instance meshes"),
@@ -316,7 +335,7 @@ impl BlockDraws {
             ),
             meshes,
             group,
-            instances: instance_buffer(device, 1024),
+            instances: reserved.unwrap_or_else(|| instance_buffer(device, 1024)),
             runs: Vec::new(),
         }
     }
@@ -335,17 +354,18 @@ impl BlockDraws {
         if staged.instances.is_empty() {
             return true;
         }
-        let bytes: &[u8] = bytemuck::cast_slice(&staged.instances);
-        if bytes.len() as u64 > self.instances.size() {
-            let count = staged.instances.len().next_power_of_two();
-            let made = frame_targets::made(device, frame_targets::Kind::Buffers, || {
-                instance_buffer(device, count)
-            });
-            let Some(buffer) = made else {
-                return false;
-            };
+        if !reserve_instances(
+            device,
+            Some(&self.instances),
+            &mut staged.replacement,
+            staged.instances.len(),
+        ) {
+            return false;
+        }
+        if let Some(buffer) = staged.replacement.take() {
             self.instances = buffer;
         }
+        let bytes: &[u8] = bytemuck::cast_slice(&staged.instances);
         uploads.buffer(encoder, &self.instances, 0, bytes);
         uploads.buffer(
             encoder,
@@ -391,6 +411,38 @@ impl BlockDraws {
     }
 }
 
+fn reserve_instances(
+    device: &wgpu::Device,
+    current: Option<&wgpu::Buffer>,
+    replacement: &mut Option<wgpu::Buffer>,
+    count: usize,
+) -> bool {
+    let stride = std::mem::size_of::<Instance>();
+    if replacement
+        .as_ref()
+        .or(current)
+        .is_some_and(|buffer| count as u64 <= buffer.size() / stride as u64)
+    {
+        return true;
+    }
+    let Some(room) = count.max(1024).checked_next_power_of_two() else {
+        return false;
+    };
+    if room
+        .checked_mul(stride)
+        .is_none_or(|n| n as u64 > device.limits().max_buffer_size)
+    {
+        return false;
+    }
+    let Some(buffer) = frame_targets::checked(device, frame_targets::Kind::Buffers, || {
+        instance_buffer(device, room)
+    }) else {
+        return false;
+    };
+    *replacement = Some(buffer);
+    true
+}
+
 fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Block instances"),
@@ -403,6 +455,29 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_growth_keeps_the_blocks_already_staged() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        let buffer = instance_buffer(&device, 2);
+        let mut next = None;
+        let room = |count, next: &mut Option<wgpu::Buffer>| {
+            reserve_instances(&device, Some(&buffer), next, count)
+        };
+        frame_targets::NO_ROOM.set(1);
+        assert!(room(2, &mut next));
+        assert!(!room(3, &mut next));
+        assert!(next.is_none());
+        assert!(room(2, &mut next));
+        assert!(room(3, &mut next));
+        let grown = next.clone().unwrap();
+        assert!(room(4, &mut next));
+        assert!(!room(usize::MAX, &mut next));
+        assert_eq!(next.as_ref(), Some(&grown));
+    }
 
     #[test]
     fn beam_sections_stay_in_order_between_block_runs() {
@@ -451,6 +526,47 @@ mod tests {
         assert_eq!(blocks.instances[2].data[0], 7 | (2055 << 16));
         blocks.clear();
         assert!(blocks.beam.is_none());
+    }
+
+    #[test]
+    fn flag_layers_share_a_pose_and_stop_before_the_uniform_is_full() {
+        let face = [
+            [0., 0., 0., 0., 0.],
+            [16., 0., 0., 1., 0.],
+            [16., 16., 0., 1., 1.],
+            [0., 16., 0., 0., 1.],
+        ];
+        let sprite = crate::hud::Rect {
+            u0: 0.,
+            v0: 0.,
+            u1: 1.,
+            v1: 1.,
+            w: 16,
+            h: 16,
+        };
+        let mut blocks = BlockInstances::default();
+        let mut draws = vec![];
+        // Leave one model slot and one pose slot.
+        blocks.meshes.resize((MESHES - 2) * VERTICES, [0; 8]);
+        let mut flags = BannerDraws::new(&mut blocks, &mut draws, &|blocks| {
+            blocks.instances.len() < 2
+        });
+        let pose = glam::Mat4::IDENTITY;
+        assert!(flags.pose(false, &[face], pose).is_none());
+        let first = flags.pose(false, &[face; 6], pose).unwrap();
+        assert!(flags.layer(4, first, sprite, 0xffffffff, 240));
+        assert!(flags.layer(4, first, sprite, 0xff010203, 240));
+        assert!(flags.pose(true, &[face; 6], pose).is_none());
+        for _ in 1..12 {
+            assert_ne!(flags.pose(false, &[face; 6], pose).unwrap(), first);
+        }
+        assert!(flags.pose(false, &[face; 6], pose).is_none());
+        assert!(!flags.layer(4, first, sprite, 0xff010204, 240));
+        assert_eq!(blocks.meshes.len(), MESHES * VERTICES);
+        assert_eq!(draws.len(), 1);
+        assert_eq!(draws[0].cpu_vertices, 4);
+        assert_eq!(blocks.instances[0].mesh, blocks.instances[1].mesh);
+        assert_eq!(blocks.instances[1].data, [1f32.to_bits(), 0xff010203, 240]);
     }
 
     /// Blocks join one run until vertices of the entity stream come between them, which keeps

@@ -298,7 +298,7 @@ pub mod entity_pixel_test;
 mod fluid;
 mod prepared_model;
 mod still_skulls;
-pub use block_instances::BlockInstances;
+pub use block_instances::{BannerDraws, BlockInstances};
 #[cfg(feature = "test-support")]
 thread_local! {
     static FAIL_CLASSIC_PACK_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -10818,6 +10818,7 @@ impl Renderer {
                         &self.entity_bindings,
                         self.output.frame.format,
                         self.output.frame.linear_light,
+                        self.block_instances.replacement.take(),
                     )
                 });
         }

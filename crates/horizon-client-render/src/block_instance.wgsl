@@ -35,11 +35,36 @@ fn beacon_vertex(corner: u32, origin: vec3<f32>, mesh: u32, data: vec3<u32>) -> 
     return out;
 }
 
+// One matrix per waving flag across all its pattern layers. The model
+// holds positions and UVs before animation and a face normal (b.yzw).
+fn flag_vertex(corner: u32, rect: vec3<f32>, key: u32, data: vec3<u32>) -> Out {
+    let at = ((key & 65535u) + corner) * 2u;
+    let a = bitcast<vec4<f32>>(block_meshes[at]);
+    let b = bitcast<vec4<f32>>(block_meshes[at + 1u]);
+    let p = ((key >> 16u) & 0x3fffu) * 2u;
+    let pose = mat4x4<f32>(bitcast<vec4<f32>>(block_meshes[p]),
+        bitcast<vec4<f32>>(block_meshes[p + 1u]), bitcast<vec4<f32>>(block_meshes[p + 2u]),
+        bitcast<vec4<f32>>(block_meshes[p + 3u]));
+    let position = (pose * vec4(a.xyz, 1.0)).xyz;
+    let n = normalize((pose * vec4(b.yzw, 0.0)).xyz);
+    // Match the ordinary flag's signed bytes. GLSL 330 lacks packSnorm4x8.
+    let bytes = vec3<u32>(vec3<i32>(sign(n) * floor(abs(n) * 127.0 + 0.5))) & vec3(255u);
+    let normal = unpack4x8snorm(bytes.x | (bytes.y << 8u) | (bytes.z << 16u)).xyz;
+    let uv = rect.xy + vec2(rect.z, bitcast<f32>(data.x)) * vec2(a.w, b.x);
+    let light = vec4(data.z & 255u, (data.z >> 8u) & 255u, 0u, 0u);
+    var out = entity_vertex(position, uv, 0u, unorm8x4(data.y), light, vec4(normal, 1.0));
+    out.uv_glint = vec4(uv, 0.0, 0.0);
+    return out;
+}
+
 @vertex fn vs_block_instance(@builtin(vertex_index) corner: u32,
     @location(0) origin: vec3<f32>, @location(1) mesh: u32,
     @location(2) lights: vec3<u32>) -> Out {
     if (mesh & 0x80000000u) != 0u {
         return beacon_vertex(corner, origin, mesh & 0x7fffffffu, lights);
+    }
+    if (mesh & 0x40000000u) != 0u {
+        return flag_vertex(corner, origin, mesh, lights);
     }
     let at = (mesh * 24u + corner) * 2u;
     let a = block_meshes[at];
