@@ -8,13 +8,14 @@ packs both run vanilla, which calibrates what 26.3 itself changed), force
 loads the same chunks, saves, and compares the saved chunks block by block.
 Prints how many blocks differ, the most common (26.2 -> 26.3) pairs and
 which heights they are at. The server logs are checked for data pack and
-registry errors: a pack 26.3 refuses fails the run.
+registry errors, also those of the generation: a pack 26.3 refuses fails the
+run. So does a chunk that isn't fully generated, or nothing to compare.
 
 Jars: `.local/vanilla-26.2/server.jar` and `.local/minecraft/26.3/jars/server.jar`
 (the bundler jars the player downloaded). Needs Java 25 on PATH or JAVA_HOME.
 
 usage: datapack_upgrade_fidelity.py [--old-pack P --new-pack Q] [--seed N]
-           [--site X,Z]... [--radius R] [--status full|carvers] [--keep DIR]
+           [--site X,Z]... [--radius R] [--keep DIR]
 """
 import argparse
 import collections
@@ -63,9 +64,7 @@ def run_server(version, folder, seed, pack, chunks):
     server = Server([java(), "-Xmx2G", "-jar", JARS[version], "nogui"], folder, f"server-{version}")
     try:
         server.wait_for(r"Done \(", timeout=1800)
-        problems = [l for l in server.lines if ERRORS.search(l)]
-        if pack and not any(pack.name in l for l in server.lines):
-            problems.append(f"{version}: the pack {pack.name} was not mentioned in the log (not loaded?)")
+        mentioned = not pack or any(pack.name in l for l in server.lines)
         # One forceload per chunk: a rectangle over several sites would pass
         # the command's 256-chunk limit and load nothing.
         for x, z in chunks:
@@ -81,18 +80,23 @@ def run_server(version, folder, seed, pack, chunks):
             server.wait_for(rf"\[Server\] poll {poll}$", timeout=1800)
             if not any(l.endswith("[Server] unloaded") for l in server.lines[start:]):
                 break
-            # Polls are cheap, but each adds lines to the kept log.
-            del server.lines[start:]
+            # Polls are cheap, but each adds lines to the kept log. An error among them stays.
+            # The lock is the one the server's output is added under.
+            with server.output:
+                server.lines[start:] = [l for l in server.lines[start:] if ERRORS.search(l)]
             time.sleep(5)
         server.console("save-all flush")
         server.wait_for(r"Saved the game", timeout=600)
     finally:
         server.stop()
+    problems = [l for l in server.lines if ERRORS.search(l)]
+    if not mentioned:
+        problems.append(f"{version}: the pack {pack.name} was not mentioned in the log (not loaded?)")
     return problems
 
 
 def blocks(world, chunks):
-    """{(cx, cz): {y: [state per x,z]}} of the saved world."""
+    """{(cx, cz): {y: [state per x,z]}} of the chunks the saved world has in full."""
     regions = {}
     out = {}
     for cx, cz in chunks:
@@ -106,10 +110,14 @@ def blocks(world, chunks):
         chunk = regions[(rx, rz)].get((cx & 31, cz & 31))
         if chunk is None:
             continue
-        status = chunk.get("Status", "")
-        column = {}
+        if chunk.get("Status") != "minecraft:full":
+            continue  # Force loaded, so it should be: counted as missing.
+        column, seen = {}, set()
         for section in chunk.get("sections", []):
             sy = section["Y"][1] if isinstance(section["Y"], tuple) else section["Y"]
+            if sy in seen:
+                raise ValueError(f"{world}: chunk {cx},{cz} has the section {sy} twice")
+            seen.add(sy)
             states = section.get("block_states")
             if not states:
                 continue
@@ -129,7 +137,8 @@ def blocks(world, chunks):
                     else:
                         index = 0
                     row[xz] = palette[index]
-        out[(cx, cz)] = (status, column)
+        if column:
+            out[(cx, cz)] = column
     return out
 
 
@@ -159,6 +168,8 @@ def main():
     args = parser.parse_args()
     if bool(args.old_pack) != bool(args.new_pack):
         sys.exit("pass both packs or neither")
+    if args.radius < 0:
+        parser.error("--radius can't be negative: there would be no chunk to compare")
     sites = [tuple(map(int, s.split(","))) for s in (args.site or ["0,0", "40,-25"])]
     chunks = sorted({(x + dx, z + dz) for x, z in sites
                      for dx in range(-args.radius, args.radius + 1)
@@ -182,7 +193,7 @@ def main():
             if c not in old or c not in new:
                 missing += 1
                 continue
-            (s1, a), (s2, b) = old[c], new[c]
+            a, b = old[c], new[c]
             for y in sorted(set(a) | set(b)):
                 ra, rb = a.get(y, ["minecraft:air"] * 256), b.get(y, ["minecraft:air"] * 256)
                 for i in range(256):
