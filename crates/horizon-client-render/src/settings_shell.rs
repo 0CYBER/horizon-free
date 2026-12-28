@@ -1734,6 +1734,9 @@ pub(crate) trait Hosted {
     /// The clicks until it is set back are a controller's Left or Right: on a choice they step
     /// it, as the arrow keys do, rather than press it.
     fn clicks_step(&mut self, on: bool);
+    /// The clicks until it is set back are a touch press: slider presses grab
+    /// without the value jumping to the finger.
+    fn touch_relative_drag(&mut self, on: bool);
     /// `waiting`: the binding the host waits on.
     fn discard_draw(&mut self);
     fn draw_background(
@@ -1877,6 +1880,11 @@ pub(crate) struct Shell<S: Screen> {
     pub(crate) screen: S,
     scroll: ui::Scroll,
     dragging: Option<S::Row>,
+    /// A touch press is driving: slider presses grab without the value
+    /// jumping to the finger (menu touch, parts 9a/11b).
+    pub(crate) touch_relative_drag: bool,
+    /// How far the finger sat from the grabbed slider's position.
+    touch_grab: Option<f32>,
     focus: Option<Target<S::Page, S::Row>>,
     /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
     /// key to go on from: a controller presses with a click and moves its own focus, which would
@@ -1927,6 +1935,8 @@ impl<S: Screen + Default> Default for Shell<S> {
             screen: S::default(),
             scroll: ui::Scroll::default(),
             dragging: None,
+            touch_relative_drag: false,
+            touch_grab: None,
             focus: None,
             keyed: false,
             can_change_value: false,
@@ -2403,13 +2413,22 @@ impl<S: Screen> Shell<S> {
                 self.did(&outputs);
                 outputs
             }
-            Value::Slider { .. } => {
+            Value::Slider {
+                position: current, ..
+            } => {
                 self.can_change_value = true;
                 let Some(position) = track else {
                     return Vec::new();
                 };
                 self.dragging = Some(row.id);
-                self.screen.slide(s, row.id, position);
+                let target = if self.touch_relative_drag {
+                    self.touch_grab = Some(position - current);
+                    current
+                } else {
+                    self.touch_grab = None;
+                    position
+                };
+                self.screen.slide(s, row.id, target);
                 self.did(&[DRAGGED]);
                 vec![DRAGGED]
             }
@@ -2885,7 +2904,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                 return Vec::new();
             }
             if let Some(row) = self.dragging {
-                self.screen.slide(s, row, cols.slider_at(x));
+                let mut position = cols.slider_at(x);
+                if self.touch_relative_drag {
+                    position = (position - self.touch_grab.unwrap_or(0.0)).clamp(0.0, 1.0);
+                }
+                self.screen.slide(s, row, position);
                 self.did(&[DRAGGED]);
                 return vec![DRAGGED];
             }
@@ -2976,8 +2999,12 @@ impl<S: Screen + Default> Hosted for Shell<S> {
     fn clicks_step(&mut self, on: bool) {
         self.clicks_step = on;
     }
+    fn touch_relative_drag(&mut self, on: bool) {
+        self.touch_relative_drag = on;
+    }
     fn release(&mut self) -> Option<Vec<Output>> {
         self.scroll.release();
+        self.touch_grab = None;
         self.dragging.take()?;
         Some(self.screen.slider_released())
     }

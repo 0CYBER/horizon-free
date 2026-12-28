@@ -464,6 +464,7 @@ impl Game<'_> {
         });
         let mut ui = std::mem::take(&mut self.ui.options);
         ui.shift = self.modifiers.shift_key();
+        ui.touch_relative_drag = self.touch_menu.press_active;
         let events = ui.click(
             &mut self.settings,
             &self.gui.atlas,
@@ -484,6 +485,7 @@ impl Game<'_> {
             [r.config.width as i32, r.config.height as i32]
         });
         let mut ui = std::mem::take(&mut self.ui.options);
+        ui.touch_relative_drag = self.touch_menu.press_active;
         let events = ui.click(
             &mut self.settings,
             &self.gui.atlas,

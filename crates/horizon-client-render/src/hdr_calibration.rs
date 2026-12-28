@@ -85,6 +85,7 @@ pub struct Calibration {
     /// unless the player moved them.
     auto: [Option<f32>; 3],
     dragging: bool,
+    touch_grab: Option<f32>,
 }
 
 /// Height of the band of controls at the bottom with a hint of one line, in GUI pixels.
@@ -203,6 +204,7 @@ impl Calibration {
                 (g.hdr_paper_white == 0).then_some(paper_white),
             ],
             dragging: false,
+            touch_grab: None,
         }
     }
     fn current(&self) -> Step {
@@ -330,6 +332,7 @@ impl Calibration {
         cursor: (f32, f32),
         size: (f32, f32),
         drag: bool,
+        touch_relative: bool,
     ) -> Outcome {
         let l = self.layout(font, size);
         let (x, _, sw) = l.slider;
@@ -337,12 +340,24 @@ impl Calibration {
             if !self.dragging {
                 return Outcome::Nothing;
             }
-            self.set(ui::slider_value(x, sw, cursor.0));
+            let raw = ui::slider_value(x, sw, cursor.0);
+            if touch_relative {
+                self.set(raw - self.touch_grab.unwrap_or(0.0));
+            } else {
+                self.set(raw);
+            }
             return Outcome::Changed;
         }
         if over(cursor, l.slider) {
             self.dragging = true;
-            self.set(ui::slider_value(x, sw, cursor.0));
+            let raw = ui::slider_value(x, sw, cursor.0);
+            if touch_relative {
+                self.touch_grab = Some(raw - self.position());
+                self.set(self.position());
+            } else {
+                self.touch_grab = None;
+                self.set(raw);
+            }
             return Outcome::Changed;
         }
         if over(cursor, l.cancel) {
@@ -366,6 +381,7 @@ impl Calibration {
     }
     /// The slider let go: true if it was held (it clicks on release, as sliders do).
     pub fn release(&mut self) -> bool {
+        self.touch_grab = None;
         std::mem::take(&mut self.dragging)
     }
     /// Left and Right step the slider, Enter goes on, Escape cancels.

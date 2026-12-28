@@ -415,10 +415,23 @@ impl Game<'_> {
                 touch.phase,
                 winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
             );
-            // Play only in this part: menu touch is 9a/11b, so a finger in
-            // a menu marks touch active and otherwise does nothing.
-            if !self.pad_in_menu() && (release || !self.reload_overlay_shown()) {
-                self.play_touch(touch);
+            if self.pad_in_menu() {
+                if release || !self.reload_overlay_shown() {
+                    let overlay = self.reload_overlay_shown();
+                    self.menu_touch(event_loop, touch);
+                    // The overlay gate drops the synthetic release, so let
+                    // an options slider go here or it stays dragging.
+                    if release && overlay && self.screen == Screen::Options {
+                        let _ = self.options_mouse(false, false);
+                    }
+                }
+            } else {
+                // The menu closed under a finger: lift its press before
+                // play touch takes the event.
+                self.clear_menu_touch(event_loop);
+                if release || !self.reload_overlay_shown() {
+                    self.play_touch(touch);
+                }
             }
             self.settle_title_mode();
             return;
