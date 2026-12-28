@@ -238,6 +238,14 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Stands in for terrain that hides every entity: the occluder reads compiled sections
+    /// from a renderer, which a test has none of.
+    pub(in crate::game) static TERRAIN_HIDES: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 impl OcclusionHost for Game<'_> {
     fn entity_hidden_sync(
         &self,
@@ -245,6 +253,10 @@ impl OcclusionHost for Game<'_> {
         start: usize,
         bounds: Option<Aabb>,
     ) -> bool {
+        #[cfg(test)]
+        if TERRAIN_HIDES.get() {
+            return true;
+        }
         Game::entity_hidden_sync(self, vertices, start, bounds)
     }
     fn entity_hidden_sync_camera_bounds(&self, lo: glam::Vec3, hi: glam::Vec3) -> bool {
