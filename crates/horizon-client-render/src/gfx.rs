@@ -47,7 +47,7 @@ const TERRAIN_ATTRIBUTES: [wgpu::VertexAttribute; 5] =
     wgpu::vertex_attr_array![0=>Float32x3,1=>Uint16x2,2=>Uint16,4=>Uint8x2,3=>Unorm8x4];
 
 /// entity.wgsl after the OverlayTexture constants it reads.
-fn entity_shader() -> String {
+pub(crate) fn entity_shader() -> String {
     world_warp::with_warp(
         &(crate::overlay::wgsl_constants() + wgsl_prefix::HDR_LIGHT + include_str!("entity.wgsl")),
     )
@@ -200,6 +200,13 @@ fn entity_binding_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
 
 const ENTITY_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Uint32,3=>Unorm8x4,4=>Uint8x4,5=>Snorm8x4,6=>Float32x2];
 
+/// The depth bias entities and the first-person hand draw with.
+const ENTITY_BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
+    constant: 128,
+    slope_scale: 0.0,
+    clamp: 0.0,
+};
+
 struct EntityPipelineOptions<'a> {
     label: &'a str,
     cull_mode: Option<wgpu::Face>,
@@ -296,6 +303,7 @@ mod entity_outline;
 #[doc(hidden)]
 pub mod entity_pixel_test;
 mod fluid;
+mod hand_pipelines;
 mod prepared_model;
 mod still_skulls;
 pub use block_instances::{BannerDraws, BlockInstances};
@@ -2370,6 +2378,8 @@ pub struct Renderer {
     see_through_over_pack_pipeline: wgpu::RenderPipeline,
     /// Native mods' world primitives (`Frame::world_primitives`).
     world_primitives: world_primitives::WorldPrimitives,
+    /// The mod pipelines shading parts of the first-person hand.
+    hand_pipelines: hand_pipelines::HandPipelines,
     /// What draws them over a Java shader pack's picture, made with the first such frame.
     pack_primitives: Option<pack_primitives::PackPrimitives>,
     text_polygon_offset_pipeline: wgpu::RenderPipeline,
@@ -4992,11 +5002,7 @@ impl Renderer {
         // ulps and the tie came out either way, as a jagged strip of the trapdoor
         // through the hull's floor. The same constant as the shadows' covers that
         // spread; a model's feet sit 0.001 above the ground, far beyond it.
-        let entity_bias = wgpu::DepthBiasState {
-            constant: 128,
-            slope_scale: 0.0,
-            clamp: 0.0,
-        };
+        let entity_bias = ENTITY_BIAS;
         // RenderPipelines.ENERGY_SWIRL: BlendFunction.ADDITIVE (one, one), no culling; no depth
         // writes either: vanilla sorts the quads far to near, so every face passes the test.
         let one_one = wgpu::BlendComponent {
@@ -6132,6 +6138,7 @@ impl Renderer {
             custom_sky,
             custom_sky_draws: Vec::new(),
             entity_outline,
+            hand_pipelines: Default::default(),
             panorama,
             border_pipeline,
             border_group,
@@ -6372,18 +6379,66 @@ impl Renderer {
     pub fn hardware_tier(&self) -> crate::graphics::HardwareTier {
         crate::graphics::detect_hardware_tier(&self.adapter.get_info(), horizon_system::ram_bytes())
     }
+    /// The parts of the next frame's hand that mods' pipelines shade: `Frame::hand`'s vertex
+    /// ranges with a pipeline's slot, in order and apart.
+    pub fn set_hand_shading(&mut self, ranges: &[(std::ops::Range<u32>, u32)]) {
+        self.hand_pipelines.set_ranges(ranges);
+    }
+
+    /// Builds what `set_hand_shading`'s pipelines need. Under a shader pack nothing is: the
+    /// hand is the pack's to shade.
+    fn prepare_hand_pipelines(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &mod_pipelines::Batch<'_>,
+    ) {
+        let pack = self.pack_post.as_ref().is_some_and(|(_, p)| p.is_some());
+        let set = batch.set.filter(|_| !pack && self.external.is_none());
+        let frame = (self.output.frame.format, self.output.frame.linear_light);
+        let overlay = (self.output.frame.overlay_format, false);
+        let uploads = &mut self.uploads;
+        self.hand_pipelines.prepare(
+            &self.device,
+            &self.entity_pipeline,
+            batch,
+            set,
+            [frame, overlay],
+            [self.config.width, self.config.height],
+            &mut |buffer, offset, bytes| uploads.buffer(encoder, buffer, offset, bytes),
+        );
+    }
+
     /// The first-person hand's quads, which follow `first` quads of the entity buffer.
     fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>, quads: u32, first: u32) {
         pass.set_pipeline(&self.entity_pipeline);
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-        self.draw_hand_runs(pass, quads, (first * 4) as i32);
+        let shade = Some((&self.entity_pipeline, hand_pipelines::Target::Frame));
+        self.draw_hand_runs(pass, quads, (first * 4) as i32, shade);
     }
 
-    fn draw_hand_runs(&self, pass: &mut wgpu::RenderPass<'_>, quads: u32, first_vertex: i32) {
+    /// `shade` is the pipeline the pass draws the hand with and what it draws into, where mods'
+    /// pipelines may stand in for it (`shade_hand`); `None` draws all of it as the pass does.
+    fn draw_hand_runs(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        quads: u32,
+        first_vertex: i32,
+        shade: Option<(&wgpu::RenderPipeline, hand_pipelines::Target)>,
+    ) {
+        let draw = |pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>| {
+            let first = first_vertex + (range.start * 4) as i32;
+            let count = range.end - range.start;
+            let Some((base, target)) = shade else {
+                pass.draw_indexed(0..count * 6, first, 0..1);
+                return;
+            };
+            self.hand_pipelines
+                .draw(pass, base, target, first_vertex, range);
+        };
         if self.entity_dynamic.hand_runs.is_empty() {
             pass.set_bind_group(0, &self.hand_group, &[]);
-            pass.draw_indexed(0..quads * 6, first_vertex, 0..1);
+            draw(pass, 0..quads);
             return;
         }
         for (handle, range) in &self.entity_dynamic.hand_runs {
@@ -6391,8 +6446,7 @@ impl Renderer {
                 .and_then(|h| self.entity_dynamic.hand_group(h))
                 .unwrap_or(&self.hand_group);
             pass.set_bind_group(0, group, &[]);
-            let count = range.end - range.start;
-            pass.draw_indexed(0..count * 6, first_vertex + (range.start * 4) as i32, 0..1);
+            draw(pass, range.clone());
         }
     }
     /// The shared atlas's LabPBR maps (`HudAtlas::material_maps`), uploaded for the shader packs
@@ -10250,6 +10304,7 @@ impl Renderer {
                 &self.entity_atlas,
             )
         };
+        self.prepare_hand_pipelines(&mut encoder, &frame.world_primitives.pipelines);
         self.write_core_text(&pack, frame.hud, views.primary(), pose, jitter, fog_color);
         let outline_edges = frame.outline.len().min(MAX_OUTLINE_EDGES as usize);
         if outline_edges > 0 {
@@ -13505,6 +13560,7 @@ impl Renderer {
                     &mut pass,
                     hand_quads,
                     ((world_quads + additive_quads) * 4) as i32,
+                    None,
                 );
                 scene_hand_drawn = true;
             } else {
@@ -14741,7 +14797,15 @@ impl Renderer {
             external::set_entity_pipeline(&mut pass, stage, own, false, self.entity_quads.group());
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-            self.draw_hand_runs(&mut pass, overlay.hand_quads, overlay.first_hand_vertex);
+            let shade = stage
+                .is_none()
+                .then_some((own, hand_pipelines::Target::Overlay));
+            self.draw_hand_runs(
+                &mut pass,
+                overlay.hand_quads,
+                overlay.first_hand_vertex,
+                shade,
+            );
         }
         // A native mod's turn after the hand, on the real frame only.
         if overlay.real && world && native_render::hand_drawn_hooked() {

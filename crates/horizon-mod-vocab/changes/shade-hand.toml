@@ -1,0 +1,3 @@
+ids = ["method:BlockEntityDrawContext::shade_hand"]
+why = "Lets render_hand name a registered RenderPipeline that shades that hand's default arm, item or map (#30292), so a cosmetic mod can tint or pattern vanilla's own geometry without rebuilding it. PipelineInput gains texel and light, 1 on quads."
+migrate = "Conditional. In render_hand call draw.shade_hand(pipeline) with a resolved WGSL pipeline; without the call nothing changes. A shader that builds a PipelineInput itself must give texel and light too."

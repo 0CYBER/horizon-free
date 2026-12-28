@@ -160,6 +160,41 @@ With [`reads_scene_depth`](#reading-the-scene-depth) the shader stops its rays a
 pipeline that [writes depth](#writing-depth) can draw over the view too; the point it returns must
 still lie within the view's depth range, or that fragment draws nothing.
 
+## Shading the hand
+
+A pipeline can also shade vanilla's own first-person geometry. In `render_hand`, name it for the hand
+the hook is asked about:
+
+```rust,ignore
+fn render_hand(&self, _host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
+    if let Some(tint) = *self.tint.lock().unwrap()
+        && let Err(error) = event.draw.shade_hand(tint)
+    {
+        log::warn!("hand not shaded: {error:?}");
+    }
+    Flow::Continue
+}
+```
+
+```wgsl
+fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    return vec4(input.color.rgb * vec3(1.0, 0.35, 0.35), input.color.a);
+}
+```
+
+It shades that hand's default arm, item and map, not what a mod draws with the same context. The
+function is given `color` (vanilla's colour, with its tint, light and glint), `texel` and `light`, and
+its result takes vanilla's colour's place. The hand keeps its own depth and blending, whatever the
+pipeline registered, and there is no `position` (zero) or `frame.eye`. The pipeline must be a WGSL one
+with no texture, scene depth, buffers or depth writes; otherwise the call answers `Invalid`, as it does
+outside `render_hand`. The last call in a hook wins, and the hook names it again each frame.
+
+A `discard` here cuts a real hole: that fragment leaves no depth either, so a later part of the hand
+behind it can show through.
+
+**Under a shader pack** the call is accepted and not applied: the pack shades the hand itself, so the
+hand looks as it would without the mod.
+
 ## Your own data
 
 A pipeline can read buffers of the mod's own data: the shapes a ray marcher traces, a grid of

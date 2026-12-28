@@ -251,6 +251,14 @@ impl Game<'_> {
         let mut out = Vec::new();
         let mut runs = Vec::new();
         self.native_shaders.hand_materials.borrow_mut().clear();
+        self.hand_shading.clear();
+        // Where the hand a mod's pipeline shades starts, and its slot.
+        let mut shading: Option<(usize, u32)> = None;
+        let shaded = |from: &mut Option<(usize, u32)>, out: &[Vertex]| {
+            from.take()
+                .filter(|&(start, _)| out.len() > start)
+                .map(|(start, slot)| (start as u32..out.len() as u32, slot))
+        };
         // F1 hides both; a native HUD mode may keep the hands visible. The
         // replay player's hands remain visible in first person.
         if !self.ui.hands_drawn(
@@ -301,6 +309,7 @@ impl Game<'_> {
         // Only the picture changes: the clicks and what they send stay 26.3's.
         let legacy_block = self.legacy_sword_blocking(items[0].as_ref(), items[1].as_ref());
         for (i, (hand, item)) in Hand::BOTH.into_iter().zip(items).enumerate() {
+            self.hand_shading.extend(shaded(&mut shading, &out));
             if !shown[i] {
                 continue;
             }
@@ -338,10 +347,13 @@ impl Game<'_> {
                 scale: 1.0,
             };
             // RenderHandEvent: the mods pose the hand, draw in it or leave vanilla's out.
-            if snapshot.is_some()
-                && self.render_hand_cancelled(&mut render, to_world, packed, &mut out, &mut runs)
-            {
-                continue;
+            if snapshot.is_some() {
+                let (canceled, shade) =
+                    self.render_hand_cancelled(&mut render, to_world, packed, &mut out, &mut runs);
+                if canceled {
+                    continue;
+                }
+                shading = shade.map(|slot| (out.len(), slot));
             }
             // No mod moved the hand (always so without one): no matrices to build.
             let [x, y, z] = render.translation;
@@ -531,6 +543,7 @@ impl Game<'_> {
                 &mut out,
             );
         }
+        self.hand_shading.extend(shaded(&mut shading, &out));
         // The hand has its own submit storage, which never uses improved
         // transparency (`LevelRenderer` alone calls `setUseImprovedTransparency`):
         // a held player head stays classic.

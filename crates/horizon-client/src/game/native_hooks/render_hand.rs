@@ -32,7 +32,7 @@ impl Game<'_> {
 
 impl Game<'_> {
     /// Asks the mods about one first-person hand (`native_render_hand`) and
-    /// says whether they left its default geometry out. They draw in the
+    /// says whether they left its default geometry out, and which pipeline slot shades it. They draw in the
     /// hands' view space `to_world`; what they drew is appended to the hand's
     /// vertices `out`, cancelled or not, in a run of its own with no rendered
     /// item id, as the arm's.
@@ -43,7 +43,7 @@ impl Game<'_> {
         light: u32,
         out: &mut Vec<Vertex>,
         runs: &mut Vec<(u32, i32)>,
-    ) -> bool {
+    ) -> (bool, Option<u32>) {
         let start = out.len();
         let eye = self.eye_position().unwrap_or_default();
         let mut draw = BlockEntityDraw::posed(
@@ -59,11 +59,147 @@ impl Game<'_> {
         .for_hand();
         let mut canceled = false;
         self.native_render_hand(render, &mut draw, &mut canceled);
+        let shade = draw.hand_shade();
         *out = draw.into_vertices();
         if out.len() > start {
             runs.push((start as u32, 0));
             self.mark_hand_material(start, None);
         }
-        canceled
+        (canceled, shade)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The pipelines `hand_pipeline_slot` asks in place of the loaded resources': a test game's
+    /// resources are shared and can't be given any.
+    static TEST_PIPELINES: std::cell::RefCell<Option<horizon_client_render::mod_pipelines::Pipelines>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl Game<'_> {
+    /// The slot `pipeline` shades the hand with (`shade_hand`).
+    pub(in crate::game) fn hand_pipeline_slot(
+        &self,
+        pipeline: mod_api::RenderPipelineRef,
+    ) -> Result<u32, mod_api::RenderPipelineError> {
+        #[cfg(test)]
+        if let Some(slot) =
+            TEST_PIPELINES.with_borrow(|set| set.as_ref().map(|s| s.hand_slot(pipeline)))
+        {
+            return slot;
+        }
+        self.pack.render.mod_pipelines.hand_slot(pipeline)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use mod_api::{
+        ClientHost, Flow, Hand, Hooks, Identifier, ModEntry, PipelineBlend, RenderHandEvent,
+        RenderPipeline, RenderPipelineError, RenderPipelineRef, WorldDepth,
+    };
+    use mod_platform::testing::with_mods;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Heard {
+        pipeline: Option<RenderPipelineRef>,
+        cancel: bool,
+        answers: Vec<Result<(), RenderPipelineError>>,
+    }
+
+    struct Shade(Arc<Mutex<Heard>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for Shade {
+        fn render_hand(&self, _: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
+            let mut heard = self.0.lock().unwrap();
+            if event.render.hand != Hand::Main {
+                return Flow::Continue;
+            }
+            // The mod's own geometry, which its pipeline leaves alone.
+            event.draw.quad(
+                "block/stone",
+                [[0.0; 3]; 4],
+                [0.0, 0.0, 16.0, 16.0],
+                0xFF_FF_FF,
+            );
+            if let Some(pipeline) = heard.pipeline {
+                let answer = event.draw.shade_hand(pipeline);
+                heard.answers.push(answer);
+            }
+            if heard.cancel {
+                Flow::Cancel
+            } else {
+                Flow::Continue
+            }
+        }
+    }
+
+    /// `shade_hand` names the default geometry of the hand asked about, the arm or the item,
+    /// and nothing of what the mods drew; a cancelled hand has none.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_shades_the_hands_default_geometry() {
+        let heard: Arc<Mutex<Heard>> = Arc::default();
+        let mods: mod_api::Mods =
+            vec![ModEntry::new("shade", Box::new(Shade(heard.clone())))].into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        with_mods(mods, || {
+            with_client_game(|game| {
+                let id = Identifier::parse("m:tint").unwrap();
+                let registered = [RenderPipeline::new(
+                    id.clone(),
+                    id.clone(),
+                    PipelineBlend::Translucent,
+                    WorldDepth::Tested,
+                )];
+                let set =
+                    horizon_client_render::mod_pipelines::Pipelines::build(&registered, 1, |_| {
+                        Ok("fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+                            return input.color;
+                        }"
+                        .to_owned())
+                    })
+                    .unwrap();
+                heard.lock().unwrap().pipeline = Some(set.resolve(&id).unwrap());
+                super::TEST_PIPELINES.set(Some(set));
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::ZERO,
+                    )
+                    .unwrap(),
+                );
+                game.tick_player_model();
+
+                // The empty main hand's arm, then an item.
+                for item in [None, Some("minecraft:iron_sword")] {
+                    let stack = item.map(|item| horizon_client::items::ItemStack::new(item, 1));
+                    game.inventory[game.selected] = stack.clone();
+                    game.visible_hands[0].1 = stack;
+                    let (hand, _) = game.hand_geometry(0.0);
+                    let [(range, slot)] = &game.hand_shading[..] else {
+                        panic!("{item:?}: {:?}", game.hand_shading);
+                    };
+                    assert_eq!(*slot, 0);
+                    assert_eq!(
+                        (range.start, range.end),
+                        (4, hand.len() as u32),
+                        "after the mod's quad to the end: {item:?}"
+                    );
+                }
+
+                heard.lock().unwrap().cancel = true;
+                game.hand_geometry(0.0);
+                assert!(game.hand_shading.is_empty());
+                let answers = &heard.lock().unwrap().answers;
+                assert_eq!(answers.len(), 3);
+                assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+                super::TEST_PIPELINES.set(None);
+            });
+        });
     }
 }

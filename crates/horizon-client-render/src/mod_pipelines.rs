@@ -94,6 +94,11 @@ struct PipelineInput {
     // Whether this is the quad's front: its corners run top left, bottom left, bottom right,
     // top right as seen.
     front_facing: bool,
+    // On the first-person hand (`shade_hand`), the texel vanilla samples here, in linear light
+    // with its alpha; 1 on a quad.
+    texel: vec4<f32>,
+    // On the hand, the light vanilla draws it with, in linear light; 1 on a quad.
+    light: vec3<f32>,
 }
 // The frame's values, the same for every fragment.
 struct PipelineFrame {
@@ -260,7 +265,7 @@ fn horizon_finite(v: vec4<f32>) -> bool {
 const FRAGMENT_HELPERS: &str = "
 fn horizon_pipeline_input(in: HorizonPipelineVertex, front: bool) -> PipelineInput {
     return PipelineInput(in.uv, horizon_decode_rgba(in.color), in.position, in.clip.xy,
-        in.screen.xy / in.screen.w, front);
+        in.screen.xy / in.screen.w, front, vec4<f32>(1.0), vec3<f32>(1.0));
 }
 // Coverage only: no light rides in the frame's alpha, and NaN covers nothing.
 fn horizon_pipeline_color(result: vec4<f32>) -> vec4<f32> {
@@ -268,6 +273,46 @@ fn horizon_pipeline_color(result: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(horizon_encode(result.rgb), coverage);
 }
 ";
+
+/// The fragment stage of a hand shader, after entity.wgsl: vanilla's own colour of the hand's
+/// fragment, cutout, glint and overlays included, goes through `pipeline_fragment`. The hand has
+/// no camera-relative position to give.
+const HAND_ENTRY: &str = "
+@fragment fn horizon_fs_hand(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let color = entity_color(in, front);
+    let uv = in.uv_glint.xy;
+    let texel = textureSample(atlas, atlas_sampler, uv);
+    let screen = vec2<f32>(2.0, -2.0) * in.clip.xy / frame.viewport + vec2<f32>(-1.0, 1.0);
+    let result = pipeline_fragment(PipelineInput(uv, horizon_decode_rgba(color), vec3<f32>(0.0),
+        in.clip.xy, screen, front, horizon_decode_rgba(texel), horizon_decode(in.light_fog_y.xyz)));
+    let coverage = clamp(select(0.0, result.a, result.a > 0.0), 0.0, 1.0);
+    return entity_written_color(in, vec4<f32>(horizon_encode(result.rgb), coverage));
+}
+";
+
+/// The fragment entry point of a hand shader.
+pub const HAND_FRAGMENT_ENTRY: &str = "horizon_fs_hand";
+
+/// The whole hand shader of a pipeline whose file is `text`: entity.wgsl, what the file reads,
+/// the file, and [`HAND_ENTRY`]. The frame's values are in group 1, after the hand's own group.
+fn compose_hand(text: &str) -> Result<String, String> {
+    let types = PRELUDE_TYPES
+        .split("@group(0)")
+        .next()
+        .expect("split gives at least one part");
+    let shader = format!(
+        "{}\n{types}@group(1) @binding(0) var<uniform> frame: PipelineFrame;\n{}{text}\n{HAND_ENTRY}",
+        crate::gfx::entity_shader(),
+        horizon_shader_api::stages::COLOR_HELPERS,
+    );
+    let module = naga::front::wgsl::parse_str(&shader).map_err(|e| e.message().to_owned())?;
+    // The backends are not tried here: entity.wgsl's overrides are filled in per pipeline. The
+    // file passed them on a quad, and the GPU's refusal is trapped where the pipeline is made.
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .map_err(|e| e.as_inner().to_string())?;
+    Ok(shader)
+}
 
 /// The renderer's entry points in a built pipeline's shader.
 pub const VERTEX_ENTRY: &str = "horizon_vs_pipeline";
@@ -611,6 +656,9 @@ pub struct Built {
     pub geometry_class: PipelineGeometryClass,
     /// Optional declarative shader-pack binding metadata.
     pub pack_binding: Option<PackBinding>,
+    /// The file's text, of a pipeline that can shade the first-person hand: a WGSL one that
+    /// binds nothing of its own and writes no depth.
+    pub hand_text: Option<std::sync::Arc<str>>,
 }
 
 /// What a pipeline's shader binds beyond group 0, as its registration asks.
@@ -681,7 +729,11 @@ pub struct Pipelines {
     /// The render assets' generation this set was loaded for; 0 for none.
     generation: u64,
     invalid: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    /// The hand shaders composed so far, by slot; `None` where one was refused.
+    hand: HandShaders,
 }
+
+type HandShaders = std::sync::Arc<std::sync::Mutex<HashMap<usize, Option<std::sync::Arc<str>>>>>;
 
 impl Pipelines {
     /// Build every registered pipeline from `source`, for the load of `generation`. An optional
@@ -698,7 +750,7 @@ impl Pipelines {
 
     /// Build every registered pipeline, reading fragment files with `read`. A pipeline's
     /// texture is named here; its sprite is looked up when the renderer builds it.
-    pub(crate) fn build(
+    pub fn build(
         registered: &[RenderPipeline],
         generation: u64,
         read: impl Fn(&str) -> Result<String, String>,
@@ -708,12 +760,17 @@ impl Pipelines {
             .iter()
             .map(|pipeline| {
                 let mut file = fragment_file(&pipeline.fragment);
+                let mut hand_text = None;
                 let loaded = pipeline
                     .validate_defines()
                     .and_then(|()| match &pipeline.vertex {
-                        None => read(&file)
-                            .and_then(|text| compose_with(&text, Features::of(pipeline)))
-                            .map(BuiltShader::Wgsl),
+                        None => read(&file).and_then(|text| {
+                            let shader = compose_with(&text, Features::of(pipeline))?;
+                            if Features::of(pipeline) == Features::default() {
+                                hand_text = Some(text.into());
+                            }
+                            Ok(BuiltShader::Wgsl(shader))
+                        }),
                         Some(vertex) => {
                             let vertex_path = core_file(vertex, "vsh");
                             let fragment_path = core_file(&pipeline.fragment, "fsh");
@@ -759,6 +816,7 @@ impl Pipelines {
                         depth_write: pipeline.depth_write,
                         geometry_class: pipeline.geometry_class,
                         pack_binding: pipeline.pack_binding.clone(),
+                        hand_text,
                     }),
                     Err(reason) => {
                         let refusal = format!(
@@ -784,6 +842,7 @@ impl Pipelines {
             built,
             generation,
             invalid: Default::default(),
+            hand: Default::default(),
         })
     }
 
@@ -835,6 +894,47 @@ impl Pipelines {
             self.generation,
             slot as u32,
         ))
+    }
+
+    /// The slot whose pipeline shades the first-person hand for a handle: [`Self::slot`]'s, of a
+    /// pipeline that can ([`Built::hand_text`]) and whose hand shader compiles.
+    pub fn hand_slot(&self, pipeline: RenderPipelineRef) -> Result<u32, RenderPipelineError> {
+        let slot = self.slot(pipeline)?;
+        self.hand_shader(slot)
+            .map(|_| slot)
+            .ok_or(RenderPipelineError::Invalid)
+    }
+
+    /// The hand shader of `slot`, composed when first asked for; a refusal is logged once.
+    pub fn hand_shader(&self, slot: u32) -> Option<std::sync::Arc<str>> {
+        let slot = slot as usize;
+        self.hand
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(slot)
+            .or_insert_with(|| {
+                let built = self.built.get(slot)?.as_ref()?;
+                let Some(text) = &built.hand_text else {
+                    log::warn!(
+                        "Horizon: render pipeline {} from mod {} cannot shade the hand: it must \
+                         be a WGSL pipeline with no texture, scene depth, buffers or depth writes",
+                        built.id,
+                        built.owner
+                    );
+                    return None;
+                };
+                compose_hand(text)
+                    .map(Into::into)
+                    .map_err(|reason| {
+                        log::warn!(
+                            "Horizon: render pipeline {} from mod {} cannot shade the hand: {reason}",
+                            built.id,
+                            built.owner
+                        );
+                    })
+                    .ok()
+            })
+            .clone()
     }
 
     /// The slot a handle draws with, checked once when a batch is submitted.

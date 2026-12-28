@@ -973,3 +973,185 @@ mod instance_run {
         assert_eq!(alpha(&per_copy), alpha(&plain), "a bias-0 mark must not change alpha");
     }
 }
+
+#[cfg(test)]
+/// Two quads over the left and right halves, sampling one texel, drawn as the hand draws them:
+/// vanilla's pipeline, with `ranges` of their vertices shaded by the pipeline whose file is
+/// `shader`. The pixel in the middle of each half.
+fn hand_halves(texel: [u8; 4], shader: &str, ranges: &[std::ops::Range<u32>]) -> [[u8; 4]; 2] {
+    use crate::mod_pipelines::Pipelines;
+    let registered = [mod_api::RenderPipeline::new(
+        mod_api::Identifier::parse("m:hand").unwrap(),
+        mod_api::Identifier::parse("m:hand").unwrap(),
+        mod_api::PipelineBlend::Translucent,
+        mod_api::WorldDepth::Tested,
+    )];
+    let set = Pipelines::build(&registered, 1, |_| Ok(shader.to_owned())).unwrap();
+    let frame = software_frame([1, 1], &texel, Mat4::IDENTITY, 1.0, [SIZE, SIZE]).unwrap();
+    let vertices: Vec<Vertex> = [[-1.0, 0.0], [0.0, 1.0]]
+        .into_iter()
+        .flat_map(|[left, right]| {
+            [[left, -1.0], [right, -1.0], [right, 1.0], [left, 1.0]].map(|[x, y]| Vertex {
+                pos: [x, y, 0.5],
+                uv: [0.5, 0.5],
+                layer: 0,
+                color: u32::from_le_bytes([255, 255, 255, 255]),
+                light: 0xf0f0,
+                normal: [0, 0, 0, 0],
+                glint_uv: [0.0; 2],
+            })
+        })
+        .collect();
+    let layout = frame
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&frame.bindings)],
+            ..Default::default()
+        });
+    let module = frame
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(entity_shader().into()),
+        });
+    let reuse = reuse::Reuse::default();
+    let kept = reuse.on(&frame.device);
+    let buffers = [Some(wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<Vertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ENTITY_ATTRIBUTES,
+    })];
+    let base = entity_pipeline_factory(
+        &kept,
+        &layout,
+        &layout,
+        &module,
+        &buffers,
+        wgpu::TextureFormat::Rgba8Unorm,
+        false,
+    )(EntityPipelineOptions {
+        label: "First-person hand",
+        cull_mode: None,
+        depth_write: true,
+        compare: wgpu::CompareFunction::GreaterEqual,
+        bias: ENTITY_BIAS,
+        blend: wgpu::BlendState::ALPHA_BLENDING,
+        clouds: false,
+        vertex: "vs_entity",
+        fragment: "fs_entity",
+        write_mask: wgpu::ColorWrites::ALL,
+    });
+    let slot = set
+        .hand_slot(
+            set.resolve(&mod_api::Identifier::parse("m:hand").unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    let mut hand = hand_pipelines::HandPipelines::default();
+    let ranges: Vec<_> = ranges.iter().map(|r| (r.clone(), slot)).collect();
+    hand.set_ranges(&ranges);
+    hand.prepare(
+        &frame.device,
+        &base,
+        &Default::default(),
+        Some(&set),
+        [(wgpu::TextureFormat::Rgba8Unorm, false); 2],
+        [SIZE, SIZE],
+        &mut |buffer, offset, bytes| frame.queue.write_buffer(buffer, offset, bytes),
+    );
+    let vertex = frame
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+    let indices: [u32; 12] = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+    let index = frame
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+    let mut encoder = frame.device.create_command_encoder(&Default::default());
+    {
+        let color = frame.color.create_view(&Default::default());
+        let depth = frame.depth.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&base);
+        pass.set_bind_group(0, &frame.group, &[]);
+        pass.set_vertex_buffer(0, vertex.slice(..));
+        pass.set_index_buffer(index.slice(..), wgpu::IndexFormat::Uint32);
+        hand.draw(&mut pass, &base, hand_pipelines::Target::Frame, 0, 0..2);
+    }
+    let pixels = readback(&frame, encoder).unwrap();
+    [SIZE / 4, SIZE * 3 / 4].map(|x| {
+        let at = ((SIZE / 2 * SIZE + x) * 4) as usize;
+        pixels[at..at + 4].try_into().unwrap()
+    })
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_mods_pipeline_shades_only_the_part_of_the_hand_it_names() {
+    let close = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 1);
+    let texel = [200, 120, 40, 255];
+    let [vanilla, _] = hand_halves(texel, SAME, &[]);
+    assert!(
+        vanilla[0] > vanilla[1] && vanilla[1] > vanilla[2],
+        "{vanilla:?}"
+    );
+
+    // `input.color` is vanilla's colour: returning it changes nothing.
+    let same = hand_halves(texel, SAME, &[0..8; 1]);
+    assert!(
+        close(same[0], vanilla) && close(same[1], vanilla),
+        "{same:?}"
+    );
+
+    // A tint takes the right half's colour alone.
+    let tinted = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+        return vec4<f32>(input.color.rgb * vec3<f32>(0.0, 0.0, 1.0), input.color.a);
+    }";
+    let [left, right] = hand_halves(texel, tinted, &[4..8; 1]);
+    assert!(close(left, vanilla), "{left:?}");
+    assert!(close(right, [0, 0, vanilla[2], 255]), "{right:?}");
+
+    // `texel` is the atlas's, whatever the light and tint made of `color`.
+    let raw = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return input.texel; }";
+    assert!(close(hand_halves(texel, raw, &[0..4; 1])[0], texel));
+
+    // A texel vanilla cuts out stays cut out.
+    let white =
+        "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return vec4<f32>(1.0); }";
+    assert_eq!(
+        hand_halves([200, 120, 40, 0], white, &[0..8; 1])[0][..3],
+        [0, 0, 0]
+    );
+}
+
+#[cfg(test)]
+const SAME: &str =
+    "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return input.color; }";

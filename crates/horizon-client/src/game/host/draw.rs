@@ -528,6 +528,13 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
     fn model_frame(&mut self) -> bool {
         self.game.native_draw_model_frame(&mut *self.surface)
     }
+    fn shade_hand(
+        &mut self,
+        pipeline: RenderPipelineRef,
+    ) -> Result<(), mod_api::RenderPipelineError> {
+        self.game
+            .native_draw_shade_hand(&mut *self.surface, pipeline)
+    }
     fn quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [f32; 4], tint: u32) -> bool {
         self.game
             .native_draw_quad(&mut *self.surface, sprite, corners, uv, tint)

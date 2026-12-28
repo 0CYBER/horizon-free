@@ -1,0 +1,3 @@
+# The shade_hand test boots a client Game with prepared resources.
+horizon-client game::native_hooks::render_hand::tests::a_mod_shades_the_hands_default_geometry lib daily resources
+horizon-client-render gfx::entity_pixel_test::a_mods_pipeline_shades_only_the_part_of_the_hand_it_names lib daily resources # Software Vulkan required.

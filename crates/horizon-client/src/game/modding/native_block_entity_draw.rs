@@ -367,6 +367,8 @@ pub struct BlockEntityDraw {
     model_frame: Option<Mat4>,
     /// True inside a first-person hand draw (`render_hand`), where `textured_quad` is refused.
     hand: bool,
+    /// The pipeline slot `shade_hand` named for this hand's default geometry.
+    hand_shade: Option<u32>,
 }
 
 struct PreparedRecord {
@@ -577,7 +579,13 @@ impl BlockEntityDraw {
             unlit: false,
             model_frame: None,
             hand: false,
+            hand_shade: None,
         }
+    }
+
+    /// The pipeline slot `shade_hand` named for this hand's default geometry, if any.
+    pub(super) fn hand_shade(&self) -> Option<u32> {
+        self.hand_shade
     }
 
     /// Marks this draw as a first-person hand draw (`render_hand`).
@@ -1281,6 +1289,7 @@ impl Game<'_> {
             unlit: false,
             model_frame: None,
             hand: false,
+            hand_shade: None,
         };
         let now = self.world.game_time;
         let mut kept = self.kept_block_entities.borrow_mut();
@@ -1529,6 +1538,18 @@ impl Game<'_> {
     /// no shading by the way it faces, until `native_draw_set_shade(true)`: quads, boxes, blocks,
     /// models and model parts. Text and fluid boxes are never shaded by direction, terrain models
     /// have their own option and items their own lighting.
+    pub(super) fn native_draw_shade_hand(
+        &self,
+        draw: &mut BlockEntityDraw,
+        pipeline: mod_api::RenderPipelineRef,
+    ) -> Result<(), mod_api::RenderPipelineError> {
+        if !draw.hand {
+            return Err(mod_api::RenderPipelineError::Invalid);
+        }
+        draw.hand_shade = Some(self.hand_pipeline_slot(pipeline)?);
+        Ok(())
+    }
+
     pub(super) fn native_draw_set_shade(&self, draw: &mut BlockEntityDraw, shade: bool) {
         draw.shade = shade;
     }
@@ -2204,6 +2225,7 @@ mod tests {
             unlit: false,
             model_frame: None,
             hand: false,
+            hand_shade: None,
         }
     }
 

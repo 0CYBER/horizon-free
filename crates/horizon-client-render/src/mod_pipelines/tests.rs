@@ -1096,3 +1096,39 @@ vec4 shade(sampler2D s, vec2 uv) {
     );
     assert!(set.resolve(&id("example:wgsl_ok")).is_ok());
 }
+
+#[test]
+fn only_a_plain_wgsl_pipeline_whose_hand_shader_compiles_shades_the_hand() {
+    const PLAIN: &str = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+        return vec4<f32>(input.texel.rgb * input.light, input.color.a * frame.time);
+    }";
+    // `linear_fog` is entity.wgsl's: fine on a quad, a clash on the hand.
+    const CLASH: &str = "fn linear_fog() -> f32 { return 1.0; }
+    fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return input.color * linear_fog(); }";
+    let registered = [
+        pipeline("m:plain", "m:plain"),
+        pipeline("m:depth", "m:plain").reads_scene_depth(),
+        pipeline("m:buffered", "m:plain").reads_buffer("data", 16),
+        pipeline("m:clash", "m:clash"),
+    ];
+    let set = Pipelines::build(&registered, 1, |file| {
+        Ok(if file.ends_with("clash.wgsl") {
+            CLASH
+        } else {
+            PLAIN
+        }
+        .to_owned())
+    })
+    .unwrap();
+    let slot = |name: &str| set.hand_slot(set.resolve(&id(name)).unwrap());
+    assert_eq!(slot("m:plain"), Ok(0));
+    for refused in ["m:depth", "m:buffered", "m:clash"] {
+        assert_eq!(
+            slot(refused),
+            Err(RenderPipelineError::Invalid),
+            "{refused}"
+        );
+    }
+    // On a quad they all still draw.
+    assert!(set.slot(set.resolve(&id("m:clash")).unwrap()).is_ok());
+}
