@@ -165,7 +165,7 @@ impl Allocator {
 
     /// The ID state of the store `lock` holds ([`lock`]).
     fn open(dir: &Path, instance: u16, lock: File) -> io::Result<(Self, bool)> {
-        let (bound, clean) = match fs::read(dir.join(STATE_FILE)) {
+        let (bound, clean) = match read_state_file(&dir.join(STATE_FILE)) {
             Ok(bytes) => {
                 let body = verify_crc(&bytes)?;
                 if body.len() != 12 || body[0] != VERSION || body[11] > 1 {
@@ -552,7 +552,9 @@ fn scan_prefix(
         }
         let size = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
         if size as u64 + 9 > remaining {
-            let mut rest = vec![0; (remaining - 5) as usize];
+            // No frame is longer than MAX_FRAME, so nothing past one is needed: a damaged length early in
+            // a large log must not hold all of it in memory.
+            let mut rest = vec![0; (remaining - 5).min(MAX_FRAME as u64 + 4) as usize];
             reader.read_exact(&mut rest)?;
             if length_damaged(header, &rest) {
                 return Err(invalid("anti-dupe WAL frame length is damaged"));
@@ -599,7 +601,8 @@ fn scan_prefix(
 
 /// A frame that ends past the file is a torn tail, unless its length is one bit away from
 /// a whole frame: that frame was written and damaged later, and the records after it,
-/// holds among them, must not be cut off as its tail. `rest` is the file after `header`.
+/// holds among them, must not be cut off as its tail. `rest` is the file after `header`, up to
+/// the longest frame's end.
 fn length_damaged(header: [u8; 5], rest: &[u8]) -> bool {
     let size = u32::from_le_bytes(header[1..].try_into().unwrap());
     (0..u32::BITS).any(|bit| {
@@ -643,6 +646,17 @@ fn reset_wal(file: &mut File, generation: u64) -> io::Result<()> {
 
 fn append_crc(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&crc32fast::hash(bytes).to_le_bytes());
+}
+
+/// The ID state's bytes. It is always 16 long: a longer file is damaged, and one byte more than
+/// that is enough to fail its CRC.
+fn read_state_file(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(17).read_to_end(&mut bytes)?;
+    if bytes.len() > 16 {
+        return Err(invalid("invalid ID state"));
+    }
+    Ok(bytes)
 }
 
 fn verify_crc(bytes: &[u8]) -> io::Result<&[u8]> {
@@ -2051,6 +2065,103 @@ mod tests {
         )
         .unwrap();
         (state, allocator, writer)
+    }
+
+    /// A log of `len` bytes: `start`, then zeros. It counts what is read of it.
+    struct LongLog<'a> {
+        start: &'a [u8],
+        read: u64,
+    }
+
+    impl Read for LongLog<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let read = if self.start.is_empty() {
+                buf.fill(0);
+                buf.len()
+            } else {
+                self.start.read(buf)?
+            };
+            self.read += read as u64;
+            Ok(read)
+        }
+    }
+
+    /// A generation's marker and one whole record, the bit `flip` of the record's length wrong.
+    fn log_with_damaged_length(flip: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &codec::marker(0)).unwrap();
+        let record = bytes.len();
+        write_frame(&mut bytes, &[7; 100]).unwrap();
+        let length = record + 1..record + 5;
+        let size = u32::from_le_bytes(bytes[length.clone()].try_into().unwrap()) ^ (1 << flip);
+        bytes[length].copy_from_slice(&size.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_damaged_length_early_in_a_long_log_reads_no_more_than_a_frame() {
+        let len = 4 * MAX_FRAME as u64;
+        // Two lengths no frame has: neither is one bit away from a whole frame here.
+        for size in [1u32 << 30 | 1, u32::MAX] {
+            let mut bytes = Vec::new();
+            write_frame(&mut bytes, &codec::marker(0)).unwrap();
+            let valid = bytes.len() as u64;
+            bytes.push(BATCH_VERSION);
+            bytes.extend_from_slice(&size.to_le_bytes());
+            bytes.push(1);
+            let mut log = LongLog {
+                start: &bytes,
+                read: 0,
+            };
+            let replay = scan_prefix(&mut log, len, Some(0), |_, _| {}).unwrap();
+            assert!(matches!(replay, Replay::Torn { valid: at, marker: true } if at == valid));
+            assert!(
+                log.read <= MAX_FRAME as u64 + (1 << 16),
+                "{} bytes read for {size}",
+                log.read
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_record_with_one_wrong_length_bit_is_still_found_in_a_long_log() {
+        let bytes = log_with_damaged_length(30);
+        let mut log = LongLog {
+            start: &bytes,
+            read: 0,
+        };
+        let error = scan_prefix(&mut log, 4 * MAX_FRAME as u64, Some(0), |_, _| {})
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.to_string().contains("length is damaged"), "{error}");
+        // The longest record there can be, at the end of what is read.
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, &codec::marker(0)).unwrap();
+        let record = bytes.len();
+        write_frame(&mut bytes, &vec![0; MAX_FRAME]).unwrap();
+        bytes[record + 4] ^= 0x80;
+        let mut log = LongLog {
+            start: &bytes,
+            read: 0,
+        };
+        let error = scan_prefix(&mut log, 4 * MAX_FRAME as u64, Some(0), |_, _| {})
+            .map(|_| ())
+            .unwrap_err();
+        assert!(error.to_string().contains("length is damaged"), "{error}");
+    }
+
+    #[test]
+    fn an_id_state_longer_than_it_can_be_is_refused() {
+        recovery_case("horizon-long-id-state", |root, period| {
+            drop(open(root, 0, period).unwrap());
+            let path = root.join(STATE_FILE);
+            let whole = fs::read(&path).unwrap();
+            assert_eq!(whole.len(), 16);
+            assert_eq!(read_state_file(&path).unwrap(), whole);
+            fs::write(&path, [whole, vec![0; 100]].concat()).unwrap();
+            let error = open(root, 0, period).map(|_| ()).unwrap_err();
+            assert!(error.to_string().contains("invalid ID state"), "{error}");
+        });
     }
 
     #[test]
