@@ -71,9 +71,8 @@ fn cfg_meta(meta: &Meta) -> Option<Meta> {
     }
 }
 
-fn cfg_attributes(method: &ImplItemFn) -> Vec<syn::Attribute> {
-    method
-        .attrs
+fn cfg_attributes(attributes: &[syn::Attribute]) -> Vec<syn::Attribute> {
+    attributes
         .iter()
         .filter_map(|attr| cfg_meta(&attr.meta))
         .map(|meta| syn::parse_quote!(#[#meta]))
@@ -226,15 +225,31 @@ fn expand(mut implementation: ItemImpl, export: bool) -> proc_macro2::TokenStrea
                 .into_compile_error();
         }
     };
-    if part.is_some()
-        && let Some(item) = implementation.items.iter().find(|item| uninspectable(item))
-    {
-        let ty = &implementation.self_ty;
-        return syn::Error::new_spanned(
-            item,
-            format!("uninspectable items in impl {trait_path} for {ty} are not supported by horizon_part; write hook methods explicitly", trait_path = quote!(#trait_path), ty = quote!(#ty)),
-        )
-        .into_compile_error();
+    // A hook such an item makes would be in no list, so it would never be called. One that is
+    // compiled out makes none: the error is under the item's own `cfg`s.
+    let refused: Vec<_> = implementation
+        .items
+        .iter()
+        .filter(|item| uninspectable(item))
+        .map(|item| {
+            let ty = &implementation.self_ty;
+            let attribute = part.map_or("horizon_mod", |_| "horizon_part");
+            let cfgs = match item {
+                ImplItem::Macro(item) => cfg_attributes(&item.attrs),
+                _ => Vec::new(),
+            };
+            let error = syn::Error::new_spanned(
+                item,
+                format!("uninspectable items in impl {trait_path} for {ty} are not supported by {attribute}; write hook methods explicitly", trait_path = quote!(#trait_path), ty = quote!(#ty)),
+            )
+            .into_compile_error();
+            quote!(#(#cfgs)* #error)
+        })
+        .collect();
+    if !refused.is_empty() {
+        implementation.items.retain(|item| !uninspectable(item));
+        let rest = expand(implementation, export);
+        return quote!(#(#refused)* #rest);
     }
     for item in &mut implementation.items {
         if let ImplItem::Fn(method) = item {
@@ -271,13 +286,17 @@ fn expand(mut implementation: ItemImpl, export: bool) -> proc_macro2::TokenStrea
                         )
                         .into_compile_error();
                     }
-                    listeners.push((method.sig.ident.clone(), cfg_attributes(method), options))
+                    listeners.push((
+                        method.sig.ident.clone(),
+                        cfg_attributes(&method.attrs),
+                        options,
+                    ))
                 }
                 Ok(None) => {}
                 Err(error) => return error.into_compile_error(),
             }
             methods.push(method.sig.ident.clone());
-            cfgs.push(cfg_attributes(method));
+            cfgs.push(cfg_attributes(&method.attrs));
         }
     }
     let id = format_ident!("HookId");
@@ -654,6 +673,37 @@ mod tests {
     fn verbatim_items_are_uninspectable() {
         let item = ImplItem::Verbatim(quote!(future syntax));
         assert!(uninspectable(&item));
+    }
+
+    #[test]
+    fn a_hook_made_by_a_macro_is_refused() {
+        for (source, attribute) in [
+            ("impl mod_api::Hooks for M { hook!(); }", "horizon_mod"),
+            (
+                "impl mod_api::Hooks for M { fn tick(&self) {} hook! {} }",
+                "horizon_mod",
+            ),
+            ("impl mod_api::BlockPart for M { hook!(); }", "horizon_part"),
+        ] {
+            let implementation: ItemImpl = syn::parse_str(source).unwrap();
+            let expanded = expand(implementation, false).to_string();
+            assert!(expanded.contains("compile_error"), "{source}");
+            assert!(
+                expanded.contains(&format!("supported by {attribute};")),
+                "{expanded}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_macro_that_is_compiled_out_is_refused_only_where_it_is_not() {
+        let source =
+            r#"impl mod_api::Hooks for M { #[cfg(feature = "x")] hook!(); fn tick(&self) {} }"#;
+        let expanded = expand(syn::parse_str(source).unwrap(), false).to_string();
+        let gated = quote!(#[cfg(feature = "x")] ::core::compile_error!).to_string();
+        assert!(expanded.starts_with(&gated), "{expanded}");
+        assert!(expanded.contains("fn subscribed"), "{expanded}");
+        assert!(!expanded.contains("hook !"), "{expanded}");
     }
 
     #[test]
