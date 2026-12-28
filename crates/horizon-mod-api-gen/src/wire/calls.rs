@@ -395,6 +395,23 @@ pub(super) fn has_ref_in_data(ty: &Ty) -> bool {
     }
 }
 
+/// Whether `ty` is `&mut StoragePage`, whose bounded wire codec keeps its limit.
+pub(super) fn is_storage_page_ref(types: &Types<'_>, ty: &Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Ref(inner, true)
+            if matches!(
+                **inner,
+                Ty::Named(def) if types.defs[def].rust == "mod_api::StoragePage"
+            )
+    )
+}
+
+/// Mutable inputs that cross by value and return in the checked reply writebacks.
+pub(super) fn mutable_writeback(types: &Types<'_>, ty: &Ty) -> bool {
+    mutable_scalar(ty) || is_storage_page_ref(types, ty)
+}
+
 /// Mutable scalar inputs cross by value and return in the checked reply writebacks.
 pub(super) fn mutable_scalar(ty: &Ty) -> bool {
     matches!(ty,Ty::Ref(t,true) if matches!(**t,Ty::Prim(..)|Ty::Wide(..)|Ty::Unit|Ty::Duration))
@@ -469,7 +486,7 @@ fn uncached_import_body(
     let mut back = Vec::new();
     let mut visitor_param = None;
     for (i, (_, ty)) in m.params.iter().enumerate() {
-        if mutable_scalar(ty) {
+        if mutable_writeback(types, ty) {
             back.push((i, held(types, ty).unwrap()));
         }
         match ty {
@@ -486,7 +503,9 @@ fn uncached_import_body(
                 visitor_param = Some(i);
             }
             Ty::Handler(..) => put.push_str(&format!("w.put_owned(p{i});")),
-            ty if has_frame(ty) || (matches!(ty, Ty::Ref(_, true)) && !mutable_scalar(ty)) => {
+            ty if has_frame(ty)
+                || (matches!(ty, Ty::Ref(_, true)) && !mutable_writeback(types, ty)) =>
+            {
                 return format!(
                     "{sig} {{ {guest}::unsupported(\"{}::{}\") }}",
                     m.owner, m.name

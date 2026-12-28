@@ -647,7 +647,7 @@ impl Cx {
                 .any(|(_, t)| !matches!(t, Ty::Dyn(..)) && has_frame(t) && !supported_resource(t))
             || m.params
                 .iter()
-                .any(|(_, t)| matches!(t, Ty::Ref(_, true)) && !mutable_scalar(t))
+                .any(|(_, t)| matches!(t, Ty::Ref(_, true)) && !mutable_writeback(types, t))
             || m.params.iter().any(|(_, t)| {
                 (lifetime_def(types, t)
                     && (super::calls::snapshot(types, t, "p").is_none()
@@ -721,7 +721,11 @@ impl Cx {
                 } else {
                     held(types, ty).unwrap()
                 },
-                mutable = if mutable_scalar(ty) { "mut " } else { "" }
+                mutable = if mutable_writeback(types, ty) {
+                    "mut "
+                } else {
+                    ""
+                }
             )
             .unwrap();
             let arg = match ty {
@@ -750,7 +754,7 @@ impl Cx {
             "out.put_owned(answer);".into()
         };
         for (i, (_, ty)) in m.params.iter().enumerate() {
-            if mutable_scalar(ty) {
+            if mutable_writeback(types, ty) {
                 write!(answer, "out.put(&p{i});").unwrap();
             }
         }
@@ -1088,6 +1092,13 @@ impl Cx {
                                     held(types, ty).unwrap()
                                 )
                                 .unwrap();
+                                if is_storage_page_ref(types, ty) {
+                                    write!(
+                                        take,
+                                        "if b{i}.limit() != p{i}.limit() {{ return Err(WireError::Invalid(\"a storage page changed its limit\")); }}"
+                                    )
+                                    .unwrap();
+                                }
                                 write!(apply, "*p{i} = b{i};").unwrap();
                             }
                         }

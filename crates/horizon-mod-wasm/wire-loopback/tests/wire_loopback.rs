@@ -213,6 +213,9 @@ impl WasmMod {
             out.put(&u32::MAX);
             invalid = out.into_bytes();
             invalid.as_slice()
+        } else if let Some(forged) = item_storage_page::FORGED_PAGE.take() {
+            invalid = forged;
+            invalid.as_slice()
         } else {
             bytes
         };

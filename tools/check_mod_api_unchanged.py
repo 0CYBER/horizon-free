@@ -492,7 +492,7 @@ def guest_wire_without_held_additions(guest, base):
         return None, set()
     arms = {arm[0].partition(" ")[0]: arm for arm in GUEST_ARM.finditer(guest, dispatch)}
     old_ids = {arm[0].partition(" ")[0] for arm in GUEST_ARM.finditer(base, max(0, base.find(GUEST_DISPATCH)))}
-    remove = []
+    edits = []
     for name in added:
         key, _, signature = name.removeprefix("held-").partition("#")
         owner, method = key.rsplit("::", 1)
@@ -500,7 +500,7 @@ def guest_wire_without_held_additions(guest, base):
             return None, set()
         number = held_export_id(key)
         arm = arms.pop(number, None)
-        if number in old_ids or not arm:
+        if not arm:
             return None, set()
         receiver = re.match(r"\d+ => \{ let receiver = crate::wire::guest::handler::<dyn (.+?)>"
                             r"\(input\.take\(\)\?\)\?; ", arm[0])
@@ -514,13 +514,25 @@ def guest_wire_without_held_additions(guest, base):
         start += len(header)
         end = guest.find("\n", start)
         # The final brace on this line closes the impl, not the last function.
-        match = re.compile(r"(?:\A|(?<=\}))fn " + re.escape(method) + r"\(.*?\}(?=fn \w+\(|\}\Z)").search(
-            guest[start:end])
+        method_re = re.compile(r"(?:\A|(?<=\}))fn " + re.escape(method) + r"\(.*?\}(?=fn \w+\(|\}\Z)")
+        match = method_re.search(guest[start:end])
         if not match or HOST_IMPORT.findall(match[0]) != [name] or "w.put(&self.0);" not in match[0]:
             return None, set()
-        remove.extend([(start + match.start(), start + match.end()), arm.span()])
-    for start, end in sorted(remove, reverse=True):
-        guest = guest[:start] + guest[end:]
+        if number in old_ids:
+            # Wiring an existing held unsupported stub keeps its exact signature and export arm.
+            base_start = base.find(header) + len(header)
+            base_end = base.find("\n", base_start)
+            base_match = method_re.search(base[base_start:base_end])
+            stub = f'{{ crate::wire::guest::unsupported("{key}") }}'
+            if (not base_match or not base_match[0].endswith(stub)
+                    or match[0].partition(" { ")[0] != base_match[0].partition(" { ")[0]):
+                return None, set()
+            edits.append((start + match.start(), start + match.end(), base_match[0]))
+        else:
+            edits.append((start + match.start(), start + match.end(), ""))
+            edits.append((arm.start(), arm.end(), ""))
+    for start, end, replacement in sorted(edits, reverse=True):
+        guest = guest[:start] + replacement + guest[end:]
     return guest, added
 
 
