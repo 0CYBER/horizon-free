@@ -195,12 +195,16 @@ impl LocalFit {
     /// normal project reader and uses-table judge need go into a private, disposable folder.
     /// None when it can't be checked now, which says nothing about the mod.
     pub(crate) fn judge(&self, package: native::Bundle) -> Option<fit::Verdict> {
-        self.compare(package).ok().flatten()
+        self.compare(package, &|| Ok(())).ok().flatten()
     }
 
     /// [`judge`](Self::judge), telling a mod that can never be compared with this build (`None`)
     /// from one that can't be now, because a file of the build isn't here (`Err`).
-    pub(crate) fn compare(&self, package: native::Bundle) -> Result<Option<fit::Verdict>, String> {
+    pub(crate) fn compare(
+        &self,
+        package: native::Bundle,
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Option<fit::Verdict>, String> {
         let unread = |e: std::io::Error| e.to_string();
         let sdk = self.sdk.borrow().clone().filter(|_| self.ready());
         let sdk = sdk.ok_or_else(|| {
@@ -242,11 +246,12 @@ impl LocalFit {
                                     true,
                                     &mut Fetched::default(),
                                     &|_| {},
-                                    &|| Ok(()),
+                                    stop,
                                 )
                                 .ok()?;
                             }
                         }
+                        stop().ok()?;
                         trusted(&sdk, &self.base, name).ok()?;
                         let into = dir.path().join("build-data");
                         sdk::unpack(&sdk.index, name, &sdk.dir.join(name), &into, UNPACKED_LIMIT)
@@ -257,7 +262,7 @@ impl LocalFit {
                     .ok_or_else(missing)
             },
         );
-        match verdict {
+        let result = match verdict {
             Ok(verdict) => Ok(Some(fit::trial(
                 &project,
                 &self.commit,
@@ -270,13 +275,16 @@ impl LocalFit {
                         &sdk,
                         online.as_ref().unwrap_or(&self.base),
                         online.is_some(),
+                        stop,
                     )
                 },
             ))),
             // The build was published without what the mod has to be compared with.
             Err(_) if sdk.index.asset(build_data::ARCHIVE).is_err() => Ok(None),
             Err(why) => Err(why.to_string()),
-        }
+        };
+        stop()?;
+        result
     }
 }
 

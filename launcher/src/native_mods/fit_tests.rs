@@ -497,14 +497,14 @@ fn an_update_says_how_many_mods_fit_and_which_will_be_switched_off() {
     }];
     assert_eq!(
         update_summary(build, 4, &off, &[]),
-        "Move to nightly-2026-11-20 (9a8b7c6)? 3 of your 4 native mods fit it.\nGreeter does \
+        "Move to nightly-2026-11-20 (9a8b7c6)? 1 of your 4 native mods doesn't fit.\nGreeter does \
          not: the hook player_logged_in (changed). It will be switched off until its author makes a version that fits."
     );
     // One that may not compile there is named, and doesn't count as fitting.
     let summary = update_summary(build, 4, &off, &["Torches".into()]);
     assert!(
         summary
-            .starts_with("Move to nightly-2026-11-20 (9a8b7c6)? 2 of your 4 native mods fit it."),
+            .starts_with("Move to nightly-2026-11-20 (9a8b7c6)? 1 of your 4 native mods doesn't fit. 2 native mods fit. 1 native mod will be tried."),
         "{summary}"
     );
     assert!(
@@ -517,6 +517,47 @@ fn an_update_says_how_many_mods_fit_and_which_will_be_switched_off() {
         why: "[[native.mixin]]",
     };
     assert_eq!(short(&exact), "it changes the game's own code");
+}
+
+#[test]
+fn the_update_preview_distinguishes_trials_from_refusals() {
+    let off = ["Greeter", "Torches"].map(|id| LeftOut {
+        id: id.into(),
+        version: "1".into(),
+        why: Why::Unfit("a hook changed".into()),
+    });
+    let trials = ["Fog", "Stars", "Rain", "Clouds"].map(String::from);
+    for (total, refused, trying, expected) in [
+        (0, 0, 0, "Move to Nightly?"),
+        (1, 0, 1, "Move to Nightly? Your native mod will be tried."),
+        (
+            4,
+            0,
+            4,
+            "Move to Nightly? All 4 of your native mods will be tried.",
+        ),
+        (
+            5,
+            1,
+            4,
+            "Move to Nightly? 1 of your 5 native mods doesn't fit. The other 4 will be tried.",
+        ),
+        (
+            3,
+            2,
+            1,
+            "Move to Nightly? 2 of your 3 native mods don't fit. The other mod will be tried.",
+        ),
+        (
+            3,
+            0,
+            2,
+            "Move to Nightly? 1 native mod fits. 2 native mods will be tried.",
+        ),
+    ] {
+        let summary = update_summary("Nightly", total, &off[..refused], &trials[..trying]);
+        assert_eq!(summary.lines().next(), Some(expected));
+    }
 }
 
 #[test]
@@ -533,7 +574,7 @@ fn an_update_that_is_still_too_old_directs_the_player_to_the_mods_build() {
     }];
     assert_eq!(
         update_summary("the Nov 20 update", 1, &off, &[]),
-        "Move to the Nov 20 update? 0 of your 1 native mods fit it.\nGreeter does not: it uses the game's internals. It will be switched off. To use it, update this instance to the version it was made for."
+        "Move to the Nov 20 update? Your native mod doesn't fit.\nGreeter does not: it uses the game's internals. It will be switched off. To use it, update this instance to the version it was made for."
     );
 }
 
@@ -873,7 +914,8 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
 
     let (_r1, matching_sdk, matching_base) = make_sdk(OTHER_BUILD, "fn_h1");
     let verdicts =
-        super::super::judge_all(&[project], &matching_sdk, &matching_base, true).unwrap();
+        super::super::judge_all(&[project], &matching_sdk, &matching_base, true, &|| Ok(()))
+            .unwrap();
     assert_eq!(
         verdicts,
         vec![(
@@ -886,7 +928,8 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
 
     let project = api::Project::read(&bundle).unwrap();
     let (_r2, changed_sdk, changed_base) = make_sdk(OTHER_BUILD, "fn_h2");
-    let verdicts = super::super::judge_all(&[project], &changed_sdk, &changed_base, true).unwrap();
+    let verdicts =
+        super::super::judge_all(&[project], &changed_sdk, &changed_base, true, &|| Ok(())).unwrap();
     assert_eq!(
         verdicts,
         vec![(

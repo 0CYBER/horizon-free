@@ -899,6 +899,7 @@ pub(super) fn surface(sdk: &Sdk, base: &Base) -> Result<mod_surface::Surface, Re
 pub(super) fn game_fingerprints(
     sdk: &Sdk,
     base: &Base,
+    stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<BTreeMap<String, String>, Refusal> {
     let name = horizon_platform::mod_package::build_data::ARCHIVE;
     match sdk.index.asset(name) {
@@ -908,16 +909,7 @@ pub(super) fn game_fingerprints(
     }
     let into = sdk.dir.join("build-data");
     let mut fetched = Fetched::default();
-    fetch_into(
-        sdk,
-        base,
-        name,
-        &into,
-        false,
-        &mut fetched,
-        &|_| {},
-        &|| Ok(()),
-    )?;
+    fetch_into(sdk, base, name, &into, false, &mut fetched, &|_| {}, stop)?;
     horizon_platform::mod_package::build_data::game_fingerprints(&into).map_err(|why| {
         Refusal::Refused {
             build: sdk.shown(),

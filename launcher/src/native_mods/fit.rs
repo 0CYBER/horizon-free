@@ -729,34 +729,90 @@ pub(super) fn update_why(verdict: &Verdict) -> Why {
     }
 }
 
-/// What updating to `build` does to the instance's `total` native mods, said before anything is
-/// downloaded (design-fit §10.1): how many fit, each one that will be switched off, and those
-/// only the build can tell about (`untested`).
-pub fn update_summary(build: &str, total: usize, off: &[LeftOut], untested: &[String]) -> String {
-    if off.is_empty() && untested.is_empty() {
-        return if total == 1 {
-            trf(
+/// Keep trials separate from known refusals, even when no mod is a confirmed fit yet.
+fn update_headline(build: &str, total: usize, off: usize, trials: usize) -> String {
+    let count = total.to_string();
+    let mut head = match (total, off, trials) {
+        (0, _, _) => return trf("Move to {build}?", &[("build", build)]),
+        (1, 0, 0) => {
+            return trf(
                 "Move to {build}? Your native mod fits it.",
                 &[("build", build)],
             )
-        } else {
-            trf(
+        }
+        (_, 0, 0) => {
+            return trf(
                 "Move to {build}? All {count} of your native mods fit it.",
-                &[("build", build), ("count", &total.to_string())],
+                &[("build", build), ("count", &count)],
             )
-        };
+        }
+        (1, 0, _) => {
+            return trf(
+                "Move to {build}? Your native mod will be tried.",
+                &[("build", build)],
+            )
+        }
+        (_, 0, n) if n == total => {
+            return trf(
+                "Move to {build}? All {count} of your native mods will be tried.",
+                &[("build", build), ("count", &count)],
+            )
+        }
+        (1, _, _) => {
+            return trf(
+                "Move to {build}? Your native mod doesn't fit.",
+                &[("build", build)],
+            )
+        }
+        (_, 0, _) => trf("Move to {build}?", &[("build", build)]),
+        (_, 1, _) => trf(
+            "Move to {build}? 1 of your {count} native mods doesn't fit.",
+            &[("build", build), ("count", &count)],
+        ),
+        _ => trf(
+            "Move to {build}? {off} of your {count} native mods don't fit.",
+            &[
+                ("build", build),
+                ("off", &off.to_string()),
+                ("count", &count),
+            ],
+        ),
+    };
+    let fits = total.saturating_sub(off + trials);
+    if fits > 0 && trials > 0 {
+        head.push(' ');
+        head.push_str(&if fits == 1 {
+            tr("1 native mod fits.").to_owned()
+        } else {
+            trf("{fits} native mods fit.", &[("fits", &fits.to_string())])
+        });
     }
-    let head = trf(
-        "Move to {build}? {fit} of your {count} native mods fit it.",
-        &[
-            ("build", build),
-            (
-                "fit",
-                &total.saturating_sub(off.len() + untested.len()).to_string(),
+    if trials > 0 {
+        head.push(' ');
+        head.push_str(&match (fits, trials) {
+            (0, 1) => tr("The other mod will be tried.").to_owned(),
+            (0, _) => trf(
+                "The other {count} will be tried.",
+                &[("count", &trials.to_string())],
             ),
-            ("count", &total.to_string()),
-        ],
-    );
+            (_, 1) => tr("1 native mod will be tried.").to_owned(),
+            _ => trf(
+                "{count} native mods will be tried.",
+                &[("count", &trials.to_string())],
+            ),
+        });
+    }
+    head
+}
+
+/// What updating to `build` does to the instance's `total` native mods, said before anything is
+/// downloaded (design-fit §10.1). Name the mods that will be switched off and those only the
+/// build can tell about (`untested`).
+pub fn update_summary(build: &str, total: usize, off: &[LeftOut], untested: &[String]) -> String {
+    let head = update_headline(build, total, off.len(), untested.len());
+    if off.is_empty() && untested.is_empty() {
+        return head;
+    }
     let mut lines: Vec<String> = off
         .iter()
         .map(|left| {

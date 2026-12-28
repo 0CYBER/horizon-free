@@ -180,6 +180,7 @@ fn check_from(
         home,
         published,
         folder: staging.path(),
+        stop: &|| Ok(()),
         progress: &|_, _| {},
     };
     plan(&place, &registry, &Mods::default(), |mods, _| Ok(mods)).map_err(|e| match e {
@@ -197,6 +198,7 @@ struct Place<'a> {
     /// For the files of versions that are compared.
     folder: &'a Path,
     progress: &'a dyn Fn(&str, f32),
+    stop: &'a dyn Fn() -> Result<(), String>,
 }
 
 /// Plans what the move to this operation's build does to the mods, with every file it needs
@@ -400,7 +402,7 @@ fn look<'a>(
         let skip = skipped.iter().find(|(id, _)| *id == m.id);
         m.why = match (skip, native) {
             (Some((_, why)), _) => Some(why.clone()),
-            (None, Some(bundle)) => native_refusal(bundle, &mut m.trial)?,
+            (None, Some(bundle)) => native_refusal(bundle, &mut m.trial, place.stop)?,
             (None, None) => {
                 let index = registry();
                 // Only the registry knows which game such a mod was made for.
@@ -569,6 +571,7 @@ fn no_answer(why: &str) -> String {
 fn native_refusal(
     bundle: index::native::Bundle,
     trial: &mut bool,
+    stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
     let target = crate::game_shader_api::wasm_target();
     let build = target.as_ref().and_then(|target| target.native());
@@ -585,7 +588,7 @@ fn native_refusal(
         .native
         .as_ref()
         .is_some_and(|n| !n.mixin.is_empty() || !n.module.is_empty() || !n.bridge.is_empty());
-    Ok(match build.compare(bundle)? {
+    Ok(match build.compare(bundle, stop)? {
         Some(fit::Verdict::Untested { .. }) if patch => {
             *trial = true;
             None
@@ -664,6 +667,7 @@ fn install_all(
         home,
         published,
         folder: staging.path(),
+        stop: &|| Ok(()),
         progress,
     };
     plan(&place, registry, shown, |mods, made| {
@@ -713,7 +717,14 @@ pub(crate) fn native_after(
 ) -> Result<Vec<crate::native_status::Mod>, NotInstalled> {
     let _game = crate::game_shader_api::for_build(home, tag);
     let published = crate::nightly::date_of(tag).is_some();
-    native_after_from(home, published, shown, &loaded, out)
+    native_after_from(
+        home,
+        published,
+        shown,
+        &loaded,
+        out,
+        &crate::native_mods::check_cancelled,
+    )
 }
 
 fn native_after_from(
@@ -722,6 +733,7 @@ fn native_after_from(
     shown: &Mods,
     registry: &dyn Fn() -> Result<Loaded, String>,
     out: &Path,
+    stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<crate::native_status::Mod>, NotInstalled> {
     use NotInstalled::Stopped;
     let _lock = crate::browser::lock_home(home).map_err(|e| Stopped(e.to_string()))?;
@@ -730,6 +742,7 @@ fn native_after_from(
         home,
         published,
         folder: staging.path(),
+        stop,
         progress: &|_, _| {},
     };
     plan(&place, registry, shown, |mods, made| {

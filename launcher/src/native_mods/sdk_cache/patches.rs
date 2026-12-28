@@ -15,7 +15,11 @@ pub(crate) struct Patches {
     sources: BTreeMap<String, Option<(PathBuf, Option<tempfile::TempDir>)>>,
 }
 
-fn functions(sdk: &Sdk, base: &Base) -> Option<Rc<FunctionIndex>> {
+pub(super) fn functions(
+    sdk: &Sdk,
+    base: &Base,
+    stop: &dyn Fn() -> Result<(), String>,
+) -> Option<Rc<FunctionIndex>> {
     let name = build_data::ARCHIVE;
     trusted(sdk, base, name).ok()?;
     let archive = sdk.dir.join(name);
@@ -28,10 +32,11 @@ fn functions(sdk: &Sdk, base: &Base) -> Option<Rc<FunctionIndex>> {
             true,
             &mut Fetched::default(),
             &|_| {},
-            &|| Ok(()),
+            stop,
         )
         .ok()?;
     }
+    stop().ok()?;
     let dir = tempfile::tempdir().ok()?;
     let into = dir.path().join("data");
     sdk::unpack(&sdk.index, name, &archive, &into, UNPACKED_LIMIT).ok()?;
@@ -47,23 +52,25 @@ impl Patches {
         sdk: &Sdk,
         base: &Base,
         online: bool,
+        stop: &dyn Fn() -> Result<(), String>,
     ) -> Result<(), Block> {
         let missing = || Block::Unverified(known_name(&n.horizon));
         let target = self
             .indexes
             .entry(sdk.commit().into())
-            .or_insert_with(|| functions(sdk, base))
+            .or_insert_with(|| functions(sdk, base, stop))
             .clone()
             .ok_or_else(|| Block::Unverified(sdk.shown()))?;
         let old = self
             .indexes
             .entry(n.horizon.clone())
             .or_insert_with(|| {
+                stop().ok()?;
                 let original = index(base, &n.horizon).ok()?;
                 if original.index.build.game != n.game {
                     return None;
                 }
-                functions(&original, base)
+                functions(&original, base, stop)
             })
             .clone()
             .ok_or_else(missing)?;
@@ -87,7 +94,7 @@ impl Patches {
                         &format!("horizon@{commit}"),
                         &dir.path().join("source"),
                         1 << 30,
-                        &|| Ok(()),
+                        stop,
                     )
                     .ok()?;
                     Some((path, Some(dir)))

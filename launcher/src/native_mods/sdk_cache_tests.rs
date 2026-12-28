@@ -177,7 +177,7 @@ impl LocalFit {
         let sdk = fetched(&base, commit, dir.join("kept").join(commit)).unwrap();
         fs::write(sdk.dir.join("surface.json"), surface).unwrap();
         if archive.is_some() {
-            game_fingerprints(&sdk, &base).unwrap();
+            game_fingerprints(&sdk, &base, &|| Ok(())).unwrap();
         }
         let mut fit = Self::new(
             commit.to_owned(),
@@ -486,7 +486,7 @@ fn unknown_codec_asks_for_a_newer_launcher() {
         codec: "zstd".into(),
     };
     sdk.index.skipped_assets.insert(name.into(), why);
-    let refusal = game_fingerprints(&sdk, &fixture.base()).unwrap_err();
+    let refusal = game_fingerprints(&sdk, &fixture.base(), &|| Ok(())).unwrap_err();
     assert!(
         matches!(refusal, Refusal::UpdateLauncher { .. }),
         "expected UpdateLauncher, got {refusal:?}"
@@ -1761,7 +1761,7 @@ fn stamped_build_data_from_earlier_launcher_backfills_kept_archive() {
     fs::write(folder.join(build_data::ARCHIVE), &archive).unwrap();
 
     // First fetch unpacks, stamps, and keeps the verified archive.
-    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    let fps = game_fingerprints(&sdk, &fixture.base(), &|| Ok(())).unwrap();
     assert_eq!(
         fps.get("game:fn:game::tick").map(String::as_str),
         Some("right")
@@ -1774,7 +1774,7 @@ fn stamped_build_data_from_earlier_launcher_backfills_kept_archive() {
     assert!(!kept.exists());
 
     // A subsequent call backfills the kept archive even though the stamp already holds.
-    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    let fps = game_fingerprints(&sdk, &fixture.base(), &|| Ok(())).unwrap();
     assert_eq!(
         fps.get("game:fn:game::tick").map(String::as_str),
         Some("right")
@@ -1784,10 +1784,55 @@ fn stamped_build_data_from_earlier_launcher_backfills_kept_archive() {
     // Offline without the archive, the already-stamped slice still succeeds.
     fs::remove_file(&kept).unwrap();
     fs::remove_dir_all(fixture.scratch.path().join("base")).unwrap();
-    let fps = game_fingerprints(&sdk, &fixture.base()).unwrap();
+    let fps = game_fingerprints(&sdk, &fixture.base(), &|| Ok(())).unwrap();
     assert_eq!(
         fps.get("game:fn:game::tick").map(String::as_str),
         Some("right")
     );
     assert!(!kept.exists());
+}
+
+fn uncached_build_data() -> (Fixture, Sdk) {
+    use horizon_platform::mod_package::build_data::ARCHIVE;
+    let fixture = Fixture::new();
+    let sdk = fixture.sdk(&[(ARCHIVE, SLICE)]).unwrap();
+    fs::write(
+        fixture
+            .scratch
+            .path()
+            .join("base")
+            .join(tag(COMMIT))
+            .join(ARCHIVE),
+        SLICE,
+    )
+    .unwrap();
+    (fixture, sdk)
+}
+
+#[test]
+fn stopping_a_mixin_check_leaves_no_fingerprints_or_archive() {
+    use horizon_platform::mod_package::build_data::ARCHIVE;
+    let (fixture, sdk) = uncached_build_data();
+    let base = fixture.base();
+    let archive = sdk.dir.join(ARCHIVE);
+    let stop = || Err(super::super::CANCELLED.to_owned());
+    assert!(matches!(
+        game_fingerprints(&sdk, &base, &stop),
+        Err(Refusal::Cancelled)
+    ));
+    assert!(!archive.exists() && !sdk.dir.join("build-data").exists());
+}
+
+#[test]
+fn stopping_a_patch_check_keeps_the_build_data_out_of_the_cache() {
+    use horizon_platform::mod_package::build_data::ARCHIVE;
+    let (fixture, sdk) = uncached_build_data();
+    let base = fixture.base();
+    let archive = sdk.dir.join(ARCHIVE);
+    let stamp = stamp_path(&sdk.dir.join("build-data"));
+    let stop = || Err(super::super::CANCELLED.to_owned());
+    patches::functions(&sdk, &base, &stop);
+    assert!(!archive.exists() && !stamp.exists());
+    patches::functions(&sdk, &base, &|| Ok(()));
+    assert!(archive.is_file() && stamp.is_file());
 }

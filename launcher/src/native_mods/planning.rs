@@ -80,7 +80,7 @@ pub(super) fn classify(folder: &Path, base: Option<&str>) -> Result<Routes, Fail
             *slot = route;
         }
     };
-    match judge_all(&projects, &sdk, &sdk_base, true) {
+    match judge_all(&projects, &sdk, &sdk_base, true, &|| Ok(())) {
         Err(sdk_cache::Refusal::Cancelled) => return Err(Failed::Other(CANCELLED.into())),
         Ok(verdicts) => {
             for (id, verdict) in verdicts {
@@ -179,7 +179,8 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
     let revision = build_revision(to, None)?;
     let sdk_base = sdk_cache::reader();
     let sdk = sdk_cache::index(&sdk_base, &revision).map_err(|r| r.to_string())?;
-    let verdicts = judge_all(&projects, &sdk, &sdk_base, true).map_err(|r| r.to_string())?;
+    let verdicts =
+        judge_all(&projects, &sdk, &sdk_base, true, &|| Ok(())).map_err(|r| r.to_string())?;
     let shown = sdk.shown();
     // Without the registry's answer the update is offered as it is, and that is said.
     let (plan, mut notes) = match crate::held_update::Check::of(home, on, to) {

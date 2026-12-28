@@ -2331,5 +2331,17 @@
   "Could not read the secrets file. Check the launcher folder.": "无法读取凭据文件。请检查启动器文件夹。",
   "Could not save the sign-in. Check the launcher folder.": "无法保存登录信息。请检查启动器文件夹。",
   "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "无法将 {account} 更新后的登录信息保存到凭据文件（{error}）。下次可能需要重新登录。",
-  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "依次选择“设置”、“密钥”、“生成访问令牌”。Horizon 会将令牌保存到加密的凭据文件中，并且只发送给 Tailscale。"
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "依次选择“设置”、“密钥”、“生成访问令牌”。Horizon 会将令牌保存到加密的凭据文件中，并且只发送给 Tailscale。",
+  "Move to {build}?": "移至 {build}？",
+  "Move to {build}? Your native mod will be tried.": "移至 {build}？将尝试使用您的原生模组。",
+  "Move to {build}? All {count} of your native mods will be tried.": "移至 {build}？将尝试使用您的全部 {count} 个原生模组。",
+  "Move to {build}? Your native mod doesn't fit.": "移至 {build}？您的原生模组不兼容。",
+  "Move to {build}? 1 of your {count} native mods doesn't fit.": "移至 {build}？您的 {count} 个原生模组中有 1 个不兼容。",
+  "Move to {build}? {off} of your {count} native mods don't fit.": "移至 {build}？您的 {count} 个原生模组中有 {off} 个不兼容。",
+  "1 native mod fits.": "有 1 个原生模组兼容。",
+  "{fits} native mods fit.": "有 {fits} 个原生模组兼容。",
+  "The other mod will be tried.": "将尝试使用另一个模组。",
+  "The other {count} will be tried.": "将尝试使用其余 {count} 个模组。",
+  "1 native mod will be tried.": "将尝试使用 1 个原生模组。",
+  "{count} native mods will be tried.": "将尝试使用 {count} 个原生模组。"
 }

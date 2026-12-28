@@ -1109,3 +1109,36 @@ fn an_unknown_start_leaves_the_choice_open_and_rollback_plays_the_old_base() {
     assert_eq!(crate::native_mods::playing(&restored), NOV_21);
     assert_eq!(native_status::digest_of_archive(&path), Some(hash));
 }
+
+#[test]
+fn a_failed_download_before_a_trial_offers_both_plans() {
+    let home = tempfile::tempdir().unwrap();
+    world(home.path(), "hills", "Hollow Hills");
+    let check = Check {
+        on: NOV_21.into(),
+        to: NOV_22.into(),
+        mods: Mods {
+            total: 2,
+            trials: vec![("sparkles".into(), "1".into())],
+            fitting: vec![fitting("ores")],
+            ..Mods::default()
+        },
+        worlds: Vec::new(),
+    };
+    let staged = native_after_with(home.path(), &check, |_, _, _, _| {
+        Err(NotInstalled::Failed(vec![(
+            "ores".into(),
+            "offline".into(),
+        )]))
+    })
+    .unwrap();
+    let NativePlan::Failed(failure) = staged else {
+        panic!("unexpected build")
+    };
+    let retry = Again::of("modded", &check, Outcome::Failed(*failure)).unwrap();
+    assert_eq!(retry.check, check);
+    assert_eq!(retry.shown().mods.trials, check.mods.trials);
+    assert!(retry.shown().mods.fitting.is_empty());
+    assert_eq!(retry.shown().mods.unfit[0].id, "ores");
+    assert_eq!(world_names(&retry.shown().worlds), ["Hollow Hills"]);
+}

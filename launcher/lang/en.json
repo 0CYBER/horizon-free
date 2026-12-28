@@ -919,7 +919,6 @@
   "Move to trash": "Move to trash",
   "Move to {build}? All {count} of your native mods fit it.": "Move to {build}? All {count} of your native mods fit it.",
   "Move to {build}? Your native mod fits it.": "Move to {build}? Your native mod fits it.",
-  "Move to {build}? {fit} of your {count} native mods fit it.": "Move to {build}? {fit} of your {count} native mods fit it.",
   "Move {name} to the Trash, with its worlds and settings? You can get it back from there.": "Move {name} to the Trash, with its worlds and settings? You can get it back from there.",
   "Moves all launcher, game and build data, including settings, worlds, instances and installed versions. Choose an empty folder with enough free space.": "Moves all launcher, game and build data, including settings, worlds, instances and installed versions. Choose an empty folder with enough free space.",
   "Move…": "Move…",
@@ -2218,5 +2217,17 @@
   "Could not read the secrets file. Check the launcher folder.": "Could not read the secrets file. Check the launcher folder.",
   "Could not save the sign-in. Check the launcher folder.": "Could not save the sign-in. Check the launcher folder.",
   "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.": "{account}'s renewed sign-in couldn't be saved in the secrets file ({error}). You may have to sign in again next time.",
-  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale."
+  "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.": "Settings, Keys, Generate access token. Horizon saves it in the encrypted secrets file and only sends it to Tailscale.",
+  "Move to {build}?": "Move to {build}?",
+  "Move to {build}? Your native mod will be tried.": "Move to {build}? Your native mod will be tried.",
+  "Move to {build}? All {count} of your native mods will be tried.": "Move to {build}? All {count} of your native mods will be tried.",
+  "Move to {build}? Your native mod doesn't fit.": "Move to {build}? Your native mod doesn't fit.",
+  "Move to {build}? 1 of your {count} native mods doesn't fit.": "Move to {build}? 1 of your {count} native mods doesn't fit.",
+  "Move to {build}? {off} of your {count} native mods don't fit.": "Move to {build}? {off} of your {count} native mods don't fit.",
+  "1 native mod fits.": "1 native mod fits.",
+  "{fits} native mods fit.": "{fits} native mods fit.",
+  "The other mod will be tried.": "The other mod will be tried.",
+  "The other {count} will be tried.": "The other {count} will be tried.",
+  "1 native mod will be tried.": "1 native mod will be tried.",
+  "{count} native mods will be tried.": "{count} native mods will be tried."
 }

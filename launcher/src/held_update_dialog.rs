@@ -86,7 +86,7 @@ impl Launcher {
     }
 
     /// The selected instance's builds when it is held back: what it plays and the newer one.
-    fn held_builds(&self) -> Option<(String, String)> {
+    pub(super) fn held_builds(&self) -> Option<(String, String)> {
         self.selected_instance()?
             .held_back(&self.installed, self.settings.selected.as_deref())
     }

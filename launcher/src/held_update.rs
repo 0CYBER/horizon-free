@@ -447,15 +447,29 @@ pub struct NativeAfter {
     mods: Vec<native_status::Mod>,
 }
 
-/// [`NativeAfter`] of `instance` once `check` is done. Workers only.
-pub fn native_after(instance: &Instance, check: &Check) -> Result<NativeAfter, String> {
+/// A staged build or the reduced update the player can choose after a failed download.
+pub enum NativePlan {
+    Ready(NativeAfter),
+    Failed(Box<Failed>),
+}
+
+/// Stage the native update without changing the instance. Workers only.
+pub fn native_after(instance: &Instance, check: &Check) -> Result<NativePlan, String> {
+    native_after_with(&instance.home, check, next_build::native_after)
+}
+
+fn native_after_with(
+    home: &Path,
+    check: &Check,
+    stage: impl FnOnce(&Path, &str, &Mods, &Path) -> Result<Vec<native_status::Mod>, NotInstalled>,
+) -> Result<NativePlan, String> {
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
-    match next_build::native_after(&instance.home, &check.to, &check.mods, out.path()) {
-        Ok(mods) => Ok(NativeAfter { home: out, mods }),
+    match stage(home, &check.to, &check.mods, out.path()) {
+        Ok(mods) => Ok(NativePlan::Ready(NativeAfter { home: out, mods })),
         Err(NotInstalled::Stopped(why)) => Err(why),
         Err(NotInstalled::Changed(_)) => Err(changed().into()),
         Err(NotInstalled::Failed(failed)) => {
-            Err(Failed::of(&instance.home, check, &failed)?.said.join("\n"))
+            Failed::of(home, check, &failed).map(|failed| NativePlan::Failed(Box::new(failed)))
         }
     }
 }

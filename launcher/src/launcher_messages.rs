@@ -563,6 +563,9 @@ impl Launcher {
                                         instance.home.clone(),
                                         request,
                                     ));
+                                    // The consent dialog resumes this build. Cancel and
+                                    // Escape clear its pending Play request.
+                                    self.play_after_build = wanted.clone();
                                     no_consent = true;
                                 } else if let Some(id) = self.native_for.clone() {
                                     no_consent = self.refuse_unreadable(&id, home);
