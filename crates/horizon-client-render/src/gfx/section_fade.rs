@@ -3,7 +3,7 @@ use crate::fast_hash::FxHashMap;
 use std::time::Instant;
 
 /// A section's instance: its camera-relative origin and its UV step, negated
-/// past its fade code while it fades in over far terrain (`lod::instance`).
+/// past its fade code while it fades in over far terrain (`lod::Visible::instance`).
 pub(super) fn section_instance(origin: [f32; 3], fade: u32, visibility: f32) -> [f32; 4] {
     let step = 1.0 / crate::mesher::UV_STEPS;
     [

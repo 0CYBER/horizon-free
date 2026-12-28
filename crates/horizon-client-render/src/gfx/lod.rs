@@ -65,13 +65,19 @@ pub(super) struct LodTracker {
     unshown: FxHashSet<TileKey>,
 }
 
+fn add_ancestors(above: &mut FxHashSet<TileKey>, mut key: TileKey, top: u8) {
+    while key.level < top {
+        key = key.parent();
+        if !above.insert(key) {
+            break;
+        }
+    }
+}
+
 fn ancestors_of<'a>(keys: impl IntoIterator<Item = &'a TileKey>) -> FxHashSet<TileKey> {
     let mut above = FxHashSet::default();
     for &key in keys {
-        let mut key = key;
-        while key.level < MAX_LEVEL && above.insert(key.parent()) {
-            key = key.parent();
-        }
+        add_ancestors(&mut above, key, MAX_LEVEL);
     }
     above
 }
@@ -417,23 +423,6 @@ impl Bounds {
     }
 }
 
-/// A tile's instance: like a section's, with the UV step of merged faces.
-/// A fading tile's step is negated past its `fade_code`, which the shaders
-/// read back as the whole part (they take the step as `fract(abs(w))`).
-pub(super) fn instance(origin: [f32; 3], fade: u32) -> [f32; 4] {
-    let step = 1.0 / crate::mesher::TILED_UV_STEPS;
-    [
-        origin[0],
-        origin[1],
-        origin[2],
-        if fade == 0 {
-            step
-        } else {
-            -(fade as f32 + step)
-        },
-    ]
-}
-
 /// Orders the far tiles' water draws `(distance, instance, ..)`, given nearest first (instances
 /// ascending): back to front, replaced tiles' after all the others.
 pub(super) fn water_order<A, B>(
@@ -453,10 +442,29 @@ pub(super) struct Visible {
     pub distance: u64,
     pub origin: [f32; 3],
     pub fade: u32,
+    /// This draw still covers a finer visible tile.
+    pub backing: bool,
     /// Replaced, standing until its replacements are whole: its water goes
     /// after theirs (`Renderer::render`'s water tiers), so depth leaves it only
     /// where they have none yet.
     pub old: bool,
+}
+
+impl Visible {
+    /// Whole tiles use an exact power-of-two UV step. Its mantissa can
+    /// carry the backing level without changing UVs or starting a fade.
+    /// Fading tiles already include the level in their dither code.
+    pub(super) fn instance(&self) -> [f32; 4] {
+        let step = 1.0 / crate::mesher::TILED_UV_STEPS;
+        let w = if self.fade != 0 {
+            -(self.fade as f32 + step)
+        } else if self.backing {
+            f32::from_bits(step.to_bits() | u32::from(self.key.level))
+        } else {
+            step
+        };
+        [self.origin[0], self.origin[1], self.origin[2], w]
+    }
 }
 
 impl Tile {
@@ -559,6 +567,7 @@ impl<M> Tile<M> {
             distance,
             origin: origin.as_vec3().to_array(),
             fade,
+            backing: false,
             old: self.dying.is_some() || self.previous.is_some(),
         })
     }
@@ -586,6 +595,7 @@ impl<M> Tile<M> {
             distance: 0,
             origin: origin.as_vec3().to_array(),
             fade,
+            backing: false,
             old: self.dying.is_some() || self.previous.is_some(),
         })
     }
@@ -1070,6 +1080,57 @@ mod tests {
     }
 
     #[test]
+    fn an_early_child_orders_only_its_backing_tiles_until_retirement() {
+        let mut tiles = Tiles::default();
+        let now = Instant::now() + FADE;
+        let view = Frustum::boxed(Vec3::splat(-128.), Vec3::splat(128.));
+        let child = TileKey {
+            x: -1,
+            z: 0,
+            level: 0,
+        };
+        let parent = child.parent();
+        let outer = parent.parent();
+        let neighbor = TileKey { x: 0, ..parent };
+        let whole = Some(now - FADE);
+        for (id, key) in [parent, outer, neighbor].into_iter().enumerate() {
+            tiles.insert(key, whole_tile(id as u32, whole));
+        }
+        tiles.insert(child, whole_tile(3, None));
+        let draw = |tiles: &mut Tiles<u32>, time| {
+            let mut visible = Vec::new();
+            tiles.visible(DVec3::ZERO, &view, time, &mut visible);
+            visible
+                .iter()
+                .map(|v| (v.key, v.instance()[3]))
+                .collect::<FxHashMap<_, _>>()
+        };
+        let step = 1.0 / crate::mesher::TILED_UV_STEPS;
+        let before = draw(&mut tiles, now);
+        assert!(!before.contains_key(&child));
+        assert_eq!(before[&parent], step);
+        // A newly published child over an unclipped, still-live parent.
+        tiles.get_mut(&child).unwrap().shown = whole;
+        let during = draw(&mut tiles, now);
+        assert_eq!(during[&child], step);
+        assert_eq!(during[&neighbor], step);
+        assert!(step < during[&parent] && during[&parent] < during[&outer]);
+        for key in [parent, outer] {
+            assert_eq!(during[&key].to_bits() & 0xff80_0000, step.to_bits());
+        }
+        // The fade can already report whole while the outgoing tile is
+        // still drawn. Keep the ordering through that last frame.
+        tiles.get_mut(&parent).unwrap().dying = Some(now);
+        tiles.get_mut(&child).unwrap().shown = Some(now);
+        assert_eq!(
+            draw(&mut tiles, now + FADE - Duration::from_millis(1)),
+            during
+        );
+        tiles.remove(&child);
+        assert_eq!(draw(&mut tiles, now + FADE)[&parent], step);
+    }
+
+    #[test]
     fn cell_walk_matches_individual_mesh_tests_through_replacement_and_removal() {
         let start = Instant::now();
         let now = start + Duration::from_millis(150);
@@ -1098,7 +1159,7 @@ mod tests {
         lods.insert(key(-10, 0), whole_tile(6, Some(start)));
         lods.insert(key(1, 3), whole_tile(7, Some(start)));
 
-        let check = |lods: &Tiles<u32>, camera: DVec3, view: Frustum| {
+        let check = |lods: &mut Tiles<u32>, camera: DVec3, view: Frustum| {
             let mut actual = Vec::new();
             lods.visible(camera, &view, now, &mut actual);
             let mut expected = Vec::new();
@@ -1140,21 +1201,21 @@ mod tests {
         };
         // Exactly touching the replacement, then only the stand-in.
         let slice = |x| Frustum::boxed(Vec3::new(x, 90.0, 0.0), Vec3::new(x + 1.0, 92.0, 1.0));
-        assert_eq!(check(&lods, DVec3::ZERO, slice(16.0)), [edge]);
-        assert_eq!(check(&lods, DVec3::ZERO, slice(17.0)), [edge]);
+        assert_eq!(check(&mut lods, DVec3::ZERO, slice(16.0)), [edge]);
+        assert_eq!(check(&mut lods, DVec3::ZERO, slice(17.0)), [edge]);
         let view = Frustum::boxed(Vec3::splat(-100.0), Vec3::splat(100.0));
         for x in [-260.0, -128.25, 0.5, 147.0] {
-            check(&lods, DVec3::new(x, 0.0, -64.0), view);
+            check(&mut lods, DVec3::new(x, 0.0, -64.0), view);
         }
         let mut tracker = LodTracker::default();
         tracker.record_uploaded(edge, true, true);
         assert!(tracker.expire_previous(&mut lods, now).is_empty());
-        assert_eq!(check(&lods, DVec3::ZERO, slice(17.0)), [edge]);
+        assert_eq!(check(&mut lods, DVec3::ZERO, slice(17.0)), [edge]);
         assert_eq!(tracker.expire_previous(&mut lods, start + FADE), [2]);
-        assert!(check(&lods, DVec3::ZERO, slice(17.0)).is_empty());
-        assert_eq!(check(&lods, DVec3::ZERO, slice(16.0)), [edge]);
+        assert!(check(&mut lods, DVec3::ZERO, slice(17.0)).is_empty());
+        assert_eq!(check(&mut lods, DVec3::ZERO, slice(16.0)), [edge]);
         lods.remove(&edge);
-        assert!(check(&lods, DVec3::ZERO, slice(16.0)).is_empty());
+        assert!(check(&mut lods, DVec3::ZERO, slice(16.0)).is_empty());
     }
 
     fn snapshot(lods: &Tiles<u32>) -> FxHashMap<TileKey, MockTile> {

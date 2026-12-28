@@ -457,7 +457,7 @@ fn the_vertex_stage_reads_its_parts_alpha_test_ref() {
 
 /// With state layers, lava keeps its sprite default only on distant tiles. A regular section's
 /// layer flag decides alone, so an explicit cutout on lava stays cutout, whole or fading in over
-/// far terrain. Origins as `section_instance` and `lod::instance` build them (UV steps 1/32768
+/// far terrain. Origins as `section_instance` and `lod::Visible::instance` build them (UV steps 1/32768
 /// and 1/32).
 #[test]
 fn state_layer_lava_routing_keeps_defaults_for_distant_tiles_only() {

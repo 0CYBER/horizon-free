@@ -9511,10 +9511,10 @@ impl Renderer {
                 self.origins.push(section_instance(v.origin, 0, 1.0));
             }
             for v in &visible_lods {
-                self.origins.push(lod::instance(v.origin, v.fade));
+                self.origins.push(v.instance());
             }
             for v in &shadow_lods {
-                self.origins.push(lod::instance(v.origin, v.fade));
+                self.origins.push(v.instance());
             }
             for v in &shadow_visible {
                 self.origins.push(section_instance(v.origin, 0, 1.0));
@@ -9533,10 +9533,10 @@ impl Renderer {
                     .push(section_instance(v.origin, code, visibility(section)));
             }
             for v in &visible_lods {
-                self.origins.push(lod::instance(v.origin, v.fade));
+                self.origins.push(v.instance());
             }
             for v in &shadow_lods {
-                self.origins.push(lod::instance(v.origin, v.fade));
+                self.origins.push(v.instance());
             }
             for v in &shadow_visible {
                 self.origins.push(section_instance(
@@ -11295,13 +11295,11 @@ impl Renderer {
                                     section_instance(v.origin, code, visibility(section)),
                                 ))
                             })
-                            .chain(visible_lods.iter().filter_map(|v| {
+                            // A caster and a visible tile can share a flat ID. Write the
+                            // visible instance last so its backing level survives.
+                            .chain(shadow_lods.iter().chain(&visible_lods).filter_map(|v| {
                                 let id = lods.listed(v).drawn().flat_id?;
-                                Some((id, lod::instance(v.origin, v.fade)))
-                            }))
-                            .chain(shadow_lods.iter().filter_map(|v| {
-                                let id = lods.listed(v).drawn().flat_id?;
-                                Some((id, lod::instance(v.origin, v.fade)))
+                                Some((id, v.instance()))
                             })),
                         |page| sorted.buffer(page).clone(),
                         &self.indices,

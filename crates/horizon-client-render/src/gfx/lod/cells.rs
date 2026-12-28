@@ -2,7 +2,7 @@
 //! just one map. Tiles at least a cell wide have nothing to share a test with.
 //! The maps keep their entries side by side, so a frame walks them in order
 //! and reads a tile it saw again by place (`At`), without hashing its key.
-use super::{Bounds, DVec3, Frustum, Instant, SectionGpu, Tile, TileKey, Visible};
+use super::{Bounds, DVec3, Frustum, FxHashSet, Instant, SectionGpu, Tile, TileKey, Visible};
 use crate::fast_hash::FxBuild;
 use indexmap::IndexMap;
 
@@ -54,6 +54,7 @@ pub(in crate::gfx) struct Tiles<M = SectionGpu> {
     coarse: Members<M>,
     fine: IndexMap<Coord, Cell<M>, FxBuild>,
     len: usize,
+    ancestors: FxHashSet<TileKey>,
 }
 
 impl<M> Default for Tiles<M> {
@@ -62,6 +63,7 @@ impl<M> Default for Tiles<M> {
             coarse: Default::default(),
             fine: Default::default(),
             len: 0,
+            ancestors: Default::default(),
         }
     }
 }
@@ -191,6 +193,8 @@ impl<M> Tiles<M> {
     /// tiles that left no longer use (`Renderer::release_settled_memory`,
     /// #19332): the tiles that stay keep theirs.
     pub(in crate::gfx) fn shrink_to_fit(&mut self) {
+        self.ancestors.clear();
+        self.ancestors.shrink_to_fit();
         self.coarse.shrink_to_fit();
         self.fine.shrink_to_fit();
         for cell in self.fine.values_mut() {
@@ -208,16 +212,33 @@ impl<M> Tiles<M> {
         // Each entry beside its hash, and the table of places over them.
         let entry = |pair: usize| pair + size_of::<u64>() + size_of::<usize>() + 1;
         capacity * entry(size_of::<(TileKey, Tile<M>)>())
+            + self.ancestors.capacity() * (size_of::<TileKey>() + 1)
             + self.fine.capacity() * entry(size_of::<(Coord, Cell<M>)>())
     }
 
     pub(in crate::gfx) fn visible(
-        &self,
+        &mut self,
         camera: DVec3,
         view: &Frustum,
         now: Instant,
         out: &mut Vec<Visible>,
     ) {
+        self.collect_visible(camera, view, now, out);
+        // A child can publish before its siblings. Neither it nor the parent
+        // has to be fading yet. Order only ancestors of actual draws.
+        let top = out.iter().map(|v| v.key.level).max().unwrap_or(0);
+        if top > 0 {
+            self.ancestors.clear();
+            for v in out.iter() {
+                super::add_ancestors(&mut self.ancestors, v.key, top);
+            }
+            for v in out {
+                v.backing = v.key.level > 0 && self.ancestors.contains(&v.key);
+            }
+        }
+    }
+
+    fn collect_visible(&self, camera: DVec3, view: &Frustum, now: Instant, out: &mut Vec<Visible>) {
         let whole = now.checked_sub(super::FADE);
         let mut walk = |cell: u32, members: &Members<M>| {
             for (member, (&key, tile)) in members.iter().enumerate() {
