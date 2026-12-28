@@ -70,6 +70,8 @@ pub(super) struct Wardrobe {
     skin: Option<(Arc<Texture>, bool)>,
     status: Status,
     busy: bool,
+    /// The changes made since the trip on its way started, which its sync doesn't know of.
+    meanwhile: Vec<Change>,
     slot: &'static str,
     /// The card under the pointer: its slot and item (None: "Nothing"), tried on in the view.
     hover: Option<(&'static str, Option<String>)>,
@@ -87,9 +89,6 @@ struct Trip {
     /// The account it was started for.
     uuid: String,
     saved: Saved,
-    /// The changes already waiting when it started, which its own sync takes care
-    /// of; only what was added after them must be put back.
-    started_with: Vec<Change>,
     items: HashMap<String, Arc<Item>>,
     session: Option<Arc<Session>>,
     result: Result<(), Error>,
@@ -362,9 +361,25 @@ fn title_case(id: &str) -> String {
         .join(" ")
 }
 
+/// The service answered: the game knows what it keeps for Show my cosmetics, unless a wish it was
+/// to be sent still waits. `saved` is the trip's own, without what was changed meanwhile: that is
+/// no answer, and with an older one the game could take a later switch for done already.
+fn confirm_to_the_game(uuid: &str, saved: &Saved) {
+    let Some(me) = &saved.me else {
+        return;
+    };
+    let waits = |c: &Change| matches!(c, Change::Visible(_));
+    if saved.pending.iter().any(waits) {
+        return;
+    }
+    if let Err(e) = prefs::set_confirmed(&backend::game_home(), uuid, me.visible) {
+        eprintln!("Horizon: the cosmetics confirmation is not saved: {e}");
+    }
+}
+
 /// The service answered: the game learns whether the account owns a cosmetic, and what it keeps
-/// for Show my cosmetics is what the game's switch shows and what the game knows is confirmed,
-/// unless a newer wish still waits to be sent.
+/// for Show my cosmetics is what the game's switch shows, unless a newer wish still waits to be
+/// sent.
 fn tell_the_game(uuid: &str, saved: &Saved, selected: bool) {
     let Some(me) = &saved.me else {
         return;
@@ -380,9 +395,6 @@ fn tell_the_game(uuid: &str, saved: &Saved, selected: bool) {
         .any(|c| matches!(c, Change::Visible(_)))
     {
         return;
-    }
-    if let Err(e) = prefs::set_confirmed(&home, uuid, me.visible) {
-        eprintln!("Horizon: the cosmetics confirmation is not saved: {e}");
     }
     // The players share one switch: it shows the selected one's.
     let wish = Prefs::load(&home);
@@ -439,6 +451,7 @@ impl Launcher {
             skin: skin(&account, &resources),
             status: Status::Loading,
             busy: true,
+            meanwhile: Vec::new(),
             slot,
             hover: None,
             viewer,
@@ -448,11 +461,9 @@ impl Launcher {
         });
         let task = cx.background_executor().spawn(async move {
             let service = Service::live();
-            let (uuid, started_with) = (account.uuid.clone(), saved.pending.clone());
             let mut trip = Trip {
-                uuid,
+                uuid: account.uuid.clone(),
                 saved,
-                started_with,
                 items: HashMap::new(),
                 session,
                 result: Ok(()),
@@ -587,7 +598,10 @@ impl Launcher {
         // A change made while the service was answering is not in the trip's
         // clone; it is sent below instead of being reverted.
         let mut saved = trip.saved;
-        saved.absorb(&w.saved, &trip.started_with);
+        if trip.result.is_ok() {
+            confirm_to_the_game(&w.uuid, &saved);
+        }
+        saved.absorb(&std::mem::take(&mut w.meanwhile));
         if let Err(e) = saved.save(&dir(), &w.uuid) {
             eprintln!("Horizon: the outfit is not saved: {e}");
         }
@@ -642,6 +656,9 @@ impl Launcher {
                 eprintln!("Horizon: the cosmetics switches are not saved: {e}");
             }
         }
+        if w.busy {
+            change.clone().wait_in(&mut w.meanwhile);
+        }
         w.saved.change(change);
         if let Err(e) = w.saved.save(&dir(), &w.uuid) {
             eprintln!("Horizon: the outfit is not saved: {e}");
@@ -693,7 +710,6 @@ impl Launcher {
         };
         w.busy = true;
         let (uuid, mut saved) = (w.uuid.clone(), w.saved.clone());
-        let started_with = saved.pending.clone();
         let task = cx.background_executor().spawn(async move {
             let result = Service::live().sync(&session, &mut saved);
             if let Err(e) = saved.save(&dir(), &uuid) {
@@ -702,7 +718,6 @@ impl Launcher {
             Trip {
                 uuid,
                 saved,
-                started_with,
                 items: HashMap::new(),
                 session: (result != Err(Error::SignedOut)).then_some(session),
                 result,
@@ -746,11 +761,9 @@ impl Launcher {
                 Ok(()) => tr("The Founder Set is yours.").to_string(),
                 Err(e) => e.message(),
             };
-            let started_with = saved.pending.clone();
             let trip = Trip {
                 uuid,
                 saved,
-                started_with,
                 items: HashMap::new(),
                 session: (result != Err(Error::SignedOut)).then_some(session),
                 // The page itself still stands when the service refuses: say why instead.
@@ -944,6 +957,7 @@ impl Launcher {
                 _ => Status::Ready,
             },
             busy: false,
+            meanwhile: Vec::new(),
             slot: "head",
             hover: None,
             viewer: None,
@@ -1930,6 +1944,21 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(waiting(A), []);
         assert_eq!(sent.lock().unwrap().len(), 2);
+        // The first one made again after another: it is sent again, as its first answer, still
+        // on its way, may refuse it.
+        launcher.update(cx, |this, cx| {
+            off_and_on(this, cx);
+            this.wardrobe_change(Change::Visible(false), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), []);
+        assert_eq!(sent.lock().unwrap().len(), 4);
+        launcher.update(cx, |this, cx| {
+            this.wardrobe_change(Change::Visible(true), cx);
+        });
+        cx.run_until_parked();
+        let confirmed = || prefs::confirmed(&backend::game_home(), A);
+        assert_eq!(confirmed(), Some(true));
         // Signed out before the first answer: the second stays here.
         launcher.update(cx, |this, cx| {
             off_and_on(this, cx);
@@ -1937,7 +1966,9 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(waiting(A), [Change::Visible(true)]);
-        assert_eq!(sent.lock().unwrap().len(), 3);
+        // The game knows what the service answered, not what still waits.
+        assert_eq!(confirmed(), Some(false));
+        assert_eq!(sent.lock().unwrap().len(), 6);
     }
 
     #[gpui::test]

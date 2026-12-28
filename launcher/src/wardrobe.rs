@@ -331,6 +331,20 @@ pub enum Change {
     Visible(bool),
 }
 
+impl Change {
+    /// Put this change last in `waiting`, in place of an older one of the same slot (or of
+    /// visibility).
+    pub fn wait_in(self, waiting: &mut Vec<Change>) {
+        let same = |c: &Change| match (c, &self) {
+            (Change::Equip { slot: a, .. }, Change::Equip { slot: b, .. }) => a == b,
+            (Change::Visible(_), Change::Visible(_)) => true,
+            _ => false,
+        };
+        waiting.retain(|c| !same(c));
+        waiting.push(self);
+    }
+}
+
 impl Me {
     /// What the outfit looks like with `change` made, before the service confirms it.
     pub fn apply(&mut self, change: &Change) {
@@ -402,15 +416,14 @@ impl Saved {
         unreachable!("the last persist attempt always returns")
     }
 
-    /// Keeps the changes made after the trip started (`started_with` was already
-    /// waiting then, and its sync sent them): the reply was built from a clone
-    /// taken before them, so they are put back — shown on the account they were
-    /// applied to — and wait for the next sync.
-    pub fn absorb(&mut self, live: &Saved, started_with: &[Change]) {
-        for change in &live.pending {
-            if !started_with.contains(change) && !self.pending.contains(change) {
-                self.change(change.clone());
-            }
+    /// Keeps the changes made after the trip started (`meanwhile`): the reply was
+    /// built from a clone taken before them, so they are put back — shown on the
+    /// account they were applied to — and wait for the next sync. One that equals
+    /// a change the trip sent counts too: the player made it again after another,
+    /// and the service may have refused the first.
+    pub fn absorb(&mut self, meanwhile: &[Change]) {
+        for change in meanwhile {
+            self.change(change.clone());
         }
     }
 
@@ -420,13 +433,7 @@ impl Saved {
         if let Some(me) = &mut self.me {
             me.apply(&change);
         }
-        let same = |c: &Change| match (c, &change) {
-            (Change::Equip { slot: a, .. }, Change::Equip { slot: b, .. }) => a == b,
-            (Change::Visible(_), Change::Visible(_)) => true,
-            _ => false,
-        };
-        self.pending.retain(|c| !same(c));
-        self.pending.push(change);
+        change.wait_in(&mut self.pending);
     }
 }
 
