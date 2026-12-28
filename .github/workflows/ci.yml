@@ -102,9 +102,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 64
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &selector-files |
+            /tools/ci/rust_changes.py
+            /tools/release_train.py
+            /tools/ci/scope_history.py
+            /crates/horizon-mod-api-gen/internals.txt
+          persist-credentials: false
+      - name: Check that the selector has the complete comparison range
+        id: history
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 tools/ci/scope_history.py >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'workflow_dispatch' && steps.history.outputs.full != 'false'
+        with:
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: tools
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *selector-files
           persist-credentials: false
       # The Rust parts' answers: `required` (needs_rust) for the lint, server build and Rust tests parts, `mod_api`
       # for the mod API part, `windows_wasm_cache` for the focused Windows job, `android` for the cross-check, and
@@ -160,12 +180,6 @@ jobs:
     runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          # A push reads every historical table's bytes (`--history`, #17605). Without them in the clone, git fetches
-          # each one on its own, which takes over 30 minutes; the full clone reads them in about 7.
-          filter: ${{ github.event_name != 'push' && 'blob:none' || '' }}
       # The merge queue merges with merge commits and main moves to the exact commit its merge_group run verified, so
       # that commit's push run would repeat a finished, green verify. Only a green merge_group run of this very commit
       # counts; an admin merge never had one, and an API error counts as not tested, so the push then verifies in full.
@@ -182,6 +196,13 @@ jobs:
             tested=true
           fi
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.queued.outputs.tested != 'true'
+        with:
+          fetch-depth: 0
+          # A push reads every historical table's bytes (`--history`, #17605). Without them in the clone, git fetches
+          # each one on its own, which takes over 30 minutes; the full clone reads them in about 7.
+          filter: ${{ github.event_name != 'push' && 'blob:none' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: startsWith(runner.name, 'blacksmith-')
         with:
@@ -217,42 +238,34 @@ jobs:
       # On a pull request, the next two checks compare with HEAD^1: the main that GitHub's merge commit puts the pull
       # request on. pull_request.base.sha is main at the pull request's last push and falls behind, so main's own
       # changes since then would count as the pull request's (#13874).
-      # docs/layers.md: a crate depends only on its own layer or a lower one; today's exceptions only shrink.
-      - name: Crates follow the layers
+      # Reap all independent readers even when more than one fails. Keep the
+      # same base for each comparison. Nested locks and review records follow.
+      - name: Check layers, addresses, wire loopback, mod vocabulary, process tests and verdict maps
         if: steps.queued.outputs.tested != 'true'
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: python3 tools/check_layers.py ${BASE:+--base "$BASE"}
-      # docs/layers.md#built-in-addresses: every built-in outside address in the Horizon layer's home; the rest only shrinks.
-      - name: Built-in addresses stay in their home
-        if: steps.queued.outputs.tested != 'true'
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: python3 tools/check_addresses.py ${BASE:+--base "$BASE"}
+        run: |
+          pids=()
+          check() {
+            python3 "$@" &
+            pids+=("$!")
+          }
+          check tools/check_layers.py ${BASE:+--base "$BASE"}
+          check tools/check_addresses.py ${BASE:+--base "$BASE"}
+          check tools/hotspots/check_wire_loopback.py ${BASE:+--base "$BASE"}
+          check tools/check_mod_vocabulary_state.py
+          check tools/ci/check_process_tests.py
+          check tools/port_ledger.py map-check --rust-only
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       # tools/check_health.py: a pull request adds no #[allow], no skipped test that isn't daily and no paint-only button.
       # Only its own change counts, never main's old ones; a file growing past 1,500 lines is just a warning.
       - name: No new silenced lints or skipped tests
         if: github.event_name == 'pull_request'
         run: python3 tools/check_health.py --base HEAD^1
-      # crates/horizon-mod-wasm/wire-loopback: a wire test is a file of its own, never a line in the shared root.
-      - name: Wire loopback tests stay out of the shared root
-        if: steps.queued.outputs.tested != 'true'
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: python3 tools/hotspots/check_wire_loopback.py ${BASE:+--base "$BASE"}
-      # docs/layering/mod-vocab-state.md: every process-wide static in horizon-mod-vocab has a listed owner and reason.
-      - name: Mod vocabulary state is listed
-        if: steps.queued.outputs.tested != 'true'
-        run: python3 tools/check_mod_vocabulary_state.py
-      # tools/ci/check_process_tests.py: a test that starts a process runs daily, not in verify.
-      - name: Tests that start a process are daily
-        if: steps.queued.outputs.tested != 'true'
-        run: python3 tools/ci/check_process_tests.py
-      # docs/port-ledger.md#the-verdict-map: every verdict-map row's Rust file exists and declares the named fn;
-      # known-stale rows in tools/port_map/known-stale.txt only shrink.
-      - name: Verdict-map rows point at defining Rust files
-        if: steps.queued.outputs.tested != 'true'
-        run: python3 tools/port_ledger.py map-check --rust-only
       # A nested workspace's Cargo.lock goes stale when a crate it reaches outside its folder changes its dependencies,
       # and only its own build, after the merge, would notice (tools/ci/nested_locks.py). Index only, no compiling; it
       # runs only when a resolution input changed against the event's base: the main GitHub's merge commit sits on
@@ -497,6 +510,7 @@ jobs:
   verify-test:
     name: verify (Rust tests)
     env:
+      WGPU_HAL_ANSWER: ${{ needs.verify-scope.outputs.wgpu_hal }}
       # horizon-client's daily tests are type-checked but not built: this job never runs them, and building them made its
       # largest rustc process much larger. daily-tests.yml builds and runs them. For the whole job, so its cargo runs
       # share one build.
@@ -504,10 +518,10 @@ jobs:
     outputs:
       wgpu_hal: ${{ steps.wgpu_hal.outcome }}
     needs: verify-scope
-    if: needs.verify-scope.outputs.rust != 'false'
+    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'
     runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 45
-    steps:
+    steps: &workspace-tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -583,14 +597,18 @@ jobs:
           fi
           # The build is done and Cargo holds no lock while tests run, so the three test phases share the 16 cores
           # (the build leaves them ~70% idle, and one binary at a time left them idle again: horizon-world's unit
-          # tests alone ran 48 s with the other binaries waiting). The unit and integration binaries run 4 at a time
+          # tests alone ran 48 s with the other binaries waiting). The unit and integration binaries run 8 at a time on the 16-core runners
           # (tools/ci/run_test_binaries.py, fed the build's own message-format output above, so Cargo runs once); the content-root
           # tests (#[ignore]d: minutes each on a laptop; they need the prepared vanilla data, so without it they pass at
           # once) and the doc tests run beside them. The target selection stays identical to the build's, to avoid
           # recompiling the workspace with a different dependency graph.
           logs="$RUNNER_TEMP/test-phases"
           mkdir -p "$logs"
-          python3 tools/ci/run_test_binaries.py --jobs 4 --from-messages "$RUNNER_TEMP/cargo-messages.json" -- cargo +stable test --locked --workspace --lib --bins --tests \
+          jobs=4
+          if [[ "$RUNNER_NAME" == blacksmith-* ]] && [ "$(nproc)" -ge 16 ]; then
+            jobs=8
+          fi
+          python3 tools/ci/run_test_binaries.py --jobs "$jobs" --from-messages "$RUNNER_TEMP/cargo-messages.json" -- cargo +stable test --locked --workspace --lib --bins --tests \
             > "$logs/unit.log" 2>&1 &
           unit=$!
           cargo +stable test --locked --workspace --lib --bins --tests mod_content::tests:: -- --ignored \
@@ -618,7 +636,7 @@ jobs:
       # This patched dependency is excluded from the workspace, so --workspace misses its own tests.
       - name: Test vendored wgpu-hal
         id: wgpu_hal
-        if: "!cancelled() && github.event_name == 'pull_request' && needs.verify-scope.outputs.wgpu_hal != 'false'"
+        if: "!cancelled() && github.event_name == 'pull_request' && env.WGPU_HAL_ANSWER != 'false'"
         run: cargo test --locked --manifest-path third_party/wgpu-hal/Cargo.toml --features vulkan,gles --lib
       - name: Upload the cargo build timings
         # Also after a failed test: the build, and so its timings, finished before the tests ran.
@@ -633,6 +651,16 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
+  # Every queue entry needs the workspace. Its launcher decision is independent.
+  verify-queue-test:
+    name: verify (queued Rust tests)
+    if: github.event_name == 'merge_group'
+    env:
+      HORIZON_SKIP_DAILY_TESTS: "1"
+      WGPU_HAL_ANSWER: "false"
+    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-16vcpu-ubuntu-2404' }}
+    timeout-minutes: 45
+    steps: *workspace-tests
   # docs/layers.md#the-mod-api-stays-put: a change to the game or to the generator must leave the generated mod API as
   # it was: the published loops, the game internals a native mod may declare (an internal goes only when
   # tools/mod_api_removed_internals.txt lists it), the hook catalog and the guest's dispatch. A new hook or internal
@@ -924,9 +952,11 @@ jobs:
       contents: read
     uses: ./.github/workflows/android-arm64.yml
   verify:
-    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
+    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-queue-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
     if: always()
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # PRs only run a short Bash verdict. Keep the queue on the full image
+    # for the delegated-merge checkout, Python verification and Git history.
+    runs-on: ${{ github.event_name == 'pull_request' && vars.VERIFY_BLACKSMITH != 'true' && 'ubuntu-slim' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -942,7 +972,8 @@ jobs:
           NATIVE: ${{ needs.native-clippy.result }}
           SERVER: ${{ needs.verify-server.result }}
           LAUNCHER: ${{ needs.verify-launcher.result }}
-          TEST: ${{ needs.verify-test.result }}
+          TEST: ${{ github.event_name == 'merge_group' && needs.verify-queue-test.result || needs.verify-test.result }}
+          INACTIVE_TEST: ${{ github.event_name == 'merge_group' && needs.verify-test.result || needs.verify-queue-test.result }}
           WGPU_HAL: ${{ needs.verify-test.outputs.wgpu_hal }}
           WGPU_HAL_ANSWER: ${{ needs.verify-scope.outputs.wgpu_hal }}
           MODAPI: ${{ needs.verify-mod-api.result }}
@@ -973,7 +1004,8 @@ jobs:
           [ "$NATIVE" = success ] || { [ "$NATIVE" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
           [ "$SERVER" = success ] || { [ "$SERVER" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
           [ "$LAUNCHER" = success ] || { [ "$LAUNCHER" = skipped ] && [ "$LAUNCHER_ANSWER" = false ]; } || exit 1
-          [ "$TEST" = success ] || { [ "$TEST" = skipped ] && [ "$RUST_ANSWER" = false ]; } || exit 1
+          [ "$INACTIVE_TEST" = skipped ] || exit 1
+          [ "$TEST" = success ] || { [ "$EVENT" != merge_group ] && [ "$TEST" = skipped ] && [ "$RUST_ANSWER" = false ]; } || exit 1
           # A skipped verify-test has no step outputs. Only a selected pull request needs this one.
           [ "$EVENT" != pull_request ] || [ "$WGPU_HAL_ANSWER" = false ] || [ "$WGPU_HAL" = success ] || exit 1
           [ "$MODAPI" = success ] || { [ "$MODAPI" = skipped ] && [ "$MODAPI_ANSWER" = false ]; } || exit 1

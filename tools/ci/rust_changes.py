@@ -30,7 +30,7 @@ LAUNCHER_CHECK_IGNORED = ("launcher/docs/",)
 # The Python under tools/ and tests/: verify's Python steps and the parity jobs run it, and no Rust build or test reads
 # it (Rust does read tools/ci/*.sh, so those still count). This script and the
 # module it imports decide whether Rust runs at all, so a change to them runs it.
-RUST_DECIDES = {"tools/ci/rust_changes.py", "tools/release_train.py"}
+RUST_DECIDES = {"tools/ci/rust_changes.py", "tools/ci/scope_history.py", "tools/release_train.py"}
 
 
 # Files needs_rust's rules would skip that Rust compiles in (include_str!, include_bytes!, include!), each with the

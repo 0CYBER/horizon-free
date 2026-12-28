@@ -106,7 +106,11 @@ touched. Then set the repository variable `QUEUE_LINT` to `off` (`gh variable se
 queue runs leave the part out and `verify` accepts that. A run that has already started doesn't change, so queue its
 entry again. Pull requests and main still lint. Delete the variable once main is fixed (`gh variable delete QUEUE_LINT`).
 
-Only `verify` is required, and it waits for all the parts. `SELF_HOSTED_CI=all` sends the Linux parts to our checks
+Only `verify` is required, and it waits for all the parts. A queue entry starts the Rust test steps
+alongside scope on the same class of runner as a PR. Exactly one of the two test jobs runs when Rust
+is required. The verdict checks both results. PR verdicts use `ubuntu-slim` for the short shell step
+(set `VERIFY_BLACKSMITH=true` to use the previous pool). Queue entries retain the full runner and
+delegated merge checks. `SELF_HOSTED_CI=all` sends the Linux parts to our checks
 runners. The Windows part runs the `horizon-mod-wasm` `module_cache` tests and the `horizon-chunk-store` tests on a
 fresh Blacksmith runner; main's pushes save the Rust cache pull requests read, once a day as above. The chunk-store step runs its non-ignored tests, the `power_cut_windows` checker
 tests included, with `CARGO_PROFILE_TEST_OPT_LEVEL=2` so the crash and fault campaigns fit the job's budget. `verify`

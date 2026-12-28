@@ -332,6 +332,13 @@ class BlacksmithBuildFolderTests(unittest.TestCase):
                 self.assertLess(restore, builds[0])
                 self.assertEqual(steps[restore]["run"], f"tools/ci/build_folder.sh {steps[mount]['with']['path']}")
                 self.assertEqual(steps[mount]["if"], steps[restore]["if"])
+                # Mutually exclusive queue and non-queue jobs must use the
+                # same test disk. All concurrently runnable keys stay distinct.
+                if name == "verify-queue-test":
+                    self.assertEqual(job["if"], "github.event_name == 'merge_group'")
+                    self.assertTrue(jobs["verify-test"]["if"].startswith("github.event_name != 'merge_group' && "))
+                    self.assertEqual(steps, jobs["verify-test"]["steps"])
+                    continue
                 keys.append(steps[mount]["with"]["key"])
                 commits.append(steps[mount]["with"].get("commit"))
         self.assertGreaterEqual(len(keys), 4)
