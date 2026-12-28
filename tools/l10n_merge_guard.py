@@ -15,7 +15,10 @@ is why the same check runs as `l10n (changed paths)` on the pull request itself.
 with `export_only_approved` has to carry the text for every changed key: the record in the repository is
 not proof on its own, because a person may have marked a string by hand and a proofreader may have
 withdrawn one. A string the export does not carry holds the pull request for a Team member, as
-everything did before.
+everything did before. A removed string holds it too: no approval can cover a deletion (an export
+without the key says only that nobody approved it), and the import never removes one, so a key, a
+value or a whole catalog gone is a person's call. The review record is the exception: dropping a
+mark is how a withdrawn approval arrives.
 
     python3 tools/l10n_merge_guard.py --base origin/main --approved l10n/game-approved
     python3 tools/l10n_merge_guard.py --base origin/main --paths-only   # what CI requires
@@ -154,6 +157,16 @@ def rewrote(base: str, head: str, path: str) -> list[str]:
                   if value.strip() and before.get(key) != value)
 
 
+def removed(base: str, head: str, path: str) -> list[str]:
+    """The keys whose text this range takes away: deleted, emptied, or gone with the whole file.
+
+    Only a text that was there counts; dropping a gap (an empty value, or no key) loses nothing.
+    """
+    before, after = at_revision(base, path), at_revision(head, path)
+    return sorted(key for key, value in before.items()
+                  if value.strip() and not after.get(key, "").strip())
+
+
 def unmarked(path: str, keys: list[str], head: str = "HEAD",
              review: str = REVIEW) -> list[str]:
     """The keys among `keys` the record does not carry in their present text."""
@@ -196,33 +209,41 @@ def unproven(path: str, keys: list[str], approved: str, head: str = "HEAD") -> l
     return [key for key in keys if proof.get(key) != text.get(key)]
 
 
+def listed(keys: list[str]) -> str:
+    """The first few keys, and how many more there are."""
+    return ", ".join(keys[:6]) + (f" (+{len(keys) - 6} more)" if len(keys) > 6 else "")
+
+
 def check(files: list[tuple[str, str]], base: str, head: str, paths_only: bool,
           approved: str | None, approved_launcher: str | None = None) -> list[str]:
     """Every reason the branch may not merge itself, most specific first; empty when there is none."""
     problems: list[str] = []
     if not files:
         problems.append(f"nothing changed: {base}..{head} is empty, so there is nothing to merge")
-    for status, path in files:
+    for _status, path in files:
         if not allowed(path):
             problems.append(f"{shown(path)}: not a language file or a review record")
-        elif status == "D":
-            continue
         elif not paths_only and str(PurePosixPath(path).parent) in SCOPES:
+            # A deleted catalog is judged like any other: its strings are all removed. A deleted
+            # review record never reaches here, so a withdrawn approval still passes.
             parent = str(PurePosixPath(path).parent)
             keys = rewrote(base, head, path)
+            gone = removed(base, head, path)
+            if gone:
+                noun = "string" if len(gone) == 1 else "strings"
+                problems.append(f"{shown(path)}: {len(gone)} {noun} removed, which no approval "
+                                f"covers: {listed(gone)}")
             stale = unmarked(path, keys, head, SCOPES[parent])
             if stale:
-                listed = ", ".join(stale[:6]) + (f" (+{len(stale) - 6} more)" if len(stale) > 6 else "")
                 noun = "string" if len(stale) == 1 else "strings"
-                problems.append(f"{shown(path)}: {len(stale)} {noun} no proofreader approved: {listed}")
+                problems.append(f"{shown(path)}: {len(stale)} {noun} no proofreader approved: {listed(stale)}")
             scope_approved = approved if parent == LANG else approved_launcher
             if scope_approved is not None:
                 absent = unproven(path, keys, scope_approved, head)
                 if absent:
-                    listed = ", ".join(absent[:6]) + (f" (+{len(absent) - 6} more)" if len(absent) > 6 else "")
                     noun = "string" if len(absent) == 1 else "strings"
                     problems.append(f"{shown(path)}: {len(absent)} {noun} not in this run's approved "
-                                    f"export ({scope_approved}): {listed}")
+                                    f"export ({scope_approved}): {listed(absent)}")
             elif parent == LAUNCHER_LANG and keys:
                 noun = "string" if len(keys) == 1 else "strings"
                 problems.append(f"{shown(path)}: {len(keys)} {noun} changed with no approved "
