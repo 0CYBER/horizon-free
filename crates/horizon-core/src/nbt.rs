@@ -895,6 +895,28 @@ impl ListElements<'_, '_, '_> {
         }
         Ok(Some(value))
     }
+    /// Passes over the next element without building it when `matches`, given its tag type
+    /// and its payload's bytes, says it is the one expected. Otherwise, and for an element
+    /// that can't be read, the reader stays where it was, for [`Self::next_element`].
+    pub fn skip_if(&mut self, matches: impl FnOnce(u8, &[u8]) -> bool) -> bool {
+        // An accounted or strict read needs the checks only building an element makes.
+        if self.left == 0 || self.reader.heap.is_some() || self.reader.strict {
+            return false;
+        }
+        let (offset, nodes) = (self.reader.offset, self.reader.nodes);
+        if self.reader.skip(self.element_id, self.depth).is_ok()
+            && matches(
+                self.element_id,
+                &self.reader.bytes[offset..self.reader.offset],
+            )
+        {
+            self.left -= 1;
+            return true;
+        }
+        self.reader.offset = offset;
+        self.reader.nodes = nodes;
+        false
+    }
     /// An error at the current position in the input.
     pub fn error(&self, reason: &'static str) -> Error {
         self.reader.error(reason)
