@@ -228,28 +228,7 @@ pub fn nine_slice(
     h: f32,
     color: u32,
 ) {
-    if let Some(quad) = GuiQuad::packed(atlas, sprite) {
-        match crate::hud::sprite_modifiers::draws(atlas, sprite, quad.native, [x, y, w, h], color) {
-            Some(draws) => {
-                for d in draws {
-                    draw_scaling(
-                        batch,
-                        GuiQuad::native(d.rect),
-                        scaling(&d.key, &d.rect, true),
-                        d.at,
-                        d.color,
-                    );
-                }
-            }
-            None => draw_scaling(
-                batch,
-                quad,
-                scaling(sprite, &quad.native, true),
-                [x, y, w, h],
-                color,
-            ),
-        }
-    }
+    blit_scaled_sprite(batch, atlas, sprite, [x, y, w, h], color, true);
 }
 /// `GuiGraphicsExtractor.blitSprite`: a sprite over `w` × `h` as its
 /// `gui.scaling` says: tiled, nine-sliced, or stretched when it has no
@@ -264,14 +243,24 @@ pub fn blit_sprite(
     h: f32,
     color: u32,
 ) {
+    blit_scaled_sprite(batch, atlas, sprite, [x, y, w, h], color, false);
+}
+fn blit_scaled_sprite(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    sprite: &str,
+    at: [f32; 4],
+    color: u32,
+    widget_fallback: bool,
+) {
     if let Some(quad) = GuiQuad::packed(atlas, sprite) {
-        match crate::hud::sprite_modifiers::draws(atlas, sprite, quad.native, [x, y, w, h], color) {
+        match crate::hud::sprite_modifiers::draws(atlas, sprite, quad.native, at, color) {
             Some(draws) => {
                 for d in draws {
                     draw_scaling(
                         batch,
                         GuiQuad::native(d.rect),
-                        scaling(&d.key, &d.rect, false),
+                        scaling(&d.key, &d.rect, widget_fallback),
                         d.at,
                         d.color,
                     );
@@ -280,8 +269,8 @@ pub fn blit_sprite(
             None => draw_scaling(
                 batch,
                 quad,
-                scaling(sprite, &quad.native, false),
-                [x, y, w, h],
+                scaling(sprite, &quad.native, widget_fallback),
+                at,
                 color,
             ),
         }
