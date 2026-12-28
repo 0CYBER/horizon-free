@@ -21,6 +21,8 @@ const MAX_ENTRY: usize = 1 << 30;
 /// The most every entry inflates to together, once per archive: per-entry
 /// limits still let a bomb spend its budget one 1 GiB entry at a time.
 const MAX_TOTAL: usize = 4 << 30;
+/// What is inflated before its bytes are taken from the budget.
+const PIECE: u64 = 64 << 10;
 
 use crate::resource_source::metadata_fingerprint;
 
@@ -256,16 +258,17 @@ impl Zip {
 
     /// Read an entry under the per-call limit and the archive's shared
     /// budget, checking actual output rather than the declared size.
+    /// What it inflates counts, also when the entry is then refused.
     pub fn read_limited(&self, name: &str, max: u64) -> io::Result<Vec<u8>> {
         let max = usize::try_from(max).unwrap_or(usize::MAX).min(MAX_ENTRY);
         let bytes = self.read_prefix(name, max as u64 + 1)?;
         if bytes.len() > max {
             return Err(invalid("entry exceeds the size limit"));
         }
-        take(&self.budget, bytes.len() as u64)?;
         Ok(bytes)
     }
-    /// Read a prefix without inflating the remainder or trusting declared sizes.
+    /// Read a prefix without inflating the remainder or trusting declared sizes. It counts
+    /// against the archive's shared budget too.
     pub fn read_head(&self, name: &str, max: u64) -> io::Result<Vec<u8>> {
         self.read_prefix(name, max.min(MAX_ENTRY as u64 + 1))
     }
@@ -278,19 +281,37 @@ impl Zip {
         let capacity = entry.compressed_size().min(self.len as u64).min(max) as usize;
         let mut bytes = Vec::with_capacity(capacity);
         match entry.compression() {
-            CompressionMethod::Stored => entry.take(max).read_to_end(&mut bytes)?,
+            CompressionMethod::Stored => self.read_pieces(entry, max, &mut bytes, |e| e)?,
             CompressionMethod::Deflated => {
                 // Java's ZipFile ignores inaccurate uncompressed sizes and bytes
                 // after the deflate stream. Decode the stream directly so header
                 // reads need neither the whole compressed entry nor its output.
-                flate2::read::DeflateDecoder::new(entry)
-                    .take(max)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| invalid("corrupt deflate stream"))?
+                let from = flate2::read::DeflateDecoder::new(entry);
+                self.read_pieces(from, max, &mut bytes, |_| invalid("corrupt deflate stream"))?
             }
             _ => return Err(invalid("unsupported zip compression")),
         };
         Ok(bytes)
+    }
+    /// The first `max` bytes of `from`, each piece taken from the budget as it comes. A piece is at
+    /// most one byte more than the budget has left, and the one that passes it uses up the rest:
+    /// after that a read inflates one byte, however many entries the archive lists.
+    fn read_pieces(
+        &self,
+        mut from: impl Read,
+        max: u64,
+        bytes: &mut Vec<u8>,
+        failed: impl Fn(io::Error) -> io::Error,
+    ) -> io::Result<()> {
+        loop {
+            let left = self.budget.load(Ordering::Relaxed);
+            let piece = (PIECE.min(max - bytes.len() as u64)).min(left.saturating_add(1));
+            let n = (from.by_ref().take(piece).read_to_end(bytes)).map_err(&failed)? as u64;
+            take(&self.budget, n).inspect_err(|_| self.budget.store(0, Ordering::Relaxed))?;
+            if n < piece || piece == 0 {
+                return Ok(());
+            }
+        }
     }
     /// What [`Self::read`] reads, written to `out` a piece at a time as it inflates, each piece
     /// taken from `budget`: the bytes left for everything sharing it. Past the budget it stops
@@ -309,7 +330,7 @@ impl Zip {
             CompressionMethod::Deflated => Box::new(inflate(&raw)),
             _ => return Err(invalid("unsupported zip compression")),
         };
-        let mut piece = vec![0; 64 << 10];
+        let mut piece = vec![0; PIECE as usize];
         let mut total = 0u64;
         loop {
             let n = match from.read(&mut piece) {
@@ -764,6 +785,38 @@ mod tests {
             zip.read("a/b.txt").unwrap_err().kind(),
             io::ErrorKind::FileTooLarge
         );
+    }
+
+    /// Entries can share one compressed stream, so a small archive can list any number of large
+    /// ones: past the budget each read stops within a piece, and what a refused read inflated
+    /// counts too.
+    #[test]
+    fn what_is_inflated_counts_against_the_budget_as_it_comes() {
+        let large = vec![b'a'; 4 * PIECE as usize + 100];
+        for deflated in [false, true] {
+            let zip = Zip::from_bytes(archive_of(&[("large", &large, deflated)])).unwrap();
+            let left = || zip.budget.load(Ordering::Relaxed);
+            let total = large.len() as u64;
+            zip.budget.store(3 * total, Ordering::Relaxed);
+            assert_eq!(zip.read("large").unwrap(), large);
+            assert_eq!(left(), 2 * total);
+            // One byte past its own limit tells an entry is too large.
+            assert!(zip.read_limited("large", PIECE).is_err());
+            assert_eq!(left(), 2 * total - PIECE - 1);
+            assert_eq!(zip.read_head("large", 24).unwrap(), large[..24]);
+            assert_eq!(left(), 2 * total - PIECE - 25);
+            assert_eq!(zip.read("large").unwrap(), large);
+            // The rest holds fewer pieces than the entry: they are inflated, then it stops.
+            let kind = |name| zip.read(name).unwrap_err().kind();
+            assert_eq!(kind("large"), io::ErrorKind::FileTooLarge);
+            assert_eq!(left(), 0);
+            assert_eq!(kind("large"), io::ErrorKind::FileTooLarge);
+            // Past the budget a read takes one byte from its entry, not a piece.
+            let mut from = io::Cursor::new(&large);
+            let read = zip.read_pieces(&mut from, total, &mut Vec::new(), |e| e);
+            assert_eq!(read.unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+            assert_eq!(from.position(), 1);
+        }
     }
 
     /// The offset of the central-directory header of `name`.
