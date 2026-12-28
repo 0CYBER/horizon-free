@@ -21,9 +21,11 @@ import time
 
 try:
     from . import test_locator_bar_parity as locator
+    from .frozen_server_steps import step
     from .test_dedicated_server_parity import Server
 except ImportError:
     import test_locator_bar_parity as locator
+    from frozen_server_steps import step
     from test_dedicated_server_parity import Server
 
 NAME = 'projectile-piston-cobweb-parity'
@@ -66,8 +68,7 @@ def run(label, command, world, build):
             server.console(command_line)
         for tick in range(TICKS + 1):
             if tick:
-                server.console('tick step 1')
-                time.sleep(1.0)
+                step(server)
             start = len(server.lines)
             for tag in TAGS:
                 for path in ('Pos', 'Motion'):
@@ -108,7 +109,7 @@ def proves(vanilla):
 
 def main():
     lock, build, vanilla_server, horizon_server, _client = locator.sides(NAME)
-    world = locator.generate_world(vanilla_server, build)
+    world = locator.generate_world(vanilla_server, build, share=True)
     vanilla = run('vanilla', vanilla_server, world, build)
     for label, lines in (('vanilla', vanilla),):
         (build / f'{label}.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')

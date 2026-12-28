@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from tools.frozen_server_steps import force_load, step
+from tools.frozen_server_steps import force_load, step, wait_for_chunk_border
 from tools.test_dedicated_server_parity import Server, game_time
 
 
@@ -49,6 +49,31 @@ while (command := input()) != 'stop':
             force_load(server, 31, 15)
             server.console('inspect')
             self.assertEqual(server.wait_for('loaded together|incomplete', timeout=5).group(), 'loaded together')
+
+    def test_border_waits_for_ticking_and_neighbor_blocks_in_the_same_round(self):
+        # The neighbor's blocks are available first, then only the forced
+        # chunk is ready. The neighbor never ticks entities.
+        with console("""
+round_no = 0
+while (command := input()) != 'stop':
+    if command.startswith('execute if loaded'):
+        print('Test passed' if command.endswith('160 -60 0') and round_no >= 1 else 'Test failed')
+    elif command.startswith('execute if blocks'):
+        if round_no == 1:
+            print('That position is not loaded')
+        elif command.split()[3:12] == ['176', '-60', '0'] * 3:
+            print('Test passed. Count: 1')
+    elif command == 'time query gametime':
+        round_no += 1
+        print('The time is 10')
+        if round_no > 8:
+            break
+    elif command == 'inspect':
+        print('ready' if round_no >= 3 else 'incomplete')
+""") as server:
+            wait_for_chunk_border(server, ticking=(160, 0), neighbor=(176, 0))
+            server.console('inspect')
+            self.assertEqual(server.wait_for('ready|incomplete', timeout=5).group(), 'ready')
 
     def test_waits_past_acknowledgment_and_rejects_an_extra_tick(self):
         with console("""

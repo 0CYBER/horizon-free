@@ -105,7 +105,7 @@ def proves(vanilla):
 
 def main():
     lock, build, vanilla_server, horizon_server, _client = locator.sides(NAME)
-    world = locator.generate_world(vanilla_server, build)
+    world = locator.generate_world(vanilla_server, build, share=True)
     vanilla = run('vanilla', vanilla_server, world, build)
     (build / 'vanilla.txt').write_text('\n'.join(vanilla) + '\n', encoding='utf-8')
     why = proves(vanilla)

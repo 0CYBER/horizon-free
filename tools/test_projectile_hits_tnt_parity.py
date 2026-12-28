@@ -15,21 +15,21 @@ charge's TNT pushed.
 """
 import re
 import sys
-import time
 
 try:
     from . import test_locator_bar_parity as locator
-    from .test_dedicated_server_parity import Server
+    from .frozen_server_steps import force_load, step
+    from .test_dedicated_server_parity import Server, game_time
 except ImportError:
     import test_locator_bar_parity as locator
-    from test_dedicated_server_parity import Server
+    from frozen_server_steps import force_load, step
+    from test_dedicated_server_parity import Server, game_time
 
 NAME = 'projectile-hits-tnt-parity'
 TICKS = 3
 # the projectile, its data, its lane's x
 ARROW = 'NoGravity:1b,pickup:0b,'
 LANES = [('wind_charge', '', 4), ('snowball', 'NoGravity:1b,', 8), ('arrow', ARROW, 12), ('trident', ARROW, 16)]
-FORCELOAD = 'forceload add 0 0 31 31'
 NUMBER = re.compile(r'(-?[0-9][0-9.E-]*)[df]')
 TAGS = [(f'{kind}_tnt', f'{kind}_shot') for kind, _data, _x in LANES]
 READ = [tag for pair in TAGS for tag in pair]
@@ -48,20 +48,16 @@ def run(label, command, world, build):
     try:
         server.wait_for(r'Done \(', timeout=600)
         server.console('tick freeze')
-        server.console(FORCELOAD)
-        server.console('say READY')
-        server.wait_for(r'READY', timeout=120)
-        time.sleep(3)
+        force_load(server, 31, 31)
         for command_line in BLOCKS:
             server.console(command_line)
-        time.sleep(1)
+        game_time(server, timeout=120)  # Drain the console queue while frozen.
         for command_line in ENTITIES:
             server.console(command_line)
-        time.sleep(1)
+        game_time(server, timeout=120)  # Drain the console queue while frozen.
         for tick in range(TICKS + 1):
             if tick:
-                server.console('tick step 1')
-                time.sleep(1.0)
+                step(server)
             start = len(server.lines)
             for tag in READ:
                 for path in ('Pos', 'Motion'):
@@ -99,7 +95,7 @@ def proves(vanilla):
 
 def main():
     lock, build, vanilla_server, horizon_server, _client = locator.sides(NAME)
-    world = locator.generate_world(vanilla_server, build)
+    world = locator.generate_world(vanilla_server, build, share=True)
     vanilla = run('vanilla', vanilla_server, world, build)
     (build / 'vanilla.txt').write_text('\n'.join(vanilla) + '\n', encoding='utf-8')
     why = proves(vanilla)

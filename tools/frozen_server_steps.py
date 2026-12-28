@@ -25,6 +25,20 @@ def force_load(server, max_x, max_z, *before_ready):
     server.wait_for(r'READY', timeout=120)
     probes = [f'execute if loaded {x} -60 {z}'
               for x in range(0, max_x + 1, 16) for z in range(0, max_z + 1, 16)]
+    _wait_for_chunks(server, probes, f'chunks through ({max_x}, {max_z})')
+
+
+def wait_for_chunk_border(server, *, ticking, neighbor):
+    """Wait for entity ticking on one side and block access only on the other."""
+    x, z = ticking
+    block = f'{neighbor[0]} -60 {neighbor[1]}'
+    # A one-block self-comparison requires the neighbor to be FULL. Asking
+    # whether it is 'loaded' would require its entities to tick as well.
+    probes = [f'execute if loaded {x} -60 {z}', f'execute if blocks {block} {block} {block} all']
+    _wait_for_chunks(server, probes, f'border between {ticking} and {neighbor}')
+
+
+def _wait_for_chunks(server, probes, description):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         start = len(server.lines)
@@ -34,7 +48,7 @@ def force_load(server, max_x, max_z, *before_ready):
         game_time(server, max(1, deadline - time.monotonic()))
         if sum('Test passed' in line for line in server.lines[start:]) == len(probes):
             return
-    raise AssertionError(f'{server.log_path.name}: chunks through ({max_x}, {max_z}) did not load')
+    raise AssertionError(f'{server.log_path.name}: {description} did not load')
 
 
 def step(server):
