@@ -142,6 +142,10 @@ pub mod servers {
     };
 }
 
+/// Compatibility of native patch declarations across builds of the same game.
+#[cfg(all(feature = "mod-package", feature = "mod-build"))]
+pub mod patch_fit;
+
 /// Build-time mod source generation.
 #[cfg(feature = "mod-build")]
 pub mod mod_build {

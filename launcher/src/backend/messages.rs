@@ -114,7 +114,7 @@ pub enum Msg {
     Held(Vec<crate::held_update::Waiting>),
     /// Where the update of a held instance is, and its end (`held_update::update`).
     HeldStep(String),
-    HeldUpdated(Result<Option<crate::held_update::Again>, String>),
+    HeldUpdated(Box<Result<Option<crate::held_update::Again>, String>>),
     /// An imported game build is installed (`build_import::import`): its version, or why not.
     Imported(Result<String, String>),
     /// A Java instance's game started from its start's thread (`java_game`, wrapped, then

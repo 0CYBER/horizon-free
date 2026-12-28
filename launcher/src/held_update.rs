@@ -26,6 +26,12 @@ pub struct Check {
 }
 
 impl Check {
+    /// Keep the file transaction when the switch owes the player a backup.
+    pub(crate) fn for_native(self, other_exclusions: bool) -> Option<Self> {
+        (!self.mods.trials.is_empty() || !self.mods.fitting.is_empty() || other_exclusions)
+            .then_some(self)
+    }
+
     /// What moving `home` from `on` to `to` does. Workers only.
     pub(crate) fn of(home: &Path, on: &str, to: &str) -> Result<Self, String> {
         let mods = next_build::check(home, to)?;
@@ -156,6 +162,7 @@ fn judge(
 /// Err when the saves can't be listed.
 fn at_stake(home: &Path, mods: &Mods) -> Result<Vec<World>, String> {
     let mut ids: Vec<String> = mods.unfit.iter().map(|m| m.id.clone()).collect();
+    ids.extend(mods.trials.iter().map(|(id, _)| id.clone()));
     ids.extend(
         mods.fitting
             .iter()
@@ -197,7 +204,9 @@ fn forget_fitting(i: &Instance, mods: &Mods) -> Result<(), String> {
 
 /// Nothing to ask: every mod loads, or the player already went on without those that don't.
 fn nothing_new(i: &Instance, mods: &Mods) -> bool {
-    mods.fitting.is_empty() && mods.unfit.iter().all(|m| i.held.without.contains(&left(m)))
+    mods.trials.is_empty()
+        && mods.fitting.is_empty()
+        && mods.unfit.iter().all(|m| i.held.without.contains(&left(m)))
 }
 
 /// Moves the hold from `on` to `to`, `without` these mods. The instance stays held on `to`: a newer
@@ -641,6 +650,9 @@ pub fn names(on: &str, to: &str) -> (String, String) {
 /// What the dialog and the command line say first.
 pub fn headline(check: &Check) -> String {
     let (_, to) = names(&check.on, &check.to);
+    if !check.mods.trials.is_empty() {
+        return trf("Some mods may need an update for {build}. The build tries them and leaves out any that fail.", &[("build",&to)]);
+    }
     let off = check.mods.unfit.len();
     let args = [
         ("build", to.as_str()),
@@ -677,6 +689,9 @@ pub fn lines(w: &Waiting) -> Vec<String> {
         State::Ask(check) | State::Stayed(check) => {
             out.push(headline(check));
             out.extend(check.mods.fitting.iter().map(replaced));
+            out.extend(check.mods.trials.iter().map(|(id, version)| {
+                format!("{id} {version}: {}", crate::native_mods::fit::untested())
+            }));
             out.extend(check.mods.unfit.iter().map(left_out));
         }
     }

@@ -10,6 +10,7 @@ use std::rc::Rc;
 pub(crate) struct LocalFit {
     pub(crate) commit: String,
     pub(crate) content_api: Option<String>,
+    patches: RefCell<Patches>,
     sdk: RefCell<Option<Rc<Sdk>>>,
     base: Base,
     /// Where [`prepare`](Self::prepare) may still fetch the SDK's small files from.
@@ -103,6 +104,7 @@ impl LocalFit {
         Self {
             commit,
             content_api,
+            patches: RefCell::default(),
             sdk: RefCell::new(sdk.map(Rc::new)),
             base,
             online: RefCell::default(),
@@ -256,6 +258,21 @@ impl LocalFit {
             },
         );
         match verdict {
+            Ok(verdict) if fit::TRY_PATCHES => Ok(Some(fit::trial(
+                &project,
+                &self.commit,
+                &sdk.index.build.game,
+                verdict,
+                |n| {
+                    let online = self.online.borrow();
+                    self.patches.borrow_mut().check(
+                        n,
+                        &sdk,
+                        online.as_ref().unwrap_or(&self.base),
+                        online.is_some(),
+                    )
+                },
+            ))),
             Ok(verdict) => Ok(Some(verdict)),
             // The build was published without what the mod has to be compared with.
             Err(_) if sdk.index.asset(build_data::ARCHIVE).is_err() => Ok(None),

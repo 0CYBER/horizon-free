@@ -817,6 +817,93 @@ mod across_target_tests {
     }
 
     #[test]
+    fn a_failed_patch_leaves_its_wasm_dependents_out_of_the_retry() {
+        use horizon_platform::mod_package::manifest::{Dependency, Side};
+        let broken = manifest("broken", true);
+        let mut map = manifest("map", false);
+        map.dependencies.insert(
+            "broken".into(),
+            Dependency::Version(semver::VersionReq::STAR),
+        );
+        let mut pins = manifest("pins", true);
+        pins.dependencies
+            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
+        let other = manifest("other", true);
+        let mut textures = manifest("textures", false);
+        textures.wasm = None;
+        textures.dependencies.insert(
+            "broken".into(),
+            Dependency::Version(semver::VersionReq::STAR),
+        );
+        let all = [&broken, &map, &pins, &other, &textures];
+        let failed = LeftOut {
+            id: "broken".into(),
+            version: "1".into(),
+            why: Why::DidNotBuild(None),
+        };
+        let out = isolate::affected(&[failed], &all, Side::Client);
+        let kept: Vec<_> = all
+            .into_iter()
+            .filter(|m| !out.iter().any(|o| o.id == m.id))
+            .collect();
+        dependencies::resolve_manifests(&kept, Side::Client, &dependencies::Overrides::default())
+            .unwrap();
+        assert_eq!(kept.iter().map(|m| &m.id).collect::<Vec<_>>(), [&other.id]);
+    }
+
+    #[test]
+    fn a_new_wasm_requirement_stops_the_retry_before_it_can_drop_another_mod() {
+        use horizon_platform::mod_package::manifest::{Dependency, Side};
+        let mut map = manifest("map", false);
+        let mut pins = manifest("pins", true);
+        pins.dependencies
+            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
+        let broken = LeftOut {
+            id: "broken".into(),
+            version: "1".into(),
+            why: Why::DidNotBuild(None),
+        };
+        let observed = isolate::Requirements::default();
+        let attempt = |map: &Manifest| {
+            observed.check([map].into_iter())?;
+            Ok::<_, String>(isolate::affected(
+                std::slice::from_ref(&broken),
+                &[map, &pins],
+                Side::Client,
+            ))
+        };
+        assert_eq!(attempt(&map).unwrap(), std::slice::from_ref(&broken));
+        map.dependencies.insert(
+            "broken".into(),
+            Dependency::Version(semver::VersionReq::STAR),
+        );
+        assert!(attempt(&map).is_err());
+    }
+
+    #[test]
+    fn changing_a_wasm_requirement_cannot_reuse_a_build_with_the_wrong_patches() {
+        use horizon_platform::mod_package::manifest::{Dependency, Side};
+        let mut map = manifest("map", false);
+        let mut pins = manifest("pins", true);
+        pins.dependencies
+            .insert("map".into(), Dependency::Version(semver::VersionReq::STAR));
+        let failed = LeftOut {
+            id: "broken".into(),
+            version: "1".into(),
+            why: Why::DidNotBuild(None),
+        };
+        let before = isolate::cross_target_key(&[&map, &pins], Side::Client);
+        map.dependencies.insert(
+            "broken".into(),
+            Dependency::Version(semver::VersionReq::STAR),
+        );
+        let after = isolate::cross_target_key(&[&map, &pins], Side::Client);
+        let gone = isolate::affected(&[failed], &[&map, &pins], Side::Client);
+        assert!(gone.iter().any(|m| m.id == "pins"));
+        assert_ne!(before, after);
+    }
+
+    #[test]
     fn only_a_wasm_dependency_with_no_native_namesake_crosses_targets() {
         let bundle = |id, native| Bundle {
             manifest: manifest(id, native),
@@ -2381,6 +2468,19 @@ pub fn installed_build_grant(
     approval::build_grant(home, Target::Client, false, mods)
 }
 
+fn live_content(
+    home: &Path,
+    requirements: Option<&isolate::Requirements>,
+) -> Result<Vec<horizon_platform::mod_package::selection::SelectedPackage>, String> {
+    use horizon_platform::mod_package::{mod_list::ModList, selection::content_packages};
+    let enabled = ModList::load(home).enabled;
+    let packages: Vec<_> = content_packages(home, &enabled, &[]).collect();
+    if let Some(first) = requirements {
+        first.check(packages.iter().map(|m| &m.package.manifest))?;
+    }
+    Ok(packages)
+}
+
 /// Isolation and jar-download choices for an explicit build.
 #[derive(Default)]
 struct BuildOptions<'a> {
@@ -2389,8 +2489,11 @@ struct BuildOptions<'a> {
     external_source: bool,
     /// A window can present a second prompt for newly resolved code.
     interactive: bool,
+    /// A pending update's staged dependency replacements.
+    replacements: Option<&'a Path>,
     /// Shared only by the automatic retries within one client build.
     first_attempt: Option<&'a mut Option<approval::BuildAuthorization>>,
+    requirements: Option<&'a isolate::Requirements>,
     skip: &'a [LeftOut],
     registry_consent: Option<&'a dyn Fn(&RegistryInventory) -> bool>,
     /// The game folder whose worlds a mod switched off for this build must not be lost from:
@@ -2485,10 +2588,12 @@ fn judge_all(
     projects: &[api::Project<'_>],
     sdk: &sdk_cache::Sdk,
     base: &sdk_cache::Base,
+    can_recover: bool,
 ) -> Result<Vec<(String, fit::Verdict)>, sdk_cache::Refusal> {
     let mut surface: Option<std::rc::Rc<mod_surface::Surface>> = None;
     let mut game_fingerprints: Option<std::rc::Rc<std::collections::BTreeMap<String, String>>> =
         None;
+    let mut patches = sdk_cache::Patches::default();
     let mut verdicts = Vec::new();
     for project in projects {
         let verdict = fit::judge_with_game_loader(
@@ -2509,6 +2614,13 @@ fn judge_all(
                 Ok(game_fingerprints.clone().expect("read above"))
             },
         )?;
+        let verdict = if fit::TRY_PATCHES && can_recover {
+            fit::trial(project, sdk.commit(), &sdk.index.build.game, verdict, |n| {
+                patches.check(n, sdk, base, true)
+            })
+        } else {
+            verdict
+        };
         verdicts.push((project.bundle.manifest.id.clone(), verdict));
     }
     Ok(verdicts)
@@ -2655,6 +2767,37 @@ fn guard_worlds(
     Ok(())
 }
 
+/// A manual build can also move an instance to a new base. Hold the
+/// switch for the same backup choice even if every trial compiled.
+fn guard_trials(
+    home: &Path,
+    record: &serde_json::Value,
+    base: &str,
+    back_up: &BackUp,
+    progress: &impl Fn(Step),
+) -> Result<(), Failed> {
+    let trials: Vec<_> = record["mods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["trial"] == true)
+        .map(|m| LeftOut {
+            id: m["id"].as_str().unwrap_or_default().into(),
+            version: m["version"].as_str().unwrap_or_default().into(),
+            why: Why::OtherVersion,
+        })
+        .collect();
+    if trials.is_empty() {
+        return Ok(());
+    }
+    guard_worlds(home, &trials, &[], base, back_up, progress).map_err(|mut stop| {
+        if let Failed::Worlds(stake) = &mut stop {
+            stake.text = fit::trial_worlds(&stake.worlds);
+        }
+        stop
+    })
+}
+
 /// [`guard_worlds`] for a build kept from earlier, perhaps from another instance: what it left out
 /// (`kept`) is switched off here too, so the worlds of this instance are asked about unless this
 /// build already did, for the mods in `asked`.
@@ -2754,27 +2897,33 @@ fn pipeline(
         Target::Server => horizon_platform::mod_package::manifest::Side::Server,
     };
     let instance = folder.parent().unwrap_or_else(|| Path::new("."));
-    let settings = horizon_platform::mod_package::mod_list::ModList::load(instance);
-    let content: Vec<_> = horizon_platform::mod_package::selection::content_packages(
+    let content = live_content(
         instance,
-        &settings.enabled,
-        &[],
-    )
-    .collect();
+        options
+            .requirements
+            .filter(|_| options.worlds == Some(instance)),
+    )?;
     // The wasm mods a native mod may depend on are beside its folder or the instance's: a build of
     // installed mods stages them outside it, so its game folder is `worlds`, not the staging
     // folder's parent.
     let mut wasm_mods = content.clone();
     if let Some(home) = options.worlds.filter(|home| *home != instance) {
-        let enabled = horizon_platform::mod_package::mod_list::ModList::load(home).enabled;
         wasm_mods.extend(
-            horizon_platform::mod_package::selection::content_packages(home, &enabled, &[]).filter(
-                |m| {
+            live_content(home, options.requirements)?
+                .into_iter()
+                .filter(|m| {
                     let id = &m.package.manifest.id;
                     !content.iter().any(|c| c.package.manifest.id == *id)
-                },
-            ),
+                }),
         );
+    }
+    if let Some(after) = options.replacements {
+        let enabled = horizon_platform::mod_package::mod_list::ModList::load(after).enabled;
+        for new in horizon_platform::mod_package::selection::content_packages(after, &enabled, &[])
+        {
+            wasm_mods.retain(|old| old.package.manifest.id != new.package.manifest.id);
+            wasm_mods.push(new);
+        }
     }
     let declared: Vec<Vec<dependencies::Dependency>> = mods
         .iter()
@@ -2784,12 +2933,62 @@ fn pipeline(
             declared
         })
         .collect();
-    let pairs: Vec<(&Bundle, &[dependencies::Dependency])> = mods
+    let requested_ids: std::collections::HashSet<_> = requested
         .iter()
-        .zip(&declared)
-        .map(|(b, d)| (b, d.as_slice()))
+        .map(|bundle| bundle.manifest.id.as_str())
         .collect();
-    let left_out = isolate::with_dependents(options.skip, &pairs);
+    let applicable: Vec<_> = requested
+        .iter()
+        .map(|bundle| &bundle.manifest)
+        .chain(
+            content
+                .iter()
+                .filter(|source| {
+                    let manifest = &source.package.manifest;
+                    let code = manifest.native.is_some() || manifest.wasm.is_some();
+                    !code || !requested_ids.contains(manifest.id.as_str())
+                })
+                .map(|source| &source.package.manifest),
+        )
+        .chain(
+            // The instance's wasm mods, when it isn't the staging folder's parent: a native
+            // mod's wasm dependency is checked against them.
+            wasm_mods
+                .iter()
+                .map(|source| &source.package.manifest)
+                .filter(|manifest| {
+                    manifest.wasm.is_some()
+                        && !requested_ids.contains(manifest.id.as_str())
+                        && !content.iter().any(|c| c.package.manifest.id == manifest.id)
+                }),
+        )
+        .collect();
+    let cross_target_key = isolate::cross_target_key(&applicable, side);
+    // Installed content-only packages are checked by the game. Include them
+    // in the world warning even when this build stages only native code.
+    let mut all = applicable.clone();
+    all.extend(
+        wasm_mods
+            .iter()
+            .map(|m| &m.package.manifest)
+            .filter(|m| m.wasm.is_none() && !applicable.iter().any(|a| a.id == m.id)),
+    );
+    let excluded = isolate::affected(options.skip, &all, side);
+    // Disk records identify only the inputs hashed for this native build. External
+    // Wasm packages are selected again by the game when it loads the instance.
+    let requested_only = |excluded: &[LeftOut]| {
+        excluded
+            .iter()
+            .filter(|m| requested_ids.contains(m.id.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let left_out = requested_only(&excluded);
+    all.retain(|m| !excluded.iter().any(|l| l.id == m.id));
+    let applicable = applicable
+        .into_iter()
+        .filter(|m| !excluded.iter().any(|l| l.id == m.id))
+        .collect::<Vec<_>>();
     let (mods, declared): (Vec<Bundle>, Vec<Vec<dependencies::Dependency>>) = mods
         .into_iter()
         .zip(declared)
@@ -2822,37 +3021,6 @@ fn pipeline(
     let overrides = dependencies::Overrides::read(
         &instance.join(horizon_platform::mod_package::mod_list::DIR),
     )?;
-    let requested_ids: std::collections::HashSet<_> = requested
-        .iter()
-        .map(|bundle| bundle.manifest.id.as_str())
-        .collect();
-    let applicable: Vec<_> = requested
-        .iter()
-        .filter(|bundle| !left_out.iter().any(|left| left.id == bundle.manifest.id))
-        .map(|bundle| &bundle.manifest)
-        .chain(
-            content
-                .iter()
-                .filter(|source| {
-                    let manifest = &source.package.manifest;
-                    let code = manifest.native.is_some() || manifest.wasm.is_some();
-                    !code || !requested_ids.contains(manifest.id.as_str())
-                })
-                .map(|source| &source.package.manifest),
-        )
-        .chain(
-            // The instance's wasm mods, when it isn't the staging folder's parent: a native
-            // mod's wasm dependency is checked against them.
-            wasm_mods
-                .iter()
-                .map(|source| &source.package.manifest)
-                .filter(|manifest| {
-                    manifest.wasm.is_some()
-                        && !requested_ids.contains(manifest.id.as_str())
-                        && !content.iter().any(|c| c.package.manifest.id == manifest.id)
-                }),
-        )
-        .collect();
     dependencies::resolve_manifests(&applicable, side, &overrides)
         .map_err(|error| error.to_string())?;
     let resolution = dependencies::resolve_links(&inputs)
@@ -2863,12 +3031,7 @@ fn pipeline(
         let ids: Vec<&str> = left.iter().map(|l| l.id.as_str()).collect();
         let _ = append_log(&format!("[{}] stopped the build: {error}", ids.join(", ")));
         if let Some(home) = options.worlds {
-            let pairs: Vec<(&Bundle, &[dependencies::Dependency])> = mods
-                .iter()
-                .zip(&declared)
-                .map(|(b, d)| (b, d.as_slice()))
-                .collect();
-            let going = isolate::with_dependents(&left, &pairs);
+            let going = isolate::affected(&left, &all, side);
             let guarded = guard_worlds(home, &going, &[], build, &options.back_up, progress);
             if let Err(stop) = guarded {
                 return stop;
@@ -2936,9 +3099,15 @@ fn pipeline(
     let judging = std::time::Instant::now();
     let mut fitted: Vec<String> = Vec::new();
     let mut untested: Vec<String> = Vec::new();
+    // Only the window can offer recovery after startup fails.
+    let can_recover = fit::TRY_PATCHES
+        && target == Target::Client
+        && options.interactive
+        && !options.external_source;
     if let Some(sdk) = &sdk {
         progress(Step::Checking(projects.len()));
-        let verdicts = judge_all(&projects, sdk, &sdk_base).map_err(|r| r.to_string())?;
+        let verdicts =
+            judge_all(&projects, sdk, &sdk_base, can_recover).map_err(|r| r.to_string())?;
         let mut unusable = Vec::new();
         for (id, verdict) in verdicts {
             match verdict {
@@ -2976,11 +3145,6 @@ fn pipeline(
             if target == Target::Server {
                 return Err(texts.join("\n\n").into());
             }
-            let pairs: Vec<(&Bundle, &[dependencies::Dependency])> = mods
-                .iter()
-                .zip(&declared)
-                .map(|(b, d)| (b, d.as_slice()))
-                .collect();
             let unfit: Vec<LeftOut> = unusable
                 .iter()
                 .filter_map(|(id, verdict)| {
@@ -2994,7 +3158,7 @@ fn pipeline(
                     Some(LeftOut::new(bundle, why))
                 })
                 .collect();
-            let left = isolate::with_dependents(&unfit, &pairs);
+            let left = isolate::affected(&unfit, &all, side);
             if let Some(home) = options.worlds {
                 guard_worlds(home, &left, &unusable, &shown, &options.back_up, progress)?;
             }
@@ -3010,7 +3174,7 @@ fn pipeline(
                 (texts.join("\n\n"), false)
             };
             return Err(Failed::Mods {
-                left,
+                left: requested_only(&left),
                 error,
                 compiling: false,
                 grouped,
@@ -3144,13 +3308,27 @@ fn pipeline(
     // Keep developer provenance distinct from a signed base at the same source commit.
     let developer_key = crate::developer_install::is_developer(origin)
         .then(|| format!("{}:{origin}", platform.cache_key().unwrap_or_default()));
+    let platform_key = developer_key.as_deref().or(platform.cache_key());
+    let linked =
+        cross_target_key.map(|edges| format!("{}:wasm:{edges}", platform_key.unwrap_or_default()));
+    // A window trial and a strict command-line build can compile different
+    // executables from the same requested files, even after an isolation retry.
+    let trial_build = can_recover
+        && requested.iter().any(|m| {
+            m.manifest.native.as_ref().is_some_and(|n| {
+                n.horizon != revision
+                    && (!n.mixin.is_empty() || !n.module.is_empty() || !n.bridge.is_empty())
+            })
+        });
+    let key = linked.as_deref().or(platform_key);
+    let trial_key = trial_build.then(|| format!("{}:trial", key.unwrap_or_default()));
     let version = version_by(
         RULES,
         &revision,
         &mixins,
         profile,
         target,
-        developer_key.as_deref().or(platform.cache_key()),
+        trial_key.as_deref().or(key),
         sdk.as_ref().map(|sdk| sdk.sha256()),
         options.external_source,
         &requested,
@@ -3195,7 +3373,8 @@ fn pipeline(
     }
     if let Some(record) = kept {
         if let Some(home) = worlds {
-            guard_reused(home, &record.left_out, &left_out, &shown, back_up, progress)?;
+            let going = isolate::affected(&record.left_out, &all, side);
+            guard_reused(home, &going, &excluded, &shown, back_up, progress)?;
         }
         timed("native.reuse", started)?;
         progress(Step::Plan(Plan::UpToDate, profile));
@@ -3283,6 +3462,7 @@ fn pipeline(
             "route": route,
             "external_source": options.external_source,
             "rules": RULES,
+            "trial_build": trial_build,
             "left_out": left_out.iter().map(|left| {
                 let mut json = left.to_json();
                 json["sha256"] = serde_json::json!(digests.get(&left.id));
@@ -3299,6 +3479,7 @@ fn pipeline(
                     "sha256": digests.get(&m.manifest.id),
                     "internals": pinned.internals,
                     "renamed": renamed.contains(&m.manifest.id),
+                    "trial": trial_build && untested.contains(&m.manifest.id) && m.manifest.native.as_ref().is_some_and(|n| !n.mixin.is_empty() || !n.module.is_empty() || !n.bridge.is_empty()),
                 })
             }).collect::<Vec<_>>(),
         })
@@ -3690,7 +3871,7 @@ pub fn build_then<R>(
     asked: Asked,
     progress: impl Fn(Step),
     registry_consent: impl Fn(&RegistryInventory) -> bool,
-    switch: Option<&Switch<'_>>,
+    switch: Option<(&Path, &Switch<'_>)>,
     deliver: impl FnOnce(Result<String, Failed>) -> R,
 ) -> R {
     let Asked {
@@ -3729,6 +3910,7 @@ pub fn build_then<R>(
         check_cancelled()?;
         let profile = profile.unwrap_or_default();
         let mut first_attempt = None;
+        let requirements = isolate::Requirements::default();
         let built = isolated(
             |skip| {
                 pipeline(
@@ -3740,7 +3922,9 @@ pub fn build_then<R>(
                     BuildOptions {
                         external_source: !installed,
                         interactive: caller == Caller::Window,
+                        replacements: switch.map(|(folder, _)| folder),
                         first_attempt: Some(&mut first_attempt),
+                        requirements: Some(&requirements),
                         skip,
                         registry_consent: Some(&registry_consent),
                         worlds: Some(&instance.home),
@@ -3753,6 +3937,14 @@ pub fn build_then<R>(
             },
             &progress,
         )
+        .and_then(|built| {
+            if fit::TRY_PATCHES && switch.is_none() && installed && caller == Caller::Window {
+                let record = crate::native_status::record(&built.version)
+                    .ok_or_else(|| Failed::Other(crate::held_update::changed().into()))?;
+                guard_trials(&instance.home, &record, base, &back_up, &progress)?;
+            }
+            Ok(built)
+        })
         .map_err(|failed| match failed {
             // "Stay" keeps the build the instance plays now.
             Failed::Worlds(stake) => Failed::Worlds(Box::new(AtStake {
@@ -3763,10 +3955,15 @@ pub fn build_then<R>(
             other => other,
         })?;
         check_cancelled()?;
+        // A planned switch revalidates the graph under the install lock.
+        // Manual builds also need to catch changes during the last compile.
+        if switch.is_none() && !built.left_out.is_empty() {
+            live_content(&instance.home, Some(&requirements))?;
+        }
         // A version or channel the player saved while this built wins: the build stays
         // available, the instance keeps their choice.
         match switch {
-            Some(switch) => switch(&built.version)?,
+            Some((_, switch)) => switch(&built.version)?,
             None => {
                 crate::held_update::play_native(instance, &built.version)?;
             }
@@ -4958,6 +5155,23 @@ pub(crate) mod tests {
         )
         .unwrap();
         fs::write(world.join("level.dat"), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_successful_manual_trial_still_offers_and_makes_the_backup() {
+        let _guard = scratch_state();
+        let home = dir("manual-trial");
+        save_world(&home, "Lake", "map");
+        let record = serde_json::json!({"mods":[{"id":"map","version":"1","trial":true},{"id":"extra","version":"1"}]});
+        let start = |answer| guard_trials(&home, &record, "next", answer, &|_| {});
+        let Err(Failed::Worlds(stake)) = start(&BackUp::Ask) else {
+            panic!("trial switched without asking")
+        };
+        assert_eq!(stake.mods, ["map"]);
+        assert!(stake.text.contains("may leave out"));
+        assert!(!home.join("backups").exists());
+        start(&stake.agreed).unwrap();
+        assert_eq!(fs::read_dir(home.join("backups")).unwrap().count(), 1);
     }
 
     #[test]

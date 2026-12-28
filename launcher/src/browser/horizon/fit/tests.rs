@@ -505,6 +505,97 @@ fn a_mod_only_its_compile_can_judge_is_offered_until_that_failed() {
 }
 
 #[test]
+fn an_update_never_promises_an_untested_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = api_only(dir.path(), "7.0.0", "gone");
+    let home = dir.path().join("profile");
+    let installed = installed::Installed::load(&home).unwrap();
+    let mut planner = InstallPlanner::new(&index, &home, &installed);
+    let folder = tempfile::tempdir().unwrap();
+    planner.downloads = Some(Downloads {
+        files: &Files::LOCAL,
+        folder: folder.path(),
+        progress: &|_, _| {},
+        paths: HashMap::new(),
+        unanswered: Default::default(),
+    });
+    let p = &index.projects[0];
+    on_build(dir.path(), "here", || {
+        assert!(planner.choose(p, None, false).unwrap().is_some());
+        planner.only_compared = true;
+        assert!(planner.choose(p, None, false).is_err());
+        let installed = &p.versions[0];
+        assert!(planner
+            .choose_native(p, &[installed], Some(installed))
+            .is_err());
+    });
+}
+
+#[test]
+fn an_update_can_keep_an_enabled_trial_dependency_by_version() {
+    keep_trial_dependency(false);
+}
+
+#[test]
+fn an_update_can_keep_an_enabled_trial_dependency_by_checksum() {
+    keep_trial_dependency(true);
+}
+
+fn keep_trial_dependency(pinned: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut index = api_only(dir.path(), "7.0.0", "gone");
+    let home = dir.path().join("profile");
+    fs::create_dir_all(&home).unwrap();
+    let item = project_of(&index, &index.projects[0]).unwrap();
+    let v = &index.projects[0].versions[0];
+    let mut app = index.projects[0].clone();
+    app.id = "app".into();
+    app.versions[0].dependencies = vec![index::Requirement {
+        id: ID.into(),
+        version: if pinned {
+            v.version.clone()
+        } else {
+            "^7".into()
+        },
+        sha256: if pinned {
+            v.file.sha256.clone()
+        } else {
+            String::new()
+        },
+    }];
+    index.projects.push(app);
+    on_build(dir.path(), "here", || {
+        install_from(&index, &Files::LOCAL, &item, &home, &|_, _| {}).unwrap();
+        let installed = installed::Installed::load(&home).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let update = || {
+            let mut planner = InstallPlanner::new(&index, &home, &installed);
+            planner.only_compared = true;
+            planner.downloads = Some(Downloads {
+                files: &Files::LOCAL,
+                folder: folder.path(),
+                progress: &|_, _| {},
+                paths: HashMap::new(),
+                unanswered: Default::default(),
+            });
+            let app = index.projects.last().unwrap();
+            planner.add(app, &app.versions[0], false, 0)?;
+            Ok::<_, String>(
+                planner
+                    .steps
+                    .into_iter()
+                    .map(|s| s.project.id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        java::set_enabled(&home, ID, true).unwrap();
+        assert_eq!(update().unwrap(), ["app"]);
+        java::set_enabled(&home, ID, false).unwrap();
+        assert!(update().is_err());
+    });
+}
+
+#[test]
 fn an_untested_mod_installs_and_stays_until_a_newer_or_a_fitting_version_comes() {
     let dir = tempfile::tempdir().unwrap();
     let mut index = api_only(dir.path(), "7.3.0", "gone");

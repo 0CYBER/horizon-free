@@ -882,3 +882,73 @@ fn an_update_is_only_for_the_instance_as_it_was() {
     fs::remove_dir_all(&was.home).unwrap();
     assert!(unchanged(&was).is_err());
 }
+
+#[test]
+fn a_trial_patch_keeps_the_old_build_until_the_player_decides() {
+    let Some(root) = own_home("a_trial_patch_keeps_the_old_build_until_the_player_decides") else {
+        return;
+    };
+    let home = two_instances(&root);
+    publish(NOV_22);
+    world(&home, "hills", "Hollow Hills");
+    let found = |_: &Path, _: &str| {
+        Ok(Mods {
+            total: 1,
+            trials: vec![("ores".into(), "1".into())],
+            ..Mods::default()
+        })
+    };
+    let State::Ask(check) = settle_with(found).pop().unwrap().state else {
+        panic!("moved without asking")
+    };
+    assert_eq!(world_names(&check.worlds), ["Hollow Hills"]);
+    stay("modded", NOV_22).unwrap();
+    assert!(matches!(settle_with(found)[0].state, State::Stayed(_)));
+    assert_eq!(plays("modded"), NOV_21);
+}
+
+#[test]
+fn even_a_successful_trial_backs_up_the_world_before_switching() {
+    let Some(root) = own_home("even_a_successful_trial_backs_up_the_world_before_switching") else {
+        return;
+    };
+    let home = two_instances(&root);
+    publish(NOV_22);
+    world(&home, "hills", "Hollow Hills");
+    let was = instances::find("modded").unwrap();
+    let plan = judge(&was, NOV_21, NOV_22, |_, _| {
+        Ok(Mods {
+            total: 1,
+            trials: vec![("ores".into(), "1".into())],
+            ..Mods::default()
+        })
+    })
+    .unwrap();
+    let built = "native-tried";
+    let dir = backend::version_dir(built);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(backend::COMPLETE), "").unwrap();
+    fs::write(dir.join("native-mods.json"), r#"{"mods":[],"left_out":[]}"#).unwrap();
+    let after = NativeAfter {
+        home: tempfile::tempdir().unwrap(),
+        mods: Vec::new(),
+    };
+    if let Some(check) = plan.for_native(false) {
+        switch_native_with(
+            &was,
+            &check,
+            &after,
+            &BackUp::Ask,
+            built,
+            |_, mods, before| before(mods),
+        )
+        .unwrap();
+    } else {
+        play_native(&was, built).unwrap();
+    }
+    assert_eq!(
+        instances::find("modded").unwrap().version.as_deref(),
+        Some(built)
+    );
+    assert_eq!(fs::read_dir(home.join("backups")).unwrap().count(), 1);
+}

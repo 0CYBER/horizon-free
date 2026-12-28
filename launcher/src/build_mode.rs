@@ -420,9 +420,13 @@ impl Launcher {
                     .map(|line| text_in(13., pal.ink).child(line)),
             );
         if back_up {
-            body = body.child(
-                text_in(13., pal.warn).child(native_mods::fit::update_worlds(&check.worlds)),
-            );
+            body = body.child(text_in(13., pal.warn).child(
+                if check.along.iter().any(|a| !a.mods.trials.is_empty()) {
+                    native_mods::fit::trial_worlds(&check.worlds)
+                } else {
+                    native_mods::fit::update_worlds(&check.worlds)
+                },
+            ));
         }
         // The default choice first.
         let choices = div().flex().flex_wrap().gap(px(8.));

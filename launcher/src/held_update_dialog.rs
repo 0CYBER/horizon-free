@@ -162,7 +162,7 @@ impl Launcher {
             };
             let result = held_update::update(&w.id, &check, &step)
                 .map(|outcome| Again::of(&w.id, &check, outcome));
-            let _ = tx.send(Msg::HeldUpdated(result));
+            let _ = tx.send(Msg::HeldUpdated(Box::new(result)));
         });
     }
 
@@ -178,7 +178,8 @@ impl Launcher {
             Ok(Some(again)) => {
                 let mods = &again.check.mods;
                 // When every mod loads by now, there is nothing to ask: the check lets it go.
-                let asks = !mods.fitting.is_empty() || !mods.unfit.is_empty();
+                let asks =
+                    !mods.trials.is_empty() || !mods.fitting.is_empty() || !mods.unfit.is_empty();
                 self.held.retry = asks.then_some(again);
             }
             Ok(None) => {
@@ -237,7 +238,9 @@ impl Launcher {
         let changed = again.is_some() && failed.is_none();
         let worlds = check.map_or(&[][..], |c| &c.worlds);
         // Staying is the way that loses nothing: the main choice whenever a mod is left out.
-        let safe = check.is_some_and(|c| c.mods.unfit.is_empty() && c.worlds.is_empty());
+        let safe = check.is_some_and(|c| {
+            c.mods.trials.is_empty() && c.mods.unfit.is_empty() && c.worlds.is_empty()
+        });
         let (stay_kind, update_kind) = match safe {
             true => (Kind::Secondary, Kind::Primary),
             false => (Kind::Primary, Kind::Secondary),
@@ -271,6 +274,15 @@ impl Launcher {
                 &t,
             ));
             body = body.children(rows(
+                native_mods::fit::untested(),
+                check
+                    .mods
+                    .trials
+                    .iter()
+                    .map(|(id, v)| (id.clone(), v.clone())),
+                &t,
+            ));
+            body = body.children(rows(
                 tr("Left out for now"),
                 check
                     .mods
@@ -289,7 +301,11 @@ impl Launcher {
         }
         if !worlds.is_empty() {
             notes = notes.child(note(
-                native_mods::fit::update_worlds(&held_update::world_names(worlds)),
+                if check.is_some_and(|c| !c.mods.trials.is_empty()) {
+                    native_mods::fit::trial_worlds(&held_update::world_names(worlds))
+                } else {
+                    native_mods::fit::update_worlds(&held_update::world_names(worlds))
+                },
                 t.warn,
             ));
         }

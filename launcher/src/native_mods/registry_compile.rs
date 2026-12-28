@@ -506,7 +506,8 @@ pub(super) fn compile(
         &sdk,
         options.diagnostics.verbose,
         options.on_step,
-    )?;
+    )
+    .map_err(Stopped::preparing_patch)?;
     if let Some(patch) = &patch {
         for name in &patch.names {
             let dir = patch.dir.join(name);

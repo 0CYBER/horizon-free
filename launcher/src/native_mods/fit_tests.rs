@@ -872,7 +872,8 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
     };
 
     let (_r1, matching_sdk, matching_base) = make_sdk(OTHER_BUILD, "fn_h1");
-    let verdicts = super::super::judge_all(&[project], &matching_sdk, &matching_base).unwrap();
+    let verdicts =
+        super::super::judge_all(&[project], &matching_sdk, &matching_base, true).unwrap();
     assert_eq!(
         verdicts,
         vec![(
@@ -885,7 +886,7 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
 
     let project = api::Project::read(&bundle).unwrap();
     let (_r2, changed_sdk, changed_base) = make_sdk(OTHER_BUILD, "fn_h2");
-    let verdicts = super::super::judge_all(&[project], &changed_sdk, &changed_base).unwrap();
+    let verdicts = super::super::judge_all(&[project], &changed_sdk, &changed_base, true).unwrap();
     assert_eq!(
         verdicts,
         vec![(
@@ -931,4 +932,216 @@ fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
         assert!(matches!(verdict("26.4.1"), Verdict::Exact { .. }));
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_patch_without_verified_inputs_explains_which_build_it_cannot_check() {
+    let dir = project_dir("patch-missing-sdk", None, None);
+    let path = dir.join("horizon-mod.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{text}\n[[native.mixin]]\nid='m'\ntarget='game::tick'\nkind='HEAD'\nhelper='src/m.rs'\n")).unwrap();
+    let verdict = judged(&dir, OTHER_BUILD, &surface(&[]));
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+    let verdict = trial(&project, OTHER_BUILD, &bundle.native().game, verdict, |n| {
+        Err(horizon_platform::patch_fit::Refusal::Unverified(
+            n.horizon.clone(),
+        ))
+    });
+    assert!(!verdict.usable());
+    assert!(line("greeter", &verdict, "next").contains("verify"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+mod patches {
+    use super::*;
+    use horizon_platform::{
+        mod_build::api_gen::functions::{CrateModules, Function, FunctionIndex, ModuleFile},
+        mod_package::manifest::Native,
+        patch_fit::{check, Refusal},
+    };
+    use sha2::{Digest, Sha256};
+
+    const FIRST: &str = "fn tick(x:u32){ run(x); }";
+    const SECOND: &str = "fn tick(x:u32,){ run(x); flush(); }";
+
+    fn patch(kind: &str, options: &str) -> Native {
+        toml::from_str(&format!("game='26.4.1'\nhorizon='{}'\nmixins='{}'\n[[mixin]]\nid='row'\nkind='{kind}'\nhelper='src/helper.rs'\ntarget='game::tick'\n{options}", "a".repeat(40),"b".repeat(40))).unwrap()
+    }
+
+    fn fixture(text: &str) -> (tempfile::TempDir, FunctionIndex) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("game.rs"), text).unwrap();
+        let sha256 = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let mut index = FunctionIndex::default();
+        index.crates.insert(
+            "horizon_client".into(),
+            CrateModules {
+                library: "horizon_client".into(),
+                modules: [(
+                    "horizon_client::game".into(),
+                    vec![ModuleFile {
+                        path: "game.rs".into(),
+                        sha256: sha256.clone(),
+                    }],
+                )]
+                .into(),
+            },
+        );
+        index.functions.insert(
+            "game::tick".into(),
+            Function {
+                module: "horizon_client::game".into(),
+                file: "game.rs".into(),
+                span: [0, text.len()],
+                signature_hash: String::new(),
+                sha256,
+            },
+        );
+        (dir, index)
+    }
+
+    fn compare(n: &Native, after: &str) -> Result<(), Refusal> {
+        let (a, old) = fixture(FIRST);
+        let (b, new) = fixture(after);
+        check(n, &old, &new, |current| {
+            Some(if current { b.path() } else { a.path() }.to_owned())
+        })
+    }
+
+    #[test]
+    fn hooks_can_try_a_new_body_with_the_same_parameters() {
+        for kind in ["HEAD", "RETURN"] {
+            assert_eq!(compare(&patch(kind, ""), SECOND), Ok(()));
+            assert_eq!(
+                compare(&patch(kind, ""), "fn tick(x:u64){run(x);}"),
+                Err(Refusal::Signature("game::tick".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn a_cancelling_hook_cannot_skip_a_new_guard() {
+        let n = patch("HEAD", "cancellable=true");
+        assert_eq!(
+            compare(&n, "/// docs\nfn tick(x:u32,){ /* note */ run(x,); }"),
+            Ok(())
+        );
+        assert_eq!(
+            compare(&n, "fn tick(x:u32){if valid(x){run(x);}}"),
+            Err(Refusal::Body("game::tick".into()))
+        );
+    }
+
+    #[test]
+    fn an_overwrite_requires_the_exact_pinned_span() {
+        let n = patch(
+            "OVERWRITE",
+            &format!("fingerprint='{:x}'", Sha256::digest(FIRST.as_bytes())),
+        );
+        assert_eq!(compare(&n, FIRST), Ok(()));
+        assert!(matches!(compare(&n, SECOND), Err(Refusal::Body(_))));
+    }
+
+    #[test]
+    fn a_second_match_invalidates_the_selected_call() {
+        let n = patch("BEFORE_CALL", "selector='run'\nrequire=1\nordinal=0");
+        assert_eq!(compare(&n, SECOND), Ok(()));
+        assert_eq!(
+            compare(&n, "fn tick(x:u32){run(0);run(x);}"),
+            Err(Refusal::Site("game::tick".into()))
+        );
+    }
+
+    #[test]
+    fn a_changed_expression_cannot_move_a_modifier() {
+        let n = patch(
+            "MODIFY_EXPRESSION_VALUE",
+            "selector='run(x)'\nrequire=1\nordinal=0",
+        );
+        assert_eq!(compare(&n, SECOND), Ok(()));
+        assert!(matches!(
+            compare(&n, "fn tick(x:u32){run(x+1);}"),
+            Err(Refusal::Site(_))
+        ));
+    }
+
+    #[test]
+    fn adding_a_module_allows_an_unrelated_change_but_never_shadows_a_module() {
+        let n = patch(
+            "RETURN",
+            "[[module]]\nid='m'\nname='helper'\nfile='game.rs'\nsource='src/m.rs'",
+        );
+        assert_eq!(compare(&n, SECOND), Ok(()));
+        let (_, old) = fixture(FIRST);
+        let mut new = old.clone();
+        new.crates
+            .get_mut("horizon_client")
+            .unwrap()
+            .modules
+            .insert("horizon_client::game::helper".into(), vec![]);
+        assert!(matches!(
+            check(&n, &old, &new, |_| None),
+            Err(Refusal::Module(_))
+        ));
+    }
+
+    #[test]
+    fn an_inline_module_cannot_be_shadowed_by_a_patch() {
+        let mut n = patch(
+            "HEAD",
+            "[[module]]\nid='m'\nname='helper'\nfile='game.rs'\nsource='src/m.rs'",
+        );
+        n.mixin.clear();
+        assert!(matches!(
+            compare(&n, "mod helper { pub fn from_game() {} }"),
+            Err(Refusal::Module(_))
+        ));
+    }
+
+    #[test]
+    fn a_bridge_stays_strict_even_beside_a_return_hook() {
+        let n = patch(
+            "RETURN",
+            "[[bridge]]\nid='b'\nkind='INVOKE'\ntarget='game::tick'",
+        );
+        assert_eq!(compare(&n, FIRST), Ok(()));
+        assert!(matches!(compare(&n, SECOND), Err(Refusal::Body(_))));
+    }
+
+    #[test]
+    fn changed_source_must_match_the_verified_index() {
+        let (a, old) = fixture(FIRST);
+        let (_, new) = fixture(SECOND);
+        assert!(matches!(
+            check(&patch("HEAD", ""), &old, &new, |_| Some(
+                a.path().to_owned()
+            )),
+            Err(Refusal::Unverified(_))
+        ));
+    }
+
+    #[test]
+    fn a_patch_without_a_list_is_only_tried_within_its_game() {
+        let dir = project_dir("trial-patch", None, None);
+        let mut bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+        let n = bundle.manifest.native.as_mut().unwrap();
+        n.mixin = patch("HEAD", "").mixin;
+        let p = api::Project::read(&bundle).unwrap();
+        let v = judge(&p, OTHER_BUILD, &mut || panic!()).unwrap();
+        let tried = trial(&p, OTHER_BUILD, &bundle.native().game, v.clone(), |n| {
+            compare(n, SECOND)
+        });
+        assert!(matches!(tried, Verdict::Untested { .. }));
+        assert_eq!(
+            trial(&p, OTHER_BUILD, "another game", v.clone(), |_| panic!()),
+            v
+        );
+        let off = trial(&p, OTHER_BUILD, &bundle.native().game, v, |n| {
+            compare(n, "fn tick(){}")
+        });
+        assert!(!off.usable());
+        assert!(line("mod", &off, "next").contains("game::tick"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

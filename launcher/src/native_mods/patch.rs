@@ -163,8 +163,10 @@ pub(super) fn build(
     rustc: impl Fn(&str) -> std::process::Command,
     verbose: bool,
     progress: &dyn Fn(Step),
-) -> Result<Option<Patch>, String> {
-    let Some(prepared) = prepare(rust, game, out, projects, sdk, verbose, progress)? else {
+) -> Result<Option<Patch>, super::Stopped> {
+    let Some(prepared) = prepare(rust, game, out, projects, sdk, verbose, progress)
+        .map_err(super::Stopped::preparing_patch)?
+    else {
         return Ok(None);
     };
     // The patched crates, against the prebuilt game and the mods.
@@ -392,7 +394,10 @@ fn loop_slots(game: &Path, bundles: &[&Bundle]) -> Result<Vec<api_gen::patch::Lo
 /// The game build's function index (`functions.json`), from its SDK at `game`: where each function
 /// a row may target is in the source, and whether it can be copied. With no index for this build
 /// nothing is copied: the source is never walked instead.
-fn function_index(game: &Path, commit: &str) -> Result<api_gen::functions::FunctionIndex, String> {
+pub(super) fn function_index(
+    game: &Path,
+    commit: &str,
+) -> Result<api_gen::functions::FunctionIndex, String> {
     use api_gen::functions::FILE;
     let path = game.join(FILE);
     let text = fs::read_to_string(&path).map_err(|e| {

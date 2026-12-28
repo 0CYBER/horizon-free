@@ -42,6 +42,12 @@ pub enum Verdict {
         made_for: String,
         misfits: Vec<Misfit>,
     },
+    /// The verified patch comparison refused a trial build.
+    Patch {
+        made_for: String,
+        why: String,
+        age: Age,
+    },
     /// It changes game code or names the game's internals (`why`: the table that does, or
     /// `internals`): it works on the build it was made for only.
     Exact {
@@ -76,7 +82,12 @@ impl Verdict {
     /// The pinned build when it is known to be newer and the mod cannot run here.
     pub(super) fn newer_build(&self) -> Option<&str> {
         match self {
-            Self::Exact {
+            Self::Patch {
+                made_for,
+                age: Age::Newer,
+                ..
+            }
+            | Self::Exact {
                 made_for,
                 age: Age::Newer,
                 ..
@@ -93,6 +104,87 @@ impl Verdict {
             } => Some(made_for),
             _ => None,
         }
+    }
+}
+
+// Enable with the startup recovery path and bump prebuilt::RULES together.
+pub(super) const TRY_PATCHES: bool = false;
+
+/// Only relax an existing refusal. Keep exact pins, API-only builds, complete
+/// matching uses tables and checks for other game-code declarations intact.
+pub(super) fn trial(
+    project: &api::Project<'_>,
+    build: &str,
+    game: &str,
+    verdict: Verdict,
+    check: impl FnOnce(
+        &horizon_platform::mod_package::manifest::Native,
+    ) -> Result<(), horizon_platform::patch_fit::Refusal>,
+) -> Verdict {
+    use horizon_platform::patch_fit::Refusal::*;
+    let n = project.bundle.native();
+    if verdict.usable()
+        || n.game != game
+        || n.horizon == build
+        || n.mixin.is_empty() && n.module.is_empty() && n.bridge.is_empty()
+        || !n.state.is_empty()
+        || !n.r#loop.is_empty()
+        || !project.bundle.manifest.internals.is_empty()
+        || prebuilt::uses_raw_internals(project)
+    {
+        return verdict;
+    }
+    if let Some(t) = table(&project.bundle.dir) {
+        let declared = declared_game_ids(&project.bundle.manifest);
+        if t.made_for != n.horizon
+            || t.entries
+                .iter()
+                .any(|e| uses::is_game_code_id(&e.id) && !declared.contains(&e.id))
+        {
+            return verdict;
+        }
+    }
+    let made_for = n.horizon.clone();
+    let why = match check(n) {
+        Ok(()) => {
+            return Verdict::Untested {
+                made_for,
+                misfits: match verdict {
+                    Verdict::DoesNotFit { misfits, .. } => misfits,
+                    _ => Vec::new(),
+                },
+            }
+        }
+        Err(Unsupported) => return verdict,
+        Err(Unverified(item)) => trf(
+            "Could not verify the game code for {item}. This mod needs the build it was made for.",
+            &[("item", &item)],
+        ),
+        Err(Missing(f)) => trf(
+            "The game function {name} is no longer available for this mod.",
+            &[("name", &f)],
+        ),
+        Err(Signature(f)) => trf(
+            "The signature of the game function {name} changed.",
+            &[("name", &f)],
+        ),
+        Err(Body(f)) => trf(
+            "The game function {name} changed where this mod can replace it.",
+            &[("name", &f)],
+        ),
+        Err(Site(f)) => trf(
+            "The patch location in the game function {name} changed.",
+            &[("name", &f)],
+        ),
+        Err(Module(f)) => trf(
+            "This mod can no longer add its module to {name}.",
+            &[("name", &f)],
+        ),
+    };
+    Verdict::Patch {
+        age: sdk_cache::age(&made_for, build),
+        made_for,
+        why,
     }
 }
 
@@ -430,6 +522,7 @@ pub fn changes(misfits: &[Misfit]) -> String {
 pub fn line(name: &str, verdict: &Verdict, build: &str) -> String {
     let made = |commit: &str| sdk_cache::known_name(commit);
     match verdict {
+        Verdict::Patch { why, .. } => why.clone(),
         Verdict::MadeFor => tr("Made for this game.").to_string(),
         Verdict::Fits { made_for } => trf(
             "Made for {made_for}. Fits this game too.",
@@ -532,7 +625,7 @@ pub fn headline(name: &str, verdict: &Verdict, build: &str) -> String {
     match verdict {
         Verdict::MadeFor | Verdict::Fits { .. } => trf("{mod} fits this game.", &[("mod", name)]),
         Verdict::Untested { .. } => untested().to_owned(),
-        Verdict::Exact { .. } | Verdict::NoList { .. } => {
+        Verdict::Patch { .. } | Verdict::Exact { .. } | Verdict::NoList { .. } => {
             trf("{mod} works on another version only.", &[("mod", name)])
         }
         Verdict::DoesNotFit { .. } => trf(
@@ -597,6 +690,7 @@ fn actions(name: &str, direction: Option<&str>) -> String {
 /// tied to its own build.
 fn short(verdict: &Verdict) -> String {
     match verdict {
+        Verdict::Patch { why, .. } => why.clone(),
         Verdict::MadeFor | Verdict::Fits { .. } | Verdict::Untested { .. } => String::new(),
         Verdict::Exact {
             why: "game version",
@@ -709,6 +803,12 @@ fn update_off(name: &str, why: &str) -> String {
     trf(
         "{mod} does not: {why}. It will be switched off until its author makes a version that fits.",
         &[("mod", name), ("why", why.trim_end_matches('.'))],
+    )
+}
+
+pub fn trial_worlds(worlds: &[String]) -> String {
+    trf("These worlds use mods that the build may leave out. Opening a world without them can permanently remove their blocks and items. Back up first: {worlds}.",
+        &[("worlds",&worlds.join(", "))],
     )
 }
 

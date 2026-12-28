@@ -3414,6 +3414,9 @@ dependencies = [
  "horizon-server-files",
  "horizon-system",
  "horizon-world",
+ "quote",
+ "sha2",
+ "syn 2.0.119",
 ]
 
 [[package]]

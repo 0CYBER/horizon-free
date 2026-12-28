@@ -461,7 +461,7 @@ impl Launcher {
                 }
                 Msg::Held(waiting) => self.held_checked(waiting),
                 Msg::HeldStep(step) => self.held_step(step),
-                Msg::HeldUpdated(result) => self.held_updated(result),
+                Msg::HeldUpdated(result) => self.held_updated(*result),
                 Msg::NativeRegistryConsent(inventory, reply) => {
                     native_registry_consent::show(window, inventory, reply, cx)
                 }

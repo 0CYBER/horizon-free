@@ -80,7 +80,7 @@ pub(super) fn classify(folder: &Path, base: Option<&str>) -> Result<Routes, Fail
             *slot = route;
         }
     };
-    match judge_all(&projects, &sdk, &sdk_base) {
+    match judge_all(&projects, &sdk, &sdk_base, true) {
         Err(sdk_cache::Refusal::Cancelled) => return Err(Failed::Other(CANCELLED.into())),
         Ok(verdicts) => {
             for (id, verdict) in verdicts {
@@ -179,7 +179,7 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
     let revision = build_revision(to, None)?;
     let sdk_base = sdk_cache::reader();
     let sdk = sdk_cache::index(&sdk_base, &revision).map_err(|r| r.to_string())?;
-    let verdicts = judge_all(&projects, &sdk, &sdk_base).map_err(|r| r.to_string())?;
+    let verdicts = judge_all(&projects, &sdk, &sdk_base, true).map_err(|r| r.to_string())?;
     let shown = sdk.shown();
     // Without the registry's answer the update is offered as it is, and that is said.
     let (plan, mut notes) = match crate::held_update::Check::of(home, on, to) {
@@ -226,9 +226,35 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
         .filter(|(id, v)| matches!(v, fit::Verdict::Untested { .. }) && !ids.contains(id))
         .map(|(id, _)| id.clone())
         .collect();
+    let trials = untested
+        .iter()
+        .filter(|id| {
+            found.iter().any(|b| {
+                &b.manifest.id == *id
+                    && (!b.native().mixin.is_empty()
+                        || !b.native().module.is_empty()
+                        || !b.native().bridge.is_empty())
+            })
+        })
+        .cloned();
+    // A check without a plan cannot promise the trial backups at the switch.
+    for id in trials {
+        if !plan
+            .as_ref()
+            .is_some_and(|p| p.mods.trials.iter().any(|(m, _)| m == &id))
+        {
+            return Err(Failed::Other(
+                notes
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| crate::held_update::changed().into()),
+            ));
+        }
+        ids.push(id);
+    }
     let all = crate::worlds::list(home);
     let at_stake = crate::worlds::saved_with(&all, &ids);
-    let along = plan.filter(|plan| !plan.mods.fitting.is_empty() || !others.is_empty());
+    let along = plan.and_then(|plan| plan.for_native(!others.is_empty()));
     let worlds = match &along {
         Some(along) => crate::held_update::world_names(&along.worlds),
         None => at_stake.iter().map(|(w, _)| w.name.clone()).collect(),

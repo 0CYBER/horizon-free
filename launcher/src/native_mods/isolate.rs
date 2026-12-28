@@ -4,7 +4,11 @@
 //! which mods were left out and why.
 use super::Bundle;
 use crate::i18n::trf;
-use horizon_platform::mod_package::dependencies::Dependency;
+use horizon_platform::mod_package::{
+    dependencies::{from_manifest, Dependency},
+    manifest::Side,
+    Manifest,
+};
 use std::collections::BTreeSet;
 
 /// Why a mod was left out of a build.
@@ -98,6 +102,81 @@ impl LeftOut {
             },
         })
     }
+}
+
+/// A retry must not leave out a new dependent behind an earlier world warning.
+/// Keep only the required edges, never a second copy of the packages.
+#[derive(Default)]
+pub(super) struct Requirements(std::cell::OnceCell<BTreeSet<(String, String)>>);
+
+impl Requirements {
+    pub(super) fn check<'a>(&self, mods: impl Iterator<Item = &'a Manifest>) -> Result<(), String> {
+        let mut edges = BTreeSet::new();
+        for m in mods {
+            for dep in from_manifest(&m.dependencies, Side::Client) {
+                if !dep.optional {
+                    edges.insert((m.id.clone(), dep.id));
+                }
+            }
+        }
+        if let Err(now) = self.0.set(edges) {
+            if self.0.get() != Some(&now) {
+                return Err(crate::held_update::changed().into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A native patch can transitively depend on a failed mod through a Wasm
+/// library outside the hashed build inputs. Never share that executable with
+/// an instance where the library has different required dependencies.
+pub(super) fn cross_target_key(mods: &[&Manifest], side: Side) -> Option<String> {
+    let mut edges = BTreeSet::new();
+    for manifest in mods.iter().filter(|m| m.wasm.is_some()) {
+        for dep in from_manifest(&manifest.dependencies, side) {
+            if !dep.optional {
+                edges.insert(format!("{}>{}", manifest.id, dep.id));
+            }
+        }
+    }
+    (!edges.is_empty()).then(|| edges.into_iter().collect::<Vec<_>>().join(","))
+}
+
+/// World guards and joint resolution must include Wasm and content dependents,
+/// even though their crates do not appear in the native link graph.
+pub(super) fn affected(left: &[LeftOut], mods: &[&Manifest], side: Side) -> Vec<LeftOut> {
+    if left.is_empty() {
+        return vec![];
+    }
+    let gone = left.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+    let deps = mods
+        .iter()
+        .map(|m| (m.id.as_str(), from_manifest(&m.dependencies, side)))
+        .collect::<Vec<_>>();
+    let needs = deps
+        .iter()
+        .map(|(id, ds)| {
+            (
+                *id,
+                ds.iter()
+                    .filter(|d| !d.optional)
+                    .map(|d| d.id.as_str())
+                    .collect(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let more = needing(&gone, &needs)
+        .into_iter()
+        .filter_map(|(id, needed)| {
+            let m = mods.iter().find(|m| m.id == id)?;
+            Some(LeftOut {
+                id,
+                version: m.version.clone(),
+                why: Why::Needs(needed),
+            })
+        });
+    left.iter().cloned().chain(more).collect()
 }
 
 /// `left` and, after them, every mod of `mods` that needs one of them (not optionally),

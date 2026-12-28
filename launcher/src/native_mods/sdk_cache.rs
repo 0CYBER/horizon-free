@@ -1574,7 +1574,9 @@ fn kept_proof(
 }
 
 mod local_fit;
+mod patches;
 pub(crate) use local_fit::LocalFit;
+pub(super) use patches::Patches;
 
 /// The signature a game build's sums carry: a channel's binds the exact version.
 fn signature_of(channel: Option<horizon_release_sign::Channel>) -> &'static str {

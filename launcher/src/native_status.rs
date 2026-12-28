@@ -713,7 +713,7 @@ pub fn built(version: &str) -> Option<Vec<Mod>> {
 }
 
 /// Native build `version`'s `native-mods.json`.
-fn record(version: &str) -> Option<serde_json::Value> {
+pub(crate) fn record(version: &str) -> Option<serde_json::Value> {
     if !native_mods::is_native(version) {
         return None;
     }

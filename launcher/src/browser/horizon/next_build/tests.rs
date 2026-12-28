@@ -42,6 +42,13 @@ fn a_build_that_refuses_an_installed_mod_names_the_version_that_fits_or_leaves_i
     on_build(dir.path(), NEW, || {
         let mods = check(&index);
         assert_eq!(mods.unfit, []);
+        // The build sees the Wasm dependency graph it will actually play, while
+        // the installed version is unchanged until the transaction commits.
+        let out = tempfile::tempdir().unwrap();
+        native_after_from(&home, true, &mods, &loaded(&index), out.path()).unwrap();
+        let staged = out.path().join("horizon-mods/coords_hud.hmod");
+        assert_eq!(Package::read(&staged).unwrap().manifest.version, "2.0.0");
+        assert_eq!(fs::read(&file).unwrap(), ours);
         let fitting = &mods.fitting[0];
         assert_eq!(
             (fitting.from.as_str(), fitting.to.as_str(), fitting.drops),
@@ -482,5 +489,32 @@ fn a_native_build_gets_a_library_that_was_turned_off() {
         ids.sort();
         assert_eq!(ids, [("coords_hud", "2.0.0"), ("library", "3.0.0")]);
         assert!(!crate::browser::java::is_enabled(&home, "library"));
+    });
+}
+
+#[test]
+fn a_new_required_edge_stops_a_switch_planned_with_the_old_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profile");
+    fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    let index = registry(dir.path());
+    let load = || {
+        Ok(Loaded {
+            index: std::sync::Arc::new(index.clone()),
+            files: Files::LOCAL,
+            at: std::time::Instant::now(),
+        })
+    };
+    on_build(dir.path(), OLD, || {
+        let p = &index.projects[0];
+        install_version(&index, &Files::LOCAL, p, &p.versions[1], &home, &|_, _| {}).unwrap();
+        needs(&home, "map", "coords_hud", "*");
+        needs(&home, "pins", "coords_hud", "*");
+        let plan = check_from(&home, true, load).unwrap();
+        needs(&home, "pins", "map", "*");
+        assert!(matches!(
+            install_all(&home, true, &plan, &load, &|_| Ok(()), &|_, _| {}),
+            Err(NotInstalled::Changed(_))
+        ));
     });
 }

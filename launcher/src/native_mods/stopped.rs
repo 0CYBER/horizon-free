@@ -51,6 +51,7 @@ pub(super) struct Stopped {
     /// What the build log says.
     text: String,
     about: Option<About>,
+    pub preparing_patch: bool,
     /// The mods this build gave other versions of their crates than the ones they locked.
     pub moved: BTreeSet<String>,
 }
@@ -65,6 +66,15 @@ struct About {
 }
 
 impl Stopped {
+    /// Includes errors reported directly by the SDK reader and generator,
+    /// before the external patcher runs.
+    pub fn preparing_patch(text: String) -> Self {
+        Self {
+            preparing_patch: true,
+            ..Self::from(text)
+        }
+    }
+
     /// The launcher refuses `mod_id`: `text` is for the build log.
     pub fn refused(mod_id: &str, text: impl Into<String>) -> Self {
         Self::about(mod_id, true, None, text.into())
@@ -92,6 +102,7 @@ impl Stopped {
                 refused,
                 why: why.map(|why| shown_error(&why)),
             }),
+            preparing_patch: false,
             moved: BTreeSet::new(),
         }
     }
@@ -142,6 +153,7 @@ impl From<String> for Stopped {
         Self {
             text,
             about: None,
+            preparing_patch: false,
             moved: BTreeSet::new(),
         }
     }

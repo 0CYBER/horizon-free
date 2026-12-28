@@ -440,7 +440,7 @@ impl Launcher {
                         },
                         switch
                             .as_ref()
-                            .map(|switch| switch as &native_mods::Switch<'_>),
+                            .map(|switch| (home.as_path(), switch as &native_mods::Switch<'_>)),
                         deliver,
                     )
                 },
