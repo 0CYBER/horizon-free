@@ -985,6 +985,72 @@ pub struct CachedStaticItem {
     pub bounding_box: (Vec3, Vec3),
 }
 
+/// The resolved layers of a dynamic item model (such as a compass's selected needle or a
+/// clock's dial) as a cache key: context-independent state that only changes when the model
+/// choice, transforms, tints or foil changes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum DynamicLayerContent {
+    Model(String),
+    Sprite(String, Option<String>),
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DynamicLayerKey {
+    content: DynamicLayerContent,
+    tints: Vec<i32>,
+    foil: u8,
+    matrix: [u32; 16],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DynamicStateKey {
+    display: usize,
+    rule: Option<usize>,
+    oversized: bool,
+    layers: Vec<DynamicLayerKey>,
+}
+
+fn dynamic_foil_code(foil: FoilType) -> u8 {
+    match foil {
+        FoilType::None => 0,
+        FoilType::Standard => 1,
+        FoilType::Special => 2,
+    }
+}
+
+fn dynamic_state_key(
+    resolved: &horizon_assets::item_model::ResolvedItem,
+    display: DisplayContext,
+    rule: Option<usize>,
+) -> Option<DynamicStateKey> {
+    let mut layers = Vec::with_capacity(resolved.layers.len());
+    for layer in &resolved.layers {
+        let content = match &layer.content {
+            LayerContent::Model { model } => DynamicLayerContent::Model(model.clone()),
+            LayerContent::Sprite { sprite, mask } => {
+                DynamicLayerContent::Sprite(sprite.clone(), mask.clone())
+            }
+            LayerContent::Missing | LayerContent::Refused => DynamicLayerContent::Missing,
+            LayerContent::Special { .. } | LayerContent::Parts(_) => return None,
+        };
+        layers.push(DynamicLayerKey {
+            content,
+            tints: layer.tints.clone(),
+            foil: dynamic_foil_code(layer.foil),
+            matrix: glam_matrix(&layer.transform)
+                .to_cols_array()
+                .map(f32::to_bits),
+        });
+    }
+    Some(DynamicStateKey {
+        display: display.index(),
+        rule,
+        oversized: resolved.oversized_in_gui,
+        layers,
+    })
+}
+
 /// The baked item models and everything resolution needs.
 pub struct ItemRenderer {
     pub models: ItemModels,
@@ -1010,8 +1076,12 @@ pub struct ItemRenderer {
     /// `(DisplayContext, StaticStackKey)`.
     static_component_cache: [RwLock<FxHashMap<static_cache::StaticStackKey, Arc<CachedStaticItem>>>;
         DisplayContext::COUNT],
-    /// Shared entry budget for `static_cache`, `static_component_cache`, `baked`, and `gui_drawn`,
-    /// derived from [`crate::hud::HudAtlas::ITEM_CACHE_CAPACITY`].
+    /// Resolved state of dynamic models keyed by their selected layers, so unchanged
+    /// compasses and clocks (same needle/dial step) keep their baked layers. Static-capable
+    /// items use the static caches above instead.
+    dynamic_cache: [RwLock<FxHashMap<DynamicStateKey, ItemRenderState>>; DisplayContext::COUNT],
+    /// Shared entry budget for `static_cache`, `static_component_cache`, `dynamic_cache`, `baked`,
+    /// and `gui_drawn`, derived from [`crate::hud::HudAtlas::ITEM_CACHE_CAPACITY`].
     pub(crate) cache_capacity: usize,
     /// Monotonic generation bumped on every [`ItemRenderer`] load (resource pack reload).
     generation: u64,
@@ -1263,6 +1333,7 @@ impl ItemRenderer {
             static_component_items,
             static_cache: std::array::from_fn(|_| RwLock::default()),
             static_component_cache: std::array::from_fn(|_| RwLock::default()),
+            dynamic_cache: std::array::from_fn(|_| RwLock::default()),
             cache_capacity: crate::hud::HudAtlas::ITEM_CACHE_CAPACITY,
             generation: NEXT_RENDERER_GENERATION.fetch_add(1, Ordering::Relaxed),
             gui_drawn: Mutex::default(),
@@ -1771,6 +1842,35 @@ impl ItemRenderer {
         self.resolve_inner(stack, display, owner, level, seed, env, rule, layers)
             .0
     }
+    /// Return a key only for dynamic items that cannot use the existing static memo caches.
+    fn dynamic_cache_key(
+        &self,
+        stack: &StackView,
+        resolved: &horizon_assets::item_model::ResolvedItem,
+        display: DisplayContext,
+        rule: Option<usize>,
+    ) -> Option<DynamicStateKey> {
+        if NESTED_STACKS.with(|s| s.depth.get()) != 1 {
+            return None;
+        }
+        let static_model = match stack.patch.get("minecraft:item_model") {
+            Some(Some(model)) => model
+                .as_str()
+                .and_then(|model| horizon_assets::item_model::identifier(model).ok())
+                .is_some_and(|model| self.static_definitions.contains_key(&model)),
+            Some(None) => false,
+            None => {
+                self.static_items.contains(&stack.item)
+                    || self.static_component_items.contains_key(&stack.item)
+            }
+        };
+        if static_model {
+            None
+        } else {
+            dynamic_state_key(resolved, display, rule)
+        }
+    }
+
     fn resolve_inner(
         &self,
         stack: &StackView,
@@ -1791,6 +1891,26 @@ impl ItemRenderer {
             seed,
         };
         let resolved = self.models.resolve(stack, &ctx, env);
+        let cache_key = self.dynamic_cache_key(stack, &resolved, display, rule);
+        if let Some(key) = cache_key.as_ref()
+            && let Ok(cache) = self.dynamic_cache[display.index()].try_read()
+            && let Some(state) = cache.get(key)
+        {
+            // Preserve the caller's allocation on a hit, just as the miss path does.
+            layers.extend(state.layers.iter().cloned());
+            return (
+                ItemRenderState {
+                    display: state.display,
+                    layers,
+                    oversized_in_gui: state.oversized_in_gui,
+                    animated: state.animated,
+                    cit_glint: state.cit_glint.clone(),
+                    hdr_tier: state.hdr_tier,
+                    hdr_light: state.hdr_light,
+                },
+                true,
+            );
+        }
         let mut animated = false;
         let mut ok = true;
         layers.reserve(resolved.layers.len());
@@ -1879,18 +1999,25 @@ impl ItemRenderer {
                 extents,
             });
         }
-        (
-            ItemRenderState {
-                display,
-                layers,
-                oversized_in_gui: resolved.oversized_in_gui,
-                animated,
-                cit_glint: None,
-                hdr_tier: 0,
-                hdr_light: 0,
-            },
-            ok,
-        )
+        let state = ItemRenderState {
+            display,
+            layers,
+            oversized_in_gui: resolved.oversized_in_gui,
+            animated,
+            cit_glint: None,
+            hdr_tier: 0,
+            hdr_light: 0,
+        };
+        if ok
+            && let Some(key) = cache_key
+            && let Ok(mut cache) = self.dynamic_cache[display.index()].try_write()
+        {
+            if !cache.contains_key(&key) && cache.len() >= self.cache_capacity {
+                cache.clear();
+            }
+            cache.entry(key).or_insert_with(|| state.clone());
+        }
+        (state, ok)
     }
     /// `GrassColor.get` over the loaded colormap.
     pub fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
@@ -3574,6 +3701,12 @@ mod tests {
         assert_states_bit_equal(&reused, &expected, "resolve_with_rule_into");
         scratch = reused.layers;
         assert!(scratch.capacity() >= cap_before);
+        assert!(
+            r.dynamic_cache
+                .iter()
+                .all(|cache| cache.read().unwrap().is_empty()),
+            "static items must bypass the dynamic resolved-state cache"
+        );
     }
     #[test]
     fn static_cache_invalidates_on_resource_pack_reload_and_cit() {
@@ -4147,5 +4280,84 @@ mod tests {
         let StoredItem { runs, bounds } = stored;
         assert_eq!(runs.len(), 1);
         assert_eq!(bounds, (Vec3::ZERO, Vec3::ONE));
+    }
+
+    #[test]
+    fn dynamic_model_cache_reuses_unchanged_state_and_updates_on_model_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = build_static_cache_pack(dir.path(), "test:item/a", false, false);
+        r.set_cache_capacity(2);
+        let stack = StackView::new("test:bow", 1);
+        let geometry = |state: &ItemRenderState| match &state.layers[0].geometry {
+            LayerGeometry::Quads(model) => Arc::as_ptr(model),
+            _ => panic!("bow model has quads"),
+        };
+        let mut owner = OwnerState::default();
+        let first = r.resolve(
+            &stack,
+            DisplayContext::Ground,
+            Some(&owner),
+            None,
+            7,
+            &NoEnv,
+        );
+
+        // Evict the baked model while `first` keeps its allocation alive. A later hit must come
+        // from the resolved-state cache, not from baked_entry_with sharing the same Arc.
+        let epoch_before = r.baked_epoch();
+        for i in 0..3 {
+            let _ = r.bake(&format!("test:churn_model_{i}"));
+        }
+        assert!(
+            r.baked_epoch() > epoch_before,
+            "test setup must evict the baked model"
+        );
+
+        let scratch = Vec::with_capacity(8);
+        let cap_before = scratch.capacity();
+        let hit = r.resolve_with_rule_into(
+            &stack,
+            DisplayContext::Ground,
+            Some(&owner),
+            None,
+            7,
+            &NoEnv,
+            None,
+            scratch,
+        );
+        assert!(
+            hit.layers.capacity() >= cap_before,
+            "a dynamic-cache hit must preserve the caller's layers allocation"
+        );
+        assert_states_bit_equal(&first, &hit, "dynamic cache hit after baked eviction");
+
+        owner.using_this_item = true;
+        let changed = r.resolve(
+            &stack,
+            DisplayContext::Ground,
+            Some(&owner),
+            None,
+            7,
+            &NoEnv,
+        );
+        assert_ne!(
+            geometry(&first),
+            geometry(&changed),
+            "changing the selected dynamic model must replace the cached state"
+        );
+        owner.using_this_item = false;
+        let back = r.resolve(
+            &stack,
+            DisplayContext::Ground,
+            Some(&owner),
+            None,
+            7,
+            &NoEnv,
+        );
+        assert_eq!(
+            geometry(&first),
+            geometry(&back),
+            "the previous dynamic state is reused"
+        );
     }
 }
