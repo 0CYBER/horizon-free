@@ -181,10 +181,18 @@ def load_runs(results: Path):
                    for key, values in metric_samples.items()}
         hashes = {}
         for key, values in hash_samples.items():
+            # Joining repeated samples must not hide a missing identity.
+            if not all(value.strip() for value in values):
+                hashes[key] = ""
+                continue
             distinct = sorted(set(values))
             hashes[key] = distinct[0] if len(distinct) == 1 else "|".join(distinct)
-        metrics["__maxrss_kib"] = float(rec.get("maxrss_kib", 0) or 0)
-        metrics["__wall_s"] = float(rec.get("wall_s", 0) or 0)
+        for field in ("maxrss_kib", "wall_s"):
+            value = rec.get(field)
+            if (type(value) not in (int, float)
+                    or not 0 <= value <= sys.float_info.max):
+                raise ValueError(f"{rec_path}: missing or invalid {field}")
+            metrics[f"__{field}"] = float(value)
         runs.append({**rec, "metrics": metrics, "hashes": hashes})
     runs.sort(key=lambda r: r["seq"])
     return runs
@@ -194,7 +202,11 @@ def compare(results: Path, higher_better=()):
     """Return (exit_code, any_win). Invalid/failed inputs return (2, False)
     -- the documented status -- rather than raising SystemExit(string),
     which would exit 1 and bypass callers' --require-win handling."""
-    runs = load_runs(results)
+    try:
+        runs = load_runs(results)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2, False
     if not runs:
         print(f"no run records under {results}", file=sys.stderr)
         return 2, False
@@ -214,7 +226,8 @@ def compare(results: Path, higher_better=()):
     # A win needs identity evidence from EVERY run: matching, nonempty
     # hash maps on all runs. Hashless/incomplete runs stay comparable as
     # no-signal, but can never produce a WIN or satisfy --require-win.
-    hash_complete = bool(runs) and all(r["hashes"] for r in runs) and len(hash_sigs) == 1
+    hash_complete = len(hash_sigs) == 1 and all(
+        r["hashes"] and all(r["hashes"].values()) for r in runs)
     if hash_sigs and not hash_ok:
         print("HASH MISMATCH: hash/checksum fields differ between runs:")
         for sig in sorted(hash_sigs, key=str):

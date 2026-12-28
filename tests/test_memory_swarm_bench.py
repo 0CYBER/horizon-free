@@ -71,6 +71,21 @@ class MemorySwarmBenchTests(unittest.TestCase):
             root = self.write_results(Path(tmp), pairs=4)
             self.assertEqual(self.run_compare(root), (0, True))
 
+    def test_compare_rejects_missing_run_measurements(self):
+        for field in ("maxrss_kib", "wall_s"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(Path(tmp), pairs=4)
+                for path in (root / "runs").glob("*.stdout"):
+                    path.write_text('BENCH {"checksum": "abc123"}\n')
+                self.assertEqual(self.run_compare(root), (0, False))
+                for path in (root / "runs").glob("*-branch.json"):
+                    rec = json.loads(path.read_text())
+                    del rec[field]
+                    path.write_text(json.dumps(rec))
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(self.run_compare(root), (2, False))
+                self.assertIn(field, err.getvalue())
+
     def test_decode_shape_checksums_are_compared_per_workload(self):
         # chunk_load_bench emits JSON lines sharing phase=decode, but the
         # asis/global16/global15 wire shapes are different workloads.
@@ -172,10 +187,17 @@ class MemorySwarmBenchTests(unittest.TestCase):
                 self.assertIn("VERDICT: no signal", result.stdout)
 
     def test_compare_no_win_without_complete_hash(self):
-        # 4 winning pairs but no run prints a hash: no identity evidence,
-        # so no win.
+        for checksum in (None, "", "  "):
+            with self.subTest(checksum=checksum), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(Path(tmp), pairs=4, checksum=checksum)
+                self.assertEqual(self.run_compare(root), (0, False))
+
+    def test_blank_checksum_in_repeated_samples_bars_win(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = self.write_results(Path(tmp), pairs=4, checksum=None)
+            root = self.write_results(Path(tmp), pairs=4)
+            for path in (root / "runs").glob("*.stdout"):
+                with path.open("a") as out:
+                    out.write('BENCH {"checksum":""}\n')
             self.assertEqual(self.run_compare(root), (0, False))
 
     def test_compare_callgrind_missing_ir_is_not_success(self):
