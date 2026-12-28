@@ -35,6 +35,20 @@ fn engine_antialiasing_is_asked_for_under_a_post_chain() {
     assert!(refused(sky).contains("frame.antialiasing needs [[post]]"));
 }
 
+/// `[frame] option` names the option that switches the pack off at 0.
+#[test]
+fn a_pack_names_the_option_it_runs_by() {
+    let text = |id: &str| {
+        format!(
+            "{SMALLEST}[frame]\noption = \"{id}\"\n[[options]]\nid = \"on\"\nname = \"On\"\n\
+             type = \"bool\"\ndefault = true\n"
+        )
+    };
+    assert_eq!(Manifest::parse(&text("on")).unwrap().runs_while, Some(0));
+    assert_eq!(Manifest::parse(SMALLEST).unwrap().runs_while, None);
+    assert!(refused(&text("off")).contains("frame.option: `off` is no option"));
+}
+
 #[test]
 fn reads_every_key_of_schema_1() {
     let m = Manifest::parse(&sample_text()).unwrap();

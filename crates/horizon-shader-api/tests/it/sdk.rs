@@ -27,6 +27,31 @@ fn the_example_pack_passes() {
     assert_eq!(labels, ["Warm horizon", "Glow", "Colour grade"]);
 }
 
+/// Every built-in pack is its folder's files and passes the check, and Clear View stays the cheap
+/// look it is for: one pass.
+#[test]
+fn the_built_in_packs_pass() {
+    for bundled in horizon_shader_api::bundled::BUNDLED {
+        let pack = bundled.pack().unwrap();
+        assert_eq!(pack.manifest.id, bundled.id);
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/packs")).join(bundled.id);
+        for (name, bytes) in &pack.files {
+            assert_eq!(&std::fs::read(dir.join(name)).unwrap(), bytes, "{name}");
+        }
+        check(&pack).unwrap();
+        assert!(pack.manifest.engine_antialiasing, "keeps the player's TAA");
+        let switch = pack
+            .manifest
+            .runs_while
+            .map(|i| &*pack.manifest.options[i].id);
+        assert_eq!(switch, Some("strength"));
+    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/packs/clear_view");
+    let report = check(&Pack::read(Path::new(dir)).unwrap()).unwrap();
+    let labels: Vec<_> = report.stages.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Grade"]);
+}
+
 /// Horizon's HDR look as a pack: its shared source is the look file, the one the renderer's own
 /// shaders start with (`horizon-client-render`'s `gfx/wgsl_prefix.rs` reads it from this folder).
 /// It reads the light sources' fields and the full-light lightmap, and `lit_tint` rather than the

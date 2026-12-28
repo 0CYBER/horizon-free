@@ -320,6 +320,9 @@ pub struct Manifest {
     /// `[frame] antialiasing = "engine"`: the player's TAA resolves (and upscales) the picture the last
     /// `[[post]]` pass draws, at the world's size, before the pack's tonemap (#16126 steps 6-7).
     pub engine_antialiasing: bool,
+    /// `[frame] option`: the option at whose 0 (a bool off) the pack doesn't run, by its place in
+    /// `options`. The frame is then the game's own, as with no pack picked.
+    pub runs_while: Option<usize>,
     pub options: Vec<PackOption>,
     /// How the settings page lays the options out; the first page is the one it opens on.
     /// Empty: one page with every option.
@@ -996,6 +999,7 @@ struct RawFrame {
     fog: Option<String>,
     jitter: Option<RawJitter>,
     antialiasing: Option<String>,
+    option: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1566,6 +1570,13 @@ impl Manifest {
             }
             options.push(option);
         }
+        let runs_while = match raw.frame.as_ref().and_then(|f| f.option.as_ref()) {
+            None => None,
+            Some(id) => Some(
+                (options.iter().position(|o| o.id == *id))
+                    .ok_or_else(|| err(format!("frame.option: `{id}` is no option")))?,
+            ),
+        };
         // `option` names a declared option; the last `[[post]]` entry always draws the picture.
         let declared = |id: &str| options.iter().any(|o| o.id == id);
         for (i, p) in raw.post.iter().enumerate() {
@@ -2146,6 +2157,7 @@ impl Manifest {
             fog,
             jitter,
             engine_antialiasing,
+            runs_while,
             options,
             pages,
             tags: raw.tags,

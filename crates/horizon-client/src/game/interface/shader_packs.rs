@@ -156,7 +156,8 @@ fn shape_on_disk(settings: &horizon_client::settings::Settings, picked: &str) ->
         && path
             .file_name()
             .is_none_or(|f| !active_pack(&f.to_string_lossy(), &settings.mods).is_empty());
-    let active = owned && path.exists() && outcome(&path) != Some(false);
+    let off = horizon_client::shader_pack_list::switched_off(&path);
+    let active = owned && path.exists() && !off && outcome(&path) != Some(false);
     // One whose manifest doesn't read is about to be refused: it asks as no pack does.
     let own = horizon_shader_api::package::is_pack(&path);
     // Read once, for the frame and ray tracing alike; a pack refused before is neither.
@@ -799,7 +800,10 @@ impl Game<'_> {
             dev_pack().is_some(),
         );
         let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let picked = if selected.is_empty() || active_pack(&file, &self.settings.mods).is_empty() {
+        let picked = if selected.is_empty()
+            || active_pack(&file, &self.settings.mods).is_empty()
+            || self.native_shaders.switched_off()
+        {
             String::new()
         } else {
             path.to_string_lossy().into_owned()

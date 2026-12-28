@@ -1704,7 +1704,7 @@ impl Game<'_> {
                 self.ui.options.show(page);
                 if page == Page::ShaderPacks {
                     self.settings.shader_packs =
-                        horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
+                        horizon_client::shader_pack_list::list(&Self::shader_packs_dir());
                     self.open_shader_options();
                 }
                 ok()

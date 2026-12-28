@@ -88,6 +88,7 @@ impl Game<'_> {
                 shader_packs::dev_pack().is_some(),
             );
             let available = self.native_shaders.resolved_exists()
+                && !self.native_shaders.switched_off()
                 && path.file_name().is_none_or(|f| {
                     !shader_packs::active_pack(&f.to_string_lossy(), &self.settings.mods).is_empty()
                 });

@@ -109,6 +109,13 @@ a pixel. Rebuild points from `scene_depth` with `vec4<f32>(ndc.xy - frame.jitter
 stay unjittered. Under a pack the renderer resolves (no `[[post]]`, gamma light) the key changes nothing: the player's
 TAA jitters the world already.
 
+## `[frame] option`
+
+`option = "<id>"` names an option that switches the whole pack: while its value is 0 (a bool off) the pack doesn't
+run, and the picture is the game's own, HDR lighting included, as with no pack picked. The pick and the options stay.
+A strength slider wants it: a pass that hands its input back at 0 still draws in a pack's frame, without Horizon's HDR
+light.
+
 ## `[frame] antialiasing`
 
 `antialiasing = "engine"`, only beside `[[post]]` (the check refuses it otherwise): the player's TAA resolves the
