@@ -3595,15 +3595,21 @@ impl Renderer {
         self.prepared_draws.extend_from_slice(draws);
     }
 
-    /// Block instances bypass the entity stream. Keep its vertices when motion
-    /// tracking, a native hook or a resource pack's entity shaders need them.
-    pub fn instances_blocks(&self) -> bool {
-        self.core_models.is_none()
-            && !self.frame_gen.on
-            && !self.draws_motion_guide()
+    /// Still heads write world depth. Frame generation and the upscaler get their camera
+    /// motion from that depth, just as for other stationary blocks. Keep custom entity
+    /// shaders and mods that read the entity stream on the ordinary path.
+    pub fn instances_still_skulls(&self) -> bool {
+        self.pack_post.is_none()
+            && self.core_models.is_none()
+            && self.executor.is_none_or(still_skulls::ordinary_entities)
             && !native_render::needs().entity_spans
             && !native_render::world_drawn_hooked()
             && BlockInstances::usable(&self.device.limits())
+    }
+
+    /// Moving blocks also need the entity stream when tracking object motion.
+    pub fn instances_blocks(&self) -> bool {
+        !self.frame_gen.on && !self.draws_motion_guide() && self.instances_still_skulls()
     }
 
     /// This frame's blocks drawn as instances, their runs among the prepared draws. Leaves

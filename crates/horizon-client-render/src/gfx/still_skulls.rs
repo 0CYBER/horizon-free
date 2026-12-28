@@ -6,6 +6,13 @@ use super::{EntityPipelineOptions, entity_pipeline_factory, frame_targets, stati
 use crate::block_entity_render::{SkullCorner, SkullInstance, SkullRun, StillSkullFrame};
 use std::collections::HashMap;
 
+/// A sky or post effect (including a reader of the motion guide) does
+/// not change the entity pipeline. Keep packs that draw or trace the
+/// models, or render another view of them, on the entity stream.
+pub(super) fn ordinary_entities(pack: super::external::Capabilities) -> bool {
+    !pack.entities && !pack.entity_shadow && !pack.ray_entities && !pack.reflection
+}
+
 /// The mesh texture's width: three texels a corner.
 const WIDTH: u32 = 768;
 const CORNERS_A_ROW: usize = WIDTH as usize / 3;
@@ -263,6 +270,44 @@ impl SkullDraws {
                 pass.set_vertex_buffer(0, section.buffer.slice(offset..));
                 pass.draw_indexed(0..run.vertices / 4 * 6, 0, 0..run.count);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::external::Capabilities, ordinary_entities};
+
+    #[test]
+    fn post_effects_can_use_the_depth_of_still_heads_but_entity_stages_need_the_stream() {
+        let post = Capabilities {
+            replaces_sky: true,
+            motion: true,
+            jitter: true,
+            ..Default::default()
+        };
+        assert!(ordinary_entities(post));
+        for pack in [
+            Capabilities {
+                entities: true,
+                ..post
+            },
+            Capabilities {
+                shadow: true,
+                entity_shadow: true,
+                ..post
+            },
+            Capabilities {
+                ray_scene: true,
+                ray_entities: true,
+                ..post
+            },
+            Capabilities {
+                reflection: true,
+                ..post
+            },
+        ] {
+            assert!(!ordinary_entities(pack));
         }
     }
 }

@@ -6326,7 +6326,7 @@ impl Game<'_> {
                             |_, _, _, _| {},
                         )
                 };
-            } else if self.instances_blocks() {
+            } else if r.instances_still_skulls() {
                 // Still skulls and heads are kept and drawn as instances; the rest goes on.
                 let renderer = self.res.block_entity_render();
                 let section_revision = |pos| r.block_entity_section_revision(pos);
