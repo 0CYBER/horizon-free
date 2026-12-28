@@ -239,6 +239,12 @@ impl RayGrid {
     }
     fn index(&self, pos: [i32; 3]) -> Option<usize> {
         let [x, y, z] = std::array::from_fn(|k| pos[k].wrapping_sub(self.lo[k]) as u32 as usize);
+        // TNT's grid is 17 wide. Check its first 16 cells on all three axes
+        // together and use constant strides. The last plane still goes through
+        // the general check, as do other grid sizes.
+        if self.side == 17 && (x | y | z) < 16 {
+            return Some((y * 17 + z) * 17 + x);
+        }
         (x < self.side && y < self.side && z < self.side)
             .then(|| (y * self.side + z) * self.side + x)
     }
@@ -1175,6 +1181,14 @@ impl Game<'_> {
                 };
                 let i = grid.index(pos);
                 let cell = i.map_or_else(RayCell::default, |i| grid.cells[i]);
+                // Most steps revisit a cell with a reusable cost already in
+                // the set. Keep both subtractions in their original order.
+                if cell.flags == (RayCell::KNOWN | RayCell::IN_SET) {
+                    power -= cell.taken;
+                    at = [at[0] + step[0], at[1] + step[1], at[2] + step[2]];
+                    power -= 0.225_000_01;
+                    continue;
+                }
                 // Most steps are in a kept cell, which was inside the level's bounds.
                 let (taken, flags) = if cell.flags & RayCell::KNOWN != 0 {
                     (cell.taken, cell.flags)
