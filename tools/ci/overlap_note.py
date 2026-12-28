@@ -155,7 +155,10 @@ def gh(*args: str) -> str:
 def git(*args: str, check: bool = True) -> str:
     r = subprocess.run(["git", *SAFE_GIT, *args], capture_output=True, text=True)
     if check and r.returncode != 0:
-        raise RuntimeError(f"git {args[0]}: {r.stderr.strip()[:300]}")
+        i = 0
+        while i + 1 < len(args) and args[i] == "-c":  # name the subcommand, not a leading -c pair
+            i += 2
+        raise RuntimeError(f"git {args[i] if i < len(args) else ''}: {r.stderr.strip()[:300]}")
     return r.stdout
 
 
@@ -227,15 +230,19 @@ def fill_functions(pulls: list[Pull], base: str = "origin/main") -> None:
         held = present([p.head for p in pulls])
         missing = [p.head for p in pulls if p.head and p.head not in held]
         if missing:  # a bare `git fetch origin` would fetch every branch
-            git("fetch", "--quiet", "--no-tags", "origin", *missing, check=False)
+            # Fail closed: a head that cannot be fetched (force-pushed away since the API read, a network or
+            # blob failure) must abort the run, not read as "changes no functions" and clear a true note.
+            git("fetch", "--quiet", "--no-tags", "origin", *missing)
             held = present([p.head for p in pulls])
 
         def diff(p: Pull) -> str:
             files = [x for x in p.files if not IGNORED.search(x)]
-            if p.head not in held or not files:
-                return ""  # force-pushed away, or only lists and manifests
+            if not files:
+                return ""  # only lists and manifests
+            if p.head not in held:
+                raise RuntimeError(f"head {p.head} of #{p.number} could not be fetched")
             return git(*attrs, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", f"{base}...{p.head}",
-                       "--", *files, check=False)
+                       "--", *files)
 
         # Each diff fetches its own blobs from the server: in parallel, the waits overlap.
         with ThreadPoolExecutor(max_workers=8) as pool:
