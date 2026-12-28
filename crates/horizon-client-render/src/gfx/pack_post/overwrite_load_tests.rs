@@ -5,12 +5,23 @@ use super::destination_tests::Fixture;
 use super::*;
 use std::io::{Cursor, Write};
 
+#[path = "history_copy_tests.rs"]
+mod history_copy_tests;
+
 const STD_VSH: &str = "#version 120\nvarying vec2 uv;\nvoid main() { uv = gl_MultiTexCoord0.xy; gl_Position = ftransform(); }\n";
 const CLEAR_TRANSPARENT: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
 const CLEAR_BLACK: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
 const LOAD: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Load;
 
 fn load_post_pack(files: &[(&str, &str)], properties: &str) -> Post {
+    load_with_inputs(files, properties, &Default::default())
+}
+
+fn load_with_inputs(
+    files: &[(&str, &str)],
+    properties: &str,
+    inputs: &horizon_shaders::GameInputs,
+) -> Post {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut add = |name: &str, source: &str| {
         zip.start_file(
@@ -33,7 +44,7 @@ fn load_post_pack(files: &[(&str, &str)], properties: &str) -> Post {
     .unwrap();
     let mut macros = horizon_shaders::Macros::standard();
     let (props, _) = horizon_shaders::read_properties(&pack, &mut macros);
-    horizon_shaders::load_post(&pack, "", &props, &macros, &Default::default())
+    horizon_shaders::load_post(&pack, "", &props, &macros, inputs)
 }
 
 fn build_pack(gpu: &Fixture, files: &[(&str, &str)], properties: &str) -> PackPost {
