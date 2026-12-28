@@ -68,7 +68,7 @@ pub(crate) struct Established {
 pub(crate) type Listen<'a> = Box<dyn FnOnce(Sender<TcpStream>, Instant, Arc<AtomicBool>) + 'a>;
 
 /// Settle a session on the relayed stream `relay` (already protected) or a
-/// direct one.
+/// direct one. `loopback`: the relay is on this machine, so the other end may be too.
 pub(crate) fn settle(
     relay: Secure,
     key: &Key,
@@ -76,6 +76,7 @@ pub(crate) fn settle(
     mode: PathMode,
     session: u64,
     direct_port: Option<u16>,
+    loopback: bool,
     candidates: Vec<SocketAddr>,
     listen: Listen<'_>,
 ) -> io::Result<Established> {
@@ -104,6 +105,7 @@ pub(crate) fn settle(
     let theirs: Vec<SocketAddr> = theirs
         .iter()
         .filter_map(|a| a.parse().ok())
+        .filter(|a: &SocketAddr| direct::dialable(a.ip(), loopback))
         .take(16)
         .collect();
     let stop = Arc::new(AtomicBool::new(false));

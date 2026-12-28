@@ -98,6 +98,11 @@ The same exchange runs over relayed sessions, where it matters most: the relay g
 guesses against offline. Online guesses on the direct port face the 80-bit secret; at most 8 openings
 run at once there, and each must finish within 10 seconds however slowly its bytes come.
 
+A code is another player's text, so it can't aim a guest's game at the guest's own computer: loopback,
+link-local, unspecified and multicast addresses are never dialled, from a code's endpoints, from the relay
+it names or from the candidates the other end sends. LAN and VPN addresses are. The relay in the player's own
+settings may still be on their computer.
+
 ## Privacy: who sees what
 
 - **Friends with the code** see the host's addresses in it (LAN, VPN, public), as with any server

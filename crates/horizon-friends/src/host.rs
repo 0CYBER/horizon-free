@@ -787,6 +787,7 @@ fn serve_relayed(
         config.path,
         session,
         port,
+        relay.ip().is_loopback(),
         candidates,
         Box::new(move |tx, deadline, _stop| {
             routes

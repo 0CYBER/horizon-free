@@ -111,6 +111,7 @@ fn join(code: &str, relay: Option<&str>, path: PathMode) -> Result<guest::Tunnel
         protocol: PROTOCOL,
         game: "26.3".into(),
         path,
+        loopback: true,
     })
 }
 
@@ -141,6 +142,39 @@ fn long(code: &str) -> Invite {
     match invite::parse(code) {
         Some(Parsed::Long(i)) => i,
         other => panic!("{other:?}"),
+    }
+}
+
+/// A crafted code can't aim the guest at the services of its own computer.
+#[test]
+fn a_code_naming_this_computer_dials_nothing() {
+    let endpoint = TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+    let code = invite::Invite {
+        secret: [7; invite::SECRET],
+        port: 25580,
+        endpoints: vec![endpoint.local_addr().unwrap()],
+        relay: Some(invite::RelayRef {
+            address: relay.local_addr().unwrap().to_string(),
+            code: Code::parse("K7QM-3XPD").unwrap(),
+        }),
+    }
+    .encode();
+    let joined = guest::join(&GuestConfig {
+        code,
+        relay: None,
+        protocol: PROTOCOL,
+        game: "26.3".into(),
+        path: PathMode::Auto,
+        loopback: false,
+    });
+    assert!(matches!(joined, Err(JoinError::NotReachable)));
+    for listener in [endpoint, relay] {
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 }
 
@@ -396,6 +430,7 @@ fn bad_codes_unknown_codes_versions_and_ended_invites() {
         protocol: PROTOCOL - 1,
         game: "26.2".into(),
         path: PathMode::Auto,
+        loopback: true,
     });
     match other {
         Err(e @ JoinError::VersionMismatch { .. }) => {

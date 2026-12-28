@@ -78,6 +78,7 @@ impl Resolver for Invites {
             protocol: PROTOCOL_VERSION,
             game: VANILLA_VERSION.to_owned(),
             path: PathMode::from_env(),
+            loopback: std::env::var("HORIZON_FRIENDS_LOOPBACK").is_ok_and(|v| v != "0"),
         })
         .map_err(|e| e.to_string())?;
         progress(Progress::Connected {
