@@ -403,12 +403,7 @@ fn read_facts(path: &Path) -> Result<Facts, String> {
         return Err(format!(
             "{} holds members its index does not name: {}",
             path.display(),
-            members
-                .iter()
-                .filter(|m| !expected.contains(m))
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+            unnamed(&members, &expected)
         ));
     }
     Ok(Facts {
@@ -416,6 +411,21 @@ fn read_facts(path: &Path) -> Result<Facts, String> {
         minecraft,
         files,
     })
+}
+
+/// The first few of `members` that aren't in `expected`, which is sorted, and how many more there are.
+fn unnamed(members: &[String], expected: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let mut rest = members
+        .iter()
+        .filter(|member| expected.binary_search(member).is_err());
+    let shown: Vec<&str> = rest.by_ref().take(SHOWN).map(String::as_str).collect();
+    let mut text = shown.join(", ");
+    let more = rest.count();
+    if more > 0 {
+        text += &format!(" and {more} more");
+    }
+    text
 }
 
 /// Every table in `facts` is the one its index hashed, and together they are at most `limit` bytes.
@@ -1098,5 +1108,23 @@ mod tests {
         );
         assert!(!out.exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn members_an_index_does_not_name_are_found_in_a_large_one() {
+        // As many as an index of `MAX_INDEX` can name: comparing each with each took minutes.
+        let expected: Vec<String> = (0..160_000)
+            .map(|i| format!("worldgen/blocks/{i:06}.json"))
+            .collect();
+        assert_eq!(unnamed(&expected, &expected), "");
+        let mut members = expected.clone();
+        members.extend(["a".into(), "b".into()]);
+        members.sort();
+        assert_eq!(unnamed(&members, &expected), "a, b");
+        let extra: Vec<String> = (10..25).map(|i| i.to_string()).collect();
+        assert_eq!(
+            unnamed(&extra, &expected),
+            "10, 11, 12, 13, 14, 15, 16, 17, 18, 19 and 5 more"
+        );
     }
 }
