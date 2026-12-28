@@ -4914,6 +4914,17 @@ impl HudRenderer {
             *previous = (usize::MAX, 0, 0);
         }
     }
+    /// Gives back the oversized items' textures: the next `prepare` makes them again.
+    pub(crate) fn release_item_pictures(&mut self) {
+        self.item_pictures.clear();
+    }
+    /// Back to the window's scale after a scaled screenshot's frame, drawn or refused. Its
+    /// pictures' textures go with it: the next attempt and the window's next frame make
+    /// their targets before the HUD is prepared, and need that memory.
+    pub(crate) fn end_capture(&mut self) {
+        self.zoom = 1.0;
+        self.release_item_pictures();
+    }
     /// Stage `patches` into the shared atlas texture.
     pub fn upload_patches(
         &self,
@@ -5030,6 +5041,7 @@ impl HudRenderer {
                 uploads,
                 encoder,
                 batch,
+                self.zoom,
                 item,
                 self.pack_blit.as_ref(),
             );

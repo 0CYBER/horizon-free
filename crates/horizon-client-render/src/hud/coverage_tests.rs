@@ -1307,11 +1307,12 @@ fn oversized_item_blit_moves_a_picture_by_its_gl_origin_marker() {
     .expect("item core pipeline");
     gpu.hud.pack_item = Some(gui);
     let mut batch = HudBatch::scratch([4, 2]);
+    // Deep enough that four times this is past the pictures' clip planes.
     let points = [
-        [0.0, 0.0, 0.0],
-        [0.0, 2.0, 0.0],
-        [2.0, 2.0, 0.0],
-        [2.0, 0.0, 0.0],
+        [0.0, 0.0, 400.0],
+        [0.0, 2.0, 400.0],
+        [2.0, 2.0, 400.0],
+        [2.0, 0.0, 400.0],
     ];
     let (r, blocks) = installed["test:ui/button"];
     assert!(blocks && !installed["missingno"].1);
@@ -1340,6 +1341,31 @@ fn oversized_item_blit_moves_a_picture_by_its_gl_origin_marker() {
         [[0; 4], [0; 4], cyan, cyan, [0; 4], [0; 4], magenta, cyan].concat()
     );
     assert_eq!(mask, [0, 0, 255, 255].repeat(2));
+
+    // A scaled screenshot captures the item at its own resolution.
+    assert_eq!(gpu.hud.item_pictures.sizes(), [[2, 2]]);
+    gpu.hud.zoom = 2.0;
+    gpu.prepare(&batch);
+    assert_eq!(gpu.hud.item_pictures.sizes(), [[4, 4]]);
+    // At 4x the item is still there: its depth stays inside the clip planes.
+    gpu.hud.zoom = 4.0;
+    gpu.prepare(&batch);
+    assert_eq!(gpu.hud.item_pictures.sizes(), [[8, 8]]);
+    let (pixels, _) = gpu.draw(&batch, 0.0, 0.0, true);
+    assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255), "{pixels:?}");
+    // The capture over, the next window frame starts without its textures.
+    gpu.hud.end_capture();
+    assert_eq!(gpu.hud.zoom, 1.0);
+    assert!(gpu.hud.item_pictures.sizes().is_empty());
+    gpu.prepare(&batch);
+    assert_eq!(gpu.hud.item_pictures.sizes(), [[2, 2]]);
+    // Past the pixel budget at that resolution, the window's keeps the item's shaders.
+    gpu.hud.zoom = 2048.0;
+    gpu.prepare(&batch);
+    assert_eq!(gpu.hud.item_pictures.sizes(), [[2, 2]]);
+    // A frame given up gets the textures' memory back.
+    gpu.hud.release_item_pictures();
+    assert!(gpu.hud.item_pictures.sizes().is_empty());
 }
 
 #[test]

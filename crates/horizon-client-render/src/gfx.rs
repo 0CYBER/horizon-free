@@ -6638,6 +6638,8 @@ impl Renderer {
     /// row the game ends, as running out of memory did before.
     fn frame_given_up(&mut self) {
         self.static_entity_pool.clear();
+        // A frame refused before the HUD is prepared would hold these through every retry.
+        self.hud.release_item_pictures();
         // Its last frame may be this one, never shown, and its target one that failed to be made.
         self.motion_guide = None;
         self.world_post.drop_motion();
@@ -8300,7 +8302,7 @@ impl Renderer {
         }
         self.surface = surface;
         [self.config.width, self.config.height] = window;
-        self.hud.zoom = 1.0;
+        self.hud.end_capture();
         self.world_post.scale = scale;
         drawn
     }

@@ -167,12 +167,23 @@ impl Pictures {
         self.used.get(&id).map(|&i| &self.surfaces[i].group)
     }
 
+    #[cfg(test)]
+    pub(super) fn sizes(&self) -> Vec<[u32; 2]> {
+        self.surfaces.iter().map(|s| s.size).collect()
+    }
+
+    /// `zoom`: framebuffer pixels per window pixel, over 1 for a scaled screenshot.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per GPU object the passes use"
+    )]
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         uploads: &mut Uploads,
         encoder: &mut wgpu::CommandEncoder,
         batch: &HudBatch,
+        zoom: f32,
         item: &Gui,
         pack: Option<&PackText>,
     ) {
@@ -187,10 +198,29 @@ impl Pictures {
         // A server can submit an entire GUI full of enormous item models. Bound temporary
         // GPU storage across the frame (RGBA8 and D32), not just each texture's dimensions.
         const PIXEL_BUDGET: u64 = 8 * 1024 * 1024;
+        let size_at = |picture: &ItemPicture, scale: f32| {
+            let size = picture.size.map(|v| (v * scale).round() as u32);
+            (size, u64::from(size[0]) * u64::from(size[1]))
+        };
+        // A scaled screenshot captures the pictures at its own resolution, unless that would
+        // lose one to a limit that the window's resolution stays under.
+        let zoomed = batch.scale * zoom;
+        let fits = batch
+            .item_pictures
+            .iter()
+            .try_fold(0, |total: u64, picture| {
+                let (size, area) = size_at(picture, zoomed);
+                let total = total.saturating_add(area);
+                (size.iter().all(|&v| v <= limit) && total <= PIXEL_BUDGET).then_some(total)
+            });
+        let scale = if zoom > 1.0 && fits.is_none() {
+            batch.scale
+        } else {
+            zoomed
+        };
         let mut pixels = 0;
         for picture in &batch.item_pictures {
-            let size = picture.size.map(|v| (v * batch.scale).round() as u32);
-            let area = u64::from(size[0]) * u64::from(size[1]);
+            let (size, area) = size_at(picture, scale);
             if size.iter().any(|&v| v == 0 || v > limit) || area > PIXEL_BUDGET - pixels {
                 continue;
             }
@@ -230,7 +260,9 @@ impl Pictures {
             self.vertices.clear();
             self.vertices
                 .extend(picture.vertices.iter().map(|v| HudVertex {
-                    pos: v.pos.map(|p| p * batch.scale),
+                    pos: v.pos.map(|p| p * scale),
+                    // The clip planes stay where the window has them: depth at a
+                    // screenshot's zoom would cut off faces the window draws.
                     depth: v.depth * batch.scale,
                     ..*v
                 }));
