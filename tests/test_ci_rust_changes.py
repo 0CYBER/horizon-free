@@ -48,6 +48,18 @@ class RustChangesTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(needs_rust(["README.md", path]))
 
+    def test_the_modding_examples_under_docs_still_select_rust(self):
+        # A root-workspace member (and its nested wasm mods), not prose: the docs skip must not swallow it.
+        for path in ["docs/modding/examples/src/lib.rs", "docs/modding/examples/Cargo.toml",
+                     "docs/modding/examples/build.rs", "docs/modding/examples/wasm-hello/src/lib.rs",
+                     "docs/modding/examples/wasm-hello/Cargo.toml",
+                     "docs/modding/examples/wasm-widgets/src/lib.rs"]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_rust([path]))
+                self.assertTrue(needs_rust_alone([path]))
+        # Plain documentation still selects nothing, the book's own pages included.
+        self.assertFalse(needs_rust(["docs/setup.md", "docs/modding/src/introduction.md", "README.md"]))
+
     def test_launcher_checks_follow_the_crates_it_builds(self):
         for path in ["crates/horizon-client/src/game.rs", "launcher/docs/a.md",
                      "launcher/README.md", "website/src/index.html", "tools/pr_ready.py"]:
@@ -388,6 +400,14 @@ class ModApiSelectionTests(unittest.TestCase):
                      "crates/horizon-core/src/nbt.rs"]:
             with self.subTest(path=path):
                 self.assertTrue(needs_mod_api(["README.md", path]))
+
+    def test_the_modding_examples_select_it(self):
+        for path in ["docs/modding/examples/src/lib.rs", "docs/modding/examples/Cargo.toml",
+                     "docs/modding/examples/build.rs", "docs/modding/examples/wasm-hello/src/lib.rs",
+                     "docs/modding/examples/wasm-widgets/src/lib.rs"]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_mod_api([path]))
+        self.assertFalse(needs_mod_api(["docs/modding/src/introduction.md"]))
 
     def test_documentation_and_unrelated_changes_do_not(self):
         for path in ["docs/layers.md", "crates/horizon-mod-api/README.md", "tools/parity.py", "launcher/src/main.rs",

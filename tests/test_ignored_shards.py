@@ -73,6 +73,18 @@ class ShardMatrix(unittest.TestCase):
                     self.assertEqual(matrix(*paths), want)
 
 
+class ModdingExamplesSelection(unittest.TestCase):
+    def test_the_modding_examples_under_docs_select_every_shard(self):
+        # A workspace member under docs/, owned by no shard crate: the unowned-path rule runs everything,
+        # where the docs skip used to select nothing at all.
+        for path in ["docs/modding/examples/src/lib.rs", "docs/modding/examples/Cargo.toml",
+                     "docs/modding/examples/build.rs", "docs/modding/examples/wasm-hello/src/lib.rs",
+                     "docs/modding/examples/wasm-widgets/src/lib.rs"]:
+            with self.subTest(path=path):
+                self.assertEqual(ignored_shards.select([path], {}), list(ignored_shards.SHARDS))
+        self.assertEqual(ignored_shards.select(["docs/setup.md", "docs/modding/src/introduction.md"], {}), [])
+
+
 class BuildDependencySelection(unittest.TestCase):
     @staticmethod
     def crate(name, extra=""):

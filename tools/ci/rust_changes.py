@@ -59,6 +59,12 @@ def with_embedders(paths):
 
 WGPU_HAL = "third_party/wgpu-hal/"
 
+# The modding book's examples are a root-workspace member under docs/ (horizon-modding-examples, with the
+# wasm-hello and wasm-widgets mods nested in it), so the docs skips must not swallow them: they compile
+# against the mod API, and horizon-client even builds src/worldgen.rs in by #[path]. The rest of docs/ is
+# prose and assets no Rust build reads (EMBEDDED above aside).
+MODDING_EXAMPLES = "docs/modding/examples/"
+
 
 def needs_rust(paths):
     # The vendored library tests live in verify-test, even for a README-only change there.
@@ -76,7 +82,7 @@ def needs_wgpu_hal(changes):
 def needs_rust_alone(paths):
     """needs_rust without EMBEDDED."""
     return any(not (
-        path.startswith("docs/") or path.endswith(".md")
+        path.startswith("docs/") and not path.startswith(MODDING_EXAMPLES) or path.endswith(".md")
         or path.startswith(("tools/", "tests/")) and path.endswith(".py") and path not in RUST_DECIDES
     ) for path in paths)
 
@@ -160,8 +166,10 @@ def needs_tooling(changes):
 # the generator's crates, the check itself and the surface report beside it, and what decides the set of crates it walks
 # (manifests and the lockfile; the unknown-change stand-in is Cargo.lock). The generator also reads every `#[replaceable]` function in a lower crate, so a
 # changed Rust file under crates/ that mentions the attribute, before or after, counts too (mentions).
-# horizon-game-discovery finds the native hook files the generator reads (hook_targets.rs).
-MOD_API_PREFIXES = ("crates/horizon-client/src/game/", "crates/horizon-mod-", "crates/horizon-game-discovery/")
+# horizon-game-discovery finds the native hook files the generator reads (hook_targets.rs). The book examples
+# (MODDING_EXAMPLES) compile against the API the check guards, so a change to them runs it too.
+MOD_API_PREFIXES = ("crates/horizon-client/src/game/", "crates/horizon-mod-", "crates/horizon-game-discovery/",
+                    MODDING_EXAMPLES)
 # The network NBT's tag ids and limits are in the core hash every wasm mod is checked by; the other core inputs live in
 # crates/horizon-mod-*.
 MOD_API_FILES = {"crates/horizon-client/src/game.rs", "crates/horizon-client/src/entry.rs",

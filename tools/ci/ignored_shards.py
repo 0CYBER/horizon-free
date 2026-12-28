@@ -199,7 +199,10 @@ def select(paths, dependencies):
     owners = set()
     # Embedded data follows the crates compiling it in, even when its own path is documentation.
     for path in rust_changes.with_embedders(paths):
-        if not (path.startswith("docs/") or path.endswith(".md")):
+        # The modding examples are a workspace member under docs/ (rust_changes.MODDING_EXAMPLES); no shard
+        # crate owns them, so they fall through to every shard below, as any unowned path does.
+        if not (path.startswith("docs/") and not path.startswith(rust_changes.MODDING_EXAMPLES)
+                or path.endswith(".md")):
             if any(path.startswith(prefix) for prefix in SEPARATE_WORKSPACES):
                 continue
             if ("/" not in path and path in ROOT_WIDE_FILES) or path.startswith(".cargo/"):
