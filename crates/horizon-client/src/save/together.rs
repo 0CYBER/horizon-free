@@ -136,6 +136,13 @@ impl Edits {
         }
         found
     }
+    /// The chunks with an edit that failed.
+    fn with_failed(&self) -> HashSet<Key> {
+        (self.0.iter())
+            .filter(|(_, edits)| edits.values().any(|edit| edit.state == State::Failed))
+            .map(|(key, _)| *key)
+            .collect()
+    }
     /// Entities a failed edit should have taken out of a record.
     fn removed(&self) -> HashMap<Key, HashSet<Uuid>> {
         self.failed(|entities, edit| {
@@ -376,6 +383,11 @@ impl Running {
             }
             return Err(error.clone());
         }
+        let retried = target
+            .edits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .with_failed();
         for (keys, chunks) in files.into_values().map(|file| file.into_iter().unzip()) {
             let (keys, chunks): (Vec<Key>, Vec<StoredEdit>) = (keys, chunks);
             let local: HashSet<_> = keys
@@ -385,15 +397,18 @@ impl Running {
                 .collect();
             let changes = edited(&chunks);
             for ((key, chunk), (less, full)) in keys.into_iter().zip(chunks).zip(changes) {
-                // One that loses something is written although it reads as before: the header in memory can be
-                // ahead of the file, after a write of it failed.
+                // One that loses something, or whose last edit failed, is written although it reads as before: the
+                // header in memory can be ahead of the file, after a write of it failed.
                 let due = less != chunk.stored
                     || !removals[&key].is_empty()
+                    || retried.contains(&key)
                     || self.older.contains_key(&key);
                 if full != less {
                     self.gains.push((key, less.clone(), full));
                 } else if !due {
                     self.registered.written.insert(key);
+                    // It is on the disk already: what moved here needs no fallback in its old record.
+                    self.written.insert(key, record_of(key, full));
                 }
                 if due {
                     // A moved item can leave the file here, before the whole

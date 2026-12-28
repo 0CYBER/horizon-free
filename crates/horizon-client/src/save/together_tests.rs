@@ -215,6 +215,46 @@ fn random(state: &mut u64, below: u64) -> u64 {
     (*state >> 33) % below
 }
 
+/// A cart that moved is in its new record already when an edit writes it there again, unchanged. Its old record, still
+/// waiting to lose it, doesn't get it back for good.
+#[test]
+fn a_moved_entity_that_is_on_the_disk_already_leaves_its_old_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let level = dir.path().join("level");
+    let save = SaveDir::new(level.clone(), crate::save::LevelShape::OVERWORLD);
+    let on_disk = |key: Key| {
+        SaveDir::new(level.clone(), crate::save::LevelShape::OVERWORLD).load_entities(key.0, key.1)
+    };
+    let (from, to) = ((31, 0), (32, 0));
+    save.save_entities(vec![(from, vec![cart(1, 5)])]).unwrap();
+    let refuse: faults::Fault = Arc::new(|_, kind, file| kind == "entities" && file == (1, 0));
+    faults::set(&level, Some(refuse));
+    let leaves = EntityEdit {
+        remove: HashSet::from([uuid(1)]),
+        add: vec![],
+    };
+    let comes = EntityEdit {
+        remove: HashSet::new(),
+        add: vec![cart(1, 5)],
+    };
+    let moves = HashMap::from([(from, leaves), (to, comes.clone())]);
+    queue_job(&save, moves, true);
+    save.flush().unwrap();
+    assert_eq!(
+        on_disk(from),
+        [cart(1, 5)],
+        "kept while its new record is refused"
+    );
+    faults::set(&level, None);
+    save.save_entities(vec![(to, vec![cart(1, 5)])]).unwrap();
+    assert!(save.owes_records(), "the old record still waits");
+    queue_job(&save, HashMap::from([(to, comes)]), true);
+    save.flush().unwrap();
+    assert!(!save.owes_records());
+    assert!(on_disk(from).is_empty());
+    assert_eq!(on_disk(to), [cart(1, 5)]);
+}
+
 /// Edits and whole records of the same chunks in any order, on a disk that is slow and refuses writes: a record that is
 /// read is what was last asked for, and so is every record in the end.
 #[test]
