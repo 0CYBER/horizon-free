@@ -21,7 +21,7 @@ use horizon_core::{
 use serde_json::{Value, value::RawValue};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use {
     super::{
@@ -386,6 +386,18 @@ pub struct StructureRegistry {
     pub(in crate::worldgen) spread_seed: std::sync::OnceLock<Arc<dyn SpreadSeed>>,
     candidate_selectors: Option<Box<LevelSelectors>>,
 }
+/// Says that `what` `name` never generates, as neither the game nor a mod has its `ty`: the only
+/// clue that a mod is missing or its code was left behind. Once each, however often a registry
+/// is built.
+fn warn_unprovided(what: &str, name: &str, kind: &str, ty: &str) {
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let line = format!("{what} {name} won't generate: nothing provides its {kind} {ty}");
+    let mut warned = WARNED.lock().unwrap();
+    if !warned.contains(&line) {
+        log::warn!("Horizon: {line}");
+        warned.insert(line);
+    }
+}
 impl StructureRegistry {
     pub fn new(
         structures: &BTreeMap<String, String>,
@@ -491,7 +503,10 @@ impl StructureRegistry {
                             DecodeError::Registry(format!("structure {name}: {error}"))
                         })?,
                     }),
-                    None => StructureKind::Unsupported(other.to_owned()),
+                    None => {
+                        warn_unprovided("structure", name, "type", other);
+                        StructureKind::Unsupported(other.to_owned())
+                    }
                 },
             };
             defs.push(StructureDef {
@@ -551,7 +566,10 @@ impl StructureRegistry {
                 },
                 id => match super::mod_placements::Placed::decode(id, p)? {
                     Some(placed) => Placement::Mod(placed),
-                    None => Placement::Unsupported,
+                    None => {
+                        warn_unprovided("structure set", name, "placement type", id);
+                        Placement::Unsupported
+                    }
                 },
             };
             let mut structures = Vec::new();
@@ -2380,6 +2398,39 @@ mod tests {
             &ModStructureTypes::new(),
         )
         .unwrap()
+    }
+
+    /// A structure or a set whose type nobody provides never generates; the log names it once,
+    /// however often the registry is built.
+    #[test]
+    fn a_type_nobody_provides_is_warned_of_once() {
+        let build = || {
+            registry(
+                &[
+                    ("t:known", json!({"type": "minecraft:igloo", "biomes": []})),
+                    ("t:lost", json!({"type": "t:gone", "biomes": []})),
+                ],
+                &[(
+                    "t:lost_set",
+                    json!({"structures": [{"structure": "t:known", "weight": 1}],
+                        "placement": {"type": "t:nowhere"}}),
+                )],
+            )
+        };
+        crate::test_log::capture();
+        build();
+        build();
+        let said: Vec<_> = crate::test_log::with_records(|records| {
+            records.iter().map(|(_, line)| line.clone()).collect()
+        });
+        assert_eq!(
+            said,
+            [
+                "Horizon: structure t:lost won't generate: nothing provides its type t:gone",
+                "Horizon: structure set t:lost_set won't generate: \
+                 nothing provides its placement type t:nowhere",
+            ]
+        );
     }
 
     fn try_registry(placement: Value) -> Result<StructureRegistry, DecodeError> {

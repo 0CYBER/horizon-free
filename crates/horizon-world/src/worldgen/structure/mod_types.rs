@@ -194,6 +194,7 @@ mod tests {
             "testmod:tower".to_owned(),
             json!({"type": "testmod:boxed", "biomes": "#minecraft:is_forest"}).to_string(),
         )]);
+        crate::test_log::capture();
         let registry = with_test_types(&types, || {
             StructureRegistry::new(
                 &structures,
@@ -204,6 +205,8 @@ mod tests {
             )
         })
         .unwrap();
+        // Nothing to warn of: the type is provided.
+        crate::test_log::with_records(|records| assert!(records.is_empty(), "{records:?}"));
         assert_eq!(registry.structures.len(), 1);
         let kind = &registry.structures[0].kind;
         assert!(matches!(

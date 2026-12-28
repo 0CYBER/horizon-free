@@ -21,11 +21,11 @@ impl log::Log for Capture {
 static CAPTURE: Capture = Capture;
 static INSTALL: std::sync::Once = std::sync::Once::new();
 
-/// Installs the logger (once per process, errors and worse) and empties this thread's lines.
+/// Installs the logger (once per process, warnings and worse) and empties this thread's lines.
 pub(crate) fn capture() {
     INSTALL.call_once(|| {
         log::set_logger(&CAPTURE).expect("only test_log installs a logger");
-        log::set_max_level(log::LevelFilter::Error);
+        log::set_max_level(log::LevelFilter::Warn);
     });
     clear();
 }
