@@ -2326,6 +2326,11 @@ impl ChatScreen {
     /// `SuggestionsList.useSuggestion`.
     fn use_suggestion(&mut self, m: &Measure, c: &Commands, l: &mut SuggestionList) {
         let s = l.list[l.current].clone();
+        // A local completion can win the race with a server reply. Its
+        // replacement range belongs to the old input, so keep cycling
+        // this list against its original text until the next edit.
+        self.awaiting = None;
+        self.request = None;
         self.keep_suggestions = true;
         let value = s.apply(&l.original);
         self.suggestions = Some(l.clone());

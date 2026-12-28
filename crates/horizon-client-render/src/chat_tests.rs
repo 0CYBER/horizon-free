@@ -2163,3 +2163,66 @@ fn kept_lines_lose_the_clicks_that_act_on_a_server() {
         assert!(chat.hover_at(&font, 360, 6.0, 315.0).is_some());
     }
 }
+
+#[test]
+fn a_late_reply_does_not_change_an_accepted_completion() {
+    let font = font();
+    let m = Measure(&font);
+    let registries = Registries {
+        permission: 4,
+        biomes: vec!["minecraft:plains".into()],
+        ..Registries::default()
+    };
+    // The client completes biomes itself and asks the server as well.
+    let mut d = crate::command::vanilla::game_dispatcher().clone();
+    let child = |d: &crate::command::Dispatcher, n: usize, name: &str| {
+        d.nodes[n]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| d.nodes[c].name() == name)
+            .expect(name)
+    };
+    let biome = child(&d, child(&d, child(&d, 0, "locate"), "biome"), "biome");
+    d.nodes[biome].suggests = Some(crate::command::Suggests::AskServerLocal);
+    let c = Commands {
+        dispatcher: &d,
+        registries: &registries,
+    };
+    let tab = |screen: &mut ChatScreen| {
+        screen.key(
+            &m,
+            &c,
+            &VecDeque::new(),
+            winit::keyboard::KeyCode::Tab,
+            false,
+            false,
+        );
+    };
+    let done = "/locate biome minecraft:plains";
+    let mut screen = ChatScreen::new(&m, &c, "", false, 0, 640, 360, full());
+    screen.type_text(&m, &c, "/locate biome minecraft:plai");
+    let (request, _) = screen.take_request().expect("the server is asked");
+    tab(&mut screen);
+    assert_eq!(screen.value(), done);
+    screen.server_suggestions(
+        &m,
+        &c,
+        request,
+        (14, 14),
+        vec![("minecraft:plains".into(), None)],
+    );
+    tab(&mut screen);
+    assert_eq!(screen.value(), done);
+    // The next edit asks again.
+    screen.type_text(&m, &c, " ");
+    screen.key(
+        &m,
+        &c,
+        &VecDeque::new(),
+        winit::keyboard::KeyCode::Backspace,
+        false,
+        false,
+    );
+    assert!(screen.take_request().is_some());
+}
