@@ -2768,6 +2768,31 @@ impl BlockEntityRenderer {
                     );
                     break 'draw;
                 }
+                let mut draw_cached_flag =
+                    |out: &mut Vec<Vertex>, origin_and_light: Option<(Vec3, u8)>| {
+                        if matches!(kind, Kind::Banner { .. })
+                            && !still
+                            && self.is_dynamic_visible(scene, shapes, pos, state, kind, None)
+                        {
+                            let (origin, packed) = origin_and_light.unwrap_or_else(|| {
+                                let packed = scene.world.light(pos[0], pos[1], pos[2]);
+                                (camera_relative(pos, scene.camera), packed)
+                            });
+                            instanced_flag = self.render_banner(
+                                shapes_ref,
+                                scene,
+                                pos,
+                                kind,
+                                Mat4::from_translation(origin),
+                                packed,
+                                lights,
+                                false,
+                                true,
+                                out,
+                                banners.as_mut(),
+                            );
+                        }
+                    };
                 let local = static_local_index(pos, section_min_y);
                 // Fast path for pass 2 of GPU static caching: entries already validated
                 // in pass 1 for this exact frame skip chest_openness, anim, and key
@@ -2784,26 +2809,7 @@ impl BlockEntityRenderer {
                         result.visible_sections.push(section);
                         active_section_pushed_visible = true;
                     }
-                    if matches!(kind, Kind::Banner { .. })
-                        && !still
-                        && self.is_dynamic_visible(scene, shapes, pos, state, kind, None)
-                    {
-                        let packed = scene.world.light(pos[0], pos[1], pos[2]);
-                        let origin = camera_relative(pos, scene.camera);
-                        instanced_flag = self.render_banner(
-                            shapes_ref,
-                            scene,
-                            pos,
-                            kind,
-                            Mat4::from_translation(origin),
-                            packed,
-                            lights,
-                            false,
-                            true,
-                            out,
-                            banners.as_mut(),
-                        );
-                    }
+                    draw_cached_flag(out, None);
                     break 'draw;
                 }
                 let current_section_revision = active_section_revision.unwrap_or_default();
@@ -2845,26 +2851,7 @@ impl BlockEntityRenderer {
                         let origin = camera_relative(pos, scene.camera);
                         append_translated(out, &entry.vertices, origin);
                     }
-                    if matches!(kind, Kind::Banner { .. })
-                        && !still
-                        && self.is_dynamic_visible(scene, shapes, pos, state, kind, None)
-                    {
-                        let packed = scene.world.light(pos[0], pos[1], pos[2]);
-                        let origin = camera_relative(pos, scene.camera);
-                        instanced_flag = self.render_banner(
-                            shapes_ref,
-                            scene,
-                            pos,
-                            kind,
-                            Mat4::from_translation(origin),
-                            packed,
-                            lights,
-                            false,
-                            true,
-                            out,
-                            banners.as_mut(),
-                        );
-                    }
+                    draw_cached_flag(out, None);
                     break 'draw;
                 }
                 if cache_only && chest_openness.is_some_and(|(open, _)| open != 0.0) {
@@ -3052,24 +3039,7 @@ impl BlockEntityRenderer {
                         result.stats.static_entities_drawn += 1;
                         append_translated(out, &entry.vertices, origin);
                     }
-                    if matches!(kind, Kind::Banner { .. })
-                        && !still
-                        && self.is_dynamic_visible(scene, shapes, pos, state, kind, None)
-                    {
-                        instanced_flag = self.render_banner(
-                            shapes_ref,
-                            scene,
-                            pos,
-                            kind,
-                            Mat4::from_translation(origin),
-                            packed,
-                            lights,
-                            false,
-                            true,
-                            out,
-                            banners.as_mut(),
-                        );
-                    }
+                    draw_cached_flag(out, Some((origin, packed)));
                     break 'draw;
                 }
                 if let Some(cache) = cache.as_deref_mut()
