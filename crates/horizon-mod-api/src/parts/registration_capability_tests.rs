@@ -396,7 +396,91 @@ mod extension_tests {
         }
     }
 
+    /// Traits with a method that is compiled out, before the one both have.
+    mod gated {
+        use crate::ServerHost;
+        #[crate::extension(crate = crate)]
+        pub trait Heat: Send + Sync {
+            #[cfg(any())]
+            fn cool(&self, host: &mut dyn ServerHost, by: NoSuchType);
+            fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+        }
+        pub mod without {
+            use crate::ServerHost;
+            #[crate::extension(crate = crate)]
+            pub trait Heat: Send + Sync {
+                fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+            }
+        }
+        pub mod without_a_macro {
+            use crate::ServerHost;
+            #[crate::extension(crate = crate)]
+            pub trait Heat: Send + Sync {
+                #[cfg(any())]
+                no_such_macro!();
+                fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+            }
+        }
+        pub mod with {
+            use crate::ServerHost;
+            #[crate::extension(crate = crate)]
+            pub trait Heat: Send + Sync {
+                #[cfg(not(any()))]
+                fn cool(&self, host: &mut dyn ServerHost, by: f64);
+                fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+            }
+        }
+        pub mod with_no_cfg {
+            use crate::ServerHost;
+            #[crate::extension(crate = crate)]
+            pub trait Heat: Send + Sync {
+                fn cool(&self, host: &mut dyn ServerHost, by: f64);
+                fn temperature(&self, host: &mut dyn ServerHost) -> f64;
+            }
+        }
+    }
+
+    #[test]
+    fn a_compiled_out_method_leaves_the_identity_but_keeps_its_number() {
+        use crate::Extension;
+        let gated = <dyn gated::Heat as Extension>::identity();
+        // `temperature` is method 1 in the gated trait and method 0 without the other.
+        assert_ne!(gated, <dyn gated::without::Heat as Extension>::identity());
+        assert_ne!(gated, <dyn gated::with::Heat as Extension>::identity());
+        // A `cfg` that leaves its method in changes nothing.
+        assert_eq!(
+            <dyn gated::with::Heat as Extension>::identity(),
+            <dyn gated::with_no_cfg::Heat as Extension>::identity()
+        );
+        // A macro that is compiled out is as if it weren't there.
+        assert_eq!(
+            <dyn gated::without::Heat as Extension>::identity(),
+            <dyn gated::without_a_macro::Heat as Extension>::identity()
+        );
+    }
+
+    #[test]
+    fn a_method_after_a_compiled_out_one_is_served_under_its_number() {
+        use crate::Extension;
+        let host = &mut crate::testing::FakeHost::new();
+        let plain = <dyn gated::without::Heat as Extension>::serve(&Hot, host, 0, &[]);
+        assert!(plain.is_some());
+        let mut gated = |method| <dyn gated::Heat as Extension>::serve(&Hot, host, method, &[]);
+        assert_eq!(gated(0), None);
+        assert_eq!(gated(1), plain);
+    }
+
     struct Hot;
+    impl gated::Heat for Hot {
+        fn temperature(&self, _: &mut dyn ServerHost) -> f64 {
+            300.0
+        }
+    }
+    impl gated::without::Heat for Hot {
+        fn temperature(&self, _: &mut dyn ServerHost) -> f64 {
+            300.0
+        }
+    }
     impl library::Heat for Hot {
         fn temperature(&self, _: &mut dyn ServerHost) -> f64 {
             300.0
