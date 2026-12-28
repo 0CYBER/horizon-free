@@ -61,14 +61,56 @@ class FetchFromCacheTests(unittest.TestCase):
                     "VANILLA_DATA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.workspace),
                     "RUNNER_TEMP": str(self.temp)}
 
+    def run_script(self, destination, *datasets, stdin=subprocess.DEVNULL):
+        output = self.root / "output"
+        output.write_text("")
+        return subprocess.run(["bash", str(SCRIPT), str(destination), *datasets], stdin=stdin,
+                              env={**self.env, "GITHUB_OUTPUT": str(output)}, capture_output=True, text=True)
+
+    def test_destination_and_cache_cannot_contain_the_checkout(self):
+        for folder in ("destination", "cache"):
+            with self.subTest(folder=folder):
+                parent = self.root / f"{folder}-parent"
+                checkout = parent / "checkout"
+                checkout.mkdir(parents=True)
+                self.env["GITHUB_WORKSPACE"] = str(checkout)
+                if folder == "cache":
+                    self.env["VANILLA_DATA_CACHE"] = str(parent)
+                result = self.run_script(parent if folder == "destination" else self.root / "data", DATASET)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertTrue(checkout.is_dir())
+
+    def test_bad_second_dataset_keeps_previous_output(self):
+        self.env.pop("VANILLA_DATA_CACHE")
+        destination = self.root / "data"
+        destination.mkdir()
+        (destination / "keep").write_text("previous")
+        shutil.copytree(self.repo / DATASET, self.repo / "second")
+        (self.repo / "second/chunk-1").write_bytes(b"truncated")
+        result = self.run_script(destination, DATASET, "second")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(destination.iterdir()), [destination / "keep"])
+
+    def test_manifest_without_chunks_rejects_without_reading_stdin(self):
+        (self.repo / DATASET / "MANIFEST").write_text(f"sha256 {hashlib.sha256(b'').hexdigest()}\n")
+        with tempfile.TemporaryFile() as stream:
+            stream.write(b"unrelated input")
+            stream.seek(0)
+            result = self.run_script(self.root / "data", DATASET, stdin=stream)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(stream.tell(), 0)
+
+    def test_dataset_must_be_a_directory_name(self):
+        for name in (".", "..", "--help"):
+            with self.subTest(name=name):
+                self.assertEqual(self.run_script(self.root / "data", name).returncode, 2)
+
     def fetch(self):
         destination = self.root / "data"
         shutil.rmtree(destination, ignore_errors=True)
         destination.mkdir()
         output = self.root / "output"
-        output.write_text("")
-        result = subprocess.run(["bash", str(SCRIPT), str(destination), DATASET],
-                                env={**self.env, "GITHUB_OUTPUT": str(output)}, capture_output=True, text=True)
+        result = self.run_script(destination, DATASET)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((destination / "minecraft/version.json").read_bytes(), b"26\n")
         return dict(line.split("=", 1) for line in output.read_text().splitlines())["cache"]

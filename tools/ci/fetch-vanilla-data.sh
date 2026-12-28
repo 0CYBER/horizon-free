@@ -21,15 +21,25 @@ destination=${1:?destination}
 shift
 [ "$#" -gt 0 ] || { echo "::error::no dataset named"; exit 2; }
 for dataset in "$@"; do
-  [[ "$dataset" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::bad dataset name"; exit 2; }
+  [[ "$dataset" =~ ^[A-Za-z0-9._-]+$ && "$dataset" != -* && "$dataset" != . && "$dataset" != .. ]] ||
+    { echo "::error::bad dataset name"; exit 2; }
 done
 : "${VANILLA_DATA_DEPLOY_KEY:?}" "${VANILLA_DATA_PASSPHRASE:?}"
-case "$(realpath -m "$destination")/" in
-  "$(realpath -m "${GITHUB_WORKSPACE:-$PWD}")"/*) echo "::error::the destination must be outside the checkout"; exit 2 ;;
-esac
+# Both output trees can be replaced. Check in both directions, including equality and the filesystem root.
+disjoint() { [[ "${1%/}/" != "${2%/}/"* && "${2%/}/" != "${1%/}/"* ]]; }
+workspace=$(realpath -m -- "${GITHUB_WORKSPACE:-$PWD}")
+target=$(realpath -m -- "$destination")
+disjoint "$target" "$workspace" || { echo "::error::the destination overlaps the checkout"; exit 2; }
+cache=${VANILLA_DATA_CACHE:-}
+if [ -n "$cache" ]; then
+  resolved_cache=$(realpath -m -- "$cache")
+  disjoint "$resolved_cache" "$workspace" || { echo "::error::the cache overlaps the checkout"; exit 2; }
+  disjoint "$resolved_cache" "$target" || { echo "::error::the cache overlaps the destination"; exit 2; }
+fi
 
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/vanilla-fetch.XXXXXX")
-cleanup() { rm -rf "$work"; }
+stage=
+cleanup() { rm -rf -- "$work" ${stage:+"$stage"}; }
 trap cleanup EXIT
 printf '%s\n' "${VANILLA_DATA_DEPLOY_KEY//$'\r'/}" > "$work/key"
 printf '%s' "${VANILLA_DATA_PASSPHRASE//[$'\r\n']/}" > "$work/passphrase"
@@ -41,15 +51,16 @@ echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH
 export GIT_SSH_COMMAND="ssh -i $work/key -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile=$work/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o BatchMode=yes"
 export GIT_TERMINAL_PROMPT=0
 
+read_chunks() {
+  mapfile -t chunks < <(sed -n '2,$p' "$1")
+  [ "${#chunks[@]}" -gt 0 ] || { echo "::error::no chunks in $dataset's manifest"; exit 1; }
+}
+
 started=$SECONDS
 # Only these datasets' blobs: a shallow, blobless clone with a sparse checkout of their folders.
 git clone -q --depth 1 --filter=blob:none --sparse git@github.com:horizon-rust/vanilla-data.git "$work/repo"
-cache=${VANILLA_DATA_CACHE:-}
 from=$work/repo
 if [ -n "$cache" ]; then
-  case "$(realpath -m "$cache")/" in
-    "$(realpath -m "${GITHUB_WORKSPACE:-$PWD}")"/*) echo "::error::the cache folder must be outside the checkout"; exit 2 ;;
-  esac
   # The MANIFESTs alone, then each cached dataset checked against the repository's.
   mkdir "$work/manifests"
   from=$cache
@@ -58,7 +69,7 @@ if [ -n "$cache" ]; then
     manifest="$work/manifests/$dataset"
     git -C "$work/repo" show "HEAD:$dataset/MANIFEST" > "$manifest" 2> /dev/null || { echo "::error::no dataset $dataset"; exit 1; }
     expected=$(sed -n 's/^sha256 \([0-9a-f]\{64\}\)$/\1/p' "$manifest")
-    mapfile -t chunks < <(sed -n '2,$p' "$manifest")
+    read_chunks "$manifest"
     # Only plain files are read from the restored folder: a link, a pipe or a device there is never opened.
     plain=true
     [ -d "$cache/$dataset" ] && [ ! -L "$cache/$dataset" ] && [ ! -L "$cache" ] || plain=false
@@ -76,15 +87,18 @@ if [ -n "$cache" ]; then
     fi
   done
 fi
-[ "$from" = "$cache" ] || git -C "$work/repo" sparse-checkout set "$@" > /dev/null
+[ "$from" = "$cache" ] || git -C "$work/repo" sparse-checkout set -- "$@" > /dev/null
 echo "clone $((SECONDS - started)) s ($([ "$from" = "$cache" ] && echo "chunks from the cache" || echo "chunks downloaded"))"
-rm -rf "$destination" && mkdir -p "$destination"
+# Keep the previous data until every dataset has verified and unpacked successfully.
+parent=$(dirname -- "$destination")
+mkdir -p -- "$parent"
+stage=$(mktemp -d -- "$parent/.vanilla-unpack.XXXXXX")
 for dataset in "$@"; do
   started=$SECONDS
   folder="$from/$dataset"
   [ -f "$folder/MANIFEST" ] || { echo "::error::no dataset $dataset"; exit 1; }
   expected=$(sed -n 's/^sha256 \([0-9a-f]\{64\}\)$/\1/p' "$folder/MANIFEST")
-  mapfile -t chunks < <(sed -n '2,$p' "$folder/MANIFEST")
+  read_chunks "$folder/MANIFEST"
   for chunk in "${chunks[@]}"; do
     [[ "$chunk" =~ ^[A-Za-z0-9._-]+$ && -f "$folder/$chunk" ]] || { echo "::error::bad chunk in $dataset's manifest"; exit 1; }
   done
@@ -99,18 +113,21 @@ for dataset in "$@"; do
   (cd "$folder" && cat -- "${chunks[@]}") |
     openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass "file:$work/passphrase" |
     zstd -dq -T0 |
-    tar -x --no-same-owner --no-same-permissions -C "$destination"
+    tar -x --no-same-owner --no-same-permissions -C "$stage"
   echo "dataset $dataset: ${#chunks[@]} chunks, $encrypted bytes encrypted, verified and unpacked in" \
     "$((SECONDS - started)) s"
 done
+rm -rf -- "$destination"
+mv -T -- "$stage" "$destination"
+stage=
 if [ -n "$cache" ]; then
   state=hit
   if [ "$from" != "$cache" ]; then
     state=refreshed
-    rm -rf "$cache"
+    rm -rf -- "$cache"
     for dataset in "$@"; do
       mkdir -p "$cache/$dataset"
-      mapfile -t chunks < <(sed -n '2,$p' "$work/repo/$dataset/MANIFEST")
+      read_chunks "$work/repo/$dataset/MANIFEST"
       (cd "$work/repo/$dataset" && cp -- MANIFEST "${chunks[@]}" "$cache/$dataset/")
     done
   fi
