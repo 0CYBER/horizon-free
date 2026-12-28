@@ -7,6 +7,8 @@ use horizon_modrinth as modrinth;
 use horizon_platform::pack_browser::{DownloadedPack, Filter, Hit, Provider};
 use sha1::{Digest, Sha1};
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+use std::time::Duration;
 
 /// Modrinth asks every client to name itself.
 const AGENT: &str = concat!(
@@ -14,6 +16,19 @@ const AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (in-game resource pack browser)"
 );
+
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(60);
+const PACK_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// ureq checks HTTPS on every redirect. The request deadline covers the response body too.
+static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::AgentBuilder::new()
+        .user_agent(AGENT)
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(15))
+        .timeout(LOOKUP_TIMEOUT)
+        .build()
+});
 
 /// Hits one search asks for. The list shows them all; Modrinth's own cap is 100.
 pub const LIMIT: usize = 20;
@@ -72,7 +87,7 @@ impl Provider for ModrinthPackBrowser {
     }
 
     fn fetch_icon(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-        get_bytes(url, max_bytes)
+        get_bytes(url, max_bytes, LOOKUP_TIMEOUT)
     }
 
     fn download(
@@ -88,7 +103,7 @@ impl Provider for ModrinthPackBrowser {
             compatible_fallback_versions(game_version),
             get_text,
         )?;
-        let bytes = get_bytes(&file.url, max_bytes)?;
+        let bytes = get_bytes(&file.url, max_bytes, PACK_TIMEOUT)?;
         if let Some(expected) = &file.sha1 {
             let found = sha1_hex(&bytes);
             if !found.eq_ignore_ascii_case(expected) {
@@ -198,18 +213,19 @@ fn get_text(url: &str) -> Result<String, String> {
 
 /// The text at `url`, `None` when there is nothing there (404).
 fn get_found(url: &str) -> Result<Option<String>, String> {
-    match ureq::get(url).set("User-Agent", AGENT).call() {
+    match CLIENT.get(url).call() {
         Ok(response) => response.into_string().map(Some).map_err(|e| e.to_string()),
         Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
 }
 
-fn get_bytes(url: &str, max: usize) -> Result<Vec<u8>, String> {
+fn get_bytes(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> {
     use std::io::Read;
     https_only(url)?;
-    let response = ureq::get(url)
-        .set("User-Agent", AGENT)
+    let response = CLIENT
+        .get(url)
+        .timeout(timeout)
         .call()
         .map_err(|e| e.to_string())?;
     let mut body = Vec::new();
@@ -333,5 +349,9 @@ mod tests {
     fn refuses_plain_http_urls() {
         assert!(https_only("https://cdn.example/pack.zip").is_ok());
         assert!(https_only("http://cdn.example/pack.zip").is_err());
+
+        // Port zero keeps a regression from reaching a service.
+        let error = get_found("http://127.0.0.1:0/").unwrap_err();
+        assert!(error.to_ascii_lowercase().contains("https"), "{error}");
     }
 }
