@@ -280,7 +280,7 @@ impl<'a> Context<'a> {
 
     pub fn add_expression(&mut self, expr: Expression, meta: Span) -> Result<Handle<Expression>> {
         if let Expression::Load { pointer } = expr {
-            if let Some((ty, count)) = self.atomic_candidate(pointer, meta)? {
+            if let Some((ty, count)) = self.composite_parts(pointer, meta)? {
                 let mut components = Vec::with_capacity(count as usize);
                 for index in 0..count {
                     let member = self.add_expression(
@@ -577,7 +577,7 @@ impl<'a> Context<'a> {
                     meta,
                 );
             }
-        } else if let Some((_, count)) = self.atomic_candidate(pointer, meta)? {
+        } else if let Some((_, count)) = self.composite_parts(pointer, meta)? {
             for index in 0..count {
                 let dst = self.add_expression(
                     Expression::AccessIndex {
@@ -599,11 +599,9 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// The type and member count of the struct or array `pointer` points to, when it is in a
-    /// buffer or `shared` and holds integers. An `atomic*()` call may turn those atomic once the
-    /// whole shader is parsed (`front::atomic_upgrade`), and a copy of the whole value must keep
-    /// its declared type, so it is loaded and stored member by member.
-    fn atomic_candidate(
+    /// The value type and number of parts for accesses that cannot use a
+    /// single load or store of the in-memory type.
+    fn composite_parts(
         &mut self,
         pointer: Handle<Expression>,
         meta: Span,
@@ -614,12 +612,46 @@ impl<'a> Context<'a> {
         let TypeInner::Pointer { base, space } = *self.resolve_type(pointer, meta)? else {
             return Ok(None);
         };
-        if !matches!(
-            space,
-            AddressSpace::Storage { .. } | AddressSpace::WorkGroup
-        ) {
-            return Ok(None);
+        match space {
+            AddressSpace::Uniform => {
+                // `calculate_offset` gives only padded matrix arrays a name,
+                // their GLSL value type. Column and scalar reads already index
+                // the array directly; only whole-matrix loads need composing.
+                let Type {
+                    name: Some(name),
+                    inner: TypeInner::Array { .. },
+                } = &self.module.types[base]
+                else {
+                    return Ok(None);
+                };
+                let Some(
+                    matrix @ Type {
+                        inner: TypeInner::Matrix { columns, .. },
+                        ..
+                    },
+                ) = super::types::parse_type(name)
+                else {
+                    return Ok(None);
+                };
+                let ty = self.module.types.insert(matrix, meta);
+                Ok(Some((ty, columns as u32)))
+            }
+            AddressSpace::Storage { .. } | AddressSpace::WorkGroup => {
+                self.atomic_candidate(base, meta)
+            }
+            _ => Ok(None),
         }
+    }
+
+    /// The type and member count of a struct or array in a buffer or `shared` that holds
+    /// integers. An `atomic*()` call may turn those atomic once the whole shader is parsed
+    /// (`front::atomic_upgrade`), and a copy of the whole value must keep its declared type,
+    /// so it is loaded and stored member by member.
+    fn atomic_candidate(
+        &self,
+        base: Handle<Type>,
+        meta: Span,
+    ) -> Result<Option<(Handle<Type>, u32)>> {
         // shortcut: aggregates of more than 64 scalars stay whole copies (atomic members in them
         // fail validation); split them too if a pack needs it.
         // Count integer/scalar leaves and bound the depth before copying:

@@ -156,7 +156,7 @@ fn write(
             rows,
             scalar,
         } => {
-            // The frontend rejects two-row std140 matrices; supported columns use 16 bytes.
+            // Two-row f32 matrices use the strided array arm below in std140.
             let stride = 16;
             for column in 0..*columns as usize {
                 write(

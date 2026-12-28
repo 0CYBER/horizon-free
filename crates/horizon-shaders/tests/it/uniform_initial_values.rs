@@ -114,6 +114,18 @@ fn matrix_columns_and_arrays_keep_uniform_padding_and_neighbor_values() {
     assert_eq!(words(&p, "after", 4), [f(0.625); 4]);
 }
 #[test]
+fn two_row_uniform_columns_start_on_sixteen_byte_boundaries() {
+    let p = program(
+        "uniform mat3x2 frame = mat3x2(1.0,2.0,3.0,4.0,5.0,6.0); uniform float gain = 7.0;",
+    );
+    assert_eq!(
+        words(&p, "frame", 12),
+        [1., 2., 0., 0., 3., 4., 0., 0., 5., 6., 0., 0.].map(f32::to_bits)
+    );
+    assert_eq!(words(&p, "gain", 1), [7f32.to_bits()]);
+}
+
+#[test]
 fn shared_stage_defaults_merge_by_value_and_conflicts_report_original_location() {
     let vertex = source("uniform float gain = 0.25; void main() { gl_Position = vec4(gain); }");
     let fragment = |decl: &str| {

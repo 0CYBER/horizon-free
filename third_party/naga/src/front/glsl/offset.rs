@@ -71,7 +71,6 @@ pub(super) fn calculate_offset(
         // 4. If the member is an array of scalars or vectors, the base alignment and array
         // stride are set to match the base alignment of a single array element, according
         // to rules (1), (2), and (3), and rounded up to the base alignment of a vec4.
-        // TODO: Matrices array
         TypeInner::Array { base, size, .. } => {
             let nesting = nesting.descend(meta)?;
             let info = calculate_offset(base, meta, layout, types, errors, nesting)?;
@@ -126,10 +125,6 @@ pub(super) fn calculate_offset(
             // See comment at the beginning of the function
             if StructLayout::Std430 != layout {
                 align = align.max(Alignment::MIN_UNIFORM);
-            }
-
-            // See comment on the error kind
-            if StructLayout::Std140 == layout {
                 // Do the f16 test first, as it's more specific
                 if scalar == Scalar::F16 {
                     errors.push(Error {
@@ -140,7 +135,36 @@ pub(super) fn calculate_offset(
                         meta,
                     });
                 }
-                if rows == crate::VectorSize::Bi {
+                if layout == StructLayout::Std140Uniform
+                    && rows == crate::VectorSize::Bi
+                    && scalar == Scalar::F32
+                {
+                    // A matrix in the IR has no stride field. Use the equivalent
+                    // array of columns in memory, including inside arrays and
+                    // structs. GLSL arrays are anonymous; naming this one for its
+                    // value type keeps it distinct from a real vec2[C] in the
+                    // type arena and lets Context recover the matrix on load.
+                    let base = types.insert(
+                        Type {
+                            name: None,
+                            inner: TypeInner::Vector { size: rows, scalar },
+                        },
+                        meta,
+                    );
+                    ty = types.insert(
+                        Type {
+                            name: Some(alloc::format!("mat{}x2", columns as u32)),
+                            inner: TypeInner::Array {
+                                base,
+                                size: crate::ArraySize::Constant(
+                                    core::num::NonZeroU32::new(columns as u32).unwrap(),
+                                ),
+                                stride: align.round_up(rows as u32 * scalar.width as u32),
+                            },
+                        },
+                        meta,
+                    );
+                } else if rows == crate::VectorSize::Bi {
                     errors.push(Error {
                         kind: ErrorKind::UnsupportedMatrixWithTwoRowsInStd140 {
                             columns: columns as u8,

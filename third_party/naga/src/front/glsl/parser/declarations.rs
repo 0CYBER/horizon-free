@@ -563,6 +563,16 @@ impl ParsingContext<'_> {
             _ => unreachable!(),
         };
 
+        let layout = match (layout, qualifiers.storage.0) {
+            (StructLayout::Std140, StorageQualifier::AddressSpace(AddressSpace::Uniform))
+                if !qualifiers
+                    .layout_qualifiers
+                    .contains_key(&QualifierKey::String("push_constant".into())) =>
+            {
+                StructLayout::Std140Uniform
+            }
+            _ => layout,
+        };
         let mut members = Vec::new();
         let span = self.parse_struct_declaration_list(frontend, ctx, &mut members, layout)?;
         self.expect(frontend, TokenValue::RightBrace)?;

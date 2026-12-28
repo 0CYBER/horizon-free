@@ -337,6 +337,8 @@ impl Default for StorageQualifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StructLayout {
     Std140,
+    /// Read-only uniform blocks can reconstruct padded matrices on load.
+    Std140Uniform,
     Std430,
 }
 

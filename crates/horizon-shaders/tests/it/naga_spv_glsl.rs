@@ -4,7 +4,7 @@ use horizon_shaders::parse_glsl;
 use naga::back::spv;
 use naga::proc::BoundsCheckPolicy;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
-use spirv::Op;
+use spirv::{Decoration, Op};
 
 fn fragment(source: &str) -> Vec<u32> {
     fragment_with_policy(source, BoundsCheckPolicy::Unchecked)
@@ -35,6 +35,96 @@ fn instructions(words: &[u32]) -> impl Iterator<Item = (Op, &[u32])> {
         remaining = rest;
         Some((Op::from_u32(header & 0xffff).unwrap(), &instruction[1..]))
     })
+}
+
+fn member_decoration(words: &[u32], ty: u32, member: u32, kind: Decoration) -> u32 {
+    instructions(words)
+        .find(|(op, args)| {
+            *op == Op::MemberDecorate && args.starts_with(&[ty, member, kind as u32])
+        })
+        .unwrap()
+        .1[3]
+}
+
+#[test]
+fn std140_two_row_matrices_keep_padded_columns_and_nested_array_strides() {
+    for (matrix, columns, matrix_bytes, item_bytes) in [
+        ("mat2", 2, 32, 96),
+        ("mat3x2", 3, 48, 128),
+        ("mat4x2", 4, 64, 160),
+    ] {
+        let words = fragment(&format!(
+            "struct Item {{ float lead; {matrix} pair[2]; float tail; }};
+             layout(std140, binding=0) uniform U {{
+                 float before; {matrix} direct; float next; Item items[2]; float after;
+             }};
+             layout(location=0) flat in int col;
+             void main() {{
+                 vec2 v = direct[col] + items[1].pair[1][1];
+                 v += direct * vec{columns}(1.0) + items[0].pair[1] * vec{columns}(1.0);
+                 color = v.x + v.y + direct[1][1] + next + items[1].tail + after;
+             }}"
+        ));
+        let array = |id| {
+            let (_, ty) = instructions(&words)
+                .find(|(op, args)| *op == Op::TypeArray && args[0] == id)
+                .unwrap();
+            let (_, stride) = instructions(&words)
+                .find(|(op, args)| {
+                    *op == Op::Decorate && args.starts_with(&[id, Decoration::ArrayStride as u32])
+                })
+                .unwrap();
+            (ty[1], stride[2])
+        };
+        let offset = |id, member| member_decoration(&words, id, member, Decoration::Offset);
+        let (_, block) = instructions(&words)
+            .find(|(op, args)| *op == Op::TypeStruct && args.len() == 6)
+            .unwrap();
+        assert_eq!(offset(block[0], 1), 16);
+        assert_eq!(array(block[2]).1, 16);
+        assert_eq!(offset(block[0], 2), 16 + matrix_bytes);
+        assert_eq!(offset(block[0], 3), 32 + matrix_bytes);
+        assert_eq!(offset(block[0], 4), 32 + matrix_bytes + 2 * item_bytes);
+
+        let (item_id, stride) = array(block[4]);
+        assert_eq!(stride, item_bytes);
+        let (_, item) = instructions(&words)
+            .find(|(op, args)| *op == Op::TypeStruct && args[0] == item_id)
+            .unwrap();
+        assert_eq!(offset(item_id, 1), 16);
+        let (element, stride) = array(item[2]);
+        assert_eq!(stride, matrix_bytes);
+        assert_eq!(array(element).1, 16);
+        assert_eq!(offset(item_id, 2), 16 + 2 * matrix_bytes);
+        assert_eq!(
+            instructions(&words)
+                .filter(|(op, _)| *op == Op::MatrixTimesVector)
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn std430_two_row_and_std140_three_row_matrices_keep_native_strides() {
+    let words = fragment(
+        "layout(std430, binding=0) readonly buffer S { mat3x2 compact; float end; } s;
+         layout(std140, binding=1) uniform U { mat3 basis; float end; } u;
+         void main() { color = s.compact[2].x + s.end + u.basis[1].z + u.end; }",
+    );
+    let mut layouts = instructions(&words)
+        .filter(|(op, args)| {
+            *op == Op::MemberDecorate && args[2] == Decoration::MatrixStride as u32
+        })
+        .map(|(_, args)| {
+            (
+                args[3],
+                member_decoration(&words, args[0], 1, Decoration::Offset),
+            )
+        })
+        .collect::<Vec<_>>();
+    layouts.sort_unstable();
+    assert_eq!(layouts, [(8, 24), (16, 48)]);
 }
 
 #[test]
