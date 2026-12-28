@@ -454,6 +454,9 @@ impl StartContext for LandContext<'_> {
     fn sea_level(&self) -> i32 {
         self.inner.sea_level()
     }
+    fn monument_offset(&self) -> Option<i32> {
+        self.inner.monument_offset()
+    }
     fn generator_min_y(&self) -> i32 {
         self.inner.generator_min_y()
     }
@@ -523,7 +526,9 @@ mod tests {
     use crate::worldgen::structure::start::NoiseColumn;
 
     /// The generator's side: level -64..319, sea 63; biome 7 is cold.
-    struct Generator;
+    struct Generator {
+        monument_offset: Option<i32>,
+    }
     impl JigsawContext for Generator {
         fn min_y(&self) -> i32 {
             -64
@@ -544,6 +549,9 @@ mod tests {
         }
         fn sea_level(&self) -> i32 {
             63
+        }
+        fn monument_offset(&self) -> Option<i32> {
+            self.monument_offset
         }
         fn base_column(&mut self, _: i32, _: i32, _: HeightmapType) -> Vec<bool> {
             unreachable!("answered by the terrain")
@@ -615,7 +623,9 @@ mod tests {
     #[test]
     fn starts_see_the_terrains_biomes_and_heights() {
         let names = names();
-        let mut generator = Generator;
+        let mut generator = Generator {
+            monument_offset: None,
+        };
         let mut land = LandContext::new(&mut generator, Arc::new(Land), &names);
         // Water counts for the surface heightmaps, not for the ocean floor's.
         assert_eq!(land.base_height(-5, 0, HeightmapType::WorldSurfaceWg), 64);
@@ -651,6 +661,16 @@ mod tests {
         assert_eq!(land.seed(), 42);
         assert!(land.cold_enough_to_snow(BiomeId(7), [0, 0, 0]));
         assert_eq!((land.min_y(), land.max_y()), (-64, 319));
+    }
+
+    #[test]
+    fn land_context_forwards_the_monument_offset() {
+        let names = names();
+        let mut generator = Generator {
+            monument_offset: Some(-30),
+        };
+        let land = LandContext::new(&mut generator, Arc::new(Land), &names);
+        assert_eq!(land.monument_offset(), Some(-30));
     }
 
     /// Answers only for its own seed, so tests building starts elsewhere in

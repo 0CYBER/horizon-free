@@ -270,14 +270,16 @@ impl<L: LevelAccess + ?Sized> PlacementContext for LevelFeatureWorld<'_, '_, L> 
         let settings = features
             .biome_temperature(biome)
             .ok_or(PlacementQueryError::Unavailable)?;
-        if crate::worldgen::generator_decoration::cannot_freeze_fast(
+        let snow_start_offset = self.sim.level.tectonic_snow_start_offset();
+        if crate::worldgen::generator_decoration::cannot_freeze_fast_with_snow_start_offset(
             settings,
             position[1],
             self.sea(),
+            snow_start_offset,
         ) {
             return Ok(false);
         }
-        let mut temperature = BiomeTemperature::new(settings);
+        let mut temperature = BiomeTemperature::with_snow_start_offset(settings, snow_start_offset);
         weather.should_freeze(self, &mut temperature, position, require_edge)
     }
     /// `Biome.shouldSnow(level, pos)` on the live level.
@@ -293,14 +295,16 @@ impl<L: LevelAccess + ?Sized> PlacementContext for LevelFeatureWorld<'_, '_, L> 
         let settings = features
             .biome_temperature(biome)
             .ok_or(PlacementQueryError::Unavailable)?;
-        if crate::worldgen::generator_decoration::cannot_snow_fast(
+        let snow_start_offset = self.sim.level.tectonic_snow_start_offset();
+        if crate::worldgen::generator_decoration::cannot_snow_fast_with_snow_start_offset(
             settings,
             position[1],
             self.sea(),
+            snow_start_offset,
         ) {
             return Ok(false);
         }
-        let mut temperature = BiomeTemperature::new(settings);
+        let mut temperature = BiomeTemperature::with_snow_start_offset(settings, snow_start_offset);
         weather.should_snow(self, &mut temperature, position)
     }
     fn block_brightness(&mut self, position: [i32; 3]) -> Result<i32, PlacementQueryError> {
@@ -526,7 +530,7 @@ mod dungeon_spawner_default_tests {
 }
 
 #[cfg(test)]
-mod level_get_height_tests {
+mod level_feature_world_tests {
     use super::*;
     use crate::{
         level::{
@@ -537,17 +541,22 @@ mod level_get_height_tests {
     };
     use horizon_core::random::LegacyRandom;
 
-    /// A test level at a fixed sea level, so the expected answers do not
-    /// depend on the registered sea levels other tests set.
+    /// A test level with explicit weather settings, independent of process-wide
+    /// level registrations other tests may change.
     const SEA_LEVEL: i32 = 17;
 
     struct FixedSeaLevel<'a> {
         inner: &'a mut TestLevel,
+        sea_level: i32,
+        snow_start_offset: Option<i32>,
     }
     impl crate::level::BlockEntityNeighbors for FixedSeaLevel<'_> {}
     impl LevelAccess for FixedSeaLevel<'_> {
         fn sea_level(&self) -> i32 {
-            SEA_LEVEL
+            self.sea_level
+        }
+        fn tectonic_snow_start_offset(&self) -> Option<i32> {
+            self.snow_start_offset
         }
         fn block_state(&self, pos: BlockPos) -> BlockStateId {
             self.inner.block_state(pos)
@@ -581,7 +590,11 @@ mod level_get_height_tests {
             .expect("feature bundle");
         let mut level = TestLevel::new(&f.behaviours);
         let mut ticks = Ticks::new(0);
-        let mut wrapper = FixedSeaLevel { inner: &mut level };
+        let mut wrapper = FixedSeaLevel {
+            inner: &mut level,
+            sea_level: SEA_LEVEL,
+            snow_start_offset: None,
+        };
         let mut sim = f.behaviours.sim(&mut wrapper, &mut ticks);
         let mut world = LevelFeatureWorld {
             sim: &mut sim,
@@ -618,5 +631,99 @@ mod level_get_height_tests {
                 "all-air column at ({x}, {z}) scans to the minimum Y"
             );
         }
+    }
+
+    fn live_feature_should_snow(
+        f: &crate::level::tests::Fixture,
+        features: &LiveFeatures,
+        biome: BiomeId,
+        snow_start_offset: Option<i32>,
+    ) -> bool {
+        let mut level = TestLevel::new(&f.behaviours);
+        let stone = f
+            .registry
+            .default_state("minecraft:stone")
+            .expect("stone state");
+        level.set_raw(BlockPos::new(0, 129, 0), stone);
+        let mut ticks = Ticks::new(0);
+        let mut wrapper = FixedSeaLevel {
+            inner: &mut level,
+            sea_level: 63,
+            snow_start_offset,
+        };
+        let mut sim = f.behaviours.sim(&mut wrapper, &mut ticks);
+        let mut world = LevelFeatureWorld {
+            sim: &mut sim,
+            features,
+            entities: Vec::new(),
+            placed: Vec::new(),
+        };
+        world
+            .biome_should_snow(biome, [0, 130, 0])
+            .expect("live snow query")
+    }
+
+    fn live_feature_should_freeze(
+        f: &crate::level::tests::Fixture,
+        features: &LiveFeatures,
+        biome: BiomeId,
+        snow_start_offset: Option<i32>,
+    ) -> bool {
+        let mut level = TestLevel::new(&f.behaviours);
+        let water = f
+            .registry
+            .default_state("minecraft:water")
+            .expect("water state");
+        level.set_raw(BlockPos::new(0, 130, 0), water);
+        let mut ticks = Ticks::new(0);
+        let mut wrapper = FixedSeaLevel {
+            inner: &mut level,
+            sea_level: 63,
+            snow_start_offset,
+        };
+        let mut sim = f.behaviours.sim(&mut wrapper, &mut ticks);
+        let mut world = LevelFeatureWorld {
+            sim: &mut sim,
+            features,
+            entities: Vec::new(),
+            placed: Vec::new(),
+        };
+        world
+            .biome_should_freeze(biome, [0, 130, 0], false)
+            .expect("live freeze query")
+    }
+
+    /// Exercises the live placement queries with a Tectonic offset. The
+    /// windswept hills biome is cold enough for snow and ice at Y=130 under
+    /// vanilla's sea-level cooling, while Tectonic's offset keeps it rainy.
+    #[test]
+    #[ignore = "daily"]
+    fn live_feature_snow_and_freeze_use_the_level_snow_start_offset() {
+        let f = fixture();
+        let root = crate::test_prepared::mandatory_prepared_root("worldgen/world_presets.json");
+        let data = GeneratorData::load(&root.join("worldgen"), &f.registry).expect("worldgen data");
+        let features = LiveFeatures::new(&data)
+            .expect("features")
+            .expect("feature bundle");
+        let biome_index = data
+            .biome_names()
+            .iter()
+            .position(|name| name.as_ref() == "minecraft:windswept_hills")
+            .expect("windswept hills biome");
+        let biome = BiomeId(biome_index as u32);
+        let settings = features
+            .biome_temperature(biome)
+            .expect("windswept hills temperature");
+        assert_eq!(settings.base_temperature, 0.2);
+        assert_eq!(
+            settings.modifier,
+            crate::worldgen::biome_temperature::TemperatureModifier::None
+        );
+        assert!(settings.has_precipitation);
+
+        assert!(live_feature_should_snow(f, &features, biome, None));
+        assert!(!live_feature_should_snow(f, &features, biome, Some(128)));
+        assert!(live_feature_should_freeze(f, &features, biome, None));
+        assert!(!live_feature_should_freeze(f, &features, biome, Some(128)));
     }
 }

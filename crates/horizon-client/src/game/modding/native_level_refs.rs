@@ -578,7 +578,13 @@ impl Game<'_> {
         Some(
             world_biomes!(self)
                 .get(biome)
-                .temperature_at(block_pos(pos), sea_level),
+                .temperature_at_with_snow_start_offset(
+                    block_pos(pos),
+                    sea_level,
+                    horizon_core::LevelKey::parse(level.dimension_id())
+                        .ok()
+                        .and_then(horizon_world::level::client_tectonic_snow_start_offset_of),
+                ),
         )
     }
 
@@ -593,8 +599,13 @@ impl Game<'_> {
         Some(
             match world_biomes!(self)
                 .get(biome)
-                .precipitation_at(block_pos(pos), sea_level)
-            {
+                .precipitation_at_with_snow_start_offset(
+                    block_pos(pos),
+                    sea_level,
+                    horizon_core::LevelKey::parse(level.dimension_id())
+                        .ok()
+                        .and_then(horizon_world::level::client_tectonic_snow_start_offset_of),
+                ) {
                 horizon_world::worldgen::biome_temperature::Precipitation::None => {
                     mod_api::BiomePrecipitation::None
                 }

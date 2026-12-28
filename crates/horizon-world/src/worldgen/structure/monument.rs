@@ -153,6 +153,18 @@ impl MonumentBuilding {
         chunk: ChunkPos,
         seed: i64,
     ) -> Self {
+        Self::regenerate_after_load_with_floor_offset(bounding_box, orientation, chunk, seed, None)
+    }
+
+    /// Rebuilds saved rooms at the configured monument floor, preserving the vanilla
+    /// saved-box and orientation behavior.
+    pub fn regenerate_after_load_with_floor_offset(
+        bounding_box: BoundingBox,
+        orientation: Option<Direction>,
+        chunk: ChunkPos,
+        seed: i64,
+        monument_offset: Option<i32>,
+    ) -> Self {
         // `BoundingBox` normalizes inverted bounds before regeneratePiecesAfterLoad reads
         // them; `minX`/`minZ` are the builder's west and north.
         let (west, north) = (bounding_box.min[0], bounding_box.min[2]);
@@ -161,7 +173,13 @@ impl MonumentBuilding {
         // Java eagerly draws the fallback direction even when a saved orientation exists,
         // leaving the random stream at the same point as fresh generation.
         let default = super::legacy::random_horizontal(&mut random);
-        Self::new(&mut random, west, north, orientation.unwrap_or(default))
+        Self::new_with_floor_offset(
+            &mut random,
+            west,
+            north,
+            orientation.unwrap_or(default),
+            monument_offset,
+        )
     }
     pub fn new(
         random: &mut impl RandomSource,
@@ -169,10 +187,21 @@ impl MonumentBuilding {
         north: i32,
         direction: Direction,
     ) -> Self {
+        Self::new_with_floor_offset(random, west, north, direction, None)
+    }
+
+    /// Builds a monument at vanilla's floor plus the configured Tectonic offset.
+    pub fn new_with_floor_offset(
+        random: &mut impl RandomSource,
+        west: i32,
+        north: i32,
+        direction: Direction,
+        monument_offset: Option<i32>,
+    ) -> Self {
         let frame = PieceFrame::new(
             make_bounding_box(
                 west,
-                super::monument_floor::monument_floor_y(),
+                super::monument_floor::monument_floor_y_with_offset(monument_offset),
                 north,
                 direction,
                 58,
@@ -1860,5 +1889,45 @@ mod tests {
         let mut empty = tag;
         *empty.get_mut("Children").unwrap() = Tag::List(Vec::new());
         assert!(read(&empty).is_none());
+    }
+
+    #[test]
+    fn configured_monument_offset_moves_new_and_rebuilt_starts() {
+        let chunk = ChunkPos::new(2, -3);
+        let seed = 12345;
+        let mut vanilla_random = WorldgenRandom::new(LegacyRandom::new(0));
+        vanilla_random.set_large_feature_seed(seed, chunk.x, chunk.z);
+        let vanilla = MonumentBuilding::new_with_floor_offset(
+            &mut vanilla_random,
+            chunk.x * 16 - 29,
+            chunk.z * 16 - 29,
+            Direction::North,
+            None,
+        );
+        assert_eq!(vanilla.bounding_box().min[1], 39);
+
+        let mut random = WorldgenRandom::new(LegacyRandom::new(0));
+        random.set_large_feature_seed(seed, chunk.x, chunk.z);
+        let fresh = MonumentBuilding::new_with_floor_offset(
+            &mut random,
+            chunk.x * 16 - 29,
+            chunk.z * 16 - 29,
+            Direction::North,
+            Some(-30),
+        );
+        assert_eq!(fresh.bounding_box().min[1], 9);
+        assert_eq!(
+            fresh.bounding_box().min[1],
+            vanilla.bounding_box().min[1] - 30
+        );
+
+        let rebuilt = MonumentBuilding::regenerate_after_load_with_floor_offset(
+            fresh.bounding_box(),
+            Some(Direction::North),
+            chunk,
+            seed,
+            Some(-30),
+        );
+        assert_eq!(rebuilt.bounding_box().min[1], 9);
     }
 }

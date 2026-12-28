@@ -990,6 +990,7 @@ impl Game<'_> {
             // The sea level this opening registered leaves with it, so reopening the same
             // id (say, as flat) does not inherit the previous generator's sea level.
             horizon_world::level::remove_sea_level(key);
+            horizon_world::level::remove_tectonic_snow_start_offset(key);
         }
     }
 

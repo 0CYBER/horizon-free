@@ -1288,6 +1288,10 @@ pub trait StartContext: JigsawContext {
     }
     fn seed(&self) -> i64;
     fn sea_level(&self) -> i32;
+    /// Tectonic's offset from the vanilla ocean monument floor, if present.
+    fn monument_offset(&self) -> Option<i32> {
+        None
+    }
     /// The level's chunk alias (none by default). With one, only stored chunks own starts: an
     /// alias of a stored chunk would build its starts again at another position (another seed),
     /// putting a second structure beside the first. A chunk beside an aliased edge gets the starts
@@ -1716,11 +1720,12 @@ fn generate(
             }
             let stub = top_of_chunk_center(context, chunk, HeightmapType::OceanFloorWg)?;
             let direction = super::legacy::random_horizontal(&mut random);
-            let piece = super::monument::MonumentBuilding::new(
+            let piece = super::monument::MonumentBuilding::new_with_floor_offset(
                 &mut random,
                 chunk.x * 16 - 29,
                 chunk.z * 16 - 29,
                 direction,
+                context.monument_offset(),
             );
             (stub, legacy(vec![piece]))
         }

@@ -10,3 +10,8 @@
 pub fn monument_floor_y() -> i32 {
     39
 }
+
+/// The configured Tectonic monument offset is relative to vanilla's floor.
+pub fn monument_floor_y_with_offset(offset: Option<i32>) -> i32 {
+    monument_floor_y().wrapping_add(offset.unwrap_or(0))
+}

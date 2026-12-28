@@ -158,6 +158,18 @@ impl BiomeInfo {
         self.temperature_settings().height_adjusted(pos, sea_level)
     }
 
+    /// `Biome.getHeightAdjustedTemperature` with the loaded level's optional
+    /// Tectonic snow-start offset.
+    pub fn temperature_at_with_snow_start_offset(
+        &self,
+        pos: BlockPos,
+        sea_level: i32,
+        snow_start_offset: Option<i32>,
+    ) -> f32 {
+        self.temperature_settings()
+            .height_adjusted_with_snow_start_offset(pos, sea_level, snow_start_offset)
+    }
+
     /// `Biome.getPrecipitationAt(pos, seaLevel)`: `None` without precipitation,
     /// `Rain` when the height-adjusted temperature is at least `0.15`, else `Snow`.
     pub fn precipitation_at(
@@ -167,12 +179,42 @@ impl BiomeInfo {
     ) -> horizon_world::worldgen::biome_temperature::Precipitation {
         self.temperature_settings().precipitation_at(pos, sea_level)
     }
+
+    /// `Biome.getPrecipitationAt` with the loaded level's optional Tectonic
+    /// snow-start offset.
+    pub fn precipitation_at_with_snow_start_offset(
+        &self,
+        pos: BlockPos,
+        sea_level: i32,
+        snow_start_offset: Option<i32>,
+    ) -> horizon_world::worldgen::biome_temperature::Precipitation {
+        self.temperature_settings()
+            .precipitation_at_with_snow_start_offset(pos, sea_level, snow_start_offset)
+    }
     /// `Biome.getPrecipitationAt` in the Overworld (sea level 63): None
     /// without precipitation, else whether it falls as snow
     /// (`getHeightAdjustedTemperature` below 0.15).
     pub fn snows_at(&self, x: i32, y: i32, z: i32) -> Option<bool> {
-        self.precipitation
-            .then(|| self.temperature_at(BlockPos::new(x, y, z), 63) < 0.15)
+        self.snows_at_with_snow_start_offset(x, y, z, 63, None)
+    }
+
+    /// `Biome.getPrecipitationAt` in a loaded level with its Tectonic snow
+    /// start offset, if configured.
+    pub fn snows_at_with_snow_start_offset(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        sea_level: i32,
+        snow_start_offset: Option<i32>,
+    ) -> Option<bool> {
+        self.precipitation.then(|| {
+            self.temperature_at_with_snow_start_offset(
+                BlockPos::new(x, y, z),
+                sea_level,
+                snow_start_offset,
+            ) < 0.15
+        })
     }
 }
 /// The game's biomes, by id. The built-in (vanilla) biomes come first, in
@@ -1332,6 +1374,24 @@ mod climate_tests {
         assert_eq!(
             info("minecraft:snowy_plains").precipitation_at(sea_pos, 63),
             Precipitation::Snow
+        );
+    }
+
+    #[test]
+    fn tectonic_snow_start_offset_changes_precipitation_at_height() {
+        let biomes = Biomes::from_jsons(&[(
+            "test:temperate",
+            json!({"temperature": 0.2, "downfall": 0.5, "has_precipitation": true}),
+        )]);
+        let biome = biomes.get(biomes.id("test:temperate"));
+        let pos = BlockPos::new(0, 130, 0);
+        assert_eq!(
+            biome.precipitation_at(pos, 63),
+            horizon_world::worldgen::biome_temperature::Precipitation::Snow
+        );
+        assert_eq!(
+            biome.precipitation_at_with_snow_start_offset(pos, 63, Some(128)),
+            horizon_world::worldgen::biome_temperature::Precipitation::Rain
         );
     }
 }

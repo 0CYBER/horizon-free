@@ -802,12 +802,12 @@ impl StructureState {
                         })
                     });
                     if let Some((bounding_box, orientation)) = top {
-                        let piece =
-                            super::structure::monument::MonumentBuilding::regenerate_after_load(
+                        let piece = super::structure::monument::MonumentBuilding::regenerate_after_load_with_floor_offset(
                                 bounding_box,
                                 orientation,
                                 chunk,
                                 self.saved_layout_seed(index, context, chunk),
+                                context.monument_offset(),
                             );
                         return Some(Arc::new(StructureStart::new(
                             index,
@@ -1083,7 +1083,7 @@ impl StructureState {
                     .structures
                     .iter()
                     .position(|s| s.name == name.to_string_lossy())?;
-                read_saved_start(
+                read_saved_start_with_monument_offset(
                     index,
                     &self.registry.structures[index],
                     chunk,
@@ -1091,6 +1091,7 @@ impl StructureState {
                     self.saved_layout_seed(index, context, chunk),
                     &self.resources,
                     &self.bindings,
+                    context.monument_offset(),
                 )
             })
             .collect::<Vec<_>>();
@@ -1617,6 +1618,7 @@ fn saved_anchor(
 /// `StructureStart.loadStaticStart` / `PiecesContainer.load`, restricted to complete supported
 /// starts. Unsupported or unreadable children leave the entire start to regeneration; an
 /// ocean monument keeps the first child that loads and rebuilds its rooms.
+#[cfg(test)]
 pub(super) fn read_saved_start(
     index: usize,
     def: &StructureDef,
@@ -1625,6 +1627,19 @@ pub(super) fn read_saved_start(
     seed: i64,
     resources: &StructureResources,
     bindings: &FeatureBlockBindings<'_>,
+) -> Option<StructureStart> {
+    read_saved_start_with_monument_offset(index, def, chunk, tag, seed, resources, bindings, None)
+}
+
+fn read_saved_start_with_monument_offset(
+    index: usize,
+    def: &StructureDef,
+    chunk: ChunkPos,
+    tag: &horizon_core::nbt::Tag,
+    seed: i64,
+    resources: &StructureResources,
+    bindings: &FeatureBlockBindings<'_>,
+    monument_offset: Option<i32>,
 ) -> Option<StructureStart> {
     use horizon_core::nbt::Tag;
     // Vanilla 26.4's StructureStart.load takes the structure separately
@@ -1673,12 +1688,14 @@ pub(super) fn read_saved_start(
         let (bounding_box, orientation) = children
             .iter()
             .find_map(|piece| saved_anchor(piece, |piece| decode(piece)))?;
-        let piece = super::structure::monument::MonumentBuilding::regenerate_after_load(
-            bounding_box,
-            orientation,
-            chunk,
-            seed,
-        );
+        let piece =
+            super::structure::monument::MonumentBuilding::regenerate_after_load_with_floor_offset(
+                bounding_box,
+                orientation,
+                chunk,
+                seed,
+                monument_offset,
+            );
         let mut start =
             StructureStart::new(index, def, chunk, vec![Piece::Legacy(Box::new(piece))]);
         start.references = int("references");

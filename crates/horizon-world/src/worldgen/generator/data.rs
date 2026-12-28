@@ -61,6 +61,7 @@ pub struct GeneratorData {
     pub(super) integers: BTreeSet<(String, String)>,
     pub(super) noises: BTreeMap<String, String>,
     pub(super) densities: BTreeMap<String, String>,
+    tectonic_settings: TectonicWorldgenSettings,
     pub(super) rules: BTreeMap<String, String>,
     pub(super) settings: BTreeMap<String, String>,
     pub(super) presets: BTreeMap<String, String>,
@@ -123,6 +124,44 @@ type DecorationSlot =
 /// Biome sources whose decoration is kept: the three dimensions and a spare.
 const DECORATION_CACHE_LIMIT: usize = 4;
 type Bundle = BTreeMap<String, String>;
+
+/// Tectonic settings carried by a converted world pack's Horizon density
+/// functions. `None` keeps vanilla behavior when the pack has no value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TectonicWorldgenSettings {
+    /// Height offset from sea level at which cold biomes begin cooling.
+    pub snow_start_offset: Option<i32>,
+    /// Vertical offset applied to the vanilla ocean monument floor.
+    pub monument_offset: Option<i32>,
+}
+
+impl TectonicWorldgenSettings {
+    fn from_densities(densities: &Bundle, warnings: &mut Vec<String>) -> Self {
+        let read = |id: &str, warnings: &mut Vec<String>| {
+            let raw = densities.get(id)?;
+            let value = serde_json::from_str::<serde_json::Value>(raw).ok();
+            let integer = value.as_ref().and_then(|value| {
+                value.as_i64().or_else(|| {
+                    (value.get("type")?.as_str()? == "minecraft:constant")
+                        .then(|| value.get("argument")?.as_i64())
+                        .flatten()
+                })
+            });
+            let setting = integer.and_then(|value| i32::try_from(value).ok());
+            if setting.is_none() {
+                warnings.push(format!(
+                    "density function {id} is not an integer constant; its Tectonic setting is ignored"
+                ));
+            }
+            setting
+        };
+        Self {
+            snow_start_offset: read("horizon:tectonic/snow_start_offset", warnings),
+            monument_offset: read("horizon:tectonic/monument_offset", warnings),
+        }
+    }
+}
+
 /// The bundle `name` with the data packs' entries over it.
 fn read_bundle(
     dir: &Path,
@@ -484,6 +523,7 @@ impl GeneratorData {
         let noises = read_bundle(dir, ov, "noises")?;
         let mut densities = read_bundle(dir, ov, "densities")?;
         drop_broken_mod_densities(ov, &noises, &mut densities, &mut warnings);
+        let tectonic_settings = TectonicWorldgenSettings::from_densities(&densities, &mut warnings);
         Ok(Arc::new(Self {
             behaviours,
             structure_resources,
@@ -493,6 +533,7 @@ impl GeneratorData {
             integers,
             noises,
             densities,
+            tectonic_settings,
             rules: read_bundle(dir, ov, "rules")?,
             settings: read_bundle(dir, ov, "settings")?,
             world_presets: read_bundle(dir, ov, overrides::WORLD_PRESETS)?,
@@ -604,6 +645,9 @@ impl GeneratorData {
             .resolve(&self.presets, 0)
             .map_err(|e| resource(format!("biome source: {e}")))?;
         self.decoration_for(&source_json, &source).map(drop)
+    }
+    pub fn tectonic_settings(&self) -> TectonicWorldgenSettings {
+        self.tectonic_settings
     }
     pub fn registry(&self) -> &'static BlockRegistry {
         self.registry
@@ -1194,5 +1238,40 @@ mod broken_mod_density_tests {
         let mut densities = overrides.apply("densities", prepared);
         drop_broken_mod_densities(&overrides, &noises, &mut densities, &mut Vec::new());
         assert!(densities.contains_key("pack:broken"));
+    }
+}
+
+#[cfg(test)]
+mod tectonic_worldgen_settings_tests {
+    use super::*;
+
+    #[test]
+    fn reads_named_integer_constants_and_ignores_malformed_values() {
+        let densities = BTreeMap::from([
+            ("horizon:tectonic/snow_start_offset".into(), "128".into()),
+            (
+                "horizon:tectonic/monument_offset".into(),
+                r#"{"type":"minecraft:constant","argument":-30}"#.into(),
+            ),
+        ]);
+        let mut warnings = Vec::new();
+        assert_eq!(
+            TectonicWorldgenSettings::from_densities(&densities, &mut warnings),
+            TectonicWorldgenSettings {
+                snow_start_offset: Some(128),
+                monument_offset: Some(-30),
+            }
+        );
+        assert!(warnings.is_empty());
+
+        let malformed = BTreeMap::from([(
+            "horizon:tectonic/snow_start_offset".into(),
+            r#"{"type":"minecraft:add","argument1":1,"argument2":2}"#.into(),
+        )]);
+        assert_eq!(
+            TectonicWorldgenSettings::from_densities(&malformed, &mut warnings),
+            TectonicWorldgenSettings::default()
+        );
+        assert_eq!(warnings.len(), 1);
     }
 }

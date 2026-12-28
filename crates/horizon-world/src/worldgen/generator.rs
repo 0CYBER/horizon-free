@@ -204,7 +204,7 @@ impl TerrainBlockStates for GenBlockStates {
 
 /// The seed-independent resources, at the path the internals list names.
 pub mod data;
-pub use data::GeneratorData;
+pub use data::{GeneratorData, TectonicWorldgenSettings};
 #[cfg(test)]
 use data::{RING_CACHE_LIMIT, build_tags};
 mod noise_settings;
@@ -2130,6 +2130,9 @@ where
     }
     fn sea_level(&self) -> i32 {
         self.pipeline.settings.sea_level
+    }
+    fn monument_offset(&self) -> Option<i32> {
+        self.pipeline.data.tectonic_settings().monument_offset
     }
     fn generator_min_y(&self) -> i32 {
         if self.pipeline.flat.is_some() {
@@ -4161,7 +4164,12 @@ impl OverworldGenerator {
                 temperatures: data
                     .temperatures
                     .iter()
-                    .map(|s| BiomeTemperature::for_generation(*s))
+                    .map(|s| {
+                        BiomeTemperature::for_generation_with_snow_start_offset(
+                            *s,
+                            data.tectonic_settings().snow_start_offset,
+                        )
+                    })
                     .collect(),
                 terrain_context: SamplerContext::cached(),
                 biome_context: SamplerContext::cached(),

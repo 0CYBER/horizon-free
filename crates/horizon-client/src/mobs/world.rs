@@ -744,7 +744,15 @@ impl MobWorld<'_> {
         if !biome.precipitation {
             return None;
         }
-        Some(biome.temperature_at(BlockPos::new(x, y, z), self.sea_level) >= 0.15)
+        let snow_start_offset =
+            horizon_world::level::client_tectonic_snow_start_offset_of(self.level);
+        Some(
+            biome.temperature_at_with_snow_start_offset(
+                BlockPos::new(x, y, z),
+                self.sea_level,
+                snow_start_offset,
+            ) >= 0.15,
+        )
     }
     /// `Entity.isInClouds`: a dimension whose `visual/cloud_color` is
     /// transparent has no clouds, else the cloud band is the four blocks from

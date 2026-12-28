@@ -216,6 +216,11 @@ impl Game<'_> {
         keep_world: bool,
         reason: horizon_client::level_loading::Reason,
     ) {
+        let external_session = self
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.external_server);
+        horizon_world::level::set_external_client_session(external_session);
         self.world.end_all_ghosts();
         // Every level has the sea level its server says (`CommonPlayerSpawnInfo.seaLevel`): the
         // table may still hold a local world's (a superflat Overworld's).

@@ -188,6 +188,7 @@ fn upgrade_pack_level(
         })
         .collect();
     let mut ctx = Context::new(&context_json, config);
+    ctx.generate_tectonic_settings(&mut report);
     let mut written: BTreeMap<String, Value> = BTreeMap::new();
     for (path, v) in &json {
         let Some(file) = PackFile::parse(path) else {
@@ -1540,6 +1541,35 @@ mod tests {
     }
 
     #[test]
+    fn tectonic_runtime_settings_become_named_constant_density_functions() {
+        let files = BTreeMap::from([(
+            "data/tectonic/worldgen/density_function/configured.json".to_owned(),
+            br#"{"type":"tectonic:config_constant","key":"min_y"}"#.to_vec(),
+        )]);
+        let config = json!({
+            "general": {"snow_start_offset": 192},
+            "oceans": {"monument_offset": -48}
+        });
+
+        let (out, report) = upgrade_pack_with_config(&files, Some(&config));
+        assert_eq!(
+            serde_json::from_slice::<Value>(
+                &out["data/horizon/worldgen/density_function/tectonic/snow_start_offset.json"]
+            )
+            .unwrap(),
+            json!(192)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(
+                &out["data/horizon/worldgen/density_function/tectonic/monument_offset.json"]
+            )
+            .unwrap(),
+            json!(-48)
+        );
+        assert!(report.unknown.is_empty(), "{:?}", report.unknown);
+    }
+
+    #[test]
     fn tectonic_default_config_values_are_used_when_no_config_is_given() {
         let files = BTreeMap::from([(
             "data/tectonic/worldgen/density_function/configured.json".to_owned(),
@@ -1558,6 +1588,20 @@ mod tests {
             json!({"type": "minecraft:add", "left": -1,
             "right": {"type": "minecraft:noise", "noise": "minecraft:continentalness",
                 "shift_x": 0, "shift_z": 0, "xz_scale": 0.13, "y_scale": 0}})
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(
+                &out["data/horizon/worldgen/density_function/tectonic/snow_start_offset.json"]
+            )
+            .unwrap(),
+            json!(128)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(
+                &out["data/horizon/worldgen/density_function/tectonic/monument_offset.json"]
+            )
+            .unwrap(),
+            json!(-30)
         );
         assert!(report.unknown.is_empty(), "{:?}", report.unknown);
     }

@@ -56,7 +56,15 @@ impl Game<'_> {
         self.res
             .biomes()
             .get(chunk.biome(x, y, z))
-            .snows_at(x, y, z)
+            .snows_at_with_snow_start_offset(
+                x,
+                y,
+                z,
+                Dim::sea_level_of_id(self.dim.id()),
+                horizon_world::level::client_tectonic_snow_start_offset_of(
+                    horizon_core::LevelKey::parse(self.dim.id()).ok()?,
+                ),
+            )
     }
 
     /// `Level.isRainingAt`: it rains, the sky light is 15, nothing that stops

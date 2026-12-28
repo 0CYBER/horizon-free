@@ -102,6 +102,31 @@ impl<'a> Context<'a> {
         ctx
     }
 
+    /// Preserve Tectonic's two runtime settings in Horizon-owned named constant
+    /// density functions. They sit outside Tectonic's density graph, but the
+    /// world and weather code consumes them with the converted pack.
+    pub(super) fn generate_tectonic_settings(&mut self, report: &mut Report) {
+        if !self.functions.keys().any(|id| id.starts_with("tectonic:")) {
+            return;
+        }
+        for (key, id) in [
+            ("snow_start_offset", "horizon:tectonic/snow_start_offset"),
+            ("monument_offset", "horizon:tectonic/monument_offset"),
+        ] {
+            let value = self
+                .config_value(key)
+                .and_then(|value| value.as_i64())
+                .and_then(|value| i32::try_from(value).ok());
+            let Some(value) = value else {
+                report.tectonic_config_unsupported(format!(
+                    "Tectonic config setting {key:?} is not a 32-bit integer"
+                ));
+                continue;
+            };
+            self.generated.insert(id.to_owned(), json!(value));
+        }
+    }
+
     /// Every pack density function `v` names, directly or through others.
     fn reach(&self, v: &Value, out: &mut BTreeSet<String>) {
         match v {
@@ -331,12 +356,13 @@ impl<'a> Context<'a> {
         let (section, field) = match key {
             "cheese_additive" | "cheese_enabled" | "depth_cutoff_size" | "depth_cutoff_start"
             | "noodle_additive" | "noodle_enabled" | "spaghetti_enabled" => ("caves", key),
-            "deep_ocean_depth" | "ocean_depth" => ("oceans", key),
+            "deep_ocean_depth" | "monument_offset" | "ocean_depth" => ("oceans", key),
             "flat_terrain_skew" | "jungle_pillars" | "ocean_offset" | "rolling_hills"
             | "underground_rivers" => ("continents", key),
             "elevation_boost" | "lava_tunnels" | "max_y" | "min_y" | "vertical_scale" => {
                 ("global_terrain", key)
             }
+            "snow_start_offset" => ("general", key),
             _ => return None,
         };
         self.config
@@ -494,6 +520,8 @@ fn tectonic_default_constant(key: &str) -> Option<Value> {
         "ocean_depth" => json!(-0.22),
         "ocean_offset" => json!(-0.8),
         "rolling_hills" | "underground_rivers" => json!(true),
+        "snow_start_offset" => json!(128),
+        "monument_offset" => json!(-30),
         "vertical_scale" => json!(1.125),
         _ => return None,
     })

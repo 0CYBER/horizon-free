@@ -115,11 +115,22 @@ fn motion_blocking_leaves(
     world.bottom_y()
 }
 /// `Biome.getPrecipitationAt` is rain (not snow) at this position.
-fn rains_at(world: &World, biomes: &Biomes, x: i32, y: i32, z: i32) -> bool {
+fn rains_at(
+    world: &World,
+    biomes: &Biomes,
+    x: i32,
+    y: i32,
+    z: i32,
+    sea_level: i32,
+    snow_start_offset: Option<i32>,
+) -> bool {
     let Some(chunk) = world.chunks.get(&(x >> 4, z >> 4)) else {
         return false;
     };
-    biomes.get(chunk.biome(x, y, z)).snows_at(x, y, z) == Some(false)
+    biomes
+        .get(chunk.biome(x, y, z))
+        .snows_at_with_snow_start_offset(x, y, z, sea_level, snow_start_offset)
+        == Some(false)
 }
 
 impl Game<'_> {
@@ -802,10 +813,22 @@ impl Game<'_> {
         let biomes = world_biomes!(self);
         let properties = &self.pack.assets.properties;
         let raining = rain > 0.2;
+        let sea_level = crate::game::Dim::sea_level_of_id(self.dim.id());
+        let snow_start_offset = horizon_core::LevelKey::parse(self.dim.id())
+            .ok()
+            .and_then(horizon_world::level::client_tectonic_snow_start_offset_of);
         let raining_at = |p: [i32; 3]| {
             raining
                 && motion_blocking_height(world, properties, p[0], p[2]) <= p[1]
-                && rains_at(world, biomes, p[0], p[1], p[2])
+                && rains_at(
+                    world,
+                    biomes,
+                    p[0],
+                    p[1],
+                    p[2],
+                    sea_level,
+                    snow_start_offset,
+                )
         };
         let height_no_leaves =
             |p: [i32; 3]| motion_blocking_leaves(world, facts, p[0], p[2], i32::MAX, false);
@@ -885,7 +908,7 @@ impl Game<'_> {
                     let Some(top) = splash_height(world, properties, x, block[1], z) else {
                         continue;
                     };
-                    if !rains_at(world, biomes, x, top, z) {
+                    if !rains_at(world, biomes, x, top, z, sea_level, snow_start_offset) {
                         continue;
                     }
                     let below = top - 1;

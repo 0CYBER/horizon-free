@@ -4,7 +4,8 @@
 horizon-world level::block_entity_neighbor_tests::block_entity_neighbor_default_is_vanilla lib daily resources
 horizon-world level::block_entity_neighbor_tests::block_entity_neighbor_notices_and_weak_changes lib daily resources
 horizon-world level::connection_tests::the_target_answers_a_connection_before_the_connectors_last_word lib daily resources
-horizon-world level::feature_world::level_get_height_tests::height_outside_the_world_edge_is_sea_level_plus_one lib daily resources
+horizon-world level::feature_world::level_feature_world_tests::height_outside_the_world_edge_is_sea_level_plus_one lib daily resources
+horizon-world level::feature_world::level_feature_world_tests::live_feature_snow_and_freeze_use_the_level_snow_start_offset lib daily resources
 horizon-world level::fertile_tests::a_farmlands_hydrated_answer_picks_the_fluids_that_water_it lib daily resources
 horizon-world level::fertile_tests::a_soils_fertile_answer_sets_the_crops_growth_speed lib daily resources
 horizon-world level::fire_tests::a_level_can_answer_fire_odds_for_one_face lib daily resources
