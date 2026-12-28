@@ -473,7 +473,7 @@ impl Launcher {
                         w.skin = skin;
                     }
                 }
-                this.wardrobe_back(trip, None);
+                this.wardrobe_back(trip, None, cx);
                 cx.notify();
             });
         })
@@ -572,8 +572,8 @@ impl Launcher {
             .find(|w| w.uuid == uuid)
     }
 
-    /// A trip came back: keep what it learnt, say how it went.
-    fn wardrobe_back(&mut self, trip: Trip, done: Option<String>) {
+    /// A trip came back: keep what it learnt, say how it went, send what was changed meanwhile.
+    fn wardrobe_back(&mut self, trip: Trip, done: Option<String>, cx: &mut Context<Self>) {
         // Selected on another page, its Wardrobe may still be set aside.
         let selected = (self.accounts.selected()).is_some_and(|a| a.uuid == trip.uuid);
         let Some(w) = self.wardrobe_of(&trip.uuid) else {
@@ -585,7 +585,7 @@ impl Launcher {
         }
         w.session = trip.session;
         // A change made while the service was answering is not in the trip's
-        // clone; it waits for the next sync instead of being reverted.
+        // clone; it is sent below instead of being reverted.
         let mut saved = trip.saved;
         saved.absorb(&w.saved, &trip.started_with);
         if let Err(e) = saved.save(&dir(), &w.uuid) {
@@ -618,32 +618,18 @@ impl Launcher {
             (_, None) => None,
         };
         w.toast = said.map(|s| (s, Instant::now()));
+        let reached = w.status == Status::Ready;
         self.restyle = true;
+        if reached && self.accounts.accounts.iter().any(|a| a.uuid == trip.uuid) {
+            self.wardrobe_send(&trip.uuid, cx);
+        }
     }
 
     /// Wear `item` in `slot` (None: nothing there), or turn Show my cosmetics on or off: at once
     /// here and on disk, then on the service.
     fn wardrobe_change(&mut self, change: Change, cx: &mut Context<Self>) {
-        let lang = game_language();
         let Some(w) = self.selected_wardrobe() else {
             return;
-        };
-        let done: String = match &change {
-            Change::Equip { item: Some(id), .. } => {
-                let name = (w.saved.catalogue.iter())
-                    .flat_map(|c| &c.items)
-                    .find(|e| &e.id == id)
-                    .map_or(id.as_str(), |e| e.name(lang));
-                trf(
-                    "Equipped {name}. Others see it the next time they meet you.",
-                    &[("name", name)],
-                )
-            }
-            Change::Equip { item: None, .. } => {
-                tr("Taken off. Others see it the next time they meet you.").into()
-            }
-            Change::Visible(true) => tr("Other players see your cosmetics again.").into(),
-            Change::Visible(false) => tr("Other players see you without your cosmetics.").into(),
         };
         if let Change::Visible(on) = change {
             // The game's switch shows the wish at once; its confirmation follows the service.
@@ -664,17 +650,47 @@ impl Launcher {
         let Some(w) = self.wardrobe.as_mut() else {
             return;
         };
-        let Some(session) = w.session.clone().filter(|s| s.live()) else {
+        if !w.session.as_ref().is_some_and(|s| s.live()) {
             // Offline, or the session ended: it waits, and the next visit sends it.
             w.toast = Some((
                 tr("Saved on this computer. It syncs when you're back online.").into(),
                 Instant::now(),
             ));
             return;
-        };
-        if w.busy {
-            return;
         }
+        let uuid = w.uuid.clone();
+        self.wardrobe_send(&uuid, cx);
+    }
+
+    /// Sends what waits in `uuid`'s Wardrobe; a trip already on its way does so when it is back.
+    fn wardrobe_send(&mut self, uuid: &str, cx: &mut Context<Self>) {
+        let lang = game_language();
+        let Some(w) = self.wardrobe_of(uuid).filter(|w| !w.busy) else {
+            return;
+        };
+        let Some(session) = w.session.clone().filter(|s| s.live()) else {
+            return;
+        };
+        let Some(newest) = w.saved.pending.last() else {
+            return;
+        };
+        let done: String = match newest {
+            Change::Equip { item: Some(id), .. } => {
+                let name = (w.saved.catalogue.iter())
+                    .flat_map(|c| &c.items)
+                    .find(|e| &e.id == id)
+                    .map_or(id.as_str(), |e| e.name(lang));
+                trf(
+                    "Equipped {name}. Others see it the next time they meet you.",
+                    &[("name", name)],
+                )
+            }
+            Change::Equip { item: None, .. } => {
+                tr("Taken off. Others see it the next time they meet you.").into()
+            }
+            Change::Visible(true) => tr("Other players see your cosmetics again.").into(),
+            Change::Visible(false) => tr("Other players see you without your cosmetics.").into(),
+        };
         w.busy = true;
         let (uuid, mut saved) = (w.uuid.clone(), w.saved.clone());
         let started_with = saved.pending.clone();
@@ -688,7 +704,7 @@ impl Launcher {
                 saved,
                 started_with,
                 items: HashMap::new(),
-                session: result.is_ok().then_some(session),
+                session: (result != Err(Error::SignedOut)).then_some(session),
                 result,
             }
         });
@@ -736,7 +752,7 @@ impl Launcher {
                 saved,
                 started_with,
                 items: HashMap::new(),
-                session: result.is_ok().then_some(session),
+                session: (result != Err(Error::SignedOut)).then_some(session),
                 // The page itself still stands when the service refuses: say why instead.
                 result: result.or_else(|e| if e.retry_later() { Err(e) } else { Ok(()) }),
             };
@@ -745,7 +761,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let (trip, said) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.wardrobe_back(trip, Some(said));
+                this.wardrobe_back(trip, Some(said), cx);
                 cx.notify();
             });
             cx.background_executor().timer(TOAST).await;
@@ -758,7 +774,7 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             let trip = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.wardrobe_back(trip, Some(done));
+                this.wardrobe_back(trip, Some(done), cx);
                 cx.notify();
             });
             // Let the line go.
@@ -1673,8 +1689,9 @@ mod tests {
     const A: &str = "0123456789abcdef0123456789abcdef";
     const B: &str = "fedcba9876543210fedcba9876543210";
 
-    /// A cosmetics service that is down for refreshes, but takes the visibility switch and a
-    /// claim; it keeps the bodies it was sent.
+    /// A cosmetics service that is down for refreshes and for the first item put on or taken
+    /// off, but takes the next ones, the visibility switch and a claim; it keeps the bodies it
+    /// was sent.
     fn cosmetics_service() -> Arc<std::sync::Mutex<Vec<String>>> {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1685,6 +1702,7 @@ mod tests {
         let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
         let log = sent.clone();
         std::thread::spawn(move || {
+            let mut equips = 0;
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -1698,7 +1716,12 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 let claimed = head.starts_with("POST /v1/claim ");
-                let (status, answer) = if claimed || head.starts_with("PUT /v1/visible ") {
+                equips += usize::from(head.starts_with("PUT /v1/equipped "));
+                let equipped = head.starts_with("PUT /v1/equipped ") && equips > 1;
+                let (status, answer) = if claimed
+                    || equipped
+                    || head.starts_with("PUT /v1/visible ")
+                {
                     let asked: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     log.lock().unwrap().push(String::from_utf8(body).unwrap());
                     let me = serde_json::json!({
@@ -1885,6 +1908,59 @@ mod tests {
         launcher.update(cx, |this, _| {
             assert_eq!(claimed(&this.wardrobe.as_ref().unwrap().saved), Some(true));
         });
+    }
+
+    #[gpui::test]
+    fn a_change_made_while_one_is_on_its_way_is_sent_after_it(cx: &mut gpui::TestAppContext) {
+        let Some(sent) = two_players("a_change_made_while_one_is_on_its_way_is_sent_after_it")
+        else {
+            return;
+        };
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| drop(this.wardrobe_page(cx)));
+        cx.run_until_parked();
+        let off_and_on = |this: &mut Launcher, cx: &mut Context<Launcher>| {
+            this.wardrobe_change(Change::Visible(false), cx);
+            this.wardrobe_change(Change::Visible(true), cx);
+        };
+        launcher.update(cx, |this, cx| {
+            sign_in(this);
+            off_and_on(this, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), []);
+        assert_eq!(sent.lock().unwrap().len(), 2);
+        // Signed out before the first answer: the second stays here.
+        launcher.update(cx, |this, cx| {
+            off_and_on(this, cx);
+            this.accounts = Accounts::default();
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), [Change::Visible(true)]);
+        assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[gpui::test]
+    fn a_change_the_service_could_not_take_goes_with_the_next_one(cx: &mut gpui::TestAppContext) {
+        let Some(sent) = two_players("a_change_the_service_could_not_take_goes_with_the_next_one")
+        else {
+            return;
+        };
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| drop(this.wardrobe_page(cx)));
+        cx.run_until_parked();
+        launcher.update(cx, |this, cx| {
+            sign_in(this);
+            this.wardrobe_change(bare("head"), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), [bare("head")]);
+        launcher.update(cx, |this, cx| {
+            this.wardrobe_change(Change::Visible(false), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(waiting(A), []);
+        assert_eq!(sent.lock().unwrap().len(), 2);
     }
 
     #[gpui::test]

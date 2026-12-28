@@ -620,7 +620,12 @@ impl Service {
                 Change::Visible(on) => self.set_visible(session, *on),
             };
             match sent {
-                Ok(me) => saved.me = Some(me),
+                Ok(mut me) => {
+                    for waiting in &saved.pending[1..] {
+                        me.apply(waiting);
+                    }
+                    saved.me = Some(me);
+                }
                 Err(e) if e.retry_later() || e == Error::SignedOut => return Err(e),
                 Err(_) => {}
             }

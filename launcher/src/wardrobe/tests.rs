@@ -18,6 +18,8 @@ struct Mock {
     log: Vec<(String, String, String, String)>,
     /// The service fails on its side (503) for the account's changes.
     down: bool,
+    /// Only "Show my cosmetics" fails so.
+    switch_down: bool,
     /// The service refuses every sign-in (401), as when it is misconfigured.
     sign_in_fails: bool,
     /// "Show my cosmetics", as the service keeps it.
@@ -94,6 +96,7 @@ fn route(m: &mut Mock, method: &str, path: &str, auth: &str, body: &str) -> (u16
             (401, json!({"error": "no_session"}))
         }
         ("PUT", "/v1/equipped" | "/v1/visible") if m.down => (503, json!({"error": "down"})),
+        ("PUT", "/v1/visible") if m.switch_down => (503, json!({"error": "down"})),
         ("PUT", "/v1/visible") => {
             let v: Value = serde_json::from_str(body).unwrap();
             m.visible = v["visible"].as_bool().unwrap();
@@ -375,6 +378,13 @@ fn changes_made_offline_wait_on_disk_and_go_out_in_order() {
     saved.change(hat(Some("crown")));
     service.sync(&session, &mut saved).unwrap();
     assert!(saved.pending.is_empty());
+    // The service takes the first of two and fails at the second: the outfit still shows both.
+    m.lock().unwrap().switch_down = true;
+    saved.change(hat(Some("hat")));
+    saved.change(Change::Visible(false));
+    assert_eq!(service.sync(&session, &mut saved), Err(Error::Service(503)));
+    assert_eq!(saved.pending, [Change::Visible(false)]);
+    assert!(!saved.me.as_ref().unwrap().visible);
 }
 
 #[test]
