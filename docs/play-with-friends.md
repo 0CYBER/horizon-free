@@ -78,10 +78,11 @@ reach the host, its **Troubleshooting...** button (beside Done) opens this secti
 
 | What the game found | What the host reads |
 | --- | --- |
-| The router opened the port | "Friends anywhere can join: your router opened the port with UPnP (203.0.113.5:25580)." |
-| This computer has a public address | "Friends anywhere can join … (TCP port 25580 must not be blocked by a firewall)." |
-| No router answered | "Friends on your network or VPN can join. For friends on the internet: turn on UPnP on your router, or forward TCP port 25580 to 192.168.1.20, or use a relay, or a VPN such as Tailscale or ZeroTier (the code already holds your VPN address)." |
-| The router is behind another NAT (the router's public side is a private or `100.64/10` address, or STUN sees another address) | "… your router is itself behind another NAT (your provider's carrier-grade NAT, CGNAT, or a second router), so opening its port isn't enough. Use a relay or a VPN such as Tailscale or ZeroTier." |
+| The router opened the port, this computer has a public address, or a relay gave a short code | Green: "Friends anywhere can join". For a public address, also to let TCP port 25580 through the computer's firewall |
+| No router answered | Orange: "Only friends on your network or VPN can join", and to turn on UPnP on the router or forward TCP port 25580 to this computer, with its address when it has a single private one. A relay or a VPN such as Tailscale or ZeroTier works too (the code already holds the VPN address) |
+| The router is behind another NAT (the router's public side is a private or `100.64/10` address, or STUN sees another address) | Orange: the same, and that opening a port isn't enough (the provider's carrier-grade NAT, CGNAT, or a second router): Tailscale, ZeroTier or a relay |
+
+`horizon-ctl friends status` gives the same in one English sentence, with the address and how the port was opened.
 
 The code always holds the public address on the direct port when STUN found it, so **forwarding the
 port by hand** works without a new code. A guest that can't reach any endpoint is told: "Couldn't reach
