@@ -19,8 +19,9 @@ import memory_swarm_bench as bench  # noqa: E402
 
 
 class MemorySwarmBenchTests(unittest.TestCase):
-    def write_results(self, root, *, pairs, checksum="abc123", missing=()):
-        """ABBA/BAAB runs as on the box, with any missing sequence IDs omitted."""
+    def write_results(self, root, *, pairs, checksum="abc123", missing=(), extra=lambda side: {}, line=None):
+        """ABBA/BAAB runs as on the box, with any missing sequence IDs omitted. `extra` adds a side's fields, and
+        `line` makes a side's whole output in place of the JSON row."""
         runs = root / "runs"
         runs.mkdir(parents=True)
         sequence = ("base", "branch", "branch", "base", "branch", "base", "base", "branch")
@@ -31,11 +32,12 @@ class MemorySwarmBenchTests(unittest.TestCase):
             payload = {"alloc_bytes": 100 if side == "base" else 90}
             if checksum is not None:
                 payload["checksum"] = checksum
+            payload.update(extra(side))
             rec = {"seq": seq, "side": side, "exit": 0,
                    "wall_s": 1.0, "maxrss_kib": 1000}
             (runs / f"{seq:02d}-{side}.json").write_text(json.dumps(rec))
             (runs / f"{seq:02d}-{side}.stdout").write_text(
-                f"BENCH {json.dumps(payload)}\n")
+                line(side) if line else f"BENCH {json.dumps(payload)}\n")
         return root
 
     def run_compare(self, root):
@@ -199,6 +201,67 @@ class MemorySwarmBenchTests(unittest.TestCase):
                 with path.open("a") as out:
                     out.write('BENCH {"checksum":""}\n')
             self.assertEqual(self.run_compare(root), (0, False))
+
+    def verdict(self, **results):
+        """(exit code, last line) of the offline compare with --require-win."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.write_results(Path(tmp), pairs=4, **results)
+            result = subprocess.run(
+                [sys.executable, str(Path(bench.__file__).with_name("memory_compare.py")), str(root), "--require-win"],
+                capture_output=True, text=True, timeout=30)
+            return result.returncode, result.stdout.strip().splitlines()[-1]
+
+    def test_a_number_that_names_the_output_is_never_a_cost(self):
+        same = {"alloc_bytes": 100}
+        for name, base, branch in (("checksum", 100, 90), ("output_checksum", 100, 90), ("outputChecksum", 100, 90),
+                                   ("hash", 1.5, 1.25), ("sha_256", 7, 5),
+                                   ("digest", 1 << 63, (1 << 63) - 1), ("sha256", 7, 5)):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.verdict(extra=lambda side: {**same, name: base if side == "base" else branch}),
+                    (2, "VERDICT: FAIL (hash mismatch)"))
+
+    def test_a_matching_number_is_the_identity_a_win_needs(self):
+        # mod_hooks_bench prints its u64 hash as a number, within a phase.
+        extra = {"phases": [{"phase": "tick", "hash": (1 << 64) - 1}]}
+        self.assertEqual(self.verdict(checksum=None, extra=lambda side: extra),
+                         (0, "VERDICT: WIN on 1 metric(s): alloc_bytes"))
+
+    def test_a_number_that_is_no_value_is_no_identity(self):
+        for value in ("NaN", "Infinity", "-Infinity"):
+            for line in ('BENCH {{"alloc_bytes": {cost}, "checksum": {value}}}\n',
+                         "alloc_bytes={cost} checksum={value}\n"):
+                with self.subTest(value=value, line=line):
+                    code, verdict = self.verdict(
+                        line=lambda side: line.format(cost=100 if side == "base" else 90, value=value))
+                    self.assertEqual(code, 2)
+                    self.assertIn("no complete matching hash", verdict)
+
+    def test_a_checksum_with_a_fraction_keeps_every_digit(self):
+        # Both round to the same float.
+        for line in ('BENCH {{"alloc_bytes": {cost}, "checksum": {value}}}\n',
+                     '{{"alloc_bytes": {cost},\n "checksum": {value}}}'):
+            for branch, expected in (("9007199254740992.0", 2), ("9007199254740993.0", 0)):
+                with self.subTest(line=line, branch=branch):
+                    code, _ = self.verdict(line=lambda side: line.format(
+                        cost=100 if side == "base" else 90,
+                        value="9007199254740993.0" if side == "base" else branch))
+                    self.assertEqual(code, expected)
+
+    def test_counts_and_times_of_hashing_stay_costs(self):
+        def extra(side):
+            cost = 100 if side == "base" else 90
+            return {"alloc_bytes": 100, "hash_errors": cost, "hash_ms": cost, "unpack_to_hash": {"median": cost}}
+        self.assertEqual(self.verdict(extra=extra),
+                         (0, "VERDICT: WIN on 3 metric(s): hash_errors, hash_ms, unpack_to_hash.median"))
+
+    def test_the_checksum_of_key_value_output_is_read_as_printed(self):
+        for base, branch, expected in (("100", "90", 2), ("12ab", "12cd", 2), ("nano", "nano", 0),
+                                       ("9007199254740993", "9007199254740992", 2), ("90", "90", 0)):
+            with self.subTest(base=base, branch=branch):
+                code, _ = self.verdict(line=lambda side: f"alloc_bytes={100 if side == 'base' else 90} "
+                                       f"checksum={base if side == 'base' else branch}\n")
+                self.assertEqual(code, expected)
 
     def test_compare_callgrind_missing_ir_is_not_success(self):
         with tempfile.TemporaryDirectory() as tmp:

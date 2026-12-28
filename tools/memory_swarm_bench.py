@@ -48,7 +48,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HASH_KEY = re.compile(r"hash|checksum|digest|sha-?256", re.I)
+HASH_KEY = re.compile(r"hash|checksum|digest|sha[_-]?256", re.I)
+# A field whose own name ends in the word: its number is an identity, not a cost. The last word only, as
+# `hash_errors`, `hash_ms` and `to_hash.median` count or time something.
+NUMBER_HASH_KEY = re.compile(r"(?:hash|checksum|digest|sha[_-]?256)$", re.I)
+NOT_FINITE = re.compile(r"[+-]?(?:nan|inf(?:inity)?)", re.I)
 TEXT_TIMEOUT = 900
 
 
@@ -69,6 +73,15 @@ def run(cmd, *, timeout=TEXT_TIMEOUT, check=True, capture=True, stdin=None):
 
 # ---------------------------------------------------------------- compare
 
+class Printed(float):
+    """A JSON number with a fraction or an exponent, with its text: the float keeps about 16 digits of it."""
+
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
 def parse_stdout(text):
     """Metrics from bench stdout: whole JSON, JSON lines (a `BENCH {...}`
     prefix is allowed), or key=value floats."""
@@ -77,7 +90,7 @@ def parse_stdout(text):
     if not stripped:
         return rows
     try:
-        rows.append(json.loads(stripped))
+        rows.append(json.loads(stripped, parse_float=Printed))
         return rows
     except json.JSONDecodeError:
         pass
@@ -89,7 +102,7 @@ def parse_stdout(text):
         if start < 0:
             continue
         try:
-            rows.append(json.loads(line[start:]))
+            rows.append(json.loads(line[start:], parse_float=Printed))
         except json.JSONDecodeError:
             continue
     if rows:
@@ -97,6 +110,10 @@ def parse_stdout(text):
     kv = {}
     for key, value in re.findall(r"(\w[\w.-]*)=(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)", text):
         kv[key] = float(value)
+    for key, value in re.findall(r"(\w[\w.-]*)=([^\s,;]+)", text):
+        if NUMBER_HASH_KEY.search(key):
+            # As printed: a float would round a 64-bit checksum. NaN is no identity.
+            kv[key] = "" if NOT_FINITE.fullmatch(value) else value
     return [kv] if kv else []
 
 
@@ -151,6 +168,9 @@ def flatten(obj, prefix="", out=None, hashes=None):
                 flatten(value, f"{prefix}.{i}", out, hashes)
     elif isinstance(obj, bool):
         pass
+    elif isinstance(obj, (int, float)) and NUMBER_HASH_KEY.search(prefix):
+        # As printed, since every digit counts; NaN is no identity, like a blank string.
+        hashes[prefix] = getattr(obj, "text", str(obj)) if math.isfinite(obj) else ""
     elif isinstance(obj, (int, float)):
         if math.isfinite(obj):
             out[prefix] = float(obj)
