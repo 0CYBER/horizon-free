@@ -27,7 +27,20 @@ pub fn check(
     native: &Native,
     old: &FunctionIndex,
     new: &FunctionIndex,
+    source: impl FnMut(bool) -> Option<PathBuf>,
+) -> Result<(), Refusal> {
+    check_with_fallback(native, old, new, source, |_| None)
+}
+
+/// As [`check`], with a last resort for an unavailable historical source file.
+/// Only the old index selects the file. Verify the function span even when the
+/// caller has already checked the complete file against the module index.
+pub fn check_with_fallback(
+    native: &Native,
+    old: &FunctionIndex,
+    new: &FunctionIndex,
     mut source: impl FnMut(bool) -> Option<PathBuf>,
+    mut historical: impl FnMut(&Function) -> Option<Vec<u8>>,
 ) -> Result<(), Refusal> {
     if !native.state.is_empty() || !native.r#loop.is_empty() {
         return Err(Refusal::Unsupported);
@@ -112,8 +125,13 @@ pub fn check(
         {
             continue;
         }
-        let mut read = |current, f| function(source(current)?, f);
-        let Some((mut before, mut after)) = read(false, a).zip(read(true, b)) else {
+        let Some(mut after) = source(true).and_then(|root| function(root, b)) else {
+            return Err(Refusal::Unverified(name));
+        };
+        let Some(mut before) = source(false)
+            .and_then(|root| function(root, a))
+            .or_else(|| parse_function(&historical(a)?, a))
+        else {
             return Err(Refusal::Unverified(name));
         };
         if signatures_differ(&mut before, &mut after) {
@@ -158,7 +176,10 @@ fn read(root: &std::path::Path, file: &str) -> Option<Vec<u8>> {
 }
 
 fn function(root: PathBuf, f: &Function) -> Option<ItemFn> {
-    let bytes = read(&root, &f.file)?;
+    parse_function(&read(&root, &f.file)?, f)
+}
+
+fn parse_function(bytes: &[u8], f: &Function) -> Option<ItemFn> {
     let span = bytes.get(f.span[0]..f.span[1])?;
     if format!("{:x}", Sha256::digest(span)) != f.sha256 {
         return None;

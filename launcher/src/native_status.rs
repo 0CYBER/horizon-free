@@ -786,7 +786,7 @@ pub fn in_mode(
 }
 
 /// The mods a build tried: both those it holds and those it left out.
-fn parse_built(about: &serde_json::Value) -> Vec<Mod> {
+pub(crate) fn parse_built(about: &serde_json::Value) -> Vec<Mod> {
     let mods = about["mods"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let left_out = about["left_out"]
         .as_array()

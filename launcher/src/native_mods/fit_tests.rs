@@ -987,9 +987,7 @@ fn a_patch_without_verified_inputs_explains_which_build_it_cannot_check() {
     let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
     let project = api::Project::read(&bundle).unwrap();
     let verdict = trial(&project, OTHER_BUILD, &bundle.native().game, verdict, |n| {
-        Err(horizon_platform::patch_fit::Refusal::Unverified(
-            n.horizon.clone(),
-        ))
+        Err(horizon_platform::patch_fit::Refusal::Unverified(n.horizon.clone()).into())
     });
     assert!(!verdict.usable());
     assert!(line("greeter", &verdict, "next").contains("verify"));
@@ -1173,7 +1171,7 @@ mod patches {
         let p = api::Project::read(&bundle).unwrap();
         let v = judge(&p, OTHER_BUILD, &mut || panic!()).unwrap();
         let tried = trial(&p, OTHER_BUILD, &bundle.native().game, v.clone(), |n| {
-            compare(n, SECOND)
+            compare(n, SECOND).map_err(Into::into)
         });
         assert!(matches!(tried, Verdict::Untested { .. }));
         assert_eq!(
@@ -1181,10 +1179,27 @@ mod patches {
             v
         );
         let off = trial(&p, OTHER_BUILD, &bundle.native().game, v, |n| {
-            compare(n, "fn tick(){}")
+            compare(n, "fn tick(){}").map_err(Into::into)
         });
         assert!(!off.usable());
         assert!(line("mod", &off, "next").contains("game::tick"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn historical_offline_preview_does_not_send_players_to_mod_authors() {
+    let left = LeftOut {
+        id: "hud".into(),
+        version: "1".into(),
+        why: Why::Unfit("Try again".into()),
+    };
+    let text = update_preview("Nightly", 1, &[left], &[], true);
+    assert!(
+        text.contains("Try again")
+            && text.contains("hud")
+            && !text.contains("author")
+            && !text.contains("doesn't fit"),
+        "{text}"
+    );
 }

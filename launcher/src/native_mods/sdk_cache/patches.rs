@@ -3,16 +3,56 @@
 use super::*;
 use crate::native_mods as native;
 use horizon_platform::{
-    mod_build::api_gen::functions::FunctionIndex,
+    mod_build::api_gen::functions::{FunctionIndex, ModuleFile},
     mod_package::{build_data, manifest::Native},
     patch_fit::{self, Refusal as Block},
 };
 use std::rc::Rc;
+mod historical;
+use historical::Historical;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PatchError {
+    Refused(Block),
+    Transport,
+}
+
+impl From<Block> for PatchError {
+    fn from(block: Block) -> Self {
+        Self::Refused(block)
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Patches {
+    historical: Historical,
     indexes: BTreeMap<String, Option<Rc<FunctionIndex>>>,
-    sources: BTreeMap<String, Option<(PathBuf, Option<tempfile::TempDir>)>>,
+    target: Archives,
+    originals: Archives,
+}
+
+#[derive(Default)]
+struct Archives(BTreeMap<String, Option<(PathBuf, tempfile::TempDir)>>);
+
+impl Archives {
+    // A check may run beside a build. Never write into the build checkout.
+    fn get(&mut self, commit: &str, stop: &dyn Fn() -> Result<(), String>) -> Option<&Path> {
+        self.0
+            .entry(commit.to_owned())
+            .or_insert_with(|| {
+                let dir = tempfile::tempdir().ok()?;
+                let path = native::unpack_object_until(
+                    &format!("horizon@{commit}"),
+                    &dir.path().join("source"),
+                    1 << 30,
+                    stop,
+                )
+                .ok()?;
+                Some((path, dir))
+            })
+            .as_ref()
+            .map(|(p, _)| p.as_path())
+    }
 }
 
 pub(super) fn functions(
@@ -53,7 +93,7 @@ impl Patches {
         base: &Base,
         online: bool,
         stop: &dyn Fn() -> Result<(), String>,
-    ) -> Result<(), Block> {
+    ) -> Result<(), PatchError> {
         let missing = || Block::Unverified(known_name(&n.horizon));
         let target = self
             .indexes
@@ -74,33 +114,77 @@ impl Patches {
             })
             .clone()
             .ok_or_else(missing)?;
-        patch_fit::check(n, &old, &target, |new| {
-            let commit = if new { sdk.commit() } else { &n.horizon };
-            self.sources
-                .entry(commit.to_owned())
-                .or_insert_with(|| {
-                    let path = native::root().join("source").join(commit);
-                    // Only indexed spans whose SHA-256 matches are ever read.
-                    if path.is_dir() {
-                        return Some((path, None));
-                    }
-                    if !online {
-                        return None;
-                    }
-                    // A registry check may run beside a build. Never write into
-                    // the build's checkout or race its in-progress download.
-                    let dir = tempfile::tempdir().ok()?;
-                    let path = native::unpack_object_until(
-                        &format!("horizon@{commit}"),
-                        &dir.path().join("source"),
-                        1 << 30,
-                        stop,
-                    )
-                    .ok()?;
-                    Some((path, Some(dir)))
-                })
-                .as_ref()
-                .map(|(p, _)| p.clone())
-        })
+        let network = online && matches!(&base.from, Source::Listed(bases) if !bases.is_empty());
+        compare(
+            n,
+            &old,
+            &target,
+            |new| {
+                let commit = if new { sdk.commit() } else { &n.horizon };
+                let path = native::root().join("source").join(commit);
+                if path.is_dir() {
+                    return Some(path);
+                }
+                // The old archive is the next fallback even for an incomplete checkout.
+                if !new || !online {
+                    return None;
+                }
+                self.target.get(commit, stop).map(Path::to_owned)
+            },
+            |file| {
+                if !historical::plain(&file.path) {
+                    return Ok(None);
+                }
+                let archive = online
+                    .then(|| self.originals.get(&n.horizon, stop))
+                    .flatten();
+                if let Some(bytes) = archive
+                    .and_then(|root| fs::read(root.join(&file.path)).ok())
+                    .filter(|bytes| sha256(bytes) == file.sha256)
+                {
+                    return Ok(Some(bytes));
+                }
+                let cache = native::root().join("patch-files");
+                if crate::native_cache::checked_tree(&crate::backend::build_dir(), &cache).is_err()
+                {
+                    return Ok(None);
+                }
+                self.historical
+                    .read(&cache, &n.horizon, file, network, stop, historical::get)
+            },
+        )
     }
 }
+
+fn compare(
+    n: &Native,
+    old: &FunctionIndex,
+    target: &FunctionIndex,
+    source: impl FnMut(bool) -> Option<PathBuf>,
+    mut historical: impl FnMut(&ModuleFile) -> Result<Option<Vec<u8>>, historical::Transport>,
+) -> Result<(), PatchError> {
+    let mut transport = false;
+    let result = patch_fit::check_with_fallback(n, old, target, source, |f| {
+        let file = old
+            .crates
+            .values()
+            .flat_map(|c| c.modules.values())
+            .flatten()
+            .find(|file| file.path == f.file)?;
+        match historical(file) {
+            Ok(bytes) => bytes,
+            Err(historical::Transport) => {
+                transport = true;
+                None
+            }
+        }
+    });
+    if transport {
+        Err(PatchError::Transport)
+    } else {
+        result.map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests;

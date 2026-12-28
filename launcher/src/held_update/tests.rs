@@ -57,6 +57,7 @@ fn plays(id: &str) -> String {
 
 fn unfit(id: &str) -> Unfit {
     Unfit {
+        retry: false,
         id: id.into(),
         name: id.into(),
         version: "1.0".into(),
@@ -934,7 +935,7 @@ fn even_a_successful_trial_backs_up_the_world_before_switching() {
         home: tempfile::tempdir().unwrap(),
         mods: Vec::new(),
     };
-    if let Some(check) = plan.for_native(false) {
+    if let Some(check) = plan.for_native() {
         switch_native_with(
             &was,
             &check,
@@ -1141,4 +1142,165 @@ fn a_failed_download_before_a_trial_offers_both_plans() {
     assert!(retry.shown().mods.fitting.is_empty());
     assert_eq!(retry.shown().mods.unfit[0].id, "ores");
     assert_eq!(world_names(&retry.shown().worlds), ["Hollow Hills"]);
+}
+
+#[test]
+fn historical_transport_offers_retry_before_changing_a_held_instance() {
+    let Some(root) = own_home("historical_transport_offers_retry_before_changing_a_held_instance")
+    else {
+        return;
+    };
+    let home = two_instances(&root);
+    publish(NOV_22);
+    // A previous decision to skip a version is not consent to skip a failed check.
+    instances::edit("modded", |m| m.held.without = vec!["ores 1.0".into()]).unwrap();
+    let before = instances::find("modded").unwrap().held;
+    let waiting = settle_with(|_, _| {
+        Ok(mods(
+            vec![],
+            vec![Unfit {
+                retry: true,
+                ..unfit("ores")
+            }],
+        ))
+    });
+    assert!(
+        matches!(waiting.first().map(|w|&w.state),Some(State::Ask(c)) if c.mods.retry() && c.mods.unfit[0].id=="ores")
+    );
+    assert_eq!(plays("modded"), NOV_21);
+    assert_eq!(instances::find("modded").unwrap().held, before);
+    assert_eq!(
+        fs::read_to_string(home.join("horizon-mods.txt")).unwrap(),
+        "mod.ores:true\n"
+    );
+}
+
+#[test]
+fn historical_transport_needs_explicit_cli_consent_to_skip() {
+    let Some(root) = own_home("historical_transport_needs_explicit_cli_consent_to_skip") else {
+        return;
+    };
+    two_instances(&root);
+    publish(NOV_22);
+    let interrupted = |_: &Path, _: &str| {
+        Ok(mods(
+            vec![],
+            vec![Unfit {
+                retry: true,
+                ..unfit("ores")
+            }],
+        ))
+    };
+    let why = update_named_with("modded", false, interrupted, &|_, _| {}).unwrap_err();
+    assert!(
+        why.contains("--without-failed") && why.contains("ores"),
+        "{why}"
+    );
+    assert_eq!(plays("modded"), NOV_21);
+}
+
+#[test]
+fn historical_retry_with_other_trials_directs_the_player_to_the_window() {
+    let Some(root) =
+        own_home("historical_retry_with_other_trials_directs_the_player_to_the_window")
+    else {
+        return;
+    };
+    two_instances(&root);
+    publish(NOV_22);
+    let waiting = settle_with(|_, _| {
+        Ok(Mods {
+            trials: vec![("hud".into(), "1".into())],
+            ..mods(
+                vec![],
+                vec![Unfit {
+                    retry: true,
+                    ..unfit("ores")
+                }],
+            )
+        })
+    });
+    let shown = lines(&waiting[0]).join("\n");
+    assert!(
+        shown.contains("launcher window") && !shown.contains("--without-failed"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn historical_exclusion_cannot_turn_into_a_trial_at_the_switch() {
+    let Some(root) = own_home("historical_exclusion_cannot_turn_into_a_trial_at_the_switch") else {
+        return;
+    };
+    two_instances(&root);
+    publish(NOV_22);
+    let was = instances::find("modded").unwrap();
+    let plan = judge(&was, NOV_21, NOV_22, |_, _| {
+        Ok(mods(vec![], vec![unfit("ores")]))
+    })
+    .unwrap();
+    let new_trial = Mods {
+        trials: vec![("ores".into(), "1.0".into())],
+        ..Mods::default()
+    };
+    let result = if let Some(check) = plan.for_native() {
+        let after = NativeAfter {
+            home: tempfile::tempdir().unwrap(),
+            mods: vec![],
+        };
+        switch_native_with(
+            &was,
+            &check,
+            &after,
+            &BackUp::Ask,
+            "native-unshown",
+            |_, _, _| Err(NotInstalled::Changed(new_trial.clone())),
+        )
+    } else {
+        Ok(())
+    };
+    assert_eq!(result, Err(changed().into()));
+    assert_eq!(plays("modded"), NOV_21);
+}
+
+#[test]
+fn historical_trial_in_the_built_record_needs_consent_even_if_the_files_match() {
+    let Some(root) =
+        own_home("historical_trial_in_the_built_record_needs_consent_even_if_the_files_match")
+    else {
+        return;
+    };
+    let home = two_instances(&root);
+    list_maps(&home, "1.0");
+    publish(NOV_22);
+    let was = instances::find("modded").unwrap();
+    let built = "native-recovered";
+    let dir = backend::version_dir(built);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(backend::COMPLETE), "").unwrap();
+    fs::write(
+        dir.join("native-mods.json"),
+        r#"{"mods":[{"id":"maps","version":"1.1","sha256":"same","trial":true}],"left_out":[]}"#,
+    )
+    .unwrap();
+    let check = Check {
+        on: NOV_21.into(),
+        to: NOV_22.into(),
+        mods: mods(vec![fitting("maps")], vec![]),
+        worlds: vec![],
+    };
+    let after = NativeAfter {
+        home: tempfile::tempdir().unwrap(),
+        mods: vec![("maps".into(), "1.1".into(), Some("same".into()))],
+    };
+    let result = switch_native_with(
+        &was,
+        &check,
+        &after,
+        &BackUp::Ask,
+        built,
+        |_, mods, before| before(mods),
+    );
+    assert_eq!(result, Err(changed().into()));
+    assert_eq!(plays("modded"), NOV_21);
 }

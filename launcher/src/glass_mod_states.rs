@@ -358,6 +358,7 @@ impl Launcher {
                     _ => (fit::update_summary(BUILD, 3, &[], &[]), Vec::new()),
                 };
                 self.mod_preview.update = Some(nm::UpdateCheck {
+                    retry: false,
                     to,
                     summary,
                     worlds,

@@ -175,7 +175,15 @@ fn a_failed_version_leaves_every_file_as_it_was() {
     on_build(dir.path(), NEW, || {
         let mods = check_from(&home, true, || load(&index)).unwrap();
         let install = |index: &index::Index, shown: &Mods, before: Before<'_>| {
-            install_all(&home, true, shown, &|| load(index), before, &|_, _| {})
+            install_all(
+                &home,
+                true,
+                shown,
+                &|| load(index),
+                before,
+                &|_, _| {},
+                &|| Ok(()),
+            )
         };
         let never = |_: &Mods| panic!("nothing to install");
         // The worlds' backup fails, after the download and before any change.
@@ -285,7 +293,15 @@ fn a_library_that_is_replaced_too_is_part_of_the_plan() {
         // A plan that didn't say so isn't what the player agreed to.
         let mut untold = mods.clone();
         untold.fitting.retain(|m| m.wanted);
-        let done = install_all(&home, true, &untold, &load, &|_| panic!(), &|_, _| {});
+        let done = install_all(
+            &home,
+            true,
+            &untold,
+            &load,
+            &|_| panic!(),
+            &|_, _| {},
+            &|| Ok(()),
+        );
         assert_eq!(done, Err(NotInstalled::Changed(mods)));
     });
 }
@@ -430,7 +446,10 @@ fn a_native_build_gets_the_new_versions_before_the_game_folder_does() {
         crate::browser::java::set_enabled(out.path(), "coords_hud", false).unwrap();
         assert!(crate::browser::java::is_enabled(&home, "coords_hud"));
 
-        install_all(&home, true, &mods, &load, &|_| Ok(()), &|_, _| {}).unwrap();
+        install_all(&home, true, &mods, &load, &|_| Ok(()), &|_, _| {}, &|| {
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(fs::read(&file).unwrap(), new);
     });
 }
@@ -513,7 +532,9 @@ fn a_new_required_edge_stops_a_switch_planned_with_the_old_graph() {
         let plan = check_from(&home, true, load).unwrap();
         needs(&home, "pins", "map", "*");
         assert!(matches!(
-            install_all(&home, true, &plan, &load, &|_| Ok(()), &|_, _| {}),
+            install_all(&home, true, &plan, &load, &|_| Ok(()), &|_, _| {}, &|| Ok(
+                ()
+            )),
             Err(NotInstalled::Changed(_))
         ));
     });
@@ -556,4 +577,19 @@ fn stopping_native_staging_does_not_cancel_an_independent_mod_check() {
     };
     crate::game_shader_api::tests::with_game(&[], || check(true));
     crate::game_shader_api::tests::with_game(&[], || check(false));
+}
+
+#[test]
+fn historical_stop_before_the_final_switch_keeps_the_instance() {
+    let home = tempfile::tempdir().unwrap();
+    let result = install_all(
+        home.path(),
+        true,
+        &Mods::default(),
+        &|| panic!(),
+        &|_| Ok(()),
+        &|_, _| {},
+        &|| Err("Stopped".into()),
+    );
+    assert_eq!(result, Err(NotInstalled::Stopped("Stopped".into())));
 }

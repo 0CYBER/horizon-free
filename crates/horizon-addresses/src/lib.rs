@@ -66,6 +66,9 @@ pub const GITLAB_REPO_PREFIX: &str = "https://gitlab.com/horizon-rust/horizon/-/
 /// [`GITLAB_REPO_PREFIX`] links move to.
 pub const GITHUB_REPO_PREFIX: &str = "https://github.com/horizon-rust/horizon/";
 
+/// Raw repository files, followed by the commit and source path.
+pub const GITHUB_RAW_REPO_PREFIX: &str = "https://raw.githubusercontent.com/horizon-rust/horizon/";
+
 /// Modpack file hosts, including GitHub's release redirects and the loader's Maven repository.
 /// The launcher and porting CLI pass this policy to the platform's checked downloader.
 pub const MODPACK_DOWNLOAD_HOSTS: &[&str] = &[

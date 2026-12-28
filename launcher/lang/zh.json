@@ -1,4 +1,5 @@
 {
+  "Could not download the older game code. Try again or update without this mod.": "无法下载旧版游戏代码。请重试，或在不使用此模组的情况下更新。",
   "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.": "此次更新需要试用原生模组。请在启动器窗口中更新，以便在启动失败时恢复。",
   "Go back to {build}": "回到 {build}",
   "Start without the tried mods": "停用尝试过的模组后启动",

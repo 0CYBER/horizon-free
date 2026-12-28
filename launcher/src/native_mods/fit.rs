@@ -47,6 +47,7 @@ pub enum Verdict {
         made_for: String,
         why: String,
         unchecked: bool,
+        retry: bool,
         age: Age,
     },
     /// It changes game code or names the game's internals (`why`: the table that does, or
@@ -78,6 +79,10 @@ impl Verdict {
             self,
             Self::MadeFor | Self::Fits { .. } | Self::Untested { .. }
         )
+    }
+
+    pub(crate) fn retry(&self) -> bool {
+        matches!(self, Self::Patch { retry: true, .. })
     }
 
     /// The pinned build when it is known to be newer and the mod cannot run here.
@@ -117,7 +122,7 @@ pub(super) fn trial(
     verdict: Verdict,
     check: impl FnOnce(
         &horizon_platform::mod_package::manifest::Native,
-    ) -> Result<(), horizon_platform::patch_fit::Refusal>,
+    ) -> Result<(), sdk_cache::PatchError>,
 ) -> Verdict {
     use horizon_platform::patch_fit::Refusal::*;
     let n = project.bundle.native();
@@ -143,7 +148,21 @@ pub(super) fn trial(
         }
     }
     let made_for = n.horizon.clone();
-    let result = check(n);
+    let result =
+        match check(n) {
+            Ok(()) => Ok(()),
+            Err(sdk_cache::PatchError::Refused(reason)) => Err(reason),
+            Err(sdk_cache::PatchError::Transport) => return Verdict::Patch {
+                unchecked: true,
+                retry: true,
+                age: sdk_cache::age(&made_for, build),
+                made_for,
+                why: tr(
+                    "Could not download the older game code. Try again or update without this mod.",
+                )
+                .to_owned(),
+            },
+        };
     let unchecked =
         matches!(result, Err(Unverified(_))) && matches!(verdict, Verdict::NoList { .. });
     let why = match result {
@@ -187,6 +206,7 @@ pub(super) fn trial(
     };
     Verdict::Patch {
         unchecked,
+        retry: false,
         age: sdk_cache::age(&made_for, build),
         made_for,
         why,
@@ -809,7 +829,22 @@ fn update_headline(build: &str, total: usize, off: usize, trials: usize) -> Stri
 /// downloaded (design-fit §10.1). Name the mods that will be switched off and those only the
 /// build can tell about (`untested`).
 pub fn update_summary(build: &str, total: usize, off: &[LeftOut], untested: &[String]) -> String {
-    let head = update_headline(build, total, off.len(), untested.len());
+    update_preview(build, total, off, untested, false)
+}
+
+pub(super) fn update_preview(
+    build: &str,
+    total: usize,
+    off: &[LeftOut],
+    untested: &[String],
+    retry: bool,
+) -> String {
+    // A transport failure says nothing about whether the mod needs an update.
+    let head = if retry {
+        trf("Move to {build}?", &[("build", build)])
+    } else {
+        update_headline(build, total, off.len(), untested.len())
+    };
     if off.is_empty() && untested.is_empty() {
         return head;
     }
@@ -818,6 +853,11 @@ pub fn update_summary(build: &str, total: usize, off: &[LeftOut], untested: &[St
         .map(|left| {
             let name = &left.id;
             match &left.why {
+                Why::Unfit(why) | Why::Newer(why) if retry => trf(
+                    "{mod}: left out. {why}",
+                    &[("mod",name),("why",why)],
+                ),
+                Why::Needs(_) if retry=>left.label(),
                 Why::Newer(why) => trf(
                     "{mod} does not: {why}. It will be switched off. To use it, update this instance to the version it was made for.",
                     &[("mod", name), ("why", why.trim_end_matches('.'))],
