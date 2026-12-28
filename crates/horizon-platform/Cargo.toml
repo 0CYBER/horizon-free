@@ -46,3 +46,7 @@ horizon-hooks = { path = "../horizon-hooks" }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "patch_impact"
+required-features = ["mod-build", "mod-package"]

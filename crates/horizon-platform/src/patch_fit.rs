@@ -116,9 +116,7 @@ pub fn check(
         let Some((mut before, mut after)) = read(false, a).zip(read(true, b)) else {
             return Err(Refusal::Unverified(name));
         };
-        Normalize.visit_signature_mut(&mut before.sig);
-        Normalize.visit_signature_mut(&mut after.sig);
-        if tokens(&before.sig) != tokens(&after.sig) {
+        if signatures_differ(&mut before, &mut after) {
             return Err(Refusal::Signature(name));
         }
         if cancelling {
@@ -133,6 +131,22 @@ pub fn check(
         }
     }
     Ok(())
+}
+
+/// Explain a strict refusal without relaxing the exact fingerprint requirement.
+pub fn signature_changed(
+    old: (&std::path::Path, &Function),
+    new: (&std::path::Path, &Function),
+) -> Option<bool> {
+    let mut before = function(old.0.to_owned(), old.1)?;
+    let mut after = function(new.0.to_owned(), new.1)?;
+    Some(signatures_differ(&mut before, &mut after))
+}
+
+fn signatures_differ(before: &mut ItemFn, after: &mut ItemFn) -> bool {
+    Normalize.visit_signature_mut(&mut before.sig);
+    Normalize.visit_signature_mut(&mut after.sig);
+    tokens(&before.sig) != tokens(&after.sig)
 }
 
 fn read(root: &std::path::Path, file: &str) -> Option<Vec<u8>> {
