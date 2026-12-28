@@ -52,7 +52,32 @@ case "$(uname -s)-$MACHINE" in
 esac
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+STAGED=
+BACKUP=
+RELEASE=
+cleanup() {
+  STATUS=$?
+  trap - EXIT HUP INT TERM
+  # Interrupted (or failed) after the installed release was set aside but before the staged one took
+  # its place: put the old one back, before the staging folder goes. A release that did get installed
+  # is never overwritten, and a restore that fails says where the old release is kept, without
+  # masking the failure that brought us here.
+  if [ -n "$BACKUP" ] && [ -n "$RELEASE" ] \
+    && { [ -e "$BACKUP/release" ] || [ -L "$BACKUP/release" ]; } \
+    && [ ! -e "$RELEASE" ] && [ ! -L "$RELEASE" ]; then
+    mv "$BACKUP/release" "$RELEASE" 2>/dev/null \
+      || echo "horizon install: could not restore the previous release; it is in $BACKUP/release" >&2
+  fi
+  rm -rf "$TMP" || true
+  [ -z "$STAGED" ] || rm -rf "$STAGED" || true
+  # An empty .previous folder is litter; one still holding the old release is the way back, so it stays.
+  [ -z "$BACKUP" ] || rmdir "$BACKUP" 2>/dev/null || true
+  exit "$STATUS"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ -n "$ARCHIVE" ]; then
   # An archive already here (a build of your own, or one fetched by hand): checking it is up to you. Its version
   # still names the release folder, so it must be a tag.
@@ -148,25 +173,75 @@ mkdir -p "$TMP/x"
 case "$ASSET" in
   *.tar.gz) tar -xzf "$TMP/$ASSET" -C "$TMP/x" ;;
   *.zip) command -v unzip >/dev/null || die "unzip is needed"; unzip -q "$TMP/$ASSET" -d "$TMP/x" ;;
+  *) die "$ASSET isn't a .tar.gz or .zip archive: not installed" ;;
 esac
-SOURCE=$(dirname "$(find "$TMP/x" -name horizon-server -type f | head -n 1)")
-[ -x "$SOURCE/horizon-server" ] || die "$ASSET holds no horizon-server (a release from before it existed?)"
+# Only what the archive itself holds counts, checked before anything installed is touched: an archive with
+# no horizon-server must not fall back to one in the folder this runs from.
+SERVER=$(find "$TMP/x" -name horizon-server -type f | head -n 1)
+[ -n "$SERVER" ] || die "$ASSET holds no horizon-server (a release from before it existed?): not installed"
+[ -x "$SERVER" ] || die "$ASSET's horizon-server isn't executable: not installed"
+SOURCE=$(dirname "$SERVER")
 
 RELEASE="$DIR/releases/$TAG"
 mkdir -p "$DIR/releases" "$DIR/game-files/horizon-client" "$BIN"
-rm -rf "$RELEASE"
-mv "$SOURCE" "$RELEASE"
-# Prepared game files live outside the release, so updates and rollbacks keep them.
-mkdir -p "$RELEASE/.local"
-ln -sfn "$DIR/game-files/horizon-client" "$RELEASE/.local/horizon-client"
+# current and the launchers are this script's own link and files; a real file or folder in their place is
+# the user's, so refuse rather than replace it (or, for a folder, silently link inside it) -- still before
+# the installed release is touched. The folders must be writable for the links made after the swap.
+[ -w "$DIR" ] && [ -w "$BIN" ] || die "$DIR and $BIN must be writable: not installed"
+if [ -e "$DIR/current" ] && [ ! -L "$DIR/current" ]; then
+  die "$DIR/current isn't a link: move it aside and run this again (nothing was changed)"
+fi
+for tool in horizon-server horizon-prepare; do
+  if [ -d "$BIN/$tool" ] && [ ! -L "$BIN/$tool" ]; then
+    die "$BIN/$tool is a folder: move it aside and run this again (nothing was changed)"
+  fi
+done
+# Stage the new release beside the old one and finish it there (.local link included), and only then swap
+# it in: a failure before the swap leaves the installed release as it was, and the old one is kept until
+# the new one is linked in, so a failure after it still leaves a way back.
+STAGED=$(mktemp -d "$DIR/releases/.installing.XXXXXX")
+mv "$SOURCE" "$STAGED/release"
+# Prepared game files live outside the release, so updates and rollbacks keep them. The archive's own
+# .local is dropped, never followed: a link there would send the horizon-client link into another folder.
+rm -rf "$STAGED/release/.local"
+mkdir -p "$STAGED/release/.local"
+ln -s "$DIR/game-files/horizon-client" "$STAGED/release/.local/horizon-client"
+if [ -e "$RELEASE" ] || [ -L "$RELEASE" ]; then
+  BACKUP=$(mktemp -d "$DIR/releases/.previous.XXXXXX")
+  mv "$RELEASE" "$BACKUP/release" || die "could not move the installed $TAG aside: not installed"
+fi
+if ! mv "$STAGED/release" "$RELEASE"; then
+  if [ -n "$BACKUP" ] && mv "$BACKUP/release" "$RELEASE"; then
+    die "could not install $TAG: the previous release is back in place"
+  fi
+  [ -z "$BACKUP" ] || die "could not install $TAG, and the previous release is in $BACKUP/release"
+  die "could not install $TAG: not installed"
+fi
+rmdir "$STAGED" 2>/dev/null || true
+STAGED=
 ln -sfn "$RELEASE" "$DIR/current"
 # Small launchers rather than links: the programs find their release folder from where they run. The folder is
-# written single-quoted, so nothing in its name is expanded when they run.
+# written single-quoted, so nothing in its name is expanded when they run. A link in a launcher's place is
+# replaced, never written through.
 QUOTED=$(printf '%s' "$DIR" | sed "s/'/'\\\\''/g")
 for tool in horizon-server horizon-prepare; do
+  # Keep an existing launcher's permissions (a tight umask must not narrow 0755 to 0700); a link's
+  # target is neither written through nor copied, the link itself is replaced below.
+  MODE=
+  if [ -f "$BIN/$tool" ] && [ ! -L "$BIN/$tool" ]; then
+    MODE=$(stat -c %a "$BIN/$tool" 2>/dev/null || stat -f %Lp "$BIN/$tool" 2>/dev/null || true)
+    case "$MODE" in ''|*[!0-7]*) MODE= ;; esac
+  fi
+  rm -f "$BIN/$tool"
   printf '#!/bin/sh\nexec %s "$@"\n' "'$QUOTED/current/$tool'" > "$BIN/$tool"
-  chmod +x "$BIN/$tool"
+  if [ -n "$MODE" ]; then
+    chmod "$MODE" "$BIN/$tool"
+    chmod u+rx "$BIN/$tool"
+  else
+    chmod +x "$BIN/$tool"
+  fi
 done
+[ -z "$BACKUP" ] || rm -rf "$BACKUP" || echo "horizon install: the previous $TAG is still in $BACKUP" >&2
 
 echo "Installed Horizon $TAG in $RELEASE; horizon-server and horizon-prepare are in $BIN."
 # The full game (releases before the server build) links ALSA and udev; minimal Linux images often lack them.
