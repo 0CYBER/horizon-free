@@ -116,10 +116,24 @@ def main():
                 subprocess.run(['cargo','test','-p',package,'--lib',case],cwd=lab.ROOT,check=True,
                                env={**os.environ,key:expected},stdout=log,stderr=subprocess.STDOUT)
         # `Game::bucket_hit`, the block and face an empty bucket's use picks, against the actual clip.
-        with (build/f'{side}-bucket.log').open('w') as log:
-            subprocess.run(['cargo','test','-p','horizon-client','--lib','bucket_rays_match_vanilla'],cwd=lab.ROOT,check=True,
-                           env={**os.environ,'HORIZON_BUCKET_RAYS':f'{bucket_inputs},{build/f"{side}-bucket.txt"}'},stdout=log,stderr=subprocess.STDOUT)
-        if 'bucket_rays_match_vanilla ... ok' not in (build/f'{side}-bucket.log').read_text():raise AssertionError('the bucket ray test did not run')
+        bucket_log = build / f'{side}-bucket.log'
+        resources = os.environ.get('HORIZON_TEST_RESOURCES') or str(lab.RESOURCES)
+        with bucket_log.open('w') as log:
+            result = subprocess.run(
+                ['cargo', 'test', '-p', 'horizon-client', '--lib', 'bucket_rays_match_vanilla'],
+                cwd=lab.ROOT, stdout=log, stderr=subprocess.STDOUT,
+                env={**os.environ, 'HORIZON_TEST_RESOURCES': resources,
+                     'HORIZON_BUCKET_RAYS': f'{bucket_inputs},{build/f"{side}-bucket.txt"}'})
+        output = bucket_log.read_text(encoding='utf-8', errors='replace')
+        marker = 'bucket_rays_match_vanilla ... ok'
+        if result.returncode or marker not in output:
+            # Keep the Rust failure in the short tail that hosted parity prints.
+            reason = f'cargo exited {result.returncode}' if result.returncode else 'the bucket ray test did not run'
+            raise SystemExit(f'{side}: {reason}\n{output}')
+        # Hosted parity only uploads the harness logs on failure.
+        if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(summary, 'a', encoding='utf-8') as stream:
+                print(f'- world_ray ({side}): `{marker}`', file=stream)
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} world-ray output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
