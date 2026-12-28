@@ -149,19 +149,38 @@ def assert_no_code(text):
             raise ValueError(f"Refusing to publish a line that reads like source code: {line[:120]!r}")
 
 
+def generated_part(text):
+    """Where the generated part of an issue's body starts and ends, markers included; None without a marker.
+
+    `merged` leaves each marker alone on its line, so such markers come first: people quote the others. The part is
+    the first end marker with a start marker before it, and the last such start. A manual edit can remove one of the
+    markers or change their order. Without both boundaries no text can safely be identified as generated: then it is
+    one marker only, the start if there is one."""
+    found = [list(re.finditer(form.format(f"{re.escape(START)}|{re.escape(END)}"), text, re.M))
+             for form in (r"^(?:{})(?=[ \t]*\r?$)", "{}")]
+    for markers in found:
+        start = None
+        for marker in markers:
+            if marker[0] == START:
+                start = marker.start()
+            elif start is not None:
+                return start, marker.end()
+    return next((marker.span() for markers in found for kind in (START, END) for marker in markers
+                 if marker[0] == kind), None)
+
+
 def merged(existing, generated):
     """An issue's body with its generated part replaced, the rest kept.
 
-    A manual edit can remove one of the markers. Without both boundaries, no existing text can
-    safely be identified as generated: replace only the remaining marker and keep all other text.
+    The part gets lines of its own, so the next publish finds this one and no text that people wrote around it.
     """
-    if existing and START in existing and END in existing:
-        head, rest = existing.split(START, 1)
-        return head + generated.strip() + rest.split(END, 1)[1]
-    if not existing or (START not in existing and END not in existing):
+    part = generated_part(existing or "")
+    if not part:
         return generated
-    marker = START if START in existing else END
-    return existing.replace(marker, generated.strip(), 1)
+    head, tail = existing[:part[0]], existing[part[1]:]
+    above = "\n" if head and not head.endswith("\n") else ""
+    below = "" if re.match(r"[ \t]*\r?(?:\n|\Z)", tail) else "\n"
+    return f"{head}{above}{generated.strip()}{below}{tail}"
 
 
 def tracking_body(report, issues, others, limit=200):
