@@ -4,7 +4,7 @@
 pub mod frame_button;
 
 use crate::{
-    hud::{HudAtlas, HudBatch, Rect, rgba},
+    hud::{GuiQuad, HudAtlas, HudBatch, Rect, rgba},
     text::Text,
 };
 use horizon_assets::resource_source::ResourceSource;
@@ -175,7 +175,7 @@ fn scaling(sprite: &str, r: &Rect, widget_fallback: bool) -> Scaling {
 }
 /// The region `[x, y, w, h]` of a sprite `size` GUI pixels large, in its
 /// own units (`TextureAtlasSprite.getU(x / width)`).
-fn sub(r: Rect, size: [f32; 2], [x, y, w, h]: [f32; 4]) -> Rect {
+pub(crate) fn sub(r: Rect, size: [f32; 2], [x, y, w, h]: [f32; 4]) -> Rect {
     let (du, dv) = ((r.u1 - r.u0) / size[0], (r.v1 - r.v0) / size[1]);
     Rect {
         u0: r.u0 + x * du,
@@ -188,7 +188,14 @@ fn sub(r: Rect, size: [f32; 2], [x, y, w, h]: [f32; 4]) -> Rect {
 }
 /// `blitTiledSprite`: `src` (a region of a sprite `size` large, in its
 /// units) repeated over `dst` from its top left, the last row and column cut.
-fn tile(batch: &mut HudBatch, r: Rect, size: [f32; 2], src: [f32; 4], dst: [f32; 4], color: u32) {
+fn tile(
+    batch: &mut HudBatch,
+    quad: GuiQuad<'_>,
+    size: [f32; 2],
+    src: [f32; 4],
+    dst: [f32; 4],
+    color: u32,
+) {
     let [sx, sy, sw, sh] = src;
     let [dx, dy, dw, dh] = dst;
     if sw <= 0.0 || sh <= 0.0 || dw <= 0.0 || dh <= 0.0 {
@@ -200,7 +207,8 @@ fn tile(batch: &mut HudBatch, r: Rect, size: [f32; 2], src: [f32; 4], dst: [f32;
         let mut x = 0.0;
         while x < dw {
             let w = sw.min(dw - x);
-            batch.rect_uv(dx + x, dy + y, w, h, sub(r, size, [sx, sy, w, h]), color);
+            quad.crop(size, [sx, sy, w, h])
+                .draw(batch, [dx + x, dy + y, w, h], color);
             x += sw;
         }
         y += sh;
@@ -220,14 +228,26 @@ pub fn nine_slice(
     h: f32,
     color: u32,
 ) {
-    if let Some(r) = atlas.sprites.get(sprite) {
-        match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
+    if let Some(quad) = GuiQuad::packed(atlas, sprite) {
+        match crate::hud::sprite_modifiers::draws(atlas, sprite, quad.native, [x, y, w, h], color) {
             Some(draws) => {
                 for d in draws {
-                    draw_scaling(batch, d.rect, scaling(&d.key, &d.rect, true), d.at, d.color);
+                    draw_scaling(
+                        batch,
+                        GuiQuad::native(d.rect),
+                        scaling(&d.key, &d.rect, true),
+                        d.at,
+                        d.color,
+                    );
                 }
             }
-            None => draw_scaling(batch, *r, scaling(sprite, r, true), [x, y, w, h], color),
+            None => draw_scaling(
+                batch,
+                quad,
+                scaling(sprite, &quad.native, true),
+                [x, y, w, h],
+                color,
+            ),
         }
     }
 }
@@ -244,20 +264,26 @@ pub fn blit_sprite(
     h: f32,
     color: u32,
 ) {
-    if let Some(r) = atlas.sprites.get(sprite) {
-        match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
+    if let Some(quad) = GuiQuad::packed(atlas, sprite) {
+        match crate::hud::sprite_modifiers::draws(atlas, sprite, quad.native, [x, y, w, h], color) {
             Some(draws) => {
                 for d in draws {
                     draw_scaling(
                         batch,
-                        d.rect,
+                        GuiQuad::native(d.rect),
                         scaling(&d.key, &d.rect, false),
                         d.at,
                         d.color,
                     );
                 }
             }
-            None => draw_scaling(batch, *r, scaling(sprite, r, false), [x, y, w, h], color),
+            None => draw_scaling(
+                batch,
+                quad,
+                scaling(sprite, &quad.native, false),
+                [x, y, w, h],
+                color,
+            ),
         }
     }
 }
@@ -275,27 +301,27 @@ pub fn blit_sprite_region(
     h: f32,
     color: u32,
 ) {
-    if let Some(r) = atlas.sprites.get(sprite) {
-        let size = [r.w as f32, r.h as f32];
-        batch.rect_uv(x, y, w, h, sub(*r, size, src), color);
+    if let Some(quad) = GuiQuad::packed(atlas, sprite) {
+        let size = [quad.native.w as f32, quad.native.h as f32];
+        quad.crop(size, src).draw(batch, [x, y, w, h], color);
     }
 }
 fn draw_scaling(
     batch: &mut HudBatch,
-    r: Rect,
+    quad: GuiQuad<'_>,
     scaling: Scaling,
     [x, y, w, h]: [f32; 4],
     color: u32,
 ) {
     match scaling {
-        Scaling::Stretch => batch.rect_uv(x, y, w, h, r, color),
-        Scaling::NineSlice(n) => draw_nine_slice(batch, r, n, [x, y, w, h], color),
+        Scaling::Stretch => quad.draw(batch, [x, y, w, h], color),
+        Scaling::NineSlice(n) => draw_nine_slice(batch, quad, n, [x, y, w, h], color),
         Scaling::Tile { width, height } => {
             let size = [width as f32, height as f32];
             if size[0] > 0.0 && size[1] > 0.0 {
                 tile(
                     batch,
-                    r,
+                    quad,
                     size,
                     [0.0, 0.0, size[0], size[1]],
                     [x, y, w, h],
@@ -307,7 +333,7 @@ fn draw_scaling(
 }
 fn draw_nine_slice(
     batch: &mut HudBatch,
-    r: Rect,
+    quad: GuiQuad<'_>,
     n: NineSlice,
     [x, y, w, h]: [f32; 4],
     color: u32,
@@ -320,14 +346,8 @@ fn draw_nine_slice(
     // blitSprite(sprite, width, height, textureX, textureY, x, y, w, h).
     let part = |batch: &mut HudBatch, tx: f32, ty: f32, dst: [f32; 4]| {
         if dst[2] != 0.0 && dst[3] != 0.0 {
-            batch.rect_uv(
-                dst[0],
-                dst[1],
-                dst[2],
-                dst[3],
-                sub(r, size, [tx, ty, dst[2], dst[3]]),
-                color,
-            );
+            quad.crop(size, [tx, ty, dst[2], dst[3]])
+                .draw(batch, dst, color);
         }
     };
     // blitNineSliceInnerSegment.
@@ -336,9 +356,9 @@ fn draw_nine_slice(
             return;
         }
         if n.stretch_inner {
-            batch.rect_uv(dst[0], dst[1], dst[2], dst[3], sub(r, size, src), color);
+            quad.crop(size, src).draw(batch, dst, color);
         } else {
-            tile(batch, r, size, src, dst, color);
+            tile(batch, quad, size, src, dst, color);
         }
     };
     if w == sw && h == sh {
@@ -400,7 +420,7 @@ pub fn tiled_sized(
     };
     tile(
         batch,
-        r,
+        GuiQuad::native(r),
         size,
         [0.0, 0.0, size[0], size[1]],
         [x, y, w, h],

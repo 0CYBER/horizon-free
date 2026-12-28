@@ -283,6 +283,9 @@ impl super::HudRenderer {
         self.set_text_shaders(device, &atlas.text_shaders);
         self.set_gui_shader(device, atlas.gui_shader.as_deref());
         self.set_blit_shader(device, atlas.blit_shader.as_deref());
+        if self.pack_blit.is_some() {
+            self.pack_sprite_animation = atlas.pack_sprite_atlas.as_ref().map(|a| a.animation());
+        }
     }
 }
 

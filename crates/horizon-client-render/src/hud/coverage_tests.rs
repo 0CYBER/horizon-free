@@ -121,6 +121,7 @@ fn standalone_picture_draw_order_and_screen_exit_release() {
         width: 1,
         height: 1,
         pixels: vec![255, 0, 0, 255],
+        pack_only: false,
         flags: TextureFlags::default(),
     });
     let weak = Arc::downgrade(&image);
@@ -965,6 +966,7 @@ fn a_pack_blit_replaces_its_native_tiles_only_with_the_packs_shader() {
         width: 1,
         height: 1,
         pixels: vec![255, 0, 0, 255],
+        pack_only: false,
         flags: TextureFlags::default(),
     });
     let mut batch = HudBatch::scratch([4, 2]);
@@ -1605,6 +1607,202 @@ fn loaded_gui_textured_blit_samples_and_rescales_the_original_inventory_texture(
             vec![255; 8]
         ),
     );
+}
+
+#[test]
+fn gui_atlas_sprite_runs_the_pack_shader_with_stitched_uvs_and_corner_texels() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let stock = tempfile::tempdir().unwrap();
+    let pack = tempfile::tempdir().unwrap();
+    let atlases = pack.path().join("assets/minecraft/atlases");
+    fs::create_dir_all(&atlases).unwrap();
+    fs::write(
+        atlases.join("gui.json"),
+        r#"{"sources":[{"type":"directory","source":"gui/sprites","prefix":""}]}"#,
+    )
+    .unwrap();
+    let gui = pack
+        .path()
+        .join("assets/minecraft/textures/gui/sprites/hud");
+    fs::create_dir_all(&gui).unwrap();
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let yellow = [255, 255, 0, 255];
+    let row = [red, red, green, green, blue, blue, yellow, yellow];
+    let mut png = png::Encoder::new(fs::File::create(gui.join("hotbar.png")).unwrap(), 8, 2);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()
+        .unwrap()
+        .write_image_data([row, row].as_flattened().as_flattened())
+        .unwrap();
+    write_gui_fixture_shader(
+        pack.path(),
+        "position_tex_color",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
+         uniform sampler2D Sampler0;\n\
+         in vec3 Position; in vec4 Color; in vec2 UV0; out vec2 uv;\n\
+         void main() {\n\
+             int id = gl_VertexID % 4;\n\
+             vec2 corner = vec2(id >= 2 ? 1 : -1, id == 1 || id == 2 ? 1 : -1);\n\
+             ivec2 size = textureSize(Sampler0, 0);\n\
+             vec4 marker = texelFetch(Sampler0, ivec2(UV0 * vec2(size) - 0.25 * corner), 0);\n\
+             vec4 expected = vec4(1, id >= 2 ? 1 : 0, 0, 1);\n\
+             if (Color.r < 0.5 && id >= 2) { expected = vec4(0, 1, 0, 1); }\n\
+             vec2 p = Position.xy * 2.0;\n\
+             if (size != ivec2(32) || marker != expected) { p.x += 16.0; }\n\
+             uv = UV0; gl_Position = ProjMat * ModelViewMat * vec4(p, 0.0, 1.0);\n\
+         }\n",
+        "#version 330\n\
+         uniform sampler2D Sampler0; in vec2 uv; out vec4 frag;\n\
+         void main() { frag = texture(Sampler0, uv); }\n",
+    );
+    let atlas = HudAtlas::build_over(
+        &crate::resource_source::ResourceSource::directory(pack.path().to_owned()),
+        &crate::resource_source::ResourceSource::directory(stock.path().to_owned()),
+    )
+    .unwrap();
+    assert!(atlas.blit_shader.is_some());
+    let Some(mut gpu) = Gpu::with_pixels(atlas.width, atlas.height, &atlas.pixels()) else {
+        return;
+    };
+    gpu.hud.install_atlas(&gpu.device, &atlas);
+    assert!(gpu.hud.pack_blit.is_some());
+    let batch = |region, color| {
+        let mut batch = HudBatch::scratch([4, 2]);
+        crate::hud_layout::paint(
+            &mut batch,
+            &atlas,
+            &[crate::hud_layout::GuiDraw::Sprite {
+                sprite: "hud/hotbar".into(),
+                x: 0,
+                y: 0,
+                w: 2,
+                h: 1,
+                region,
+                color,
+                blend: crate::hud_layout::Blend::Textured,
+            }],
+        );
+        batch
+    };
+    let full = batch(None, u32::MAX);
+    gpu.prepare(&full);
+    assert_eq!(
+        gpu.draw(&full, 0.0, 0.0, true),
+        ([red, green, blue, yellow].repeat(2).concat(), vec![255; 8]),
+    );
+    let partial = batch(Some([4, 1, 0, 0]), 0xff00_ffff);
+    gpu.prepare(&partial);
+    assert_eq!(
+        gpu.draw(&partial, 0.0, 0.0, true),
+        ([red, red, green, green].repeat(2).concat(), vec![255; 8]),
+    );
+
+    // The same extracted batch must still draw natively when the atlas finds no video memory (and
+    // it isn't tried again each frame), or if compiling/installing the GPU program fails.
+    gpu.hud.install_atlas(&gpu.device, &atlas);
+    crate::gfx::frame_targets::NO_ROOM.set(1);
+    for shader in [true, true, false] {
+        if !shader {
+            gpu.hud.set_blit_shader(&gpu.device, None);
+        }
+        gpu.prepare(&full);
+        assert_eq!(crate::gfx::frame_targets::NO_ROOM.get(), 0);
+        let (rgba, mask) = gpu.draw(&full, 0.0, 0.0, true);
+        assert_eq!(mask, [255, 255, 0, 0, 0, 0, 0, 0]);
+        assert!(rgba[..8].iter().any(|&component| component != 0));
+    }
+}
+
+/// The shader's GUI atlas is uploaded when a sprite first draws, after the frame's animation
+/// step: that first frame must show the sprite's current animation frame, padding included.
+#[test]
+fn an_animated_gui_sprite_shows_its_current_frame_when_the_pack_atlas_first_draws() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let stock = tempfile::tempdir().unwrap();
+    let pack = tempfile::tempdir().unwrap();
+    let atlases = pack.path().join("assets/minecraft/atlases");
+    fs::create_dir_all(&atlases).unwrap();
+    fs::write(
+        atlases.join("gui.json"),
+        r#"{"sources":[{"type":"directory","source":"gui/sprites","prefix":""}]}"#,
+    )
+    .unwrap();
+    let gui = pack
+        .path()
+        .join("assets/minecraft/textures/gui/sprites/hud");
+    fs::create_dir_all(&gui).unwrap();
+    let (red, green) = ([255u8, 0, 0, 255], [0u8, 255, 0, 255]);
+    let mut png = png::Encoder::new(fs::File::create(gui.join("hotbar.png")).unwrap(), 4, 4);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.write_header()
+        .unwrap()
+        .write_image_data(&[[red; 8], [green; 8]].concat().concat())
+        .unwrap();
+    fs::write(
+        gui.join("hotbar.png.mcmeta"),
+        r#"{"animation":{"frametime":1,"width":4,"height":2}}"#,
+    )
+    .unwrap();
+    write_gui_fixture_shader(
+        pack.path(),
+        "position_tex_color",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
+         in vec3 Position; in vec4 Color; in vec2 UV0; out vec2 uv;\n\
+         void main() { uv = UV0; gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }\n",
+        // One texel left of the sprite too: the padding must follow the animation.
+        "#version 330\n\
+         uniform sampler2D Sampler0; in vec2 uv; out vec4 frag;\n\
+         void main() {\n\
+             vec2 texel = 1.0 / vec2(textureSize(Sampler0, 0));\n\
+             frag = 0.5 * (texture(Sampler0, uv) + texture(Sampler0, uv - vec2(texel.x, 0.0)));\n\
+         }\n",
+    );
+    let atlas = HudAtlas::build_over(
+        &crate::resource_source::ResourceSource::directory(pack.path().to_owned()),
+        &crate::resource_source::ResourceSource::directory(stock.path().to_owned()),
+    )
+    .unwrap();
+    let Some(mut gpu) = Gpu::with_pixels(atlas.width, atlas.height, &atlas.pixels()) else {
+        return;
+    };
+    gpu.hud.install_atlas(&gpu.device, &atlas);
+    let mut batch = HudBatch::scratch([4, 2]);
+    crate::hud_layout::paint(
+        &mut batch,
+        &atlas,
+        &[crate::hud_layout::GuiDraw::Sprite {
+            sprite: "hud/hotbar".into(),
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 2,
+            region: None,
+            color: u32::MAX,
+            blend: crate::hud_layout::Blend::Textured,
+        }],
+    );
+    // The frame keeps its own shape, which the shared atlas squares.
+    let (rect, _) = &atlas.pack_sprite_atlas.as_ref().unwrap().animated[0];
+    assert_eq!(rect.texels((32, 32)), (4, 2));
+    for (tick, want) in [(1, green), (2, red), (3, green)] {
+        gpu.hud.pack_sprite_animation.as_mut().unwrap().clock = Some(pack_sprites::Clock {
+            tick,
+            day_time: 0,
+            screen_time: 0,
+            weather: 0.0,
+        });
+        gpu.prepare(&batch);
+        let (rgba, _) = gpu.draw(&batch, 0.0, 0.0, true);
+        assert_eq!(rgba, want.repeat(8), "tick {tick}");
+    }
 }
 
 /// #29971: vanilla can't compile a `core/gui` in an older version's style, one stage of it or both,

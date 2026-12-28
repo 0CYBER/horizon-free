@@ -4,11 +4,11 @@
 
 /// The atlas a set of sprites stitches into.
 #[derive(Debug, PartialEq)]
-pub(super) struct Stitched {
+pub(crate) struct Stitched<T = [u32; 2]> {
     pub width: u32,
     pub height: u32,
     /// Each sprite's padded holder: its top left corner. The sprite itself starts `padding` in.
-    pub holders: Vec<[u32; 2]>,
+    pub holders: Vec<T>,
     pub padding: u32,
 }
 
@@ -90,17 +90,43 @@ pub(super) fn stitch(
     anisotropy_bit: u32,
     max: u32,
 ) -> Option<Stitched> {
+    let sizes: Vec<_> = sides.iter().map(|&side| [side; 2]).collect();
+    let Stitched {
+        width,
+        height,
+        holders,
+        padding,
+    } = stitch_rectangles(&sizes, mip_level, anisotropy_bit, max)?;
+    Some(Stitched {
+        width,
+        height,
+        holders: holders.into_iter().collect::<Option<_>>()?,
+        padding,
+    })
+}
+
+/// Input order breaks size ties (vanilla sorts those by Identifier).
+pub(crate) fn stitch_rectangles(
+    sizes: &[[u32; 2]],
+    mip_level: u32,
+    anisotropy_bit: u32,
+    max: u32,
+) -> Option<Stitched<Option<[u32; 2]>>> {
     let padding = (1 << mip_level) << anisotropy_bit.saturating_sub(1).min(4);
-    let mut order: Vec<usize> = (0..sides.len()).collect();
-    let holder = |i: usize| fit(sides[i] + padding * 2, mip_level);
-    order.sort_by_key(|&i| (std::cmp::Reverse(holder(i)), i));
+    let holder = |i: usize| sizes[i].map(|s| fit(s + padding * 2, mip_level));
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    use std::cmp::Reverse;
+    order.sort_by_key(|&i| {
+        let [w, h] = holder(i);
+        (Reverse(h), Reverse(w), i)
+    });
     let (mut storage_x, mut storage_y) = (0u32, 0u32);
     let mut storage: Vec<Region> = Vec::new();
-    let mut holders = vec![[0, 0]; sides.len()];
+    let mut holders = vec![None; sizes.len()];
     for i in order {
-        let size = [holder(i); 2];
+        let size = holder(i);
         if let Some(at) = storage.iter_mut().find_map(|r| r.add(size)) {
-            holders[i] = at;
+            holders[i] = Some(at);
             continue;
         }
         // `Stitcher.expand`.
@@ -131,7 +157,9 @@ pub(super) fn stitch(
             storage_y = y_new;
             slot
         };
-        holders[i] = slot.add(size)?;
+        // Vanilla keeps the expanded region even when its unchanged side is too short to
+        // accept a rectangular holder. That sprite is absent from `gatherSprites`.
+        holders[i] = slot.add(size);
         storage.push(slot);
     }
     Some(Stitched {
@@ -145,6 +173,14 @@ pub(super) fn stitch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_holder_missed_by_vanillas_growth_does_not_discard_the_atlas() {
+        // Checked against the 26.4.1 Stitcher: the short, wide third sprite is never gathered.
+        let stitched = stitch_rectangles(&[[16, 16], [30, 15], [100, 14]], 0, 0, 16384).unwrap();
+        assert_eq!((stitched.width, stitched.height), (64, 64));
+        assert_eq!(stitched.holders, [Some([0, 0]), Some([32, 0]), None]);
+    }
 
     /// Five 16 px sprites with one pixel of padding (no mipmaps), worked through vanilla's
     /// `Stitcher` by hand: 18 px holders in a 64 by 64 atlas.

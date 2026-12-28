@@ -30,6 +30,7 @@ pub(crate) enum Kind {
     PackAtlas,
     ItemPicture,
     Pack,
+    GuiAtlas,
 }
 
 impl Kind {
@@ -62,6 +63,7 @@ impl Kind {
             Kind::Pack => {
                 "no room for what the shader pack draws into; frames are skipped until there is"
             }
+            Kind::GuiAtlas => "GUI sprites draw without the resource pack's shader",
         }
     }
 }

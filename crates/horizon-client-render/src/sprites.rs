@@ -204,15 +204,13 @@ impl SpriteAnimation {
         if width == 0 || height == 0 || fw == 0 || fh == 0 {
             return &[];
         }
-        if fw == fh {
-            if width == fw && height == fh {
-                return source;
-            }
-            if width == height {
-                scratch.reserve(width as usize * height as usize * 4);
-                resample_into(source, fw, width, scratch);
-                return scratch;
-            }
+        if width == fw && height == fh {
+            return source;
+        }
+        if fw == fh && width == height {
+            scratch.reserve(width as usize * height as usize * 4);
+            resample_into(source, fw, width, scratch);
+            return scratch;
         }
         let side = u64::from(fw.max(fh));
         let pick = |i: u32, extent: u32, along: u32| {
@@ -230,6 +228,10 @@ impl SpriteAnimation {
             }
         }
         scratch
+    }
+    /// The frames' width and height when they are not square.
+    pub(crate) fn frame_shape(&self) -> Option<[u32; 2]> {
+        self.shape
     }
     pub fn pixels(&self, frame: usize) -> &[u8] {
         self.frames.pixels(frame)

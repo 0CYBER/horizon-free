@@ -898,6 +898,7 @@ mod oit_features;
 pub(crate) mod output;
 mod output_apply;
 mod pack_atlas;
+pub(crate) use pack_atlas::stitch::stitch_rectangles;
 mod pack_center_depth;
 pub mod pack_draw;
 mod pack_entities;

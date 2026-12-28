@@ -313,7 +313,7 @@ fn separator_tiles_sample_both_rows_and_clip_the_last_column() {
     let mut batch = HudBatch::scratch([640, 480]);
     tile(
         &mut batch,
-        sprite(32, 2),
+        GuiQuad::native(sprite(32, 2)),
         [32.0, 2.0],
         [0.0, 0.0, 32.0, 2.0],
         [0.0, 5.0, 40.0, 2.0],
@@ -345,7 +345,7 @@ fn a_high_resolution_button_slices_in_its_gui_units() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_nine_slice(
         &mut batch,
-        sprite(400, 40),
+        GuiQuad::native(sprite(400, 40)),
         n,
         [10.0, 5.0, 150.0, 20.0],
         u32::MAX,
@@ -367,7 +367,7 @@ fn nine_slice_corners_and_a_stretched_centre() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_nine_slice(
         &mut batch,
-        sprite(200, 200),
+        GuiQuad::native(sprite(200, 200)),
         n,
         [0.0, 0.0, 300.0, 40.0],
         u32::MAX,
@@ -392,7 +392,7 @@ fn a_sprite_drawn_at_its_own_size_is_one_quad() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_nine_slice(
         &mut batch,
-        sprite(100, 100),
+        GuiQuad::native(sprite(100, 100)),
         n,
         [4.0, 4.0, 50.0, 50.0],
         u32::MAX,
@@ -410,7 +410,7 @@ fn blit_sprite_nine_slices_a_sprite_whose_metadata_says_so() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_scaling(
         &mut batch,
-        sprite(100, 100),
+        GuiQuad::native(sprite(100, 100)),
         Scaling::NineSlice(n),
         [10.0, 10.0, 160.0, 26.0],
         u32::MAX,
@@ -426,7 +426,7 @@ fn blit_sprite_stretches_a_sprite_without_metadata() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_scaling(
         &mut batch,
-        sprite(9, 9),
+        GuiQuad::native(sprite(9, 9)),
         Scaling::Stretch,
         [0.0, 0.0, 27.0, 18.0],
         u32::MAX,
@@ -464,7 +464,7 @@ fn scaling_dispatch_tiles_the_whole_sprite() {
     let mut batch = HudBatch::scratch([640, 480]);
     draw_scaling(
         &mut batch,
-        sprite(16, 16),
+        GuiQuad::native(sprite(16, 16)),
         Scaling::Tile {
             width: 16,
             height: 16,
@@ -561,7 +561,7 @@ fn borders_shrink_to_half_the_drawn_size() {
     // 9 wide: borders of floor(9 / 2) = 4, as vanilla's integer division.
     draw_nine_slice(
         &mut batch,
-        sprite(20, 20),
+        GuiQuad::native(sprite(20, 20)),
         n,
         [0.0, 0.0, 9.0, 30.0],
         u32::MAX,

@@ -1,6 +1,7 @@
 //! On-demand GUI pictures. The atlas keeps weak references; only a frame and
 //! the renderer keep decoded pixels/textures alive, so leaving the screen frees both.
 use super::*;
+use crate::gfx::frame_targets;
 use std::sync::{
     Weak,
     atomic::{AtomicU64, Ordering},
@@ -11,7 +12,14 @@ pub struct Picture {
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) pixels: Vec<u8>,
+    pub(super) pack_only: bool,
     pub(super) flags: TextureFlags,
+}
+
+pub(super) struct GpuPicture {
+    picture: Arc<Picture>,
+    group: wgpu::BindGroup,
+    pub(super) texture: wgpu::Texture,
 }
 
 #[derive(Default)]
@@ -25,7 +33,7 @@ pub(super) struct Cache {
     missing: Option<Arc<Picture>>,
 }
 
-fn next_picture_id() -> u64 {
+pub(super) fn next_picture_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -70,6 +78,7 @@ impl Cache {
                     width: 16,
                     height: 16,
                     pixels: missing_image(),
+                    pack_only: false,
                     flags: TextureFlags::default(),
                 })
             })
@@ -121,6 +130,7 @@ impl Cache {
             width,
             height,
             pixels,
+            pack_only: false,
             flags,
         }))
     }
@@ -151,6 +161,7 @@ impl Cache {
                     width,
                     height,
                     pixels,
+                    pack_only: false,
                     flags,
                 })
             });
@@ -267,21 +278,40 @@ impl HudBatch {
         let Some(picture) = atlas.pictures.lock().unwrap().get(texture) else {
             return;
         };
+        self.record_pack_quad(
+            &picture,
+            start,
+            [x, y, w, h],
+            Rect {
+                u0: u / tw,
+                v0: v / th,
+                u1: (u + sw) / tw,
+                v1: (v + sh) / th,
+                w: picture.width,
+                h: picture.height,
+            },
+            color,
+        );
+    }
+
+    pub(super) fn record_pack_quad(
+        &mut self,
+        picture: &Arc<Picture>,
+        start: usize,
+        [x, y, w, h]: [f32; 4],
+        Rect { u0, v0, u1, v1, .. }: Rect,
+        color: u32,
+    ) {
         self.blend_since(start, Blend::PackBlitNative(picture.id));
         let start = self.vertices.len();
         self.core_quad(
             [[x, y], [x, y + h], [x + w, y + h], [x + w, y]],
-            [
-                [u / tw, v / th],
-                [u / tw, (v + sh) / th],
-                [(u + sw) / tw, (v + sh) / th],
-                [(u + sw) / tw, v / th],
-            ],
+            [[u0, v0], [u0, v1], [u1, v1], [u1, v0]],
             [color; 4],
         );
         self.blend_since(start, Blend::PackBlit(picture.id));
         if !self.pictures.iter().any(|p| p.id == picture.id) {
-            self.pictures.push(picture);
+            self.pictures.push(Arc::clone(picture));
         }
     }
 
@@ -356,8 +386,8 @@ impl HudRenderer {
         range: std::ops::Range<u32>,
         coverage: bool,
     ) {
-        if let Some((_, group)) = self.pictures.get(&id) {
-            pass.set_bind_group(0, group, &[]);
+        if let Some(picture) = self.pictures.get(&id) {
+            pass.set_bind_group(0, &picture.group, &[]);
             pass.set_pipeline(self.picture_pipeline.get(coverage));
             pass.draw(range, 0..1);
             pass.set_bind_group(0, &self.group, &[]);
@@ -479,19 +509,24 @@ impl HudRenderer {
         encoder: &mut wgpu::CommandEncoder,
         batch: &HudBatch,
     ) {
-        self.pictures.retain(|id, (picture, _)| {
-            batch.pictures.iter().any(|p| p.id == *id) || Arc::strong_count(picture) > 1
+        self.pictures.retain(|id, entry| {
+            batch.pictures.iter().any(|p| p.id == *id) || Arc::strong_count(&entry.picture) > 1
         });
         self.pack_blit_groups
             .retain(|id, _| self.pictures.contains_key(id));
         for picture in &batch.pictures {
+            if picture.pack_only && (self.pack_blit.is_none() || self.pack_sprite_upload_failed) {
+                continue;
+            }
             if picture.width > device.limits().max_texture_dimension_2d
                 || picture.height > device.limits().max_texture_dimension_2d
             {
                 continue;
             }
-            self.pictures.entry(picture.id).or_insert_with(|| {
-                let texture = device.create_texture(&wgpu::TextureDescriptor {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.pictures.entry(picture.id)
+            {
+                let descriptor = wgpu::TextureDescriptor {
                     label: Some("GUI picture"),
                     size: wgpu::Extent3d {
                         width: picture.width,
@@ -505,14 +540,25 @@ impl HudRenderer {
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
-                });
-                uploads.texture(
-                    encoder,
-                    texture.as_image_copy(),
-                    picture.width,
-                    picture.height,
-                    &picture.pixels,
-                );
+                };
+                let texture = if picture.pack_only {
+                    let Some(texture) = pack_atlas_texture(device, encoder, picture, &descriptor)
+                    else {
+                        self.pack_sprite_upload_failed = true;
+                        continue;
+                    };
+                    texture
+                } else {
+                    let texture = device.create_texture(&descriptor);
+                    uploads.texture(
+                        encoder,
+                        texture.as_image_copy(),
+                        picture.width,
+                        picture.height,
+                        &picture.pixels,
+                    );
+                    texture
+                };
                 let view = texture.create_view(&Default::default());
                 let sampler = device.create_sampler(&sampler_descriptor(picture.flags));
                 if let Some(pack) = &self.pack_blit {
@@ -553,10 +599,72 @@ impl HudRenderer {
                         },
                     ],
                 });
-                (picture.clone(), group)
-            });
+                entry.insert(GpuPicture {
+                    picture: picture.clone(),
+                    group,
+                    texture,
+                });
+                // The new texture holds first frames: every animated sprite is due again.
+                if let Some(gui) = &mut self.pack_sprite_animation
+                    && gui.picture_id == picture.id
+                {
+                    for sprite in &mut gui.sprites {
+                        sprite.previous = None;
+                    }
+                }
+            }
         }
     }
+}
+
+/// The pack shader's GUI atlas with its pixels staged, or `None` where there is no room for either:
+/// the sprites have a native draw to fall back on, so neither may end the frame. Its staging buffer
+/// is its own, as one that failed must not stay in the shared belt.
+fn pack_atlas_texture(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    picture: &Picture,
+    descriptor: &wgpu::TextureDescriptor<'_>,
+) -> Option<wgpu::Texture> {
+    let row = picture.width as usize * 4;
+    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+    let size = padded as u64 * u64::from(picture.height);
+    if size > device.limits().max_buffer_size {
+        log::warn!(
+            "GUI atlas is over the GPU's buffer limit: sprites draw without the pack shader"
+        );
+        return None;
+    }
+    let (texture, staging) = frame_targets::checked(device, frame_targets::Kind::GuiAtlas, || {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("GUI atlas upload"),
+            size,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        (device.create_texture(descriptor), staging)
+    })?;
+    {
+        let mut view = staging.slice(..).get_mapped_range_mut().ok()?;
+        for (i, src) in picture.pixels.chunks_exact(row).enumerate() {
+            view.slice(i * padded..i * padded + row)
+                .copy_from_slice(src);
+        }
+    }
+    staging.unmap();
+    encoder.copy_buffer_to_texture(
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded as u32),
+                rows_per_image: None,
+            },
+        },
+        texture.as_image_copy(),
+        descriptor.size,
+    );
+    Some(texture)
 }
 
 #[cfg(test)]

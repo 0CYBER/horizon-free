@@ -65,6 +65,7 @@ mod frame_limiter_probe;
 mod furnace_fixture;
 mod game_loop_probe;
 mod ghost_recipe_fixture;
+mod gui_atlas_probe;
 mod held_drop_fixture;
 mod held_item_stack_probe;
 mod hotbar_fixture;
@@ -197,6 +198,7 @@ probes! {
     frame_limiter_probe,
     game_loop_probe,
     ghost_recipe_fixture,
+    gui_atlas_probe,
     held_drop_fixture,
     held_item_stack_probe,
     hotbar_fixture,

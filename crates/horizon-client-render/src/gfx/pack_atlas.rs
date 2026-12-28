@@ -13,7 +13,7 @@ mod atlases;
 mod section;
 pub(super) use section::{Face, TerrainInput};
 #[path = "pack_atlas/stitch.rs"]
-mod stitch;
+pub(crate) mod stitch;
 
 pub(super) use atlases::{Atlases, Sprites};
 
