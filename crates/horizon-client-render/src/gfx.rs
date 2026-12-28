@@ -671,7 +671,7 @@ pub(crate) fn texture_bytes(texture: &wgpu::Texture) -> u64 {
 /// Whether translucent quads have an arena of their own: with Translucent Batching
 /// (`batching`), unless a shader pack's frames can draw terrain flat (as for `flat_frame`),
 /// which reads them in the section arena through its tables: where flat draws exist and
-/// are on (`flat_draws`), for a `shaders/` pack's terrain programs (`terrain`) or a shadow
+/// are on (`flat_draws`), for a `shaders/` pack's terrain or water programs (`terrain`) or a shadow
 /// pass (`shadow`: a `shaders/` pack's, or the `[shadow]` of one of Horizon's own).
 fn translucent_split(batching: bool, flat_draws: bool, terrain: bool, shadow: bool) -> bool {
     batching && !(flat_draws && (terrain || shadow))
@@ -1103,6 +1103,12 @@ fn surface_pass<'e>(
 fn pack_terrain_camera(camera: DVec3) -> DVec3 {
     let whole = camera.floor();
     whole + ((camera - whole) * 65536.0).round() / 65536.0
+}
+/// Which terrain a shader pack draws this frame, solid and translucent apart: `ready` when the
+/// pack takes terrain and the frame's vertices are laid out as its programs read them, `has` what
+/// it has programs for. The game draws the rest.
+fn pack_terrain_draws(ready: bool, has: (bool, bool)) -> (bool, bool) {
+    (ready && has.0, ready && has.1)
 }
 /// A new value for `Renderer::block_entity_revision`.
 fn next_block_entity_revision() -> u64 {
@@ -9123,12 +9129,13 @@ impl Renderer {
                 .and_then(|p| external::ExternalPipeline::shadow_request(p, &state))
                 .or_else(|| self.external.as_ref()?.shadow_request(&state))
         };
+        // Solid or translucent terrain: a pack may have a program for either alone.
         let pack_terrain = !frame.title
             && self
                 .pack_post
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
-                .is_some_and(|p| p.has_terrain());
+                .is_some_and(|p| p.has_terrain() || p.has_water());
         // A pack drawing solid and cutout terrain with programs of their own gets each part's
         // quads in draws of their own, as Metal's two solid passes do (`PackPost::split_terrain`),
         // on the frames it draws terrain itself: those whose draws are flat as its programs
@@ -9375,7 +9382,7 @@ impl Renderer {
                 .pack_post
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
-                .is_some_and(|p| p.has_terrain() || p.has_shadow());
+                .is_some_and(|p| p.has_terrain() || p.has_water() || p.has_shadow());
         if shaders_pack {
             let from = pack_terrain_camera(camera);
             let lists = self.world_views.sections.sections_mut();
@@ -11516,7 +11523,13 @@ impl Renderer {
             || fg;
         // The pack's program reads the vertices this frame's draws bind.
         let matching_layout = flat_frame == self.pack_terrain_flat;
-        let pack_draws_terrain = pack_terrain && matching_layout;
+        let (pack_draws_terrain, pack_draws_water) = pack_terrain_draws(
+            pack_terrain && matching_layout,
+            self.pack_post
+                .as_ref()
+                .and_then(|p| p.1.as_ref())
+                .map_or((false, false), |p| (p.has_terrain(), p.has_water())),
+        );
         // The shadow camera's lists, drawn by the pack's shadow programs.
         let pack_draws_shadow = shadow_view.is_some() && matching_layout;
         let pack_draws_sky = pack_post
@@ -11532,12 +11545,6 @@ impl Renderer {
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
                 .is_some_and(|p| p.has_celestial());
-        let pack_draws_water = pack_draws_terrain
-            && self
-                .pack_post
-                .as_ref()
-                .and_then(|p| p.1.as_ref())
-                .is_some_and(|p| p.has_water());
         let pack_draws_outline = pack_post
             && self
                 .pack_post
@@ -13618,7 +13625,9 @@ impl Renderer {
             }
             let flat = self.flat.as_ref().filter(|_| flat_frame);
             self.pack_pages.clear();
-            if self.pack_terrain_storage && (pack_draws_terrain || pack_draws_shadow) {
+            if self.pack_terrain_storage
+                && (pack_draws_terrain || pack_draws_water || pack_draws_shadow)
+            {
                 self.pack_pages.extend(
                     self.arena
                         .page_buffers()
@@ -13642,6 +13651,8 @@ impl Renderer {
                     );
                     if !(if shadow {
                         pack_draws_shadow
+                    } else if matches!(list, L::Translucent) {
+                        pack_draws_water
                     } else {
                         pack_draws_terrain
                     }) {

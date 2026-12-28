@@ -1177,7 +1177,7 @@ impl Renderer {
             self.translucent_batching,
             (self.flat.is_some() && self.flat_on)
                 || (pack.is_some() && self.pack_terrain_input() == TerrainInput::Section),
-            pack.is_some_and(pack_post::PackPost::has_terrain),
+            pack.is_some_and(|p| p.has_terrain() || p.has_water()),
             // One of Horizon's own packs with `[shadow]` draws from the same lists (`shadow_view`).
             pack.is_some_and(pack_post::PackPost::has_shadow) || self.native_shadow(),
         );

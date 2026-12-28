@@ -72,7 +72,7 @@ mod mixed_size_tests;
 mod sky_disc_blend_tests;
 
 #[cfg(test)]
-mod undrawn_terrain_tests;
+mod missing_terrain_tests;
 
 mod image_formats;
 use image_formats::{binds_as, image_format, storage_formats_of};
@@ -793,10 +793,6 @@ pub struct PackPost {
     shared_terrain_label: Option<String>,
     /// What draws translucent terrain (`gbuffers_water` or its fallback), after `deferred`.
     water: Option<Pass>,
-    /// The pack has no program for solid and cutout terrain, or for translucent terrain:
-    /// nothing draws it (`horizon_shaders::Post::terrain_undrawn`).
-    terrain_undrawn: bool,
-    water_undrawn: bool,
     /// What draws the sky (`gbuffers_skybasic` or its fallback), before terrain, and its vertices.
     sky: Option<Sky>,
     /// What draws entities and block entities, after terrain, and their vertices.
@@ -3643,7 +3639,6 @@ impl PackPost {
             cull: g.cull,
         });
         let split = post.terrain.is_some() && post.terrain_cutout.is_some();
-        let (terrain_undrawn, water_undrawn) = (post.terrain_undrawn, post.water_undrawn);
         let prepass_extra = if super::tiled_solid_gpu(&adapter.get_info())
             && features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
         {
@@ -4564,8 +4559,6 @@ impl PackPost {
             terrain_cutout,
             shared_terrain_label,
             water,
-            terrain_undrawn,
-            water_undrawn,
             sky,
             entities,
             clouds,
@@ -6326,9 +6319,9 @@ impl PackPost {
         self
     }
 
-    /// Whether the pack draws terrain itself, or has nothing draw it.
+    /// Whether the pack draws terrain itself.
     pub fn has_terrain(&self) -> bool {
-        self.terrain.is_some() || self.split_terrain() || self.terrain_undrawn
+        self.terrain.is_some() || self.split_terrain()
     }
 
     /// Whether the pack's shadow pass draws terrain.
@@ -6372,7 +6365,7 @@ impl PackPost {
 
     /// Whether the pack draws translucent terrain itself.
     pub fn has_water(&self) -> bool {
-        self.water.is_some() || self.water_undrawn
+        self.water.is_some()
     }
 
     /// The names of the programs that run, in order.
