@@ -48,6 +48,21 @@ class MedianTests(unittest.TestCase):
         self.assertIn("| empty | 0 | no frame samples |", out.getvalue())
         self.assertIn("| legacy | 1 | 30 | 30 | 30 | 30 | 33.3 | 33.3 | 0 |\n", out.getvalue())
 
+    def test_compare_marks_only_metrics_missing_from_one_or_more_runs(self):
+        complete = stats([10.0, 20.0, 50.0])
+        incomplete = {k: v for k, v in complete.items() if k not in ("p99_ms", "max_ms")}
+        runs = {"partial": [complete, incomplete], "missing": [incomplete, incomplete]}
+        with tempfile.TemporaryDirectory() as folder, mock.patch("tools.pacing_bench.WORK", Path(folder)):
+            for label, entries in runs.items():
+                for idx, entry in enumerate(entries):
+                    report = {"label": label, "distance": 32, "scenarios": {"fly16": entry}}
+                    Path(folder, f"{label}-rd32-{idx}.json").write_text(json.dumps(report), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                compare(list(runs))
+        for label in runs:
+            with self.subTest(label=label):
+                self.assertIn(f"| {label} | 2 | 20 | N/A | 50 | N/A | 20 | 20 | 1 |\n", out.getvalue())
+
 
 def perf_binary():
     """horizon-perf as built by `cargo build -p horizon-perf`, or None."""

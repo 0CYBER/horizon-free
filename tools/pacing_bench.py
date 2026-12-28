@@ -595,9 +595,9 @@ def compare(labels):
                     continue
                 cells = []
                 for key, _ in COLUMNS:
-                    values = sorted(e.get(key, 0) for e in entries)
-                    # `statistics.median` averages the two middle runs of an even set; the upper one is not the median.
-                    cells.append(f"{statistics.median(values):g}")
+                    # A median must cover all n runs listed in this row.
+                    values = [entry.get(key) for entry in entries]
+                    cells.append("N/A" if None in values else f"{statistics.median(values):g}")
                 print(f"| {label} | {len(entries)} | " + " | ".join(cells) + " |")
 
 
