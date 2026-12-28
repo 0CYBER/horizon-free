@@ -34,7 +34,7 @@ impl Recovery {
         Self::read(&instance.id, tag, &record, named).filter(|r| published(&r.base))
     }
 
-    fn read(
+    pub(super) fn read(
         instance: &str,
         tag: &str,
         record: &serde_json::Value,

@@ -232,22 +232,19 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
         .filter(|(id, v)| matches!(v, fit::Verdict::Untested { .. }) && !ids.contains(id))
         .map(|(id, _)| id.clone())
         .collect();
-    let trials = untested
-        .iter()
-        .filter(|id| {
-            found.iter().any(|b| {
-                &b.manifest.id == *id
-                    && (!b.native().mixin.is_empty()
-                        || !b.native().module.is_empty()
-                        || !b.native().bridge.is_empty())
-            })
+    let trials = untested.iter().filter(|id| {
+        found.iter().any(|b| {
+            &b.manifest.id == *id
+                && (!b.native().mixin.is_empty()
+                    || !b.native().module.is_empty()
+                    || !b.native().bridge.is_empty())
         })
-        .cloned();
-    // A check without a plan cannot promise the trial backups at the switch.
+    });
+    // Without a plan the switch can't check which mods the build only tries.
     for id in trials {
         if !plan
             .as_ref()
-            .is_some_and(|p| p.mods.trials.iter().any(|(m, _)| m == &id))
+            .is_some_and(|p| p.mods.trials.iter().any(|(m, _)| m == id))
         {
             return Err(Failed::Other(
                 notes
@@ -256,7 +253,6 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
                     .unwrap_or_else(|| crate::held_update::changed().into()),
             ));
         }
-        ids.push(id);
     }
     let all = crate::worlds::list(home);
     let at_stake = crate::worlds::saved_with(&all, &ids);

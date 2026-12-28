@@ -312,15 +312,8 @@ impl Launcher {
                 t.muted,
             ));
         }
-        if !worlds.is_empty() {
-            notes = notes.child(note(
-                if check.is_some_and(|c| !c.mods.trials.is_empty()) {
-                    native_mods::fit::trial_worlds(&held_update::world_names(worlds))
-                } else {
-                    native_mods::fit::update_worlds(&held_update::world_names(worlds))
-                },
-                t.warn,
-            ));
+        if let Some(check) = check.filter(|c| !c.worlds.is_empty()) {
+            notes = notes.child(note(held_update::worlds_text(check), t.warn));
         }
         notes = notes.child(note(
             tr("If you stay, you can update later from Home.").into(),
@@ -619,7 +612,7 @@ fn hollow_hills() -> horizon_launcher::worlds::World {
         version: None,
         size: 0,
         icon: None,
-        mods: Vec::new(),
+        mods: vec!["deep-caves".into(), "lanterns".into()],
     }
 }
 

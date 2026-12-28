@@ -2187,7 +2187,6 @@
   "The patch location in the game function {name} changed.": "The patch location in the game function {name} changed.",
   "The signature of the game function {name} changed.": "The signature of the game function {name} changed.",
   "This mod can no longer add its module to {name}.": "This mod can no longer add its module to {name}.",
-  "These worlds use mods that the build may leave out. Opening a world without them can permanently remove their blocks and items. Back up first: {worlds}.": "These worlds use mods that the build may leave out. Opening a world without them can permanently remove their blocks and items. Back up first: {worlds}.",
   "Made for {made_for}. It may need an update for this game: the build tries it, and leaves it out if that fails.": "Made for {made_for}. It may need an update for this game: the build tries it, and leaves it out if that fails.",
   "{mod} may need an update: the build tries it, and switches it off if that fails.": "{mod} may need an update: the build tries it, and switches it off if that fails.",
   "Installs {version}, the newest version that may work with this game": "Installs {version}, the newest version that may work with this game",
