@@ -70,6 +70,73 @@ class StructKindFixtures(unittest.TestCase):
         self.assertEqual(found['B'][:2], [False, True])
         self.assertEqual(found['C'], [False, False, True])
 
+    def test_conditional_cfg_attr_does_not_hide_a_struct(self):
+        found = kinds('#[cfg_attr(feature = "x", non_exhaustive)] pub struct A { pub x: u8 }\n'
+                      '#[cfg_attr(feature = "x", derive(Default))] pub struct B { pub x: u8 }\n'
+                      '#[cfg_attr(test, non_exhaustive)] pub struct C { pub x: u8 }\n'
+                      '#[cfg_attr(all(), cfg_attr(feature = "x", derive(Default)))]'
+                      ' pub struct D { pub x: u8 }\n'
+                      '#[cfg_attr(feature = "x), non_exhaustive", derive(Default))]'
+                      ' pub struct E { pub x: u8 }\n'
+                      '#[cfg_attr(feature = "x", non_exhaustive)] #[derive(Default)]'
+                      ' pub struct F { pub x: u8 }')
+        for name in 'ABCDE':
+            self.assertEqual(found[name], [False, False, True], name)
+        self.assertEqual(found['F'], [False, True, True])
+
+    def test_unconditional_cfg_attr_still_counts(self):
+        found = kinds('#[cfg_attr(all(), non_exhaustive)] pub struct A { pub x: u8 }\n'
+                      '#[cfg_attr(true, derive(Default))] pub struct B { pub x: u8 }\n'
+                      '#[cfg_attr(not(false), derive(Clone, Default))] pub struct C { pub x: u8 }\n'
+                      '#[cfg_attr(all(), derive(Default), non_exhaustive)] pub struct D { pub x: u8 }')
+        self.assertEqual(found['A'][:2], [True, False])
+        self.assertEqual(found['B'][:2], [False, True])
+        self.assertEqual(found['C'][:2], [False, True])
+        self.assertEqual(found['D'][:2], [True, True])
+
+    def test_conditional_doc_hidden_does_not_exempt_platform_plumbing(self):
+        marker = '// hidden: platform-owned instrumentation plumbing, not a mod authoring surface.\n'
+        source = (marker + '#[cfg_attr(feature = "x", doc(hidden))]\n'
+                  'pub struct Conditional { pub x: u8 }\n'
+                  + marker + '#[cfg_attr(all(), doc(hidden))]\n'
+                  'pub struct Unconditional { pub callback: fn() }\n')
+        self.assertEqual(set(kinds(source, 'crates/horizon-mod-vocab/src/dispatch_scope.rs')),
+                         {'Conditional'})
+
+    def test_shifts_and_comparisons_in_array_lengths_do_not_hide_fields(self):
+        found = kinds('pub struct A { pub x: [u8; 1 << 4], y: u8 }\n'
+                      'pub struct B { pub x: [u8; 16 >> 2], y: u8 }\n'
+                      'pub struct C { pub x: Foo<{ 1 < 2 }>, y: u8 }\n'
+                      'pub struct D { pub x: Vec<[u8; 1 << 4]>, y: u8 }\n'
+                      'pub struct E { pub x: [u8; 1 << 4], pub y: HashMap<u8, u8> }')
+        for name in 'ABCD':
+            self.assertEqual(found[name][2], False, name)
+        self.assertEqual(found['E'][2], True)
+
+    def test_parenthesized_comparisons_do_not_hide_fields(self):
+        found = kinds('pub struct A { pub x: m!(1 < 2), y: u8 }\n'
+                      'pub struct B { pub x: m!(1 < 2), pub y: u8 }\n'
+                      'pub struct C { pub x: HashMap<u8, u8>, y: u8 }\n'
+                      'pub struct D { pub x: HashMap<u8, u8>, pub y: u8 }')
+        self.assertEqual(found['A'][2], False)
+        self.assertEqual(found['B'][2], True)
+        self.assertEqual(found['C'][2], False)
+        self.assertEqual(found['D'][2], True)
+
+    def test_raw_attribute_names_classify_like_ordinary_spellings(self):
+        found = kinds('#[r#non_exhaustive] pub struct A { pub x: u8 }\n'
+                      '#[r#derive(Default)] pub struct B { pub x: u8 }\n'
+                      '#[cfg_attr(all(), r#non_exhaustive)] pub struct C { pub x: u8 }\n'
+                      '#[cfg_attr(all(), r#derive(Default))] pub struct D { pub x: u8 }\n'
+                      '#[r#cfg_attr(all(), non_exhaustive)] pub struct E { pub x: u8 }\n'
+                      '#[cfg_attr(feature = "x", r#non_exhaustive)] pub struct F { pub x: u8 }')
+        self.assertEqual(found['A'][:2], [True, False])
+        self.assertEqual(found['B'][:2], [False, True])
+        self.assertEqual(found['C'][:2], [True, False])
+        self.assertEqual(found['D'][:2], [False, True])
+        self.assertEqual(found['E'][:2], [True, False])
+        self.assertEqual(found['F'], [False, False, True])
+
     def test_generic_and_lifetime_structs_are_read(self):
         found = kinds("pub struct A<'a, T: Into<u8>> where T: Clone { pub x: &'a T }")
         self.assertEqual(found['A'], [False, False, True])
