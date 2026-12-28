@@ -20,6 +20,21 @@ def kinds(source, file=""):
 
 
 class StructKindFixtures(unittest.TestCase):
+    def test_raw_names_match_public_fields_defaults_and_constructors(self):
+        source = '''
+mod r#items {
+    pub struct r#Type { pub x: u8 }
+    pub struct Fields { pub r#type: u8, pub x: u8 }
+    pub struct r#for { pub r#pub: u8 }
+    impl Default for r#Type { fn default() -> Self { Self { x: 0 } } }
+    impl r#for { pub fn r#new() -> r#for { todo!() } }
+}
+'''
+        self.assertEqual(kinds(source), {name: [False, False, True] for name in ('Type', 'Fields', 'for')})
+        defaults, constructors = defaults_and_constructors(source)
+        self.assertEqual(defaults, {('', ('items', 'Type'))})
+        self.assertEqual(constructors, {('', ('items', 'for'))})
+
     def test_a_struct_of_public_fields_is_built_by_literal(self):
         self.assertEqual(kinds('pub struct A { pub x: u8, pub y: Vec<(u8, u8)> }'),
                          {'A': [False, False, True]})

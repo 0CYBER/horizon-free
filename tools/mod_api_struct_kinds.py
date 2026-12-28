@@ -44,12 +44,15 @@ PLATFORM_SOCKET_FILES = frozenset(
 
 
 def _tokens(source):
-    # Preserve offsets while making arrows indivisible for angle-depth scans.
-    pairs = list(code_tokens(source))
+    # Keep raw names indivisible, but strip r# only in name positions so an
+    # inherent impl for r#for doesn't look like a trait impl.
     out = []
-    for token, offset in pairs:
+    for token, offset in code_tokens(source):
         if token == '>' and out and out[-1][0] == '-':
             out[-1] = ('->', out[-1][1])
+        elif (len(out) >= 2 and out[-1][0] == '#' and out[-2] == ('r', offset - 2)
+              and token.isidentifier()):
+            out[-2:] = [('r#' + token, offset - 2)]
         else:
             out.append((token, offset))
     return out
@@ -74,7 +77,7 @@ def _modules(ts, file=""):
     scopes = {}
     for i in range(len(ts) - 2):
         if ts[i] == 'mod' and ts[i + 2] == '{':
-            scopes[i + 2] = ts[i + 1]
+            scopes[i + 2] = ts[i + 1].removeprefix('r#')
     stack, module, result = [], _file_module(file), []
     for i, token in enumerate(ts):
         result.append(module)
@@ -153,25 +156,6 @@ def _cfg_truth(condition):
     return None
 
 
-def _normalize_raw_idents(item):
-    """Collapse raw-identifier spellings (`r#derive`) the tokenizer split apart.
-
-    `#[r#non_exhaustive]` and `#[r#derive(Default)]` are the same attributes
-    as the ordinary spellings, including nested inside `cfg_attr(...)`, so
-    classification must not depend on the `r#` prefix.
-    """
-    out, i = [], 0
-    while i < len(item):
-        if item[i:i + 2] == ['r', '#'] and i + 2 < len(item) \
-                and re.match(r'^[A-Za-z_]\w*$', item[i + 2]):
-            out.append(item[i + 2])
-            i += 3
-        else:
-            out.append(item[i])
-            i += 1
-    return out
-
-
 def _collect_attribute(item, out):
     """Append an attribute item, expanding only unconditional `cfg_attr(...)`.
 
@@ -180,7 +164,6 @@ def _collect_attribute(item, out):
     not trivially true is dropped (the census-safe direction). Nested
     `cfg_attr` is reached only through a trivially-true outer condition.
     """
-    item = _normalize_raw_idents(item)
     if item[:2] == ['cfg_attr', '('] and item[-1:] == [')'] \
             and _skip_group(item, 1, '(', ')') == len(item):
         parts = _split_top_level(item[2:-1])
@@ -200,7 +183,7 @@ def _effective_attributes(attrs):
             i += 1
             continue
         end = _skip_group(attrs, i + 1, '[', ']')
-        _collect_attribute(attrs[i + 2:end - 1], out)
+        _collect_attribute([t.removeprefix('r#') for t in attrs[i + 2:end - 1]], out)
         i = end
     return out
 
@@ -267,7 +250,7 @@ def structs(source, file=""):
         if ts[i] != 'pub' or ts[i + 1] != 'struct' or ('__private', 'built') == modules[i][:2] or any(
                 modules[i][k:k + 2] == ('__private', 'built') for k in range(len(modules[i]) - 1)):
             continue
-        name = ts[i + 2]
+        name = ts[i + 2].removeprefix('r#')
         if not re.match(r'^[A-Za-z_]\w*$', name):
             continue  # a macro template, not a declaration
         attrs = _effective_attributes(_attributes(ts, i))
@@ -314,6 +297,12 @@ def _has_receiver(params):
     return not following or following[0] == ',' or (following[0] == ':' and following != [':', ':'])
 
 
+def _type_path(tokens):
+    """Module and type names before the impl target's generic arguments."""
+    path = tokens[:tokens.index('<')] if '<' in tokens else tokens
+    return tuple(t.removeprefix('r#') for t in path if t != ':')
+
+
 def defaults_and_constructors(source, file=""):
     """Names with a hand-written `Default` impl, and names with a constructor
     (a public function without a `self` receiver that returns `Self` or the type)."""
@@ -332,14 +321,12 @@ def defaults_and_constructors(source, file=""):
             j += 1
         if 'for' in head:
             trait, target = head[:head.index('for')], head[head.index('for') + 1:]
-            if trait and trait[-1] == 'Default' and target:
-                path = target[:target.index('<')] if '<' in target else target
-                defaults.add((file, modules[i] + tuple(t for t in path if t != ':' )))
+            if trait and trait[-1].removeprefix('r#') == 'Default' and target:
+                defaults.add((file, modules[i] + _type_path(target)))
             continue
-        if not head:
+        path = _type_path(head)
+        if not path:
             continue
-        path = head[:head.index('<')] if '<' in head else head
-        path = tuple(t for t in path if t != ':')
         name = path[-1]
         key = (file, modules[i] + path)
         end = _skip_group(ts, j, '{', '}')
@@ -365,7 +352,7 @@ def defaults_and_constructors(source, file=""):
             if m < len(body) and body[m] == '->':
                 m += 1
                 while m < len(body) and body[m] not in ('{', 'where', ';'):
-                    ret.append(body[m])
+                    ret.append(body[m].removeprefix('r#'))
                     m += 1
             for value in (['Self'], [name]):
                 if (ret == value or ret == ['Option', '<'] + value + ['>']
