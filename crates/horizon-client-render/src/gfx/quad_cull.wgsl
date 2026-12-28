@@ -46,11 +46,13 @@ const PATTERN_WORDS: u32 = 768u;
 
 var<workgroup> chunk_at: u32;
 var<workgroup> chunk: Chunk;
-// Per lane (which takes the quads 4 lane to 4 lane + 3): those it keeps, a bit each, and the
-// quads the lanes before it keep.
+// Each of four rows has 64 consecutive quads, one per lane. Use a byte per
+// row so one add advances all four counts. None can exceed 64.
 var<workgroup> keep: array<u32, 64>;
 var<workgroup> before_lane: array<u32, 64>;
+var<workgroup> group_prefix: array<u32, 8>;
 var<workgroup> write_at: u32;
+var<workgroup> row_bases: u32;
 var<workgroup> to_test: u32;
 
 // The bit of the quad whose first corner is `vertex`: the 12-byte unit of the page where
@@ -84,31 +86,37 @@ fn mark_seen(key: u32, seen: bool) {
 fn quad_corners(vertex: u32, origin: vec3<f32>) -> array<vec3<f32>, 4> {
     var p: array<vec3<f32>, 4>;
     if vertex < PACKED_BASE {
-        for (var k = 0u; k < 4u; k++) {
-            p[k] = bitcast<vec3<f32>>(arena_vertex(vertex + k).p);
-        }
+        p[0] = bitcast<vec3<f32>>(arena_vertex(vertex + 0u).p);
+        p[1] = bitcast<vec3<f32>>(arena_vertex(vertex + 1u).p);
+        p[2] = bitcast<vec3<f32>>(arena_vertex(vertex + 2u).p);
+        p[3] = bitcast<vec3<f32>>(arena_vertex(vertex + 3u).p);
         return p;
     }
     if vertex >= NARROW_BASE {
         // A 12-byte record of its own is a whole cube face, placed by its orientation
         // alone (`narrow_record`, without the palettes it names).
-        let w = arena_three(3u * ((vertex - NARROW_BASE) >> 2u));
-        if (w.z & 0x80000000u) == 0u {
-            let z = ((w.y >> 12u) & 0xfffu) | ((w.z & 0x3ffffu) << 12u);
-            for (var k = 0u; k < 4u; k++) {
-                p[k] = bitcast<vec3<f32>>(packed_corner(vec3(0u), vec3(0u, 0u, z), k).p);
-            }
+        let flags = arena_three(3u * ((vertex - NARROW_BASE) >> 2u)).z;
+        if (flags & 0x80000000u) == 0u {
+            let z = (flags & 0x3ffffu) << 12u;
+            p[0] = bitcast<vec3<f32>>(packed_corner(vec3(0u), vec3(0u, 0u, z), 0u).p);
+            p[1] = bitcast<vec3<f32>>(packed_corner(vec3(0u), vec3(0u, 0u, z), 1u).p);
+            p[2] = bitcast<vec3<f32>>(packed_corner(vec3(0u), vec3(0u, 0u, z), 2u).p);
+            p[3] = bitcast<vec3<f32>>(packed_corner(vec3(0u), vec3(0u, 0u, z), 3u).p);
             return p;
         }
     }
     let q = vertex_record(vertex);
     let full = (q.hi.z & 0x80000000u) != 0u;
-    for (var k = 0u; k < 4u; k++) {
-        if full {
-            p[k] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, k).p);
-        } else {
-            p[k] = corner_position(packed_corner(q.lo, q.hi, k), origin);
-        }
+    if full {
+        p[0] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, 0u).p);
+        p[1] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, 1u).p);
+        p[2] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, 2u).p);
+        p[3] = bitcast<vec3<f32>>(full_corner(q.slot, q.lo, q.hi, 3u).p);
+    } else {
+        p[0] = corner_position(packed_corner(q.lo, q.hi, 0u), origin);
+        p[1] = corner_position(packed_corner(q.lo, q.hi, 1u), origin);
+        p[2] = corner_position(packed_corner(q.lo, q.hi, 2u), origin);
+        p[3] = corner_position(packed_corner(q.lo, q.hi, 3u), origin);
     }
     return p;
 }
@@ -240,7 +248,7 @@ fn cull_chunk(group: u32, lane: u32, second: bool) {
     let whole = second && !in_phase2 && phase1_whole(run.first + group, count);
     var mine = 0u;
     for (var n = 0u; n < 4u; n++) {
-        let i = lane * 4u + n;
+        let i = lane + n * 64u;
         if i >= count {
             break;
         }
@@ -257,17 +265,33 @@ fn cull_chunk(group: u32, lane: u32, second: bool) {
             emit = now && !whole && (in_phase2 || !before);
         }
         if emit {
-            mine |= 1u << n;
+            mine |= 1u << (n * 8u);
         }
     }
+    // Sum groups of eight lanes in parallel, retaining the prefix within
+    // each group. This ordering does not depend on the device's subgroup size.
     keep[lane] = mine;
+    workgroupBarrier();
+    if lane < 8u {
+        var sum = 0u;
+        for (var i = lane * 8u; i < lane * 8u + 8u; i++) {
+            before_lane[i] = sum;
+            sum += keep[i];
+        }
+        group_prefix[lane] = sum;
+    }
     workgroupBarrier();
     if lane == 0u {
         var total = 0u;
-        for (var i = 0u; i < 64u; i++) {
-            before_lane[i] = total;
-            total += countOneBits(keep[i]);
+        for (var i = 0u; i < 8u; i++) {
+            let count_kept = group_prefix[i];
+            group_prefix[i] = total;
+            total += count_kept;
         }
+        // From the four row counts [a, b, c, d], form their starting
+        // offsets [0, a, a+b, a+b+c]. Even the last fits in a byte.
+        row_bases = total * 0x01010100u;
+        total = (row_bases >> 24u) + (total >> 24u);
         write_at = 0u;
         if total == 0u {
             write_draw(second, 0u, 0u);
@@ -286,16 +310,17 @@ fn cull_chunk(group: u32, lane: u32, second: bool) {
     if start == 0u {
         return;
     }
-    var to = start + before_lane[lane] * 3u;
+    // A quad's index in the output is at most 255, with no carry between bytes.
+    let offsets = row_bases + group_prefix[lane >> 3u] + before_lane[lane];
     for (var n = 0u; n < 4u; n++) {
-        if (mine & (1u << n)) == 0u {
+        if (mine & (1u << (n * 8u))) == 0u {
             continue;
         }
-        let v = (lane * 4u + n) * 4u;
+        let to = start + ((offsets >> (n * 8u)) & 255u) * 3u;
+        let v = (lane + n * 64u) * 4u;
         index_out[to] = v | ((v + 1u) << 16u);
         index_out[to + 1u] = (v + 2u) | ((v + 2u) << 16u);
         index_out[to + 2u] = (v + 3u) | (v << 16u);
-        to += 3u;
     }
 }
 
