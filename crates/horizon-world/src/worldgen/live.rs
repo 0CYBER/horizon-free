@@ -106,12 +106,9 @@ impl LiveFeatures {
             return Ok(None);
         };
         let registry = data.registry();
-        let mut feature_tags = TagDefinitions::default();
-        for (name, json) in &resources.feature_tags {
-            feature_tags.apply_json(name, "vanilla", json)?;
-        }
+        let placed_tags = resources.placed_tag_definitions()?;
         let catalog =
-            FeatureCatalog::from_resources(&resources.features, &resources.placed, &feature_tags)?;
+            FeatureCatalog::from_resources(&resources.features, &resources.placed, &placed_tags)?;
         let biomes = Arc::new(BiomePredicateBindings::new(
             &data
                 .biome_names()
@@ -149,20 +146,35 @@ impl LiveFeatures {
                     )?,
                 )?;
         }
-        // Configured-feature tag membership (feature_tags names configured features).
-        let mut bone_meal_tag = BTreeSet::new();
-        if let Some(json) = resources
-            .feature_tags
-            .get("minecraft:can_spawn_from_bone_meal")
-        {
-            let value: Value = serde_json::from_str(json)?;
-            for entry in value["values"].as_array().into_iter().flatten() {
-                if let Some(name) = entry.as_str() {
-                    bone_meal_tag.insert(super::tags::identifier(name)?);
-                }
-            }
+        // Configured-feature tag membership, merging vanilla and data pack layers with
+        // replace/nested-tag semantics.
+        let mut configured_tags = resources
+            .feature_tag_definitions()?
+            .build(|name, _| {
+                resources
+                    .features
+                    .contains_key(name)
+                    .then(|| name.to_owned())
+            })
+            .map_err(|e| resource(format!("feature tags: {e:?}")))?;
+        const BONE_MEAL: &str = "minecraft:can_spawn_from_bone_meal";
+        if let Some(missing) = configured_tags.missing.get(BONE_MEAL) {
+            let missing: Vec<_> = missing
+                .iter()
+                .map(|entry| format!("{} ({})", entry.entry.display(), entry.source))
+                .collect();
+            log::error!(
+                "Couldn't load tag {BONE_MEAL} as it is missing following references: {}",
+                missing.join(", ")
+            );
         }
-        let placed_tags = feature_tags
+        let bone_meal_tag: BTreeSet<String> = configured_tags
+            .tags
+            .remove(BONE_MEAL)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let placed_tags = placed_tags
             .build(|name, _| resources.placed.contains_key(name).then(|| name.to_owned()))
             .map_err(|e| resource(format!("feature tags: {e:?}")))?
             .tags;
@@ -288,6 +300,9 @@ impl LiveFeatures {
             if let Some(resources) = &self.data.feature_resources {
                 for (name, json) in &resources.feature_tags {
                     let _ = definitions.apply_json(name, "live features", json);
+                }
+                for (name, pack, json) in &resources.feature_tag_layers {
+                    let _ = definitions.apply_json(name, pack, json);
                 }
             }
             definitions

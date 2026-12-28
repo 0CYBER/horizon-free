@@ -332,6 +332,45 @@ fn a_world_pack_filter_hides_a_shared_block_tag_from_the_generator() {
     );
 }
 
+/// A pack's filter hides the game's own feature tag, and the pack's own file for it stays.
+#[test]
+fn a_world_pack_filter_hides_a_prepared_feature_tag() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("root");
+    write(
+        &root,
+        "worldgen/feature_tags.json",
+        r#"{"minecraft:can_spawn_from_bone_meal":"{}","minecraft:kept":"{}"}"#,
+    );
+    let pack = scratch.path().join("pack");
+    write(
+        &pack,
+        "pack.mcmeta",
+        r#"{"pack":{"description":"","min_format":107,"max_format":107},"filter":{"block":[{"namespace":"minecraft","path":"tags/worldgen/feature/can_spawn_from_bone_meal\\.json"}]}}"#,
+    );
+    write(
+        &pack,
+        "data/minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json",
+        r#"{"values":["pack:flower"]}"#,
+    );
+    let pack = DataPack::from_source("file/pack".into(), ResourceSource::directory(pack));
+    let (o, _) = worldgen_overrides_in(&root, &[&pack], |_| true);
+    let bundle = std::fs::read(root.join("worldgen/feature_tags.json")).unwrap();
+    let left = o.apply(
+        overrides::FEATURE_TAGS,
+        serde_json::from_slice(&bundle).unwrap(),
+    );
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["minecraft:kept"]);
+    assert_eq!(
+        o.tags(overrides::FEATURE_TAGS).collect::<Vec<_>>(),
+        [(
+            "minecraft:can_spawn_from_bone_meal",
+            "file/pack",
+            r#"{"values":["pack:flower"]}"#
+        )]
+    );
+}
+
 /// A level that a mod registers in code keeps its generator and type when the mod also carries
 /// files for it: worlds were saved with the code's terrain.
 #[test]

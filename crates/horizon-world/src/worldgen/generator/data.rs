@@ -6,10 +6,40 @@ pub(in crate::worldgen) struct FeatureResources {
     pub(in crate::worldgen) features: BTreeMap<String, String>,
     pub(in crate::worldgen) placed: BTreeMap<String, String>,
     pub(in crate::worldgen) feature_tags: BTreeMap<String, String>,
+    /// Data pack tag files (`tags/worldgen/feature`) layered over `feature_tags` in pack order.
+    /// They tag configured features only: placed features have a registry, and tags, of their own.
+    pub(in crate::worldgen) feature_tag_layers: Vec<(String, String, String)>,
     pub(in crate::worldgen) fluid_tags: BTreeMap<String, Vec<String>>,
     pub(in crate::worldgen) state_providers: BTreeMap<String, String>,
     /// Block properties, support, collision and survival for placement checks.
     pub(in crate::worldgen) blocks: Option<super::super::generator_blocks::BlockBehavior>,
+}
+
+impl FeatureResources {
+    /// The tags placed features are looked up in: the prepared `feature_tags`, without the data
+    /// packs' configured feature tags.
+    pub(in crate::worldgen) fn placed_tag_definitions(
+        &self,
+    ) -> Result<TagDefinitions, DecodeError> {
+        let mut definitions = TagDefinitions::default();
+        for (name, json) in &self.feature_tags {
+            definitions.apply_json(name, "vanilla", json)?;
+        }
+        Ok(definitions)
+    }
+    /// The configured feature tags: the prepared `feature_tags` with data pack
+    /// `tags/worldgen/feature` layers applied in pack order.
+    pub(in crate::worldgen) fn feature_tag_definitions(
+        &self,
+    ) -> Result<TagDefinitions, DecodeError> {
+        let mut definitions = self.placed_tag_definitions()?;
+        for (name, pack, json) in &self.feature_tag_layers {
+            // A file that does not decode still leaves its tag there, empty, for the tags naming
+            // it, as in `build_tags`; the load has already warned about it.
+            let _ = definitions.apply_json(name, pack, json);
+        }
+        Ok(definitions)
+    }
 }
 
 /// Raw structure, structure-set and template-pool resources.
@@ -415,15 +445,26 @@ impl GeneratorData {
             read_optional_bundle(dir, ov, "features")?,
             read_optional_bundle(dir, ov, "placed_features")?,
         ) {
-            (Some(features), Some(placed)) => Some(FeatureResources {
-                features,
-                placed,
-                feature_tags: read_optional_bundle(dir, ov, "feature_tags")?.unwrap_or_default(),
-                blocks: joined(blocks)?,
-                fluid_tags,
-                state_providers: read_optional_bundle(dir, ov, "state_providers")?
-                    .unwrap_or_default(),
-            }),
+            (Some(features), Some(placed)) => {
+                let mut feature_tag_layers = Vec::new();
+                for (id, pack, json) in ov.tags("feature_tags") {
+                    if let Err(e) = TagDefinitions::default().apply_json(id, pack, json) {
+                        warnings.push(format!("feature_tags: pack {pack} tag {id} skipped: {e}"));
+                    }
+                    feature_tag_layers.push((id.to_owned(), pack.to_owned(), json.to_owned()));
+                }
+                Some(FeatureResources {
+                    features,
+                    placed,
+                    feature_tags: read_optional_bundle(dir, ov, "feature_tags")?
+                        .unwrap_or_default(),
+                    feature_tag_layers,
+                    blocks: joined(blocks)?,
+                    fluid_tags,
+                    state_providers: read_optional_bundle(dir, ov, "state_providers")?
+                        .unwrap_or_default(),
+                })
+            }
             _ => None,
         };
         let structures = joined(structures)?;

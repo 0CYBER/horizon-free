@@ -45,6 +45,10 @@ pub const MOD_TERRAIN: [&str; 5] = [
     "block_tags",
 ];
 
+/// The prepared bundle of `tags/worldgen/feature`. A pack's filter hides the game's own tags in it
+/// too, as `FallbackResourceManager.listResourceStacks` leaves out the filtered lower layers.
+pub const FEATURE_TAGS: &str = "feature_tags";
+
 /// The content root's file for what the content mods give `bundle`, one of
 /// those no prepared bundle holds (`DIMENSIONS`, `DIMENSION_TYPES`,
 /// `MULTI_NOISE_PARAMETER_LISTS`).
@@ -83,11 +87,12 @@ const KINDS: [(&str, &str); 19] = [
     (WORLD_PRESET_FOLDER, WORLD_PRESETS),
 ];
 /// Tag folders the chunk generator reads, and the tag bundle each joins.
-const TAG_KINDS: [(&str, &str); 6] = [
+const TAG_KINDS: [(&str, &str); 7] = [
     ("tags/block", "block_tags"),
     ("tags/fluid", "fluid_tags"),
     ("tags/worldgen/biome", "biome_tags"),
     ("tags/worldgen/carver", "carver_tags"),
+    ("tags/worldgen/feature", FEATURE_TAGS),
     ("tags/worldgen/world_preset", WORLD_PRESET_TAGS),
     (
         "tags/worldgen/flat_level_generator_preset",
@@ -357,7 +362,8 @@ impl WorldgenOverrides {
         }
     }
     /// Hides what `filter` blocks of the terrain content mods added to the
-    /// prepared `bundle` (one of `MOD_TERRAIN`), whose entries are `ids`.
+    /// prepared `bundle` (one of `MOD_TERRAIN`), whose entries are `ids`. Of
+    /// `FEATURE_TAGS` it hides the game's own entries too.
     pub fn hide_mod_terrain<'a>(
         &mut self,
         filter: &crate::pack_filter::PackFilter,
@@ -369,7 +375,10 @@ impl WorldgenOverrides {
             return;
         };
         let hidden: Vec<String> = ids
-            .filter(|id| !id.starts_with("minecraft:") && filter.hides_resource(kind, id, ".json"))
+            .filter(|id| {
+                (bundle == FEATURE_TAGS || !id.starts_with("minecraft:"))
+                    && filter.hides_resource(kind, id, ".json")
+            })
             .cloned()
             .collect();
         if !hidden.is_empty() {
@@ -1394,6 +1403,47 @@ mod level_facts_tests {
         assert_eq!(
             o.tags("biome_tags").collect::<Vec<_>>(),
             [("test:kept", "file/a", "{}")]
+        );
+    }
+
+    #[test]
+    fn feature_tags_are_loaded_and_filtered_from_data_packs() {
+        let mut o = WorldgenOverrides::default();
+        assert_eq!(
+            o.add_file(
+                "file/a",
+                "data/minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json",
+                || Some(r#"{"replace":false,"values":["demo:wildflower"]}"#.into()),
+            ),
+            PackFile::Read
+        );
+        assert_eq!(
+            o.add_file(
+                "file/a",
+                "data/demo/tags/worldgen/feature/hidden.json",
+                || Some(r#"{"values":["demo:wildflower"]}"#.into()),
+            ),
+            PackFile::Read
+        );
+        let filter = crate::pack_filter::PackFilter::from_meta(
+            "file/b",
+            &serde_json::json!({
+                "filter": {
+                    "block": [
+                        {"namespace": "^demo$", "path": "^tags/worldgen/feature/hidden\\.json$"}
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+        o.hide_lower(&filter);
+        assert_eq!(
+            o.tags("feature_tags").collect::<Vec<_>>(),
+            [(
+                "minecraft:can_spawn_from_bone_meal",
+                "file/a",
+                r#"{"replace":false,"values":["demo:wildflower"]}"#,
+            )]
         );
     }
 }

@@ -1946,7 +1946,10 @@ pub fn worldgen_overrides_in(
         layered_worldgen(overrides::mod_dimensions(), &content, packs, biomes);
     let filters: Vec<PackFilter> = packs.iter().filter_map(|pack| pack.filter()).collect();
     if !filters.is_empty() {
-        for bundle in overrides::MOD_TERRAIN {
+        for bundle in overrides::MOD_TERRAIN
+            .into_iter()
+            .chain([overrides::FEATURE_TAGS])
+        {
             // The generator reports a bundle it can't read.
             let entries: BTreeMap<String, String> =
                 std::fs::read(resources.join(format!("worldgen/{bundle}.json")))

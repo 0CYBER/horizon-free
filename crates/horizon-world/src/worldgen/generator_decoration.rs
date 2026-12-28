@@ -23,7 +23,6 @@ use super::{
         DecorateStats, GenBlockStates, GeneratorData, GeneratorError, ProtoChunk, WorkerState,
     },
     placement::{FeaturePlacer, LayerBlock, PlacementContext, PlacementQueryError},
-    tags::TagDefinitions,
     terrain::PreLightChunkStage,
     write_zone::GenerationWriteZone,
 };
@@ -181,10 +180,7 @@ impl Decoration {
             return Ok(None);
         };
         let registry = data.registry();
-        let mut feature_tags = TagDefinitions::default();
-        for (name, json) in &resources.feature_tags {
-            feature_tags.apply_json(name, "vanilla", json)?;
-        }
+        let feature_tags = resources.placed_tag_definitions()?;
         let catalog =
             FeatureCatalog::from_resources(&resources.features, &resources.placed, &feature_tags)?;
         let biomes = Arc::new(BiomePredicateBindings::new(
