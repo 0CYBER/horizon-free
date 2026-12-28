@@ -143,6 +143,8 @@ gpui = { package = "gpui-fast", version = "0.1.13", features = ["test-support"] 
 # 0.1.49 build counts bits without POPCNT under MSVC, and `horizon-threads`' heap-owner
 # report uses the vendored `mi_thread_id` export.
 [patch.crates-io]
+# Use an opaque visual on uncomposited X11 until gpui-fast-linux supports it (#30272).
+gpui-fast-linux = { git = "https://github.com/horizon-rust/gpui-fast.git", rev = "7d6482e88564f1feffbe600a37873a09daa716d3" }
 libmimalloc-sys = { path = "../third_party/libmimalloc-sys" }
 
 [profile.release]

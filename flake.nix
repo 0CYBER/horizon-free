@@ -37,6 +37,7 @@
             buildAndTestSubdir = "launcher";
             cargoLock = {
               lockFile = ./launcher/Cargo.lock;
+              outputHashes."gpui-fast-linux-0.1.15" = "sha256-xVFWyMcW8vorjZTVeX1QJcdI1dzKnVlycgAg2OsHxJk=";
             };
 
             nativeBuildInputs = with pkgs; [
