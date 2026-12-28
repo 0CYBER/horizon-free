@@ -30,6 +30,10 @@ impl CustomSky {
     /// The custom skies of the overlay at `root`. A layer whose texture does not decode is
     /// dropped with a warning.
     pub fn load(root: &ResourceSource) -> Self {
+        Self::load_with_budget(root, TEXEL_BUDGET)
+    }
+
+    fn load_with_budget(root: &ResourceSource, budget: u64) -> Self {
         let skies = Skies::scan(root);
         let mut out = Self::default();
         let mut texels = 0u64;
@@ -50,25 +54,50 @@ impl CustomSky {
                     continue;
                 }
                 let mut image = None;
-                match root
-                    .read(&layer.source)
-                    .map_err(Into::into)
-                    .and_then(|bytes| horizon_client_render::hud::decode_image_bytes(&bytes))
-                {
-                    Ok((width, height, rgba))
-                        if texels + u64::from(width) * u64::from(height) <= TEXEL_BUDGET =>
-                    {
-                        texels += u64::from(width) * u64::from(height);
-                        // Under MAX_LAYERS, so it fits.
-                        image = Some(out.images.len() as u16);
-                        out.images.push(Image {
-                            width,
-                            height,
-                            rgba,
-                        });
+                // The budget is checked from the PNG header, before the texture is read or
+                // decoded: a pack of distinct skyboxes far past it would otherwise decode
+                // every one only to drop it. A texture already loaded above still draws.
+                if texels == budget {
+                    log::warn!("{}: past the custom sky's texture budget", layer.source);
+                } else {
+                    match root.read_head(&layer.source, 24) {
+                        Ok(head)
+                            if horizon_client_render::hud::png_bytes_size(&head).is_some_and(
+                                |(width, height)| {
+                                    u64::from(width) * u64::from(height) > budget - texels
+                                },
+                            ) =>
+                        {
+                            log::warn!("{}: past the custom sky's texture budget", layer.source);
+                        }
+                        Ok(_) => {
+                            match root
+                                .read(&layer.source)
+                                .map_err(Into::into)
+                                .and_then(|bytes| {
+                                    horizon_client_render::hud::decode_image_bytes(&bytes)
+                                }) {
+                                Ok((width, height, rgba))
+                                    if u64::from(width) * u64::from(height) <= budget - texels =>
+                                {
+                                    texels += u64::from(width) * u64::from(height);
+                                    // Under MAX_LAYERS, so it fits.
+                                    image = Some(out.images.len() as u16);
+                                    out.images.push(Image {
+                                        width,
+                                        height,
+                                        rgba,
+                                    });
+                                }
+                                Ok(_) => log::warn!(
+                                    "{}: past the custom sky's texture budget",
+                                    layer.source
+                                ),
+                                Err(e) => log::warn!("{}: {e:#}", layer.source),
+                            }
+                        }
+                        Err(e) => log::warn!("{}: {e}", layer.source),
                     }
-                    Ok(_) => log::warn!("{}: past the custom sky's texture budget", layer.source),
-                    Err(e) => log::warn!("{}: {e:#}", layer.source),
                 }
                 images.insert(layer.source.clone(), image);
                 layers.extend(image.map(|image| (layer, image)));
@@ -312,5 +341,97 @@ mod tests {
         sky.draws(0, &c, 0.25, 0.0, &mut state, &mut out);
         let up = out[0].rotation.transform_vector3(Vec3::Y);
         assert!((up - Vec3::NEG_X).length() < 1e-5, "{up}");
+    }
+
+    /// The warnings `run` emits on this thread, as in the renderer's test log capture.
+    fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+        thread_local! {
+            static WARNINGS: std::cell::RefCell<Vec<String>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+        }
+        struct Logger;
+        impl log::Log for Logger {
+            fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+                true
+            }
+            fn log(&self, record: &log::Record<'_>) {
+                if record.level() == log::Level::Warn {
+                    WARNINGS.with(|lines| lines.borrow_mut().push(record.args().to_string()));
+                }
+            }
+            fn flush(&self) {}
+        }
+        static LOGGER: Logger = Logger;
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            log::set_logger(&LOGGER).expect("test log capture");
+            log::set_max_level(log::LevelFilter::Warn);
+        });
+        WARNINGS.with(|lines| lines.borrow_mut().clear());
+        let result = run();
+        (result, WARNINGS.with(|lines| lines.take()))
+    }
+
+    #[test]
+    fn textures_past_the_budget_are_left_out_without_decoding() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-custom-sky-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("assets/minecraft/optifine/sky/world0");
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = |width: u32, height: u32| {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer
+                .write_image_data(&[255, 0, 0, 255].repeat((width * height) as usize))
+                .unwrap();
+            writer.finish().unwrap();
+            bytes
+        };
+        // A PNG header claiming 20x20 and nothing after it: decoding it would fail, so a
+        // budget warning for it proves it was left out from the header alone.
+        let mut header_only = b"\x89PNG\r\n\x1a\n".to_vec();
+        header_only.extend_from_slice(&13u32.to_be_bytes());
+        header_only.extend_from_slice(b"IHDR");
+        header_only.extend_from_slice(&20u32.to_be_bytes());
+        header_only.extend_from_slice(&20u32.to_be_bytes());
+        for (name, properties, texture) in [
+            ("sky1", "", Some(png(6, 4))),
+            ("sky2", "", Some(header_only)),
+            ("sky3", "", Some(png(6, 4))),
+            ("sky4", "source=./sky3.png", None),
+            ("sky5", "", Some(png(1, 1))),
+            ("sky6", "source=./sky1.png", None),
+        ] {
+            std::fs::write(dir.join(format!("{name}.properties")), properties).unwrap();
+            if let Some(texture) = texture {
+                std::fs::write(dir.join(format!("{name}.png")), texture).unwrap();
+            }
+        }
+        // Two 6x4 textures fill the budget exactly: sky2 is past what is left when it is
+        // reached, sky5 comes after it is full, and the layers sharing a loaded texture
+        // (sky4, sky6) still draw.
+        let (sky, warnings) =
+            capture(|| CustomSky::load_with_budget(&ResourceSource::directory(root.clone()), 48));
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(
+            warnings,
+            [
+                "assets/minecraft/optifine/sky/world0/sky2.png: \
+                 past the custom sky's texture budget",
+                "assets/minecraft/optifine/sky/world0/sky5.png: \
+                 past the custom sky's texture budget",
+            ]
+        );
+        assert_eq!(sky.images.len(), 2);
+        let (mut state, mut out) = (State::default(), Vec::new());
+        sky.draws(0, &noon("minecraft:plains"), 0.0, 0.0, &mut state, &mut out);
+        assert_eq!(
+            out.iter().map(|draw| draw.image).collect::<Vec<_>>(),
+            [0, 1, 1, 0]
+        );
     }
 }
