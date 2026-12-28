@@ -2,6 +2,7 @@
 where the system has them (Linux CI), a temporary folder."""
 
 import ast
+import io
 import os
 from pathlib import Path
 import select
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import types
 import unittest
@@ -782,6 +784,154 @@ class CompileLockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 5)
         self.assertEqual(result.stdout, "  compile lock: not the self-hosted Mac: no turn taken\n")
 
+    def test_the_wrapper_refuses_an_unknown_role(self):
+        # A mistyped role runs nothing and exits 2, rather than compiling unlocked and reporting success.
+        marker = Path(self.temp.name, "ran")
+        with mock.patch.object(compile_lock.signal, "signal"), mock.patch("sys.stderr", new=io.StringIO()) as err:
+            status = compile_lock.main(["biuld", "--", sys.executable, "-c", f"open({str(marker)!r}, 'w')"])
+        self.assertEqual(status, 2)
+        self.assertIn("unknown role biuld", err.getvalue())
+        self.assertFalse(marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_a_signal_killed_command_reports_128_plus_the_signal(self):
+        with mock.patch.object(compile_lock.signal, "signal"):
+            for number in (signal.SIGTERM, signal.SIGKILL):
+                command = f"import os; os.kill(os.getpid(), {int(number)})"
+                self.assertEqual(compile_lock.main(["off", "--", sys.executable, "-c", command]), 128 + number)
+
+    def leader_with_child(self, ending, child_setup=""):
+        """A command that starts a child in its own process group, waits until the child has written its pid, then
+        ends as `ending` says. The child runs `child_setup` before writing its pid (ignoring SIGTERM, say), so
+        the pid file means the setup is done, then sleeps. Returns the command and the child's pid file."""
+        pid_file = Path(self.temp.name, "group-child.pid")
+        child = (f"import os, time; {child_setup}open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
+                 "time.sleep(60)")
+        leader = "\n".join(["import os, signal, subprocess, sys, time",
+                            f"subprocess.Popen([sys.executable, '-c', {child!r}])",
+                            f"pid_file = {str(pid_file)!r}",
+                            "while not (os.path.exists(pid_file) and open(pid_file).read()):",
+                            "    time.sleep(0.01)",
+                            ending])
+        return leader, pid_file
+
+    def spare_child(self, pid_file):
+        pid = int(pid_file.read_text())
+        self.addCleanup(lambda: process_gone(pid, 0.1) or os.kill(pid, signal.SIGKILL))
+        return pid
+
+    @needs_flock
+    def test_a_command_that_ends_badly_leaves_no_group_behind(self):
+        # The leader is killed with its child still running, as a crashed cargo leaves a rustc, and the child
+        # ignores SIGTERM, so ending the group takes the whole grace. A concurrent waiter must not be admitted
+        # while the child is still running: the turn stays held during cleanup, and is free only once the group
+        # is gone. (Releasing the turn before the cleanup would let the waiter in beside the child.)
+        leader, pid_file = self.leader_with_child(
+            "os.kill(os.getpid(), signal.SIGKILL)",
+            child_setup="import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); ")
+        script = textwrap.dedent("""
+            import sys
+            sys.path.insert(0, sys.argv[1])
+            from tools import compile_lock
+            compile_lock.GRACE = 5
+            sys.exit(compile_lock.main(sys.argv[2:]))
+        """)
+        started = time.monotonic()
+        wrapper = subprocess.Popen([sys.executable, "-c", script, str(ROOT), "build", "--",
+                                    sys.executable, "-c", leader],
+                                   env=dict(os.environ, HORIZON_COMPILE_LOCK_DIR=self.folder),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (wrapper.poll() is None and wrapper.kill(),
+                                 wrapper.stdout.close(), wrapper.stderr.close()))
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            time.sleep(0.1)
+        pid = self.spare_child(pid_file)
+        waiter = subprocess.Popen([sys.executable, "-c", HOLDER, str(ROOT), "pr", self.folder],
+                                  stdout=subprocess.PIPE, text=True, env=dict(os.environ, **MAC))
+        self.addCleanup(lambda: (waiter.poll() is None and waiter.kill(), waiter.wait(), waiter.stdout.close()))
+        time.sleep(1)  # cleanup is under way, well inside the grace, the child still running
+        self.assertFalse(process_gone(pid, 0.1), "the child outlives SIGTERM, so cleanup is still running")
+        self.assertEqual(select.select([waiter.stdout], [], [], 0)[0], [],
+                         "the waiter was admitted while the failed command's child was still running")
+        self.assertIsNone(waiter.poll())
+        stdout, stderr = wrapper.communicate(timeout=60)
+        self.assertEqual(wrapper.returncode, 128 + signal.SIGKILL, stdout + stderr)
+        self.assertGreaterEqual(time.monotonic() - started, 4)  # the grace ran: SIGKILL ended the child
+        self.assertLess(time.monotonic() - started, 20)
+        self.assert_gone(pid)
+        self.assertEqual(select.select([waiter.stdout], [], [], 10)[0], [waiter.stdout],
+                         "the waiter is admitted once the group is gone")
+        self.assertEqual(waiter.stdout.readline().strip(), "held")
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_stopping_a_group_whose_leader_was_already_reaped(self):
+        leader, pid_file = self.leader_with_child("raise SystemExit(3)")
+        process = subprocess.Popen([sys.executable, "-c", leader], start_new_session=True)
+        self.assertEqual(process.wait(timeout=60), 3)  # reaped, its child orphaned in the group
+        pid = self.spare_child(pid_file)
+        compile_lock.stop_group(process)
+        self.assert_gone(pid)
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_without_waitid_the_supervisor_leads_the_group_until_cleanup_ends(self):
+        # macOS before Python 3.13 has no waitid, so the leader can't be seen to end without reaping it; reaped
+        # before cleanup, its pid is freed and the group's id could name an unrelated group by the time it is
+        # signalled. A supervisor leads the group instead, reports the command's status, and stays unreaped --
+        # its pid still exists -- while the SIGTERM-ignoring child is cleaned up, and is reaped only after.
+        leader, pid_file = self.leader_with_child(
+            "raise SystemExit(3)",
+            child_setup="import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); ")
+        outcome = []
+
+        def run():
+            with mock.patch.object(compile_lock.signal, "signal"), \
+                    mock.patch.object(os, "waitid", None, create=True), \
+                    mock.patch.object(compile_lock, "GRACE", 3):
+                outcome.append(compile_lock.main(["off", "--", sys.executable, "-c", leader]))
+
+        runner = threading.Thread(target=run)
+        runner.start()
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            time.sleep(0.1)
+        pid = self.spare_child(pid_file)
+        group = os.getpgid(pid)  # the supervisor's pid, the group's id
+        time.sleep(0.5)  # the command has ended badly and cleanup is in its grace
+        self.assertFalse(process_gone(pid, 0.1), "the child outlives SIGTERM, so cleanup is still running")
+        os.kill(group, 0)  # raises if the supervisor was already reaped and its pid freed
+        runner.join(timeout=60)
+        self.assertFalse(runner.is_alive())
+        self.assertEqual(outcome, [3], "the supervisor reports the command's status")
+        self.assert_gone(pid)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(group, 0)  # reaped once cleanup is done
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_without_waitid_the_wrapper_returns_its_commands_status(self):
+        # Under the supervisor as without it: a failure's status, 128 + the signal for a killed command, and a
+        # command that ends well may still leave its group behind.
+        with mock.patch.object(compile_lock.signal, "signal"), \
+                mock.patch.object(os, "waitid", None, create=True):
+            self.assertEqual(compile_lock.main(["off", "--", sys.executable, "-c", "raise SystemExit(3)"]), 3)
+            killed = f"import os, signal; os.kill(os.getpid(), {int(signal.SIGTERM)})"
+            self.assertEqual(compile_lock.main(["off", "--", sys.executable, "-c", killed]),
+                             128 + signal.SIGTERM)
+            leader, pid_file = self.leader_with_child("raise SystemExit(0)")
+            self.assertEqual(compile_lock.main(["off", "--", sys.executable, "-c", leader]), 0)
+        pid = self.spare_child(pid_file)
+        self.assertFalse(process_gone(pid, 0.5), "a background child of a successful command is left alone")
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_a_command_that_ends_well_may_leave_its_group_behind(self):
+        leader, pid_file = self.leader_with_child("raise SystemExit(0)")
+        with mock.patch.object(compile_lock.signal, "signal"):
+            self.assertEqual(compile_lock.main(["off", "--", sys.executable, "-c", leader]), 0)
+        pid = self.spare_child(pid_file)
+        self.assertFalse(process_gone(pid, 0.5), "a background child of a successful command is left alone")
+
     def cancelled_wrapper(self, signals):
         """A wrapper whose command's child ignores SIGTERM and has closed stderr; `signals` are sent to the wrapper
         a moment apart, as a cancelled job sends them. Returns the wrapper's status, the seconds it took, and the
@@ -907,6 +1057,48 @@ class CompileLockTests(unittest.TestCase):
         self.assertLess(float(seconds), 3)
         self.assertGreater(int(probes), 1, "no probe ran after SIGKILL")
         self.assertEqual(int(status), -signal.SIGKILL)
+
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_a_signal_during_the_reaped_leaders_probe_still_ends_the_group(self):
+        # The leader was already reaped, its child ignores SIGTERM, and every ps stalls: cancellation signals
+        # during the probe that checks the group is still there must only hurry the cleanup (the probe ended,
+        # SIGKILL at once), never interrupt it or leave the child running. The handlers are main's, which a
+        # signal outside Hurry would end the process through, mid-probe.
+        script = textwrap.dedent("""
+            import os, signal, subprocess, sys, threading, time
+            sys.path.insert(0, sys.argv[1])
+            from tools import compile_lock
+            for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+                signal.signal(getattr(signal, name), lambda received, _frame: sys.exit(128 + received))
+            child = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                     "print(os.getpid(), flush=True); time.sleep(60)")
+            leader_code = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}])"
+            leader = subprocess.Popen([sys.executable, "-c", leader_code], stdout=subprocess.PIPE, text=True,
+                                      start_new_session=True)
+            print(leader.stdout.readline().strip(), flush=True)
+            leader.wait()  # reaped, its child orphaned in the group
+            popen = subprocess.Popen
+            def stalled(command, *args, **options):
+                if command[0] == "ps":
+                    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+                return popen(command, *args, **options)
+            compile_lock.subprocess.Popen = stalled
+            signalled = []
+            def cancel(number):
+                if not signalled:
+                    signalled.append(time.monotonic())
+                os.kill(os.getpid(), number)
+            threading.Timer(0.5, cancel, args=(signal.SIGTERM,)).start()
+            threading.Timer(1, cancel, args=(signal.SIGINT,)).start()
+            compile_lock.stop_group(leader)
+            print(f"{time.monotonic() - signalled[0]:.2f}", flush=True)
+        """)
+        runner = subprocess.run([sys.executable, "-c", script, str(ROOT)], capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual(runner.returncode, 0, runner.stderr)
+        pid, seconds = runner.stdout.split()
+        self.assertLess(float(seconds), 4)  # the stalled probe and the grace were both cut short
+        self.assertTrue(process_gone(int(pid)), "the child was ended, not left running")
 
     def test_the_module_runs_on_the_macs_system_python(self):
         ast.parse(Path(compile_lock.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))
