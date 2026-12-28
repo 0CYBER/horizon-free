@@ -142,7 +142,12 @@ fn install_version_in(
         primary: true,
     };
     let downloads = crate::modpacks::downloads()?;
-    let path = fetch(&file, downloads.path(), files, &|f| progress(&line, f))?;
+    // Count the archive, each checked mod and the saved profile. A completed
+    // download alone must not show 100%, even when every mod is already on disk.
+    let total = (v.requires.len() + 2) as f32;
+    let path = fetch(&file, downloads.path(), files, &|f| {
+        progress(&line, f / total)
+    })?;
     idx::check_file(index, p, v, &path).inspect_err(|_| {
         let _ = fs::remove_file(&path);
     })?;
@@ -200,6 +205,8 @@ fn install_version_in(
         mods.push(format!("{} {}", m.id, m.version));
     }
     let mut held_off = Vec::new();
+    let completed = std::cell::Cell::new(1);
+    progress(&line, 1.0 / total);
     // Download, verify, and check native consent for every mod in the pack before
     // activating any of them, then publish all mods and horizon-mods.txt together.
     install_staged(
@@ -217,10 +224,19 @@ fn install_version_in(
             if held {
                 held_off.push(mp.name.clone());
             }
+            completed.set(idx + 2);
+            progress(&mp.name, completed.get() as f32 / total);
             Ok(Some(on && !held))
         },
         || Ok(()),
-        progress,
+        &|name, f| {
+            // Reserve half of this step for validation. Jar preparation can
+            // report more downloads after the last mod has been checked.
+            let done = completed.get();
+            if done <= steps.len() {
+                progress(name, (done as f32 + f * 0.5) / total);
+            }
+        },
     )?;
     // Settings once: the player's own changes to the profile stay on updates.
     let first = !work.join(RECORD).exists();
@@ -254,7 +270,9 @@ fn install_version_in(
             if let Some(overrides) = overrides {
                 overrides.done();
             }
-            finished.map(|()| record)
+            finished?;
+            progress(&line, 1.0);
+            Ok(record)
         }
     }
 }
@@ -572,6 +590,34 @@ mod tests {
     }
 
     #[test]
+    fn pack_progress_finishes_only_after_the_profile_is_saved() {
+        let dir = scratch("progress");
+        let index = registry(&dir, false, "");
+        let packs = dir.join("horizon-packs");
+        for _ in 0..2 {
+            // An update checks the installed mod without downloading it again.
+            let events = std::cell::RefCell::new(Vec::new());
+            install_in(&index, &Files::LOCAL, "cozy", &packs, &|name, f| {
+                events.borrow_mut().push((
+                    name.to_owned(),
+                    f,
+                    packs.join("cozy/pack.json").is_file(),
+                ));
+            })
+            .unwrap();
+            let events = events.into_inner();
+            let (last, earlier) = events.split_last().unwrap();
+            assert_eq!((last.1, last.2), (1.0, true));
+            assert!(earlier.iter().all(|e| e.1 < 1.0));
+            assert!(earlier
+                .iter()
+                .any(|e| e.0.contains("Coordinates HUD") && e.1 > 0.0));
+            assert!(events.windows(2).all(|w| w[0].1 <= w[1].1));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_pack_installs_as_a_profile_with_its_mods() {
         let dir = scratch("install");
         let index = registry(&dir, false, "");
@@ -625,8 +671,11 @@ mod tests {
             sha256: String::new(),
         }];
         let packs = dir.join("horizon-packs");
+        let result = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, f| {
+            assert!(f < 1.0, "a failed import cannot report completion");
+        });
         assert_eq!(
-            install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err(),
+            result.unwrap_err(),
             format!(
                 "Coordinates HUD: Requires core ^1, which has no installable build for Minecraft {GAME}."
             )

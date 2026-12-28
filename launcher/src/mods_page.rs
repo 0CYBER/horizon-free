@@ -47,7 +47,7 @@ pub(super) enum Event {
     /// The game's description arrived after that search went without it: the page is asked again.
     Described(u64, usize),
     Progress(String, f32),
-    Done(Result<String, String>, bool),
+    Done(Result<String, String>, bool, Option<PathBuf>),
     ConfirmPack {
         title: String,
         reason: String,
@@ -1100,6 +1100,7 @@ impl Launcher {
         let mut to_check = Vec::new();
         let mut loaded = Vec::new();
         let mut done = false;
+        let mut installed_registry_pack = None;
         if self.mods.reload_pending {
             self.reload_installed_async(cx);
         }
@@ -1156,11 +1157,14 @@ impl Launcher {
                         busy.2 = f;
                     }
                 }
-                Event::Done(result, modpack) => {
+                Event::Done(result, modpack, registry_pack) => {
                     done = true;
                     m.busy = None;
                     if let Ok(said) = &result {
                         crate::glass_toast::say(said.clone());
+                        if registry_pack.is_some() {
+                            installed_registry_pack = registry_pack;
+                        }
                     }
                     m.message = Some(result);
                     m.reload_pending = true;
@@ -1251,6 +1255,10 @@ impl Launcher {
                     m.installed_list.reset();
                 }
             }
+        }
+        if let Some(work) = installed_registry_pack {
+            self.reload_instances();
+            self.open_registry_pack_home(&work);
         }
         // `HORIZON_LAUNCHER_PROJECT=<slug>` (with `HORIZON_LAUNCHER_PAGE=mods`): opens that
         // project's page once a search finds it, for screenshots. Once per run, kept in a flag
@@ -1805,7 +1813,7 @@ impl Launcher {
                 .trim()
                 .to_string()),
             };
-            let _ = tx.send(Event::Done(result, false));
+            let _ = tx.send(Event::Done(result, false, None));
         });
     }
 
@@ -1945,6 +1953,7 @@ impl Launcher {
                 }
             };
             let mut modpack = false;
+            let mut registry_pack = None;
             let result = browser::source(source)
                 .ok_or_else(|| trf("{source} isn't set up.", &[("source", source.label())]))
                 .and_then(|source| {
@@ -1993,22 +2002,16 @@ impl Launcher {
                     modpack = p.kind == PackKind::Modpack;
                     if modpack && p.source == SourceId::Horizon {
                         let pack = horizon::pack::install(&p.id, &progress)?;
+                        registry_pack = Some(pack.work.clone());
                         if let Some(url) = &p.icon {
                             horizon_launcher::instances::adopt_icon(
                                 &horizon::pack::home(&pack.work),
                                 url,
                             );
                         }
-                        let mut text = trf(
-                            "Installed {pack} {version} as its own profile with {mods}, each \
-                             checked. Play it from the list above.",
-                            &[
-                                ("pack", &pack.name),
-                                ("version", &pack.version),
-                                ("mods", &pack.mods.join(", ")),
-                            ],
-                        )
-                        .to_string();
+                        let instance = format!("{} {}", pack.name, pack.version);
+                        let mut text =
+                            trf("Installed in {instance}", &[("instance", &instance)]).to_string();
                         if !pack.held_off.is_empty() {
                             text.push_str(&format!(
                                 " {}",
@@ -2136,7 +2139,7 @@ impl Launcher {
                     }
                     Ok(pack_install_notice(p.kind, p.source, &mods))
                 });
-            let _ = tx.send(Event::Done(result, modpack));
+            let _ = tx.send(Event::Done(result, modpack, registry_pack));
         });
     }
 

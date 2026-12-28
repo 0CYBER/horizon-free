@@ -322,10 +322,18 @@ impl Launcher {
                 InstanceKind::Default | InstanceKind::Own => {
                     !(on_packs && self.pack_open.is_some()) && selected.as_ref() == Some(&i.id)
                 }
+                InstanceKind::Pack => {
+                    !(on_packs && self.pack_open.is_some())
+                        && selected.as_ref() == Some(&i.id)
+                        && crate::instances_page::registry_pack_on_home(
+                            &self.instances.list,
+                            &i.work,
+                        )
+                        .is_some()
+                }
                 InstanceKind::Port => {
                     on_packs && self.pack_open.as_deref() == Some(&i.id["port:".len()..])
                 }
-                InstanceKind::Pack => false,
             };
             let state = self.row_state(&i);
             let icon = self.glass_instance_icon(&i, 38.);
@@ -407,7 +415,7 @@ impl Launcher {
                                 InstanceKind::Port => {
                                     this.show_modpack(Some(clicked.id["port:".len()..].into()))
                                 }
-                                InstanceKind::Pack => this.show_modpack(None),
+                                InstanceKind::Pack => this.open_registry_pack_home(&clicked.work),
                             }
                             cx.notify();
                         }))

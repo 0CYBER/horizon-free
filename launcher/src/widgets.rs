@@ -810,8 +810,8 @@ pub(crate) fn selected_game_state<'a>(
 }
 
 /// Looks up the active instance `id` in `instances`, returning its trimmed non-empty display name
-/// and whether that instance has its own selectable Home view (`Default` or `Own`) where Stop
-/// already lives.
+/// and whether its Home view can be selected to reach Stop. Copied registry packs with
+/// ambiguous IDs still need Stop on the current page.
 pub(crate) fn other_game_info<'a>(
     instances: &'a [instances::Instance],
     id: Option<&str>,
@@ -820,10 +820,13 @@ pub(crate) fn other_game_info<'a>(
         return (None, false);
     };
     let name = Some(instance.name.trim()).filter(|s| !s.is_empty());
-    let has_home = matches!(
-        instance.kind,
-        instances::Kind::Default | instances::Kind::Own
-    );
+    let has_home = match instance.kind {
+        instances::Kind::Default | instances::Kind::Own => true,
+        instances::Kind::Pack => {
+            crate::instances_page::registry_pack_on_home(instances, &instance.work).is_some()
+        }
+        instances::Kind::Port => false,
+    };
     (name, has_home)
 }
 

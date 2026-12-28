@@ -3237,7 +3237,7 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
         println!("{}", instance_line(i, selected));
     };
     let changed = |i: instances::Instance| {
-        let selected = i.id == instances::selected().id;
+        let selected = i.matches_home_id(&instances::selected().id);
         match as_json {
             true => json(value(&i, selected)),
             false => line(&i, selected),
@@ -3248,9 +3248,14 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
             let selected = instances::selected().id;
             let all = instances::list();
             if as_json {
-                json(all.iter().map(|i| value(i, i.id == selected)).collect());
+                json(
+                    all.iter()
+                        .map(|i| value(i, i.matches_home_id(&selected)))
+                        .collect(),
+                );
             } else {
-                all.iter().for_each(|i| line(i, i.id == selected));
+                all.iter()
+                    .for_each(|i| line(i, i.matches_home_id(&selected)));
                 if let Some(total) = total_line(&all, instances::total_played()) {
                     println!("{total}");
                 }

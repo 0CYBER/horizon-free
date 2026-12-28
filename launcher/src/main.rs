@@ -1181,13 +1181,14 @@ mod tests {
             launch: Default::default(),
             java: None,
         };
-        let instances = [
+        let mut instances = [
             make("inst-1", "Horizon", Kind::Default),
             make("inst-2", "Latest", Kind::Own),
             make("blank", "   ", Kind::Own),
             make("port:cool-pack", "Cool Pack", Kind::Port),
             make("pack:reg-pack", "Registry Pack", Kind::Pack),
         ];
+        instances[4].work = PathBuf::from("registry/reg-pack");
 
         assert_eq!(
             other_game_info(&instances, Some("inst-1")),
@@ -1209,9 +1210,32 @@ mod tests {
         );
         assert_eq!(
             other_game_info(&instances, Some("pack:reg-pack")),
-            (Some("Registry Pack"), false)
+            (Some("Registry Pack"), true)
         );
         assert_eq!(other_game_info(&instances, Some("deleted")), (None, false));
+
+        let registry = instances[4].clone();
+        let mut duplicate = registry.clone();
+        duplicate.work = PathBuf::from("untouched/copy");
+        let open = super::instances_page::registry_pack_on_home;
+        assert_eq!(
+            open(std::slice::from_ref(&registry), &registry.work),
+            Some(&registry)
+        );
+        assert!(open(std::slice::from_ref(&registry), &duplicate.work).is_none());
+        assert!(open(std::slice::from_ref(&duplicate), &duplicate.work).is_none());
+        let play = super::glass_palette::play_target;
+        let id = registry.id.as_str();
+        assert_eq!(play(&instances, id, &registry.work), Some(&registry));
+        assert!(play(&instances, id, &duplicate.work).is_none());
+        let copies = [registry, duplicate];
+        assert!(play(&copies, &copies[0].id, &copies[0].work).is_none());
+        assert!(play(&copies[1..], &copies[0].id, &copies[0].work).is_none());
+        assert!(open(&copies, &PathBuf::from("registry/reg-pack")).is_none());
+        assert_eq!(
+            other_game_info(&copies, Some("pack:reg-pack")),
+            (Some("Registry Pack"), false)
+        );
         assert_eq!(other_game_info(&instances, None), (None, false));
 
         assert_eq!(

@@ -64,7 +64,7 @@ impl Palette {
 
 #[derive(Clone)]
 enum Run {
-    Play(String),
+    Play(String, PathBuf),
     Go(Page),
     NewInstance,
     Folder(PathBuf),
@@ -76,6 +76,21 @@ struct Command {
     label: String,
     hint: String,
     run: Run,
+}
+
+/// A row can outlive a refresh. Match its original folder and repeat the
+/// registry uniqueness check before changing selection or starting a game.
+pub(super) fn play_target<'a>(
+    list: &'a [instances::Instance],
+    id: &str,
+    work: &std::path::Path,
+) -> Option<&'a instances::Instance> {
+    let i = list.iter().find(|i| i.id == id && i.work == work)?;
+    match i.kind {
+        InstanceKind::Pack => crate::instances_page::registry_pack_on_home(list, work),
+        InstanceKind::Default | InstanceKind::Own => Some(i),
+        InstanceKind::Port => None,
+    }
 }
 
 impl Launcher {
@@ -106,11 +121,15 @@ impl Launcher {
             .map_or_else(|| "Horizon".to_owned(), |i| i.name.clone());
         let mut all = Vec::new();
         for i in &self.instances.list {
-            if matches!(i.kind, InstanceKind::Default | InstanceKind::Own) {
+            if matches!(i.kind, InstanceKind::Default | InstanceKind::Own)
+                || (i.kind == InstanceKind::Pack
+                    && crate::instances_page::registry_pack_on_home(&self.instances.list, &i.work)
+                        .is_some())
+            {
                 all.push(Command {
                     label: trf("Play {name}", &[("name", &i.name)]),
                     hint: tr("Instance").to_string(),
-                    run: Run::Play(i.id.clone()),
+                    run: Run::Play(i.id.clone(), i.work.clone()),
                 });
             }
         }
@@ -165,9 +184,8 @@ impl Launcher {
     fn palette_run(&mut self, run: Run, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_close(window, cx);
         match run {
-            Run::Play(id) => {
-                let Some(instance) = self.instances.list.iter().find(|i| i.id == id).cloned()
-                else {
+            Run::Play(id, work) => {
+                let Some(instance) = play_target(&self.instances.list, &id, &work).cloned() else {
                     return;
                 };
                 self.select_instance(&instance);

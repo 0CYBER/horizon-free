@@ -811,7 +811,11 @@ impl Launcher {
             self.instances
                 .list
                 .iter()
-                .find(|i| Some(&i.id) == instance_id.as_ref())
+                .find(|i| {
+                    instance_id
+                        .as_deref()
+                        .is_some_and(|id| i.matches_home_id(id))
+                })
                 .map(|i| i.work.clone())
         });
         if let Some(why) = work.as_deref().and_then(|w| self.pack_folder_busy(w)) {
@@ -842,7 +846,11 @@ impl Launcher {
             .instances
             .list
             .iter()
-            .find(|i| Some(&i.id) == instance_id.as_ref())
+            .find(|i| {
+                instance_id
+                    .as_deref()
+                    .is_some_and(|id| i.matches_home_id(id))
+            })
             .filter(|_| self.starting_pack.is_none());
         let auto = selected.map(|i| mods_page::AutoTarget {
             instance: i.clone(),

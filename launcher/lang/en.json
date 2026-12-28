@@ -733,7 +733,6 @@
   "Installed {mods}, checksums checked.": "Installed {mods}, checksums checked.",
   "Installed {mods}, checksums checked. Turn it on in the game under Options > Video Settings > Shaders > Shader Packs.": "Installed {mods}, checksums checked. Turn it on in the game under Options > Video Settings > Shaders > Shader Packs.",
   "Installed {mods}, checksums checked. Turn it on in the game: Options > Resource Packs.": "Installed {mods}, checksums checked. Turn it on in the game: Options > Resource Packs.",
-  "Installed {pack} {version} as its own profile with {mods}, each checked. Play it from the list above.": "Installed {pack} {version} as its own profile with {mods}, each checked. Play it from the list above.",
   "Installing": "Installing",
   "Installing Horizon… {percent}%": "Installing Horizon… {percent}%",
   "Installing the build": "Installing the build",

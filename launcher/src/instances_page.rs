@@ -7,6 +7,7 @@ use gpui::RenderImage;
 use horizon_launcher::instances::{self, Icon, Instance, Kind as InstanceKind};
 use servers_page::Field;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 /// Textures offered as icons, when the player's prepared files hold them: block faces and items
@@ -106,6 +107,15 @@ impl Instances {
     }
 }
 
+/// A registry pack can open on Home only if its exact folder has a unique instance ID.
+/// The Modpacks page can still launch copies by folder when their saved IDs are shared.
+pub(super) fn registry_pack_on_home<'a>(list: &'a [Instance], work: &Path) -> Option<&'a Instance> {
+    let instance = list
+        .iter()
+        .find(|i| i.kind == InstanceKind::Pack && i.work == work && i.matches_home_id(&i.id))?;
+    (list.iter().filter(|i| i.id == instance.id).count() == 1).then_some(instance)
+}
+
 impl Launcher {
     pub(super) fn reload_instances(&mut self) {
         self.instances.list = instances::list();
@@ -125,7 +135,10 @@ impl Launcher {
             .as_deref()
             .unwrap_or(instances::DEFAULT);
         let list = &self.instances.list;
-        list.iter().find(|i| i.id == id).or(list.first())
+        list.iter().find(|i| i.matches_home_id(id)).or_else(|| {
+            // A missing selection must not make a renamed pack copy the Home fallback.
+            list.iter().find(|i| i.matches_home_id(&i.id))
+        })
     }
 
     /// The installed build this instance plays.
@@ -159,6 +172,16 @@ impl Launcher {
         self.settings.instance =
             (instance.kind != InstanceKind::Default).then(|| instance.id.clone());
         self.save_settings();
+    }
+
+    pub(super) fn open_registry_pack_home(&mut self, work: &Path) {
+        if let Some(instance) = registry_pack_on_home(&self.instances.list, work).cloned() {
+            self.select_instance(&instance);
+            self.go(Page::Play);
+            self.mods_load();
+        } else {
+            self.show_modpack(None);
+        }
     }
 
     /// A texture from the selected version's prepared files, its first frame, drawn as pixels.
@@ -275,7 +298,12 @@ impl Launcher {
                         summary.map_or_else(|| tr("Modpack").into(), |p| p.summary()),
                     )
                 }
-                InstanceKind::Pack => (false, tr("From Horizon's registry").into()),
+                InstanceKind::Pack => (
+                    self.page == Page::Play
+                        && selected.as_ref() == Some(&i.id)
+                        && registry_pack_on_home(&self.instances.list, &i.work).is_some(),
+                    tr("From Horizon's registry").into(),
+                ),
             };
             // Java instances have nothing of Horizon's to prepare: no state square.
             let state = (matches!(i.kind, InstanceKind::Default | InstanceKind::Own)
@@ -296,7 +324,7 @@ impl Launcher {
                             InstanceKind::Port => {
                                 this.show_modpack(Some(clicked.id["port:".len()..].into()))
                             }
-                            InstanceKind::Pack => this.show_modpack(None),
+                            InstanceKind::Pack => this.open_registry_pack_home(&clicked.work),
                         }
                         cx.notify();
                     }))

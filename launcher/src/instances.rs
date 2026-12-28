@@ -448,6 +448,19 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// Home saves just an ID. For a registry pack that ID names the installer's
+    /// `horizon-packs/<id>` folder, never a copy with the same manifest elsewhere.
+    /// A copy can still be played by its exact folder from Modpacks.
+    pub fn matches_home_id(&self, id: &str) -> bool {
+        self.id == id
+            && match id.strip_prefix("pack:") {
+                Some(key) => {
+                    self.kind == Kind::Pack && self.work.file_name().is_some_and(|name| name == key)
+                }
+                None => self.kind != Kind::Pack,
+            }
+    }
+
     /// Ok when it plays Horizon; for a Java instance, which starts its own game
     /// (`backend::java_game`), that Horizon's options don't apply to it.
     fn horizon(&self) -> Result<(), String> {
@@ -719,8 +732,14 @@ fn list_with_packs(
     ports: Vec<modpacks::Listed>,
     packs: Vec<registry_pack::Installed>,
 ) -> Vec<Instance> {
-    let show_default =
-        !store.default_hidden || (own.is_empty() && ports.is_empty() && packs.is_empty());
+    // A copy can be played by folder but cannot replace Home if the last
+    // selectable instance disappears while the default is hidden.
+    let show_default = !store.default_hidden
+        || (own.is_empty()
+            && ports.is_empty()
+            && !packs
+                .iter()
+                .any(|p| p.work.file_name().is_some_and(|name| name == p.id.as_str())));
     // Once nothing else is left the default is back for good, however the last one went.
     if show_default {
         store.default_hidden = false;
@@ -1102,14 +1121,15 @@ pub fn find(query: &str) -> Result<Instance, String> {
 /// The instance with exactly this id, for what already chose one: once it is gone, its id never
 /// means another instance that has it as a name.
 pub fn find_id(id: &str) -> Result<Instance, String> {
-    let mut all = launch_instances()?;
-    let pos = position_of_id(&all, id)?;
-    Ok(all.swap_remove(pos))
+    launch_instances()?
+        .into_iter()
+        .find(|i| i.matches_home_id(id))
+        .ok_or_else(|| instance_unavailable(id))
 }
 
 /// Read saved metadata before launching. A damaged store cannot select an unpinned default.
 pub fn for_launch(query: Option<&str>) -> Result<Instance, String> {
-    let mut all = launch_instances()?;
+    let all = launch_instances()?;
     let instance = match query {
         Some(query) => take_in(all, query),
         None => {
@@ -1117,16 +1137,14 @@ pub fn for_launch(query: Option<&str>) -> Result<Instance, String> {
             match settings.instance.as_deref() {
                 Some(id) => all
                     .into_iter()
-                    .find(|i| i.id == id)
+                    .find(|i| i.matches_home_id(id))
                     .ok_or_else(|| instance_unavailable(id)),
-                None => {
-                    let pos = all.iter().position(|i| i.id == DEFAULT).unwrap_or(0);
-                    if pos < all.len() {
-                        Ok(all.swap_remove(pos))
-                    } else {
-                        Err(instance_unavailable(DEFAULT))
-                    }
-                }
+                // The default is first when visible. Otherwise use the same
+                // fallback as Home, skipping any copy that sorts first.
+                None => all
+                    .into_iter()
+                    .find(|i| i.matches_home_id(&i.id))
+                    .ok_or_else(|| instance_unavailable(DEFAULT)),
             }
         }
     }?;
@@ -1418,7 +1436,7 @@ fn delete_in(
     }
     let instance = all.swap_remove(pos);
     if instance.kind == Kind::Default {
-        if remaining_count == 0 {
+        if !all.iter().any(|i| i.matches_home_id(&i.id)) {
             return Err(crate::i18n::trf(
                 "{name} is your only instance: create another instance before removing it.",
                 &[("name", &instance.name)],
@@ -1485,17 +1503,14 @@ pub(crate) fn lock_selected() -> Result<(fs::File, Instance), String> {
 }
 
 pub(crate) fn selected_with(settings: &backend::Settings) -> Instance {
-    let mut all = list();
-    let pos = all
-        .iter()
-        .position(|i| Some(i.id.as_str()) == settings.instance.as_deref())
-        .unwrap_or(0);
-    all.swap_remove(pos)
+    selected_in(&list(), settings).clone()
 }
 
 fn selected_in<'a>(all: &'a [Instance], settings: &backend::Settings) -> &'a Instance {
+    let id = settings.instance.as_deref().unwrap_or(DEFAULT);
     all.iter()
-        .find(|i| Some(i.id.as_str()) == settings.instance.as_deref())
+        .find(|i| i.matches_home_id(id))
+        .or_else(|| all.iter().find(|i| i.matches_home_id(&i.id)))
         .unwrap_or(&all[0])
 }
 
@@ -1735,7 +1750,15 @@ fn absorb_held_selection_in(
 }
 
 pub fn select(query: &str) -> Result<Instance, String> {
-    let instance = find(query)?;
+    let instance = if query.starts_with("pack:") {
+        find_id(query)?
+    } else {
+        find(query)?
+    };
+    // A copy chosen by name cannot be saved by ID without redirecting Home.
+    if !instance.matches_home_id(&instance.id) {
+        return Err(instance_unavailable(query));
+    }
     let mut settings = settings_to_change()?;
     settings.instance = (instance.kind != Kind::Default).then(|| instance.id.clone());
     settings.save()?;
