@@ -564,7 +564,7 @@ fn network_palette(list: &[u32], raw: &[u16]) -> (Vec<i32>, Vec<u32>, Vec<i16>) 
 /// One past the highest id of a section's packed words, when the words first meet
 /// their ids in the order 0, 1, 2 and so on: renumbering them in first-seen order
 /// then changes nothing. `None` otherwise.
-fn stored_order(words: &[u64], bits: u8) -> Option<usize> {
+fn stored_order(words: &[u64], bits: u8, palette_len: usize) -> Option<usize> {
     let per = 64 / usize::from(bits);
     let mask = (1u64 << bits) - 1;
     let mut next = 0u64;
@@ -583,6 +583,11 @@ fn stored_order(words: &[u64], bits: u8) -> Option<usize> {
             }
             next += u64::from(id == next);
             left >>= bits;
+        }
+        // The container guarantees valid ids. Once every palette entry has
+        // appeared, no later word can change first-seen order.
+        if next as usize == palette_len {
+            break;
         }
     }
     Some(next as usize)
@@ -620,7 +625,7 @@ impl SectionCoder {
     fn stored_blocks(&self, blocks: &PalettedContainer) -> Option<(Paletted, i16, i16)> {
         let list = blocks.palette().filter(|_| blocks.bits() == 4)?;
         let words = blocks.words_cow();
-        let used = stored_order(&words, 4).filter(|&used| used > 1)?;
+        let used = stored_order(&words, 4, list.len()).filter(|&used| used > 1)?;
         let palette = distinct_palette(list, used, |v| v as i32)?;
         let (mut solid, mut wet) = ([0u8; 16], [0u8; 16]);
         for (i, &v) in list[..used].iter().enumerate() {
@@ -658,7 +663,7 @@ impl SectionCoder {
         }
         let words = biomes.words_cow();
         // As many ids as need exactly this width.
-        let used = stored_order(&words, bits)
+        let used = stored_order(&words, bits, list.len())
             .filter(|&used| used > 1 && horizon_core::paletted::ceil_log2(used) == bits)?;
         Some(Paletted {
             bits,
