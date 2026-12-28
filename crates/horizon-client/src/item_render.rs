@@ -376,6 +376,7 @@ impl ItemRenderState {
         let mut plan = SkinPlan {
             layers: Vec::with_capacity(self.layers.len()),
             runs: Vec::new(),
+            instance: None,
         };
         let mut rects = Vec::new();
         for layer in &self.layers {
@@ -428,6 +429,28 @@ impl ItemRenderState {
 pub struct SkinPlan {
     layers: Vec<PlanLayer>,
     runs: Vec<PlanRun>,
+    instance: Option<ItemInstance>,
+}
+struct ItemInstance {
+    part: u32,
+    lights: Option<(Vec3, Vec3)>,
+    colors: [u32; 6],
+}
+impl ItemInstance {
+    fn matches(
+        &self,
+        frame: &crate::gfx::entity_skin::SkinFrame,
+        m: Mat4,
+        lights: Option<(Vec3, Vec3)>,
+    ) -> bool {
+        // A culling rollback can give the slot to a different item. Check
+        // its actual contents, including the tint (often a NaN as f32).
+        self.lights == lights
+            && frame.parts.get(self.part as usize).is_some_and(|part| {
+                part.matrix[..9] == Mat3::from_mat4(m).to_cols_array()
+                    && bytemuck::cast_slice::<f32, u32>(&part.normal[..6]) == self.colors
+            })
+    }
 }
 struct PlanLayer {
     matrix: Mat4,
@@ -442,6 +465,41 @@ struct PlanRun {
     color: u32,
 }
 impl SkinPlan {
+    /// The plain-item reader owns this plan for one frame. Copies in a
+    /// dropped stack and aligned display items commonly differ only in
+    /// translation and packed light. Both travel with the job.
+    pub fn emit_instances(
+        &mut self,
+        poses: &[Mat4],
+        sink: (u32, Option<(Vec3, Vec3)>, u8),
+        skin: &mut crate::mobs::skin::Skin,
+    ) {
+        let ([layer], [run]) = (self.layers.as_slice(), self.runs.as_slice()) else {
+            return self.emit(poses, sink, skin);
+        };
+        let (light, lights, tier) = sink;
+        let frame = &mut *skin.frame;
+        for &pose in poses {
+            let m = pose * layer.matrix;
+            if let Some(copy) = &self.instance
+                && copy.matches(frame, m, lights)
+            {
+                let job = run.job(copy.part, frame.vertices, light, tier);
+                frame.jobs.push(job.placed(m.w_axis.truncate()));
+                frame.vertices += run.count;
+            } else {
+                let part = frame.parts.len();
+                emit_skinned_layer(&self.runs, m, sink, frame);
+                self.instance = Some(ItemInstance {
+                    part: part as u32,
+                    lights,
+                    colors: std::array::from_fn(|i| frame.parts[part].normal[i].to_bits()),
+                });
+            }
+            grow_skin_bounds(&mut skin.bounds, m, layer.bounds);
+        }
+    }
+
     /// The draws of the state under each of `poses`, in order.
     pub fn emit(
         &self,
@@ -520,13 +578,30 @@ fn axis_brightness(m: Mat4, lights: (Vec3, Vec3)) -> [f32; 6] {
     brightness
 }
 
+impl PlanRun {
+    fn job(&self, part: u32, dst: u32, light: u32, tier: u8) -> crate::gfx::entity_skin::SkinJob {
+        use crate::gfx::entity_skin::SkinJob;
+        SkinJob {
+            first: self.first,
+            count: self.count,
+            part,
+            dst,
+            rect: self.rect,
+            light,
+            overlay: u32::from(tier) << 16,
+            mode: SkinJob::ITEM,
+            ..Default::default()
+        }
+    }
+}
+
 fn emit_skinned_layer(
     runs: &[PlanRun],
     m: Mat4,
     (light, lights, tier): (u32, Option<(Vec3, Vec3)>, u8),
     frame: &mut crate::gfx::entity_skin::SkinFrame,
 ) {
-    use crate::gfx::entity_skin::{SkinJob, SkinPart};
+    use crate::gfx::entity_skin::SkinPart;
     if runs.is_empty() {
         return;
     }
@@ -534,7 +609,6 @@ fn emit_skinned_layer(
     // when its tint differs from the last one's.
     let brightness = lights.map_or([1.0; 6], |lights| axis_brightness(m, lights));
     let mut last: Option<(u32, [u32; 6])> = None;
-    let overlay = u32::from(tier) << 16;
     for run in runs {
         let colors = match last {
             Some((color, colors)) if color == run.color => colors,
@@ -549,17 +623,9 @@ fn emit_skinned_layer(
             }
         };
         last = Some((run.color, colors));
-        frame.jobs.push(SkinJob {
-            first: run.first,
-            count: run.count,
-            part: frame.parts.len() as u32,
-            dst: frame.vertices,
-            rect: run.rect,
-            light,
-            overlay,
-            mode: SkinJob::ITEM,
-            ..Default::default()
-        });
+        frame
+            .jobs
+            .push(run.job(frame.parts.len() as u32, frame.vertices, light, tier));
         frame.parts.push(SkinPart::item(m, colors));
         frame.vertices += run.count;
     }
@@ -3890,6 +3956,40 @@ mod tests {
                     "{item} poses vert {i}"
                 );
             }
+
+            // Exercise the reader used by frames and dropped stacks. A
+            // culled first draw can lose its slot to another tinted layer.
+            frame.clear_draws();
+            let bounds_instances = {
+                use crate::gfx::entity_skin::expand_outline;
+                let mut skin = Skin::new(models, frame);
+                let mut plan = cached.state.skin_plan(&r, sprites, &mut skin).unwrap();
+                let start = skin.frame.mark();
+                plan.emit_instances(&poses[..1], sink_args, &mut skin);
+                let mut discarded = skin.frame.parts[0];
+                discarded.normal[0] = f32::from_bits(discarded.normal[0].to_bits() ^ 1);
+                skin.frame.truncate(start);
+                skin.frame.parts.push(discarded);
+                skin.bounds = None;
+                plan.emit_instances(poses, sink_args, &mut skin);
+                if plan.layers.len() == 1 && plan.runs.len() == 1 {
+                    assert_eq!(skin.frame.parts.len(), 2);
+                    assert!(skin.frame.jobs.iter().all(|job| job.part == 1));
+                }
+                skin.frame.outline_since(0, 0xFFFEDCBA);
+                let body = expand(&skin.frame.new_model, skin.frame);
+                let outline = expand_outline(&skin.frame.new_model, skin.frame);
+                assert_eq!(body.len(), cpu_cluster.len());
+                assert_eq!(outline.len(), body.len());
+                for ((posed, edge), cpu) in body.iter().zip(&outline).zip(&cpu_cluster) {
+                    assert_eq!(bytemuck::bytes_of(posed), bytemuck::bytes_of(cpu));
+                    assert_eq!(edge.pos, posed.pos);
+                    assert_eq!(edge.color, 0xFFFEDCBA);
+                    assert_eq!(edge.normal, [0; 4]);
+                }
+                skin.bounds
+            };
+            assert_eq!(bounds_instances, bounds_poses);
 
             // Single-pose path (`submit_skinned`) across every pose in the cluster.
             frame.clear_draws();

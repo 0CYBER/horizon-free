@@ -197,3 +197,30 @@ fn prepared_frame_cache_invalidates_on_pack_reload_generation() {
         [1.0, 1.0]
     );
 }
+#[test]
+fn fixed_item_axes_keep_facing_depth_and_signed_rotations() {
+    use glam::{DMat4, DVec3};
+    let origins = [
+        DVec3::new(1.25, -0.4375, -0.5),
+        DVec3::new(-1023.991, 71.6, 0.001),
+        DVec3::ZERO,
+    ];
+    for facing in 0..6 {
+        for rotation in -8_i8..=8 {
+            for invisible in [false, true] {
+                let depth = if invisible { 0.5 } else { 0.4375 };
+                for origin in origins {
+                    let pose = DMat4::from_translation(origin)
+                        * super::frame_facing_rotations()[facing]
+                        * DMat4::from_translation(DVec3::Z * depth)
+                        * DMat4::from_rotation_z((f64::from(rotation) * 45.0).to_radians())
+                        * DMat4::from_scale(DVec3::splat(0.5));
+                    assert_eq!(
+                        super::frame_item_pose(origin, facing, rotation, invisible),
+                        pose.as_mat4()
+                    );
+                }
+            }
+        }
+    }
+}

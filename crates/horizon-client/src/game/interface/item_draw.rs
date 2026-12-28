@@ -914,7 +914,7 @@ impl Game<'_> {
             (hdr_light == 0).then_some(lights),
             hdr_tier,
         );
-        plan.as_ref()?.emit(poses, sink, &mut skin);
+        plan.as_mut()?.emit_instances(poses, sink, &mut skin);
         Some((mark, skin.bounds))
     }
     /// One pose of [`Self::submit_item_skinned`] into an entity's open

@@ -139,14 +139,18 @@ fn skin(
     let first_part = jobs[j + 2u];
     let dst = jobs[j + 3u];
     let rect = vec4(f(jobs[j + 4u]), f(jobs[j + 5u]), f(jobs[j + 6u]), f(jobs[j + 7u]));
-    let scroll = f(jobs[j + 8u]);
+    // SkinJob::placed uses a shared orientation. In these jobs the three
+    // unused words take the place of the part's translation column.
+    let placed = (jobs[j + 13u] & 8u) != 0u;
+    let at = vec3(f(jobs[j + 8u]), f(jobs[j + 12u]), f(jobs[j + 14u]));
+    let scroll = select(at.x, 0.0, placed);
     let color = jobs[j + 9u];
     let light = jobs[j + 10u];
     let overlay = jobs[j + 11u];
-    let glint = jobs[j + 12u] != 0u;
+    let glint = !placed && jobs[j + 12u] != 0u;
     let mode = jobs[j + 13u] & 3u;
     let compact = (jobs[j + 13u] & 4u) != 0u;
-    let cull = jobs[j + 14u] != 0u;
+    let cull = !placed && jobs[j + 14u] != 0u;
     // Match the CPU model walk: signed V identifies the source rect for core/entity.
     // The overlay is the layer's low 16 bits: the HDR tier and `OIT_ENTITY` ride above it.
     let base = overlay & 0xffffu;
@@ -177,7 +181,7 @@ fn skin(
             pos = r3(pos + posed[limb][3]);
             n = posed[limb][4u+axis%3u];
         } else {
-            pos = r3(compose(part,0u,p)+column(part,9u));
+            pos = r3(compose(part, 0u, p) + select(column(part, 9u), at, placed));
             n = column(part,12u+(axis%3u)*3u);
         }
         if axis >= 3u {

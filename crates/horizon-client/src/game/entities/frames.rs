@@ -242,6 +242,38 @@ fn frame_item_rotations() -> &'static [glam::DMat4; 8] {
     })
 }
 
+fn frame_item_pose(
+    origin: glam::DVec3,
+    facing: usize,
+    rotation: i8,
+    invisible: bool,
+) -> glam::Mat4 {
+    // The item axes do not depend on the camera or on the depth of the backing.
+    // Keep both signs of Java's remainder, including their trigonometric rounding.
+    static AXES: std::sync::OnceLock<[[glam::Mat4; 15]; 6]> = std::sync::OnceLock::new();
+    let faces = frame_facing_rotations();
+    let axes = |face: usize, r: i8| {
+        let turn = if (0..8).contains(&r) {
+            frame_item_rotations()[r as usize]
+        } else {
+            glam::DMat4::from_rotation_z((f64::from(r) * 45.0).to_radians())
+        };
+        (faces[face] * turn * glam::DMat4::from_scale(glam::DVec3::splat(0.5))).as_mat4()
+    };
+    let mut m = if (-7..=7).contains(&rotation) {
+        let table = AXES
+            .get_or_init(|| std::array::from_fn(|f| std::array::from_fn(|i| axes(f, i as i8 - 7))));
+        table[facing][(rotation + 7) as usize]
+    } else {
+        axes(facing, rotation)
+    };
+    let depth = if invisible { 0.5 } else { 0.4375 };
+    m.w_axis = (origin + faces[facing].z_axis.truncate() * depth)
+        .as_vec3()
+        .extend(1.0);
+    m
+}
+
 fn frame_facing_step(facing: usize) -> glam::DVec3 {
     match facing {
         0 => glam::DVec3::NEG_Y,
@@ -320,6 +352,7 @@ impl Game<'_> {
     fn skin_frame_model(
         &self,
         stored: &mut Option<StoredFrame>,
+        shared: &mut Option<u32>,
         quads: &[PreparedFrameQuad],
         backing_opaque: bool,
         (origin, layer, light): (glam::Vec3, u32, u32),
@@ -366,10 +399,26 @@ impl Game<'_> {
             return None;
         }
         let mark = frame.mark();
+        // Facing and backing are already baked into the stored vertices.
+        // A culled draw may have returned this slot to an unrelated model.
+        let identity = SkinPart::new(glam::Mat4::IDENTITY, glam::Mat3::IDENTITY);
+        let part = shared
+            .filter(|&i| {
+                frame
+                    .parts
+                    .get(i as usize)
+                    .is_some_and(|p| p.matrix == identity.matrix && p.normal == identity.normal)
+            })
+            .unwrap_or_else(|| {
+                let i = frame.parts.len() as u32;
+                frame.parts.push(identity);
+                *shared = Some(i);
+                i
+            });
         let job = SkinJob {
             first: stored.first,
             count: stored.count,
-            part: frame.parts.len() as u32,
+            part,
             dst: frame.vertices,
             // The stored UVs are the atlas's already.
             rect: [0.0, 0.0, 1.0, 1.0],
@@ -379,11 +428,7 @@ impl Game<'_> {
             mode: SkinJob::MODEL,
             ..Default::default()
         };
-        frame.jobs.push(job);
-        frame.parts.push(SkinPart::new(
-            glam::Mat4::from_translation(origin),
-            glam::Mat3::IDENTITY,
-        ));
+        frame.jobs.push(job.placed(origin));
         frame.vertices += stored.count;
         let (lo, hi) = stored.bounds;
         Some((mark, Some((origin + lo, origin + hi))))
@@ -1178,8 +1223,7 @@ impl Game<'_> {
         if frame_cache.key != cache_key {
             *frame_cache = PreparedFrameCache::new(cache_key);
         }
-        let facing_rotations = frame_facing_rotations();
-        let item_rotations = frame_item_rotations();
+        let mut frame_part = None;
         // Each with its frame's type: a pack tells a glow frame and what it holds apart by its
         // `entityId` (`glow_item_frame` in entity.properties), the item drawn within its frame.
         // ItemFrame.shouldRenderAtSqrDistance: 1024 blocks at a view scale
@@ -1326,6 +1370,7 @@ impl Game<'_> {
                     .then(|| {
                         self.skin_frame_model(
                             &mut stored[variant][facing_idx][usize::from(backing_opaque)],
+                            &mut frame_part,
                             quads,
                             backing_opaque,
                             (origin.as_vec3(), layer, frame_packed),
@@ -1393,21 +1438,10 @@ impl Game<'_> {
                 out.extend_from_slice(&map_vertices[prepared.vertices.clone()]);
                 return;
             }
-            let pose = glam::DMat4::from_translation(origin) * facing_rotations[facing_idx];
             // `GlowItemFrame` items render full bright (15728880).
             let item_light = if f.glow { 0xFF } else { light };
-            let depth = if f.invisible { 0.5 } else { 0.4375 };
-            let rot_z = if (0..8).contains(&f.rotation) {
-                item_rotations[f.rotation as usize]
-            } else {
-                glam::DMat4::from_rotation_z((f64::from(f.rotation) * 45.0).to_radians())
-            };
-            let m = pose
-                * glam::DMat4::from_translation(glam::DVec3::new(0.0, 0.0, depth))
-                * rot_z
-                * glam::DMat4::from_scale(glam::DVec3::splat(0.5));
             let use_static = stack.count > 0 && stack.damage == 0 && stack.data().is_none();
-            let matrix = m.as_mat4();
+            let matrix = frame_item_pose(origin, facing_idx, f.rotation, f.invisible);
             let entity_start = out.len();
             self.mark_entity(entity_start, f.kind());
             self.mark_motion(entity_start, Self::MOTION_FRAME_ITEM | u64::from(f.id));

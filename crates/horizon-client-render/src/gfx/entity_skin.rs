@@ -100,6 +100,23 @@ pub struct SkinJob {
 }
 
 impl SkinJob {
+    /// Frame bodies and cutout items have neither scroll, glint nor a model
+    /// cull flag. Reuse those three words for a copy's translation, so all
+    /// copies can point to the same axes and face colours.
+    const PLACED: u32 = 8;
+
+    pub fn placed(self, at: glam::Vec3) -> Self {
+        debug_assert!(matches!(self.mode, Self::MODEL | Self::ITEM));
+        debug_assert!(self.scroll == 0.0 && self.glint == 0 && self.cull == 0);
+        Self {
+            mode: self.mode | Self::PLACED,
+            scroll: at.x,
+            glint: at.y.to_bits(),
+            cull: at.z.to_bits(),
+            ..self
+        }
+    }
+
     /// A model's polygons: the face normal posed, the job's colour.
     pub const MODEL: u32 = 0;
     /// A model whose six parts are posed by the workgroup. Also set on its outline.
@@ -577,7 +594,18 @@ fn expand_jobs(
     vertices: u32,
 ) -> Vec<Vertex> {
     let mut out = vec![bytemuck::Zeroable::zeroed(); vertices as usize];
-    for job in jobs {
+    for mut job in jobs.iter().copied() {
+        let translation = (job.mode & SkinJob::PLACED != 0).then(|| {
+            let at = glam::Vec3::new(
+                job.scroll,
+                f32::from_bits(job.glint),
+                f32::from_bits(job.cull),
+            );
+            job.scroll = 0.0;
+            job.glint = 0;
+            job.cull = 0;
+            at
+        });
         let compact = job.mode & SkinJob::CREEPER != 0;
         let mode = job.mode & SkinJob::FINISH_MASK;
         let r = job.rect;
@@ -598,7 +626,10 @@ fn expand_jobs(
             } else {
                 &frame.parts[(job.part + v.part) as usize]
             };
-            let m = part.transform();
+            let mut m = part.transform();
+            if let Some(at) = translation {
+                m.w_axis = at.extend(1.0);
+            }
             let pos = m.transform_point3(glam::Vec3::from_array(v.pos));
             let c = (v.axis % 3) as usize * 3;
             let column = glam::Vec3::from_slice(&part.normal[c..c + 3]);
@@ -960,7 +991,28 @@ mod tests {
         frame.parts.push(frame.parts[0]);
         frame.parts.extend(bytemuck::cast::<_, [SkinPart; 2]>(pose));
         frame.vertices += 6 * 24;
+        // Shared frame and item transforms in the same dispatch as the compact pose.
+        let at = glam::Vec3::new(-7.25, 3.5, 20.0);
+        for mut copy in [frame.jobs[0], frame.jobs[2]] {
+            copy.cull = 0;
+            copy.dst = frame.vertices;
+            frame.vertices += copy.count;
+            frame.jobs.push(copy.placed(at));
+        }
+        let outline = frame.outline_jobs.len();
         frame.outline_since(first, 0xff20_c0e0);
+        assert_eq!(
+            frame.outline_jobs[outline].mode,
+            SkinJob::CREEPER | SkinJob::FLAT_MODEL
+        );
+        assert_eq!(
+            frame.outline_jobs[outline + 1].mode,
+            SkinJob::PLACED | SkinJob::FLAT_MODEL
+        );
+        assert_eq!(
+            frame.outline_jobs[outline + 2].mode,
+            SkinJob::PLACED | SkinJob::FLAT
+        );
         let expected = expand(&model, &frame);
         let outline = expand_outline(&model, &frame);
         // The posed vertices land after 5 others, which they leave alone, and the
