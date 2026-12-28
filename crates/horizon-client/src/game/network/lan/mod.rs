@@ -1229,12 +1229,17 @@ pub(super) fn mob_meta_sync(
         }
         "minecraft:enderman" => mob_metadata::enderman(e, meta, defaults),
         // Zombie.DATA_DROWNED_CONVERSION_ID (after DATA_BABY_ID and
-        // DATA_SPECIAL_TYPE_ID): the shaking of the conversion under water.
-        "minecraft:zombie" | "minecraft:husk" => {
+        // DATA_SPECIAL_TYPE_ID) and DATA_FROSTBITE_CONVERSION_ID: the shaking
+        // of the conversion under water and of the one in powder snow.
+        "minecraft:zombie" | "minecraft:husk" | "minecraft:drowned" | "minecraft:frostbite" => {
             if e.counter2 > 0 {
                 meta.push((18, serializer::BOOLEAN, Value::Bool(true)));
             }
             defaults.push((18, serializer::BOOLEAN, Value::Bool(false)));
+            if e.frostbite_conversion > 0 {
+                meta.push((19, serializer::BOOLEAN, Value::Bool(true)));
+            }
+            defaults.push((19, serializer::BOOLEAN, Value::Bool(false)));
         }
         // Skeleton.DATA_STRAY_CONVERSION_ID (the first entry after Mob's):
         // the shaking of the freezing conversion.

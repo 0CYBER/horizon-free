@@ -357,9 +357,21 @@ pub(super) fn apply(
             // Shaking during conversion. Zombie.DATA_DROWNED_CONVERSION_ID follows
             // DATA_BABY_ID and DATA_SPECIAL_TYPE_ID. Skeleton.DATA_STRAY_CONVERSION_ID
             // is the first entry after Mob's.
-            (Species::Zombie | Species::Husk, 18, Value::Bool(converting))
+            (
+                Species::Zombie | Species::Husk | Species::Drowned | Species::Frostbite,
+                18,
+                Value::Bool(converting),
+            )
             | (Species::Skeleton, 16, Value::Bool(converting)) => {
                 m.extra.counter2 = i32::from(*converting);
+            }
+            // Zombie.DATA_FROSTBITE_CONVERSION_ID: the freezing conversion's shaking.
+            (
+                Species::Zombie | Species::Husk | Species::Drowned | Species::Frostbite,
+                19,
+                Value::Bool(converting),
+            ) => {
+                m.extra.frostbite_conversion = i32::from(*converting);
             }
             // ZombieVillager.DATA_CONVERTING_ID (before its villager data).
             (Species::ZombieVillager, 20, Value::Bool(converting)) => {

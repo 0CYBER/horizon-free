@@ -187,9 +187,8 @@ fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
         Species::Witch => up(2.2625),
         Species::Evoker | Species::Illusioner | Species::Pillager | Species::Vindicator => up(2.0),
         Species::ZombifiedPiglin if !baby => up(2.0),
-        Species::Zombie | Species::Drowned | Species::Piglin | Species::PiglinBrute if !baby => {
-            up(2.0125)
-        }
+        Species::Zombie | Species::Drowned | Species::Frostbite if !baby => up(2.0125),
+        Species::Piglin | Species::PiglinBrute if !baby => up(2.0125),
         Species::Husk if !baby => up(2.075),
         Species::ZombieVillager if !baby => up(2.125),
         // The default attachments: the top of the bounding box, before
@@ -224,13 +223,16 @@ fn unscaled_vehicle_attachment(r: &Mob, vehicle_width: f32) -> f64 {
         }
     }
     match r.species() {
-        S::Zombie | S::Husk | S::Drowned if r.is_baby() => 0.1875,
+        S::Zombie | S::Husk | S::Drowned | S::Frostbite | S::ZombifiedPiglin if r.is_baby() => {
+            0.1875
+        }
         S::ZombieVillager if r.is_baby() => 0.125,
         // `Piglin.BABY_DIMENSIONS`' vehicle attachment.
         S::Piglin if r.is_baby() => 0.1875,
         S::Zombie
         | S::Husk
         | S::Drowned
+        | S::Frostbite
         | S::ZombieVillager
         | S::ZombifiedPiglin
         | S::Piglin
@@ -1092,3 +1094,60 @@ mod tests;
 
 #[cfg(test)]
 mod happy_ghast_seat_tests;
+
+#[cfg(test)]
+mod frostbite_seat_tests {
+    use super::*;
+    use crate::mobs::Mob;
+    use std::sync::Arc;
+
+    fn mob_of(species: Species, baby: bool) -> Mob {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.species = species;
+        let mut m = Mob::new(1, Arc::new(kind), horizon_core::geometry::Vec3::ZERO, 0.0);
+        if baby {
+            m.extra.age = -1;
+        }
+        m
+    }
+
+    /// `Zombie`'s attachment points are the frostbite's: a passenger sits at
+    /// 2.0125 on an adult, and the rider's own seat is 0.1875 up as a baby and
+    /// 0.7 grown (the lists hold `f32` values).
+    #[test]
+    fn a_frostbite_sits_and_carries_like_a_zombie() {
+        for baby in [false, true] {
+            let (frostbite, zombie) = (
+                mob_of(Species::Frostbite, baby),
+                mob_of(Species::Zombie, baby),
+            );
+            assert_eq!(
+                base_attachment_at(&frostbite, 0),
+                base_attachment_at(&zombie, 0),
+                "baby {baby}"
+            );
+            assert_eq!(
+                unscaled_vehicle_attachment(&frostbite, 1.0),
+                unscaled_vehicle_attachment(&zombie, 1.0),
+                "baby {baby}"
+            );
+        }
+        assert_eq!(
+            base_attachment_at(&mob_of(Species::Frostbite, false), 0)[1],
+            f64::from(2.0125_f32)
+        );
+        assert_eq!(
+            unscaled_vehicle_attachment(&mob_of(Species::Frostbite, false), 1.0),
+            f64::from(0.7_f32)
+        );
+        assert_eq!(
+            unscaled_vehicle_attachment(&mob_of(Species::Frostbite, true), 1.0),
+            0.1875
+        );
+        // The baby zombified piglin is a baby `Zombie` in vanilla too.
+        assert_eq!(
+            unscaled_vehicle_attachment(&mob_of(Species::ZombifiedPiglin, true), 1.0),
+            0.1875
+        );
+    }
+}

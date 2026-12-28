@@ -177,8 +177,10 @@ pub fn register(m: &mut Mob) {
         }
         S::Frostbite => {
             // Frostbite.addBehaviourGoals: a ranged ice ball first, a slow
-            // melee second, no spear, no door breaking, no MoveThroughVillage.
+            // melee second, no spear, no MoveThroughVillage. The door breaking
+            // stays: `Zombie.setCanBreakDoors` adds its goal to every kind.
             let g = &mut m.ai.goals;
+            g.add(1, BreakDoor::zombie());
             g.add(4, AttackTurtleEgg::default());
             g.add(8, LookAtPlayer::new(8.0));
             g.add(8, RandomLookAround::default());
@@ -829,15 +831,35 @@ fn skeleton_freezing(m: &mut Mob, cx: &mut Cx) {
         }
     }
 }
+/// `Zombie`'s two trackers by kind: what a conversion under water or in
+/// powder snow turns the kind into, or `None` where vanilla runs no such
+/// conversion for it (`convertsInWater`, `convertsWhenFreezing` and the two
+/// targets). Checked for every entity type by tools/test_entity_type_facts_parity.py.
+pub fn conversion(species: Species, freezing: bool) -> Option<&'static str> {
+    match (species, freezing) {
+        (Species::Zombie, false) => Some("minecraft:drowned"),
+        (Species::Husk | Species::Frostbite, false) => Some("minecraft:zombie"),
+        (Species::Zombie, true) => Some("minecraft:frostbite"),
+        (Species::Husk | Species::Drowned, true) => Some("minecraft:zombie"),
+        _ => None,
+    }
+}
+
+/// `AbstractZombieRenderer`: a zombie kind shakes while one of `Zombie`'s
+/// conversions runs, the one under water (`counter2`) or the one in powder
+/// snow (`frostbite_conversion`).
+pub fn shivering(m: &Mob) -> bool {
+    (conversion(m.species(), false).is_some() && m.extra.counter2 > 0)
+        || (conversion(m.species(), true).is_some() && m.extra.frostbite_conversion > 0)
+}
+
 /// `Zombie.freezingTracker` (`ConversionTracker.tick`): 140 ticks in powder
 /// snow start a conversion that takes 300 more. `Zombie` becomes a Frostbite;
 /// the husk and drowned, which override `convertsToWhenFreezing`, become plain
 /// zombies. Leaving the snow or wearing leather armour stops it.
 fn zombie_freezing(m: &mut Mob, cx: &mut Cx) {
-    let target = match m.species() {
-        Species::Zombie => "minecraft:frostbite",
-        Species::Husk | Species::Drowned => "minecraft:zombie",
-        _ => return,
+    let Some(target) = conversion(m.species(), true) else {
+        return;
     };
     // LivingEntity.isWearingFreezeImmuneWearables: leather armour is only the
     // default `#freeze_immune_wearables`; the tag decides (a data pack may add
@@ -888,11 +910,7 @@ pub fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
     if m.species() == Species::ZombifiedPiglin {
         return zombified_piglin_step(m, cx);
     }
-    if matches!(
-        m.species(),
-        Species::Zombie | Species::Husk | Species::Frostbite
-    ) && m.alive()
-    {
+    if conversion(m.species(), false).is_some() && m.alive() {
         if m.extra.counter2 > 0 && !m.fluids.eye_in_water {
             // ConversionTracker.tick: leaving the water ends a started
             // conversion too.
@@ -901,19 +919,12 @@ pub fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
         } else if m.extra.counter2 > 0 {
             m.extra.counter2 -= 1;
             if m.extra.counter2 == 0 {
-                let (kind, sound, one_draw) = match m.species() {
-                    Species::Husk => ("minecraft:zombie", "entity.husk.converted_to_zombie", false),
+                let kind = conversion(m.species(), false).expect("a kind that converts");
+                let (sound, one_draw) = match m.species() {
+                    Species::Husk => ("entity.husk.converted_to_zombie", false),
                     // Frostbite.convertsToWhenDrowning: a Zombie, level event 1057.
-                    Species::Frostbite => (
-                        "minecraft:zombie",
-                        "entity.frostbite.converted_to_zombie",
-                        true,
-                    ),
-                    _ => (
-                        "minecraft:drowned",
-                        "entity.zombie.converted_to_drowned",
-                        false,
-                    ),
+                    Species::Frostbite => ("entity.frostbite.converted_to_zombie", true),
+                    _ => ("entity.zombie.converted_to_drowned", false),
                 };
                 // ConversionTracker.doConversion: convertTo(type,
                 // ConversionParams.single(this, true, true)); levelEvent
@@ -1640,3 +1651,78 @@ mod baby_turtle_target_tests;
 
 #[cfg(test)]
 mod drowned_target_tests;
+
+#[cfg(test)]
+mod frostbite_goal_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn mob_of(species: Species) -> Mob {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.species = species;
+        Mob::new(1, Arc::new(kind), horizon_core::geometry::Vec3::ZERO, 0.0)
+    }
+
+    /// `Zombie.setCanBreakDoors` adds `BreakDoorGoal` to any kind that rolls
+    /// `canBreakDoors`, the frostbite with the rest.
+    #[test]
+    fn a_frostbite_registers_the_door_goal_like_a_zombie() {
+        for s in [
+            Species::Zombie,
+            Species::Husk,
+            Species::Drowned,
+            Species::Frostbite,
+        ] {
+            assert!(mob_of(s).ai.goals.has("BreakDoor"), "{s:?}");
+        }
+        assert!(!mob_of(Species::Creeper).ai.goals.has("BreakDoor"));
+    }
+
+    /// `Zombie`'s trackers and the shiver they cause: the targets of both
+    /// conversions, and a shake on each flag for the kinds that convert.
+    #[test]
+    fn every_converting_zombie_kind_shivers_in_water_and_in_powder_snow() {
+        for (species, water, snow) in [
+            (
+                Species::Zombie,
+                Some("minecraft:drowned"),
+                Some("minecraft:frostbite"),
+            ),
+            (
+                Species::Husk,
+                Some("minecraft:zombie"),
+                Some("minecraft:zombie"),
+            ),
+            (Species::Drowned, None, Some("minecraft:zombie")),
+            (Species::Frostbite, Some("minecraft:zombie"), None),
+            (Species::ZombieVillager, None, None),
+            (Species::ZombifiedPiglin, None, None),
+            (Species::Creeper, None, None),
+        ] {
+            assert_eq!(conversion(species, false), water, "{species:?} under water");
+            assert_eq!(
+                conversion(species, true),
+                snow,
+                "{species:?} in powder snow"
+            );
+        }
+        for (s, under_water, in_snow) in [
+            (Species::Zombie, true, true),
+            (Species::Husk, true, true),
+            (Species::Drowned, false, true),
+            (Species::Frostbite, true, false),
+        ] {
+            let mut m = mob_of(s);
+            assert!(!shivering(&m), "{s:?} at rest");
+            m.extra.counter2 = 200;
+            assert_eq!(shivering(&m), under_water, "{s:?} under water");
+            m.extra.counter2 = 0;
+            m.extra.frostbite_conversion = 200;
+            assert_eq!(shivering(&m), in_snow, "{s:?} in powder snow");
+        }
+        let mut piglin = mob_of(Species::ZombifiedPiglin);
+        piglin.extra.counter2 = 20;
+        piglin.extra.frostbite_conversion = 20;
+        assert!(!shivering(&piglin));
+    }
+}

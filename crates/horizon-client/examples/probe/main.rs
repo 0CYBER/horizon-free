@@ -51,6 +51,7 @@ mod entity_components_probe;
 mod entity_death_loot_fixture;
 mod entity_particles_probe;
 mod entity_sound_packet_fixture;
+mod entity_type_facts_fixture;
 mod environment_attribute_modifier_fixture;
 mod environment_fixture;
 mod environment_system_fixture;
@@ -247,6 +248,7 @@ probes! {
     shulker_bullet_probe,
     allay_interaction_fixture,
     entity_sound_packet_fixture,
+    entity_type_facts_fixture,
     sound_engine_fixture,
     sound_event_fixture,
     spawn_chunk_order_fixture,

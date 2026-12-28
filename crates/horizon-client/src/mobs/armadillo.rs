@@ -375,29 +375,6 @@ pub fn sounds(m: &Mob) -> [&'static str; 3] {
     }
 }
 
-/// `EntityTypeTags.UNDEAD`.
-fn undead(s: Species) -> bool {
-    matches!(
-        s,
-        Species::Skeleton
-            | Species::Stray
-            | Species::WitherSkeleton
-            | Species::SkeletonHorse
-            | Species::Bogged
-            | Species::Parched
-            | Species::ZombieHorse
-            | Species::CamelHusk
-            | Species::Zombie
-            | Species::ZombieVillager
-            | Species::ZombifiedPiglin
-            | Species::Zoglin
-            | Species::Drowned
-            | Species::Husk
-            | Species::ZombieNautilus
-            | Species::Wither
-            | Species::Phantom
-    )
-}
 /// `Armadillo.isScaredBy` for the nearby living entities: within 7 blocks
 /// sideways and 2 up and down, an undead mob, the last attacker, or a
 /// player who sprints or rides.
@@ -418,7 +395,8 @@ fn scared_by_someone(m: &Mob, w: &MobWorld) -> bool {
         s.id != m.id
             && s.alive
             && s.bounds.intersects(area)
-            && (undead(s.species) || attacker == Some(Who::Mob(s.id)))
+            && (w.entity_type_is("minecraft:undead", &s.kind.id)
+                || attacker == Some(Who::Mob(s.id)))
     })
 }
 
