@@ -77,6 +77,46 @@ class ComparisonConditionsTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "fps_cap"):
                     pb.table(["first", "second"])
 
+    def test_runs_on_a_dedicated_server_compare_only_with_the_same_kind(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import tools.perf_bench as pb
+
+        conditions = {"scenario": "flight", "seed": "1234", "render_distance": 8, "simulation_distance": 12,
+                      "window": [1920, 1080], "vsync": False, "offscreen": False}
+        own = conditions
+        horizon, vanilla = dict(conditions, server="horizon"), dict(conditions, server="vanilla")
+        unknown = dict(conditions, server=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "benchmarks/perf"
+            reports.mkdir(parents=True)
+
+            def table(first, second):
+                for label, values in (("first", first), ("second", second)):
+                    (reports / f"{label}-rd8.json").write_text(
+                        json.dumps({"conditions": values, "metrics": {}}), encoding="utf-8")
+                with mock.patch.object(pb, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as out:
+                    try:
+                        pb.table(["first", "second"])
+                    except ValueError as error:
+                        self.assertEqual(out.getvalue(), "")
+                        return str(error)
+                return out.getvalue()
+
+            for name, both in (("horizon", horizon), ("vanilla", vanilla), ("the game's own", own)):
+                with self.subTest(both=name):
+                    self.assertIn("| 8 |", table(both, both))
+            for name, first, second in (("two kinds", horizon, vanilla), ("only the first", horizon, own),
+                                        ("only the second", own, vanilla)):
+                with self.subTest(case=name):
+                    self.assertEqual(table(first, second), "cannot compare RD 8: server differs between first and second")
+            with self.subTest(case="null"):
+                self.assertEqual(table(own, unknown), "cannot compare RD 8: server missing in second")
+
     def test_matching_reports_and_single_incomplete_report_remain_readable(self):
         import contextlib
         import io

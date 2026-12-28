@@ -1128,10 +1128,12 @@ def table(labels):
                    if label in runs and distance in runs[label]]
         if len(present) < 2:
             continue
-        for key in ("scenario", "seed", "simulation_distance", "window", "vsync", "fps_cap", "offscreen"):
-            # Only an absent fps_cap has a defined meaning (unlimited); null is unknown.
+        for key in ("scenario", "seed", "simulation_distance", "window", "vsync", "fps_cap", "offscreen",
+                    "server"):
+            # Only two absent conditions have a defined meaning: no fps_cap is unlimited, no server is the game's own
+            # (a run without --server). null is unknown.
             missing = [label for label, c in present
-                       if c.get(key) is None and (key != "fps_cap" or key in c)]
+                       if c.get(key) is None and (key not in ("fps_cap", "server") or key in c)]
             if missing:
                 raise ValueError(f"cannot compare RD {distance}: {key} missing in {', '.join(missing)}")
             baseline = present[0][1].get(key)
