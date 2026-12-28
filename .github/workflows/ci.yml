@@ -392,13 +392,21 @@ jobs:
         run: echo "save=$([ "$(date -u +%H)" = 04 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: native-clippy
-          save-if: ${{ github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
+          # A new layout needs a new Windows key; an exact old hit cannot be saved again.
+          shared-key: ${{ runner.os == 'Windows' && 'native-clippy-workspace-v1' || 'native-clippy' }}
+          cache-workspace-crates: ${{ runner.os == 'Windows' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
+      - name: Restore unchanged Windows sources alongside their build
+        if: runner.os == 'Windows'
+        run: python tools/ci/platform_cache.py restore
       - name: Lint the server build and platform-specific crates
         run: >-
           cargo +stable clippy --all-targets --locked --no-default-features
           -p horizon-client -p horizon-threads -p horizon-perf-format
           -p horizon-perf-share -p horizon-server -- -D warnings
+      - name: Limit the Windows build before the daily cache save
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true'
+        run: python tools/ci/platform_cache.py bound
       - name: Test SDK module lookup on a case-insensitive filesystem
         if: runner.os == 'macOS'
         run: 'cargo +stable test --locked -p horizon-mod-api-gen --lib index::'

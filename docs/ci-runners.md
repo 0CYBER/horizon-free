@@ -74,7 +74,11 @@ maintainers' vanilla data.
   release builds. A pull request gets the macOS one only when it changes a Rust file that names a platform, a module only macOS builds, or what every
   crate is built with (`needs_macos_lint` in `tools/ci/rust_changes.py`). Their result feeds the required `verify` aggregate: a failure or cancellation blocks it, while a
   skipped job passes. Main and manual runs also lint; main saves the per-OS Rust caches that pull requests read (between 04:00 and 05:00 UTC only: #30207), which
-  Blacksmith's runners keep in Blacksmith's cache. The runners are disposable, so untrusted builds stay away from the
+  Blacksmith's runners keep in Blacksmith's cache. Windows Clippy and the Android check include workspace
+  products and the corresponding source dates in the same archive. The dates follow the same object and
+  checkout conversion checks as the Linux disks. Only main pushes in the 04 UTC save window can publish.
+  Above 3 GiB of target output the writer removes workspace products after checking and keeps the dependencies.
+  The Android image can preinstall the version in `tools/ci/rust-version` with the Android ARM64 target. The runners are disposable, so untrusted builds stay away from the
   Mac mini's game files and signing setup; their tokens are read-only.
   The merge queue skips them; each queued pull request was already linted.
   Windows moved off GitHub's `windows-latest` on 2026-12-23 (#27155): it finished last in most pull request runs.

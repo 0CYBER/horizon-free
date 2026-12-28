@@ -1140,7 +1140,16 @@ class VerifyGateTests(unittest.TestCase):
         self.assertEqual(self.android_workflow["permissions"], {"contents": "read"})
         job = self.android_workflow["jobs"]["compile"]
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        checkout, _, toolchain, _, cache, check = job["steps"]
+        checkout, version, toolchain, cache_env, _, cache, restore, check, bound = job["steps"]
+        self.assertEqual(cache_env["name"], "Select the pinned Android cache environment")
+        self.assertNotIn("if", cache_env)
+        self.assertIn("tools/ci/rust-version", version["run"])
+        self.assertEqual(toolchain["if"], "steps.rust.outputs.ready != 'true'")
+        self.assertEqual(toolchain["with"]["toolchain"], "${{ steps.rust.outputs.version }}")
+        self.assertIs(cache["with"]["cache-workspace-crates"], True)
+        self.assertEqual(restore["run"], "python3 tools/ci/platform_cache.py restore")
+        self.assertEqual(bound["run"], "python3 tools/ci/platform_cache.py bound --target aarch64-linux-android")
+        self.assertEqual(cache["with"]["save-if"], "${{ " + bound["if"] + " }}")
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertEqual(toolchain["with"]["targets"], "aarch64-linux-android")
         self.assertEqual(cache["with"]["save-if"], "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
@@ -1605,6 +1614,16 @@ class NativeClippyTests(unittest.TestCase):
         choice = re.fullmatch(r"\$\{\{ fromJSON\(needs\.verify-scope\.outputs\.macos_lint == 'false' "
                               r"&& '([^']*)' \|\| '([^']*)'\) \}\}", include)
         self.assertEqual([json.loads(legs) for legs in choice.groups()], [[windows], [windows, macos]])
+        cache, = [s for s in parsed["steps"] if "Swatinem/rust-cache" in s.get("uses", "")]
+        self.assertEqual(cache["with"]["cache-workspace-crates"], "${{ runner.os == 'Windows' }}")
+        self.assertEqual(cache["with"]["save-if"], "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                         "steps.daily.outputs.save == 'true' }}")
+        restore, bound = [s for s in parsed["steps"] if s.get("run", "").startswith("python tools/ci/platform_cache.py")]
+        self.assertEqual(restore["if"], "runner.os == 'Windows'")
+        lint_index = next(i for i, s in enumerate(parsed["steps"]) if "cargo +stable clippy" in s.get("run", ""))
+        self.assertLess(parsed["steps"].index(cache), parsed["steps"].index(restore))
+        self.assertLess(parsed["steps"].index(restore), lint_index)
+        self.assertLess(lint_index, parsed["steps"].index(bound))
         self.assertIn("contents: read", native)
         self.assertIn("persist-credentials: false", native)
         self.assertNotRegex(native, r":\s*write|secrets\.|self-hosted")

@@ -20,19 +20,43 @@ jobs:
         with:
           persist-credentials: false
       - id: rust
-        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(cat tools/ci/rust-version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # An image with the exact pin and target can use them directly.
+          if rustup run "$version" rustc --version 2>/dev/null | grep -Fq "rustc $version " &&
+            rustup target list --installed --toolchain "$version" | grep -Fxq aarch64-linux-android; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        if: steps.rust.outputs.ready != 'true'
         with:
           toolchain: ${{ steps.rust.outputs.version }}
           targets: aarch64-linux-android
+      # Both toolchain paths must expose the same selection and Cargo defaults
+      # before rust-cache hashes its environment. Do not reinstall an existing pin.
+      - name: Select the pinned Android cache environment
+        run: |
+          echo "RUSTUP_TOOLCHAIN=$(cat tools/ci/rust-version)" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+          if [ -z "${CARGO_INCREMENTAL+set}" ]; then
+            echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          fi
+          if [ -z "${CARGO_TERM_COLOR+set}" ]; then
+            echo "CARGO_TERM_COLOR=always" >> "$GITHUB_ENV"
+          fi
       # Main saves this cache in one hour of the day: a copy for every dependency change filled the repository's cache
       # and pushed the parity build and the release caches out (#30207). Other runs restore the newest copy.
       - id: daily
         run: echo "save=$([ "$(date -u +%H)" = 04 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: android-arm64
+          # Do not let an exact dependency-only archive prevent the new layout's first save.
+          shared-key: android-arm64-workspace-v1
+          cache-workspace-crates: true
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
+      - name: Restore unchanged Android sources alongside their build
+        run: python3 tools/ci/platform_cache.py restore
       - name: Check the client and libraries for Android ARM64
         run: |
           ndk_bin="${ANDROID_NDK_HOME:?Android NDK is missing}/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -42,3 +66,6 @@ jobs:
           cargo check --locked --target aarch64-linux-android --no-default-features \
             -p horizon-threads -p horizon-system -p horizon-client-input -p horizon-client-render \
             -p horizon-client
+      - name: Limit the Android build before the daily cache save
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true'
+        run: python3 tools/ci/platform_cache.py bound --target aarch64-linux-android
