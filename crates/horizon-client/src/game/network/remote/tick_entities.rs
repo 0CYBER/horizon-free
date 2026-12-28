@@ -42,10 +42,9 @@ impl Game<'_> {
         };
         // `Entity.getTeam` is `Scoreboard.getPlayersTeam(getScoreboardName())`:
         // a player's score holder is its profile name, every other entity's
-        // its UUID text. `mob_teams` keys by UUID and names the local player
-        // `PLAYER_NAME`, which misses a server's teams for players.
+        // its UUID text, by which `mob_teams` keys.
         let board = &self.score.board;
-        let player_team = board.players_team(&r.profile_name);
+        let player_team = self.player_team();
         let mut push = Vec3::ZERO;
         for m in self.mobs.iter().filter(|m| order(m.id)) {
             // Bats never push, nor passengers of one vehicle, nor a spectator; the

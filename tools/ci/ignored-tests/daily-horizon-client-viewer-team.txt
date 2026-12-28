@@ -1,0 +1,2 @@
+# A server's client is on its team by its profile name.
+horizon-client game::remote::tests::a_servers_viewer_is_on_its_team_by_its_profile_name lib daily resources

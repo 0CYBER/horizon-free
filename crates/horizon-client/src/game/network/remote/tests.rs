@@ -3494,6 +3494,41 @@ fn the_camera_entitys_name_tag_shows_only_once_the_view_detaches() {
     });
 }
 
+/// `LivingEntityRenderer.shouldShowName` asks for the viewer's team, which a server lists under
+/// the profile name: `hideForOtherTeams` hides a player's name from another team's viewer, and
+/// shows it to a teammate and to a viewer on no team.
+#[test]
+#[ignore = "daily"]
+fn a_servers_viewer_is_on_its_team_by_its_profile_name() {
+    use super::super::native_lifecycle::NativeLifecycle;
+    use horizon_client::scoreboard::Visibility;
+
+    with_client_game(|game| {
+        game.native_lifecycle = NativeLifecycle::default();
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "ViewerTeamTest").unwrap();
+        spawn_spectator(game);
+        let remote = game.remote.as_mut().unwrap();
+        remote.profile_name = "Viewer".into();
+        remote.level_players.insert(66, 789);
+        remote.players.insert(789, "Other".into());
+        let kind = remote.player_type.as_ref().unwrap().clone();
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        game.mobs.push(Mob::new(66, kind, at, 0.0));
+        let board = &mut game.score.board;
+        board.add_team("red").nametag_visibility = Visibility::HideForOtherTeams;
+        board.add_team("blue");
+        board.add_to_team("Other", "red");
+        let from = glam::DVec3::new(0.5, 65.0, -3.5);
+        for (team, tags) in [(None, 1), (Some("red"), 1), (Some("blue"), 0)] {
+            if let Some(team) = team {
+                game.score.board.add_to_team("Viewer", team);
+            }
+            assert_eq!(game.shown_name_tags(from).len(), tags, "viewer on {team:?}");
+        }
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn client_camera_entity_returns_to_player_after_removal() {

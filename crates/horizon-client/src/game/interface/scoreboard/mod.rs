@@ -884,8 +884,13 @@ impl Game<'_> {
             _ => uuid_text(root),
         })
     }
+    /// The acting player's team: a server's client is in it by its profile name.
     pub(super) fn player_team(&self) -> Option<&sb::Team> {
-        self.score.board.players_team(self.acting_player_name())
+        let name = match &self.remote {
+            Some(r) => r.profile_name.as_str(),
+            None => self.acting_player_name(),
+        };
+        self.score.board.players_team(name)
     }
     /// The teams of the player and of the mobs on one (empty without teams).
     pub(super) fn mob_teams(&self) -> horizon_client::mobs::Teams<'_> {
@@ -1059,13 +1064,8 @@ impl Game<'_> {
         if board.display.is_empty() {
             return None;
         }
-        // A server's client is in its team by its profile name.
-        let name = self
-            .remote
-            .as_ref()
-            .map_or(PLAYER_NAME, |r| r.profile_name.as_str());
-        let team_slot = board
-            .players_team(name)
+        let team_slot = self
+            .player_team()
             .and_then(|t| t.color.as_ref())
             .map(|c| format!("sidebar.team.{c}"))
             .and_then(|slot| board.display_objective(&slot));

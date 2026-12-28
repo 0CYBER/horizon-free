@@ -21,6 +21,8 @@ horizon_client::game::permission_service::PermissionService::query  #17822
 horizon_client::game::maps::Game<'_>::resolve_pending_map  #27684
 # Maps and compasses use `add_or_drop`, which throws what doesn't fit along the view.
 horizon_client::game::maps::Game<'_>::give_or_drop_stack  #29569
+# `player_team` is the viewer's own team on a server too.
+horizon_client::game::perspective::Game<'_>::own_team  #30403
 # A loot stack keeps its attribute modifiers as the component they are.
 horizon_world::loot::AttributeAddition  #27686
 # Moved into horizon-world, where loot tables test the same item predicates as the commands.
