@@ -203,6 +203,7 @@ pub use fluids::{
     fluid_can_be_replaced_with, fluid_drip_particle, fluid_explosion_resistance,
     fluid_randomly_ticks, fluid_tick_delay,
 };
+pub use hooks::feet_can_tilt_big_dripleaf;
 
 /// A write a block's part asks for when an entity is inside it (`Block.entityInside`'s
 /// own `setBlockAndUpdate` or `destroyBlock`), at the block the entity touched. The

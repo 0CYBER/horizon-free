@@ -854,17 +854,22 @@ impl Game<'_> {
     }
 }
 
+/// A leaf tilt can change blocks between contacts in the same chunk.
+/// Reuse the last mask only until the map is touched.
+struct LastSectionMask {
+    key: (i32, i32),
+    cursor: (u64, u64),
+    mask: horizon_client::section_mask::SectionMask,
+}
+
 /// Whether the section holding `pos` may hold a state `pred` matches, by its
-/// palette (unused entries included). `memo` keeps the last chunk's mask:
-/// the sweeps ask about neighbouring blocks of one entity after another, and
-/// nothing is written between the asks of one sweep, so a memoised chunk
-/// cannot have changed under it.
+/// palette (unused entries included).
 fn block_may_hold(
     cache: &mut horizon_client::portal_sections::PortalSections,
     chunks: &horizon_client::chunk_map::ChunkMap,
     bottom_y: i32,
     top_section: i32,
-    memo: &mut Option<((i32, i32), horizon_client::section_mask::SectionMask)>,
+    memo: &mut Option<LastSectionMask>,
     pos: BlockPos,
     mut pred: impl FnMut(u32) -> bool,
 ) -> bool {
@@ -873,15 +878,16 @@ fn block_may_hold(
         return false;
     }
     let key = (pos.x >> 4, pos.z >> 4);
-    let mask = match *memo {
-        Some((held, mask)) if held == key => mask,
+    let cursor = chunks.touch_cursor();
+    let mask = match memo {
+        Some(last) if last.key == key && last.cursor == cursor => last.mask,
         _ => {
             let mask = chunks
                 .get(&key)
                 .map_or(horizon_client::section_mask::SectionMask::EMPTY, |chunk| {
                     cache.get(key, chunk, &mut pred)
                 });
-            *memo = Some((key, mask));
+            *memo = Some(LastSectionMask { key, cursor, mask });
             mask
         }
     };
@@ -903,6 +909,11 @@ pub(in crate::game) fn standing_feet(
 ) {
     let epsilon = f64::from(1.0e-5_f32);
     let y = (at[1] + epsilon).floor_i32();
+    // Every cell in this layer has the same answer. Nothing else reads
+    // the standing list, even if earlier contacts change the blocks.
+    if !horizon_world::level::feet_can_tilt_big_dripleaf(on_ground, at[1], y) {
+        return;
+    }
     for x in (at[0] - w + epsilon).floor_i32()..=(at[0] + w - epsilon).floor_i32() {
         for z in (at[2] - w + epsilon).floor_i32()..=(at[2] + w - epsilon).floor_i32() {
             out.push((BlockPos::new(x, y, z), on_ground, at[1], entity));
@@ -912,6 +923,37 @@ pub(in crate::game) fn standing_feet(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn next_contact_sees_a_new_leaf_in_the_same_chunk() {
+        use horizon_client::chunk::{Chunk, MIN_Y, SECTIONS};
+        use horizon_client::chunk_map::ChunkMap;
+        use horizon_core::position::BlockPos;
+        use std::sync::Arc;
+
+        let mut chunks = ChunkMap::default();
+        let mut chunk = Chunk::empty(0, 0);
+        chunk.set(0, MIN_Y, 0, 7);
+        chunks.insert((0, 0), Arc::new(chunk));
+        let mut cache = horizon_client::portal_sections::PortalSections::default();
+        let mut memo = None;
+        let mut holds = |chunks: &ChunkMap, y| {
+            super::block_may_hold(
+                &mut cache,
+                chunks,
+                MIN_Y,
+                SECTIONS as i32 - 1,
+                &mut memo,
+                BlockPos::new(0, y, 0),
+                |id| id == 7,
+            )
+        };
+        assert!(holds(&chunks, MIN_Y));
+        assert!(!holds(&chunks, MIN_Y + 16));
+        // A hook during a tilt can add a leaf in a previously empty section.
+        Arc::make_mut(chunks.get_mut(&(0, 0)).unwrap()).set(0, MIN_Y + 16, 0, 7);
+        assert!(holds(&chunks, MIN_Y + 16));
+    }
+
     #[test]
     fn removed_chunk_machine_pruning_matches_per_key_retains() {
         use super::retain_removed_chunk_machines;
