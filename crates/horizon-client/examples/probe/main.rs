@@ -88,6 +88,7 @@ mod mob_attribute_nbt_fixture;
 mod mob_attributes_fixture;
 mod music_fixture;
 mod natural_spawn_fixture;
+mod old_chunk_probe;
 mod options_probe;
 mod pack_resources_fixture;
 mod pack_screen_fixture;
@@ -219,6 +220,7 @@ probes! {
     mob_attributes_fixture,
     music_fixture,
     natural_spawn_fixture,
+    old_chunk_probe,
     options_probe,
     pack_resources_fixture,
     pack_screen_fixture,

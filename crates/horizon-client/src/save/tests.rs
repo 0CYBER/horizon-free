@@ -6523,7 +6523,7 @@ fn old_chunks_are_found_in_the_saved_records_and_old_poi_upgrade() {
     );
     // A 1.20.1 Nether chunk: upgraded it has no `blending_data` (only Overworld
     // chunks blend) and the current DataVersion, so only the saved record says
-    // it is older than blending (4997), as `IOWorker.isOldChunk` reads it.
+    // it is older than 5122, as `IOWorker.isOldChunk` reads it.
     write_old_record(
         &nether,
         "region",
@@ -6564,6 +6564,17 @@ fn old_chunks_are_found_in_the_saved_records_and_old_poi_upgrade() {
     assert!(!nether.is_old_chunk(1, 0));
     assert!(!nether.is_old_chunk(2, 0));
     assert_eq!(nether.old_chunk_bits(0, 0)[0] & 0b110, 0);
+    // `IOWorker.isOldChunk`'s cutoff is 5122: a 26.3 chunk (5023) is old under any level.dat.
+    for (version, old) in [(5023, true), (5121, true), (5122, false)] {
+        write_old_record(
+            &nether,
+            "region",
+            Tag::compound([("DataVersion", Tag::Int(version))]),
+        );
+        // Opened anew: the level remembers which chunks it found old.
+        let reopened = SaveDir::new(nether.root.clone(), LevelShape::NETHER);
+        assert_eq!(reopened.is_old_chunk(0, 0), old, "{version}");
+    }
     // A POI record of before 1.14.4 (no DataVersion, read as 1945): its
     // sections at the root, which 1946 moved under `Sections`.
     let overworld = SaveDir::new(
