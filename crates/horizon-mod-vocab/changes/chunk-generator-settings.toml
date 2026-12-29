@@ -1,0 +1,3 @@
+ids = ["method:ChunkGenerator::for_settings"]
+why = "A native chunk generator can read the generator object of a level stem once when the level opens, so presets and data packs can configure the same generator independently."
+migrate = "Existing generators keep their registered behavior by default. Implement for_settings to return an instance for this level or explain why its settings are invalid."

@@ -112,9 +112,20 @@ pub struct VanillaStages {
 }
 
 /// A mod's chunk generator: vanilla's `ChunkGenerator`, whose code answers for
-/// a level stem with `"generator": {"type": "modid:void"}`. Implemented once,
-/// kept by the game; deterministic and stateless.
+/// a level stem with `"generator": {"type": "modid:void"}`. Registered once,
+/// deterministic for the same settings, seed, level and chunk.
 pub trait ChunkGenerator: Send + Sync + 'static {
+    /// Configure this level's terrain once when the level opens. `settings` is the stem's
+    /// entire `generator` object as JSON text, including `type`, `biome_source` if present,
+    /// and any fields your mod reads. A replacement sees its own id as `type`.
+    ///
+    /// `None` (the default) keeps the registered generator. `Some(Ok(generator))` uses that
+    /// instance for this level alone, without calling `for_settings` on it. Keep the settings
+    /// on the new instance so other levels can use different ones. `Some(Err(message))`
+    /// refuses the level with its id, the generator's id and the message.
+    fn for_settings(&self, _settings: &str) -> Option<Result<Arc<dyn ChunkGenerator>, String>> {
+        None
+    }
     /// `ChunkGenerator.buildTerrain`: write the terrain of `chunk`, which
     /// starts as air. The same level id, seed and chunk give the same blocks.
     fn build_terrain(&self, chunk: &mut dyn ChunkAccess);
@@ -125,11 +136,13 @@ pub trait ChunkGenerator: Send + Sync + 'static {
         let _ = chunk;
     }
     /// The vanilla stages the level runs after [`build_terrain`](Self::build_terrain),
-    /// asked once, at registration. None by default.
+    /// read at registration and once for each generator returned by
+    /// [`for_settings`](Self::for_settings). None by default.
     fn vanilla_stages(&self) -> VanillaStages {
         VanillaStages::default()
     }
-    /// Whether this generator leaves some chunks to vanilla, asked once, at registration. True
+    /// Whether this generator leaves some chunks to vanilla, read at registration and once for
+    /// each generator returned by [`for_settings`](Self::for_settings). True
     /// makes the level run vanilla's whole pipeline (noise terrain, surface, carvers, structures
     /// and features) over every chunk [`owns_chunk`](Self::owns_chunk) declines, while the chunks
     /// it owns get [`build_terrain`](Self::build_terrain) and the

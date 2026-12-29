@@ -1,4 +1,39 @@
 #[test]
+fn a_saved_title_preset_keeps_nullable_generator_settings() {
+    use horizon_world::worldgen::overrides::{DIMENSIONS, WorldgenOverrides};
+    let mut f = Fixture::new();
+    let pack = f.root.join("pack");
+    let presets = pack.join("data/example/worldgen/world_preset");
+    fs::create_dir_all(&presets).unwrap();
+    let generator = serde_json::json!({
+        "type": "example:floor", "config": null, "choices": [null, {}, "", 7]
+    });
+    let preset = serde_json::json!({"dimensions": {"minecraft:overworld": {
+        "type": "minecraft:overworld", "generator": generator
+    }}});
+    fs::write(presets.join("floor.json"), preset.to_string()).unwrap();
+    f.title
+        .set_preset_data_source(crate::resource_source::ResourceSource::directory(pack));
+    f.title.enter_singleplayer();
+    let Mode::Create { options, .. } = &mut f.title.mode else {
+        panic!("create")
+    };
+    options.preset_dimensions = Some(options.presets["example:floor"].clone());
+    let world = f.root.join("saved");
+    options.write_world_gen(&world, 42).unwrap();
+    let mut overrides = WorldgenOverrides::default();
+    crate::save::merge_saved_world_gen_dimensions(&world, &mut overrides);
+    let (_, stem) = overrides
+        .entries(DIMENSIONS)
+        .find(|(id, _)| *id == "minecraft:overworld")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(stem).unwrap()["generator"],
+        generator
+    );
+}
+
+#[test]
 fn bundled_mod_world_presets_do_not_require_a_repository_pack_selection() {
     let mut f = Fixture::new();
     let data = f.root.join("mod-data/data/example/worldgen/world_preset");

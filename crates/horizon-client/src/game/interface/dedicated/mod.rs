@@ -1819,7 +1819,10 @@ fn preset_dimensions(json: &str) -> Result<Tag> {
             };
             (
                 id.as_str().into(),
-                horizon_client::scoreboard::json_to_tag(&stem),
+                horizon_client::save::preset_stem_tag(
+                    &stem,
+                    horizon_client::scoreboard::json_to_tag,
+                ),
             )
         })
         .collect();
@@ -1840,6 +1843,41 @@ mod preset_dimensions_tests {
             Tag::List(entries) => entries.first(),
             _ => None,
         }
+    }
+
+    #[test]
+    fn a_dedicated_presets_null_survives_reopen_but_an_editor_can_replace_it() {
+        use horizon_client::save;
+        let dimensions = preset_dimensions(
+            r#"{"dimensions":{"overworld":{
+            "type":"overworld","generator":{"type":"test:floor","config":null,"label":""}
+        }}}"#,
+        )
+        .unwrap();
+        let world = tempfile::tempdir().unwrap();
+        save::write_world_gen_settings_with(
+            world.path(),
+            42,
+            Default::default(),
+            None,
+            None,
+            Some(dimensions),
+        )
+        .unwrap();
+        let (_, mut dimensions) = save::read_saved_preset(world.path()).unwrap();
+        let stem = dimensions.get_mut("minecraft:overworld").unwrap();
+        assert_eq!(
+            save::saved_stem_json(stem)["generator"],
+            serde_json::json!({
+                "type": "test:floor", "config": null, "label": ""
+            })
+        );
+        *stem
+            .get_mut("generator")
+            .unwrap()
+            .get_mut("config")
+            .unwrap() = Tag::Int(17);
+        assert_eq!(save::saved_stem_json(stem)["generator"]["config"], 17);
     }
 
     /// Shorthand ids `Identifier.CODEC` accepts in a preset (a bare path is

@@ -10,14 +10,39 @@ use mod_api::{
 };
 use std::{borrow::Cow, sync::Arc};
 
-/// A mod's generator with the vanilla stages it asked for at registration.
+/// A registered or level-specific generator with its cached pipeline choices.
 struct Adapter {
     stages: VanillaStages,
     /// `ChunkGenerator::declines_chunks`, asked once.
     declines: bool,
     generator: Arc<dyn ChunkGenerator>,
 }
+impl Adapter {
+    fn new(generator: Arc<dyn ChunkGenerator>, stages: mod_api::VanillaStages) -> Self {
+        Self {
+            stages: engine_stages(stages),
+            declines: generator.declines_chunks(),
+            generator,
+        }
+    }
+}
+
+fn engine_stages(stages: mod_api::VanillaStages) -> VanillaStages {
+    VanillaStages {
+        surface: stages.surface,
+        carvers: stages.carvers,
+        structures: stages.structures,
+        features: stages.features,
+    }
+}
+
 impl ModChunkGenerator for Adapter {
+    fn for_settings(&self, settings: &str) -> Option<Result<Arc<dyn ModChunkGenerator>, String>> {
+        Some(self.generator.for_settings(settings)?.map(|generator| {
+            let stages = generator.vanilla_stages();
+            Arc::new(Self::new(generator, stages)) as Arc<dyn ModChunkGenerator>
+        }))
+    }
     fn build_terrain(&self, chunk: &mut dyn EngineChunk) {
         let Ok(worker) = WorkerResources::get(chunk.registry()) else {
             log::error!("Horizon: mod terrain has no resolved worker metadata");
@@ -39,18 +64,7 @@ impl ModChunkGenerator for Adapter {
         self.declines
     }
     fn stages_at(&self, level: &str, seed: i64, pos: ChunkPos) -> VanillaStages {
-        let mod_api::VanillaStages {
-            surface,
-            carvers,
-            structures,
-            features,
-        } = self.generator.stages_at(level, seed, pos);
-        VanillaStages {
-            surface,
-            carvers,
-            structures,
-            features,
-        }
+        engine_stages(self.generator.stages_at(level, seed, pos))
     }
     fn owns_chunk(&self, level: &str, seed: i64, pos: ChunkPos) -> bool {
         self.generator.owns_chunk(level, seed, pos)
@@ -136,25 +150,9 @@ pub(in crate::game) fn installed_chunk_generators() -> ModChunkGenerators {
                 log::warn!("Horizon: ignoring chunk generator with invalid id {id:?}");
                 return None;
             };
-            let mod_api::VanillaStages {
-                surface,
-                carvers,
-                structures,
-                features,
-            } = stages;
-            let stages = VanillaStages {
-                surface,
-                carvers,
-                structures,
-                features,
-            };
             Some((
                 id,
-                Arc::new(Adapter {
-                    stages,
-                    declines: generator.declines_chunks(),
-                    generator,
-                }) as Arc<dyn ModChunkGenerator>,
+                Arc::new(Adapter::new(generator, stages)) as Arc<dyn ModChunkGenerator>,
             ))
         })
         .collect()
@@ -243,6 +241,82 @@ mod tests {
             );
         }
         assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+    }
+
+    struct Zones(bool);
+    impl ChunkGenerator for Zones {
+        fn build_terrain(&self, _: &mut dyn ChunkAccess) {}
+        fn for_settings(&self, settings: &str) -> Option<Result<Arc<dyn ChunkGenerator>, String>> {
+            let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+            match settings.get("terrain")?.as_str() {
+                Some("decorated") => Some(Ok(Arc::new(Decorated))),
+                Some("striped") => Some(Ok(Arc::new(Zones(true)))),
+                _ => Some(Err("invalid terrain".into())),
+            }
+        }
+        fn declines_chunks(&self) -> bool {
+            self.0
+        }
+        fn owns_chunk(&self, _: &str, _: i64, pos: ChunkPos) -> bool {
+            !self.0 || pos.x % 2 == 0
+        }
+    }
+
+    fn zones()
+    -> impl Fn(serde_json::Value) -> Result<horizon_client::modgen::LevelGenerator, String> {
+        struct Registers;
+        #[mod_api::__subscriptions]
+        impl Hooks for Registers {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                r.register_chunk_generator("zones", Zones(false));
+            }
+        }
+        install_parts(&[ModEntry::new("test", Box::new(Registers))]).unwrap();
+        let generators = installed_chunk_generators();
+        move |settings| {
+            horizon_client::modgen::LevelGenerator::for_stem(
+                "test:valley",
+                serde_json::json!({"generator": settings}),
+                &generators,
+            )
+            .unwrap()
+        }
+    }
+
+    #[test]
+    fn configured_stages_and_ownership_choose_the_pipeline_for_this_level() {
+        use serde_json::json;
+        let open = zones();
+        let decorated = open(json!({"type": "test:zones", "terrain": "decorated"})).unwrap();
+        let striped = open(json!({"type": "test:zones", "terrain": "striped"})).unwrap();
+        let plain = open(json!({"type": "test:zones"})).unwrap();
+        assert!(!plain.needs_vanilla());
+        assert!(decorated.needs_vanilla());
+        assert!(decorated.generator.vanilla_stages().features);
+        assert!(!decorated.generator.declines_chunks());
+        assert!(striped.needs_vanilla());
+        assert!(!striped.generator.vanilla_stages().any());
+        assert!(
+            striped
+                .generator
+                .owns_chunk("test:valley", 1, ChunkPos::new(2, 0))
+        );
+        assert!(
+            !striped
+                .generator
+                .owns_chunk("test:valley", 1, ChunkPos::new(3, 0))
+        );
+    }
+
+    #[test]
+    fn rejected_settings_name_the_generator_and_level() {
+        let open = zones();
+        let error = open(serde_json::json!({"type": "test:zones", "terrain": 42}))
+            .err()
+            .unwrap();
+        for detail in ["test:valley", "test:zones", "invalid terrain"] {
+            assert!(error.contains(detail), "{error}");
+        }
     }
 
     /// A wasm mod's registrar refuses a chunk generator with vanilla stages by its name, as it

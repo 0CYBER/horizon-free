@@ -1,0 +1,3 @@
+# Uses prepared resources and installs the process-wide test generator.
+horizon-client game::world_loading::tests::an_unavailable_flat_layer_allows_the_overworld_replacement lib daily resources
+horizon-client game::world_loading::tests::invalid_generator_settings_refuse_creation_and_reopen_before_writing_level_data lib daily resources

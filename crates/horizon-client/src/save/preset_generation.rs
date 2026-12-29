@@ -12,6 +12,56 @@ fn valid_dimension_key(id: &str) -> bool {
             .all(horizon_core::level_id::valid_level_namespace)
 }
 
+const GENERATOR_JSON: &str = "horizon:generator_json";
+
+/// Keep the usual NBT stem for editors and older readers. NBT has no null, so
+/// retain the generator's JSON alongside it only when the conversion loses data.
+/// The byte array avoids the NBT string length limit for the whole generator.
+pub fn preset_stem_tag(stem: &serde_json::Value, encode: fn(&serde_json::Value) -> Tag) -> Tag {
+    let mut tag = encode(stem);
+    if let Some(generator) = stem.get("generator")
+        && let Some(saved) = tag.get("generator")
+        && crate::scoreboard::tag_to_json(saved) != *generator
+        && let Tag::Compound(fields) = &mut tag
+    {
+        fields
+            .entry(GENERATOR_JSON.into())
+            .or_insert_with(|| Tag::ByteArray(generator.to_string().into_bytes()));
+    }
+    tag
+}
+
+/// A preset editor may have replaced the generator since the preset was read.
+/// Trust the extra JSON only while it still encodes to the saved generator,
+/// whether the title screen or the dedicated server wrote the preset.
+pub fn saved_stem_json(stem: &Tag) -> serde_json::Value {
+    use crate::scoreboard::{json_to_tag, tag_to_json};
+    let (Tag::Compound(fields), Some(Tag::ByteArray(bytes)), Some(saved)) =
+        (stem, stem.get(GENERATOR_JSON), stem.get("generator"))
+    else {
+        return tag_to_json(stem);
+    };
+    let mut json = serde_json::Value::Object(
+        fields
+            .iter()
+            .filter_map(|(name, value)| {
+                let name = name.to_string_lossy();
+                if name == GENERATOR_JSON {
+                    None
+                } else {
+                    Some((name, tag_to_json(value)))
+                }
+            })
+            .collect(),
+    );
+    if let Ok(generator) = serde_json::from_slice::<serde_json::Value>(bytes)
+        && (json_tag(&generator) == *saved || json_to_tag(&generator) == *saved)
+    {
+        json["generator"] = generator;
+    }
+    json
+}
+
 /// Structural boundary checks; generator-specific codecs run on world loading.
 pub(crate) fn valid_world_gen_dimensions(dimensions: &Tag) -> bool {
     use horizon_core::identifier::Identifier;
@@ -135,7 +185,7 @@ pub fn fallback_world_gen_settings(
             let Ok(value) = serde_json::from_str::<serde_json::Value>(stem_json) else {
                 continue;
             };
-            let stem = json_tag(&value);
+            let stem = preset_stem_tag(&value, json_tag);
             let mut candidate = dimensions.clone();
             candidate.insert(id.into(), stem.clone());
             if valid_world_gen_dimensions(&Tag::Compound(candidate)) {

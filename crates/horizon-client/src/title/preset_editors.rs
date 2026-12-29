@@ -179,7 +179,15 @@ impl WorldOptions {
                 else {
                     continue;
                 };
-                let dimensions = crate::save::json_tag(&json["dimensions"]);
+                let Some(stems) = json["dimensions"].as_object() else {
+                    continue;
+                };
+                let dimensions = Tag::compound(stems.iter().map(|(id, stem)| {
+                    (
+                        id.as_str(),
+                        crate::save::preset_stem_tag(stem, crate::save::json_tag),
+                    )
+                }));
                 if valid_dimensions(&dimensions) {
                     self.presets.insert(id, dimensions);
                 }

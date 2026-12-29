@@ -1062,7 +1062,7 @@ impl Game<'_> {
             self.levels.structure_seed_salt(),
             &self.level.enabled_features,
             biomes,
-            generate.as_ref(),
+            super::world_loading::LevelSource::Additional(generate.as_ref()),
             Some(&self.save),
             &alias,
             self.level.world_gen_settings.as_ref(),

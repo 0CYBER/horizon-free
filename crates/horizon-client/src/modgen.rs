@@ -40,6 +40,41 @@ enum Biomes {
     Registered(LevelBiomeSource<u16>),
 }
 
+/// One level's instance, selected before choosing the terrain-only or vanilla pipeline.
+pub struct LevelGenerator {
+    pub id: Identifier,
+    pub generator: Arc<dyn ModChunkGenerator>,
+    pub stem: serde_json::Value,
+}
+
+impl LevelGenerator {
+    /// An unregistered type belongs to another generator. A registered one that
+    /// rejects the settings must never fall back to its unconfigured terrain.
+    pub fn for_stem(
+        level: &str,
+        stem: serde_json::Value,
+        generators: &ModChunkGenerators,
+    ) -> Option<Result<Self, String>> {
+        let settings = &stem["generator"];
+        let id = Identifier::parse(settings["type"].as_str()?).ok()?;
+        let registered = generators.get(&id)?;
+        let generator = match registered.for_settings(&settings.to_string()) {
+            None => registered.clone(),
+            Some(Ok(generator)) => generator,
+            Some(Err(why)) => return Some(Err(format!("{level}: chunk generator {id}: {why}"))),
+        };
+        Some(Ok(Self {
+            id,
+            generator,
+            stem,
+        }))
+    }
+
+    pub fn needs_vanilla(&self) -> bool {
+        self.generator.vanilla_stages().any() || self.generator.declines_chunks()
+    }
+}
+
 impl ModTerrain {
     /// The terrain of the level `level` with stem `stem`, if `generators` has the
     /// generator it names and it asks for no vanilla stage: over the biome source of `sources` its
@@ -56,18 +91,32 @@ impl ModTerrain {
         shape: LevelShape,
         seed: i64,
     ) -> Option<Result<Self, String>> {
-        let id = Identifier::parse(stem["generator"]["type"].as_str()?).ok()?;
-        let (generator_type, generator) = generators.get_key_value(&id)?;
-        let generator = generator.clone();
-        if generator.vanilla_stages().any() || generator.declines_chunks() {
-            return None;
-        }
+        let generator = match LevelGenerator::for_stem(level, stem.clone(), generators)? {
+            Ok(generator) if generator.needs_vanilla() => return None,
+            Ok(generator) => generator,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(Self::from_generator(
+            level, generator, sources, registry, biome_ids, shape, seed,
+        ))
+    }
+
+    /// Build the terrain-only pipeline with the instance already chosen for this level.
+    pub fn from_generator(
+        level: &str,
+        generator: LevelGenerator,
+        sources: &ModBiomeSources,
+        registry: &'static BlockRegistry,
+        biome_ids: HashMap<String, u16>,
+        shape: LevelShape,
+        seed: i64,
+    ) -> Result<Self, String> {
         let biome_id = |name: &str| biome_ids.get(name).copied();
-        let source = &stem["generator"]["biome_source"];
+        let source = &generator.stem["generator"]["biome_source"];
         let kind = source["type"].as_str().unwrap_or("minecraft:fixed");
         let biomes = match LevelBiomeSource::resolve(kind, sources, seed, &biome_id) {
             Some(Ok(source)) => Biomes::Registered(source),
-            Some(Err(refusal)) => return Some(Err(refusal)),
+            Some(Err(refusal)) => return Err(refusal),
             // The game's own kinds give the stem's one biome, as they always have.
             None if !kind.contains(':') || kind.starts_with("minecraft:") => Biomes::Fixed(
                 source["biome"]
@@ -76,18 +125,18 @@ impl ModTerrain {
                     .or_else(|| biome_id("minecraft:plains"))
                     .unwrap_or(0),
             ),
-            None => return Some(Err(format!("unknown biome source {kind}"))),
+            None => return Err(format!("unknown biome source {kind}")),
         };
-        Some(Ok(Self {
-            generator_type: generator_type.clone(),
-            generator,
+        Ok(Self {
+            generator_type: generator.id,
+            generator: generator.generator,
             registry,
             shape,
             biomes,
             biome_ids,
             level: level.into(),
             seed,
-        }))
+        })
     }
 
     /// The registered identifier of the mod generator that built this terrain.
@@ -503,6 +552,74 @@ mod tests {
         assert_eq!(alpha.block(0, -58, 0), BlockStateId(0));
         assert_eq!(beta.block(0, -58, 0), STONE);
         assert_eq!(beta.block(0, -59, 0), BlockStateId(0));
+    }
+
+    #[test]
+    fn levels_using_one_saved_generator_keep_their_own_terrain() {
+        struct Floor(i32);
+        impl ModChunkGenerator for Floor {
+            fn for_settings(
+                &self,
+                settings: &str,
+            ) -> Option<Result<Arc<dyn ModChunkGenerator>, String>> {
+                let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+                assert_eq!(settings["type"], "test:floor");
+                assert_eq!(settings["biome_source"]["biome"], "minecraft:lush_caves");
+                let offset = settings["floor"]["offset"].as_i64().unwrap();
+                Some(Ok(Arc::new(Floor(offset as i32))))
+            }
+            fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+                let pos = chunk.pos();
+                let stone = chunk.state("stone");
+                chunk.set_block([pos.x * 16, chunk.min_y() + self.0, pos.z * 16], stone);
+            }
+        }
+        let generators = ModChunkGenerators::from([(
+            Identifier::parse("test:floor").unwrap(),
+            Arc::new(Floor(0)) as Arc<dyn ModChunkGenerator>,
+        )]);
+        let floor = |offset: i32| {
+            let mut stem = stem("test:floor");
+            stem["generator"]["floor"] = json!({"offset": offset});
+            stem
+        };
+        let dimensions = json!({"minecraft:overworld": floor(4), "test:high": floor(23)});
+        let world = tempfile::tempdir().unwrap();
+        crate::save::write_world_gen_settings_for_preset(
+            world.path(),
+            42,
+            Default::default(),
+            None,
+            None,
+            Some(crate::save::json_tag(&dimensions)),
+            Some("test:terraces"),
+        )
+        .unwrap();
+        let (_, saved) = crate::save::read_saved_preset(world.path()).unwrap();
+        let open = |level: &str| {
+            ModTerrain::for_stem(
+                level,
+                &crate::scoreboard::tag_to_json(saved.get(level).unwrap()),
+                &generators,
+                &ModBiomeSources::new(),
+                registry(),
+                biome_ids(),
+                LevelShape::OVERWORLD,
+                42,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let low = open("minecraft:overworld");
+        let high = open("test:high");
+        for x in [0, -12] {
+            let low = chunk(&low, x, 0);
+            let high = chunk(&high, x, 0);
+            assert_eq!(low.block(0, -60, 0), STONE);
+            assert_eq!(low.block(0, -41, 0), BlockStateId(0));
+            assert_eq!(high.block(0, -60, 0), BlockStateId(0));
+            assert_eq!(high.block(0, -41, 0), STONE);
+        }
     }
 
     #[test]

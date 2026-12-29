@@ -153,6 +153,11 @@ impl VanillaStages {
 /// `Send + Sync` because neighbouring chunks fill at once on worker threads;
 /// the same seed gives the same terrain.
 pub trait ModChunkGenerator: Send + Sync {
+    /// The level's generator, decoded once from the stem's `generator` object.
+    /// None keeps the registration. An error refuses the level.
+    fn for_settings(&self, _settings: &str) -> Option<Result<Arc<dyn ModChunkGenerator>, String>> {
+        None
+    }
     /// `ChunkGenerator.buildTerrain`: the chunk's terrain.
     fn build_terrain(&self, chunk: &mut dyn ChunkAccess);
     /// `ChunkGenerator.createBiomes`: fill the chunk's biome cells at the biome step,
@@ -160,12 +165,12 @@ pub trait ModChunkGenerator: Send + Sync {
     fn create_biomes(&self, chunk: &mut dyn ChunkBiomes) {
         let _ = chunk;
     }
-    /// The vanilla stages its levels run, as the mod answered at registration.
+    /// The vanilla stages the registered or configured generator requested.
     fn vanilla_stages(&self) -> VanillaStages {
         VanillaStages::default()
     }
     /// Whether the generator may leave chunks to vanilla ([`owns_chunk`](Self::owns_chunk)),
-    /// asked once at registration. When true the level's pipeline is vanilla's whole pipeline
+    /// read once per generator. When true the level's pipeline is vanilla's whole pipeline
     /// and the mod's terrain and [`vanilla_stages`](Self::vanilla_stages) apply to the chunks it
     /// owns only.
     fn declines_chunks(&self) -> bool {

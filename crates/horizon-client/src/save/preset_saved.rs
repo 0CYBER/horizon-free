@@ -13,11 +13,7 @@ pub fn merge_saved_world_gen_dimensions_from(
         let id = id.to_string_lossy();
         if valid_dimension_key(&id) && !overrides.entries(DIMENSIONS).any(|(level, _)| level == id)
         {
-            overrides.set(
-                DIMENSIONS,
-                &id,
-                crate::scoreboard::tag_to_json(stem).to_string(),
-            );
+            overrides.set(DIMENSIONS, &id, saved_stem_json(stem).to_string());
         }
     }
 }

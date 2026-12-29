@@ -332,12 +332,38 @@ Requested saves wait for a settled start-of-tick boundary.
 
 
 A chunk generator is a mod's code for a level's terrain: vanilla's `ChunkGenerator`, and
-`build_terrain` its `buildTerrain`. Register it once, at startup, and name it from a dimension,
-or from a data pack's level stem as `"generator": {"type": "mymod:void"}`:
+`build_terrain` its `buildTerrain`. A native mod registers it once at startup. A dimension
+or a world preset can then name it in a level stem. This example puts a stone floor eight
+blocks above the bottom of the level.
+
+```json
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "mymod:floor",
+    "offset": 8,
+    "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:plains"}
+  }
+}
+```
 
 ```rust,ignore
 {{#include ../../../examples/src/worldgen.rs:terrain}}
 ```
+
+When a level opens, the registered generator receives the whole `generator` object once as
+JSON text in `for_settings`. This includes the generator's `type`, its biome source and any
+custom fields. A generator installed with `replace_level_generator` sees its own id as `type`.
+On reopening a world, the saved preset still supplies the settings unless a higher-priority
+level stem replaces it. Presets created from JSON keep explicit `null` values in generator
+settings. Older saves and edits supplied as NBT alone cannot distinguish a lost `null`
+from an empty string or compound.
+
+The default answer, `None`, keeps the registered generator. In the example a level with no
+`offset` keeps its floor at the bottom. Return `Some(Ok(generator))` to keep the decoded
+options on a separate instance for this level. Other levels can use different offsets at
+the same time. Return `Some(Err(message))` to refuse the level. The error names the level
+and generator and includes the message.
 
 There is no `Host` in world generation: chunks fill on the worker threads, so a generator sees only
 the `ChunkAccess` of the chunk it fills, is `Send + Sync`, and keeps no mutable state, because two
@@ -354,7 +380,8 @@ features, every chunk has the stem's one biome, unless its stem names a
 [biome source](#biome-sources) a mod registered, and `noise_settings` means nothing to it.
 
 `vanilla_stages` asks for vanilla's stages around the terrain, as `VanillaStages` with the fields
-`surface`, `carvers`, `structures` and `features`; it is asked once, at registration. They run in
+`surface`, `carvers`, `structures` and `features`. The game reads both `vanilla_stages` and
+`declines_chunks` at registration and again for each instance returned by `for_settings`. The stages run in
 vanilla's order: the structure starts before the terrain, then the level's material rule
 (`surface`: grass, sand, deepslate, bedrock and ore veins over every solid block) and its biomes'
 carvers, as vanilla's noise generator runs them after its noise fill, then the structure pieces
@@ -369,8 +396,8 @@ naming the generator and what is missing; the surface and the carvers alone need
 what it did before; one that asks for any runs on vanilla's generator, with the mod's terrain in
 place of the noise.
 
-A generator can own only some of its level's chunks. `declines_chunks` (asked once, at
-registration) answers true and `owns_chunk(level, seed, pos)` then says per chunk whether the
+A generator can own only some of its level's chunks. `declines_chunks` answers true and
+`owns_chunk(level, seed, pos)` then says per chunk whether the
 generator builds it. A chunk it declines gets vanilla's whole pipeline over the level's
 `noise_settings` (noise terrain, surface, carvers, structures, features) and none of the
 generator's code; a chunk it owns gets `build_terrain` and the `vanilla_stages` it asked for. Both

@@ -4,19 +4,37 @@ pub mod terrain {
     // ANCHOR: terrain
     use mod_api::{
         BlockKey, ChunkAccess, ChunkGenerator, DimensionSettings, Hooks, Registrar,
-        RegistrationContext,
+        RegistrationContext, serde_json,
     };
+    use std::sync::Arc;
 
     struct Floor {
         stone: BlockKey,
+        offset: i32,
     }
     impl ChunkGenerator for Floor {
+        fn for_settings(&self, settings: &str) -> Option<Result<Arc<dyn ChunkGenerator>, String>> {
+            let object: serde_json::Value = match serde_json::from_str(settings) {
+                Ok(object) => object,
+                Err(error) => return Some(Err(error.to_string())),
+            };
+            let offset = object.get("offset")?;
+            Some(match offset.as_i64() {
+                Some(n @ 0..=15) => Ok(Arc::new(Floor {
+                    stone: self.stone,
+                    offset: n as i32,
+                })),
+                _ => Err("offset must be an integer from 0 to 15".into()),
+            })
+        }
+
         fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
             let stone = chunk.state(self.stone);
             let [x, z] = [chunk.pos().x * 16, chunk.pos().z * 16];
+            let y = chunk.min_y() + self.offset;
             for dx in 0..16 {
                 for dz in 0..16 {
-                    chunk.set_block([x + dx, chunk.min_y(), z + dz], stone);
+                    chunk.set_block([x + dx, y, z + dz], stone);
                 }
             }
         }
@@ -27,7 +45,7 @@ pub mod terrain {
     impl Hooks for TerrainMod {
         fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
             let stone = registrar.block_key("minecraft:stone");
-            registrar.register_chunk_generator("floor", Floor { stone });
+            registrar.register_chunk_generator("floor", Floor { stone, offset: 0 });
             registrar.register_dimension(
                 "floor",
                 DimensionSettings {
