@@ -2554,14 +2554,7 @@ impl Game<'_> {
                 .collect();
             if let Some(item) = arrival {
                 let mut cells = horizon_client::entities::ItemCells::new(&items);
-                horizon_client::entities::merge_with_neighbours(
-                    &mut items,
-                    &mut removed,
-                    &mut cells,
-                    item,
-                    false,
-                    &|stack| self.item_merge_limit(stack),
-                );
+                self.merge_dropped(&mut items, &mut removed, &mut cells, item, false);
             }
             let mut removed = removed.into_iter();
             // A logically removed row belongs to the native removal sweep, not

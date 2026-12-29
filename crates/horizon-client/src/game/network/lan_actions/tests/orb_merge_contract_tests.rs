@@ -312,3 +312,56 @@ fn a_count_past_what_a_save_holds_refuses_the_merge() {
         assert_eq!(game.orbs[0].count, i32::MAX as u32);
     });
 }
+
+/// Two stacks of one item side by side merge into one, unless `item_entity_merge` cancels it:
+/// then both stay as they were.
+#[test]
+#[ignore = "daily"]
+fn a_canceled_item_merge_keeps_both_stacks() {
+    use horizon_client::entities::{ItemCells, ItemEntity};
+    use horizon_client::items::ItemStack;
+    use mod_api::ItemEntityMergeEvent;
+
+    struct Apart;
+    #[mod_api::__subscriptions]
+    impl Hooks for Apart {
+        fn item_entity_merge(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut ItemEntityMergeEvent<'_>,
+        ) -> Flow {
+            assert_eq!((event.into, event.from), (1, 2));
+            assert_eq!((event.into_stack.count(), event.from_stack.count()), (5, 3));
+            Flow::Cancel
+        }
+    }
+    struct Listens;
+    #[mod_api::__subscriptions]
+    impl Hooks for Listens {}
+
+    fn merged(game: &mut crate::game::Game<'_>) -> Vec<(u32, u32)> {
+        let mut items: Vec<_> = [(1, 5), (2, 3)]
+            .into_iter()
+            .map(|(id, count)| {
+                let stack = ItemStack::new("minecraft:stone", count);
+                ItemEntity::new(id, stack, Vec3::new(0.5, 70.0, 0.5), Vec3::ZERO, 0.0)
+            })
+            .collect();
+        let mut removed = vec![false; items.len()];
+        let mut cells = ItemCells::new(&items);
+        game.merge_dropped(&mut items[..], &mut removed, &mut cells, 0, false);
+        items
+            .iter()
+            .zip(removed)
+            .filter(|(_, removed)| !removed)
+            .map(|(item, _)| (item.id, item.stack.count))
+            .collect()
+    }
+
+    mod_platform::testing::with_mods(mods(Listens), || {
+        with_game(|game| assert_eq!(merged(game), [(1, 8)]));
+    });
+    mod_platform::testing::with_mods(mods(Apart), || {
+        with_game(|game| assert_eq!(merged(game), [(1, 5), (2, 3)]));
+    });
+}

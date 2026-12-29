@@ -1,0 +1,3 @@
+ids = ["hook:item_entity_merge", "type:ItemEntityMergeEvent"]
+why = "Adds a server hook asked just before one dropped item takes another into its stack (#30774), so a mod can keep drops apart."
+migrate = "Additive. Register item_entity_merge and set canceled to stop a merge. With no listener nothing changes."

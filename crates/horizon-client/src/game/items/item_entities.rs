@@ -266,6 +266,45 @@ impl Game<'_> {
         }
     }
 
+    /// Item `i` of the lifted `items` merges with its neighbours, each merge first put to
+    /// the mods (`item_entity_merge`).
+    pub(in crate::game) fn merge_dropped<I>(
+        &mut self,
+        items: &mut I,
+        removed: &mut [bool],
+        cells: &mut horizon_client::entities::ItemCells,
+        i: usize,
+        age_is_ticked: bool,
+    ) where
+        I: AsRef<[horizon_client::entities::ItemEntity]>
+            + std::ops::IndexMut<usize, Output = horizon_client::entities::ItemEntity>
+            + ?Sized,
+    {
+        let dimension = self.dim.id();
+        // The stack limit and the hook both ask the game, never at once.
+        let game = std::cell::RefCell::new(self);
+        horizon_client::entities::merge_with_neighbours_if(
+            items,
+            removed,
+            cells,
+            i,
+            age_is_ticked,
+            &|stack| game.borrow().item_merge_limit(stack),
+            &|into, from| {
+                let mut canceled = false;
+                game.borrow_mut().native_item_entity_merge(
+                    dimension,
+                    into.id,
+                    &into.stack,
+                    from.id,
+                    &from.stack,
+                    &mut canceled,
+                );
+                !canceled
+            },
+        );
+    }
+
     /// Whether `stack` can be hurt by fire (`minecraft:in_fire`), which every
     /// item tick asks at least twice (the burning and the environment pass).
     /// A stack whose patch leaves `damage_resistant` alone answers from its
@@ -700,15 +739,7 @@ impl Game<'_> {
                 && (alive || item.age == 6000 && item.position.y >= void)
                 && item.ticks.is_multiple_of(rate)
             {
-                let max_stack = |stack: &ItemStack| self.item_merge_limit(stack);
-                horizon_client::entities::merge_with_neighbours(
-                    &mut items,
-                    &mut removed,
-                    &mut cells,
-                    i,
-                    true,
-                    &max_stack,
-                );
+                self.merge_dropped(&mut items, &mut removed, &mut cells, i, true);
             }
             let item = &mut items[i];
             let mut alive = alive || (!item.expired(merging) && item.position.y >= void);

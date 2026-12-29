@@ -162,7 +162,7 @@ pub use fluids::{
     fall_reset_hit, fluid_flow, update_entity_fluids, update_entity_fluids_with_budget,
     update_entity_water, water_clip,
 };
-pub use item_merge::{ItemCells, merge_with_neighbours};
+pub use item_merge::{ItemCells, merge_with_neighbours, merge_with_neighbours_if};
 pub use obstacles::ObstacleGrid;
 
 #[cfg(test)]

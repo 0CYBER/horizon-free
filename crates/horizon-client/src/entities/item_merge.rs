@@ -213,6 +213,22 @@ pub fn merge_with_neighbours<I>(
 ) where
     I: AsRef<[ItemEntity]> + std::ops::IndexMut<usize, Output = ItemEntity> + ?Sized,
 {
+    let allow = |_: &ItemEntity, _: &ItemEntity| true;
+    merge_with_neighbours_if(items, removed, cells, i, age_is_ticked, max_stack, &allow);
+}
+
+/// [`merge_with_neighbours`], asking `allow(into, from)` before each merge it would make.
+pub fn merge_with_neighbours_if<I>(
+    items: &mut I,
+    removed: &mut [bool],
+    cells: &mut ItemCells,
+    i: usize,
+    age_is_ticked: bool,
+    max_stack: &dyn Fn(&ItemStack) -> u32,
+    allow: &dyn Fn(&ItemEntity, &ItemEntity) -> bool,
+) where
+    I: AsRef<[ItemEntity]> + std::ops::IndexMut<usize, Output = ItemEntity> + ?Sized,
+{
     let age = |items: &[ItemEntity], j: usize| {
         if age_is_ticked && j == i && items[j].age != i16::MIN as i32 {
             items[j].age.wrapping_sub(1)
@@ -271,6 +287,9 @@ pub fn merge_with_neighbours<I>(
         } else {
             (j, i)
         };
+        if !allow(&items[to], &items[from]) {
+            continue;
+        }
         // ItemEntity.merge(toStack, fromStack, 64).
         // A component limit above 64 permits an overstacked target. Vanilla's
         // signed room then moves the excess back into the source stack.
