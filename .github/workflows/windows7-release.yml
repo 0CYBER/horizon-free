@@ -1,0 +1,312 @@
+name: Windows 7 release
+
+on:
+  push:
+    tags:
+      - "win7-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows7-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  facts:
+    name: Prepare pinned Minecraft 26.4.1 facts
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Check out this release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          architecture: x64
+
+      - name: Install Rust nightly
+        shell: pwsh
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Build native resource preparer
+        shell: pwsh
+        run: |
+          cargo +nightly build --release --locked -p horizon-prepare
+          if ($LASTEXITCODE -ne 0) { throw "horizon-prepare build failed: $LASTEXITCODE" }
+
+      - name: Download and verify official Minecraft inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+
+          function Get-VerifiedDownload {
+            param(
+              [Parameter(Mandatory = $true)][string]$Url,
+              [Parameter(Mandatory = $true)][string]$Path,
+              [Parameter(Mandatory = $true)][string]$Sha1
+            )
+            $parent = Split-Path -Parent $Path
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+            if (Test-Path -LiteralPath $Path) {
+              $existing = (Get-FileHash -LiteralPath $Path -Algorithm SHA1).Hash.ToLowerInvariant()
+              if ($existing -eq $Sha1.ToLowerInvariant()) { return }
+              Remove-Item -LiteralPath $Path -Force
+            }
+            $temporary = "$Path.download"
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                Invoke-WebRequest -Uri $Url -OutFile $temporary -TimeoutSec 240
+                $actual = (Get-FileHash -LiteralPath $temporary -Algorithm SHA1).Hash.ToLowerInvariant()
+                $expected = $Sha1.ToLowerInvariant()
+                if ($actual -ne $expected) { throw "SHA-1 mismatch. Expected $expected, got $actual" }
+                Move-Item -LiteralPath $temporary -Destination $Path -Force
+                return
+              }
+              catch {
+                Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+                if ($attempt -eq 3) { throw }
+                Write-Warning "Download attempt $attempt failed: $($_.Exception.Message)"
+                Start-Sleep -Seconds (2 * $attempt)
+              }
+            }
+          }
+
+          $root = $env:GITHUB_WORKSPACE
+          $lock = Get-Content -LiteralPath (Join-Path $root 'research-lock.json') -Raw | ConvertFrom-Json
+          $pin = $lock.minecraft
+          $version = [string]$pin.version
+          if ($version -ne '26.4.1') { throw "Expected Minecraft 26.4.1, got $version" }
+          if ([int]$pin.java_major -ne 25) { throw "Expected Java 25, got $($pin.java_major)" }
+
+          $game = Join-Path $env:RUNNER_TEMP 'horizon-minecraft'
+          $versionDir = Join-Path $game "versions\$version"
+          $versionJson = Join-Path $versionDir "$version.json"
+          $clientJar = Join-Path $versionDir "$version.jar"
+          $serverJar = Join-Path $env:RUNNER_TEMP "$version-server.jar"
+          $librariesRoot = Join-Path $game 'libraries'
+
+          $manifestUrl = "https://piston-meta.mojang.com/v1/packages/$($pin.manifest_sha1)/$version.json"
+          Get-VerifiedDownload -Url $manifestUrl -Path $versionJson -Sha1 $pin.manifest_sha1
+          $manifest = Get-Content -LiteralPath $versionJson -Raw | ConvertFrom-Json
+          if ($manifest.id -ne $version) { throw "Unexpected manifest id: $($manifest.id)" }
+          if ($manifest.javaVersion.majorVersion -ne $pin.java_major) { throw 'Java major version does not match the repository pin' }
+          if ($manifest.downloads.client.sha1 -ne $pin.client_sha1) { throw 'Client JAR pin does not match Mojang metadata' }
+          if ($manifest.downloads.server.sha1 -ne $pin.server_sha1) { throw 'Server JAR pin does not match Mojang metadata' }
+
+          Get-VerifiedDownload -Url $manifest.downloads.client.url -Path $clientJar -Sha1 $pin.client_sha1
+          Get-VerifiedDownload -Url $manifest.downloads.server.url -Path $serverJar -Sha1 $pin.server_sha1
+
+          $libraryCount = 0
+          foreach ($library in @($manifest.libraries)) {
+            $artifact = $library.downloads.artifact
+            if ($null -eq $artifact) { continue }
+            $relative = [string]$artifact.path
+            $sha1 = [string]$artifact.sha1
+            $url = [string]$artifact.url
+            if ([string]::IsNullOrWhiteSpace($relative) -or [string]::IsNullOrWhiteSpace($sha1) -or [string]::IsNullOrWhiteSpace($url)) {
+              throw "Library $($library.name) has incomplete download metadata"
+            }
+            $parts = $relative -split '/'
+            if ($relative.StartsWith('/') -or $relative.Contains('\') -or ($parts -contains '..') -or $relative.Contains(':')) {
+              throw "Unsafe library path: $relative"
+            }
+            $destination = Join-Path $librariesRoot ($relative.Replace('/', [IO.Path]::DirectorySeparatorChar))
+            Get-VerifiedDownload -Url $url -Path $destination -Sha1 $sha1
+            $libraryCount++
+          }
+          Write-Host "Downloaded and verified $libraryCount library artifacts."
+          "HORIZON_MINECRAFT_DIR=$game" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HORIZON_VERSION_JSON=$versionJson" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HORIZON_CLIENT_JAR=$clientJar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HORIZON_SERVER_JAR=$serverJar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HORIZON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Prepare and package computed facts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          $preparer = Join-Path $root 'target\release\horizon-prepare.exe'
+          & $preparer --prepare --root $root --minecraft-dir $env:HORIZON_MINECRAFT_DIR --version-json $env:HORIZON_VERSION_JSON --client-jar $env:HORIZON_CLIENT_JAR --server-jar $env:HORIZON_SERVER_JAR
+          if ($LASTEXITCODE -ne 0) { throw "Minecraft facts preparation failed: $LASTEXITCODE" }
+
+          $resources = Join-Path $root ".local\horizon-client\$env:HORIZON_VERSION"
+          $facts = Join-Path $root "horizon-facts-$env:HORIZON_VERSION.zip"
+          if (-not (Test-Path -LiteralPath (Join-Path $resources 'horizon-resources.json'))) {
+            throw "Prepared resources are missing horizon-resources.json: $resources"
+          }
+          & $preparer pack-facts --resources $resources --out $facts
+          if ($LASTEXITCODE -ne 0) { throw "pack-facts failed: $LASTEXITCODE" }
+
+          Copy-Item -LiteralPath $env:HORIZON_VERSION_JSON -Destination (Join-Path $root '26.4.1-official.json') -Force
+          $hash = (Get-FileHash -LiteralPath $facts -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  horizon-facts-26.4.1.zip" | Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS-FACTS.txt') -Encoding ascii
+
+      - name: Upload the prepared facts and official manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows7-facts
+          path: |
+            horizon-facts-26.4.1.zip
+            26.4.1-official.json
+            SHA256SUMS-FACTS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build and package Windows 7 x64
+    needs: facts
+    runs-on: windows-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    env:
+      TARGET: x86_64-win7-windows-msvc
+      YY_VERSION: 1.1.8
+    steps:
+      - name: Check out this release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Get YY-Thunks
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/YY-Thunks/$env:YY_VERSION" -OutFile "$env:RUNNER_TEMP\yy.zip"
+          Expand-Archive "$env:RUNNER_TEMP\yy.zip" "$env:RUNNER_TEMP\yy"
+          $obj = Get-ChildItem "$env:RUNNER_TEMP\yy" -Recurse -Filter YY_Thunks_for_Win7.obj | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1
+          if (-not $obj) { throw 'YY_Thunks_for_Win7.obj (x64) not found' }
+          "RUSTFLAGS=-C target-feature=+crt-static -C link-arg=$($obj.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build the game and resource preparer
+        shell: pwsh
+        run: |
+          cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-game --no-default-features --features audio,horizon-extras,system-allocator
+          if ($LASTEXITCODE -ne 0) { throw "Windows 7 game build failed: $LASTEXITCODE" }
+          cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-prepare
+          if ($LASTEXITCODE -ne 0) { throw "Windows 7 preparer build failed: $LASTEXITCODE" }
+
+      - name: Download facts prepared from this exact commit
+        uses: actions/download-artifact@v4
+        with:
+          name: windows7-facts
+          path: dist
+
+      - name: Collect binaries, build the Windows 7 shim and verify imports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/$env:TARGET/release/horizon-client.exe","target/$env:TARGET/release/horizon-prepare.exe","research-lock.json" dist
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $link = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe" | Select-Object -First 1
+          if (-not $link) { throw 'MSVC link.exe was not found' }
+          $dumpbin = Join-Path (Split-Path $link) dumpbin.exe
+
+          ("LIBRARY combase" + [Environment]::NewLine + "EXPORTS" + [Environment]::NewLine + "    CoTaskMemFree=ole32.CoTaskMemFree" + [Environment]::NewLine + "    CoIncrementMTAUsage") | Set-Content -Encoding ascii combase.def
+          $vsRoot = & $vswhere -latest -property installationPath | Select-Object -First 1
+          $vsDevCmd = Join-Path $vsRoot "Common7\Tools\VsDevCmd.bat"
+          $q = [char]34
+          $buildShim = "call $q$vsDevCmd$q -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /O2 /MT /W4 /c /Fodist\combase.obj tools\windows7\combase.c && link.exe /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib"
+          & cmd.exe /d /s /c $buildShim
+          if ($LASTEXITCODE) { throw 'combase.c compilation or combase.dll link failed' }
+          & $dumpbin /exports dist\combase.dll | Set-Content dist\combase-exports.txt
+          if (-not (Select-String -Path dist\combase-exports.txt -Pattern 'CoIncrementMTAUsage')) { throw 'combase.dll is missing CoIncrementMTAUsage export' }
+
+          $unsupported = 'CpuSet|GetCurrentThreadStackLimits|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
+          foreach ($exe in @("horizon-client.exe", "horizon-prepare.exe")) {
+            $importsFile = "dist/$exe.imports.txt"
+            & $dumpbin /imports "dist\$exe" | Set-Content $importsFile
+            $bad = Select-String -Path $importsFile -Pattern $unsupported
+            if ($bad) {
+              $bad | ForEach-Object { Write-Output "::error::$exe imports an API unavailable on Windows 7: $($_.Line.Trim())" }
+              throw "$exe still has Windows 7-incompatible static imports"
+            }
+          }
+
+      - name: Build the user installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed: $LASTEXITCODE" }
+          $makensis = Join-Path "${env:ProgramFiles(x86)}" 'NSIS\makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis)) {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { $makensis = $command.Source }
+          }
+          if (-not (Test-Path -LiteralPath $makensis)) { throw 'makensis.exe was not found after installing NSIS' }
+          & $makensis /V3 "packaging\windows7\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed: $LASTEXITCODE" }
+
+          Copy-Item "packaging\windows7\README-FIRST-RUN.txt" "dist\README-FIRST-RUN.txt" -Force
+          $lines = @()
+          Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -LiteralPath "dist\SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload the tested distribution bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: horizon-windows7-x64-release
+          path: |
+            dist/Horizon-Setup.exe
+            dist/README-FIRST-RUN.txt
+            dist/SHA256SUMS.txt
+            dist/horizon-facts-26.4.1.zip
+            dist/26.4.1-official.json
+            dist/horizon-client.exe
+            dist/horizon-prepare.exe
+            dist/combase.dll
+            dist/research-lock.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release for version tags
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/win7-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^win7-v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Unexpected Windows 7 release tag: $tag"
+          }
+          $title = "Horizon for Windows 7 x64 $tag"
+          $notes = @"
+          Windows 7 x64 community build of Horizon.
+
+          Installation:
+          1. Download Horizon-Setup.exe.
+          2. Run it as your normal Windows user (administrator rights are not required).
+          3. Let setup find your Minecraft Java Edition 26.4.1 folder, or choose it when asked.
+          4. Use the Horizon shortcut created on your Desktop.
+
+          Requirements:
+          - 64-bit Windows 7.
+          - Your own Minecraft Java Edition 26.4.1 installation, started once in a compatible launcher.
+          - This release contains Horizon's prepared tables, not Minecraft's game JAR, assets or sounds.
+
+          Verify downloaded files with SHA256SUMS.txt.
+          "@
+          $notesPath = Join-Path $env:RUNNER_TEMP 'windows7-release-notes.md'
+          $notes | Set-Content -LiteralPath $notesPath -Encoding utf8
+          $assets = @(
+            "dist\Horizon-Setup.exe",
+            "dist\README-FIRST-RUN.txt",
+            "dist\SHA256SUMS.txt",
+            "dist\horizon-facts-26.4.1.zip",
+            "dist\26.4.1-official.json"
+          )
+          & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title $title --notes-file $notesPath --verify-tag --latest
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release publishing failed: $LASTEXITCODE" }
