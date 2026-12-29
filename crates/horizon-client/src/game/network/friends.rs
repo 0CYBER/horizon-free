@@ -141,6 +141,10 @@ fn summary(state: &HostState) -> String {
     summary
 }
 
+fn friends_visible(sharing: bool, remote: bool, integrated: bool) -> bool {
+    sharing || !remote || integrated
+}
+
 impl Game<'_> {
     /// The pause menu's Friends button.
     pub(super) fn open_friends(&mut self) {
@@ -476,14 +480,19 @@ impl Game<'_> {
 
     /// Whether the pause menu offers Play with Friends (a singleplayer world).
     pub(super) fn friends_shown(&self) -> bool {
-        self.friends_view().shown
+        friends_visible(
+            self.friends.is_some(),
+            self.remote.is_some(),
+            self.integrated.is_some(),
+        )
     }
 
     /// What Play with Friends shows.
     pub(super) fn friends_view(&self) -> FriendsView {
+        let shown = self.friends_shown();
         let Some(s) = &self.friends else {
             return FriendsView {
-                shown: self.remote.is_none() || self.integrated.is_some(),
+                shown,
                 setup: self.friends_setup,
                 ..FriendsView::default()
             };
@@ -498,7 +507,7 @@ impl Game<'_> {
         let code = s.code.clone().filter(|_| usable);
         let (guest_ids, guests) = self.friends_guests().into_iter().unzip();
         FriendsView {
-            shown: true,
+            shown,
             sharing: true,
             help: (!reachable && code.is_some()).then(|| reach::HELP_URL.to_owned()),
             code,
@@ -574,6 +583,19 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_remote_session_without_sharing_or_an_integrated_server_hides_friends() {
+        for (remote, integrated, visible) in [
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert_eq!(super::friends_visible(false, remote, integrated), visible);
+            assert!(super::friends_visible(true, remote, integrated));
+        }
+    }
+
     /// Open to LAN before sharing, without commands but with a mode for each guest to choose.
     #[test]
     fn an_open_world_that_forces_no_mode_gets_new_settings() {
