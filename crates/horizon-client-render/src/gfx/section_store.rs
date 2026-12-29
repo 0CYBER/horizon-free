@@ -1450,7 +1450,11 @@ impl Renderer {
             self.remove_columns_at_once(&columns);
             return;
         }
-        let mut released = Vec::new();
+        let mut released = if self.lods.is_empty() && self.lod_cutout.is_empty() {
+            Vec::with_capacity(self.sections.count_in_columns(&columns))
+        } else {
+            Vec::new()
+        };
         let mut block_entities = false;
         for (x, z) in columns {
             if self.detail_columns.remove(&(x, z)) == Some(self.complete_column()) {
@@ -1459,20 +1463,33 @@ impl Renderer {
             self.occlusion.remove_column(x, z);
             self.deferred_sections.remove_column((x, z));
             let retiring = !self.lod_cutout.is_empty() && self.lod_cutout.contains(&(x, z));
+            let fade = retiring || !self.lods.is_empty();
+            if !fade {
+                self.sections
+                    .remove_column((x, z), self.layout.sections() as i32, &mut released);
+            }
             for sy in 0..self.layout.sections() as i32 {
                 let key = (x, sy, z);
-                block_entities |= self.block_entities.remove(&key).is_some();
-                self.block_entity_section_revisions.remove(&key);
-                self.block_entity_membership_revisions.remove(&key);
-                self.block_entity_marks.borrow_mut().sections.remove(&key);
+                // Only sections with a membership revision can own block
+                // entities or cached marks, even after the last block was removed.
+                if self
+                    .block_entity_membership_revisions
+                    .remove(&key)
+                    .is_some()
+                {
+                    block_entities |= self.block_entities.remove(&key).is_some();
+                    self.block_entity_section_revisions.remove(&key);
+                    self.block_entity_marks.get_mut().sections.remove(&key);
+                }
                 if self.light_blocks.remove(&key).is_some() {
                     self.light_revision += 1;
                 }
                 self.section_uploaded.remove(&key);
+                if !fade {
+                    continue;
+                }
                 // A column retained over far terrain no longer fades in.
-                if (retiring || !self.lods.is_empty())
-                    && let Some(section) = self.sections.find_mut(key)
-                {
+                if let Some(section) = self.sections.find_mut(key) {
                     section.uploaded = None;
                 }
                 if retiring {
@@ -1481,11 +1498,9 @@ impl Renderer {
                     if let Some(gpu) = &mut self.gpu_culling {
                         hold_fading(&mut self.sections, &mut gpu.records, key);
                     }
-                } else if !self.lods.is_empty() && self.sections.contains(key) {
+                } else if self.sections.contains(key) {
                     // Far terrain draws the column: it fades out over it.
                     self.leave_section(key);
-                } else if let Some(section) = self.sections.remove(key) {
-                    released.push(section);
                 }
             }
         }

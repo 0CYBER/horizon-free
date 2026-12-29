@@ -219,6 +219,41 @@ fn check(r: &Resident<u32>, model: &HashMap<SectionKey, (u32, bool)>) {
 }
 
 #[test]
+fn leaving_a_column_releases_only_in_range_sections_and_preserves_surviving_marks() {
+    let mut r = Resident::default();
+    for (value, key) in [
+        (2, 6, 3),
+        (0, 3, 0),
+        (2, 2, 3),
+        (7, 0, 1),
+        (0, -1, 0),
+        (0, 8, 0),
+        (2, 7, 3),
+        (2, 5, 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let marked = value % 2 == 1;
+        r.insert_marked(key, value as u32, None, marked);
+    }
+    let mut released = Vec::new();
+    // The first swaps move sections of the outgoing column. The later
+    // swaps move survivors, including marked sections in other columns.
+    r.remove_column((2, 3), 8, &mut released);
+    r.remove_column((2, 3), 8, &mut released);
+    r.remove_column((0, 0), 8, &mut released);
+    assert_eq!(released, [2, 7, 0, 6, 1]);
+    let survivors = HashMap::from([
+        ((7, 0, 1), (3, true)),
+        ((0, -1, 0), (4, false)),
+        ((0, 8, 0), (5, true)),
+    ]);
+    check(&r, &survivors);
+    assert_eq!(r.remove((7, 0, 1)), Some(3));
+}
+
+#[test]
 fn every_removal_changes_the_count_and_nothing_else_does() {
     let mut r = Resident::default();
     let start = r.removals();

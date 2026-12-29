@@ -410,6 +410,62 @@ impl<T> Resident<T> {
         }
         removed
     }
+    /// Reserve room for the meshes leaving together without guessing how
+    /// many of each column's sections have any geometry.
+    pub(super) fn count_in_columns(&self, columns: &[(i32, i32)]) -> usize {
+        columns
+            .iter()
+            .filter_map(|column| self.column_index.get(column))
+            .map(|&c| self.columns[c as usize].sections.len())
+            .sum::<usize>()
+            .min(self.len())
+    }
+
+    /// One strip of the view left as the camera crossed a chunk boundary.
+    /// Drop each outgoing column's lists once, keeping the same slot moves and
+    /// release order as removing the sections from the bottom up.
+    pub(super) fn remove_column(&mut self, (x, z): (i32, i32), rows: i32, out: &mut Vec<T>) {
+        let Some(&c) = self.column_index.get(&(x, z)) else {
+            return;
+        };
+        let c = c as usize;
+        let header = self.column_headers[c];
+        if header.low < 0 || header.high >= rows {
+            // The caller only removes sections in the level's build height.
+            for y in 0..rows {
+                out.extend(self.remove((x, y, z)));
+            }
+            return;
+        }
+        let mut column = self.take_column(c);
+        self.flight.key = None;
+        self.removals += column.sections.len() as u64;
+        // The large mesh records are scattered across the resident view.
+        for &(_, slot) in &column.sections {
+            self.prefetch(slot);
+        }
+        column.sections.sort_unstable_by_key(|s| s.0);
+        for (y, _) in column.sections {
+            // An earlier swap may have moved this section within the column.
+            let slot = self.slots.remove(&(x, y, z)).expect("resident section");
+            out.push(self.take_slot(slot, Some((x, z))));
+        }
+    }
+
+    fn take_column(&mut self, c: usize) -> Column {
+        let last = self.columns.len() - 1;
+        let header = self.column_headers.swap_remove(c);
+        self.column_index.remove(&(header.x, header.z));
+        let column = self.columns.swap_remove(c);
+        let last_marked = self.column_has_marked(last);
+        self.set_column_marked_bit(c, last_marked);
+        self.set_column_marked_bit(last, false);
+        if let Some(moved) = self.column_headers.get(c) {
+            self.column_index.insert((moved.x, moved.z), c as u32);
+        }
+        column
+    }
+
     pub fn remove(&mut self, key: SectionKey) -> Option<T> {
         let slot = self.slots.remove(&key)?;
         self.flight.key = None;
@@ -425,16 +481,7 @@ impl<T> Resident<T> {
         column.sections.swap_remove(at);
         column.section_bounds.swap_remove(at);
         if column.sections.is_empty() {
-            self.column_index.remove(&(key.0, key.2));
-            let last_c = self.columns.len() - 1;
-            self.columns.swap_remove(c);
-            self.column_headers.swap_remove(c);
-            let last_marked = self.column_has_marked(last_c);
-            self.set_column_marked_bit(c, last_marked);
-            self.set_column_marked_bit(last_c, false);
-            if let Some(moved) = self.column_headers.get(c) {
-                self.column_index.insert((moved.x, moved.z), c as u32);
-            }
+            self.take_column(c);
         } else {
             let header = &mut self.column_headers[c];
             if key.1 == header.low || key.1 == header.high {
@@ -443,6 +490,10 @@ impl<T> Resident<T> {
                 header.high = hi;
             }
         }
+        Some(self.take_slot(slot, None))
+    }
+
+    fn take_slot(&mut self, slot: u32, detached: Option<(i32, i32)>) -> T {
         let _ = self.bounds.swap_remove(slot as usize);
         let _ = self.marked.swap_remove(slot as usize);
         let (_, value) = self.items.swap_remove(slot as usize);
@@ -450,7 +501,10 @@ impl<T> Resident<T> {
         // column's marked list if it is marked, at it.
         if let Some(&(moved, _)) = self.items.get(slot as usize) {
             let last = self.items.len() as u32;
-            self.slots.insert(moved, slot);
+            *self.slots.get_mut(&moved).expect("resident section") = slot;
+            if detached == Some((moved.0, moved.2)) {
+                return value;
+            }
             let column = &mut self.columns[self.column_index[&(moved.0, moved.2)] as usize];
             let entry = column
                 .sections
@@ -467,7 +521,7 @@ impl<T> Resident<T> {
                 entry.1 = slot;
             }
         }
-        Some(value)
+        value
     }
 }
 
