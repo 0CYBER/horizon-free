@@ -47,9 +47,16 @@ pub fn list(home: &Path) -> Vec<Shot> {
 
 /// The screenshot a command names: its file name, with or without the extension.
 pub fn find(home: &Path, query: &str) -> Result<Shot, String> {
-    list(home)
-        .into_iter()
-        .find(|s| s.name == query || Path::new(&s.name).file_stem().is_some_and(|n| n == query))
+    let shots = list(home);
+    shots
+        .iter()
+        .find(|s| s.name == query)
+        .or_else(|| {
+            shots
+                .iter()
+                .find(|s| Path::new(&s.name).file_stem().is_some_and(|n| n == query))
+        })
+        .cloned()
         .ok_or_else(|| format!("No screenshot {query} in {}", folder(home).display()))
 }
 
@@ -148,6 +155,40 @@ mod tests {
         assert!(find(&home, "notes.txt").is_err());
         assert!(list(&home.join("none")).is_empty());
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn exact_filename_wins_over_newer_or_tied_stem_match() {
+        let home = tempfile::tempdir().unwrap();
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let exact = "2026-10-25_20.00.01.png";
+        let stem_match = "2026-10-25_20.00.01.png.jpg";
+        let mut resolved = Vec::new();
+        for (case, age, edited) in [
+            ("same-timestamp", 0, "edited.png"),
+            ("newer-edited-copy", 60, "edited.jpg"),
+        ] {
+            let home = home.path().join(case);
+            let dir = folder(&home);
+            fs::create_dir_all(&dir).unwrap();
+            for (name, age) in [
+                (exact, age),
+                (stem_match, 0),
+                ("edited.jpg", 0),
+                ("edited.png", age),
+                ("only.png.jpg", 0),
+            ] {
+                let path = dir.join(name);
+                fs::write(&path, b"synthetic picture").unwrap();
+                let file = fs::File::options().write(true).open(path).unwrap();
+                file.set_modified(base - Duration::from_secs(age)).unwrap();
+            }
+            resolved.push(find(&home, exact).unwrap().name);
+            assert_eq!(find(&home, "edited").unwrap().name, edited);
+            assert_eq!(find(&home, "only.png").unwrap().name, "only.png.jpg");
+            assert!(find(&home, "missing.png").is_err());
+        }
+        assert_eq!(resolved, [exact, exact]);
     }
 
     #[test]
