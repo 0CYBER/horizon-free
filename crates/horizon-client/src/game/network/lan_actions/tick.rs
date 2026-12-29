@@ -146,7 +146,7 @@ impl Game<'_> {
             let Some(host) = self.lan.as_mut() else {
                 return;
             };
-            let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn) else {
+            let Some(gi) = host.hub.guests.connection_index(conn) else {
                 continue;
             };
             let entity_id = host.hub.guests[gi].entity_id as u32;

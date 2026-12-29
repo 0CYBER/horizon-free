@@ -871,6 +871,26 @@ fn update_where_edits_only_the_rows_it_picks() {
 }
 
 #[test]
+fn snapshotted_connections_resolve_to_the_current_first_guest() {
+    let mut list = GuestList::default();
+    list.extend([guest(1), guest(2), guest(3), guest(4)]);
+    let conns: Vec<_> = list.iter().map(|g| g.conn).collect();
+
+    list.remove(1);
+    list.remove(1);
+    let mut replacement = guest(5);
+    replacement.conn = 3;
+    list.push(replacement);
+    list.update(0, |g| g.conn = 4);
+
+    let resolved: Vec<_> = conns
+        .into_iter()
+        .map(|conn| list.connection_index(conn).map(|i| list[i].entity_id))
+        .collect();
+    assert_eq!(resolved, [None, None, Some(15), Some(11)]);
+}
+
+#[test]
 fn duplicate_keys_keep_first_match_after_supported_reorders_and_replacement() {
     let mut list = GuestList::default();
     list.extend([guest(1), guest(2), guest(1)]);
