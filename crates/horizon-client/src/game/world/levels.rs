@@ -2123,7 +2123,7 @@ impl Game<'_> {
         paused: bool,
     ) -> Option<Duration> {
         if self.is_dedicated_server() {
-            horizon_threads::jobs::pool().lend_core(self.pregenerates_unwatched());
+            horizon_threads::jobs::pool().lend_core(self.nobody_plays_yet());
         }
         let now = Instant::now();
         if !paused && self.clock.sprinting() {

@@ -52,9 +52,9 @@ players see the pregenerated chunks past `view_distance` as well: that ring only
 - Between server ticks the server waits for the workers' results and hands out the next jobs at once
   (`Streaming::wait`, `pump_chunks`), instead of once a tick: a chunk passes through five jobs
   (generate, decorate, finish, light, save), each needing its neighbours' earlier ones.
-- While nobody is on a dedicated server, the workers also take the core they otherwise leave to the
-  server thread (`jobs::Pool::lend_core`). They give it back at the first tick with a player on, once the
-  jobs at hand end. A worker count someone chose is never exceeded, and a core reserved with
+- While nobody plays on a dedicated server, the workers also take the core they otherwise leave to the
+  server thread (`jobs::Pool::lend_core`). They give it back at the first tick with a player on whose
+  first view was sent, once the jobs at hand end. A worker count someone chose is never exceeded, and a core reserved with
   `HORIZON_SERVER_CORE=1` stays the server thread's.
 
 The chunks of the band's outer ring are finished (FULL) but not lit, as at the edge of what a player has

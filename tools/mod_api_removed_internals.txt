@@ -1085,6 +1085,8 @@ horizon_client::game::pad::hardware::steam_sdl::state_any  kind=fn  cfg=feature 
 horizon_client::game::pad::hardware::steam_sdl::state_for  kind=fn  cfg=feature = "controllers"  #30221
 horizon_client::game::pad::hardware::steam_sdl::with_sdl  kind=fn  cfg=all(feature = "controllers", target_os = "macos")  #30221
 horizon_client::game::server_travel::drop_hook  kind=fn  #30440
+# `nobody_plays_yet` lends the core without a `/pregen` task too.
+horizon_client::game::commands::pregen::Game<'_>::pregenerates_unwatched  kind=method  #30957
 # Resident entities own the join checkpoint and the discard operation.
 horizon_client::game::transactions::entities::EntityJournal::bolts  kind=field  #30542
 horizon_client::game::transactions::entities::EntityJournal::mark  kind=field  #30542

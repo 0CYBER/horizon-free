@@ -590,6 +590,8 @@ pub struct Guest {
     /// (`lan::chunk_watch`); empty while no mod listens.
     pub watched: crate::fast_hash::FxHashSet<(i32, i32)>,
     pub chunk_queue: Vec<(i32, i32)>,
+    /// The queue has run empty once since the player joined: every chunk of its view was sent.
+    pub view_sent: bool,
     /// The far ring's chunks still to send, past the view distance (`lan::far`), closest first.
     pub far_queue: Vec<(i32, i32)>,
     /// Where the bounded far-ring scan resumes; reset when the view changes.
@@ -1257,6 +1259,7 @@ impl Guest {
             referenced: Default::default(),
             watched: Default::default(),
             chunk_queue: Vec::new(),
+            view_sent: false,
             far_queue: Vec::new(),
             far_cursor: 0,
             far_retry: None,

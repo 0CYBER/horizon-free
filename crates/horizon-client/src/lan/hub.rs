@@ -1992,6 +1992,16 @@ impl Hub {
                 .filter(|&&c| self.guest(c).is_none() && self.lan.shared.roster_has(c))
                 .count()
     }
+    /// Whether every player on the server still waits for its first view, as when there is none.
+    /// One a region holds counts as playing: its region ticks on the workers.
+    pub fn only_first_views(&self) -> bool {
+        let waiting = self
+            .guests
+            .simulation_iter()
+            .filter(|g| g.participates_online() && !g.view_sent)
+            .count();
+        self.online_or_away_count() == waiting
+    }
     /// Whether an online guest is placed in the level in place (`config.dimension`).
     pub fn here(&self, g: &Guest) -> bool {
         g.placed_in(&self.config.dimension)
@@ -4634,6 +4644,7 @@ impl Hub {
                     *index -= far.partition_point(|idx| *idx < *index);
                 }
                 remove_batch(&mut g.chunk_queue, &taken);
+                g.view_sent |= g.chunk_queue.is_empty();
                 remove_batch(&mut g.far_queue, &far);
             });
         }
@@ -4722,6 +4733,8 @@ impl Hub {
             g.far_retry = None;
             g.far_retry_deferred = false;
             requeue(&mut g.chunk_queue, &g.sent_chunks, (cx, cz), r);
+            // A smaller view may leave nothing to send.
+            g.view_sent |= g.chunk_queue.is_empty();
             if reach > r {
                 requeue_ring(&mut g.far_queue, &g.sent_chunks, (cx, cz), r, reach);
             } else {

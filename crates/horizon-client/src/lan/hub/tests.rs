@@ -4571,6 +4571,50 @@ fn the_memory_connection_is_sent_128_chunks_a_tick() {
     }
 }
 
+/// The workers may take the server's core while nobody is on or every player still waits for the
+/// first view, and no longer once one player's view was sent.
+#[test]
+fn only_first_views_until_a_view_is_sent() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let generate = |world: &mut World, (x, z)| {
+        let mut chunk = crate::chunk::Chunk::empty(x, z);
+        chunk.lit = true;
+        world.chunks.insert((x, z), std::sync::Arc::new(chunk));
+    };
+    hub.guests.update(0, |g| {
+        g.batch_quota = 0.0;
+        g.chunks_per_tick = 1000.0;
+    });
+    generate(&mut world, (0, 0));
+    send_chunks(&mut hub, &mut world);
+    assert!(hub.guests[0].sent_chunks.contains(&(0, 0)));
+    assert!(hub.only_first_views(), "the rest isn't generated yet");
+    // The last chunk of the view.
+    hub.guests.update(0, |g| g.chunk_queue.truncate(1));
+    let last = hub.guests[0].chunk_queue[0];
+    generate(&mut world, last);
+    send_chunks(&mut hub, &mut world);
+    assert!(hub.guests[0].chunk_queue.is_empty());
+    assert!(!hub.only_first_views());
+    hub.guests.update(0, |g| g.chunk_queue.push((40, 0)));
+    assert!(!hub.only_first_views(), "a player who plays loads more");
+
+    // A view made smaller than what was sent has nothing left to send.
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    hub.guests.update(0, |g| {
+        let sent: Vec<_> = (-5..=5)
+            .flat_map(|x| (-5..=5).map(move |z| (x, z)))
+            .collect();
+        g.sent_chunks.extend(sent);
+        g.view_distance = 2;
+        g.center = None;
+    });
+    send_chunks(&mut hub, &mut world);
+    assert!(!hub.only_first_views(), "the smaller view was sent");
+}
+
 /// A single-player memory connection sends every ready view column before
 /// `PlayerLoaded`. After that, on a respawn, and for a socket guest, the
 /// batch is `chunks_per_tick` again (64). An unlit column stays out, and
