@@ -1546,3 +1546,47 @@ fn a_horses_moves_count_from_its_riders_first_tick() {
     );
     assert_eq!(game.mobs[0].position.x, 4.9);
 }
+
+/// The server's movement check uses the horse's gravity. At half gravity
+/// the first kick is on tick 161, as for the player on foot.
+#[test]
+#[ignore = "daily"]
+fn gravity_of_the_mount_sets_the_vehicle_floating_deadline() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        forceload_origin(game, Chunk::empty(0, 0));
+        assert!(game.run_command(r#"summon minecraft:horse 4.5 210 4.5 {NoAI:1b,Tame:1b,attributes:[{id:"minecraft:gravity",base:0.04d}]}"#));
+        let horse = game.mobs[0].id;
+        game.mobs[0].extra.set_saddled(true);
+        game.mobs[0].rider = Some(horizon_client::mobs::equine::Rider {
+            client: true,
+            ..Default::default()
+        });
+        host_vehicle_game(game, "horse-gravity-test", 3);
+        let (mut rider, packets) = guest_with_packets(2, 21);
+        (rider.vehicle, rider.vehicle_order) = (Some(horse), 1);
+        rider.above_ground_vehicle_ticks = 159;
+        game.lan.as_mut().unwrap().hub.guests.push(rider);
+        for expected in [false, true] {
+            tick_then_move(
+                game,
+                2,
+                &play::MoveVehicleRequest {
+                    position: [4.5, 210.0, 4.5],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    on_ground: false,
+                },
+            );
+            game.level_pass.packets_drained = false;
+            game.tick_lan_packets();
+            assert_eq!(
+                packets
+                    .try_iter()
+                    .any(|out| matches!(out, horizon_client::lan::Out::Disconnect(_))),
+                expected
+            );
+        }
+    });
+}

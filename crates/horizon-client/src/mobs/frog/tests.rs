@@ -284,6 +284,59 @@ fn the_candidates_cover_the_jump_box_in_vanilla_order() {
     assert_eq!(c.last().unwrap().0, [14, 66, 1]);
 }
 
+/// A jump must survive the launch's division by its length. Even an arc
+/// whose predicted duration overflows a Java int must still see the wall.
+#[test]
+#[ignore = "daily"]
+fn gravity_changes_which_long_jumps_are_possible() {
+    use std::sync::Arc;
+    assert!(crate::mobs::world::with_built_test_world(
+        &[],
+        |world, registry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for y in 63..=70 {
+                world.set(2, y, 0, stone).unwrap();
+            }
+        },
+        |world, types| {
+            let start = Vec3::new(0.5, 64.0, 0.5);
+            let clear = Vec3::new(0.5, 64.5, 3.5);
+            let blocked = Vec3::new(3.5, 64.5, 0.5);
+            for name in ["minecraft:frog", "minecraft:goat"] {
+                let mut m = Mob::new(1, Arc::new(types.types[name].clone()), start, 0.0);
+                let mut jump = |gravity, target| {
+                    m.extra
+                        .live
+                        .edit(
+                            world.attributes,
+                            name,
+                            "minecraft:gravity",
+                            true,
+                            Vec::new,
+                            |attr, observer| attr.set_base_value(gravity, observer),
+                        )
+                        .unwrap();
+                    optimal_jump_vector(&m, world, target)
+                };
+                assert!(jump(0.0, clear).is_none());
+                assert!(jump(0.08, start).is_none());
+                assert!(jump(-0.04, clear).is_none());
+                // Inverted gravity can carry the mob to a steep uphill target.
+                let high = jump(-0.04, Vec3::new(0.5, 66.5, 1.5)).unwrap();
+                assert!(high.is_finite() && high.y > 0.0);
+                for gravity in [0.08, 1e-30] {
+                    let v = jump(gravity, clear).unwrap();
+                    assert!(v.is_finite() && v.y > 0.0 && v.z > 0.0);
+                    assert!(jump(gravity, blocked).is_none());
+                }
+            }
+        }
+    ));
+}
+
 /// `WeightedRandom.getRandomItem`: `nextInt(total)` walked down the
 /// list, and the drawn candidate is removed.
 #[test]

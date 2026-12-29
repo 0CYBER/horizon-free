@@ -249,7 +249,7 @@ pub fn travel(m: &mut Mob, w: &super::MobWorld) -> bool {
         {
             y += (0.05 * f64::from(effect.amplifier + 1) - y) * 0.2;
         } else {
-            y -= m.effective_gravity();
+            y -= m.effective_gravity_in(w);
         }
     }
     m.velocity = Vec3::new(m.velocity.x * 0.91, y * 0.98, m.velocity.z * 0.91);

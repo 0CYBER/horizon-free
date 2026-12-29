@@ -756,7 +756,7 @@ impl Game<'_> {
                 let flying =
                     m.species() == horizon_client::mobs::Species::HappyGhast && !m.is_baby();
                 (
-                    0.08,
+                    m.gravity_in(&self.motion.attributes),
                     m.no_gravity
                         || flying
                         || (lenient

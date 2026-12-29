@@ -789,3 +789,68 @@ fn a_mobs_step_height_attribute_is_its_max_up_step() {
         assert_eq!(loaded.max_up_step(&catalog), 2.5);
     });
 }
+
+/// A mob moves with its previous velocity, then loses gravity before vertical
+/// drag. Its first move after loading also has to read the saved base.
+#[test]
+#[ignore = "daily"]
+fn gravity_changes_mob_travel_and_keeps_only_saved_modifiers_on_reload() {
+    with_game(|game| {
+        let start = Vec3::new(8.5, 245.0, 8.5);
+        let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        game.mobs.push(Mob::new(12, pig.clone(), start, 0.0));
+        let handle = living(game, 12);
+        let gravity = "minecraft:gravity";
+        assert!(handle.set_attribute_base(game, gravity, 0.125));
+        assert!(handle.add_attribute_modifier(
+            game,
+            gravity,
+            modifier("test:half", -0.5, AttributeOperation::AddMultipliedBase),
+            ModifierLifetime::Transient,
+        ));
+        let world = game.mob_world_base(&[]);
+        let fall = |mut mob: Mob, acceleration: f64| {
+            let mut level = crate::health::TestLevel::new(0);
+            let mut step = || {
+                mob.travel(&world, &mut level.level(), Vec3::ZERO, &mut Vec::new());
+                (mob.position.y, mob.velocity.y)
+            };
+            let first = -acceleration * f64::from(0.98f32);
+            assert_eq!(step(), (245.0, first));
+            assert_eq!(step().0, 245.0 + first);
+        };
+        let mut changed = game.mobs[0].clone();
+        fall(changed.clone(), 0.0625);
+        changed.extra.live.invalidate();
+        fall(changed.clone(), 0.0625);
+        let mut saved = Vec::new();
+        changed.extra.live.save_into(&mut saved);
+        let mut loaded = Mob::new(42, pig, start, 0.0);
+        loaded.extra.live.load(Some(&Tag::List(saved)), |_| true);
+        fall(loaded, 0.125);
+        changed.add_effect("minecraft:slow_falling", 20, 0);
+        fall(changed.clone(), 0.01);
+        changed.no_gravity = true;
+        fall(changed, 0.0);
+    });
+}
+
+/// Squid overrides the living default even on land, and glow squid inherits it.
+#[test]
+#[ignore = "daily"]
+fn gravity_attributes_do_not_replace_the_squids_own_sinking_step() {
+    with_game(|game| {
+        for (id, name) in [(12, "minecraft:squid"), (13, "minecraft:glow_squid")] {
+            let squid = game.res.mob_types().get(name).unwrap().clone();
+            game.mobs.push(Mob::new(id, squid, Vec3::ZERO, 0.0));
+            let handle = living(game, id);
+            assert!(handle.set_attribute_base(game, "minecraft:gravity", 0.0));
+            let mut mob = game.mobs.iter().find(|mob| mob.id == id).unwrap().clone();
+            horizon_client::mobs::aquatic::squid_ai_step(&mut mob);
+            assert_eq!(mob.velocity.y, -0.08 * f64::from(0.98f32));
+        }
+    });
+}

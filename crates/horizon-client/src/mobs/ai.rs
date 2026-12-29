@@ -9148,6 +9148,48 @@ mod flight_effect_fall_tests {
     use super::*;
     use std::sync::Arc;
 
+    /// Two travel steps expose both the change to velocity and the next
+    /// position. The pinned server's Cow reads its own attribute at travel.
+    fn gravity_travel(world: &MobWorld, types: &crate::mobs::MobTypes, rows: &mut Vec<String>) {
+        use horizon_world::attributes::{Modifier, Operation};
+        for base in [0.08_f64, 0.125, 0.0, -0.04] {
+            let kind = Arc::new(types.types["minecraft:cow"].clone());
+            let mut cow = Mob::new(1, kind, Vec3::new(2.5, 64.0, 2.5), 0.0);
+            if base != 0.08 {
+                cow.extra
+                    .live
+                    .edit(
+                        world.attributes,
+                        "minecraft:cow",
+                        "minecraft:gravity",
+                        true,
+                        Vec::new,
+                        |attr, observer| {
+                            attr.set_base_value(base, observer)?;
+                            if base == 0.125 {
+                                let half =
+                                    Modifier::new("test:half", -0.5, Operation::AddMultipliedBase)
+                                        .unwrap();
+                                attr.add_transient(half, observer)?;
+                            }
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+            }
+            let mut level = crate::health::TestLevel::new(0);
+            for step in 1..=2 {
+                cow.travel(world, &mut level.level(), Vec3::ZERO, &mut Vec::new());
+                rows.push(format!(
+                    "gravity {:016x} {step} {:016x} {:016x}",
+                    base.to_bits(),
+                    cow.position.y.to_bits(),
+                    cow.velocity.y.to_bits()
+                ));
+            }
+        }
+    }
+
     #[test]
     #[ignore = "daily"]
     fn flight_effects_reset_accumulated_fall_distance_even_without_ai() {
@@ -9215,6 +9257,7 @@ mod flight_effect_fall_tests {
                     }
                 }
                 if let Some(path) = std::env::var_os("HORIZON_MOB_FALL_RESET_OUTPUT") {
+                    gravity_travel(world, types, &mut rows);
                     std::fs::write(path, rows.join("\n") + "\n").unwrap();
                 }
                 assert!(failures.is_empty(), "fall distance differs: {failures:?}");

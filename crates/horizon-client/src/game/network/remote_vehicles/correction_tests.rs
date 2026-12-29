@@ -468,3 +468,42 @@ fn driven_boat_eases_while_reporting_the_destination() {
         }
     });
 }
+
+/// The rider predicts its horse's motion between server updates. A later
+/// packet for another attribute must not reset its gravity.
+#[test]
+#[ignore = "daily"]
+fn gravity_updates_change_the_mount_move_the_rider_sends() {
+    with_driven_horse(|game, _| {
+        for (name, base, modifiers) in [
+            (
+                "minecraft:gravity",
+                0.125,
+                vec![play::AttributeModifier {
+                    id: "test:half".into(),
+                    amount: -0.5,
+                    operation: 1,
+                }],
+            ),
+            ("minecraft:max_health", 32.0, vec![]),
+        ] {
+            let attribute = game.motion.attributes.id(name).unwrap().registry_id();
+            game.handle_packet(C::UpdateAttributes(play::UpdateAttributes {
+                id: 7,
+                values: vec![play::AttributeSnapshot {
+                    attribute,
+                    base,
+                    modifiers,
+                }],
+            }))
+            .unwrap();
+        }
+        for expected in [64.0, 64.0 - 0.0625 * f64::from(0.98f32)] {
+            game.drive_mount(0, horizon_client::sprint::Keys::default(), 0.0);
+            let S::MoveVehicle(moved) = &game.remote_vehicle_packets()[0] else {
+                panic!("missing driven mount report");
+            };
+            assert_eq!(moved.position[1], expected);
+        }
+    });
+}

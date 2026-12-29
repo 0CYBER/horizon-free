@@ -1,0 +1,6 @@
+# LivingEntity gravity in server travel, client prediction and mount movement checks.
+horizon-client game::lan_vehicles::controller_tests::gravity_of_the_mount_sets_the_vehicle_floating_deadline lib daily resources
+horizon-client game::living_attributes::tests::gravity_attributes_do_not_replace_the_squids_own_sinking_step lib daily resources
+horizon-client game::living_attributes::tests::gravity_changes_mob_travel_and_keeps_only_saved_modifiers_on_reload lib daily resources
+horizon-client game::remote_vehicles::correction_tests::gravity_updates_change_the_mount_move_the_rider_sends lib daily resources
+horizon-client-lib mobs::frog::tests::gravity_changes_which_long_jumps_are_possible lib daily resources

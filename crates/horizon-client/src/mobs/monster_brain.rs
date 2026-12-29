@@ -1371,6 +1371,7 @@ fn long_jump_tick(m: &mut Mob, cx: &mut Bx) {
         let v = target.and_then(|t| {
             super::breeze::optimal_jump_vector(
                 m,
+                cx.w,
                 Vec3::new(
                     f64::from(t[0]) + 0.5,
                     f64::from(t[1]),

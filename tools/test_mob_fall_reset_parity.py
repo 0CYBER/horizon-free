@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Compare mob flight-effect fall distance with the pinned server's actual aiStep.
+"""Compare mob fall distance and gravity during travel with the pinned server.
 
-The Java cow runs through real travel/movement, stopping before inside-block effects.
+The Java cow runs through real aiStep, stopping after inside-block effects.
 Its fluid query is fixed to dry air; active effects are controlled and NoAI is real.
 Horizon runs its complete production mob tick in an empty resource-backed world.
-Gravity is disabled. No effect, Levitation and Slow Falling are compared for both
-NoAI states and zero/upward/downward movement. Positions, damage and landing are
-outside this scoped comparison.
+The fall-distance cases disable gravity and compare no effect, Levitation and Slow
+Falling for both NoAI states and zero/upward/downward movement. Separate travel
+cases compare the exact vertical position and velocity after two moves with default,
+modified, zero and inverted gravity from each cow's live attribute map. Damage and
+landing are outside this comparison.
 """
 import argparse
 import os
@@ -37,6 +39,7 @@ def main():
                lab.ROOT / 'tools/oracle_harness.py', lab.ROOT / 'tools/test_rust_parity.py',
                lab.ROOT / 'tools/integration_env.py', lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/mobs.rs',
+               lab.ROOT / 'crates/horizon-client/src/living_attributes.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/ai.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/living.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/world.rs',
@@ -65,13 +68,13 @@ def main():
                            # One build job compiles horizon-client-lib's whole test binary; a cold
                            # cache takes longer than run_logged's default 900 s.
                            timeout=3600)
-    matched = harness.compare(build / 'server.txt', build / 'rust.txt', 18)
+    matched = harness.compare(build / 'server.txt', build / 'rust.txt', 18 + 4 * 2)
     base.ensure_sources_unchanged(sources, hashes)
     lab.write_json(report, dict(schema=1, minecraft=lock['minecraft']['version'],
         sources_sha256=hashes, server_jar_sha256=lab.digest(jars['server'], 'sha256'),
         matched_output_lines=matched, output_sha256=lab.digest(build / 'rust.txt', 'sha256'),
         scope=__doc__))
-    print(f'{matched} mob fall-distance cases match the pinned server: {report}', flush=True)
+    print(f'{matched} mob fall-distance and gravity rows match the pinned server: {report}', flush=True)
 
 
 if __name__ == '__main__':
