@@ -37,13 +37,16 @@ Section "Horizon" SEC_MAIN
 
   WriteRegStr HKCU "Software\Horizon\Windows7" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizon-Windows7" "DisplayName" "Horizon for Windows 7"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizon-Windows7" "DisplayVersion" "0.1.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Horizon-Windows7" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
 
   DetailPrint "Preparing Horizon from the Minecraft files already on this computer..."
   ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\first-run.ps1" -InstallDir "$INSTDIR"' $0
-  \${If} $0 != 0
+  ${If} $0 != 0
     MessageBox MB_ICONSTOP "Horizon setup could not finish. The error above explains what happened. You can run Horizon-Setup.exe again after fixing the issue."
     Abort
-  \${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
