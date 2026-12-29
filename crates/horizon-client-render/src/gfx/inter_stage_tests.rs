@@ -189,6 +189,11 @@ fn composed() -> Vec<(&'static str, Vec<&'static str>, String)> {
             vec!["terrain.wgsl", "quad_cull.wgsl"],
             super::terrain_shader() + include_str!("quad_cull.wgsl"),
         ),
+        (
+            "shadow quad culling",
+            vec!["terrain.wgsl", "flat/shadow_cull.wgsl"],
+            super::terrain_shader() + include_str!("flat/shadow_cull.wgsl"),
+        ),
         // Ray tracing's unpacking of sections into its store (gfx/rt/scene.rs's `Unpacker`).
         (
             "ray tracing unpack",
@@ -319,6 +324,7 @@ fn the_audit_parses_the_assembled_passes() {
     for (file, entry) in [
         ("mod_celestial.wgsl", "fs_celestial_layer"),
         ("terrain_mesh_cull.wgsl", "cs_cull_meshlets_phase1"),
+        ("flat/shadow_cull.wgsl", "flatten_shadow"),
         ("frame_gen/interpolation.wgsl", "interpolate_pass"),
         ("frame_gen/motion.wgsl", "fs_motion"),
         ("world_post.wgsl", "fs_taa"),
