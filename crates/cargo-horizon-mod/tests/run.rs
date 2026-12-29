@@ -70,10 +70,19 @@ fn run_refuses_code_mods_without_building() {
         error.contains("SHA256SUMS") || error.contains("no signed SDK"),
         "{error}"
     );
-    assert!(
-        !project.join("target").exists(),
-        "run must not leave target/ when SDK fetch fails"
-    );
+    // Native runs lock before fetching the SDK. Only the lock may appear under target/.
+    let mut path = project.join("target");
+    if path.try_exists().unwrap() {
+        for part in ["horizon-mod", "native", "run.lock"] {
+            let entries = std::fs::read_dir(&path)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .collect::<Vec<_>>();
+            path.push(part);
+            assert_eq!(entries, [path.as_path()], "unexpected build or run output");
+        }
+        assert!(path.is_file(), "expected a run lock at {}", path.display());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
