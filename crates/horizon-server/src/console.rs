@@ -7,7 +7,7 @@
 use crate::api::Client;
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, IsTerminal, Write},
+    io::{IsTerminal, Write},
     path::Path,
     sync::Arc,
     thread,
@@ -72,8 +72,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
             }
         });
     }
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+    for line in crate::supervisor::output_lines(std::io::stdin()) {
         let line = line.trim();
         if line.is_empty() {
             continue;

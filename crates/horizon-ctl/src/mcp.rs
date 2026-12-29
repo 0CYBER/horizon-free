@@ -361,15 +361,14 @@ pub fn serve(session: &mut Session) -> Result<(), String> {
     }
     // The owner can disappear during launch or a long wait. Keep reading
     // stdio while the single command dispatcher owns the client.
-    use std::io::{BufRead, Write};
+    use std::io::Write;
     use std::sync::atomic::Ordering;
     let (tx, rx) = std::sync::mpsc::sync_channel(16);
     let closed = session.owner_closed.clone();
     std::thread::Builder::new()
         .name("MCP owner".into())
         .spawn(move || {
-            for line in std::io::stdin().lock().lines() {
-                let Ok(line) = line else { break };
+            for line in horizon_mcp::lines(std::io::stdin().lock()) {
                 if !line.trim().is_empty() && tx.try_send(line).is_err() {
                     // Bound outstanding requests. Never block EOF detection.
                     break;

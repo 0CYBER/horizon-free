@@ -375,7 +375,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
     // `[proxy]` is decided here, once: its listener lives as long as the supervisor.
     let game_port = start_proxy(&shared, dir, &config)?;
     let force_stop = Arc::new(AtomicBool::new(false));
-    let console = console_lines(shared.clone(), force_stop.clone());
+    let console = console_lines(std::io::stdin(), shared.clone(), force_stop.clone());
     // Announce only after the control channel is ready. Hosting panels use this
     // to distinguish this protocol from older supervisors.
     println!("[horizon] force-stop-v1");
@@ -775,13 +775,16 @@ fn backoff(crashes: usize) -> Duration {
 }
 
 /// The supervisor's own stdin, line by line (nothing when it has none, as under a service manager).
-fn console_lines(shared: Arc<Shared>, force_stop: Arc<AtomicBool>) -> mpsc::Receiver<String> {
+fn console_lines(
+    stdin: impl Read + Send + 'static,
+    shared: Arc<Shared>,
+    force_stop: Arc<AtomicBool>,
+) -> mpsc::Receiver<String> {
     let (tx, rx) = mpsc::channel();
     let _ = thread::Builder::new()
         .name("console".into())
         .spawn(move || {
-            for line in std::io::stdin().lock().lines() {
-                let Ok(line) = line else { break };
+            for line in output_lines(stdin) {
                 if line.trim().trim_start_matches('/') == "horizon:force-stop" {
                     force_stop.store(true, Ordering::SeqCst);
                 }
@@ -866,11 +869,12 @@ fn wait_for_ready(shared: Arc<Shared>, pid: u32) {
     }
 }
 
-/// The game's output, line by line until it ends, each without its `\n` or `\r\n` like
-/// [`BufRead::lines`]. Bytes that aren't UTF-8 (a Windows code page, a native library) become
-/// `U+FFFD` instead of ending the reading: that would close the pipe while the game still writes,
-/// and it then panics with "Broken pipe" on its next `println!`.
-fn output_lines(from: impl Read) -> impl Iterator<Item = String> {
+/// The game's output or a console's input, line by line until it ends, each without its `\n` or
+/// `\r\n` like [`BufRead::lines`]. Bytes that aren't UTF-8 (a Windows code page, a native library,
+/// half a character left by a backspace) become `U+FFFD` instead of ending the reading: that would
+/// close the pipe while the game still writes, and it then panics with "Broken pipe" on its next
+/// `println!`; a console would take no more commands, `stop` included.
+pub(crate) fn output_lines(from: impl Read) -> impl Iterator<Item = String> {
     let mut from = BufReader::new(from);
     let mut bytes = Vec::new();
     std::iter::from_fn(move || {

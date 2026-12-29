@@ -685,6 +685,24 @@ fn pump_accepts_done_when_no_control_endpoint_exists() {
 }
 
 #[test]
+fn the_console_keeps_reading_after_a_line_that_is_not_utf8() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-server-console-non-utf8-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let console = console_lines(
+        std::io::Cursor::new(b"say caf\xe9\nstop\n".to_vec()),
+        Shared::with_install(&dir, None),
+        Default::default(),
+    );
+    let lines: Vec<String> = console.iter().collect();
+    assert_eq!(lines, ["say caf\u{fffd}", "stop"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pump_keeps_reading_after_a_line_that_is_not_utf8() {
     let dir = std::env::temp_dir().join(format!(
         "horizon-server-pump-non-utf8-{}",

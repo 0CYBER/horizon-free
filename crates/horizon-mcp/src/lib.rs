@@ -114,6 +114,18 @@ pub fn negotiate_legacy(params: &Value) -> &'static str {
         .unwrap_or(LEGACY_VERSIONS[0])
 }
 
+/// A client's messages, line by line until it closes `from`. Bytes that aren't UTF-8 become
+/// `U+FFFD`, so one bad message costs that message and not the session.
+pub fn lines(mut from: impl BufRead) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        match from.read_until(b'\n', &mut line) {
+            Ok(n) if n > 0 => Some(String::from_utf8_lossy(&line).into_owned()),
+            _ => None,
+        }
+    })
+}
+
 impl<'a> Server<'a> {
     pub const fn new(name: &'a str, version: &'a str, instructions: &'a str) -> Self {
         Server {
@@ -131,10 +143,8 @@ impl<'a> Server<'a> {
     where
         F: FnMut(&str, &Value) -> Result<Value, (i64, String)>,
     {
-        let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else { break };
+        for line in lines(std::io::stdin().lock()) {
             if line.trim().is_empty() {
                 continue;
             }
@@ -355,6 +365,20 @@ mod tests {
             other => Err((-32601, format!("Method not found: {other}"))),
         };
         SERVER.handle_line(&request.to_string(), &mut app).unwrap()
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf_8_keeps_the_ones_after_it() {
+        let input: &[u8] = b"{\"method\":\"caf\xe9\"}\n\xff\n{\"id\":2}";
+        let read: Vec<String> = lines(input).collect();
+        assert_eq!(
+            read,
+            ["{\"method\":\"caf\u{fffd}\"}\n", "\u{fffd}\n", "{\"id\":2}"]
+        );
+        let reply = SERVER
+            .handle_line(&read[1], &mut |_, _| unreachable!())
+            .unwrap();
+        assert_eq!(reply["error"]["code"], -32700, "{reply}");
     }
 
     /// A modern request's `params`: the version and the capabilities `_meta` must carry.

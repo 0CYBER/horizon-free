@@ -1307,6 +1307,27 @@ pub(in crate::game) fn log(level: &str, message: &str) {
     log_from("Server thread", level, message);
 }
 
+/// The next line of the console without its line end; None once `from` ends. Bytes that aren't UTF-8
+/// become `U+FFFD`, as Java's reader does, so they never end the console.
+fn read_console_line(from: &mut impl std::io::BufRead) -> Option<String> {
+    let mut line = Vec::new();
+    from.read_until(b'\n', &mut line).ok().filter(|n| *n > 0)?;
+    let line = String::from_utf8_lossy(&line);
+    Some(line.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+#[cfg(test)]
+mod read_console_line_tests {
+    use super::read_console_line;
+
+    #[test]
+    fn a_line_that_is_not_utf_8_keeps_the_ones_after_it() {
+        let mut input: &[u8] = b"say caf\xe9\r\n\nstop";
+        let lines: Vec<String> = std::iter::from_fn(|| read_console_line(&mut input)).collect();
+        assert_eq!(lines, ["say caf\u{fffd}", "", "stop"]);
+    }
+}
+
 /// A line from another of vanilla's threads (the login's User Authenticator).
 fn log_from(thread: &str, level: &str, message: &str) {
     let file_level = match level {
@@ -2705,16 +2726,11 @@ impl Game<'_> {
         std::thread::Builder::new()
             .name("Server console handler".into())
             .spawn(move || {
-                let stdin = std::io::stdin();
-                let mut line = String::new();
-                while stdin.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    if tx
-                        .send(line.trim_end_matches(['\r', '\n']).to_owned())
-                        .is_err()
-                    {
+                let mut stdin = std::io::stdin().lock();
+                while let Some(line) = read_console_line(&mut stdin) {
+                    if tx.send(line).is_err() {
                         break;
                     }
-                    line.clear();
                 }
             })?;
         // Main: Services.create loads the universe's usercache.json.
