@@ -548,6 +548,7 @@ mod ghastling_hatch_tests {
                     velocity: Vec3::ZERO,
                     rotation: [0.0, 0.0],
                     previous_rotation: [0.0, 0.0],
+                    on_ground: false,
                     age: 0,
                     dimensions_override: None,
                     render_bounds_override: None,

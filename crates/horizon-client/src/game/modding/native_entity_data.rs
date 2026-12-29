@@ -183,6 +183,7 @@ impl Game<'_> {
                     .iter()
                     .find(|a| a.id == id)
                     .and_then(|a| a.custom_name.clone()),
+                Target::General(id) => self.general_row(id)?.custom_name.clone(),
                 _ => None,
             };
         }
@@ -198,6 +199,7 @@ impl Game<'_> {
                 .iter()
                 .find(|a| a.id == id)
                 .and_then(|a| a.custom_name.clone()),
+            Target::General(id) => self.general_row(id)?.custom_name.clone(),
             Target::Frame(id) => self
                 .item_frames
                 .iter()

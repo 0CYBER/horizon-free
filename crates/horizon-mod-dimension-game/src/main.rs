@@ -3,7 +3,8 @@
 //! `dimprobe:pocket` on the game's noise, the chunk generator `dimprobe:slab`, and the level
 //! `dimprobe:slabs` it fills. The server command `dimprobe enter <level>` sends its player there
 //! with `run_command`, inside the command, and `dimprobe later <level>` from the next server tick,
-//! where no player's state is swapped in. The run needs a `horizon-native-mods/dimprobe` package
+//! where no player's state is swapped in. `dimprobe marker` spawns a declared entity above the
+//! slab floor for the command and save checks. The run needs a `horizon-native-mods/dimprobe` package
 //! beside the executable, which the harness writes.
 //!
 //! `tests/left_out_world.rs` builds other mods into it with [`LIBRARY_MODS`].
@@ -147,6 +148,19 @@ impl Hooks for DimProbe {
             },
         );
         r.register_structure_candidate_selector("painted", PaintedCandidates);
+        r.declare_general_entity(
+            "marker",
+            mod_api::GeneralEntityCategory::Misc,
+            0.5,
+            1.0,
+            mod_api::GeneralSavePolicy::Save,
+            true,
+            8,
+            3,
+            1,
+            &[],
+        )
+        .expect("register dimprobe:marker");
         r.register_dimension(
             "pocket",
             DimensionSettings {
@@ -173,6 +187,7 @@ impl Hooks for DimProbe {
         event.commands.extend([
             mod_api::Command::new("dimprobe enter <level:word>"),
             mod_api::Command::new("dimprobe later <level:word>"),
+            mod_api::Command::new("dimprobe marker"),
         ]);
     }
 
@@ -181,9 +196,26 @@ impl Hooks for DimProbe {
         host: &mut dyn ServerHost,
         event: &mut RunModCommandEvent<'_>,
     ) -> Flow {
-        let (CommandSource::Player { player, .. }, Some(CommandArgumentValue::String(level))) =
-            (event.source, event.command.argument("level"))
-        else {
+        let CommandSource::Player { player, .. } = event.source else {
+            return Flow::Continue;
+        };
+        if event.command.literals.iter().any(|word| word == "marker") {
+            let spawned = player.level(&*host).is_some_and(|level| {
+                level
+                    .spawn_entity(
+                        host,
+                        "dimprobe:marker",
+                        [8.5, 2.0, 8.5],
+                        &mod_api::EntitySpawn::new(mod_api::SpawnBody::General),
+                    )
+                    .is_some()
+            });
+            host.commands()
+                .feedback(Text::literal(format!("dimprobe spawned={spawned}")))
+                .expect("bounded probe text");
+            return Flow::Cancel;
+        }
+        let Some(CommandArgumentValue::String(level)) = event.command.argument("level") else {
             return Flow::Continue;
         };
         let Some(name) = player.name(&*host) else {

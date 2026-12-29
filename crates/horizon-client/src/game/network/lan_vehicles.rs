@@ -349,7 +349,9 @@ impl Game<'_> {
             }
             return;
         };
-        if self.persist.removed_vehicles.contains_key(&vehicle) {
+        if self.persist.removed_vehicles.contains_key(&vehicle)
+            || self.target_removed(&super::commands::Target::General(vehicle))
+        {
             // A canceled destruction dismount still owns the removed object.
             // Retry in the player's tick, not by silently dropping the edge.
             self.as_guest(conn, |game| game.stop_riding());

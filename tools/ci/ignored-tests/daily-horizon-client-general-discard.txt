@@ -21,3 +21,11 @@ horizon-client game::lan_actions::interaction_target_box_tests::general_rider_na
 horizon-client game::minecarts::rejected_passenger_tests::general_rider_blocks_cart_pickup_and_player_interaction_until_ejected lib daily resources
 horizon-client game::pick_entity::frame_pick_tests::pickable_general_entities_join_crosshair_pick_use_and_attack lib daily resources
 horizon-client game::ghasts::ghastling_hatch_tests::collidable_general_entities_join_entity_collision_queries lib daily resources
+horizon-client game::general::action_tests::selectors_teleport_rotate_and_kill_the_named_declared_rows lib daily resources
+horizon-client game::general::action_tests::host_moves_honor_bounds_collision_and_transition_motion lib daily resources
+horizon-client game::general::action_tests::vehicle_transition_carries_riders_but_direct_teleport_dismounts lib daily resources
+horizon-client game::general::action_tests::canceled_command_still_counts_its_row_but_only_the_redirected_row_lands lib daily resources
+horizon-client game::general::action_tests::a_veto_or_discard_during_dismount_stops_the_teleport lib daily resources
+horizon-client game::general::action_tests::killed_general_vehicle_waits_for_a_guests_vetoed_dismount lib daily resources
+horizon-client game::general::tick_tests::a_part_can_move_a_tree_and_discard_a_later_row_without_skipping_its_neighbors lib daily resources
+horizon-client game::general::tick_tests::a_part_command_kills_a_not_yet_ticked_row_and_hides_it_before_commit lib daily resources

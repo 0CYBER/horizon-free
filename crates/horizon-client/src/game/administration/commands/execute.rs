@@ -213,13 +213,7 @@ impl Game<'_> {
                 .iter()
                 .find(|f| f.id == id)
                 .map_or([0.0; 2], |f| [f.yaw, 0.0]),
-            Target::General(id) => self
-                .resident_entities
-                .general
-                .rows
-                .iter()
-                .find(|row| row.id == id)
-                .map_or([0.0; 2], |row| row.rotation),
+            Target::General(id) => self.general_row(id).map_or([0.0; 2], |row| row.rotation),
             Target::Other(id) => self
                 .others
                 .iter()
@@ -368,6 +362,7 @@ impl Game<'_> {
                 .find(|c| c.id == id)
                 .map(|c| [c.previous_yaw, c.previous_pitch]),
             Target::Dragon(id) => self.dragon.get(id).map(|d| [d.previous_yaw, 0.0]),
+            Target::General(id) => self.general_row(id).map(|row| row.previous_rotation),
             _ => None,
         }
     }
@@ -379,6 +374,10 @@ impl Game<'_> {
                 .map_or(1.62, |p| f64::from(p.dimensions.eye_height)),
             Target::Guest(conn) => self.command_guest(conn).map_or(1.62, |g| g.eye_height()),
             Target::Mob(id) => self.mob_by_id(id).map_or(0.0, |m| m.eye_y() - m.position.y),
+            // EntityDimensions.defaultEyeHeight, including a per-row resize.
+            Target::General(id) => self.general_row(id).map_or(0.0, |row| {
+                f64::from(row.effective_dimensions().1 as f32 * 0.85)
+            }),
             // ArmorStand.getDefaultDimensions: a marker's are empty, a small
             // stand's are BABY_DIMENSIONS, whose eye height is 0.9875F.
             Target::Stand(id) => match self.armor_stands.iter().find(|a| a.id == id) {

@@ -187,6 +187,13 @@ impl Game<'_> {
             .keys()
             .copied()
             .chain(self.mobs.iter().filter_map(|m| m.extra.mount))
+            .chain(
+                self.resident_entities
+                    .general
+                    .rows
+                    .iter()
+                    .filter_map(|r| r.mount),
+            )
             .collect();
         vehicles.sort_unstable();
         vehicles.dedup();
@@ -223,13 +230,9 @@ impl Game<'_> {
             return;
         }
         let catalog = crate::game::general::general_type_catalog();
-        for row in self
-            .resident_entities
-            .general
-            .rows
-            .iter()
-            .filter(|r| r.id > after)
-        {
+        for row in self.resident_entities.general.rows.iter().filter(|r| {
+            r.id > after && !self.target_removed(&super::commands::Target::General(r.id))
+        }) {
             let kind = catalog.key(row.type_slot);
             let e = out.add(row.id as i32, ints_uuid(row.uuid), kind);
             e.position = [row.position.x, row.position.y, row.position.z];
@@ -237,6 +240,7 @@ impl Game<'_> {
             e.pitch = row.rotation[1];
             e.head_yaw = row.rotation[0];
             e.velocity = [row.velocity.x, row.velocity.y, row.velocity.z];
+            e.on_ground = row.on_ground;
             e.general = true;
             general_row_meta(row, &mut e.meta, &mut e.defaults);
         }
@@ -1463,6 +1467,7 @@ mod interaction_meta_tests {
             velocity: Vec3::ZERO,
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
+            on_ground: false,
             age: 0,
             dimensions_override: None,
             render_bounds_override: None,

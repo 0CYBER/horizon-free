@@ -253,11 +253,20 @@ impl Game<'_> {
         motion: TeleportMotion,
     ) -> horizon_client::Result<Option<bool>> {
         if let Target::General(id) = target {
-            return Ok(Some(self.teleport_general_tree_across(
-                id,
-                destination,
-                at,
-            )?));
+            // The command source can be in a different level from the selected
+            // entity. Only a genuinely same-level request may fall through to
+            // placement; a refused transfer must never move the source row.
+            return self
+                .in_target_level(target, |game| {
+                    if game.dim == destination {
+                        return Ok(Some(false));
+                    }
+                    if !game.teleport_general_tree_across(id, destination, at)? {
+                        return Err("cannot change the level of a general passenger".into());
+                    }
+                    Ok(Some(true))
+                })
+                .unwrap_or_else(|| Err("general entity is no longer in its level".into()));
         }
         if let Some(moved) = self.teleport_lone_across(target, destination, at, rotation, motion)? {
             return Ok(Some(moved));
@@ -603,6 +612,8 @@ impl Game<'_> {
             if self.mob_object(id).is_none() {
                 // A rider that is not a mob: moved by its own kind's writer.
                 if let Some(target) = self.level_entity(id as i32)
+                    && (!matches!(target, Target::General(_))
+                        || self.native_vehicle_id(target) == Some(vehicle))
                     && let Some(at) = self.target_position(target)
                 {
                     let at = passenger_destination(old, new, Vec3::new(at[0], at[1], at[2]));
@@ -735,6 +746,8 @@ impl Game<'_> {
             [c.yaw, c.pitch]
         } else if let Some(m) = self.mob_object(id) {
             [m.yaw, m.head_pitch]
+        } else if let Some(row) = self.general_row(id) {
+            row.rotation
         } else {
             [0.0, 0.0]
         }
@@ -983,6 +996,7 @@ impl Game<'_> {
                     if let Some(pitch) = pitch {
                         row.rotation[1] = pitch;
                     }
+                    row.previous_rotation = row.rotation;
                 }
             }
             Target::Painting(id) => {

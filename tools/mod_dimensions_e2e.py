@@ -12,7 +12,8 @@ client of that server, so a block is read from both sides.
   `dimprobe`, and its `horizon-native-mods/dimprobe` package beside the executable, and no data pack.
   `host.commands().run_command("execute in ... run tp ...")` takes the player into a `register_dimension`
   level from inside a mod's command, then into a `register_chunk_generator` level from a server tick.
-  Both save and come back.
+  Both save and come back. In the latter, move and turn a declared entity across a chunk boundary,
+  reload the world and kill it.
 - replace: a data pack puts the mod's level on other terrain.
 - candidates: a native random-spread selector changes one level's generation and `/locate structure`;
   skipped cells cannot exclude neighboring starts, and a level without opt-in stays vanilla.
@@ -287,12 +288,29 @@ def mod_scenario(s):
     s.check('the generator stops at y=-32', s.client_block(8, -33, 8) == 'minecraft:air', s.client_block(8, -33, 8))
     s.chat(f'setblock 8 95 8 {GOLD}')
     block_on_both_sides(s, 'the highest block', 8, 95, 8, GOLD)
+    answer = s.chat('dimprobe marker')
+    s.check('the mod spawns its declared marker', 'dimprobe spawned=true' in answer, answer)
+    marker = 'type=dimprobe:marker'
+    moved = f'execute positioned 18.5 7 18.5 if entity @e[{marker},distance=..0.01'
+    s.chat(f'tp @e[{marker}] 18 7 18 75 -35')
+    answer = s.chat(moved + ',y_rotation=75,x_rotation=-35]')
+    s.check('/tp moves the marker to the next chunk and turns it', 'Test passed' in answer, answer)
+    s.chat(f'rotate @e[{marker},limit=1] 33 12')
+    turned = moved + ',y_rotation=33,x_rotation=12]'
+    answer = s.chat(turned)
+    s.check('/rotate turns the marker in place', 'Test passed' in answer, answer)
     s.quit()
     for level in ('pocket', 'slabs'):
         s.check(f'{level} saves its own regions', any((world / f'dimensions/dimprobe/{level}/region').glob('*.mca')))
     s.launch()
     s.check('the player comes back to the generator\'s level', s.arrived(slabs, 8, 8), s.where())
     block_on_both_sides(s, 'reloaded', 8, 95, 8, GOLD)
+    block_on_both_sides(s, 'reloaded marker chunk', 16, MARKER_Y, 16, GOLD)
+    answer = s.chat(turned)
+    s.check('the saved marker keeps its new position and rotation', 'Test passed' in answer, answer)
+    s.chat(f'kill @e[{marker}]')
+    answer = s.chat(f'execute unless entity @e[{marker}]')
+    s.check('/kill removes the marker from selection', 'Test passed' in answer, answer)
     s.chat('dimprobe enter pocket')
     s.check('the first level opens again', s.arrived(pocket, 8, 8), s.where())
     block_on_both_sides(s, 'reloaded below y=0', 8, -100, 8, GOLD)

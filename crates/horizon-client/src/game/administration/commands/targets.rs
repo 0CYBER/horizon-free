@@ -323,11 +323,7 @@ impl Game<'_> {
                 .find(|t| t.id == id)
                 .map(|t| [t.previous.x, t.previous.y, t.previous.z]),
             Target::General(id) => self
-                .resident_entities
-                .general
-                .rows
-                .iter()
-                .find(|row| row.id == id)
+                .general_row(id)
                 .map(|row| [row.previous.x, row.previous.y, row.previous.z]),
             Target::Frame(_)
             | Target::Painting(_)

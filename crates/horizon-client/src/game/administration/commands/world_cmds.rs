@@ -2364,15 +2364,18 @@ impl Game<'_> {
         }
     }
 
-    /// Entity.getVehicle: the player's mount, or a mob's.
+    /// Entity.getVehicle for a command rider.
     pub(super) fn ride_vehicle(&self, t: Target) -> Option<Target> {
         let id = match t {
             Target::Player => self.riding?,
             Target::Guest(conn) => self.command_guest(conn)?.vehicle?,
             Target::Mob(id) => self.mobs.iter().find(|m| m.id == id)?.extra.mount?,
+            Target::General(id) => self.general_row(id)?.mount?,
             _ => return None,
         };
-        Some(if self.boat_object(id).is_some() {
+        Some(if self.general_row(id).is_some() {
+            Target::General(id)
+        } else if self.boat_object(id).is_some() {
             Target::Boat(id)
         } else if self.cart_object(id).is_some() {
             Target::Cart(id)

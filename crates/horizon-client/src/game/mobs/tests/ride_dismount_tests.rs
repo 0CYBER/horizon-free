@@ -459,6 +459,7 @@ fn a_general_row_aboard_a_ghast_blocks_both_goggles_edges() {
         velocity: Vec3::ZERO,
         rotation: [0.0, 0.0],
         previous_rotation: [0.0, 0.0],
+        on_ground: false,
         age: 0,
         dimensions_override: None,
         render_bounds_override: None,

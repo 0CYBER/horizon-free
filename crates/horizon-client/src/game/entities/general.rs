@@ -35,6 +35,8 @@ pub struct GeneralEntityRecord {
     pub velocity: [f64; 3],
     /// The entity's yaw and pitch in degrees.
     pub rotation: [f32; 2],
+    /// The ground flag after its last movement or command teleport.
+    pub on_ground: bool,
     /// The entity's UUID, the identity a reload continues.
     pub uuid: [i32; 4],
     /// The entity's custom name (`CustomName`), if set.
@@ -215,6 +217,7 @@ mod format {
     pub const VELOCITY: &str = "Motion";
     /// `Rotation`: two floats (yaw, pitch).
     pub const ROTATION: &str = "Rotation";
+    pub const ON_GROUND: &str = "OnGround";
     /// `UUID`: four ints.
     pub const UUID: &str = "UUID";
     /// `CustomName`: optional text component.
@@ -288,6 +291,9 @@ impl GeneralEntityRecord {
             ),
         );
         map.insert(format::UUID.into(), Tag::IntArray(self.uuid.to_vec()));
+        if self.on_ground {
+            map.insert(format::ON_GROUND.into(), Tag::Byte(1));
+        }
         if let Some(name) = &self.custom_name {
             map.insert(
                 format::CUSTOM_NAME.into(),
@@ -505,6 +511,7 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
         position,
         velocity,
         rotation,
+        on_ground: flag(format::ON_GROUND),
         uuid,
         custom_name,
         custom_name_visible,
@@ -715,6 +722,8 @@ pub struct GeneralRow {
     pub rotation: [f32; 2],
     /// The yaw and pitch when the last tick began, for frame interpolation.
     pub previous_rotation: [f32; 2],
+    /// Last ground contact, including a teleport command's landing.
+    pub on_ground: bool,
     /// Ticks lived, for `EntityRenderState::age`.
     pub age: u32,
     /// Optional per-instance `(width, height)` override, in blocks; `None` uses the type's declared dimensions.
@@ -940,7 +949,7 @@ impl Game<'_> {
             next = index.next_sibling[place];
             Some(&store.rows[place])
         })
-        .filter(|row| !self.persist.removals.contains(&Target::General(row.id)))
+        .filter(|row| !self.target_removed(&Target::General(row.id)))
     }
 
     /// `Entity.saveWithoutId`: a general passenger of a vanilla vehicle
@@ -1004,13 +1013,18 @@ impl Game<'_> {
         let row = self.general_row(id)?;
         let no_save =
             general_type_catalog().save_policy(row.type_slot) == mod_api::GeneralSavePolicy::NoSave;
-        if no_save || self.persist.unsaved.contains(&row.id) || !visited.insert(row.id) {
+        if no_save
+            || self.target_removed(&Target::General(id))
+            || self.persist.unsaved.contains(&row.id)
+            || !visited.insert(row.id)
+        {
             return None;
         }
         let mut record = GeneralEntityRecord {
             position: [row.position.x, row.position.y, row.position.z],
             velocity: [row.velocity.x, row.velocity.y, row.velocity.z],
             rotation: row.rotation,
+            on_ground: row.on_ground,
             uuid: row.uuid,
             custom_name: row.custom_name.clone(),
             custom_name_visible: row.custom_name_visible,
@@ -1165,7 +1179,28 @@ impl Game<'_> {
         let mut tree = vec![root];
         let mut cursor = 0;
         while cursor < tree.len() {
+            use super::persist::PassengerSlot;
+
             let vehicle = rows[tree[cursor]].id;
+            // Extraction transfers only general rows. Never split a mixed
+            // tree or resurrect a passenger awaiting its removal sweep.
+            // Stands and retained compounds live in the saved slots, outside
+            // the seat list that accounts for players and mobs.
+            if self.target_removed(&Target::General(vehicle))
+                || self.seat_counts(vehicle).0 != self.general_riders(vehicle).count()
+                || self
+                    .persist
+                    .passenger_slots
+                    .get(&vehicle)
+                    .is_some_and(|slots| {
+                        slots.iter().any(|slot| match slot {
+                            PassengerSlot::Saved(_) => true,
+                            PassengerSlot::Live(id) => self.general_row(*id).is_none(),
+                        })
+                    })
+            {
+                return Err("cannot transfer a mixed or removing general entity tree".into());
+            }
             for (index, row) in rows.iter().enumerate() {
                 if row.mount == Some(vehicle) && !tree.contains(&index) {
                     tree.push(index);
@@ -1302,6 +1337,7 @@ impl Game<'_> {
             velocity: Vec3::new(velocity[0], velocity[1], velocity[2]),
             rotation: [rotation[0], super::commands::entity_pitch(rotation[1])],
             previous_rotation: [rotation[0], super::commands::entity_pitch(rotation[1])],
+            on_ground: false,
             age: 0,
             dimensions_override: None,
             render_bounds_override: None,
@@ -1354,6 +1390,7 @@ impl Game<'_> {
             velocity: Vec3::new(record.velocity[0], record.velocity[1], record.velocity[2]),
             rotation: record.rotation,
             previous_rotation: record.rotation,
+            on_ground: record.on_ground,
             age: 0,
             dimensions_override: None,
             render_bounds_override: None,
@@ -1440,14 +1477,22 @@ impl Entity for GeneralRow {
     fn velocity_mut(&mut self) -> &mut Vec3 {
         &mut self.velocity
     }
+    fn on_ground(&self) -> bool {
+        self.on_ground
+    }
+    fn set_on_ground(&mut self, on_ground: bool) {
+        self.on_ground = on_ground;
+    }
+    fn set_piston_on_ground(&mut self, on_ground: bool) {
+        self.on_ground = on_ground;
+    }
     fn current_fall_distance(&self) -> f64 {
         self.fall_distance
     }
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
-    /// A stage 2 row never joins a world, so only a push reaches it, and it
-    /// carries no physics of its own: the move is a plain displacement.
+    /// The caller has already resolved the displacement against collisions.
     fn move_entity(&mut self, gate: &mut MoveGate, movement: Vec3) {
         if gate.skipped() {
             return;
@@ -1474,7 +1519,7 @@ impl Entity for GeneralRow {
         Some(Target::General(self.id))
     }
     fn native_type(&self) -> Cow<'static, str> {
-        Cow::Owned(general_type_catalog().key(self.type_slot).to_owned())
+        Cow::Borrowed(general_type_catalog().key(self.type_slot))
     }
     fn get_piston_push_reaction(&self) -> horizon_world::level::data::PushReaction {
         crate::game::api_values::push_reaction(
@@ -1536,6 +1581,10 @@ fn chunk_of(at: Vec3) -> ChunkKey {
 mod tick;
 
 #[cfg(test)]
+#[path = "general/action_tests.rs"]
+mod action_tests;
+
+#[cfg(test)]
 #[path = "general/category_tests.rs"]
 mod category_tests;
 
@@ -1560,6 +1609,7 @@ mod tests {
             position: [0.0, 64.0, 0.0],
             velocity: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0],
+            on_ground: false,
             uuid,
             custom_name: None,
             custom_name_visible: false,
@@ -1583,6 +1633,7 @@ mod tests {
             velocity: Vec3::ZERO,
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
+            on_ground: false,
             age: 0,
             dimensions_override: None,
             render_bounds_override: None,

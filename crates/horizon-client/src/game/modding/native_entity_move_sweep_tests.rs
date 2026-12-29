@@ -237,6 +237,7 @@ fn every_walk_family_of_the_entity_lists_fires_its_case() {
                 position: at(11),
                 velocity: [0.5, 0.0, 0.0],
                 rotation: [0.0, 90.0],
+                on_ground: false,
                 uuid: [11, 12, 13, 14],
                 custom_name: None,
                 custom_name_visible: false,

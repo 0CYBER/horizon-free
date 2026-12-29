@@ -71,13 +71,9 @@ impl Game<'_> {
                 width,
             });
         }
-        if let Some(row) = self.resident_entities.general.rows.iter().find(|row| {
-            row.id == id
-                && !self
-                    .persist
-                    .removals
-                    .contains(&super::commands::Target::General(id))
-        }) {
+        if let Some(row) = self.general_row(id)
+            && !self.target_removed(&super::commands::Target::General(id))
+        {
             let (width, height) = row.effective_dimensions();
             return Some(Seat {
                 position: row.position,

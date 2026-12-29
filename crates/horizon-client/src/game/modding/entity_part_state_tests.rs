@@ -147,6 +147,7 @@ fn robot_tag(uuid: i32) -> Tag {
         position: [0.5, 64.0, 0.5],
         velocity: [0.0; 3],
         rotation: [0.0, 90.0],
+        on_ground: false,
         uuid: [uuid, 0, 0, 2],
         custom_name: None,
         custom_name_visible: false,

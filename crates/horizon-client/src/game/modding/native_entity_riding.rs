@@ -64,7 +64,7 @@ impl Game<'_> {
             Target::Mob(id) => self.mob_object(id).filter(|m| !m.removed)?.extra.mount,
             Target::General(id) => self
                 .general_row(id)
-                .filter(|_| !self.persist.removals.contains(&t))
+                .filter(|_| !self.target_removed(&t))
                 .and_then(|row| row.mount),
             Target::Stand(id) => {
                 let stand = self.armor_stands.iter().find(|stand| stand.id == id)?;

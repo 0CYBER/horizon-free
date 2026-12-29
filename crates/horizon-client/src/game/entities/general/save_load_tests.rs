@@ -69,6 +69,7 @@ pub(in crate::game) fn record_tag(
         position: [0.5, 64.0, 0.5],
         velocity: [0.0; 3],
         rotation: [0.0, 90.0],
+        on_ground: false,
         uuid,
         custom_name: None,
         custom_name_visible: false,
@@ -88,7 +89,7 @@ pub(in crate::game) fn record_tag(
 }
 
 /// The saved rows of one chunk, through the same walk the save uses.
-fn saved_chunk(game: &mut Game<'_>, key: ChunkKey) -> Vec<Tag> {
+pub(super) fn saved_chunk(game: &mut Game<'_>, key: ChunkKey) -> Vec<Tag> {
     let mut out: HashMap<ChunkKey, Vec<(u32, horizon_client::join_seq::JoinSeq, Tag)>> =
         HashMap::new();
     let mut keys = HashSet::new();

@@ -73,6 +73,7 @@ fn load(game: &mut Game<'_>, path: &str, count: i32, first_uuid: i32) -> Vec<u32
                 position: [4.5 + f64::from(n % 8), 64.0, 4.5 + f64::from(n / 8)],
                 velocity: [0.0; 3],
                 rotation: [0.0, 0.0],
+                on_ground: false,
                 uuid,
                 custom_name: None,
                 custom_name_visible: false,

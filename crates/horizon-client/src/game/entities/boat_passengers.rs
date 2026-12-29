@@ -306,12 +306,19 @@ impl Game<'_> {
     /// where this game seats its riders itself.
     fn listed_boat_passengers(&self, i: usize) -> Vec<u32> {
         let b = &self.boats[i];
-        let Some(me) = self.remote.as_ref().map(|r| r.entity_id as u32) else {
+        let Some(remote) = self.remote.as_ref() else {
             return Vec::new();
         };
         let riding = |p: u32| {
-            if p == me {
+            if p == remote.entity_id as u32 {
                 self.riding == Some(b.id)
+            } else if remote.general_entities.shown(p as i32).is_some()
+                || self.general_row(p).is_some()
+            {
+                remote
+                    .passenger_vehicles
+                    .get(&p)
+                    .is_some_and(|s| s.vehicle == b.id)
             } else {
                 self.mobs
                     .iter()

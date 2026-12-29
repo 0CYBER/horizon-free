@@ -742,13 +742,17 @@ impl Game<'_> {
             .enumerate()
             .map(|(i, m)| (m.id, i))
             .collect();
-        // Riders of riders settle over a few passes.
-        for _ in 0..3 {
-            for i in 0..self.mobs.len() {
-                if blocked.contains(&self.mobs[i].id) || lazy.contains(&self.mobs[i].id) {
-                    continue;
+        // A declared passenger can sit anywhere in a client's mob chains.
+        // Its vehicle must already have this tick's position when it sits.
+        if !self.position_remote_general_riders(&index) {
+            // Riders of riders settle over a few passes.
+            for _ in 0..3 {
+                for i in 0..self.mobs.len() {
+                    if blocked.contains(&self.mobs[i].id) || lazy.contains(&self.mobs[i].id) {
+                        continue;
+                    }
+                    self.position_mob_rider(i, &index);
                 }
-                self.position_mob_rider(i, &index);
             }
         }
         // Displays and interaction boxes riding anything the client tracks,
@@ -1108,6 +1112,14 @@ impl Game<'_> {
         // 0.5 tall, and ModelEngine parks a model's pivot half a block below
         // its feet for exactly that.
         let remote = self.remote.as_ref()?;
+        // General rows have already followed their packet seat, including
+        // a second boat/camel seat and any declared vehicles below them.
+        if remote.general_entities.shown(vehicle as i32).is_some()
+            || self.general_row(vehicle).is_some()
+        {
+            let at = self.seat(vehicle)?.dismount();
+            return Some(glam::DVec3::new(at.x, at.y, at.z));
+        }
         let (kind, position) = remote.tracked(vehicle as i32)?;
         let position = if let Some(seat) = remote.passenger_vehicles.get(&vehicle) {
             let at =
@@ -1116,13 +1128,8 @@ impl Game<'_> {
         } else {
             position
         };
-        // A mod-declared general entity seats on top of its declared box.
         let lift = if kind == "minecraft:area_effect_cloud" {
             0.5
-        } else if let Some(row) = remote.general_entities.shown(vehicle as i32) {
-            super::general::general_type_catalog()
-                .dimensions(row.type_slot)
-                .1
         } else {
             0.0
         };

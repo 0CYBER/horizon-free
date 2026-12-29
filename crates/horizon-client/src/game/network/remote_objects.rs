@@ -186,6 +186,7 @@ impl Game<'_> {
                     velocity: Vec3::ZERO,
                     rotation: [yaw, pitch],
                     previous_rotation: [yaw, pitch],
+                    on_ground: false,
                     age: 0,
                     dimensions_override: None,
                     render_bounds_override: None,

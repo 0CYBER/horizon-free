@@ -661,20 +661,10 @@ impl Game<'_> {
                 }
             }
             Target::Dragon(id) => self.dragon_command_name(id),
-            Target::General(id) => {
-                if let Some(name) = self
-                    .resident_entities
-                    .general
-                    .rows
-                    .iter()
-                    .find(|row| row.id == id)
-                    .and_then(|row| row.custom_name.as_ref())
-                {
-                    return name.clone();
-                }
-                let ty = self.target_type(Target::General(id));
-                Text::translate(&format!("entity.{}", ty.replace(':', ".")), &[])
-            }
+            Target::General(id) => self
+                .general_row(id)
+                .and_then(|row| row.custom_name.clone())
+                .unwrap_or_else(|| Text::translate(&entity_name_key(&self.target_type(t)), &[])),
             other => {
                 // Entity.getDisplayName: the CustomName component, else the type.
                 // An ominous item spawner keeps its compound in its own `raw`.
@@ -1675,7 +1665,7 @@ impl Game<'_> {
     ) {
         self.teleport_to_relative(t, pos, rotation, [false; 3], turn_riders, reset_camera);
     }
-    fn teleport_to_relative(
+    pub(super) fn teleport_to_relative(
         &mut self,
         t: Target,
         pos: [f64; 3],
@@ -1683,11 +1673,24 @@ impl Game<'_> {
         relative: [bool; 3],
         turn_riders: bool,
         reset_camera: bool,
-    ) {
-        // An entity in another level is teleported in the level that holds it.
-        let _ = self.in_target_level(t, |g| {
-            g.teleport_to_in_level(t, pos, rotation, relative, turn_riders, reset_camera)
-        });
+    ) -> bool {
+        // Only the explicit target leaves its vehicle. Carried passengers enter
+        // teleport_to_in_level directly and retain their links.
+        self.in_target_level(t, |g| {
+            if let Target::General(id) = t {
+                if let Some(vehicle) = g.native_vehicle_id(t)
+                    && !g.stop_general_riding(id, vehicle)
+                {
+                    return false;
+                }
+                // A dismount callback may have removed the rider.
+                if g.level_entity(id as i32) != Some(t) || g.target_removed(&t) {
+                    return false;
+                }
+            }
+            g.teleport_to_in_level(t, pos, rotation, relative, turn_riders, reset_camera);
+            true
+        }) == Some(true)
     }
     pub(super) fn teleport_to_in_level(
         &mut self,
@@ -1730,8 +1733,20 @@ impl Game<'_> {
         // PositionMoveRotation.calculateAbsolute clamps pitch before setXRot.
         let rotation = rotation.map(|[yaw, pitch]| [yaw, pitch.clamp(-90.0, 90.0)]);
         match t {
-            // Stage 3's insertion joins live rows; there is nothing to place.
-            Target::General(_) => {}
+            Target::General(id) => {
+                let Some(super::entity::EntityHandle::General(i)) = self.native_walk_entity(id)
+                else {
+                    return None;
+                };
+                let row = &mut self.resident_entities.general.rows[i];
+                row.position = v;
+                row.previous = v;
+                row.velocity = teleport_velocity(row.velocity, relative, false);
+                if let Some(r) = rotation {
+                    row.set_rotation(r);
+                }
+                row.previous_rotation = row.rotation;
+            }
             Target::Guest(_) => {
                 self.for_player(t, |g| {
                     g.teleport_to_relative(
@@ -2020,7 +2035,10 @@ impl Game<'_> {
             Target::Frame(_) | Target::Painting(_) => self.teleport_hanging(t, v),
             Target::Hook(_) | Target::DragonPart(_) | Target::Knot(_) => {}
         }
-        if !matches!(t, Target::Player | Target::Guest(_) | Target::Mob(_)) {
+        if !matches!(
+            t,
+            Target::Player | Target::Guest(_) | Target::Mob(_) | Target::General(_)
+        ) {
             target_entity_mut!(self, t, entity => {
                 let velocity = entity.velocity_mut();
                 *velocity = teleport_velocity(*velocity, relative, false);
@@ -2219,6 +2237,24 @@ impl Game<'_> {
         level: super::Dim,
         pos: [f64; 3],
     ) -> Option<[f64; 3]> {
+        if let Target::General(id) = t {
+            // Resolve the command hook in the selected row's level, and never
+            // apply its answer to a removal or a fresh admission under the id.
+            return self.in_target_level(t, |g| {
+                let join = g.general_row(id)?.join;
+                let to = g.teleport_command_destination(t, level, pos)?;
+                (g.general_row(id)?.join == join && !g.target_removed(&t)).then_some(to)
+            })?;
+        }
+        self.teleport_command_destination(t, level, pos)
+    }
+
+    fn teleport_command_destination(
+        &mut self,
+        t: Target,
+        level: super::Dim,
+        pos: [f64; 3],
+    ) -> Option<[f64; 3]> {
         let (Some(entity), Some(from)) = (self.network_entity_id(t), self.target_position(t))
         else {
             return Some(pos);
@@ -2366,8 +2402,9 @@ impl Game<'_> {
                     // TeleportCommand.teleportToEntity: the destination's angles,
                     // which the riders turn to as well.
                     // TeleportCommand.performTeleport passes resetCamera=true.
-                    self.teleport_to(t, pos, rotation, true, true);
-                    self.tp_lands(t);
+                    if self.teleport_to_relative(t, pos, rotation, [false; 3], true, true) {
+                        self.tp_lands(t);
+                    }
                 }
             }
             let message = if targets.len() == 1 {
@@ -2481,7 +2518,9 @@ impl Game<'_> {
                 continue;
             }
             // TeleportCommand.performTeleport passes resetCamera=true.
-            self.teleport_to_relative(t, pos, rotation, relative, turn_riders, true);
+            if !self.teleport_to_relative(t, pos, rotation, relative, turn_riders, true) {
+                continue;
+            }
             // LookAt.perform after a successful teleportTo.
             if let Some(f) = facing {
                 self.send_player_look_at(t, anchored_eyes, f, facing_entity);
@@ -2566,8 +2605,18 @@ impl Game<'_> {
         })
         .flatten();
         match t {
-            // Stage 3's insertion joins live rows; there is nothing to kill.
-            Target::General(_) => {}
+            Target::General(id) => {
+                // Use the same removal journal, passenger notifications and
+                // deferred row sweep as EntityRef::remove, including in a part.
+                let Some(entity) = self.entity(id) else {
+                    return;
+                };
+                if self.level_entity(id as i32) != Some(t)
+                    || !self.entity_remove(entity, mod_api::RemovalReason::Killed)
+                {
+                    return;
+                }
+            }
             Target::Guest(conn) => {
                 self.for_player(t, |g| g.kill_target(Target::Player));
                 // `LivingEntity.kill` runs `die` inside the command, so the

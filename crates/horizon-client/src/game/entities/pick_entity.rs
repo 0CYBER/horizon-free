@@ -143,10 +143,7 @@ impl Game<'_> {
             return d.vehicle;
         }
         if let Some(row) = self.general_row(id)
-            && !self
-                .persist
-                .removals
-                .contains(&crate::game::commands::Target::General(id))
+            && !self.target_removed(&crate::game::commands::Target::General(id))
         {
             return row.mount;
         }
@@ -205,10 +202,7 @@ impl Game<'_> {
             .iter()
             .filter_map(|row| {
                 let vehicle = row.mount?;
-                let removed = self
-                    .persist
-                    .removals
-                    .contains(&crate::game::commands::Target::General(row.id));
+                let removed = self.target_removed(&crate::game::commands::Target::General(row.id));
                 (!removed).then_some((row.id, vehicle))
             });
         own.into_iter()
@@ -338,10 +332,7 @@ impl Game<'_> {
             .filter(|row| {
                 row.id != 0
                     && row.is_pickable()
-                    && !self
-                        .persist
-                        .removals
-                        .contains(&crate::game::commands::Target::General(row.id))
+                    && !self.target_removed(&crate::game::commands::Target::General(row.id))
                     && !in_chain(row.id)
             })
             .filter_map(|row| {
@@ -1006,6 +997,7 @@ mod frame_pick_tests {
                         velocity: Vec3::ZERO,
                         rotation: [0.0, 0.0],
                         previous_rotation: [0.0, 0.0],
+                        on_ground: false,
                         age: 0,
                         dimensions_override: None,
                         render_bounds_override: None,
@@ -1054,6 +1046,12 @@ mod frame_pick_tests {
                     game.riding = Some(9101);
                     assert_eq!(game.pick_entity_hit(), Some(Some(9102)));
                     game.riding = None;
+
+                    // A killed target stops intercepting use/attack before its slot is swept.
+                    game.kill_target(crate::game::commands::Target::General(9101));
+                    assert_eq!(game.pick_entity_hit(), Some(Some(9102)));
+                    game.kill_target(crate::game::commands::Target::General(9102));
+                    assert!(game.general_entity_hit(5.0).is_none());
                 });
             });
         });

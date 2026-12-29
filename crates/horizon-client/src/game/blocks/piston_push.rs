@@ -690,6 +690,7 @@ impl Game<'_> {
                 | EntityHandle::Projectile(_)
                 | EntityHandle::Rocket(_)
                 | EntityHandle::Trident(_)
+                | EntityHandle::General(_)
         ) {
             return false;
         }
@@ -702,7 +703,10 @@ impl Game<'_> {
             entity.no_physics(self.persist.no_physics.get(&entity.id()).copied()),
             entity.is_alive(),
         ));
-        if !alive || !self.ordered_live_passengers(id).is_empty() {
+        if !alive
+            || !self.ordered_live_passengers(id).is_empty()
+            || matches!(handle, EntityHandle::General(_)) && self.seat_counts(id).1 != 0
+        {
             return false;
         }
         let target = MoveWho::Entity(handle);
@@ -3493,6 +3497,7 @@ mod lid_push_tests {
                     position: [10.5, 200.0, 10.5],
                     velocity: [0.0; 3],
                     rotation: [0.0, 0.0],
+                    on_ground: false,
                     uuid: [9, 8, 7, 6],
                     base: Default::default(),
                     custom_name: None,

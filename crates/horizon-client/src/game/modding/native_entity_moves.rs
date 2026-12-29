@@ -62,7 +62,10 @@ impl Game<'_> {
                     .unwrap_or(false)
             }
             _ => {
-                if self.passenger_vehicle_target(target).is_some() {
+                if self.passenger_vehicle_target(target).is_some()
+                    || matches!(target, Target::General(_))
+                        && self.native_vehicle_id(target).is_some()
+                {
                     return false;
                 }
                 self.native_walk_entity(entity.id())
@@ -230,7 +233,9 @@ impl Game<'_> {
         let Some(t) = self.teleport_target(entity, pos, rotation) else {
             return false;
         };
-        self.teleport_to(t, pos, rotation, true, false);
+        if !self.teleport_to_relative(t, pos, rotation, [false; 3], true, false) {
+            return false;
+        }
         self.teleport_stops(t);
         true
     }
@@ -259,12 +264,7 @@ impl Game<'_> {
         ) {
             return false;
         }
-        if let Target::Mob(id) = t
-            && self
-                .mobs
-                .iter()
-                .any(|m| m.id == id && m.extra.mount.is_some())
-        {
+        if matches!(t, Target::Mob(_) | Target::General(_)) && self.native_vehicle_id(t).is_some() {
             return false;
         }
         let Some(pos) = self.target_position(t) else {
@@ -275,25 +275,15 @@ impl Game<'_> {
             return false;
         }
         // The mobs that move: this one, if it is a mob, and every mob riding it, however deep.
-        // The walk is bounded by the mob count, not a fixed depth, so a chain the mount API
-        // allows (any acyclic depth) is covered whole; a cycle stops at the bound.
+        // A declared vehicle can sit anywhere between the mob and the root.
         let root = super::native_entities::target_id(t);
         let moved: Vec<u32> = self
             .mobs
             .iter()
             .filter(|m| {
-                let mut at = Some(m.id);
-                for _ in 0..=self.mobs.len() {
-                    if at.is_none() || at == root {
-                        break;
-                    }
-                    at = self
-                        .mobs
-                        .iter()
-                        .find(|r| Some(r.id) == at)
-                        .and_then(|r| r.extra.mount);
-                }
-                at.is_some() && at == root
+                Some(m.id) == root
+                    || (m.extra.mount.is_some()
+                        && self.native_root_vehicle_id(m.id, Target::Mob(m.id)) == root)
             })
             .map(|m| m.id)
             .collect();
@@ -315,7 +305,9 @@ impl Game<'_> {
             })
             .flatten()
         });
-        self.teleport_to(t, to, None, false, false);
+        if !self.teleport_to_relative(t, to, None, [false; 3], false, false) {
+            return false;
+        }
         if let Some(motion) = motion {
             self.restore_transition_motion(t, motion);
         }
@@ -626,11 +618,18 @@ impl Game<'_> {
     ) -> bool {
         if self.target_level(t) == level {
             let motion = self.transition_motion(t);
-            self.teleport_to(t, pos, rotation, true, false);
+            if !self.teleport_to_relative(t, pos, rotation, [false; 3], true, false) {
+                return false;
+            }
             if let Some(motion) = motion {
                 self.restore_transition_motion(t, motion);
             }
             return true;
+        }
+        // The general tree transfer stores no rotation transition. Do not
+        // claim to apply a requested turn outside the same-level path.
+        if matches!(t, Target::General(_)) && rotation.is_some() {
+            return false;
         }
         self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Keep)
             .unwrap_or(false)
@@ -652,7 +651,11 @@ impl Game<'_> {
                 !r.iter().all(|v| v.is_finite())
                     || !matches!(
                         t,
-                        Target::Player | Target::Guest(_) | Target::Mob(_) | Target::Other(_)
+                        Target::Player
+                            | Target::Guest(_)
+                            | Target::Mob(_)
+                            | Target::Other(_)
+                            | Target::General(_)
                     )
             })
         {
@@ -690,6 +693,16 @@ impl Game<'_> {
                 m.yaw = yaw;
                 m.head_pitch = pitch;
                 m.needs_sync = true;
+                true
+            }
+            Target::General(id) => {
+                let Some(super::entity::EntityHandle::General(i)) = self.native_walk_entity(id)
+                else {
+                    return false;
+                };
+                self.resident_entities.general.rows.update(i, |row| {
+                    row.rotation = [yaw, pitch];
+                });
                 true
             }
             Target::Other(id) => {

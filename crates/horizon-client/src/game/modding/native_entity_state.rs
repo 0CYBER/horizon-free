@@ -2427,6 +2427,7 @@ mod tests {
                         position: [4.5, 64.0, 4.5],
                         velocity: [0.0; 3],
                         rotation: [0.0, 0.0],
+                        on_ground: false,
                         uuid,
                         base: Default::default(),
                         custom_name: None,

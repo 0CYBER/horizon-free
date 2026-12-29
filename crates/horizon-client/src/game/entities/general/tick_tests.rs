@@ -58,6 +58,12 @@ enum OnTick {
     /// From this row's callback, send the named row's tree to the Nether,
     /// recording whether the call answered true.
     TeleportAcross(u32, Arc<Mutex<Option<bool>>>),
+    MoveAndDiscard {
+        root: u32,
+        rider: u32,
+        victim: u32,
+    },
+    KillWithCommand(u32),
     /// From the first named row's callback, queue the second named row's
     /// removal; other rows' callbacks leave it armed.
     RemoveWhen(u32, u32),
@@ -132,6 +138,31 @@ impl EntityPart for Counter {
                     None,
                 );
                 *answered.lock().unwrap() = Some(moved);
+            }
+            OnTick::MoveAndDiscard {
+                root,
+                rider,
+                victim,
+            } => {
+                let root = other(root);
+                assert_eq!(root.kind(host).unwrap().id(host), "mymod:robot");
+                assert!(root.teleport_to(host, [4.5, 68.0, 3.5], Some([50.0, 0.0])));
+                assert_eq!(other(rider).position(host), Some([4.5, 70.0, 3.5]));
+                assert_eq!(other(rider).rotation(host), Some([50.0, 0.0]));
+                assert!(root.move_by(host, [1, 0, 0]));
+                assert!(root.set_rotation(host, 65.0, -20.0));
+                assert!(other(victim).discard(host));
+                assert!(!other(victim).teleport_to(host, [0.0; 3], None));
+                assert!(!other(victim).set_rotation(host, 0.0, 0.0));
+                assert_eq!(other(victim).kind(host), None);
+            }
+            OnTick::KillWithCommand(victim) => {
+                let victim = other(victim);
+                let level = mod_api::PermissionLevel::from_level(2);
+                assert!(victim.run_command(host, "kill @s", level));
+                assert!(host.entity(victim.id()).is_none());
+                assert!(!victim.run_command(host, "tp @s 6 65 6", level));
+                assert!(!victim.discard(host));
             }
             OnTick::RemoveWhen(on, victim) => {
                 if on == event.entity.id() {
@@ -297,6 +328,7 @@ fn record_at(type_key: &str, uuid: [i32; 4], at: [f64; 3], riders: Vec<Tag>) -> 
         position: at,
         velocity: [0.0; 3],
         rotation: [0.0, 90.0],
+        on_ground: false,
         uuid,
         custom_name: None,
         custom_name_visible: false,
@@ -362,6 +394,62 @@ fn seeded_row(game: &mut Game<'_>, uuid: [i32; 4], value: i32) -> u32 {
     let id = spawn_tree(game, uuid, [0.5, 64.0, 0.5], Vec::new());
     COUNTER.set(game, Holder::Entity(id), value).unwrap();
     id
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_part_can_move_a_tree_and_discard_a_later_row_without_skipping_its_neighbors() {
+    with_counter(|game, l| {
+        let first = seeded_row(game, [1, 2, 3, 4], 0);
+        let child = record_at("mymod:robot", [9; 4], [0.5, 66.0, 0.5], Vec::new());
+        let root = spawn_tree(game, [2; 4], [0.5, 64.0, 0.5], vec![child]);
+        let rider = row_ids(game)[2];
+        let victim = seeded_row(game, [3; 4], 0);
+        let last = seeded_row(game, [4; 4], 0);
+        *l.action.lock().unwrap() = OnTick::MoveAndDiscard {
+            root,
+            rider,
+            victim,
+        };
+        tick(game);
+        assert_eq!(*l.trace.lock().unwrap(), [first, root, rider, last]);
+        let vehicle = game.entity(root).unwrap();
+        let child = game.entity(rider).unwrap();
+        assert_eq!(vehicle.position(game), Some([5.5, 68.0, 3.5]));
+        assert_eq!(vehicle.rotation(game), Some([65.0, -20.0]));
+        assert_eq!(child.vehicle(game), Some(vehicle));
+        let [x, y, z] = child.position(game).unwrap();
+        assert_eq!([x, z], [5.5, 3.5]);
+        assert!((y - 69.9).abs() < 1e-6);
+        assert!(game.entity(victim).is_none());
+        game.native_removals_flush();
+        assert_eq!(row_ids(game), [first, root, rider, last]);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_part_command_kills_a_not_yet_ticked_row_and_hides_it_before_commit() {
+    with_counter(|game, l| {
+        game.lan_acting = Some(12);
+        game.lan_acting_entity = Some(12);
+        game.lan_acting_uuid = Some(12);
+        game.lan_acting_name = Some("Alex".into());
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5))
+                .unwrap(),
+        );
+        crate::game::native_entity_refs::tests::bind_acting_guest(game);
+        let first = seeded_row(game, [1; 4], 0);
+        let victim = seeded_row(game, [2; 4], 0);
+        let last = seeded_row(game, [3; 4], 0);
+        *l.action.lock().unwrap() = OnTick::KillWithCommand(victim);
+        tick(game);
+        assert_eq!(*l.trace.lock().unwrap(), [first, last]);
+        game.native_removals_flush();
+        assert_eq!(row_ids(game), [first, last]);
+        assert_eq!(counter(game, last), 1);
+    });
 }
 
 /// One tick of `test:counter` (the matrix's single row): 40 becomes 41.
