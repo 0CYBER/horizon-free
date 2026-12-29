@@ -1,6 +1,6 @@
 //! What `fluid::tesselate` draws from the client `BlockPart` tables (arismoko/horizon#3191): a water source with
 //! one block beside it, east, and air everywhere else.
-use super::fluid::tesselate;
+use super::fluid::{Shading, tesselate};
 use super::part_tables::{FluidTable, PartTables};
 use super::{Info, MeshTables, P, Padded, SectionMesh, Tint, mod_tint::ModTints, pi};
 use horizon_core::geometry::Direction;
@@ -89,7 +89,10 @@ fn faces(tables: &MeshTables, parts: &PartTables) -> [Vec<u16>; 6] {
     tesselate(
         tables,
         parts,
-        (false, false, true, false, false),
+        Shading {
+            separate_ao: true,
+            ..Default::default()
+        },
         &pad,
         || 0x3F76E4,
         &mut mesh,

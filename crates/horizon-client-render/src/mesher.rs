@@ -3928,13 +3928,14 @@ impl Mesher<'_> {
                             && blocks[cell + 1] == id;
                         if !submerged_same {
                             let start = [out.solid.len(), out.translucent.len()];
-                            let shade = (
-                                self.nether_shading,
-                                self.shader_pack_lighting,
-                                self.separate_ao,
-                                self.shader_pack,
-                                self.looks,
-                            );
+                            let shade = fluid::Shading {
+                                nether: self.nether_shading,
+                                shader_pack_lighting: self.shader_pack_lighting,
+                                separate_ao: self.separate_ao,
+                                shader_pack: self.shader_pack,
+                                looks: self.looks,
+                                smooth_lighting: self.smooth_lighting,
+                            };
                             fluid::tesselate(
                                 self.tables,
                                 self.part_tables,
