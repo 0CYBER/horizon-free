@@ -131,6 +131,42 @@ fn an_items_long_lines_wrap_unless_its_display_keeps_them_whole() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn a_leading_space_breaks_before_an_overwide_tooltip_word() {
+    let drawn = Drawn::default();
+    let mods = vec![ModEntry::new("tooltip_wrap", Box::new(drawn.clone()))].into();
+    mod_platform::testing::with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let name = format!(" {}", "M".repeat(30));
+            let mut item = stick(&name);
+            item.data_mut().set_other(
+                "minecraft:lore",
+                Some(Tag::List(vec![
+                    Tag::String("Header".into()),
+                    Tag::String("".into()),
+                    Tag::String(name.as_str().into()),
+                ])),
+            );
+            let mut batch = HudBatch::scratch([640, 480]);
+            game.draw_stack_tooltip(&mut batch, &item, 10.0, 20.0);
+            let lines = drawn.lines();
+            // 26.4.1 Tooltip.createForItem with the default font (6 px per M).
+            let full = "M".repeat(28);
+            assert_eq!(
+                lines.iter().map(|line| line.plain()).collect::<Vec<_>>(),
+                ["", &full, "MM", "Header", "", "", &full, "MM"]
+            );
+            assert!(
+                lines
+                    .iter()
+                    .flat_map(|line| line.chars())
+                    .all(|(_, style)| style.is_italic())
+            );
+        });
+    });
+}
+
 /// The gap comes after the whole title when a mod puts an image before it, drawn or dropped.
 #[test]
 #[ignore = "daily"]

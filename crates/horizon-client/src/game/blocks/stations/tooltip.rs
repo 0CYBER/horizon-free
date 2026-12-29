@@ -355,22 +355,25 @@ impl Game<'_> {
             return None;
         }
         let font = &self.gui.atlas.font;
-        let split_width = if max_width < 0 {
-            split.then_some(MAX_WIDTH)
-        } else {
-            Some(max_width as f32)
-        };
         let mut result = Vec::new();
         let mut title_lines = None;
         for element in elements {
             match element {
                 TooltipElement::Text(text, color) => {
                     let text = text.try_into_engine(&()).ok()?.resolve_legacy();
-                    if let Some(split_width) = split_width {
+                    if max_width >= 0 {
                         result.extend(
-                            font.split(&text, split_width)
+                            font.split(&text, max_width as f32)
                                 .into_iter()
                                 .map(|line| Element::Text(line, color)),
+                        );
+                    } else if split && !text.is_empty() {
+                        // LineBreakFinder accepts a space even at the start of a line.
+                        // Keep empty rows as separators in the joined tooltip messages.
+                        result.extend(
+                            font.split_lines(&text, MAX_WIDTH)
+                                .into_iter()
+                                .map(|(line, _)| Element::Text(line, color)),
                         );
                     } else {
                         result.push(Element::Text(text, color));
