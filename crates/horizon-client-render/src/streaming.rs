@@ -4788,14 +4788,17 @@ impl Streaming {
                 .get()
                 .is_some_and(|e| e.load(std::sync::atomic::Ordering::Relaxed))
     }
-    /// Begin a synchronous `FULL` load of `key` (`ServerChunkCache.getChunk(FULL, true)`).
-    /// A column in the 4-slot recent lookup cache answers `Ready` with no ticket; any other
-    /// lookup places/resets an `UNKNOWN` ticket (timeout 1). If the column is not yet resident
+    /// Begin a mod's synchronous `FULL` load of `key`. Even a recent command lookup
+    /// needs an `UNKNOWN` ticket (timeout 1) for the mod's hold. If the column is not yet resident
     /// and lit, clears the recent cache and pushes a temporary 3x3 wait area so its light job
     /// can complete; pair every `Loading` return with [`Self::end_full_column`].
     pub fn begin_full_column(&mut self, world: &mut World, key: (i32, i32)) -> FullColumnStart {
         if self.full_column_ready(world, key) {
-            self.record_full_column_access(world, key);
+            let key = world.chunks.canonical(key);
+            self.unknown_tickets.add(key);
+            if !self.unknown_tickets.is_recent(key) {
+                self.unknown_tickets.touch_recent(key);
+            }
             return FullColumnStart::Ready;
         }
         if self.paused || self.aborted_or_emergency() {

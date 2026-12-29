@@ -267,3 +267,35 @@ fn each_energy_key_names_its_twin_and_no_other_capability_has_one() {
     }
     assert_eq!(energy_twin(crate::ITEMS.name), None);
 }
+
+#[test]
+fn energy_moves_refuse_closed_and_outer_transactions() {
+    let mut fake = FakeHost::new();
+    let host: &mut dyn ServerHost = &mut fake;
+    let buffer = Buffer::new(0, 10);
+    let source = capability(InfiniteLongEnergyHandler);
+    let target = capability(buffer.clone());
+    let narrow = || -> Capability<dyn EnergyHandler> {
+        Capability {
+            handler: Box::new(Narrow::default()),
+            owner: None,
+        }
+    };
+    let attempt = |host: &mut dyn ServerHost, tx: &Transaction| {
+        let long = move_long_energy(host, &source, &target, 1, tx);
+        let short = crate::move_energy(host, &narrow(), &narrow(), 1, tx);
+        assert_eq!((long, short), (Ok(0), Ok(0)));
+        assert_eq!(buffer.held(), 0);
+    };
+    let stale = host
+        .transaction(|host, _| Ok::<_, ()>(host.transaction_current().unwrap()))
+        .unwrap();
+    attempt(host, &stale);
+    host.transaction(|host, outer| {
+        host.transaction(|host, _| {
+            attempt(host, outer);
+            Ok::<_, ()>(())
+        })
+    })
+    .unwrap();
+}

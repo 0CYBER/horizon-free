@@ -564,3 +564,24 @@ fn a_view_ranked_again_beside_a_band_leaves_no_chunk_behind() {
         assert!(confirmed);
     }
 }
+
+#[test]
+fn a_mod_load_holds_a_column_after_a_ticketless_command_probe() {
+    let mut streaming = streamer(&Arc::new(NotingGenerator::default()), 3);
+    let mut world = World::new(BlockStateId(0), 0);
+    let key = (4, 7);
+    let mut chunk = Chunk::empty(4, 7);
+    chunk.lit = true;
+    world.chunks.insert(key, Arc::new(chunk));
+    assert!(streaming.probe_full_column(&world, key));
+    streaming.record_full_column_access(&world, key);
+    assert!(!streaming.has_unknown_ticket(key));
+    assert_eq!(
+        streaming.begin_full_column(&mut world, key),
+        FullColumnStart::Ready
+    );
+    streaming.purge_unknown_tickets();
+    assert!(streaming.has_unknown_ticket(key));
+    streaming.purge_unknown_tickets();
+    assert!(!streaming.has_unknown_ticket(key));
+}

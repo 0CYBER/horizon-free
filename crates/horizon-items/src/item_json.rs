@@ -291,6 +291,17 @@ fn encode_component_value(
             other => tag_to_json(other),
         },
         "minecraft:use_remainder" => encode_nested_template_tag(tag, items),
+        "minecraft:custom_model_data" => {
+            let mut model = tag_to_json(tag)?;
+            if let Some(Value::Array(flags)) = model.get_mut("flags") {
+                for flag in flags {
+                    if let Some(number) = flag.as_i64() {
+                        *flag = Value::Bool(number != 0);
+                    }
+                }
+            }
+            Ok(model)
+        }
         "minecraft:food" => encode_compound_with_bools(tag, &["can_always_eat"]),
         "minecraft:tooltip_display" => encode_compound_with_bools(tag, &["hide_tooltip"]),
         "minecraft:use_effects" => {

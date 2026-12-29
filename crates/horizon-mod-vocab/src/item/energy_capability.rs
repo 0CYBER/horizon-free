@@ -86,7 +86,9 @@ pub fn move_energy(
     max: u32,
     tx: &Transaction,
 ) -> Result<u32, Overanswered> {
-    let _ = tx;
+    if host.transaction_current().as_ref() != Some(tx) {
+        return Ok(0);
+    }
     let want = max.min(from.amount(host));
     if want == 0 {
         return Ok(0);

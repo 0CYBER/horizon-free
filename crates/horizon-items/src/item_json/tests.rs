@@ -291,3 +291,17 @@ fn strict_json_ops_errors_name_the_failing_field() {
         Some("components.minecraft:map_post_processing")
     );
 }
+
+#[test]
+fn custom_model_flags_encode_as_booleans_even_from_legacy_numbers() {
+    for flags in [serde_json::json!([true, false]), serde_json::json!([1, 0])] {
+        let input = serde_json::json!({"id":"stick","components":{
+            "minecraft:custom_model_data": {"flags": flags, "colors": [1, 0]}
+        }});
+        let stack = item_from_json(&input.to_string()).unwrap();
+        let encoded: Value = serde_json::from_str(&item_to_json(stack.as_ref()).unwrap()).unwrap();
+        let model = &encoded["components"]["minecraft:custom_model_data"];
+        assert_eq!(model["flags"], serde_json::json!([true, false]));
+        assert_eq!(model["colors"], serde_json::json!([1, 0]));
+    }
+}
