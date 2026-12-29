@@ -370,20 +370,27 @@ class Server:
         self.line_times = []
         self.lock = threading.Lock()
         self.log = log_path.open('w', encoding='utf-8')
-        self.process = subprocess.Popen([str(c) for c in command], cwd=directory, stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                        encoding='utf-8', errors='replace',
-                                        env=lab.game_env(env))
+        try:
+            self.process = subprocess.Popen([str(c) for c in command], cwd=directory, stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                            encoding='utf-8', errors='replace',
+                                            env=lab.game_env(env))
+        except BaseException:
+            self.log.close()
+            raise
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def _read(self):
-        for line in self.process.stdout:
-            with self.lock:
-                self.lines.append(line.rstrip('\n'))
-                self.line_times.append(time.monotonic())
-            self.log.write(line)
-            self.log.flush()
+        # A child can keep the pipe open beyond stop()'s deadline. Only the reader closes it.
+        with self.process.stdout as output:
+            for line in output:
+                with self.lock:
+                    self.lines.append(line.rstrip('\n'))
+                    self.line_times.append(time.monotonic())
+                    if not self.log.closed:
+                        self.log.write(line)
+                        self.log.flush()
 
     def count(self):
         with self.lock:
@@ -424,14 +431,21 @@ class Server:
             try:
                 self.console('stop')
                 self.process.wait(timeout=180)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
+            except (OSError, subprocess.TimeoutExpired):
+                # With a closed console Windows can report EINVAL instead of BrokenPipeError.
                 killed = True
                 self.process.kill()
                 self.process.wait()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            # Closing can retry a buffered stop after the console went away.
+            pass
         # The last lines can still be on their way after the process has ended.
         self.reader.join(timeout=10)
         unread = self.reader.is_alive()
-        self.log.close()
+        with self.lock:
+            self.log.close()
         return killed or unread or any(KILLED_GAME in line for line in self.since(0))
 
 

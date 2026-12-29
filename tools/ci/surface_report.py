@@ -215,9 +215,10 @@ def historical_surface(tool: str | os.PathLike[str] | Sequence[str], sha: str, w
 
 def unpack(sha: str, into: Path) -> None:
     fetch_commit(sha)
-    archive = subprocess.Popen(["git", "archive", sha, "crates", "tools/layering"], cwd=ROOT, stdout=subprocess.PIPE)
-    subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
-    if archive.wait() != 0:
+    with subprocess.Popen(["git", "archive", sha, "crates", "tools/layering"],
+                          cwd=ROOT, stdout=subprocess.PIPE) as archive:
+        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+    if archive.returncode != 0:
         raise subprocess.CalledProcessError(archive.returncode, "git archive")
 
 

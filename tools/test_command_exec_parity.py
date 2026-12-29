@@ -713,8 +713,10 @@ def main():
         native = json.loads((build / 'rust-client-config.json').read_text())
         if native.get('render_setting') != 2 or native.get('simulation_setting') != 2 or not native.get('joined'):
             sys.exit(f'native settings/join prerequisite failed: {native}')
-    vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').open(encoding='utf-8')]
-    rust = [json.loads(l) for l in (build / 'rust.jsonl').open(encoding='utf-8')]
+    with (build / 'vanilla.jsonl').open(encoding='utf-8') as stream:
+        vanilla = [json.loads(line) for line in stream]
+    with (build / 'rust.jsonl').open(encoding='utf-8') as stream:
+        rust = [json.loads(line) for line in stream]
     if len(vanilla) != len(rust):
         sys.exit(f'record count differs: vanilla {len(vanilla)} rust {len(rust)}')
     recorded_ops = [op for op in script if records(op)]

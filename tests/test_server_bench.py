@@ -257,6 +257,20 @@ class ServerStopTests(unittest.TestCase):
                 with self.subTest(killed=killed):
                     server = Server([sys.executable, "-c", code], tmp, Path(tmp) / "server.log")
                     self.assertEqual(server.stop(), killed)
+                    self.assertTrue(server.process.stdin.closed)
+                    self.assertTrue(server.process.stdout.closed)
+
+    def test_stop_handles_a_server_that_shut_its_console_first(self):
+        from tools.server_bench import Server
+        code = "import os, threading; os.close(0); print('ready', flush=True); threading.Event().wait(60)"
+        with tempfile.TemporaryDirectory() as tmp:
+            server = Server([sys.executable, "-c", code], tmp, Path(tmp) / "server.log")
+            try:
+                server.wait_for("ready", timeout=30)
+            finally:
+                killed = server.stop()
+            self.assertTrue(killed)
+            self.assertIsNotNone(server.process.poll())
 
 
 class ServerBenchProfileTests(unittest.TestCase):
