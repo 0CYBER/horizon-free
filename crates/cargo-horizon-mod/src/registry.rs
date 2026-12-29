@@ -368,4 +368,58 @@ mod tests {
         entry_warning(&mut own, "MIT", &bare);
         assert_eq!(own.warnings, ["warning: its own"]);
     }
+
+    /// The file a pull request's entry names is looked for by its hash in `--files` only.
+    #[test]
+    fn check_and_list_refuse_a_hash_that_is_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        for folder in ["base/mods", "head/mods", "files"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let outside = path("outside");
+        std::fs::write(&outside, "not a package").unwrap();
+        let entry = |sha256: &str| {
+            format!(
+                "id = \"cozy\"\nkind = \"modpack\"\nname = \"Cozy\"\nsummary = \"s\"\ndescription = \"d\"\n\
+                 authors = [\"a\"]\nowners = [\"a\"]\nlicense = \"MIT\"\nsource = \"https://example.test/a\"\n\
+                 categories = []\nicon = \"\"\n\n[[versions]]\nversion = \"1.0.0\"\npublished = \"2026-10-24\"\n\
+                 game = \"26.4.1\"\nfile = \"cozy-1.0.0.hpack\"\nsha256 = {sha256:?}\n"
+            )
+        };
+        let run = |args: &[&str]| main(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        let (base, head, files) = (path("base"), path("head"), path("files"));
+        for sha256 in ["../outside", &outside] {
+            std::fs::write(dir.path().join("head/mods/cozy.toml"), entry(sha256)).unwrap();
+            for error in [
+                run(&["check", &base, &head, "--files", &files]).unwrap_err(),
+                run(&["list", &head]).unwrap_err(),
+            ] {
+                assert!(error.contains("is not a lowercase hex SHA-256"), "{error}");
+            }
+        }
+        // A plain hash is looked for in `--files`, where this one's file is missing.
+        std::fs::write(
+            dir.path().join("head/mods/cozy.toml"),
+            entry(&"1".repeat(64)),
+        )
+        .unwrap();
+        run(&["list", &head]).unwrap();
+        let error = run(&["check", &base, &head, "--files", &files]).unwrap_err();
+        assert_eq!(error, "1 file(s) failed their check");
+        // Once it is there, the check passes, so no other folder was looked in.
+        let file = std::fs::File::create(dir.path().join("files").join("1".repeat(64))).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file(
+                "horizon-modpack.toml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer
+            .write_all(b"format = 1\nid = \"cozy\"\nname = \"Cozy\"\nversion = \"1.0.0\"\ngame = \"26.4.1\"\n")
+            .unwrap();
+        writer.finish().unwrap();
+        run(&["check", &base, &head, "--files", &files]).unwrap();
+    }
 }

@@ -286,6 +286,30 @@ fn an_entry_is_named_by_its_id_and_has_only_known_fields() {
 }
 
 #[test]
+fn a_versions_hash_is_nothing_but_a_hash() {
+    let s = Scratch::new("hashes");
+    assert_eq!(load(&s.0.join("repo")).unwrap().0.len(), 3);
+    let long = format!("{HPACK}0");
+    for sha256 in [
+        "../../some/file",
+        "/etc/hostname",
+        "",
+        &HPACK.to_uppercase(),
+        &HPACK[1..],
+        &long,
+    ] {
+        s.write("mods/cozy.toml", &COZY.replace(HPACK, sha256));
+        let errors = load(&s.0.join("repo")).unwrap_err();
+        assert_eq!(
+            errors,
+            [format!(
+                "mods/cozy.toml: version 1.0.0: {sha256:?} is not a lowercase hex SHA-256"
+            )]
+        );
+    }
+}
+
+#[test]
 fn an_entry_written_reads_back() {
     let entry: Entry = toml::from_str(&hud_entry()).unwrap();
     let text = entry.to_toml().unwrap();
