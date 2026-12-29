@@ -1019,16 +1019,29 @@ impl Attachments {
 
     // All canonical entry mutations publish the same Arc the map keeps. Retain the
     // replaced entry until after publication releases the index lock.
-    fn write_entry(&mut self, key: &index::AttachmentKey, entry: Option<Arc<AttachmentEntry>>) {
-        let previous = match entry {
-            Some(entry) => self.entries.insert(key.clone(), entry),
-            None => self.entries.remove(key),
+    fn write_entry(&mut self, key: index::AttachmentKey, entry: Arc<AttachmentEntry>) {
+        use std::collections::btree_map::Entry;
+        let (slot, previous) = match self.entries.entry(key) {
+            Entry::Occupied(mut slot) => {
+                let previous = slot.insert(entry);
+                (slot, Some(previous))
+            }
+            Entry::Vacant(slot) => (slot.insert_entry(entry), None),
         };
         if let Some(registration) = &self.registration {
             registration.publisher.publish(&[AttachmentChange {
-                key,
-                entry: self.entries.get(key),
+                key: slot.key(),
+                entry: Some(slot.get()),
             }]);
+        }
+        drop(previous);
+    }
+
+    fn remove_entry(&mut self, key: &index::AttachmentKey) {
+        let previous = self.entries.remove(key);
+        if let Some(registration) = &self.registration {
+            let change = AttachmentChange { key, entry: None };
+            registration.publisher.publish(&[change]);
         }
         drop(previous);
     }
@@ -1057,8 +1070,8 @@ impl Attachments {
     #[doc(hidden)]
     pub fn read_saved_over(&mut self, raw: Compound) {
         let saved = Self::from_nbt(raw);
-        for (key, entry) in &saved.entries {
-            self.write_entry(key, Some(entry.clone()));
+        for (key, entry) in saved.entries {
+            self.write_entry(key, entry);
         }
         let Some(saved_raw) = saved.raw else {
             return;
@@ -1200,16 +1213,18 @@ impl Attachments {
         let sync = value.policy.sync;
         let owner_sync = owned && !sync;
         value.owner_sync = owner_sync;
+        let pending =
+            (write != AttachmentWrite::Decoded && (sync || owner_sync)).then(|| key.clone());
         self.write_entry(
-            &key,
-            Some(Arc::new(AttachmentEntry {
+            key,
+            Arc::new(AttachmentEntry {
                 state: Entry::Decoded(value),
-            })),
+            }),
         );
-        if write != AttachmentWrite::Decoded {
+        if let Some(key) = pending {
             if sync {
                 self.pending.insert(key);
-            } else if owner_sync {
+            } else {
                 self.owner_pending.insert(key);
             }
         }
@@ -1222,7 +1237,7 @@ impl Attachments {
         if self.entries.get(&key).is_some_and(|e| e.is_owner_synced()) {
             self.owner_pending.insert(key.clone());
         }
-        self.write_entry(&key, None);
+        self.remove_entry(&key);
         if sync {
             self.pending.insert(key);
         }
@@ -1259,7 +1274,7 @@ impl Attachments {
                 // The others drop the value they were sent.
                 self.pending.insert(key.clone());
             }
-            self.write_entry(&key, Some(entry));
+            self.write_entry(key.clone(), entry);
         }
         self.owner_pending.insert(key);
     }
@@ -1324,7 +1339,10 @@ impl Attachments {
             let raw = [("value".into(), Tag::Compound(value))].into();
             Arc::new(AttachmentEntry::raw(raw))
         });
-        self.write_entry(&key, entry);
+        match entry {
+            Some(entry) => self.write_entry(key, entry),
+            None => self.remove_entry(&key),
+        }
     }
 }
 
