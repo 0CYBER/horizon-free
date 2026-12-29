@@ -2062,6 +2062,9 @@ impl Game<'_> {
     /// The alive container entities (`EntitySelector.CONTAINER_ENTITY_SELECTOR`: chest and
     /// hopper minecarts, chest boats) whose box meets the 1x1x1 box around `at`.
     fn container_entities_at(&self, at: [f64; 3]) -> Vec<u32> {
+        if self.carts.is_empty() && self.boats.is_empty() {
+            return Vec::new();
+        }
         let meets = |b: horizon_core::geometry::Aabb| {
             let (lo, hi) = (b.min_position(), b.max_position());
             lo.x < at[0] + 0.5
@@ -3997,6 +4000,27 @@ mod hopper_cart_transfer_tests {
     use horizon_client::{containers::BlockEntity, items::ItemStack};
     use horizon_core::geometry::Vec3;
     use horizon_core::nbt::Tag;
+
+    #[test]
+    #[ignore = "daily"]
+    fn moving_hopper_cart_only_pulls_while_under_a_chest_boat() {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        let mut cart = Minecart::new(1, CartKind::Hopper, Vec3::new(8.5, 64.0, 8.5));
+        game.hopper_cart_suck(&mut cart);
+        assert!(cart.items.iter().all(Option::is_none));
+
+        let mut boat = Boat::new(2, "oak".into(), Vec3::new(10.5, 65.0, 8.5), 0.0).with_chest();
+        boat.items[0] = Some(ItemStack::new("minecraft:stone", 2));
+        game.boats.push(boat);
+        cart.position.x = 10.5;
+        game.hopper_cart_suck(&mut cart);
+        assert_eq!(cart.items[0].as_ref().unwrap().count, 1);
+
+        cart.position.x = 12.5;
+        game.hopper_cart_suck(&mut cart);
+        assert_eq!(game.boats[0].items[0].as_ref().unwrap().count, 1);
+    }
 
     #[test]
     #[ignore = "daily"]
