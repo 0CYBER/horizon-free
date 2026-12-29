@@ -135,29 +135,67 @@ Usage: horizon-server [--dir DIR] [--backups-path DIR] <command>
 Settings live in server.toml; the server writes server.properties from it before every start.
 ";
 
-/// Run the server CLI with the process's arguments.
-pub fn main() -> ExitCode {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+/// Options before the raw console command of `cmd`; other subcommands keep
+/// their existing global-option placement (including `run --dir DIR`).
+fn global_flag_index(args: &[String], flag: &str) -> Option<usize> {
+    let (mut at, mut found, mut cmd) = (0, None, false);
+    while let Some(word) = args.get(at) {
+        match word.as_str() {
+            "--dir" | "--backups-path" => {
+                if word == flag && found.is_none() {
+                    found = Some(at);
+                }
+                at += 2; // The following word is this option's value, not another option.
+            }
+            "cmd" if !cmd => {
+                cmd = true;
+                at += 1;
+            }
+            _ => break, // The first console word starts the raw command; don't scan its payload.
+        }
+    }
+    if cmd {
+        found
+    } else {
+        args.iter().position(|a| a == flag)
+    }
+}
+
+fn global_options(args: &mut Vec<String>) -> Result<(PathBuf, Option<String>), &'static str> {
     let mut dir = PathBuf::from(".");
-    if let Some(i) = args.iter().position(|a| a == "--dir") {
+    if let Some(i) = global_flag_index(args, "--dir") {
         if i + 1 >= args.len() {
-            eprintln!("horizon-server: --dir needs a folder");
-            return ExitCode::from(2);
+            return Err("--dir needs a folder");
         }
         dir = PathBuf::from(args.remove(i + 1));
         args.remove(i);
     }
-    if let Some(i) = args.iter().position(|a| a == "--backups-path") {
+    let mut backups_path = None;
+    if let Some(i) = global_flag_index(args, "--backups-path") {
         if i + 1 >= args.len() {
-            eprintln!("horizon-server: --backups-path needs a folder");
-            return ExitCode::from(2);
+            return Err("--backups-path needs a folder");
         }
         let path = args.remove(i + 1);
         args.remove(i);
         if path.trim().is_empty() {
-            eprintln!("horizon-server: --backups-path needs a folder");
+            return Err("--backups-path needs a folder");
+        }
+        backups_path = Some(path);
+    }
+    Ok((dir, backups_path))
+}
+
+/// Run the server CLI with the process's arguments.
+pub fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let (dir, backups_path) = match global_options(&mut args) {
+        Ok(options) => options,
+        Err(e) => {
+            eprintln!("horizon-server: {e}");
             return ExitCode::from(2);
         }
+    };
+    if let Some(path) = backups_path {
         backup::set_path_override(path);
     }
     let result = match args.first().map(String::as_str) {
@@ -307,4 +345,218 @@ fn import(dir: &std::path::Path, args: &[String]) -> Result<(), String> {
     std::fs::write(&target, config::render(&cfg)).map_err(|e| e.to_string())?;
     println!("Wrote {}", target.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod global_options_tests {
+    use super::*;
+
+    fn words(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    fn assert_options(args: &[&str], dir: &str, backup: Option<&str>, remaining: &[&str]) {
+        let mut actual = words(args);
+        let (actual_dir, actual_backup) = global_options(&mut actual).unwrap();
+        assert_eq!(actual_dir, PathBuf::from(dir), "{args:?}");
+        assert_eq!(actual_backup.as_deref(), backup, "{args:?}");
+        assert_eq!(actual, words(remaining), "{args:?}");
+    }
+
+    #[test]
+    fn cmd_payload_dir_is_not_a_server_option() {
+        for args in [
+            &["cmd", "say", "use", "--dir", "staging"][..],
+            &["cmd", "say", "--dir"],
+            &["cmd", "/say", "--dir", "staging"],
+            &["cmd", "cmd", "--dir", "staging"],
+        ] {
+            assert_options(args, ".", None, args);
+        }
+    }
+
+    #[test]
+    fn cmd_payload_backup_path_is_not_a_server_option() {
+        for args in [
+            &["cmd", "say", "--backups-path"][..],
+            &["cmd", "say", "use", "--backups-path", "old"],
+            &["cmd", "say", "--dir", "staging", "--backups-path", "old"],
+        ] {
+            assert_options(args, ".", None, args);
+        }
+    }
+
+    #[test]
+    fn cmd_payload_flags_are_preserved_after_real_options() {
+        assert_options(
+            &[
+                "--dir",
+                "prod",
+                "cmd",
+                "say",
+                "use",
+                "--backups-path",
+                "old",
+            ],
+            "prod",
+            None,
+            &["cmd", "say", "use", "--backups-path", "old"],
+        );
+        assert_options(
+            &["--backups-path", "saved", "cmd", "say", "--dir", "staging"],
+            ".",
+            Some("saved"),
+            &["cmd", "say", "--dir", "staging"],
+        );
+        assert_options(
+            &[
+                "cmd",
+                "--dir",
+                "prod",
+                "--backups-path",
+                "saved",
+                "say",
+                "--dir",
+                "staging",
+                "--backups-path",
+                "old",
+            ],
+            "prod",
+            Some("saved"),
+            &["cmd", "say", "--dir", "staging", "--backups-path", "old"],
+        );
+    }
+
+    #[test]
+    fn cmd_as_an_option_value_is_not_the_subcommand() {
+        assert_options(
+            &["--dir", "cmd", "cmd", "say", "--backups-path", "old"],
+            "cmd",
+            None,
+            &["cmd", "say", "--backups-path", "old"],
+        );
+        assert_options(
+            &["--backups-path", "cmd", "cmd", "say", "--dir", "staging"],
+            ".",
+            Some("cmd"),
+            &["cmd", "say", "--dir", "staging"],
+        );
+    }
+
+    #[test]
+    fn cmd_option_values_that_look_like_flags_stay_values() {
+        assert_options(
+            &["--backups-path", "--dir", "cmd", "list"],
+            ".",
+            Some("--dir"),
+            &["cmd", "list"],
+        );
+        assert_options(
+            &["cmd", "--dir", "--backups-path", "say", "text"],
+            "--backups-path",
+            None,
+            &["cmd", "say", "text"],
+        );
+        assert_options(
+            &[
+                "--backups-path",
+                "--dir",
+                "--dir",
+                "prod",
+                "cmd",
+                "say",
+                "--backups-path",
+                "old",
+            ],
+            "prod",
+            Some("--dir"),
+            &["cmd", "say", "--backups-path", "old"],
+        );
+        assert_options(
+            &[
+                "cmd",
+                "--backups-path",
+                "my backups",
+                "--dir",
+                "my server",
+                "say",
+                "--dir",
+            ],
+            "my server",
+            Some("my backups"),
+            &["cmd", "say", "--dir"],
+        );
+    }
+
+    #[test]
+    fn existing_global_options_and_quoted_command_work() {
+        assert_options(&["run", "--dir", "staging"], "staging", None, &["run"]);
+        assert_options(
+            &[
+                "restore",
+                "world.zip",
+                "--backups-path",
+                "saved",
+                "--dir",
+                "prod",
+                "--yes",
+            ],
+            "prod",
+            Some("saved"),
+            &["restore", "world.zip", "--yes"],
+        );
+        assert_options(
+            &["--dir", "staging", "cmd", "say", "hello"],
+            "staging",
+            None,
+            &["cmd", "say", "hello"],
+        );
+        assert_options(
+            &["cmd", "--dir", "staging", "list"],
+            "staging",
+            None,
+            &["cmd", "list"],
+        );
+        assert_options(
+            &["--backups-path", "saved", "cmd", "--dir", "staging", "list"],
+            "staging",
+            Some("saved"),
+            &["cmd", "list"],
+        );
+        assert_options(
+            &["cmd", "--backups-path", "saved", "--dir", "staging", "list"],
+            "staging",
+            Some("saved"),
+            &["cmd", "list"],
+        );
+        assert_options(
+            &["cmd", "say use --dir staging --backups-path old"],
+            ".",
+            None,
+            &["cmd", "say use --dir staging --backups-path old"],
+        );
+        assert_options(&["cmd"], ".", None, &["cmd"]);
+        assert_options(&[], ".", None, &[]);
+    }
+
+    #[test]
+    fn real_options_still_report_missing_values() {
+        for (args, expected) in [
+            (&["--dir"][..], "--dir needs a folder"),
+            (&["run", "--dir"], "--dir needs a folder"),
+            (&["cmd", "--dir"], "--dir needs a folder"),
+            (&["--backups-path"], "--backups-path needs a folder"),
+            (&["cmd", "--backups-path"], "--backups-path needs a folder"),
+            (
+                &["cmd", "--backups-path", " "],
+                "--backups-path needs a folder",
+            ),
+        ] {
+            assert_eq!(
+                global_options(&mut words(args)).unwrap_err(),
+                expected,
+                "{args:?}"
+            );
+        }
+    }
 }
