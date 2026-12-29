@@ -46,21 +46,25 @@ jobs:
           # Windows 7 has no combase.dll. Forward CoTaskMemFree to ole32 and
           # provide the Windows 8+ CoIncrementMTAUsage behavior with a persistent MTA thread.
           ("LIBRARY combase" + [Environment]::NewLine + "EXPORTS" + [Environment]::NewLine + "    CoTaskMemFree=ole32.CoTaskMemFree" + [Environment]::NewLine + "    CoIncrementMTAUsage") | Set-Content -Encoding ascii combase.def
-          $cl = Join-Path (Split-Path $link) cl.exe
-          & $cl /nologo /O2 /MT /W4 /c /Fodist\combase.obj tools\windows7\combase.c
-          if ($LASTEXITCODE) { throw 'combase.c compilation failed' }
-          & $link /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib
-          if ($LASTEXITCODE) { throw 'combase.dll link failed' }
+          # Initialize the Visual C++ + Windows SDK environment before compiling/linking.
+          $vsRoot = & $vswhere -latest -property installationPath | Select-Object -First 1
+          $vsDevCmd = Join-Path $vsRoot "Common7\Tools\VsDevCmd.bat"
+          $buildShim = "call `"$vsDevCmd`" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /O2 /MT /W4 /c /Fodist\combase.obj tools\windows7\combase.c && link.exe /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib"
+          & cmd.exe /d /s /c $buildShim
+          if ($LASTEXITCODE) { throw 'combase.c compilation or combase.dll link failed' }
           & $dumpbin /exports dist\combase.dll | Set-Content dist\combase-exports.txt
           if (-not (Select-String -Path dist\combase-exports.txt -Pattern 'CoIncrementMTAUsage')) { throw 'combase.dll is missing CoIncrementMTAUsage export' }
 
-          & $dumpbin /imports dist\horizon-client.exe | Set-Content dist/imports.txt
           # These are absent on Windows 7 and must not remain as static imports.
           $unsupported = 'CpuSet|GetCurrentThreadStackLimits|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
-          $bad = Select-String -Path dist/imports.txt -Pattern $unsupported
-          if ($bad) {
-            $bad | ForEach-Object { Write-Output "::error::Not available on Windows 7: $($_.Line.Trim())" }
-            throw 'The executable still has Windows 7-incompatible static imports'
+          foreach ($exe in @("horizon-client.exe", "horizon-prepare.exe")) {
+            $importsFile = "dist/$exe.imports.txt"
+            & $dumpbin /imports "dist\$exe" | Set-Content $importsFile
+            $bad = Select-String -Path $importsFile -Pattern $unsupported
+            if ($bad) {
+              $bad | ForEach-Object { Write-Output "::error::$exe imports an API unavailable on Windows 7: $($_.Line.Trim())" }
+              throw "$exe still has Windows 7-incompatible static imports"
+            }
           }
 
       - uses: actions/upload-artifact@v4
