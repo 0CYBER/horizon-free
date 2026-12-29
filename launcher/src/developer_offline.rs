@@ -41,7 +41,7 @@ pub const REBUILD: &str = "This game cannot enforce offline developer single-pla
 const START_FAILED: &str = "The game failed to start while checking support for offline developer play. Repeat your horizon-launcher developer-install command, rebuild this build’s native mods with native-build, then try Play again. If it still fails, report this message on the Horizon Discord (linked in the launcher).\nDetails: {reason}";
 pub fn require_capability(tag: &str) -> Result<(), String> {
     let program = crate::backend::client_program(tag);
-    let output = Command::new(&program)
+    let output = crate::process::command(&program)
         .arg("--launch-api")
         .output()
         .map_err(|e| startup_failure(&format!("{}: {e}", program.display())))?;

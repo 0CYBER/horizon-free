@@ -13,15 +13,34 @@ const INSTRUCTIONS: &str = concat!(
 
 /// The revisions this server advertises: `horizon_mcp` serves them (`2026-07-28` stateless,
 /// `2025-06-18` for the clients that still open with `initialize`).
-fn server() -> horizon_mcp::Server<'static> {
-    horizon_mcp::Server::new("horizon-ctl", horizon_core::release::VERSION, INSTRUCTIONS)
+fn server(isolated: bool) -> horizon_mcp::Server<'static> {
+    if isolated {
+        // A launcher must positively identify this mode before invoking launch.
+        // Older horizon-ctl builds silently ignored unknown mcp flags.
+        horizon_mcp::Server::new(
+            "horizon-ctl-isolated",
+            horizon_core::release::VERSION,
+            concat!(
+                "Call launch to start a private windowless Horizon client. Use a trusted game build and prepared resources. All other tools target that client only. Call quit to save and stop it. ",
+                horizon_mcp::untrusted_rule!()
+            ),
+        )
+    } else {
+        horizon_mcp::Server::new("horizon-ctl", horizon_core::release::VERSION, INSTRUCTIONS)
+    }
 }
 
-fn tools() -> Vec<Value> {
+fn tools(isolated: bool) -> Vec<Value> {
     commands::COMMANDS
         .iter()
         .filter(|c| c.mcp)
         .map(|c| {
+            let name = commands::tool_name(c);
+            let c = if isolated && c.name == "launch" {
+                commands::find("session").expect("session command")
+            } else {
+                c
+            };
             let mut description = format!("{}. Usage: horizon-ctl {}", capital(c.summary), c.usage);
             if !c.details.is_empty() {
                 description.push_str(". ");
@@ -29,10 +48,15 @@ fn tools() -> Vec<Value> {
             }
             let mut schema = commands::schema(c);
             if c.name == "screenshot" {
-                schema = json!({ "type": "object", "properties": {} });
-                description = "Capture the game window and return it as a PNG image.".into();
+                if isolated {
+                    description = "Capture the next rendered frame as PNG. Optionally require a prior action input_seq.".into();
+                } else {
+                    schema = json!({ "type": "object", "properties": {} });
+                    description = "Capture the game window and return it as a PNG image.".into();
+                }
             }
-            let mut tool = json!({ "name": commands::tool_name(c), "description": description, "inputSchema": schema });
+            let mut tool =
+                json!({ "name": name, "description": description, "inputSchema": schema });
             if let Some(out) = commands::reply_schema(c) {
                 tool["outputSchema"] = out;
             }
@@ -146,7 +170,9 @@ impl Session {
         }
         let mut out = self.call_tool(name, args);
         // Chat, signs, names and logs come from other people: label them for the agent.
-        if cmd.is_some_and(|c| commands::UNTRUSTED.contains(&c.name)) {
+        if cmd.is_some_and(|c| commands::UNTRUSTED.contains(&c.name))
+            || (self.isolated && matches!(name, "hello" | "launch" | "status" | "observe"))
+        {
             let mut result = json!({ "content": out.0 });
             horizon_mcp::mark_untrusted(&mut result);
             out.0 = result["content"].as_array().cloned().unwrap_or_default();
@@ -169,29 +195,80 @@ impl Session {
                 true,
             );
         };
+        if self.isolated {
+            if name == "launch" {
+                self.reap_exited();
+                let command = commands::find("session").expect("session command");
+                if let Some(key) = args.as_object().and_then(|map| {
+                    map.keys()
+                        .find(|key| !command.params.iter().any(|p| p.name == key.as_str()))
+                }) {
+                    return (
+                        vec![text(
+                            &crate::Failure::usage(format!(
+                                "unknown isolated launch argument {key}"
+                            ))
+                            .reply,
+                        )],
+                        true,
+                    );
+                }
+                return match commands::line_for(command, args)
+                    .map_err(crate::Failure::usage)
+                    .and_then(|words| self.run(&words))
+                {
+                    Ok(reply) => (vec![text(&reply)], false),
+                    Err(f) => (vec![text(&f.reply)], true),
+                };
+            }
+            if let Err(f) = self.check_child() {
+                self.reap_exited();
+                return (vec![text(&f.reply)], true);
+            }
+        }
         if cmd.name == "screenshot" {
             // The game writes this path by name, so it lives in a private (0700 on
             // Unix) random directory under the temp dir, pre-created exclusively:
             // no other local user sharing the temp dir can pre-plant a symlink there
             // for the game's plain capture to truncate, or fake the image in.
-            let (dir, path) = match private_screenshot(&std::env::temp_dir()) {
+            let mut words = if self.isolated {
+                match commands::line_for(cmd, args) {
+                    Ok(words) => words,
+                    Err(e) => return (vec![text(&crate::Failure::usage(e).reply)], true),
+                }
+            } else {
+                vec!["screenshot".to_owned()]
+            };
+            let target = if self.isolated {
+                self.log_home().expect("active session").to_owned()
+            } else {
+                std::env::temp_dir()
+            };
+            let (dir, path) = match private_screenshot(&target) {
                 Ok(pair) => pair,
                 Err(e) => {
                     return (vec![text(&json!({ "error": e }))], true);
                 }
             };
-            let result = self
-                .run(&["screenshot".to_owned(), path.display().to_string()])
-                .and_then(|reply| {
+            if self.isolated
+                && let Err(e) = std::fs::remove_file(&path)
+            {
+                let _ = std::fs::remove_dir_all(&dir);
+                return (vec![text(&json!({"error": e.to_string()}))], true);
+            }
+            words.push(path.display().to_string());
+            let result = self.run(&words).and_then(|reply| {
+                let read = if let Some(game) = self.owned.as_mut() {
+                    game.read_frame(&path)
+                } else {
                     std::fs::read(&path)
-                        .map(|png| (reply, png))
-                        .map_err(|e| crate::Failure {
-                            reply: json!({ "error": format!("{}: {e}", path.display()) }),
-                            status: 1,
-                        })
-                });
-            // Every path: the PNG, any HDR sibling the game wrote beside it, and the
-            // private directory itself.
+                };
+                read.map(|png| (reply, png)).map_err(|e| crate::Failure {
+                    reply: json!({ "error": format!("{}: {e}", path.display()) }),
+                    status: 1,
+                })
+            });
+            // The private directory and any remaining PNG or HDR sibling.
             let _ = std::fs::remove_dir_all(&dir);
             return match result {
                 Ok((reply, png)) => (
@@ -232,7 +309,12 @@ impl Session {
             }
             words.push("--no-pause".into());
         }
-        match self.run(&words) {
+        match self.run(&words).and_then(|reply| {
+            if self.isolated && name == "quit" {
+                self.finish_isolated(true)?;
+            }
+            Ok(reply)
+        }) {
             Ok(reply) => (vec![text(&reply)], false),
             Err(f) => (vec![text(&f.reply)], true),
         }
@@ -242,13 +324,13 @@ impl Session {
     /// `server/discover`) and frames these results for the revision the request speaks.
     fn handle(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
         match method {
-            "tools/list" => Ok(json!({ "tools": tools() })),
+            "tools/list" => Ok(json!({ "tools": tools(self.isolated) })),
             "tools/call" => {
                 let name = params
                     .get("name")
                     .and_then(Value::as_str)
                     .ok_or((-32602, "name is required".to_string()))?;
-                if !tools().iter().any(|t| t["name"] == name) {
+                if !tools(self.isolated).iter().any(|t| t["name"] == name) {
                     return Err((-32602, format!("Unknown tool {name}")));
                 }
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -256,7 +338,7 @@ impl Session {
                 let mut result = json!({ "content": content, "isError": error });
                 // A tool that declares an outputSchema answers with structuredContent too.
                 if !error
-                    && tools()
+                    && tools(self.isolated)
                         .iter()
                         .any(|t| t["name"] == name && t.get("outputSchema").is_some())
                     && let Some(v) = result["content"][0]["text"]
@@ -274,12 +356,78 @@ impl Session {
 }
 
 pub fn serve(session: &mut Session) -> Result<(), String> {
-    server().serve(|method, params| session.handle(method, params))
+    if !session.isolated {
+        return server(false).serve(|method, params| session.handle(method, params));
+    }
+    // The owner can disappear during launch or a long wait. Keep reading
+    // stdio while the single command dispatcher owns the client.
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::Ordering;
+    let (tx, rx) = std::sync::mpsc::sync_channel(16);
+    let closed = session.owner_closed.clone();
+    std::thread::Builder::new()
+        .name("MCP owner".into())
+        .spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if !line.trim().is_empty() && tx.try_send(line).is_err() {
+                    // Bound outstanding requests. Never block EOF detection.
+                    break;
+                }
+            }
+            closed.store(true, Ordering::Release);
+        })
+        .map_err(|e| e.to_string())?;
+    let protocol = server(true);
+    let mut stdout = std::io::stdout();
+    let mut result = Ok(());
+    for line in rx {
+        if session.owner_closed.load(Ordering::Acquire) && session.owned.is_some() {
+            break;
+        }
+        let reply =
+            protocol.handle_line(&line, &mut |method, params| session.handle(method, params));
+        if let Some(reply) = reply
+            && let Err(e) = writeln!(stdout, "{reply}").and_then(|_| stdout.flush())
+        {
+            result = Err(e.to_string());
+            break;
+        }
+    }
+    session
+        .finish_isolated(true)
+        .map_err(|f| f.reply.to_string())?;
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_mcp_never_targets_the_default_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new(dir.path().join("other.json"), None);
+        session.home = dir.path().to_owned();
+        session.isolated = true;
+        for tool in ["quit", "state", "logs"] {
+            let (content, failed) = session.call(tool, &json!({}));
+            assert!(
+                failed
+                    && content[0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("no isolated client")
+            );
+        }
+        let listed = tools(true);
+        let launch = listed.iter().find(|t| t["name"] == "launch").unwrap();
+        assert!(launch["inputSchema"]["properties"]["mode"].is_object());
+        assert!(session.call("launch", &json!({"offscreen":true})).1);
+        horizon_core::no_ai::set(dir.path(), true).unwrap();
+        let (content, failed) = session.call("launch", &json!({}));
+        assert!(failed && content[0]["text"].as_str().unwrap().contains("denied"));
+    }
 
     #[test]
     fn paced_reading_tools_keep_the_world_still() {
@@ -426,7 +574,7 @@ mod tests {
 
     #[test]
     fn tools_have_schemas_and_unique_names() {
-        let list = tools();
+        let list = tools(false);
         let mut names = std::collections::HashSet::new();
         for t in &list {
             assert!(names.insert(t["name"].as_str().unwrap().to_owned()));
@@ -463,7 +611,7 @@ mod tests {
     fn protocol_basics() {
         let mut s = Session::new(std::env::temp_dir().join("horizon-ctl-mcp-test.sock"), None);
         let mut app = |method: &str, params: &Value| s.handle(method, params);
-        let server = server();
+        let server = server(false);
         let line = |method: &str, params: Value| {
             json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
         };

@@ -12,8 +12,8 @@ serves the same commands as MCP tools. The launcher's MCP server offers them too
 
 | | Count |
 | --- | --- |
-| `horizon-ctl` commands | 119, in 8 groups (session, observe, move and look, act, screens and chat, multiplayer, world and cheats, scripting and benchmarks) |
-| MCP tools | 107 (12 commands are CLI only) |
+| `horizon-ctl` commands | 122, in 8 groups (session, observe, move and look, act, screens and chat, multiplayer, world and cheats, scripting and benchmarks) |
+| MCP tools | 109 (13 commands are CLI only) |
 | Destructive commands (need `--confirm`) | 3 |
 | Command names the game's socket answers | about 160, test hooks included (`horizon-ctl help --game`) |
 
@@ -78,7 +78,7 @@ API offers; the other commands the game's socket answers are test hooks and expe
 
 - **Reply schemas.** Each command's reply described in the table (fields, types, units), so the reference documents
   replies as well as arguments and MCP tools declare an output schema.
-  `hello` and `status` are described (the reference's "Replies" section; MCP `outputSchema` with `structuredContent`);
+  `hello`, `observe` and `status` are described (the reference's "Replies" section; MCP `outputSchema` with `structuredContent`);
   the other groups follow one at a time.
 - **Events as a stream.** `events --since` polls today; a subscription that pushes events as they happen.
 - **Test hooks apart.** The hooks only harnesses use move under their own prefix, out of the agent's tool list.
@@ -86,6 +86,9 @@ API offers; the other commands the game's socket answers are test hooks and expe
 
 ## Changelog
 
+- 0.1.5 adds [isolated agent sessions](../agent-sessions.md), capability and mod reporting in session
+  hello replies, selectable observations, viewport resizing, UI frame guards, input cancellation
+  events, capture provenance and an explicit count of events lost to ring eviction.
 - 0.1.4 adds optional `--roll` and `--fov` values to `camera pose` and `camera path add`, `camera path play`
   and `camera path clear` for view-only spline camera paths.
 - 0.1.3 adds the `audio` command group (`audio status`, `audio record start|stop|status`), capturing the

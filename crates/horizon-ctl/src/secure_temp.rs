@@ -11,6 +11,54 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt as _;
 
+/// Reject links (including Windows directory junctions) before resuming a
+/// private game. This is validation of a closed run, not a sandbox for mods.
+pub fn metadata(path: &Path) -> io::Result<std::fs::Metadata> {
+    let meta = path.symlink_metadata()?;
+    #[cfg(windows)]
+    let linked = {
+        use std::os::windows::fs::MetadataExt as _;
+        meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    };
+    #[cfg(not(windows))]
+    let linked = meta.file_type().is_symlink();
+    if linked {
+        return Err(io::Error::other("link in private session"));
+    }
+    Ok(meta)
+}
+
+pub fn check_tree(root: &Path) -> io::Result<()> {
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let meta = metadata(&path)?;
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if !meta.is_file() {
+                return Err(io::Error::other("special file in private session"));
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt as _;
+                    if meta.nlink() > 1 {
+                        return Err(io::Error::other("hard link in private session"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn create_dir(path: &Path) -> io::Result<()> {
+    let builder = &mut DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(path)
+}
+
 /// 16 OS-random bytes as hex.
 pub fn random_hex() -> io::Result<String> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -27,12 +75,9 @@ pub fn random_hex() -> io::Result<String> {
 /// A fresh directory under `parent`, private to this user on Unix (mode 0700,
 /// set at creation so there is no window in which others can enter it).
 pub fn create_private_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
-    let builder = &mut DirBuilder::new();
-    #[cfg(unix)]
-    builder.mode(0o700);
     for _ in 0..32 {
         let dir = parent.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()?));
-        match builder.create(&dir) {
+        match create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

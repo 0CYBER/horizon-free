@@ -2331,6 +2331,14 @@ name = "horizon-addresses"
 version = "0.1.0"
 
 [[package]]
+name = "horizon-agent-session-game"
+version = "0.1.0"
+dependencies = [
+ "horizon-game",
+ "horizon-mod-api",
+]
+
+[[package]]
 name = "horizon-anticheat"
 version = "0.1.0"
 dependencies = [

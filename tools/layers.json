@@ -110,6 +110,7 @@
     "horizon-server-launch": "platform",
     "horizon-mod-package": "engine",
     "horizon-mod-runtime": "engine",
+    "horizon-agent-session-game": "tool",
     "horizon-mod-dimension-game": "tool",
     "horizon-hot-paths-game": "tool",
     "horizon-modding-examples": "tool",

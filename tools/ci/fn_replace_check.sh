@@ -46,6 +46,7 @@ base_resources=$base/.local/horizon-client/$game
 mkdir -p "$base_resources"
 touch "$base/.installed"
 echo '{}' > "$base_resources/horizon-resources.json"
+echo '{}' > "$base_resources/registries.json"
 version=$data/versions/native-ci
 mkdir -p "$version"
 touch "$version/.installed"

@@ -6,7 +6,7 @@ use horizon_platform::mod_package::{
     mod_list, Package,
 };
 use horizon_port_pack::{fetch, modrinth};
-pub use launch::{prepare_launch, LaunchError};
+pub use launch::{prepare_launch, stage_isolated, LaunchError};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs, io,

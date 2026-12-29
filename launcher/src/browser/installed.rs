@@ -146,6 +146,15 @@ fn readable_entries<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Entry>
         .collect())
 }
 
+/// A private run may read the selected build but must not repair the player's install.
+pub(crate) fn require_settled(home: &Path) -> Result<(), String> {
+    match home.join(transaction::PENDING).symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Err(serde_json::json!({"kind":"state","error":"mod_install_pending"}).to_string()),
+    }
+}
+
 /// Launch and instance copy must never consume a half-published install.
 pub(crate) fn recover_pending(home: &Path) -> Result<(), String> {
     if home

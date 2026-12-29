@@ -6,6 +6,10 @@ covers developers: the surfaces, the full inventory, and the rules every new com
 Players read [Control Horizon with your AI agent](https://playhorizon.dev/docs/agents)
 (playhorizon.dev/docs/agents).
 
+For a private gameplay test that never creates a game window, use
+[windowless agent sessions](agent-sessions.md). The controller and the launcher each offer an
+isolated MCP path.
+
 The command lists are generated, so they can't drift:
 
 - [launcher-commands.md](launcher-commands.md): every `horizon-launcher` command, its arguments

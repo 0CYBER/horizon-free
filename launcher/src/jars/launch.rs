@@ -1,5 +1,5 @@
 //! Prepare data for the final game command, before shell or graphics wrappers obscure it.
-use super::{prepare_for_registry, Permission, PrepareError};
+use super::{fetch, prepare_for_registry, Permission, PrepareError};
 use crate::{
     browser::{horizon, installed, Kind, SourceId},
     i18n::trf,
@@ -13,7 +13,7 @@ use horizon_platform::mod_package::{
 };
 use std::{
     collections::BTreeSet,
-    fmt, io,
+    fmt, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -114,6 +114,79 @@ pub fn prepare_launch(
     let registry_owners = registry_owners(&args.context.game_dir);
     prepare_for_registry(&args.context.home, &jars, &registry_owners, permission)
         .map_err(LaunchError::Prepare)
+}
+
+/// The isolated home starts empty. Only packages beside the leased executable
+/// participate. Never scan the player's content folders, update their hash
+/// index, prompt for permission, or fetch a missing dependency.
+pub fn stage_isolated(
+    command: &Command,
+    source_home: &Path,
+) -> Result<Option<tempfile::TempDir>, String> {
+    use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+    use cap_std::fs::{Dir, OpenOptions};
+
+    let args = LaunchArguments::for_command(command).map_err(|error| error.to_string())?;
+    let executable = fs::canonicalize(command.get_program()).map_err(|error| error.to_string())?;
+    let native = packages::adjacent_manifests(&executable).map_err(|_| {
+        serde_json::json!({"kind":"dependency","error":"invalid_native_package"}).to_string()
+    })?;
+    let requirements = jar_requirements_for(
+        args.jar_side(),
+        native
+            .iter()
+            .map(|p| (p.manifest.id.as_str(), p.manifest.jar.as_slice())),
+    )
+    .map_err(|error| LaunchError::Conflict(error).to_string())?;
+    if requirements.is_empty() {
+        return Ok(None);
+    }
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let stage = builder
+        .prefix("hz-jars-")
+        .tempdir()
+        .map_err(|error| error.to_string())?;
+    let cache = Dir::open_ambient_dir(source_home, cap_std::ambient_authority())
+        .and_then(|home| home.open_dir_nofollow("jars"));
+    let mut read = OpenOptions::new();
+    read.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        read.custom_flags(libc::O_NONBLOCK);
+    }
+    for requirement in requirements {
+        let jar = &requirement.jar;
+        let failure = |reason: &str| {
+            serde_json::json!({
+                "kind":"dependency", "error":reason, "required_by":requirement.owners,
+                "jar":{"id":jar.id(), "version":jar.version(), "sha512":jar.sha512()}
+            })
+            .to_string()
+        };
+        let cache = cache
+            .as_ref()
+            .map_err(|_| failure("jar_cache_unavailable"))?;
+        let file = cache
+            .open_with(jar.cache_path(Path::new("")), &read)
+            .map_err(|_| failure("jar_unavailable"))?;
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Err(failure("jar_not_regular"));
+        }
+        let dest = fs::File::create_new(jar.cache_path(stage.path()))
+            .map_err(|error| failure(&error.to_string()))?;
+        let actual = fetch::hash_reader::<sha2::Sha512>(file, dest)
+            .map_err(|error| failure(&error.to_string()))?;
+        if format!("{actual:x}") != jar.sha512() {
+            return Err(failure("jar_hash_mismatch"));
+        }
+    }
+    Ok(Some(stage))
 }
 
 /// Mod IDs installed from Horizon's reviewed registry in `game_dir`.

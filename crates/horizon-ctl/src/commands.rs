@@ -74,7 +74,18 @@ const fn f(name: &'static str, ty: &'static str, help: &'static str) -> Field {
     Field { name, ty, help }
 }
 
-/// `hello`: always these three fields.
+const OBSERVE_REPLY: &[Field] = &[
+    f("tick", "integer", "client tick at sampling"),
+    f(
+        "frame",
+        "integer",
+        "last completed render frame, zero without drawing",
+    ),
+    f("input_seq", "integer", "last recorded input sequence"),
+    f("data", "object", "requested observations"),
+];
+
+/// Fields present in every hello, including a regular game.
 const HELLO_REPLY: &[Field] = &[
     f(
         "protocol",
@@ -295,6 +306,8 @@ pub const DESTRUCTIVE: &[&str] = &["world-delete", "fill", "setblock"];
 /// MCP tools whose result can hold text other people wrote (chat, signs, books, names, MOTDs,
 /// log lines, item names and lore): the MCP server labels it untrusted data (docs/security.md).
 pub const UNTRUSTED: &[&str] = &[
+    "observe",
+    "hello",
     "events",
     "messages",
     "inventory",
@@ -340,6 +353,29 @@ macro_rules! cmd {
 
 pub const COMMANDS: &[Cmd] = &[
     // Session
+    cmd!("session", Session, "session [--mode rendered|logic] [--game PATH] [--resources DIR] [--world NAME] [--keep] [--resume ID]",
+        "supervise a private, windowless client until it quits",
+        "Keep this process alive. Its first JSON line names a private socket for other horizon-ctl calls. Only the game launched here can answer. Use --keep for a reusable scratch world, then --resume its run_id after quit. Repeat --dev-mod and --require-mod as needed. No desktop input, no fallback game.",
+        ["horizon-ctl session --world Lab --seed 42 --keep", "horizon-ctl session --mode logic --world Lab --render-distance 4"],
+        &[flag("mode", Ty::Enum(&["rendered","logic"]), "texture renderer (default) or no GPU"),
+          flag("game", Ty::Str, "matching game executable"), flag("resources", Ty::Str, "prepared game resources"),
+          flag("world", Ty::Str, "world folder inside the private session"), flag("seed", Ty::Str, "new world seed"),
+          flag("creative", Ty::Bool, "new creative world"), flag("server", Ty::Str, "explicit test server instead of a local world"),
+          flag("dev-mod", Ty::Str, "content mod folder or package"), flag("require-mod", Ty::Str, "required loaded ID or ID@VERSION"),
+          flag("render-distance", Ty::Int, "render distance in chunks"), flag("width", Ty::Int,"viewport width"),
+          flag("height", Ty::Int,"viewport height"), flag("fps", Ty::Int,"render cap, default 30"),
+          flag("keep", Ty::Bool, "keep private world after exit"), flag("resume", Ty::Str, "private run_id to reopen")],
+        mcp: false, local: true),
+    cmd!("observe", Observe, "observe [--fields LIST] [--radius N]",
+        "take a client snapshot with tick, frame and input sequence",
+        "Select comma-separated state,inventory,screen,ui,entities,blocks,server,mods,events,input,render. Data is sampled on the game thread. Server state has its own tick and requires a local world. Nearby blocks report missing columns.",
+        ["horizon-ctl observe", "horizon-ctl observe --fields state,entities,blocks --radius 3"],
+        &[flag("fields", Ty::Str,"comma-separated fields"),flag("radius", Ty::Int,"nearby radius in blocks, 1..8")],
+        mcp: true, local: false, reply: OBSERVE_REPLY),
+    cmd!("viewport", Session, "viewport WIDTH HEIGHT", "resize an isolated rendered viewport",
+        "Uses framebuffer pixels. Read ui after the next frame for GUI coordinates.",
+        ["horizon-ctl viewport 960 540"], &[p("width",Ty::Int,"width in pixels"),p("height",Ty::Int,"height in pixels")],
+        mcp:true, local:false),
     cmd!("launch", Session, "launch [--world NAME] [--seed N] [--creative] [--version TAG] [--game PATH] [--wait] [GAME ARGS...]",
         "start Horizon with the control socket and wait until it answers",
         "Finds the game in this order: --game PATH; a horizon-client next to horizon-ctl (a build folder, a release folder or a launcher install); the newest version installed by the Horizon launcher (--version TAG picks one). Launcher installs run with their prepared resources and keep saves in the game home ($HORIZON_HOME, else ~/.local/share/horizon). --wait also waits until the player has spawned and the world has loaded. Other arguments go to the game (horizon-client --help lists them). The game's output goes to a .log file beside the socket.",
@@ -393,9 +429,9 @@ pub const COMMANDS: &[Cmd] = &[
         &[p("world", Ty::Str, "world folder"), opt("seed", Ty::Int, "seed for a new world"), opt("mode", Ty::Enum(&["creative"]), "creative for a creative world")], mcp: true, local: false),
     cmd!("save", Session, "save", "save the world", "", ["horizon-ctl save"], &[], mcp: true, local: false),
     cmd!("quit", Session, "quit", "save and exit the game", "", ["horizon-ctl quit"], &[], mcp: true, local: false),
-    cmd!("screenshot", Session, "screenshot PATH", "write the next rendered frame as a PNG",
-        "Relative paths are taken from horizon-ctl's directory. Over MCP the image is returned directly.",
-        ["horizon-ctl screenshot view.png"], &[], mcp: true, local: false),
+    cmd!("screenshot", Session, "screenshot [--after-input N] PATH", "write the next rendered frame as a PNG",
+        "Relative paths use horizon-ctl's directory. Isolated sessions require a new PNG inside the session home and accept --after-input with a previous action's input_seq. MCP returns the image directly.",
+        ["horizon-ctl screenshot view.png"], &[flag("after-input",Ty::Int,"isolated session input sequence")], mcp: true, local: false),
     cmd!("panorama", Session, "panorama PATH [--size N] [--format cube|equirect]", "write a 360-degree capture of the world, without any GUI, as one equirectangular PNG or six cube-face PNGs",
         "Draws the six 90-degree cube faces from the active control camera or the player's eye, one a frame over six frames, into a target that is never shown: only the world (sky, terrain, entities), no HUD, hand, open screen, chat, overlay or mod GUI, and the window's own frames are untouched. The faces are read back without waiting for the GPU and written on a worker; the reply comes once the files exist. cube writes PATH_south.png, _west, _north, _east, _up and _down (PATH's .png is dropped first); equirect (the default) writes PATH, four faces wide and two tall (at most 8192x4096) with the capture's heading in the middle column. --size is a face's side in pixels, 16 to 4096 (default 1024). Relative paths are taken from horizon-ctl's directory. With --headless it answers as screenshot does.",
         ["horizon-ctl panorama view.png", "horizon-ctl panorama faces/day.png --size 2048 --format cube"],
@@ -536,14 +572,14 @@ pub const COMMANDS: &[Cmd] = &[
     cmd!("ui", Screens, "ui", "every widget of the open screen: id, kind, label, bounds, value",
         "Kinds: button, slider (value 0..1), field, row (worlds, servers, packs, languages), tab (selected), slot (slot-ID, with its stack). Registered ids such as singleplayer, options, fov and done stay the same in every language; labels remain translated. Other ids fall back to the drawn label (a repeat gets -2) or kind-N without one. Reflects the last drawn frame (frame counts them).",
         ["horizon-ctl ui"], &[], mcp: true, local: false),
-    cmd!("click", Screens, "click ID [right|middle] [shift]", "click a widget of ui by its id, as the mouse would",
+    cmd!("click", Screens, "click ID [right|middle] [shift] [--if-frame N]", "click a widget of ui by its id, as the mouse would",
         "A field takes focus (then type); slot-ID clicks a slot like click-slot. middle presses the middle button (pick block: a creative player clones the stack).",
         ["horizon-ctl click done", "horizon-ctl click video-settings", "horizon-ctl click row-0", "horizon-ctl click slot-0 shift"],
-        &[p("id", Ty::Str, "widget id from ui"), opt("right", Ty::Bool, "right-click"), opt("middle", Ty::Bool, "middle-click"), opt("shift", Ty::Bool, "shift-click (slots)")], mcp: true, local: false),
-    cmd!("set", Screens, "set ID VALUE", "move a slider of ui to VALUE (0..1), as a click on its track",
+        &[p("id", Ty::Str, "widget id from ui"), opt("right", Ty::Bool, "right-click"), opt("middle", Ty::Bool, "middle-click"), opt("shift", Ty::Bool, "shift-click (slots)"), flag("if-frame", Ty::Int, "require this ui widget generation")], mcp: true, local: false),
+    cmd!("set", Screens, "set ID VALUE [--if-frame N]", "move a slider of ui to VALUE (0..1), as a click on its track",
         "The option behind it rounds to its own steps; read the new label with ui.",
         ["horizon-ctl set fov 0.5", "horizon-ctl set render-distance 0"],
-        &[p("id", Ty::Str, "slider id from ui"), p("value", Ty::Num, "0..1 along the track")], mcp: true, local: false),
+        &[p("id", Ty::Str, "slider id from ui"), p("value", Ty::Num, "0..1 along the track"), flag("if-frame", Ty::Int, "require this ui widget generation")], mcp: true, local: false),
     cmd!("options-get", Screens, "options-get [KEY...]", "the game's options (options.txt) by key, with their type and range or choices",
         "Keys are vanilla's: fov, renderDistance, guiScale, gamma, maxFps, lang, resourcePacks, soundCategory_music, key_key.jump... Enums are given and set by name, key bindings by key name (key.keyboard.w).",
         ["horizon-ctl options-get", "horizon-ctl options-get fov renderDistance"], &[opt("keys", Ty::Rest, "option keys (default: all)")], mcp: true, local: false),
@@ -555,12 +591,12 @@ pub const COMMANDS: &[Cmd] = &[
         "Case-insensitive; a unique part of the label is enough. screen lists the buttons.",
         ["horizon-ctl click-button Singleplayer", "horizon-ctl click-button \"Create New World\"", "horizon-ctl click-button respawn"],
         &[p("label", Ty::Rest, "button label")], mcp: true, local: false),
-    cmd!("click-at", Screens, "click-at X Y [right|middle]", "click at GUI pixel X Y of the window (screen gives button rectangles)", "",
-        ["horizon-ctl click-at 200 120", "horizon-ctl click-at 200 120 middle"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), opt("right", Ty::Bool, "right-click"), opt("middle", Ty::Bool, "middle-click (a creative clone, a mod's sort key)")], mcp: true, local: false),
-    cmd!("drag-at", Screens, "drag-at [right] X Y X Y...", "press at the first GUI point, move through the others, release at the last", "",
-        ["horizon-ctl drag-at 130 100 148 100 166 100", "horizon-ctl drag-at right 130 100 148 100"], &[p("points", Ty::Rest, "right, then GUI x y pairs")], mcp: true, local: false),
-    cmd!("scroll-at", Screens, "scroll-at X Y STEPS", "turn the mouse wheel at GUI pixel X Y (positive scrolls up)", "",
-        ["horizon-ctl scroll-at 130 100 -1"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), p("steps", Ty::Num, "wheel steps")], mcp: true, local: false),
+    cmd!("click-at", Screens, "click-at X Y [right|middle] [--if-frame N]", "click at GUI pixel X Y of the window (screen gives button rectangles)", "",
+        ["horizon-ctl click-at 200 120", "horizon-ctl click-at 200 120 middle"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), opt("right", Ty::Bool, "right-click"), opt("middle", Ty::Bool, "middle-click (a creative clone, a mod's sort key)"), flag("if-frame", Ty::Int, "require this ui widget generation")], mcp: true, local: false),
+    cmd!("drag-at", Screens, "drag-at [right] X Y X Y... [--if-frame N]", "press at the first GUI point, move through the others, release at the last", "",
+        ["horizon-ctl drag-at 130 100 148 100 166 100", "horizon-ctl drag-at right 130 100 148 100"], &[p("points", Ty::Rest, "right, then GUI x y pairs"), flag("if-frame", Ty::Int, "require this ui widget generation")], mcp: true, local: false),
+    cmd!("scroll-at", Screens, "scroll-at X Y STEPS [--if-frame N]", "turn the mouse wheel at GUI pixel X Y (positive scrolls up)", "",
+        ["horizon-ctl scroll-at 130 100 -1"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), p("steps", Ty::Num, "wheel steps"), flag("if-frame", Ty::Int, "require this ui widget generation")], mcp: true, local: false),
     cmd!("type", Screens, "type [--field name|seed] [--replace] TEXT", "type into the focused text field (chat box, world name, anvil, sign...)",
         "On the title's create-world screen, --field name|seed picks the field and --replace clears it first; type \\b deletes one character.",
         ["horizon-ctl type hello everyone", "horizon-ctl type --field name --replace Agent World", "horizon-ctl type --field seed 12345"], &[flag("field", Ty::Enum(&["name", "seed"]), "create-world field to type into"), flag("replace", Ty::Bool, "clear the field first"), p("text", Ty::Rest, "text to type")], mcp: true, local: false),
@@ -627,7 +663,7 @@ pub const COMMANDS: &[Cmd] = &[
         "Lines are split like a shell (quotes keep spaces); # starts a comment; sleep SECONDS waits. Stops at the first error unless --keep-going. horizon-ctl - is the older form: read stdin and keep going.",
         ["horizon-ctl script play.txt", "printf 'state\\ngoto 0 64 0\\n' | horizon-ctl script"], &[], mcp: false, local: true),
     cmd!("sleep", Scripting, "sleep SECONDS", "wait (in scripts)", "", ["sleep 0.5"], &[], mcp: false, local: true),
-    cmd!("mcp", Scripting, "mcp [--paced]", "serve the Model Context Protocol on stdin/stdout, one tool per command",
+    cmd!("mcp", Scripting, "mcp [--paced] [--isolated]", "serve the Model Context Protocol on stdin/stdout, one tool per command",
         "Add it to an MCP client as a stdio server: command horizon-ctl, args [\"mcp\"] (with --socket PATH first if needed). The screenshot tool returns the image. --paced stops a single-player world between tool calls: the pause menu opens after each action and closes before the next, so time passes only while an action (or wait) runs, not while the agent thinks; reading tools (state, inventory, entities, events...) leave it paused.",
         ["horizon-ctl mcp", "horizon-ctl mcp --paced"], &[], mcp: false, local: true),
     cmd!("bench", Scripting, "bench SECONDS [raw]", "reset frame stats, wait, reply with the summary", "After gpu-passes on, gpu_passes holds the median GPU time of each of Horizon's own passes and shader_passes each of the shader pack's (its sky, shadow map, post passes and tone map, by the names F3 shows: a stage's name, else its file's, and Tonemap for the tone map with or without a [tonemap]).", ["horizon-ctl bench 10", "horizon-ctl bench 4 raw"], &[p("seconds", Ty::Num, "how long to measure"), opt("raw", Ty::Bool, "every frame time too (frame_ms, cpu_ms, gpu_ms; alloc_count and alloc_bytes in an alloc-count build)")], mcp: true, local: false),
@@ -755,7 +791,7 @@ pub fn detail(c: &Cmd) -> String {
 /// The commands whose replies are described so far, one group at a time: the test
 /// requires each to name its fields.
 #[cfg(test)]
-pub const REPLY_GROUP: &[&str] = &["hello", "status"];
+pub const REPLY_GROUP: &[&str] = &["hello", "status", "observe"];
 
 /// The JSON schema of a command's reply, or none while its reply is undescribed.
 pub fn reply_schema(c: &Cmd) -> Option<Value> {

@@ -7,6 +7,8 @@ Every command `horizon-ctl` takes, its MCP tool in `horizon-ctl mcp` (the launch
 
 | Command | MCP tool | What it does | Arguments |
 | --- | --- | --- | --- |
+| `session [--mode rendered\|logic] [--game PATH] [--resources DIR] [--world NAME] [--keep] [--resume ID]` | CLI only | Supervise a private, windowless client until it quits | `--mode` (rendered, logic): texture renderer (default) or no GPU<br>`--game` (string): matching game executable<br>`--resources` (string): prepared game resources<br>`--world` (string): world folder inside the private session<br>`--seed` (string): new world seed<br>`--creative` (boolean): new creative world<br>`--server` (string): explicit test server instead of a local world<br>`--dev-mod` (string): content mod folder or package<br>`--require-mod` (string): required loaded ID or ID@VERSION<br>`--render-distance` (integer): render distance in chunks<br>`--width` (integer): viewport width<br>`--height` (integer): viewport height<br>`--fps` (integer): render cap, default 30<br>`--keep` (boolean): keep private world after exit<br>`--resume` (string): private run_id to reopen |
+| `viewport WIDTH HEIGHT` | `viewport` | Resize an isolated rendered viewport | `width` (integer, required): width in pixels<br>`height` (integer, required): height in pixels |
 | `launch [--world NAME] [--seed N] [--creative] [--version TAG] [--game PATH] [--wait] [GAME ARGS...]` | `launch` | Start Horizon with the control socket and wait until it answers | `--world` (string): world folder to open or create<br>`--seed` (string): seed for a new world<br>`--creative` (boolean): creative mode for a new world<br>`--version` (string): an installed launcher version tag such as v2026.10.13<br>`--game` (string): path to a horizon-client binary<br>`--wait` (boolean): also wait until the world is ready (default in MCP)<br>`--offscreen` (boolean): render without showing a window, splitscreen's too (screenshots still work): locked or headless sessions<br>`--headless` (boolean): no display, window or GPU: a player that plays through these commands only (no screenshots) |
 | `wait-for screen NAME\|widget ID\|loaded\|chat TEXT\|event KIND [--timeout S] [--since SEQ]` | `wait_for` | Wait until the game reaches a state, then reply | `--timeout` (number): seconds (default 30)<br>`--since` (integer): chat and event: count from this event seq<br>`condition` (screen, widget, loaded, chat, event, required): what to wait for<br>`value` (text): the screen name, widget id, chat text or event kind |
 | `wait-ready [SECONDS]` | `wait_ready` | Wait until the player has spawned and the world has loaded | `seconds` (number): how long to wait (default 120) |
@@ -21,13 +23,14 @@ Every command `horizon-ctl` takes, its MCP tool in `horizon-ctl mcp` (the launch
 | `open WORLD [SEED] [creative]` | `open` | Open or create a world from the title screen | `world` (string, required): world folder<br>`seed` (integer): seed for a new world<br>`mode` (creative): creative for a creative world |
 | `save` | `save` | Save the world | none |
 | `quit` | `quit` | Save and exit the game | none |
-| `screenshot PATH` | `screenshot` | Write the next rendered frame as a PNG | none |
+| `screenshot [--after-input N] PATH` | `screenshot` | Write the next rendered frame as a PNG | `--after-input` (integer): isolated session input sequence |
 | `panorama PATH [--size N] [--format cube\|equirect]` | `panorama` | Write a 360-degree capture of the world, without any GUI, as one equirectangular PNG or six cube-face PNGs | `path` (string, required): the PNG to write (cube: the name the faces' names are added to)<br>`--size` (integer): a cube face's side in pixels, 16 to 4096 (default 1024)<br>`--format` (cube, equirect): equirect: one picture (default); cube: six faces |
 
 ## Observe (JSON state)
 
 | Command | MCP tool | What it does | Arguments |
 | --- | --- | --- | --- |
+| `observe [--fields LIST] [--radius N]` | `observe` | Take a client snapshot with tick, frame and input sequence | `--fields` (string): comma-separated fields<br>`--radius` (integer): nearby radius in blocks, 1..8 |
 | `events [--since SEQ] [--limit N]` | `events` | What happened since SEQ, oldest first: screens, chat, deaths, respawns, items gained or lost, damage taken (hurt, with its cause), healing, food, dimensions, worlds | `--since` (integer): only events after this seq<br>`--limit` (integer): newest N events |
 | `input-log [--since SEQ] [--limit N] [--origin user\|agent\|game]` | `input_log` | Recent input and who caused it: a person, an agent or the game | `--since` (integer): only events after this seq<br>`--limit` (integer): newest N events<br>`--origin` (user, agent, game): user, agent or game |
 | `state` | `state` | Player, world, screen and crosshair target in one reply | none |
@@ -90,14 +93,14 @@ Every command `horizon-ctl` takes, its MCP tool in `horizon-ctl mcp` (the launch
 | `click-slot SLOT [right] [shift]` | `click_slot` | Click a slot of the open inventory or menu | `slot` (integer, required): slot id<br>`right` (boolean): right-click<br>`shift` (boolean): shift-click |
 | `close` | `close` | Close the open menu and return to the game | none |
 | `ui` | `ui` | Every widget of the open screen: id, kind, label, bounds, value | none |
-| `click ID [right\|middle] [shift]` | `click` | Click a widget of ui by its id, as the mouse would | `id` (string, required): widget id from ui<br>`right` (boolean): right-click<br>`middle` (boolean): middle-click<br>`shift` (boolean): shift-click (slots) |
-| `set ID VALUE` | `set` | Move a slider of ui to VALUE (0..1), as a click on its track | `id` (string, required): slider id from ui<br>`value` (number, required): 0..1 along the track |
+| `click ID [right\|middle] [shift] [--if-frame N]` | `click` | Click a widget of ui by its id, as the mouse would | `id` (string, required): widget id from ui<br>`right` (boolean): right-click<br>`middle` (boolean): middle-click<br>`shift` (boolean): shift-click (slots)<br>`--if-frame` (integer): require this ui widget generation |
+| `set ID VALUE [--if-frame N]` | `set` | Move a slider of ui to VALUE (0..1), as a click on its track | `id` (string, required): slider id from ui<br>`value` (number, required): 0..1 along the track<br>`--if-frame` (integer): require this ui widget generation |
 | `options-get [KEY...]` | `options_get` | The game's options (options.txt) by key, with their type and range or choices | `keys` (text): option keys (default: all) |
 | `options-set KEY VALUE` | `options_set` | Set one option, apply it at once and save options.txt, as the options screen does | `key` (string, required): option key from options-get<br>`value` (text, required): the new value |
 | `click-button LABEL` | `click_button` | Click a button of the open screen or title menu by its label | `label` (text, required): button label |
-| `click-at X Y [right\|middle]` | `click_at` | Click at GUI pixel X Y of the window (screen gives button rectangles) | `x` (number, required): GUI x<br>`y` (number, required): GUI y<br>`right` (boolean): right-click<br>`middle` (boolean): middle-click (a creative clone, a mod's sort key) |
-| `drag-at [right] X Y X Y...` | `drag_at` | Press at the first GUI point, move through the others, release at the last | `points` (text, required): right, then GUI x y pairs |
-| `scroll-at X Y STEPS` | `scroll_at` | Turn the mouse wheel at GUI pixel X Y (positive scrolls up) | `x` (number, required): GUI x<br>`y` (number, required): GUI y<br>`steps` (number, required): wheel steps |
+| `click-at X Y [right\|middle] [--if-frame N]` | `click_at` | Click at GUI pixel X Y of the window (screen gives button rectangles) | `x` (number, required): GUI x<br>`y` (number, required): GUI y<br>`right` (boolean): right-click<br>`middle` (boolean): middle-click (a creative clone, a mod's sort key)<br>`--if-frame` (integer): require this ui widget generation |
+| `drag-at [right] X Y X Y... [--if-frame N]` | `drag_at` | Press at the first GUI point, move through the others, release at the last | `points` (text, required): right, then GUI x y pairs<br>`--if-frame` (integer): require this ui widget generation |
+| `scroll-at X Y STEPS [--if-frame N]` | `scroll_at` | Turn the mouse wheel at GUI pixel X Y (positive scrolls up) | `x` (number, required): GUI x<br>`y` (number, required): GUI y<br>`steps` (number, required): wheel steps<br>`--if-frame` (integer): require this ui widget generation |
 | `type [--field name\|seed] [--replace] TEXT` | `type` | Type into the focused text field (chat box, world name, anvil, sign...) | `--field` (name, seed): create-world field to type into<br>`--replace` (boolean): clear the field first<br>`text` (text, required): text to type |
 | `chat TEXT` | `chat` (network) | Send a chat line (or a /command) as if typed | `text` (text, required): message |
 | `command TEXT` | `command` (network) | Run a command (the leading / is optional) | `command` (text, required): command line |
@@ -149,7 +152,7 @@ Reading `container` as a guest returns the items the client currently knows.
 | --- | --- | --- | --- |
 | `script [FILE] [--keep-going]` | CLI only | Run commands from FILE (or stdin), one per line | none |
 | `sleep SECONDS` | CLI only | Wait (in scripts) | none |
-| `mcp [--paced]` | CLI only | Serve the Model Context Protocol on stdin/stdout, one tool per command | none |
+| `mcp [--paced] [--isolated]` | CLI only | Serve the Model Context Protocol on stdin/stdout, one tool per command | none |
 | `bench SECONDS [raw]` | `bench` | Reset frame stats, wait, reply with the summary | `seconds` (number, required): how long to measure<br>`raw` (boolean): every frame time too (frame_ms, cpu_ms, gpu_ms; alloc_count and alloc_bytes in an alloc-count build) |
 | `stats [reset] [raw]` | `stats` | Frame-time summary since the last reset | `reset` (boolean): start counting again<br>`raw` (boolean): every frame time too (frame_ms, cpu_ms, gpu_ms; alloc_count and alloc_bytes in an alloc-count build) |
 | `gpu-passes [on\|off\|detail]` | CLI only | Time Horizon's own render passes and the shader pack's on the GPU, shown in F3 and in stats and bench; detail adds dispatch times and, on Vulkan, fragment and vertex counts per world pass | `mode` (on, off, detail): on, off or detail; without it, only reports |
@@ -170,6 +173,15 @@ Reading `container` as a guest returns the items the client currently knows.
 ## Replies
 
 The reply fields of the commands described so far (more follow, a group at a time). Each reply is one JSON object; a type ending in `null` may be `null` when the field does not apply. A reader ignores keys it does not know: replies may gain fields within a protocol line. The MCP tool list declares the same fields as `outputSchema`.
+
+### `observe`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `tick` | integer | client tick at sampling |
+| `frame` | integer | last completed render frame, zero without drawing |
+| `input_seq` | integer | last recorded input sequence |
+| `data` | object | requested observations |
 
 ### `status`
 

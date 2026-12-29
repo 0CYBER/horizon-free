@@ -82,6 +82,7 @@ members = [
     "crates/horizon-stage",
     "crates/horizon-mod-api",
     "crates/horizon-mod-dimension-game",
+    "tools/fixtures/agent_session",
     "crates/horizon-hot-paths-game",
     "crates/horizon-mod-api-macros",
     "crates/horizon-mod-source",

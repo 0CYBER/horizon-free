@@ -116,6 +116,16 @@ fn read_endpoint(path: &Path) -> io::Result<(u16, String)> {
 
 /// Connect to a running game's control endpoint (and authenticate over TCP).
 pub fn connect(path: &Path) -> io::Result<Stream> {
+    connect_impl(path, false)
+}
+
+/// As connect, with a deadline on TCP authentication. A supervisor must be
+/// able to reap a stalled game even before the first command has been sent.
+pub fn connect_bounded(path: &Path) -> io::Result<Stream> {
+    connect_impl(path, true)
+}
+
+fn connect_impl(path: &Path, bounded: bool) -> io::Result<Stream> {
     private_dir(path, false)?;
     #[cfg(unix)]
     if !uses_tcp(path) {
@@ -123,9 +133,31 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
         return UnixStream::connect(path).map(Stream::Unix);
     }
     let (port, token) = read_endpoint(path)?;
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    let mut stream = if bounded {
+        if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid endpoint",
+            ));
+        }
+        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), AUTH_TIMEOUT)?
+    } else {
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port))?
+    };
     stream.set_nodelay(true)?;
     writeln!(stream, "auth {token}")?;
+    if bounded {
+        let mut stream = Stream::Tcp(stream);
+        let line = auth_line(&mut stream, AUTH_TIMEOUT)?;
+        if !serde_json::from_slice::<serde_json::Value>(&line).is_ok_and(|v| v["ok"] == true) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "control authentication failed",
+            ));
+        }
+        stream.set_read_timeout(None)?;
+        return Ok(stream);
+    }
     let mut reply = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut reply)?;
     if !reply.contains("\"ok\"") {
@@ -631,8 +663,8 @@ fn spawn_listener<S: Send + 'static>(
     Ok(())
 }
 
-/// The first line of a TCP client must be `auth TOKEN`, sent within `timeout` in all.
-fn authenticate(stream: &mut Stream, token: &str, timeout: std::time::Duration) -> bool {
+/// Read either side of the authentication exchange with one overall deadline.
+fn auth_line(stream: &mut Stream, timeout: std::time::Duration) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     let mut byte = [0u8; 1];
     let deadline = std::time::Instant::now() + timeout;
@@ -640,15 +672,24 @@ fn authenticate(stream: &mut Stream, token: &str, timeout: std::time::Duration) 
     while line.len() < 256 {
         // A deadline for the whole line, so a client sending a byte at a time cannot hold on.
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
-            return false;
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
         }
-        match stream.read(&mut byte) {
-            Ok(1) if byte[0] == b'\n' => break,
-            Ok(1) => line.push(byte[0]),
-            _ => return false,
+        stream.set_read_timeout(Some(left))?;
+        stream.read_exact(&mut byte)?;
+        if byte[0] == b'\n' {
+            return Ok(line);
         }
+        line.push(byte[0]);
     }
+    Err(io::ErrorKind::InvalidData.into())
+}
+
+/// The first line of a TCP client must be `auth TOKEN`, sent within `timeout` in all.
+fn authenticate(stream: &mut Stream, token: &str, timeout: std::time::Duration) -> bool {
+    let Ok(line) = auth_line(stream, timeout) else {
+        return false;
+    };
     let line = String::from_utf8_lossy(&line);
     let ok = line
         .trim()

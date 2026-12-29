@@ -4,8 +4,9 @@ r"""Prove native meshing registrations cross the installed host/patch boundary (
     python3 tools/test_native_render_registry.py LAUNCHER SDK_BASE SCRATCH RESOURCES \
         --target x86_64-unknown-linux-gnu
 
-On Windows run from Git Bash and use --target x86_64-pc-windows-gnu. On Linux
-use a display or vscreen. SDK_BASE must contain one signed sdk-<commit> folder
+Add --agent-bin-dir target/fast to use horizon-ctl and the windowless renderer.
+Without it Linux needs a display or vscreen. On Windows run from Git Bash
+and use --target x86_64-pc-windows-gnu. SDK_BASE must contain one signed sdk-<commit> folder
 with the exact client SDK for the selected host; use the corresponding launcher
 (release-flow.md). The scratch installer pins the source manifest to that SDK.
 RESOURCES is a prepared private client version folder. No game rebuild or
@@ -237,39 +238,75 @@ def exercise(control, game, log):
                     raise RuntimeError(f"{line.split()[0]}: {reply['error']}")
                 return reply
 
-            def marks():
-                return [line.split(PREFIX, 1)[1] for line in
-                        log.read_text(encoding="utf-8", errors="replace").splitlines() if PREFIX in line]
-
-            def meshed(mask, start, *extra):
-                required = {f"section [0, 192, 0] mask={mask} quad=true", *extra}
-                wait_for(game, 90, ", ".join(sorted(required)), lambda: required <= set(marks()[start:]))
-
             send(f"auth {endpoint['token']}")
-            send("wait-for loaded --timeout 300")
-            registration = [mark for writer, event in WRITERS
-                            for mark in (f"patch entered {writer}", f"event registered {event}")]
-            if [mark for mark in marks() if mark in registration] != registration:
-                raise RuntimeError(f"did not see patch and one registration of each callback: {marks()}")
-
-            send("command tp @s 0.5 201 0.5 -45 0")
-            wait_for(game, 60, "origin chunk", lambda: send("block 4 201 4")["loaded"])
-            start = len(marks())
-            send("command fill 0 200 0 8 200 5 minecraft:stone")
-            send("command fill 4 201 4 7 201 4 minecraft:air")
-            send("command tp @s 0.5 201 0.5 -45 0")
-            meshed(0, start)
-
-            start = len(marks())
-            send("command setblock 4 201 4 minecraft:grass_block")
-            meshed(1, start, "world tint [4, 201, 4] = FF12AB34")
-            start = len(marks())
-            send("command setblock 4 201 4 minecraft:air")
-            send("command setblock 7 201 4 minecraft:grass_block")
-            meshed(2, start, "world tint [7, 201, 4] = FF12AB34")
-            if not any(mark.startswith("biome resolver sampled minecraft:") for mark in marks()):
-                raise RuntimeError("no biome sample from the registered resolver")
+            verify_registry(send, game, log)
             send("quit")
+
+
+def verify_registry(send, game, log):
+    def marks():
+        return [line.split(PREFIX, 1)[1] for line in
+                log.read_text(encoding="utf-8", errors="replace").splitlines() if PREFIX in line]
+
+    def meshed(mask, start, *extra):
+        required = {f"section [0, 192, 0] mask={mask} quad=true", *extra}
+        wait_for(game, 90, ", ".join(sorted(required)), lambda: required <= set(marks()[start:]))
+
+    send("wait-for loaded --timeout 300")
+    registration = [mark for writer, event in WRITERS
+                    for mark in (f"patch entered {writer}", f"event registered {event}")]
+    if [mark for mark in marks() if mark in registration] != registration:
+        raise RuntimeError(f"did not see patch and one registration of each callback: {marks()}")
+
+    send("command tp @s 0.5 201 0.5 -45 0")
+    wait_for(game, 60, "origin chunk", lambda: send("block 4 201 4")["loaded"])
+    start = len(marks())
+    send("command fill 0 200 0 8 200 5 minecraft:stone")
+    send("command fill 4 201 4 7 201 4 minecraft:air")
+    send("command tp @s 0.5 201 0.5 -45 0")
+    meshed(0, start)
+
+    start = len(marks())
+    send("command setblock 4 201 4 minecraft:grass_block")
+    meshed(1, start, "world tint [4, 201, 4] = FF12AB34")
+    start = len(marks())
+    send("command setblock 4 201 4 minecraft:air")
+    send("command setblock 7 201 4 minecraft:grass_block")
+    meshed(2, start, "world tint [7, 201, 4] = FF12AB34")
+    if not any(mark.startswith("biome resolver sampled minecraft:") for mark in marks()):
+        raise RuntimeError("no biome sample from the registered resolver")
+
+
+def play_agent(engine, work, resources, bin_dir):
+    """Exercise the same installed patch in a supervised client without a display."""
+    if __package__:
+        from .test_agent_session import Suite, read_reply, require
+    else:
+        from test_agent_session import Suite, read_reply, require
+
+    client = lab.binary(engine, "horizon-client")
+    suite = Suite(argparse.Namespace(bin_dir=bin_dir, out=work, resources=resources, game=client))
+    args = ["session", "--mode", "rendered", "--game", client.resolve(strict=True),
+            "--resources", suite.resources, "--world", "RenderRegistry", "--creative",
+            "--seed", "5", "--render-distance", "4", "--require-mod", f"{MOD}@0.1.0", "--keep"]
+    with suite.owner("registry", *args) as owner:
+        info = read_reply(owner, 420)
+        require(info.get("ok"), f"registry startup: {info}")
+        suite.socket = info["socket"]
+        try:
+            suite.verify("registry", info, suite.command("hello"), "rendered", retained=True)
+
+            def send(line):
+                if line.startswith("command "):
+                    return suite.command("command", line.removeprefix("command "))
+                return suite.command(*line.split(), timeout=320)
+
+            verify_registry(send, owner, Path(info["log"]))
+        finally:
+            if owner.poll() is None:
+                suite.command("quit")
+            require(owner.wait(timeout=90) == 0, "registry session failed to exit cleanly")
+    print("Windowless native patch registration, geometry, tint and biome resolver passed.")
 
 
 def play(engine, work, resources):
@@ -309,6 +346,7 @@ def main():
     for name in ("launcher", "sdk_base", "scratch", "resources"):
         parser.add_argument(name, type=lambda path: Path(path).resolve())
     parser.add_argument("--target", required=True, help="exact SDK target for this machine")
+    parser.add_argument("--agent-bin-dir", type=Path, help="directory containing a matching horizon-ctl")
     args = parser.parse_args()
     if not (args.resources / "horizon-resources.json").is_file():
         parser.error("RESOURCES must be the private prepared client version folder")
@@ -323,7 +361,10 @@ def main():
     ], cwd=ROOT, env=env, check=True)
     engine = build / "engine"
     check_install(engine)
-    play(engine, build / "run", args.resources)
+    if args.agent_bin_dir:
+        play_agent(engine, build / "run", args.resources, args.agent_bin_dir)
+    else:
+        play(engine, build / "run", args.resources)
 
 
 if __name__ == "__main__":

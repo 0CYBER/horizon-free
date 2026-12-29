@@ -519,6 +519,57 @@ fn ran_in_fresh_home(test: &str, key: &str) -> bool {
 }
 
 #[test]
+fn isolated_selection_leaves_an_unfinished_install_and_player_files_alone() {
+    if std::env::var_os("HORIZON_TEST_ISOLATED_SELECTION").is_none() {
+        let root = tempfile::tempdir().unwrap();
+        run_in_home(
+            root.path(),
+            "instances::tests::isolated_selection_leaves_an_unfinished_install_and_player_files_alone",
+            "HORIZON_TEST_ISOLATED_SELECTION", "1",
+        );
+        return;
+    }
+    let home = backend::game_home().join(OWN).join("example");
+    put(&home.join(horizon_platform::no_ai::FILE), "noAi:true\n");
+    assert!(for_isolated_launch(Some("example")).is_err());
+    put(&home.join(horizon_platform::no_ai::FILE), "noAi:false\n");
+    assert_eq!(for_isolated_launch(Some("example")).unwrap().home, home);
+    put(
+        &home.join("mod-browser/downloads/in-progress/payload"),
+        "untouched",
+    );
+    put(
+        &home.join("mod-browser/pending/moves.json"),
+        r#"[{"new":"mods/new.jar"}]"#,
+    );
+    let before = files(&home);
+    assert!(for_isolated_launch(Some("example")).is_err());
+    backend::Settings {
+        instance: Some("example".into()),
+        ..backend::Settings::default()
+    }
+    .save()
+    .unwrap();
+    assert_eq!(for_control_discovery().unwrap().home, home);
+    assert_eq!(files(&home), before);
+
+    put(&backend::version_dir(NOV_21).join(backend::COMPLETE), "");
+    let handoff = backend::hold_agent_build(NOV_21).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(
+            backend::versions_dir()
+                .join(".locks")
+                .join(format!("{NOV_21}.lock")),
+        )
+        .unwrap();
+    assert!(lock.try_lock().is_err());
+    drop(handoff);
+    lock.try_lock().unwrap();
+}
+
+#[test]
 fn use_version_pins_only_the_selected_horizon_instance_and_newest_clears_it() {
     let Some(root) = std::env::var_os("HORIZON_TEST_USE_VERSION") else {
         let root = tempfile::tempdir().unwrap();

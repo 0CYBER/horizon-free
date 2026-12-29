@@ -14,7 +14,8 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread,
+    THREAD_SUSPEND_RESUME,
 };
 
 /// Owns a non-inheritable job handle. Dropping it terminates every process in the job.
@@ -22,9 +23,18 @@ pub struct ProcessJob(OwnedHandle);
 
 impl ProcessJob {
     /// Start the child suspended so it cannot start helpers before joining the job.
-    pub fn spawn(mut command: Command) -> io::Result<(Child, Self)> {
+    pub fn spawn(command: Command) -> io::Result<(Child, Self)> {
+        Self::spawn_with_priority(command, 0)
+    }
+
+    /// Like spawn, but leave foreground work ahead of this background task.
+    pub fn spawn_background(command: Command) -> io::Result<(Child, Self)> {
+        Self::spawn_with_priority(command, BELOW_NORMAL_PRIORITY_CLASS)
+    }
+
+    fn spawn_with_priority(mut command: Command, priority: u32) -> io::Result<(Child, Self)> {
         let job = Self::new()?;
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED | priority);
         let mut child = command.spawn()?;
         let started = job.assign(&child).and_then(|()| resume(child.id()));
         if let Err(err) = started {

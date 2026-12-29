@@ -1,0 +1,7 @@
+id = "agentprobe"
+name = "Agent session probe"
+version = "1.0.0"
+api = "0.2"
+side = "both"
+builtin = true
+capabilities = ["registries"]

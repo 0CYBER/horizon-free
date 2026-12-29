@@ -14,9 +14,9 @@ use horizon_client::logging::{data_dir, game_home};
 use serde_json::{Value, json};
 
 #[cfg(windows)]
-const CLIENT: &str = "horizon-client.exe";
+pub(super) const CLIENT: &str = "horizon-client.exe";
 #[cfg(not(windows))]
-const CLIENT: &str = "horizon-client";
+pub(super) const CLIENT: &str = "horizon-client";
 
 pub fn launcher_home() -> PathBuf {
     match std::env::var_os("HORIZON_LAUNCHER_HOME").filter(|h| !h.is_empty()) {
