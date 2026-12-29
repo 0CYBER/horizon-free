@@ -366,6 +366,11 @@ pub(crate) fn expand(attribute: TokenStream, item: ItemTrait) -> syn::Result<Tok
         impl #name for #proxy {
             #(#proxies)*
         }
+        impl<__Part: #name + 'static> #krate::PartImplementation<__Part> for dyn #name {
+            fn boxed_part(part: __Part) -> ::std::boxed::Box<Self> {
+                ::std::boxed::Box::new(part)
+            }
+        }
         impl #krate::Extension for dyn #name {
             const NAME: &'static str = #name_text;
             fn identity() -> u64 {

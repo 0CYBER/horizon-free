@@ -1,0 +1,1 @@
+A factory for one server's target-local scoped state. Only the original wasm group can recover the erased resource.

@@ -57,7 +57,12 @@ pub use horizon_mod_api_macros::__subscriptions;
 /// ```
 pub use horizon_mod_api_macros::{horizon_mod, horizon_part, if_installed};
 
-/// Mark a mod's own capability handler trait so that its capability is answered across native
+/// Mark a mod's Part, service or capability interface for calls across native and wasm mods.
+/// A library declares a [`PartKind`](crate::PartKind) with this trait. An add-on attaches a
+/// concrete implementation with `registrar.attach_part`. A server service uses a
+/// [`ServiceKey`](crate::ServiceKey) and a factory registered with `registrar.provide_service`.
+///
+/// For capabilities, a mod's own handler can answer across native
 /// and wasm mods: a wasm mod looks up a native mod's handler, and the reverse
 /// (`docs/modding/src/concepts/capabilities/own-capability.md`).
 ///

@@ -43,6 +43,8 @@
 - [Registry keys](concepts/registry-keys.md)
 - [Wire types](concepts/wire-types.md)
 - [Dependencies between mods](concepts/dependencies.md)
+- [Hooks owned by a mod](concepts/mod-hooks.md)
+- [Server services](concepts/services.md)
 - [The native route](concepts/native-route.md)
 - [Testing a mod](concepts/testing.md)
 

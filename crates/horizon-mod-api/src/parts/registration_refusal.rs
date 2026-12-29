@@ -29,6 +29,7 @@ impl PartRegistrar {
         let parts = self.parts.clone();
         let tags = self.tags.clone();
         let keys = self.registry_keys.borrow().clone();
+        let restore_registries = self.mod_registries.checkpoint();
         let menu_recipe_books = self.menu_recipe_books.clone();
         let recipe_book_types = self.recipe_book_types.clone();
         let registered = self.registered;
@@ -45,6 +46,7 @@ impl PartRegistrar {
                     registrar.parts = parts;
                     registrar.tags = tags;
                     *registrar.registry_keys.borrow_mut() = keys;
+                    restore_registries(&mut registrar.mod_registries);
                     registrar.menu_recipe_books = menu_recipe_books;
                     registrar.recipe_book_types = recipe_book_types;
                     registrar.registered = registered;
@@ -54,6 +56,7 @@ impl PartRegistrar {
             }};
         }
         checkpoint!(
+            datapack_registries,
             game_rule_categories,
             game_rules,
             custom_stats,
@@ -68,6 +71,7 @@ impl PartRegistrar {
             entity_tick_each,
             biome_regions,
             controllers,
+            mod_hooks,
             arm_poses,
             structure_types,
             structure_candidates,

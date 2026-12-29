@@ -10,6 +10,14 @@ struct RegistryMod;
 #[mod_api::__subscriptions]
 impl Hooks for RegistryMod {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
+        let gases = mod_api::ModRegistry::<u32>::new("registry_entry_test:gas");
+        registrar.declare_registry(&gases);
+        registrar
+            .register(&gases, "registry_entry_test:xenon", 54)
+            .unwrap();
+        registrar
+            .register(&gases, "registry_entry_test:argon", 18)
+            .unwrap();
         for (registry, sync) in [
             ("spell", DatapackRegistrySync::Required),
             ("secret", DatapackRegistrySync::ServerOnly),
@@ -222,6 +230,18 @@ fn generic_entries_follow_real_server_tables_and_atomic_reload() {
                     host(game).registry_entries("registry_entry_test:spell"),
                     Some(vec![id("registry_entry_test:fire")])
                 );
+                assert_eq!(
+                    host(game).registry_entries("registry_entry_test:gas"),
+                    Some(vec![
+                        id("registry_entry_test:xenon"),
+                        id("registry_entry_test:argon")
+                    ])
+                );
+                assert!(
+                    host(game)
+                        .registry_entry("registry_entry_test:gas", "registry_entry_test:argon")
+                        .is_some()
+                );
                 let held = host(game)
                     .registry_entry("registry_entry_test:spell", "registry_entry_test:fire")
                     .unwrap();
@@ -418,6 +438,12 @@ fn generic_client_entries_use_only_builtin_synced_and_negotiated_tables() {
                 );
                 assert_eq!(
                     host(game).registry_entry("registry_entry_test:secret", "addon:hidden"),
+                    None
+                );
+                assert_eq!(host(game).registry_entries("registry_entry_test:gas"), None);
+                assert_eq!(
+                    host(game)
+                        .registry_entry("registry_entry_test:gas", "registry_entry_test:argon"),
                     None
                 );
                 let mut replacement = game.remote.as_ref().unwrap().registries.as_ref().clone();

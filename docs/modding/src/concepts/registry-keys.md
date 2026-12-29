@@ -415,3 +415,61 @@ whitelist or blacklist entries, which the game drops when unknown) before a mod 
 zombie horse is in the monster category and only an `Animal`, the shulker and the slime are enemies, the ender dragon is
 one too, fish, dolphins, villagers and golems are neither. A spawn-control mod counts and matches its hostile and
 passive mobs by them. Both read the world's mob types and answer `false` for any other id.
+
+## Server-side code registries
+
+A smelter library can let add-ons define fuels with a custom value type. The library
+and add-ons share the registry name and the [Wire layout](wire-types.md) of a fuel.
+Each builds its own copy of the value type when they target different runtimes.
+
+```rust
+use mod_api::{ModRegistry, ModRegistryReader, Registrar, ServerHost};
+
+#[derive(mod_api::Wire)]
+struct Fuel {
+    heat: u32,
+    residue: String,
+}
+
+const FUELS: ModRegistry<Fuel> = ModRegistry::new("smelter:fuel");
+
+// The smelter mod calls this in Hooks::register and keeps the reader with its Parts.
+fn smelter(r: &mut dyn Registrar) -> ModRegistryReader<Fuel> {
+    r.declare_registry(&FUELS)
+}
+
+// The add-on lists smelter under [dependencies] and contributes in Hooks::register.
+fn forestry(r: &mut dyn Registrar) -> ModRegistryReader<Fuel> {
+    let reader = r.read_registry(&FUELS);
+    let _ = r.register(&FUELS, "forestry:charcoal", Fuel {
+        heat: 1600,
+        residue: "forestry:ash".into(),
+    });
+    reader
+}
+
+fn heat(fuels: &ModRegistryReader<Fuel>, host: &dyn ServerHost, name: &str) -> Option<u32> {
+    fuels.by_name(host, name).map(|fuel| fuel.heat)
+}
+```
+
+Only the owner declares a registry. Each contributor names its entries in its own
+mod id's namespace. Use full identifiers. A registry can have no entries. A duplicate
+name, a collision with a built-in or datapack registry, a missing declaration, a
+Wire layout mismatch or a value containing a handler refuses the load.
+
+The game assigns slots in mod dispatch order, then entry registration order. When
+registration seals, each reader decodes the final values on its own target. No
+values are visible during registration. Cloning the reader shares its decoded table.
+Use `reader.get(host, &key)` with a `ModRegistryEntry<Fuel>` returned by
+`register`, or `reader.iter(host)` for names and values in slot order.
+Save `key.name()` and resolve it with `by_name` in the next session. A removed
+entry gives `None`. The server also lists names through `host.registry_entries`.
+
+The same limits as datapack registries apply to code registries. A load can have
+256 registries, 65,536 entries per registry and 65,536 reader bindings. One encoded
+value can use 1 MiB. Names and values have a 64 MiB total budget, and the batches
+sent to all readers together have a separate 64 MiB budget.
+
+This API handles server code and both-side mods reading on the server. It sends
+nothing to joining clients. Code registries have no datapack entries or tags.

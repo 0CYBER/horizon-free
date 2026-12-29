@@ -379,6 +379,7 @@ fn copies(ty: &Type) -> bool {
             | "f32"
             | "f64"
             | "HandlerThread"
+            | "ModHookSignature"
             | "PayloadProtocol"
             | "PayloadDirection"
             | "VanillaStages"

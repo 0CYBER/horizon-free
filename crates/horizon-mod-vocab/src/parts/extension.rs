@@ -10,8 +10,8 @@ use super::*;
 use crate::wire::{Reader, Wire, WireError, Writer};
 use std::any::TypeId;
 
-/// A capability handler trait marked `#[mod_api::extension]`, which a capability's providers
-/// answer across native and wasm mods. The macro implements it for `dyn Trait`; a mod doesn't.
+/// A capability, Part or service interface marked `#[mod_api::extension]` for calls
+/// across native and wasm mods. The macro implements this trait for `dyn Trait`.
 pub trait Extension: Send + Sync + 'static {
     /// The trait's name, for messages.
     const NAME: &'static str;
@@ -170,7 +170,7 @@ impl<T: ?Sized + Extension> ExtensionHandler for Served<T> {
         T::serve(&self.0, host, method, args)
     }
 }
-fn served<T: ?Sized + Extension>(handler: Box<T>) -> Box<dyn ExtensionHandler> {
+pub(super) fn served<T: ?Sized + Extension>(handler: Box<T>) -> Box<dyn ExtensionHandler> {
     Box::new(Served(handler))
 }
 

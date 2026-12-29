@@ -61,12 +61,24 @@ library only through the game, and the dependency still means what it means with
   native addon that patches the game (mixins, bridges, state, loops) can't be left out once the game
   is built with it, so its refusal stops the start, naming it.
 
-Through the game the addon can use the library's blocks, items, fluids, tags, recipes and other
-content by id, its capabilities whose handler is a `mod_api` trait (items, fluids, energy), and its
-capabilities whose handler trait the library defines itself when that trait is marked
-`#[mod_api::extension]` ([Across native and wasm mods](capabilities/own-capability.md#across-native-and-wasm-mods)).
-The library's functions and statics never cross; its hooks and registries of its own don't exist
-yet on either target.
+An addon can still use the library's blocks, items, fluids, tags, recipes and other content
+by id. The game also connects these extension points across targets.
+
+- A [capability](capabilities/own-capability.md#across-native-and-wasm-mods) can use a
+  `mod_api` handler (items, fluids, energy) or a library trait marked `#[mod_api::extension]`.
+- An addon can listen to or post the library's [own hooks](mod-hooks.md). All listeners share
+  one order and see the changes and cancellation decisions of earlier listeners.
+- A [server-side code registry](registry-keys.md#server-side-code-registries) accepts entries
+  from either target. Each reader decodes the final values when registration seals.
+- An addon can attach a [library-defined Part](parts.md#library-defined-part-kinds) to a block,
+  block entity type, item, entity type, fluid or menu type. The library visits implementations
+  in dispatch order.
+- A [server service](services.md) lets mods call one provider's implementation for the whole
+  server session. The provider keeps its state on its own target.
+
+[Scoped state](services.md#scoped-state) stays in the declaring native binary or wasm
+group. Requiring it across targets fails at registration and names the key. To offer
+the same operations to other targets, publish a service interface.
 
 List such a library under `[dependencies]` in `horizon-mod.toml` only. A wasm addon must not name a
 native library's crate in `Cargo.toml`: that would compile a second copy of the library into the
@@ -75,6 +87,8 @@ on a wasm library and a native one at once: it links the wasm one into its group
 launcher's native build leaves a wasm library out of the Cargo graph, so a native addon that names
 the library's crate in code fails to compile with that crate unresolved.
 
+Each mod compiles its own copy of the shared keys, types and interfaces. A types-only crate
+can supply them to both mods. Mark Part and service interfaces with `#[mod_api::extension]`.
 A library's types recorded in the addon's `layouts.json` must match the installed library's, or the
 addon is refused, naming the type ([Wire types](wire-types.md)).
 

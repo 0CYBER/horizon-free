@@ -373,6 +373,15 @@ pub fn has_block_capability<T: ?Sized + 'static>(
 // hidden: per-kind lookup implementation, exposed for generated provider bindings
 #[doc(hidden)]
 pub trait CapabilitiesCapabilityProviders {
+    /// Resolve a mod event through the same game-owned registration table on either target.
+    fn mod_hook(
+        &self,
+        _name: &str,
+        _signature: crate::ModHookSignature,
+    ) -> Result<Option<Arc<dyn crate::ModHookCall>>, crate::ModHookError> {
+        Err(crate::ModHookError::Undeclared)
+    }
+
     /// Whether any mod registered capability `name` for the things `by` names. This presence
     /// check includes disabled mods; enumeration skips their providers.
     fn provided(&self, by: ProvidedBy, name: &str) -> bool;
@@ -385,9 +394,38 @@ pub trait CapabilitiesCapabilityProviders {
     /// How many times a mod was switched on or off, as the game counts it: a kept capability
     /// compares it to tell that a provider may have come or gone (`BlockCapabilityCache`).
     fn mods_switched(&self) -> u64;
+    /// The next enabled implementation of a library-defined Part kind, in
+    /// registration order. A custom capability table has no such Parts by default.
+    fn next_mod_part(
+        &self,
+        _name: &str,
+        _identity: u64,
+        _holder: PartHolder,
+        _index: &mut u32,
+    ) -> Option<Box<dyn ExtensionHandler>> {
+        None
+    }
 }
 
 impl CapabilitiesCapabilityProviders for InstalledProviders {
+    fn mod_hook(
+        &self,
+        name: &str,
+        signature: crate::ModHookSignature,
+    ) -> Result<Option<Arc<dyn crate::ModHookCall>>, crate::ModHookError> {
+        super::mod_hooks::lookup(name, signature)
+    }
+
+    fn next_mod_part(
+        &self,
+        name: &str,
+        identity: u64,
+        holder: PartHolder,
+        index: &mut u32,
+    ) -> Option<Box<dyn ExtensionHandler>> {
+        super::mod_parts::next_mod_part(name, identity, holder, index)
+    }
+
     fn provided(&self, by: ProvidedBy, name: &str) -> bool {
         installed().is_some_and(|installed| match by {
             ProvidedBy::BlockEntity => installed.keys.capabilities.contains_key(name),

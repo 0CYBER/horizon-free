@@ -1,0 +1,9 @@
+ids = [
+    "type:ModHook",
+    "type:Listen",
+    "type:ModHookError",
+    "trait:ModHooksRegistrar",
+    "trait:ModHookCall",
+]
+why = "A tank library can let other mods change or cancel a fill before the library commits it. A native library and a wasm addon cannot call each other's code directly. The new key, registrar operation and ordered callback let a mod post its own Wire event through the game in either direction."
+migrate = "Additive. Declare the hook once during registration. Addons use the same event shape, side and contract, then register listeners on that key. No existing mod needs to change."

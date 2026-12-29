@@ -40,6 +40,7 @@ pub(crate) fn with_registering_keys<T>(
 pub struct PartRegistrar {
     pub(crate) biome_modifiers: Vec<BiomeModifierDeclaration>,
     pub(crate) biome_regions: Vec<BiomeRegionDeclaration>,
+    pub(crate) mod_registries: PendingRegistries,
     pub(crate) datapack_registries: Vec<crate::DatapackRegistryDeclaration>,
     pub(crate) menu_recipe_books: HashMap<String, MenuBookDeclaration>,
     pub(crate) self_refusal: Option<String>,
@@ -74,6 +75,7 @@ pub struct PartRegistrar {
     pub(crate) registry_keys: Rc<RefCell<horizon_mod_runtime::registry_keys::Requests>>,
     pub(crate) effects: OnceLock<horizon_mod_runtime::registry_keys::Effects>,
     pub(crate) controllers: Vec<ControllerInfo>,
+    pub(crate) mod_hooks: Vec<PendingModHook>,
     pub(crate) arm_poses: Vec<PoseInfo>,
     pub(crate) structure_types: Vec<StructureTypeInfo>,
     pub(crate) structure_candidates: Vec<StructureCandidateInfo>,
@@ -104,6 +106,7 @@ impl PartRegistrar {
             warnings: Vec::new(),
             biome_modifiers: Vec::new(),
             biome_regions: Vec::new(),
+            mod_registries: PendingRegistries::default(),
             datapack_registries: Vec::new(),
             recipe_book_types: HashMap::new(),
             game_rule_categories: Vec::new(),
@@ -130,6 +133,7 @@ impl PartRegistrar {
             registry_keys: Default::default(),
             effects: OnceLock::new(),
             controllers: Vec::new(),
+            mod_hooks: Vec::new(),
             arm_poses: Vec::new(),
             structure_types: Vec::new(),
             structure_candidates: Vec::new(),
@@ -288,7 +292,9 @@ pub(crate) fn install_registrar(
             warning.args()
         );
     }
+    let mod_hooks = registrar.resolve_mod_hooks();
     registrar.validate_recipe_types();
+    validate_services(&mut registrar);
     if !registrar.refused.is_empty() {
         return Err(registrar.refused);
     }
@@ -300,6 +306,10 @@ pub(crate) fn install_registrar(
             regions.sort_by(|a, b| (&a.mod_id, &a.id).cmp(&(&b.mod_id, &b.id)));
             regions
         },
+        mod_registries: registrar
+            .mod_registries
+            .seal(&registrar.datapack_registries)
+            .map_err(|error| vec![error])?,
         datapack_registries: registrar.datapack_registries,
         menu_recipe_books: registrar.menu_recipe_books,
         recipe_book_types: registrar.recipe_book_types,
@@ -333,6 +343,7 @@ pub(crate) fn install_registrar(
         resolved_blocks: OnceLock::new(),
         particles: OnceLock::new(),
         controllers: registrar.controllers,
+        mod_hooks,
         arm_poses: registrar.arm_poses,
         structure_types: registrar.structure_types,
         structure_candidates: registrar.structure_candidates,

@@ -174,6 +174,9 @@ impl Game<'_> {
                 .iter()
                 .any(|entry| entry == id);
         }
+        if let Some(found) = mod_api::__private::mod_registry_contains(registry, id) {
+            return found;
+        }
         if self
             .registry_datapacks(registry)
             .is_some_and(|set| set.contains_entry(registry, id))
@@ -237,6 +240,9 @@ impl Game<'_> {
         }
         if self.remote.is_none() {
             self.native_lifecycle.epoch()?;
+            if let Some(entries) = mod_api::__private::mod_registry_entries(&registry) {
+                return Some(entries);
+            }
         }
         if super::native_holder_set_kinds::is_holder_set_types_registry(&registry) {
             let ids = super::native_holder_set_kinds::registered_ids();

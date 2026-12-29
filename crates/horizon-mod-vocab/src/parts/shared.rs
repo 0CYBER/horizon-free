@@ -81,11 +81,17 @@ pub struct Parts {
     pub(crate) items: HashMap<Box<str>, Vec<Attached<dyn ItemPart>>>,
     pub(crate) menus: HashMap<Box<str>, Vec<Attached<dyn MenuPart>>>,
     pub(crate) inventory_slots: Vec<InventorySlotPart>,
+    /// Library-defined Parts, by the declaring library's namespaced kind.
+    pub(crate) mod_part_kinds: HashMap<&'static str, ModPartBindings>,
     pub(crate) fluids: HashMap<Box<str>, Vec<Attached<dyn FluidPart>>>,
     /// Entity parts by entity type id (`minecraft:zombie`, `mymod:robot`), for the goal
     /// registration at every `Mob` construction and the scoped hooks the entity
     /// scope owns (`general_entity_tick`).
     pub(crate) entities: HashMap<Box<str>, Vec<Attached<dyn EntityPart>>>,
+    /// Service declarations and optional providers, checked before any server starts.
+    pub(crate) services: HashMap<Box<str>, DeclaredService>,
+    /// Values kept on the library's own target, one per server.
+    pub(crate) scoped: HashMap<Box<str>, DeclaredScopedState>,
     /// Capability providers by capability name, then by block entity type, in registration
     /// order.
     pub(crate) capabilities: Capabilities<BlockProviderOf>,
@@ -467,6 +473,13 @@ pub fn prepare_parts(
         "block",
     );
     add_tagged(&mut parts.items, &installed.tags.items, item_tags, "item");
+    for (name, kind) in &mut parts.mod_part_kinds {
+        kind.resolve(name, block_tags, item_tags, &known, &mut unknown);
+    }
+    if !unknown.is_empty() {
+        unknown.sort();
+        return Err(ResolvePartsError::Parts(unknown));
+    }
     parts.index_hooks();
     for table in parts.hooks.iter_mut().flatten() {
         if table.blocks.is_empty() {

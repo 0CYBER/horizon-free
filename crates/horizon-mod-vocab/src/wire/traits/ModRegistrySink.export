@@ -1,0 +1,2 @@
+A code registry reader decodes the final slot-ordered values on its own target
+when registration seals. The game publishes the readers after all decode.

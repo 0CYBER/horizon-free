@@ -1,4 +1,5 @@
-//! The wasm half of the extension pair (`tests/extension_pair.rs`, horizon-rust/horizon#27537):
+//! Wasm library and addon for `tests/extension_pair.rs` (#27537, #28057). Each module below
+//! defines both sides of one exchange using its own copy of the interface. For capabilities,
 //! it answers its own `#[mod_api::extension]` trait `Heat` for `test:heat_box` block entities, and
 //! asks the native half's `ChemicalHandler`, of which it writes its own copy, for `test:chem_box`.
 use mod_api::{
@@ -6,6 +7,11 @@ use mod_api::{
     ServerHost, Text,
 };
 use std::sync::Mutex;
+
+pub mod mod_hooks;
+mod part_kinds;
+mod registries;
+mod services;
 
 /// The native library's Wire type, as this add-on writes it.
 #[derive(Clone, Debug, Default, PartialEq, mod_api::Wire)]
@@ -65,6 +71,10 @@ pub struct Mod;
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
     fn register(&self, registrar: &mut dyn Registrar, _cx: &RegistrationContext) {
+        mod_hooks::register(registrar);
+        part_kinds::register(registrar);
+        registries::register(registrar);
+        services::register(registrar);
         let kind = registrar.block_entity_type_key("test:heat_box");
         registrar.block_entity_capability(&HEAT, &kind, |_, at: BlockSide| {
             (at.pos == HEAT_BOX).then(|| Box::new(HeatBox) as Box<dyn Heat>)
@@ -74,7 +84,11 @@ impl Hooks for Mod {
     /// `chemical`: fill the native half's tank and report what it answered; `temperature`: this
     /// mod's own heat box, as the native half left it.
     fn server_chat(&self, host: &mut dyn ServerHost, event: &mut ServerChatEvent<'_>) -> Flow {
+        if let Some(result) = services::chat(host, event) {
+            return result;
+        }
         let answer = match event.raw_text {
+            "filter_wasm" => part_kinds::filter(host).to_string(),
             "chemical" => {
                 let handler = host
                     .level("minecraft:overworld")
@@ -96,6 +110,8 @@ impl Hooks for Mod {
                     }
                 }
             }
+            "pulse" => mod_hooks::pulse(host),
+            "registries" => registries::reply(host),
             "temperature" => format!("temperature={}", *TEMPERATURE.lock().unwrap()),
             _ => return Flow::Continue,
         };

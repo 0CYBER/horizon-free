@@ -27,6 +27,7 @@ pub(crate) struct Installed {
     pub(crate) entity_tick_each: Vec<Option<Box<str>>>,
     pub(crate) biome_modifiers: Vec<BiomeModifierDeclaration>,
     pub(crate) biome_regions: Vec<BiomeRegionDeclaration>,
+    pub(crate) mod_registries: HashMap<String, horizon_mod_runtime::registry_keys::Names>,
     pub(crate) datapack_registries:
         Vec<crate::world::datapack_registry::DatapackRegistryDeclaration>,
     pub(crate) registry_keys: horizon_mod_runtime::registry_keys::Requests,
@@ -41,6 +42,7 @@ pub(crate) struct Installed {
     pub(crate) particles: OnceLock<horizon_mod_runtime::registry_keys::Particles>,
     /// The ticket controllers the mods registered; a [`TicketController`]'s slot indexes it.
     pub(crate) controllers: Vec<ControllerInfo>,
+    pub(crate) mod_hooks: HashMap<&'static str, ModHookRoute>,
     pub(crate) arm_poses: Vec<crate::client::arm_pose::PoseInfo>,
     pub(crate) structure_types: Vec<crate::world::structure_type::StructureTypeInfo>,
     pub(crate) structure_candidates: Vec<crate::world::structure_candidate::StructureCandidateInfo>,
