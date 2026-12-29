@@ -284,8 +284,10 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
             selection,
             biome_key,
             float_atomics: false,
+            held_light: false,
         };
         let mut want = rust.clone();
+        want.drain(Frame::HELD_LIGHT_FIELDS);
         want.drain(Frame::FLOAT_ATOMICS_FIELDS);
         let left = |range: std::ops::Range<usize>, on: bool| (!on).then_some(range);
         for range in [
@@ -364,6 +366,23 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
             }
         };
         assert_eq!(span, end, "{keys}");
+    }
+}
+
+#[test]
+fn hand_light_fills_the_last_eight_bytes_even_without_the_biome_or_atomics() {
+    for biome_key in [false, true] {
+        for float_atomics in [false, true] {
+            let optional = OptionalFrameFields {
+                biome_key,
+                float_atomics,
+                held_light: true,
+                ..Default::default()
+            };
+            let (fields, span) = frame_layout(false, false, false, false, false, false, optional);
+            assert_eq!(fields.last(), Some(&("held_light".to_owned(), 1368)));
+            assert_eq!(span, 1376);
+        }
     }
 }
 

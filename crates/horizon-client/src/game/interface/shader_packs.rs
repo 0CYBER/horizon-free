@@ -1130,6 +1130,19 @@ impl Game<'_> {
             .map(|c| c.biome(at.x, at.y, at.z));
         let (held_items, held_light) = self.held_for_pack();
         let held_item = self.held_material_for_pack();
+        let native_held_light = if self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.native_pack_name().is_some())
+        {
+            let lum = self.luminance();
+            [self.selected, super::shield::OFFHAND_SLOT].map(|slot| {
+                self.stack_in(slot)
+                    .map_or(0, |s| u32::from(lum.of(&s.item)))
+            })
+        } else {
+            [0; 2]
+        };
         let bolts = self.bolt_instances(camera);
         let status = self.pack_player_status();
         let (end_flash, end_flash_direction) = self.end_flash_for_pack(partial);
@@ -1203,6 +1216,7 @@ impl Game<'_> {
             mood: self.ambience.moodiness,
             boss_battle: self.boss_overlay.boss_battle(),
             held_item,
+            native_held_light,
             lightning_bolt_position: horizon_client::gfx::pack_uniforms::lightning_bolt_position(
                 camera, &bolts,
             ),

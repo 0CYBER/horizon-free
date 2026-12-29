@@ -132,6 +132,8 @@ pub struct PackInputs {
     /// for a Horizon pack's `frame.held_item`; 0 where a hand is empty or no entry names its
     /// item.
     pub held_item: [u32; 2],
+    /// Native hand order, independent of classic pack IDs and oldHandLight.
+    pub native_held_light: [u32; 2],
     /// `lightningBoltPosition`: the last bolt drawn this frame, camera-relative,
     /// with `w` 1, or all zero when none was drawn (see [`lightning_bolt_position`]).
     pub lightning_bolt_position: [f32; 4],

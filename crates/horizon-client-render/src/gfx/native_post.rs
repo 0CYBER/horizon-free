@@ -2649,7 +2649,7 @@ pub fn frame_inputs(
         selected_block_padding: [0; 3],
         biome_key: pack.biome_key,
         has_float_atomics: 0,
-        float_atomics_padding: [0; 2],
+        held_light: pack.native_held_light,
     }
 }
 
@@ -3218,9 +3218,11 @@ file = "selection.wgsl"
     fn held_item_frame_inputs_copy_the_hands_material_ids() {
         let hud = crate::hud::HudBatch::scratch([4, 4]);
         let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        frame.pack.native_held_light = [0, 14];
         frame.pack.held_item = [12, 0];
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.held_item, [12, 0]);
+        assert_eq!(inputs.held_light, [0, 14]);
         frame.pack.held_item = [0, 65535];
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.held_item, [0, 65535]);

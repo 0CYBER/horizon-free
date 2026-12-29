@@ -1070,6 +1070,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `selected_block_material` | `u32` | 1344 | The pack's material ID for the selected block's particle sprite, or 0 if unassigned or no block is selected. |
 | `biome_key` | `u32` | 1360 | The pack's key for the biome at the camera (`[[biomes]]`): the `key` of the first entry naming that biome, 0 when none matches or the camera's chunk isn't loaded. Only a pack with `[[biomes]]` has this field. |
 | `has_float_atomics` | `u32` | 1364 | 1 where the GPU adds to an `atomic<f32>` buffer in one instruction (Vulkan and Metal, where the GPU has it), 0 where `<name>_add` is a compare-and-swap loop, slow where many invocations add to one element. Only a pack with an `atomic<f32>` buffer has this field. |
+| `held_light` | `vec2<u32>` | 1368 | Light levels of the main-hand (x) and off-hand (y) items, 0..15. Empty hands and unlit items give 0. Independent of dynamic lights and material mappings. Only a pack whose files name `held_light` has this field. |
 
 ## Anti-aliasing
 

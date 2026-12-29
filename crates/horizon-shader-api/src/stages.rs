@@ -3000,6 +3000,7 @@ pub(crate) fn compose_traced(
             ],
         ),
         held_item: files_name(pack, &["held_item"]),
+        held_light: files_name(pack, &["held_light"]),
         selection: files_name(pack, &["selected_block", "selected_block_material"]),
         biome_key: !pack.manifest.biomes.is_empty(),
         float_atomics: (m.kept.resources.iter()).any(crate::kept::Resource::is_float_atomic),

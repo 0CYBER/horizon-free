@@ -450,6 +450,16 @@ fn naming_either_dynamic_light_field_declares_both() {
 }
 
 #[test]
+fn held_light_does_not_require_item_ids_or_dynamic_lights() {
+    let manifest = post_manifest("hands", "Hands");
+    let post = "fn post(i: PostInput) -> vec4f { return vec4f(vec2f(frame.held_light), 0., 1.); }";
+    let composed = compose_post(&manifest, post);
+    assert!(composed.contains("held_light: vec2<u32>"));
+    assert!(!composed.contains("held_item: vec2<u32>"));
+    assert!(!composed.contains("dynamic_light_count: u32"));
+}
+
+#[test]
 fn naming_held_item_exposes_the_field() {
     let manifest = post_manifest("held_item", "Held item");
     let post = "fn post(input: PostInput) -> vec4<f32> { return input.color * vec4<f32>(vec2<f32>(frame.held_item), 0.0, 1.0); }";
