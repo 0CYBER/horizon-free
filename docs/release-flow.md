@@ -849,9 +849,18 @@ commit's `git archive`, signed with the builds in `SHA256SUMS`; and `nightly.py 
 `nightly-source/<date>-<short>`. That tag is never pruned, unlike the `nightly/build-*` branch (7 days), because native mods pin a Nightly's commit and the launcher downloads that
 commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)).
 
-### Published native mod compatibility
+### Published mod reports
 
-See also the [pre-publication catalog check](nightly-mod-check.md) and its proposed Nightly call site.
+On main, a two-minute Blacksmith job records the selected build while the Nightly builds.
+No job depends on this handoff. After the real Nightly workflow succeeds, a separate
+[Published mod report](https://github.com/horizon-rust/horizon/actions/workflows/nightly-mod-report.yml)
+compares all current packages, including Wasm, against the new and previous Nightlies. Find it
+by the Nightly run number. The comparison cannot hold publication or the next release decision.
+Dry runs and unchanged builds skip the comparison. See [catalog results and retries](nightly-mod-check.md)
+for how to interpret failures, uncertain results and excluded game patches. Review two real
+reports before proposing a release gate.
+
+### Published native mod compatibility
 
 Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After a live
 publish, a two-core Blacksmith job checks the signed releases list about every five minutes for up to an

@@ -786,6 +786,41 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertIn("needs.pick.outputs.dry_run == 'true' || needs.mod-list.outputs.ready == 'true'",
                       jobs["mod-compatibility"]["if"])
 
+    def test_catalog_report_cannot_hold_this_or_the_next_nightly(self):
+        jobs = yaml.safe_load(self.build)["jobs"]
+        handoff = jobs["mod-catalog"]
+        self.assertEqual(handoff["needs"], "pick")
+        self.assertEqual(handoff["if"], "github.repository == 'horizon-rust/horizon' && "
+                                        "needs.pick.outputs.dry_run == 'false'")
+        self.assertTrue(handoff["continue-on-error"])
+        self.assertEqual(handoff["permissions"], {"contents": "read"})
+        for job in jobs.values():
+            self.assertNotIn("mod-catalog", job.get("needs", []))
+        report = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())
+        self.assertEqual(report[True]["workflow_run"], dict(workflows=["nightly build"], branches=["main"],
+                                                           types=["completed"]))
+        self.assertNotIn("concurrency", report)
+        self.assertEqual(report["jobs"]["catalog"]["uses"], "./.github/workflows/mod-catalog.yml")
+        self.assertNotIn("secrets", report["jobs"]["catalog"])
+
+    def test_catalog_request_round_trip_for_builds_and_reruns(self):
+        send = yaml.safe_load(self.build)["jobs"]["mod-catalog"]["steps"][0]["run"]
+        receive = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())["jobs"]["request"]
+        read = next(step["run"] for step in receive["steps"] if step.get("id") == "read")
+        version = "nightly-2026-12-29-abcdef0"
+        sha = "abcdef0" + "1" * 33
+        for build, attempt in [("true", "1"), ("true", "2"), ("false", "2")]:
+            with self.subTest(build=build, attempt=attempt), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "output"
+                output.touch()
+                env = dict(os.environ, GITHUB_RUN_NUMBER="123", GITHUB_RUN_ATTEMPT=attempt,
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(Path(folder) / "summary"),
+                           GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="horizon-rust/horizon",
+                           BUILD=build, VERSION=version, SHA=sha)
+                for script in [send, read]:
+                    subprocess.run(["bash", "-ec", script], cwd=folder, env=env, check=True)
+                self.assertEqual(output.read_text(), f"candidate={version}\ncommit={sha}\n" if build == "true" else "")
+
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
         runs = [
             {"displayTitle": "nightly build (real) on 2640-1795140000 (request 2640-1795140000)", "url": "u/base"},
@@ -1278,7 +1313,7 @@ class OffMainDryRunTests(unittest.TestCase):
         cleanup = jobs["dry-run-cleanup"]
         self.assertEqual(cleanup["if"], "always() && needs.pick.outputs.dry_run == 'true' && "
                                         "needs.pick.outputs.pushed != ''")
-        self.assertEqual(set(cleanup["needs"]), set(jobs) - {"dry-run-cleanup"})
+        self.assertEqual(set(cleanup["needs"]), set(jobs) - {"dry-run-cleanup", "mod-catalog"})
         self.assertEqual(cleanup["permissions"], {"contents": "write"})
         self.assertEqual(pick["outputs"]["pushed"], "${{ steps.pick.outputs.pushed }}")
         (clean,) = cleanup["steps"]

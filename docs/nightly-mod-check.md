@@ -1,51 +1,44 @@
 # Checking a Nightly against the published catalog
 
-The reusable [catalog check](../.github/workflows/mod-catalog.yml) runs on Blacksmith with
-`contents: read`, no inherited secrets and no publishing step. The Nightly caller still needs to opt in.
+## Where to find the report
 
-## Where to call it
+Open [Published mod report](https://github.com/horizon-rust/horizon/actions/workflows/nightly-mod-report.yml)
+and match the Nightly run number. The report is advisory. It starts after a successful real
+Nightly workflow on main, including the existing native comparison. Publication and the next
+Nightly do not wait for the catalog comparison. Dry runs use throwaway signatures and skip it.
+An unchanged selection needs no comparison. Forced builds of the same commit reuse one result.
 
-In `nightly-build.yml`, add this job alongside `mod-list`, after the previous Nightly has been captured,
-the SDK published and the candidate signed. The signed SDK and game index can be staged before moving
-the Nightly release. Waiting for the new public releases list here would deadlock publication.
+The [Nightly job](../.github/workflows/nightly-build.yml) saves the selection in
+`mod-catalog-request` alongside the build. No other job depends on it. The release train checks
+whether the entire Nightly workflow is still active, so the [report](../.github/workflows/nightly-mod-report.yml)
+calls the [catalog worker](../.github/workflows/mod-catalog.yml) in a separate run. All new jobs
+use Blacksmith. The worker has 110 minutes, read-only access to contents and Actions, and no
+inherited secrets. The Nightly handoff only needs read access to contents.
 
-```yaml
-  mod-catalog:
-    needs: [pick, build, sdk-index, sign, mod-baseline]
-    if: >-
-      !cancelled() && needs.pick.result == 'success' && needs.build.result == 'success' &&
-      needs.sdk-index.result == 'success' && needs.sign.result == 'success' &&
-      needs.pick.outputs.dry_run != 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/mod-catalog.yml
-    with:
-      candidate: nightly-${{ needs.pick.outputs.date }}-${{ needs.pick.outputs.short }}
-      commit: ${{ needs.pick.outputs.sha }}
-```
+The summary compares the **same current packages** with both builds. “Worked” and “failed” use
+a real baseline attempt after a repeated failure, or the same commit's result. “Static match”
+means only the prior SDK's records matched. “Not certain” includes missing evidence, and patches
+are skipped on both sides. The `published-mod-results` artifact keeps all package hashes,
+attempts and diagnostics for 14 days. Package code may influence its own diagnostics.
 
-**Report only until a signed pair has completed successfully.** Initially leave `publish`
-unchanged. Check that the job staged the expected SDKs and confirmed the flagged packages.
-On a full rerun the snapshot job is skipped. Download the original `mod-baseline-index`
-artifact by name from the same run, independent of the skipped job's outputs. Never take
-a new snapshot after the public pointer might have moved. A forced rebuild of the same
-commit still gets a report and cannot introduce a regression against itself.
+**No complete published mod report** means the comparison could not finish. Check the failed job
+and rerun the report while the source artifacts are available (three days). The source run ID
+selects the original `mod-baseline-index`, `sdk-index`, `signature` and `wasm-std`. Even a full
+Nightly rerun skips baseline capture. Never replace that snapshot with the current public tag.
 
-**After that first run**, add `mod-catalog` to `publish.needs` and explicitly require
-`(needs.pick.outputs.dry_run == 'true' || needs.mod-catalog.result == 'success')` in its existing
-`if`. Keep dry runs advisory.
-Retire the duplicate post-publication builds on live runs.
+## Later, after two real reports
 
-* Hold a real promotion for a regression. The same package and required dependencies must build or
-  load on the baseline and fail twice on the candidate. A single intervening squash PR is named when
-  the history establishes one. The job reports an older failure separately.
-* Hold when there is no overall result, including a missing or expired baseline artifact.
-  Inspect the failed step and retry with the same baseline. An infrastructure failure says nothing
-  about a particular mod.
-* Report only static mismatches, unresolved or unavailable packages, timeouts, failures that do not
-  repeat, failures with an unknown or failing baseline and game patches. Read the
-  `published-mod-results` artifact for all rows, package hashes, attempts and diagnostics. Package
-  code may influence its own diagnostics. Inspect them before attributing a break.
+Check the signed SDKs, coverage and confirmed failures on both runs first. A release gate would
+require a separate change to `nightly-build.yml`. Replace the handoff with the reusable check
+after `pick`, `build`, `sdk-index`, `sign` and `mod-baseline`. Allow a skipped baseline job on
+reruns and use its original artifact. Do not wait for publication or a new signed releases list.
+Give the check an explicit regression output, add it to `publish.needs` and keep all existing
+publication conditions. One manual boolean input, off by default, could bypass only this new
+hold for an urgent release. Keep dry runs outside the gate.
+
+Hold only when the exact same installation worked on the last Nightly and fails twice on the
+candidate. A failure on both builds, warnings, inconclusive attempts and game patches do not hold.
+Keep an explicit warning for crashes or missing results. Never infer a regression from a job failure.
 
 ## What was checked
 

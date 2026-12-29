@@ -304,6 +304,35 @@ jobs:
           path: dist/ephemeral.pub
           retention-days: 3
 
+  # Only send the selection. Running the comparison here would keep the next Nightly queued.
+  mod-catalog:
+    name: Request published mod report
+    needs: pick
+    if: github.repository == 'horizon-rust/horizon' && needs.pick.outputs.dry_run == 'false'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - env:
+          BUILD: ${{ needs.pick.outputs.build }}
+          VERSION: nightly-${{ needs.pick.outputs.date }}-${{ needs.pick.outputs.short }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: |
+          echo "$BUILD $VERSION $SHA" > request.txt
+          if [[ "$BUILD" == true ]]; then
+            reports="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/nightly-mod-report.yml"
+            echo "[Published mod reports]($reports) run separately after publication. Look for Nightly #$GITHUB_RUN_NUMBER." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mod-catalog-request
+          path: request.txt
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
+
   mod-baseline:
     name: Save previous Nightly index
     needs: pick

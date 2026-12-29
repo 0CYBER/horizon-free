@@ -1,5 +1,7 @@
 import argparse
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -76,6 +78,31 @@ class CatalogTests(unittest.TestCase):
             self.assertIn("different native SDK", rows["stale"]["reason"])
             self.assertIn("unreadable", rows["damaged"]["reason"])
             self.assertEqual(rows["clean"]["status"], "fits")
+
+    def test_report_shows_previous_outcome_for_the_same_package_and_labels_static_evidence(self):
+        rows = [dict(id=name, status=status, kind="native", reason="<detail>", sha256=name, attempts=[])
+                for name, status in [("new", "breaks"), ("old", "breaks"), ("legacy", "uncertain"),
+                                     ("patch", "patch"), ("unknown", "breaks"), ("static", "uncertain")]]
+        before = dict(commit="a" * 40, registry_sha256="b" * 64, results=[
+            dict(row, status="fits") if row["id"] in ("new", "old", "unknown", "static") else dict(row)
+            for row in rows])
+        for row, outcome in zip(rows, ["built", "failed"]):
+            row["attempts"] = [dict(commit=before["commit"], status=outcome)]
+        report = dict(commit="c" * 40, baseline=before["commit"], registry_sha256=before["registry_sha256"],
+                      seconds=1, results=rows)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            confirm_catalog.add_baseline(report, before)
+            catalog.summary(report)
+        lines = output.getvalue().splitlines()
+        for name, previous in [("new", "worked"), ("old", "failed"), ("unknown", "not certain"),
+                               ("legacy", "not certain"), ("patch", "skipped"), ("static", "static match")]:
+            line = next(line for line in lines if line.startswith(name + " "))
+            self.assertIn("last Nightly: " + previous, line)
+            self.assertIn("&lt;detail&gt;", line)
+        before["results"][0]["sha256"] = "different"
+        with self.assertRaises(compat.AuditError):
+            confirm_catalog.add_baseline(report, before)
 
     def test_forced_rebuild_cannot_regress_against_itself(self):
         same = compat.Nightly("same", "a" * 40, "26.4.1")

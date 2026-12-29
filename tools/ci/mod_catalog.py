@@ -290,19 +290,24 @@ def summary(report):
     counts = Counter(row["status"] for row in rows)
     print(f"## {len(rows)} published mods at {report['commit'][:10]}")
     print(f"Static scan in {report['seconds']:.3f} s. Registry {report['registry_sha256'][:12]}.\n")
+    if report.get("baseline"):
+        print(f"Last Nightly `{report['baseline'][:10]}`. Static matches have no build or load proof.\n")
     if report.get("regressions"):
         print("**New repeat failures** " + ", ".join(report["regressions"]) + "\n")
     print(" · ".join(f"{counts[key]} {label}" for key, label in [
         ("works", "built or loaded"), ("fits", "static matches"), ("breaks", "breaks"),
         ("uncertain", "uncertain"), ("patch", "game patches excluded")]))
-    for status in ("breaks", "uncertain", "works", "fits", "patch"):
+    for status, title in [("breaks", "Broken"), ("uncertain", "Not certain"),
+                          ("patch", "Skipped — patches game code"), ("works", "Built or loaded"),
+                          ("fits", "Static matches")]:
         group = [r for r in rows if r["status"] == status]
         if not group:
             continue
-        print(f"\n<details{' open' if status == 'breaks' else ''}><summary>{status} ({len(group)})</summary>\n<pre>")
+        print(f"\n<details{' open' if status == 'breaks' else ''}><summary>{title} ({len(group)})</summary>\n<pre>")
         for row in group:
             reason = compat.safe_text(row["reason"].replace("\n", " ")[:200])
-            print(f"{row['id']} ({row['kind']})  {reason}")
+            previous = f"  last Nightly: {row['previous']}  " if "previous" in row else "  "
+            print(f"{row['id']} ({row['kind']}){previous}{reason}")
         print("</pre>\n</details>")
 
 

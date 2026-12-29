@@ -20,8 +20,7 @@ for side in ("baseline", "candidate"):
         if hashlib.sha256(data).hexdigest() != index["assets"][name]["sha256"]:
             raise compat.AuditError(f"{side}: wrong SDK {name}")
     (root / f"{side}.sha").write_text(nightly.commit)
-    if side == "candidate":
-        (root / "api").write_text(index["content_api"])
+    (root / f"{side}.api").write_text(index["content_api"])
 launcher = compat.Launcher(Path("launcher/target/release/horizon-launcher").resolve(), root,
                            mirror, 120, time.monotonic() + 180)
 compat.Nightly.read(mirror, (root / "baseline").read_text().strip()).stage(launcher.home)
@@ -32,9 +31,21 @@ if code:
 (root / "index.json").write_bytes(compat.registry_snapshot(home))
 PY
 base=$(cat "$root/baseline.sha")
-head=$(cat "$root/candidate.sha")
-python3 -m tools.ci.mod_catalog --index "$root/index.json" --commit "$head" \
-    --content-api "$(cat "$root/api")" --tool target/release/examples/catalog_fit \
-    --cache "$root/cache" --packages "$root/packages" --base "$root/mirror/sdk-$base/surface.json" \
-    --surface "$root/mirror/sdk-$head/surface.json" --calls "$root/mirror/sdk-$head/calls.json" \
-    --out "$root/scan.json" > "$root/scan.md"
+scan() {
+    local side=$1 output=$2 sha
+    shift 2
+    sha=$(cat "$root/$side.sha")
+    python3 -m tools.ci.mod_catalog --index "$root/index.json" --commit "$sha" \
+        --content-api "$(cat "$root/$side.api")" --tool target/release/examples/catalog_fit \
+        --cache "$root/cache" --packages "$root/packages" --base "$root/mirror/sdk-$base/surface.json" \
+        --surface "$root/mirror/sdk-$sha/surface.json" --calls "$root/mirror/sdk-$sha/calls.json" \
+        --out "$root/$output.json" "$@" > /dev/null
+}
+scan candidate scan
+# Reuse the frozen package set and cached tables for the previous SDK. A name
+# scan without a prior change list remains uncertain.
+if cmp -s "$root/candidate.sha" "$root/baseline.sha"; then
+    cp "$root/scan.json" "$root/previous.json"
+else
+    scan baseline previous --offline
+fi

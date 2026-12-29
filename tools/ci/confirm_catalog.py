@@ -124,8 +124,30 @@ def run(report, packages, worker, baseline, candidate, jobs):
                 by_id[name]["reason"] = f"#{match[1]} " + by_id[name]["reason"]
 
 
+def add_baseline(report, before):
+    """Match identical published files. Prefer real baseline attempts over static evidence."""
+    rows = report["results"]
+    if (before["registry_sha256"] != report["registry_sha256"] or before["commit"] != report["baseline"]
+            or len(before["results"]) != len(rows)):
+        raise compat.AuditError("different baseline scan inputs")
+    for row, old in zip(rows, before["results"]):
+        if (row["id"], row["sha256"]) != (old["id"], old["sha256"]):
+            raise compat.AuditError("baseline package pins changed")
+        if row["status"] == "patch":
+            previous = "skipped"
+        elif report["commit"] == before["commit"]:
+            previous = {"breaks": "failed", "works": "worked", "fits": "static match"}.get(row["status"])
+        elif row["status"] == "breaks":
+            previous = next(({"built": "worked", "failed": "failed"}.get(attempt["status"])
+                             for attempt in row["attempts"] if attempt["commit"] == before["commit"]), None)
+        else:
+            previous = "static match" if old["status"] == "fits" else None
+        row["previous"] = previous or "not certain"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=6)
     args = parser.parse_args()
@@ -146,9 +168,10 @@ def main():
         raise compat.AuditError("catalog package pins changed")
     worker = compat.DockerProbes("nightly-mod-worker", mirror, 240, time.monotonic() + 3600)
     run(report, root / "packages", worker, baseline, candidate, args.jobs)
+    add_baseline(report, json.loads((root / "previous.json").read_bytes()))
     (root / "result.json").write_text(json.dumps(report, indent=2))
     catalog.summary(report)
-    return int(bool(report["regressions"]))
+    return int(not args.report_only and bool(report["regressions"]))
 
 
 if __name__ == "__main__":
