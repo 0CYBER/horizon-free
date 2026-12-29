@@ -1,0 +1,2 @@
+# Reading the language of connected players during nested turns needs a running game.
+horizon-client game::native_guest_turn_tests::player_locale_follows_the_clients_latest_information lib daily resources

@@ -97,6 +97,12 @@ permission and address reads work for connected players whose bodies are displac
 by another player's turn; stale handles are refused. Entity and living handles
 provide world-state reads, which require a resolvable body.
 
+`player.locale(host)` reads the latest language code the player sent, such as `de_de`.
+A help menu can use it to pick a translation when the menu opens, even if the mod missed
+`client_information_updated` at login. Match the code against the languages the mod supports
+and fall back to a default for an unknown code. A stale handle, an unavailable player or a
+player without a client (such as a fake player) gives `None`.
+
 `player.level(host)` returns the authoritative `LevelRef`;
 `player.dimension(host)` returns its dimension `Identifier`, including registered
 custom dimensions. Both accept `&dyn Host`. On a server they identify the player's

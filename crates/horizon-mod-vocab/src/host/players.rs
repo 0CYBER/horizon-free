@@ -938,6 +938,12 @@ pub trait PlayersBackend {
     #[access(WorldOnly)]
     fn player_text_filtering(&self, player: PlayerRef) -> Option<bool>;
     /// Side: server.
+    /// The connected player's latest language code from `ClientInformation.language`,
+    /// such as `en_us`. The client supplies this string. None for a stale or unavailable
+    /// player or one without a client, including a fake player.
+    #[access(WorldOnly)]
+    fn player_locale(&self, player: PlayerRef) -> Option<String>;
+    /// Side: server.
     /// Whether `player_set_sleep_ignored` left the player out of the night's sleep count. False
     /// for a player never ignored. None for a stale handle or a player who isn't online.
     #[access(WorldOnly)]

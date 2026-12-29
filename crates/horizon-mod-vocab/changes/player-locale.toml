@@ -1,0 +1,2 @@
+ids = ["handle:PlayerRef::locale"]
+why = "A server mod opening a translated menu can read the player's current language even if it missed the login event."

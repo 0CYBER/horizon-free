@@ -1676,6 +1676,9 @@ impl Game<'_> {
         }
         (self.native_acting_player() == Some(player)).then_some(false)
     }
+    pub(super) fn player_locale(&self, player: PlayerRef) -> Option<String> {
+        Some(self.online_player_record(player)?.info.language.clone())
+    }
     /// `ServerPlayer.getRespawnConfig`: the player's respawn point as the
     /// game keeps it (the guest's record, or the acting player's in place),
     /// `Some(None)` when they have none. None for a stale or unavailable

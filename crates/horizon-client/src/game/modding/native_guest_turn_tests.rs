@@ -300,6 +300,36 @@ fn level_event_excludes_its_source_even_during_another_guests_turn() {
     });
 }
 
+/// Each connected player keeps their own language across nested turns and settings changes.
+#[test]
+#[ignore = "daily"]
+fn player_locale_follows_the_clients_latest_information() {
+    with_guests(|game| {
+        let (a, b) = (game.player(12).unwrap(), game.player(13).unwrap());
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.info.language = "de_de".into();
+        });
+        game.as_guest(12, |game| {
+            game.as_guest(13, |game| {
+                assert_eq!(a.locale(game).as_deref(), Some("de_de"));
+                assert_eq!(b.locale(game).as_deref(), Some("en_us"));
+            })
+            .expect("enter the nested guest turn");
+        })
+        .expect("enter the first guest turn");
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.info.language = "pt_br".into();
+        });
+        assert_eq!(a.locale(game).as_deref(), Some("pt_br"));
+        let stale = mod_api::__private::game::player_ref(a.entity(), 999);
+        assert_eq!(stale.locale(game), None);
+        game.next_entity = 100;
+        let level = game.level(game.dim.id()).unwrap();
+        let fake = game.fake_player(level, 1234, "machine").unwrap();
+        assert_eq!(fake.locale(game), None);
+    });
+}
+
 /// Before arismoko/horizon#228, the host was absent during a guest turn and B and the
 /// online list were invisible to native handles.
 #[test]
