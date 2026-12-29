@@ -5,73 +5,14 @@ compound with the block palette (`Palette` or `Blocks.Palette`: state string -> 
 unsigned LEB128 varints in x-fastest order (`index = x + z * Width + y * Width * Length`), and the block
 entities with their position relative to the schematic's minimum corner.
 """
-import gzip
-import struct
-
 try:
-    from .modified_utf8 import decode_mutf8
+    from . import anvil_dump
 except ImportError:
-    from modified_utf8 import decode_mutf8
+    import anvil_dump
 
 
 def _nbt(data):
-    pos = 0
-
-    def take(n):
-        nonlocal pos
-        chunk = data[pos:pos + n]
-        if len(chunk) != n:
-            raise ValueError('truncated NBT')
-        pos += n
-        return chunk
-
-    def payload(kind):
-        if kind == 1:
-            return struct.unpack('>b', take(1))[0]
-        if kind == 2:
-            return struct.unpack('>h', take(2))[0]
-        if kind == 3:
-            return struct.unpack('>i', take(4))[0]
-        if kind == 4:
-            return struct.unpack('>q', take(8))[0]
-        if kind == 5:
-            return struct.unpack('>f', take(4))[0]
-        if kind == 6:
-            return struct.unpack('>d', take(8))[0]
-        if kind == 7:
-            return take(struct.unpack('>i', take(4))[0])
-        if kind == 8:
-            raw = take(struct.unpack('>H', take(2))[0])
-            # Java NBT uses modified UTF-8. Older schematic writers (e.g. WorldEdit's
-            # JNBT writer) used ordinary UTF-8, including four-byte code points.
-            # Accept either losslessly; never substitute characters in saved data.
-            try:
-                return decode_mutf8(raw)
-            except ValueError:
-                return raw.decode('utf-8')
-        if kind == 9:
-            inner, count = struct.unpack('>bi', take(5))
-            return [payload(inner) for _ in range(max(count, 0))]
-        if kind == 10:
-            out = {}
-            while True:
-                inner = take(1)[0]
-                if inner == 0:
-                    return out
-                name = payload(8)
-                out[name] = payload(inner)
-        if kind == 11:
-            count = struct.unpack('>i', take(4))[0]
-            return list(struct.unpack(f'>{count}i', take(4 * count)))
-        if kind == 12:
-            count = struct.unpack('>i', take(4))[0]
-            return list(struct.unpack(f'>{count}q', take(8 * count)))
-        raise ValueError(f'unknown NBT tag {kind}')
-
-    if take(1)[0] != 10:
-        raise ValueError('NBT root is not a compound')
-    payload(8)
-    return payload(10)
+    return anvil_dump.read_named(data, schematic=True)
 
 
 def _varints(raw, count):
@@ -87,6 +28,8 @@ def _varints(raw, count):
             continue
         if value > 0xFFFFFFFF:
             raise ValueError('overlong varint')
+        if len(out) >= count:
+            raise ValueError(f'too many block indices for {count} cells')
         out.append(value)
         value, shift, used = 0, 0, 0
     if used:
@@ -105,10 +48,29 @@ def parse_state(text):
     return name, props
 
 
+def read_bytes(path):
+    """The bounded NBT bytes, also used to recover typed block entities in redstone_diff."""
+    with path.open('rb') as stream:
+        if stream.peek(2)[:2] != b'\x1f\x8b':
+            raise ValueError('a .schem is gzipped NBT, and this file is not gzipped')
+        return anvil_dump.read_payload(stream, 1)
+
+
 def read(path):
-    """The schematic at `path`: size, data version, cells [(x, y, z, state string)] without air, block entities,
-    entities (as saved)."""
-    root = _nbt(gzip.decompress(path.read_bytes()))
+    return parse(read_bytes(path))
+
+
+def parse(data):
+    """Read size, data version, cells [(x, y, z, state string)] without air, block entities,
+    and entities (as saved) from a decompressed schematic."""
+    root = _nbt(data)
+    try:
+        return _blocks(root)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f'invalid schematic field or palette index: {exc}') from exc
+
+
+def _blocks(root):
     if 'Schematic' in root and isinstance(root['Schematic'], dict):
         root = root['Schematic']
     version = root.get('Version', 1)

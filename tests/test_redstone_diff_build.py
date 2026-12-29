@@ -59,7 +59,7 @@ def structure():
     return gzip.compress(root)
 
 
-def schem(entities=0, version=None, chest_tags=b''):
+def schem(entities=0, version=None, chest_tags=b'', root_name=''):
     """A Sponge v2 schematic, 2x1x1: a lever on the floor east of a chest holding one item."""
     palette = compound(tag(3, 'minecraft:air', struct.pack('>i', 0)), tag(3, 'minecraft:chest[facing=north,type=single,waterlogged=false]', struct.pack('>i', 1)),
                        tag(3, 'minecraft:lever[face=floor,facing=north,powered=false]', struct.pack('>i', 2)))
@@ -67,7 +67,7 @@ def schem(entities=0, version=None, chest_tags=b''):
     chest = compound(tag(11, 'Pos', struct.pack('>iiii', 3, 0, 0, 0)), tag(8, 'Id', string('minecraft:chest')),
                      tag(9, 'Items', compounds([item])), chest_tags)
     version = rd.data_version() if version is None else version
-    root = tag(10, '', compound(tag(3, 'Version', struct.pack('>i', 2)), tag(3, 'DataVersion', struct.pack('>i', version)),
+    root = tag(10, root_name, compound(tag(3, 'Version', struct.pack('>i', 2)), tag(3, 'DataVersion', struct.pack('>i', version)),
                                 tag(2, 'Width', struct.pack('>h', 2)),
                                 tag(2, 'Height', struct.pack('>h', 1)), tag(2, 'Length', struct.pack('>h', 1)),
                                 tag(10, 'Palette', palette), tag(7, 'BlockData', struct.pack('>i', 2) + bytes([1, 2])),
@@ -167,6 +167,16 @@ class BuildFileTests(unittest.TestCase):
         self.assertEqual(rd.structure_cells(self.dir / 'typed.schem')[(0, 0, 0)][1],
                          '{"Items":[{"id":"minecraft:stone","Slot":0b,"count":1}],"LootTableSeed":9L,'
                          '"custom":{"ids":[I;1,2],"big":[L;5],"raw":[B;-56],"short":7s}}')
+
+    def test_a_legacy_schematic_keeps_four_byte_utf8_in_typed_block_entities(self):
+        # Older schematic writers stored supplementary characters as four-byte UTF-8.
+        cat = '\U0001f408'
+        chest = tag(8, cat, string('kitten ' + cat)) + tag(1, 'open', b'\x01')
+        path = self.dir / 'legacy.schem'
+        path.write_bytes(schem(chest_tags=chest, root_name=cat))
+        self.assertEqual(rd.structure_cells(path)[(0, 0, 0)][1],
+                         '{"Items":[{"id":"minecraft:stone","Slot":0b,"count":1}],'
+                         r'"\ud83d\udc08":"kitten \ud83d\udc08","open":1b}')
 
     def test_a_lever_state_after_a_command_is_read_from_the_click_not_predicted(self):
         # Saved off; the command turns it on. The saved state would call "off" already true and let "on" through.
