@@ -315,7 +315,8 @@ def install_runtime(pin, home):
         try:
             with os.fdopen(fd, 'wb') as out:
                 # mkstemp makes 0600; keep the modes a plain create gave.
-                os.fchmod(fd, 0o755 if entry.get('executable') else 0o644)
+                # Windows takes an open file here only from Python 3.13 on.
+                os.chmod(fd if os.chmod in os.supports_fd else partial, 0o755 if entry.get('executable') else 0o644)
                 digest = _fetch(raw['url'], _limit(raw), out.write)
             if digest != raw['sha1']:
                 raise SystemExit(f'{name}: checksum mismatch')

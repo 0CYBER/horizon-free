@@ -1114,8 +1114,12 @@ class VerifyGateTests(unittest.TestCase):
             daily = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "daily")
             self.assertIn("steps.daily.outputs.save == 'true'", job["steps"][daily + 1]["with"]["save-if"])
             for hour, save in (("03", "false"), ("04", "true"), ("05", "false")):
-                result = self.bash(f"GITHUB_OUTPUT=/dev/stdout; date() {{ echo {hour}; }}\n" + job["steps"][daily]["run"], {})
-                self.assertEqual(result.stdout, f"save={save}\n", result.stderr)
+                with tempfile.TemporaryDirectory() as folder:
+                    output = Path(folder) / "output"
+                    result = self.bash(f"date() {{ echo {hour}; }}\n" + job["steps"][daily]["run"],
+                                       {"GITHUB_OUTPUT": output.as_posix()})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"save={save}\n")
 
     def test_verify_requires_the_windows_cache_result_only_on_selected_pull_requests(self):
         for event in ("push", "merge_group", "workflow_dispatch"):

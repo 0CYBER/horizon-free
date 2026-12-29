@@ -9,6 +9,7 @@ import hashlib
 import importlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 with mock.patch.object(sys, 'path', [str(ROOT), *sys.path]):
     from tests.environment import patched_environment
+    from tests.symlinks import symlink_or_skip
 
 
 def _remove_imported_package_attributes(imported):
@@ -349,9 +351,13 @@ class SourcePublication(unittest.TestCase):
 
 class Downloads(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Resolved, as install_runtime resolves its home: Windows may give the short name (RUNNER~1).
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(mock.patch.object(datafix_worlds, 'LOCAL', self.root))
         self.calls = []
+
+    def needs_symlinks(self):
+        symlink_or_skip(self.root / 'link', self.root, target_is_directory=True)
 
     def urlopen(self, *bodies):
         queue = list(bodies)
@@ -434,6 +440,7 @@ class Downloads(unittest.TestCase):
         # Validation sees a plain directory; swapping it for a link out of the
         # runtime home before the file is created must be caught then, not
         # trusted from the earlier check.
+        self.needs_symlinks()
         outside = self.root / 'outside'
         outside.mkdir()
         planted = self.root / 'java/runtime.partial/a'
@@ -452,9 +459,11 @@ class Downloads(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)  # the manifest only: nothing fetched
         self.assertEqual(list(outside.iterdir()), [])
 
+    @unittest.skipIf(os.name == 'nt', 'Windows drops sub/.. by name, so this chain stays inside')
     def test_runtime_link_chain_cannot_walk_out_after_creation(self):
         # Each target looks confined before any link exists, but once sub -> .
         # is in place, sub/../escape resolves outside the runtime home.
+        self.needs_symlinks()
         files = {'sub': {'type': 'link', 'target': '.'},
                  'x': {'type': 'link', 'target': 'sub/../escape'}}
         with self.assertRaisesRegex(ValueError, 'escapes'):
@@ -492,13 +501,15 @@ class Downloads(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in home.iterdir()), ['a', 'a.partial'])
 
     def test_runtime_installs_files_and_inside_links(self):
+        self.needs_symlinks()
         home = self.runtime({
             'bin': {'type': 'directory'},
             'lib/java': self.file_entry(b'bin', executable=True),
             'bin/java': {'type': 'link', 'target': '../lib/java'},
         }, io.BytesIO(b'bin'))
         self.assertEqual((home / 'lib/java').read_bytes(), b'bin')
-        self.assertTrue((home / 'lib/java').stat().st_mode & 0o111)
+        if os.name != 'nt':  # Windows has no execute bit
+            self.assertTrue((home / 'lib/java').stat().st_mode & 0o111)
         self.assertEqual((home / 'bin/java').resolve(), (home / 'lib/java').resolve())
         self.assertTrue(all(kwargs == {'timeout': datafix_worlds.DOWNLOAD_TIMEOUT}
                             for _, kwargs in self.calls))

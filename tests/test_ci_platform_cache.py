@@ -79,7 +79,9 @@ class PlatformCacheWorkflowTests(unittest.TestCase):
         names = ("CARGO_HOME", "CARGO_INCREMENTAL", "CARGO_TERM_COLOR", "RUSTUP_TOOLCHAIN")
         base = {k: v for k, v in os.environ.items() if k not in names}
         with tempfile.TemporaryDirectory() as d:
-            home = Path(d).as_posix()
+            # Git's bash respells a home in the temporary folder (`/tmp/...`).
+            home = subprocess.check_output([workflow_bash(), "-c", 'printf %s "$HOME"'], text=True,
+                                           env={**base, "HOME": Path(d).as_posix()})
             defaults = {"CARGO_HOME": f"{home}/.cargo", "CARGO_INCREMENTAL": "0",
                         "CARGO_TERM_COLOR": "always"}
             expected = {**defaults, "RUSTUP_TOOLCHAIN": version}

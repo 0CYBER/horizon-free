@@ -471,7 +471,7 @@ class ApiBoundaryCheckTests(unittest.TestCase):
         files["external/api.rs"] = "pub fn clean() {}\n"
         found = self.check_crate(files)
         self.assertEqual([f.rule for f in found], ["engine-type"])
-        self.assertTrue(found[0].path.endswith("external/inline/api.rs"), found)
+        self.assertTrue(Path(found[0].path).as_posix().endswith("external/inline/api.rs"), found)
 
     def test_check_direct_path_attribute_resolves_from_the_declaring_file(self):
         leak = "pub fn f() -> serde_json::Value { todo!() }\n"
@@ -486,8 +486,9 @@ class ApiBoundaryCheckTests(unittest.TestCase):
             "src/extra.rs": clean,
         })
         self.assertEqual([f.rule for f in found], ["json-signature"])
-        self.assertTrue(found[0].path.endswith("/extra.rs"), found)
-        self.assertNotIn("/src/extra.rs", found[0].path)
+        path = Path(found[0].path).as_posix()
+        self.assertTrue(path.endswith("/extra.rs"), found)
+        self.assertNotIn("/src/extra.rs", path)
         # An inline module's own #[path] is likewise relative to the
         # declaring file's directory, and modules inside it resolve under
         # that directory; the clean decoy under src/ is not loaded.
@@ -499,8 +500,9 @@ class ApiBoundaryCheckTests(unittest.TestCase):
             "src/thread_files/tls.rs": clean,
         })
         self.assertEqual([f.rule for f in found], ["json-signature"])
-        self.assertTrue(found[0].path.endswith("/thread_files/tls.rs"), found)
-        self.assertNotIn("/src/thread_files/tls.rs", found[0].path)
+        path = Path(found[0].path).as_posix()
+        self.assertTrue(path.endswith("/thread_files/tls.rs"), found)
+        self.assertNotIn("/src/thread_files/tls.rs", path)
         # Ordinary children of src/api.rs still resolve under src/api/.
         found = self.check_crate({
             "src/lib.rs": "pub mod api;\n",
@@ -509,7 +511,7 @@ class ApiBoundaryCheckTests(unittest.TestCase):
             "src/child.rs": clean,
         })
         self.assertEqual([f.rule for f in found], ["json-signature"])
-        self.assertTrue(found[0].path.endswith("src/api/child.rs"), found)
+        self.assertTrue(Path(found[0].path).as_posix().endswith("src/api/child.rs"), found)
 
     def test_dependency_aliases_and_target_tables(self):
         with tempfile.TemporaryDirectory() as directory:

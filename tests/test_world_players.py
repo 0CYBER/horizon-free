@@ -31,7 +31,8 @@ class WorldPlayersTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.world = Path(self.tmp.name) / 'world'
+        # Resolved, as the tool resolves it: Windows may give the short name (RUNNER~1).
+        self.world = Path(self.tmp.name).resolve() / 'world'
         for sub in ('data', 'advancements', 'stats'):
             (self.world / 'players' / sub).mkdir(parents=True)
         self.players = []

@@ -677,7 +677,7 @@ class SyncTests(unittest.TestCase):
                 code, _, err = run("--translations", export, "--approved", root / "approved",
                                    "--lang", lang, "--review", review)
                 self.assertEqual(code, 1)
-                self.assertIn("crowdin/es_es.json", err)
+                self.assertIn(str(Path("crowdin/es_es.json")), err)
                 self.assertEqual((lang / "es_es.json").read_bytes(), before)
                 self.assertEqual(json.loads((review / "es_es.json").read_text(encoding="utf-8")),
                                  {"horizon.a": "Manzana"})

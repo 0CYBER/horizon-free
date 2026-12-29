@@ -301,14 +301,18 @@ class ScanSymbols(unittest.TestCase):
             (root / "a.java").write_text(
                 "class A { AnimalTameEvent e; }", encoding="utf-8")
             # A file with no read permission raises on read_text; the scanner
-            # must report it rather than silently dropping it.
-            bad = root / "b.java"
-            bad.write_text("class B { LivingEntity e; }", encoding="utf-8")
-            bad.chmod(0o000)
-            try:
+            # must report it rather than silently dropping it. Windows and
+            # root read a file whatever its mode, so raise it here.
+            (root / "b.java").write_text("class B { LivingEntity e; }", encoding="utf-8")
+            read_text = Path.read_text
+
+            def refuse(path, *args, **kwargs):
+                if path.name == "b.java":
+                    raise PermissionError(13, "Permission denied", str(path))
+                return read_text(path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", refuse):
                 symbols, skipped = scan_symbols(root)
-            finally:
-                bad.chmod(0o644)  # restore so the temp dir can be cleaned up
         self.assertIn("AnimalTameEvent", symbols)
         self.assertTrue(skipped, "expected the unreadable entry to be reported")
         self.assertTrue(any(p.endswith("b.java") for p in skipped))

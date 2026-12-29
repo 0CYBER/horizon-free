@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from tests.symlinks import symlink_or_skip
 from tools.ci import patch_impact as impact
 
 
@@ -50,6 +51,7 @@ else:
         cache = self.work / "cache"
         (cache / "pins" / "third").mkdir(parents=True)
         (cache / "pins" / "third" / "index.json").write_text("{}")
+        symlink_or_skip(self.work / "link", cache, target_is_directory=True)  # as `prepare_pins` links each pin
         clock = [0]
 
         def slow(pin, dest, version, deadline):
