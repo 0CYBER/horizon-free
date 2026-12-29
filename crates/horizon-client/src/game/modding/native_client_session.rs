@@ -1173,7 +1173,7 @@ pub(super) mod tests {
         team.suffix = serde_json::json!(" *");
         board.add_to_team("Alex", "red");
         let mut named = TabPlayer::new(1, "Steve");
-        named.display_name = Some(serde_json::json!({"text": "Captain"}));
+        named.display_name = Some(serde_json::json!({"text": "Captain"}).into());
         named.latency = 42;
         let teamed = TabPlayer::new(2, "Alex");
         let mut watcher = TabPlayer::new(3, "Bob");

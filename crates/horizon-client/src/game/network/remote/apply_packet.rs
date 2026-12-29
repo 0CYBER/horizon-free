@@ -2338,8 +2338,10 @@ impl Game<'_> {
                                 t.latency = latency;
                             }
                             if let Some(name) = &e.display_name {
-                                t.display_name =
-                                    name.as_ref().map(horizon_client::scoreboard::tag_to_json);
+                                t.display_name = name
+                                    .as_ref()
+                                    .map(horizon_client::scoreboard::tag_to_json)
+                                    .map(Arc::new);
                             }
                             if let Some(order) = e.list_order {
                                 t.list_order = order;

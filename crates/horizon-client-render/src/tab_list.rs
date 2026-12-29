@@ -36,7 +36,9 @@ pub struct TabPlayer {
     pub latency: i32,
     /// `tabListDisplayName` as a component (its root style matters: a
     /// spectator's name is made italic at the root).
-    pub display_name: Option<Comp>,
+    /// Share the packet's component with frame snapshots and the layout cache.
+    /// A gradient name can have a separate JSON object for every character.
+    pub display_name: Option<Arc<Comp>>,
     pub list_order: i32,
     pub show_hat: bool,
     /// Skin texture path, e.g. `entity/player/wide/steve`.
@@ -1001,8 +1003,9 @@ mod tests {
         for frame in 0..40 {
             match frame {
                 2 => {
-                    players[0].display_name =
-                        Some(serde_json::json!({"text": "Changed", "obfuscated": true}))
+                    players[0].display_name = Some(Arc::new(
+                        serde_json::json!({"text": "Changed", "obfuscated": true}),
+                    ))
                 }
                 3 => board.team_mut("red").unwrap().prefix = serde_json::json!("prefix"),
                 4 => board.score_mut("Alice", "hp").value = 9,
@@ -1043,10 +1046,10 @@ mod tests {
         ));
         let board = Scoreboard::default();
         let mut player = TabPlayer::new(1, "Al");
-        player.display_name = Some(serde_json::json!([
+        player.display_name = Some(Arc::new(serde_json::json!([
             {"text": "A", "color": "#ff0000"},
             {"text": "l", "color": "#00ff00"}
-        ]));
+        ])));
         let players = [player];
         let mut list = TabList {
             header: Some(Text::literal("Header")),

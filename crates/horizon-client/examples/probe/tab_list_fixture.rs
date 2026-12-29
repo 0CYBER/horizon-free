@@ -115,7 +115,8 @@ pub fn main() -> Result<()> {
             let mut player = TabPlayer::new(uuid, name);
             player.game_mode = p["gameMode"].as_i64().unwrap_or(0) as i32;
             player.latency = p["latency"].as_i64().unwrap_or(0) as i32;
-            player.display_name = (!p["displayName"].is_null()).then(|| p["displayName"].clone());
+            player.display_name =
+                (!p["displayName"].is_null()).then(|| p["displayName"].clone().into());
             player.list_order = p["listOrder"].as_i64().unwrap_or(0) as i32;
             player.show_hat = p["showHat"].as_bool().unwrap_or(true);
             if let Some(t) = p.get("textures").filter(|t| !t.is_null()) {
