@@ -1,0 +1,43 @@
+name: Windows 7 build
+
+on:
+  push:
+    branches: [Dev]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      # Replaces the flags in .cargo/config.toml; links the C runtime statically.
+      RUSTFLAGS: -C target-feature=+crt-static
+      TARGET: x86_64-win7-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      # No controller support, and the system allocator instead of mimalloc.
+      - name: Build game
+        run: cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-game --no-default-features --features audio,horizon-extras,system-allocator
+
+      - name: Build resource preparer
+        run: cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-prepare
+
+      - name: Collect files and list imported Windows functions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "target/$env:TARGET/release/horizon-client.exe","target/$env:TARGET/release/horizon-prepare.exe","research-lock.json" dist
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          & $dumpbin /imports dist/horizon-client.exe | Set-Content dist/imports.txt
+          $newer = 'GetSystemTimePreciseAsFileTime|WaitOnAddress|WakeByAddress|ProcessPrng|api-ms-win-core-winrt|api-ms-win-core-synch-l1-2|SetThreadDescription|CreateFile2'
+          Select-String -Path dist/imports.txt -Pattern $newer | ForEach-Object { Write-Output "::warning::Not on Windows 7: $($_.Line.Trim())" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-win7-x64
+          path: dist/
