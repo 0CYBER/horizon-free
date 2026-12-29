@@ -824,6 +824,10 @@ impl Shared {
     pub fn online(&self) -> usize {
         self.online.lock().unwrap().len()
     }
+    /// Includes a login that has taken a place but has not reached play yet, in any region.
+    pub fn has_login(&self, uuid: u128) -> bool {
+        self.online.lock().unwrap().iter().any(|e| e.0 == uuid)
+    }
     /// Who a status answer may count and name: anyone can ask one, so no player hidden from
     /// an ordinary player. [`Self::online`] still counts them against the player limit.
     fn listed_online(&self) -> Vec<(u128, String, bool)> {
