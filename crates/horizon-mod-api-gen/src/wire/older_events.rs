@@ -7,6 +7,19 @@ use super::ty::{Field, Ty, Types};
 
 /// Name a hook here when its event changes, and how it was.
 pub(super) const GROWN: &[Grown] = &[
+    Grown::new("server_list_ping", 2, &["address"]),
+    Grown {
+        owner: "BlockEntityPart",
+        ..Grown::new("can_place_item", 3, &["state"])
+    },
+    Grown {
+        nested: Some("humanoid"),
+        ..Grown::new("get_arm_pose", 3, &["is_swinging"])
+    },
+    Grown {
+        nested: Some("humanoid"),
+        ..Grown::new("arm_pose_transform", 3, &["is_swinging"])
+    },
     Grown::new("explosion_detonate", 3, &["tnt_owner"]),
     Grown {
         owner: "BlockEntityPart",
@@ -45,6 +58,8 @@ pub(super) struct Grown {
     /// The wire revision that has the event as it is now.
     pub(super) since: u32,
     added: &'static [&'static str],
+    /// A borrowed record within the event that got the fields.
+    pub(super) nested: Option<&'static str>,
     /// The event as it was, if it borrowed nothing before: it was hashed as an owned type then.
     pub(super) owned: Option<&'static str>,
     /// The hook's host, and the one it had, a supertrait of it: an older mod is lent only that.
@@ -61,6 +76,7 @@ impl Grown {
             hook,
             since,
             added,
+            nested: None,
             owned: None,
             host: None,
             reshaped: None,
@@ -77,6 +93,10 @@ impl Grown {
 
     pub(super) fn adds(&self, field: &str) -> bool {
         self.added.contains(&field)
+    }
+
+    pub(super) fn older_position(&self) -> bool {
+        self.hook == "can_place_item"
     }
 
     /// The type the event's `field` crossed as, if not as it does now.
@@ -105,7 +125,20 @@ impl Grown {
             _ => None,
         });
         let event = event.unwrap_or_else(|| panic!("{} has no event", self.hook));
-        let fields = types.defs[event].borrowed.fields().unwrap_or_default();
+        let mut fields = types.defs[event].borrowed.fields().unwrap_or_default();
+        if let Some(nested) = self.nested {
+            fields = fields
+                .iter()
+                .find(|f| f.rust == nested)
+                .and_then(|f| match &f.ty {
+                    Ty::Ref(inner, _) => match **inner {
+                        Ty::Named(def) => types.defs[def].borrowed.fields(),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap_or_default();
+        }
         (
             event,
             fields.iter().filter(|f| self.adds(&f.rust)).collect(),

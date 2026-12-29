@@ -272,6 +272,13 @@ fn event_input(
             continue;
         }
         match &f.ty {
+            Ty::Named(d) if types.defs[*d].rust == "mod_api::TicketController" => {
+                write!(
+                    put,
+                    "mod_api::wire::published::put_ticket_controller(w, {path});"
+                )
+                .unwrap();
+            }
             Ty::Dyn(name, m) => {
                 write!(
                     setup,
@@ -291,7 +298,8 @@ fn event_input(
                     && types.defs[*d].lifetimes != 0
                     && types.defs[*d].view.is_none()
                 {
-                    event_input(types, *d, &path, setup, put, None, None);
+                    let nested = grown.filter(|g| g.nested == Some(f.rust.as_str()));
+                    event_input(types, *d, &path, setup, put, None, nested);
                 } else if let Ty::Option(opt_inner) = ty
                     && matches!(&**opt_inner, Ty::Named(d) if types.defs[*d].view.is_some())
                 {
@@ -308,6 +316,17 @@ fn event_input(
         if let Some((grown, was)) = grown.and_then(|g| Some((g, g.reshapes(&f.rust)?))) {
             let field = put.split_off(written);
             write!(put, "if w.knows({}) {{ {field} }} else {{ w.put(&mod_api::wire::published::{was}::from({path})); }}", grown.since).unwrap();
+        }
+        if f.rust == "pos"
+            && let Some(grown) = grown.filter(|g| g.older_position())
+        {
+            let field = put.split_off(written);
+            write!(
+                put,
+                "if w.knows({}) {{ {field} }} else {{ w.put(&[{path}.x, {path}.y, {path}.z]); }}",
+                grown.since
+            )
+            .unwrap();
         }
         if let Some(since) = since
             && put.len() > written
@@ -701,6 +720,15 @@ impl Cx {
                 );
                 continue;
             }
+            if matches!(ty, Ty::Named(d) if types.defs[*d].rust == "mod_api::TicketController") {
+                write!(
+                    body,
+                    "let p{i} = mod_api::wire::published::take_ticket_controller(input)?;"
+                )
+                .unwrap();
+                args.push(format!("p{i}"));
+                continue;
+            }
             if let Some(form) = published
                 && let Ty::Named(d) = ty
                 && types.defs[*d].rust.rsplit("::").next().map(str::trim) == Some(form)
@@ -747,6 +775,9 @@ impl Cx {
             "unsafe { (&mut *cx).put_static(out,answer,static_ack)?; }".into()
         } else if resource(&m.ret) {
             "out.put_owned(answer);".into()
+        } else if matches!(&m.ret, Ty::Named(d) if types.defs[*d].rust == "mod_api::TicketController")
+        {
+            "mod_api::wire::published::put_ticket_controller(out, answer);".into()
         } else if matches!(&m.ret,Ty::Option(t) if matches!(**t,Ty::Str(super::ty::Str::Borrowed | super::ty::Str::Static) | Ty::Ref(..) | Ty::List(_,super::ty::List::Slice)))
         {
             "out.put_opt(answer);".into()
@@ -936,6 +967,23 @@ impl Cx {
                 let (mut setup, mut put, mut take, mut apply) =
                     (String::new(), String::new(), String::new(), String::new());
                 let mut backs = vec!["answer".to_string()];
+                let mut id = id.to_string();
+                match (m.owner, m.name.as_str()) {
+                    ("Hooks", "living_breathe") => {
+                        write!(setup, "if self.wire_revision() < 3 {{ return crate::published_hooks::living_breathe(self, {id}, p0, p1); }}").unwrap();
+                    }
+                    ("ItemPart", "use_animation") => {
+                        let old = super::names::export_id(m.owner, "use_animation");
+                        id = format!(
+                            "if self.module.wire_revision() < 3 {{ {old} }} else {{ {id} }}"
+                        );
+                    }
+                    ("ItemPart", "use_animation_v2") => {
+                        // Its id belonged to the client-only hook before revision 3.
+                        setup.push_str("if self.module.wire_revision() < 3 { return; }");
+                    }
+                    _ => {}
+                }
                 for (i, (_, ty)) in m.params.iter().enumerate() {
                     match ty {
                         Ty::Dyn(name, mutable) => {
@@ -952,6 +1000,18 @@ impl Cx {
                                 write!(setup, "frame.{}_since({});", snake(name), grown.since)
                                     .unwrap();
                             }
+                        }
+                        Ty::Ref(inner, true) if matches!(**inner, Ty::Named(d) if types.defs[d].rust == "mod_api::BlockEntityOnLoadEvent") =>
+                        {
+                            write!(put, "mod_api::wire::published::put_attachment(w, p{i});")
+                                .unwrap();
+                            write!(
+                                take,
+                                "let b{i} = mod_api::wire::published::take_attachment(r, p{i})?;"
+                            )
+                            .unwrap();
+                            backs.push(format!("b{i}"));
+                            write!(apply, "*p{i} = b{i};").unwrap();
                         }
                         Ty::Named(d) if types.defs[*d].lifetimes != 0 => {
                             write!(setup, "let mut p{i}=p{i};").unwrap();
@@ -1023,6 +1083,20 @@ impl Cx {
                                 {
                                     write!(take, "let {local}: Option<{}> = if b_{reply} == mod_api::BlockEntityTickReply::Changed {{ Some(r.take_back_as(&{})?) }} else {{ None }};", leaf.owned, leaf.path).unwrap();
                                 } else {
+                                    if leaf.owned == "mod_api::BlockPos"
+                                        && let Some(grown) = grown.filter(|g| g.older_position())
+                                    {
+                                        let path = leaf.path;
+                                        let since = grown.since;
+                                        write!(take, "let {local} = if r.knows({since}) {{ r.take_back(&{path})? }} else {{ let [x,y,z] = r.take::<[i32; 3]>()?; mod_api::BlockPos::new(x,y,z) }};").unwrap();
+                                        write!(apply, "{path} = {local};").unwrap();
+                                        continue;
+                                    }
+                                    if leaf.owned == "mod_api::TicketController" {
+                                        write!(take, "let {local} = mod_api::wire::published::take_ticket_controller(r)?;").unwrap();
+                                        write!(apply, "{} = {local};", leaf.path).unwrap();
+                                        continue;
+                                    }
                                     let answer = if !leaf.owned.contains("mod_api") {
                                         "take()".to_owned()
                                     } else if leaf.append {
@@ -1180,6 +1254,7 @@ impl Cx {
         .replace("mod_api::NoAnswer", "crate::NoAnswer")
         .replace("mod_api::wasm_call_refusal", "crate::wasm_call_refusal")
         .replace("mod_api::prepared::", "crate::prepared::")
+        .replace("mod_api::published_hooks::", "crate::published_hooks::")
         .replace(
             "use mod_api::{NoAnswer, call_refused}",
             "use crate::{NoAnswer, call_refused}",

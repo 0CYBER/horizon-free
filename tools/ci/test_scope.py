@@ -96,6 +96,7 @@ READERS = {
     "horizon-mod-wasm": [*MOD_API_GEN, "crates/horizon-guest-stack/src/guest_stack_constants.rs"],
     "horizon-mod-wasm-wire-loopback": [
         *MOD_API_GEN, "crates/horizon-guest-stack/src/guest_stack_constants.rs", "crates/horizon-mod-wasm/src/prepared.rs",
+        "crates/horizon-mod-wasm/src/published_hooks.rs",
         "crates/horizon-mod-wasm/tests/fixture/src", "crates/horizon-mod-wasm/tests/support",
     ],
     "horizon-official": ["packaging/windows/exe.rs"],

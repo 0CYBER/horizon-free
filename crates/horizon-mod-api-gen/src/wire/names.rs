@@ -417,6 +417,10 @@ fn carried_before(types: &Types<'_>, m: &Method, grown: &Grown) -> String {
             before = before.replace(&field, "");
         }
     }
+    if grown.older_position() {
+        let xyz = written(&Ty::Array(Box::new(Ty::Prim("i32")), 3));
+        before = before.replace("pos:mod_api::BlockPos,", &format!("pos:{xyz},"));
+    }
     let text = carried(types, m).replace(&now, &before);
     match grown.host {
         Some((now, was)) => text.replace(&format!("dyn:{now}:"), &format!("dyn:{was}:")),
@@ -430,7 +434,9 @@ fn owned_before(types: &Types<'_>, m: &Method, grown: &Grown) -> Vec<String> {
     let mut found = Vec::new();
     let mut seen = vec![event];
     let fields = types.defs[event].borrowed.fields().unwrap_or_default();
-    let kept = fields.iter().filter(|f| !grown.adds(&f.rust));
+    let kept = fields
+        .iter()
+        .filter(|f| !(grown.adds(&f.rust) || grown.older_position() && f.rust == "pos"));
     let others = m.params.iter().map(|(_, ty)| ty).chain([&m.ret]);
     for ty in kept.map(|f| &f.ty).chain(others) {
         reached(types, ty, &mut found, &mut seen);
@@ -463,7 +469,69 @@ pub(super) struct Call {
     pub export: bool,
     /// The revision that has all of its event ([`Grown`]), and its signature and owned types
     /// before.
-    pub before: Option<(u32, u64, Vec<String>)>,
+    pub before: Vec<(u32, u64, Vec<String>)>,
+}
+
+/// A hook's earlier signatures and the types it carried, newest first. A
+/// compiled SDK has exactly one such form at any given wire revision.
+fn earlier_events(
+    types: &Types<'_>,
+    m: &Method,
+    owned: &[usize],
+) -> Vec<(u32, String, Vec<String>)> {
+    if let Some(grown) = Grown::of(types, m) {
+        return vec![(
+            grown.since,
+            carried_before(types, m, grown),
+            owned_before(types, m, grown),
+        )];
+    }
+    let paths = || {
+        owned
+            .iter()
+            .map(|&def| types.defs[def].rust.replace("mod_api::", "crate::"))
+            .collect::<Vec<_>>()
+    };
+    if let Some(append) = m.params.iter().find_map(|(_, ty)| match ty {
+        Ty::Ref(inner, _) => match **inner {
+            Ty::Named(def) => types.defs[def].append.as_ref(),
+            _ => None,
+        },
+        _ => None,
+    }) {
+        let now = carried(types, m);
+        return append
+            .older
+            .iter()
+            .rev()
+            .map(|(since, was)| (*since, now.replace(&append.equal, was), paths()))
+            .collect();
+    }
+    match (m.owner, m.name.as_str()) {
+        ("BlockEntityPart", "block_entity_on_load") => vec![(
+            3,
+            carried(types, m),
+            vec!["crate::published_events::BlockEntityOnLoadEvent".into()],
+        )],
+        // The client-only item hook was called `use_animation` until the
+        // two-sided one took its name. Its old guest still gets a ClientHost.
+        ("ItemPart", "use_animation_v2") => vec![(
+            3,
+            carried(types, m).replace("dyn:Host:false", "dyn:ClientHost:false"),
+            paths(),
+        )],
+        ("Hooks", "living_breathe") => {
+            let now = carried(types, m);
+            let older = |air: &str| {
+                now.replace("host:dyn:ServerHost:true", "context:dyn:LoopContext:false")
+                    .replace("mod_api::LivingBreatheEvent,", &format!(
+                        "mod_api::LivingBreatheEvent{{lifetimes:1;record:entity:u32,kind:str:Borrowed,{air}can_breathe:bool,consume:i32,refill:i32,}},"
+                    ))
+            };
+            vec![(3, older("air:[i32,;2],"), vec![]), (2, older(""), vec![])]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Every call both sides know: the imports, the methods of held handlers and the exports.
@@ -500,12 +568,19 @@ pub(super) fn calls(
             } else {
                 signature
             };
-            let before = Grown::of(types, m).map(|grown| {
+            let before = if export {
                 let checks = access_checks(m, methods, dropped);
-                let was = fnv(&carried_before(types, m, grown));
-                let was = export_hash(fnv(&format!("{was:016x}:{checks}")), id);
-                (grown.since, was, owned_before(types, m, grown))
-            });
+                earlier_events(types, m, &found)
+                    .into_iter()
+                    .map(|(since, carried, owned)| {
+                        let was = fnv(&carried);
+                        let was = export_hash(fnv(&format!("{was:016x}:{checks}")), id);
+                        (since, was, owned)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Call {
                 key: key(m, held),
                 signature,
@@ -554,12 +629,12 @@ pub(super) fn layouts(
     )
     .unwrap();
     for def in &used {
-        write!(
-            code,
-            "<{} as crate::wire::Wire>::layout(&mut vec![]),",
-            types.defs[*def].rust.replace("mod_api::", "crate::")
-        )
-        .unwrap();
+        if types.defs[*def].rust == "mod_api::TicketController" {
+            code.push_str("crate::wire::published::ticket_controller_layout(),");
+        } else {
+            let ty = types.defs[*def].rust.replace("mod_api::", "crate::");
+            write!(code, "<{ty} as crate::wire::Wire>::layout(&mut vec![]),").unwrap();
+        }
     }
     code.push_str("]\n}\n/// [`call_layouts`] without the codecs, as the SDKs before them answer.\n#[doc(hidden)]\npub fn call_layouts_before_codecs() -> ::std::vec::Vec<(&'static str, u64, bool)> {\nlet d = owned_layouts();\nlet m = crate::wire::layout_mix;\nvec![\n");
     let mut narrower = String::new();
@@ -586,7 +661,7 @@ pub(super) fn layouts(
             None => String::new(),
         };
         let mut hash = format!("[{reached}{answer}].into_iter().fold({signature:#x},m)");
-        if let Some((since, signature, owned)) = grown {
+        for (since, signature, owned) in grown {
             let reached: String = owned
                 .iter()
                 .map(|ty| format!("<{ty} as crate::wire::Wire>::layout(&mut vec![]),"))

@@ -62,7 +62,7 @@ pub(super) fn via_attribute(attrs: &[syn::Attribute]) -> Option<Type> {
 }
 
 /// The `N` of `#[wire(since = N)]` on a field or variant: the wire form's revision that added it.
-pub(super) fn since_attribute(attrs: &[syn::Attribute]) -> Option<u32> {
+pub(crate) fn since_attribute(attrs: &[syn::Attribute]) -> Option<u32> {
     let mut found = None;
     for attr in attrs.iter().filter(|a| a.path().is_ident("wire")) {
         let _ = attr.parse_nested_meta(|meta| {

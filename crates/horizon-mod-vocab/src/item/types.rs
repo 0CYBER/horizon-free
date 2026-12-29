@@ -429,9 +429,24 @@ pub struct NamedSlotGroup {
 /// [`NamedSlotGroup`] as it crosses the wire: its name plus covered slots.
 /// Decoding validates the name.
 #[derive(horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = String)]
 struct NamedSlotGroupWire {
     name: String,
     slots: Option<BTreeSet<EquipmentSlot>>,
+}
+
+// Before revision 3 a named slot group meant every slot. The outer
+// NamedSlotGroup conversion validates the name in both forms.
+impl From<&NamedSlotGroupWire> for String {
+    fn from(group: &NamedSlotGroupWire) -> Self {
+        group.name.clone()
+    }
+}
+
+impl From<String> for NamedSlotGroupWire {
+    fn from(name: String) -> Self {
+        Self { name, slots: None }
+    }
 }
 
 impl NamedSlotGroup {

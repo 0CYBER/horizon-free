@@ -114,6 +114,7 @@ pub enum SpecialPartContent {
 /// One resource model, nested item stack or list of quads a special model renderer draws.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = crate::published_events::SpecialModelPart)]
 pub struct SpecialModelPart {
     /// What this part draws, unless it has `quads`: a resource model of the packs or a nested item
     /// stack.

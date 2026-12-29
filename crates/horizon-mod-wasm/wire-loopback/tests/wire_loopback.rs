@@ -12,6 +12,8 @@ include!(concat!(env!("OUT_DIR"), "/wire_loopback_hooks.rs"));
 mod boundary {
     include!(concat!(env!("OUT_DIR"), "/wire_host_generated.rs"));
 }
+#[path = "../../src/published_hooks.rs"]
+mod published_hooks;
 // `boundary::serve` grows a frame with every hook, and debug builds overflow libtest's default 2 MiB thread stack.
 // Raise it before main, while the process is still single-threaded, so every test thread reads it (the same
 // constructor pattern as horizon-threads' test_game_dir).
@@ -100,7 +102,7 @@ impl WasmHandler {
                 |r| r.take(),
             )
             .unwrap();
-        boundary::subscriptions_of(owner, names)
+        published_hooks::subscriptions(owner, names, self.module.wire_revision())
     }
 }
 thread_local! {
@@ -114,6 +116,12 @@ impl Drop for TransportScope {
     }
 }
 impl WasmMod {
+    fn wire_revision(&self) -> u32 {
+        OLDER_GUEST
+            .get()
+            .map_or(mod_api::wire::REVISION, |(revision, _)| revision)
+    }
+
     // The synchronous loopback has no competing guest-store owner.
     fn call_payload<R>(
         &self,

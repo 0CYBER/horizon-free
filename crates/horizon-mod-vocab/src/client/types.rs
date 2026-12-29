@@ -1276,6 +1276,7 @@ pub enum PanelStyle {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = crate::published_events::PanelEvent)]
 pub enum PanelEvent {
     /// A click on an item of the panel, by its index in
     /// `panel_items`' list.

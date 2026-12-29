@@ -7,6 +7,67 @@ use crate::parts::{
 use crate::wire::{Reader, Wire, WireError, Writer, layout_knows};
 use std::cell::RefCell;
 
+/// Write the attachment notice in the form this mod received.
+pub fn put_attachment(out: &mut Writer, event: &crate::BlockEntityOnLoadEvent) {
+    if out.knows(3) {
+        out.put(event);
+    } else {
+        out.put(&crate::published_events::BlockEntityOnLoadEvent {
+            id: event.id,
+            entity: event.entity,
+        });
+    }
+}
+
+/// Keep the position and level when an older mod hands back the notice.
+pub fn take_attachment(
+    input: &mut Reader<'_>,
+    event: &crate::BlockEntityOnLoadEvent,
+) -> Result<crate::BlockEntityOnLoadEvent, WireError> {
+    if input.knows(3) {
+        return input.take_back(event);
+    }
+    let old = input.take::<crate::published_events::BlockEntityOnLoadEvent>()?;
+    Ok(crate::BlockEntityOnLoadEvent {
+        id: old.id,
+        entity: old.entity,
+        ..*event
+    })
+}
+
+/// Until c666da0ce8 the controller's only field was its slot, labelled `0`.
+/// The newer SDKs share the checked slot-and-id codec unchanged.
+pub fn ticket_controller_layout() -> u64 {
+    if layout_knows(3) {
+        return crate::TicketController::layout(&mut Vec::new());
+    }
+    use crate::wire::{layout_mix, layout_name};
+    layout_mix(
+        layout_mix(crate::TicketController::LAYOUT_SEED, layout_name("0")),
+        u32::layout(&mut Vec::new()),
+    )
+}
+
+/// Send a controller in the form this mod received at registration.
+pub fn put_ticket_controller(out: &mut Writer, controller: crate::TicketController) {
+    if out.knows(3) {
+        out.put(&controller);
+    } else {
+        out.put(&controller.slot());
+    }
+}
+
+/// Both forms resolve the slot against the host's own controller table.
+pub fn take_ticket_controller(
+    input: &mut Reader<'_>,
+) -> Result<crate::TicketController, WireError> {
+    if input.knows(3) {
+        return input.take();
+    }
+    crate::TicketController::from_slot(input.take()?)
+        .ok_or(WireError::Invalid("unknown ticket controller"))
+}
+
 /// [`crate::ModContainer`] with the `facing` the SDK of c666da0ce8 had in it. A block's facing is
 /// [`DefaultCapabilitiesRegistrar::block_container_facing`] now, so a mod of today sends none.
 #[derive(Clone, Debug, Default, PartialEq, horizon_mod_api_macros::Wire)]

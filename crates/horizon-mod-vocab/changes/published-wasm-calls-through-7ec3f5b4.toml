@@ -1,0 +1,49 @@
+ids = [
+    # 7ec3f5b4 first sent the request address.
+    "method:Hooks::server_list_ping",
+
+    # c666da0c first sent the controller id alongside its slot.
+    "call:Backend::level_mod_forced_chunks",
+    "call:BackendMut::chunk_set_mod_forced",
+    "call:BackendMut::chunk_set_transient_forced",
+    "call:BackendMut::level_request_chunk",
+    "call:Registrar::register_ticket_controller",
+    "method:Hooks::validate_tickets",
+    # These first appeared in fe2aeab5, already with the id.
+    "call:BackendMut::chunk_set_transient_loader",
+    "call:Registrar::register_ticket_controller_with_footprint",
+
+    # In c666da0c TerrainRefused replaced Translucent and moved ahead of
+    # OutOfRange and CapacityExceeded. Special model parts gained content
+    # in place of a model name. The display transform dates to 7ec3f5b4.
+    "call:ClientHost::instance_group_destroy",
+    "call:ClientHost::instance_group_set_len",
+    "call:ClientHost::instance_group_set_transform",
+    "call:ClientHost::instance_group_write",
+    "method:InstanceGroups::create_group",
+    "method:WorldDrawContext::draw_instance_group",
+    "method:WorldDrawContext::draw_model_instances",
+    "method:SpecialModelRenderer::extract",
+
+    # 11cd4438 had named groups. c666da0c added their covered slots.
+    "method:Hooks::item_attribute_modifier",
+    # Both reads first appeared in 4d72ee15, already with covered slots.
+    "call:Host::item_default_attribute_modifiers",
+    "call:Host::item_stack_attribute_modifiers",
+
+    # c666da0c added level and position on attachment, state and BlockPos
+    # on insertion, three effect changes, the swing flag, optional stacks
+    # on panel clicks, and item animation on both sides. Breathing gained
+    # an air snapshot in 7ec3f5b4, then LivingRef and ServerHost in c666da0c.
+    "method:BlockEntityPart::block_entity_on_load",
+    "method:BlockEntityPart::can_place_item",
+    "method:Hooks::apply_effect_tick",
+    "method:Hooks::arm_pose_transform",
+    "method:Hooks::get_arm_pose",
+    "method:Hooks::living_breathe",
+    "method:Hooks::panel_event",
+    "method:ItemPart::use_animation",
+]
+why = "The game now sends and reads the calls as the SDKs of f1bb66f3, 11cd4438 and 7ec3f5b4 defined them. Their complete compiled call tables match wire revisions 0, 1 and 2 again. This lets Wasm mods load even when the package has no list of used calls and the game checks the whole table."
+migrate = "No source change or rebuild is needed for published SDKs. To receive newer events such as panel clicks without an item, rebuild with a newer SDK."
+refuses_wasm = "The game used to expect the ping address before 7ec3f5b4 and the later ticket, rendering, attribute and event forms before c666da0c. No published SDK used those combinations. Only builds between SDKs that mixed the later forms with earlier revisions may need rebuilding. Revision 3 and later are unchanged."

@@ -35,6 +35,113 @@ fn id(s: &str) -> Identifier {
 }
 
 #[test]
+fn older_renderers_distinguish_terrain_refusals_from_range_and_capacity_errors() {
+    let mut guest = Writer::for_revision(2);
+    guest.put(&InstanceError::CapacityExceeded);
+    guest.put_owned(InstanceError::TerrainRefused);
+    guest.put(&GroupError::OutOfRange);
+    guest.put(&GroupError::CapacityExceeded);
+    guest.put_owned(GroupError::TerrainRefused);
+    let expected = [3u32, 4, 4, 5, 6].map(u32::to_le_bytes).concat();
+    assert_eq!(guest.bytes(), expected);
+    let mut input = Reader::for_revision(&expected, 2);
+    assert_eq!(
+        input.take::<InstanceError>().unwrap(),
+        InstanceError::CapacityExceeded
+    );
+    assert_eq!(
+        input.take::<InstanceError>().unwrap(),
+        InstanceError::TerrainRefused
+    );
+    assert_eq!(input.take::<GroupError>().unwrap(), GroupError::OutOfRange);
+    assert_eq!(
+        input.take::<GroupError>().unwrap(),
+        GroupError::CapacityExceeded
+    );
+    assert_eq!(
+        input.take::<GroupError>().unwrap(),
+        GroupError::TerrainRefused
+    );
+}
+
+#[test]
+fn a_panel_click_before_fluid_wells_always_has_an_item() {
+    let _keys = Keys::new();
+    let stack = Stack {
+        item: ItemKey::from_slot(0).unwrap(),
+        count: 2,
+        components: String::new(),
+    };
+    let click = |stack| PanelEvent::SlotClicked {
+        recipe: 7,
+        slot: 1,
+        stack,
+        right: true,
+    };
+    let mut guest = Writer::new();
+    guest.put(&(3u32, 7u32, 1u32, stack.clone(), true));
+    let mut sent = Writer::for_revision(2);
+    sent.put(&click(Some(stack.clone())));
+    assert_eq!(sent.bytes(), guest.bytes());
+    let mut input = Reader::for_revision(guest.bytes(), 2);
+    assert_eq!(input.take::<PanelEvent>().unwrap(), click(Some(stack)));
+    assert!(input.rest().is_empty());
+    let mut sent = Writer::for_revision(2);
+    sent.put(&click(None));
+    assert!(matches!(sent.error(), Some(WireError::Newer(_))));
+}
+
+#[test]
+fn a_special_model_part_used_to_name_its_model_directly() {
+    let mut part = SpecialModelPart::new("example:skillet").translated([0.0, 3.0, 0.0]);
+    part.tints = vec![0xfeed_beef];
+    for revision in [1, 2] {
+        let mut guest = Writer::new();
+        guest.put("example:skillet");
+        guest.put(&part.transform);
+        guest.put(&vec![0xfeed_beefu32]);
+        if revision == 2 {
+            part.item_transform = Some(ItemModelTransform::IDENTITY);
+            guest.put(&Some(ItemModelTransform::IDENTITY));
+        }
+        let mut sent = Writer::for_revision(revision);
+        sent.put_owned(part.clone());
+        assert_eq!(sent.bytes(), guest.bytes());
+        let mut input = Reader::for_revision(guest.bytes(), revision);
+        assert_eq!(input.take::<SpecialModelPart>().unwrap(), part);
+        assert!(input.rest().is_empty());
+    }
+}
+
+#[test]
+fn earlier_named_slot_groups_keep_their_name_and_cannot_erase_the_new_coverage() {
+    let mut guest = Writer::new();
+    guest.put("curios:ring");
+    let group = NamedSlotGroup::new(
+        "curios:ring",
+        Some(BTreeSet::from([EquipmentSlot::OffHand])),
+    )
+    .unwrap();
+    let mut sent = Writer::for_revision(2);
+    sent.put(&group);
+    assert_eq!(sent.bytes(), guest.bytes());
+    let mut input = Reader::for_revision(guest.bytes(), 2);
+    assert_eq!(
+        input.take::<NamedSlotGroup>().unwrap(),
+        NamedSlotGroup::new("curios:ring", None).unwrap()
+    );
+    let mut input = Reader::for_revision(guest.bytes(), 2);
+    assert_eq!(input.take_back(&group).unwrap(), group);
+    let mut invalid = Writer::new();
+    invalid.put("bad:name:here");
+    assert!(
+        Reader::for_revision(invalid.bytes(), 2)
+            .take::<NamedSlotGroup>()
+            .is_err()
+    );
+}
+
+#[test]
 fn checked_records_have_declared_field_bytes() {
     fields(
         id("example:gear"),
@@ -1220,6 +1327,7 @@ fn out_of_scan_projections_keep_their_fields_both_ways() {
         (&[(resource, 5u64)][..], 3)
     );
 
+    use crate::wire::published;
     use crate::world::ticket_controller::{ControllerInfo, TEST_CONTROLLERS};
     let table: &'static [ControllerInfo] = Box::leak(Box::new([
         ControllerInfo {
@@ -1243,6 +1351,15 @@ fn out_of_scan_projections_keep_their_fields_both_ways() {
     assert_eq!(controller.slot(), 1);
     assert_eq!(controller.id(), "example:pump");
     both_ways(controller, (1u32, "example:pump".to_string()));
+    let mut old = Writer::for_revision(2);
+    published::put_ticket_controller(&mut old, controller);
+    assert_eq!(old.bytes(), 1u32.to_le_bytes());
+    let read = |slot: u32| {
+        published::take_ticket_controller(&mut Reader::for_revision(&slot.to_le_bytes(), 2))
+            .map(TicketController::id)
+    };
+    assert_eq!(read(1).unwrap(), "example:pump");
+    assert!(read(7).is_err());
     // Host decoding still refuses a slot outside the installed table.
     #[cfg(not(target_arch = "wasm32"))]
     {

@@ -10,6 +10,7 @@ mod rust;
 mod tests;
 mod walk;
 mod wire_forms;
+pub(crate) use wire_forms::since_attribute;
 
 use crate::catalog::{self, Catalog};
 use crate::index::{Found, Index, ItemId};

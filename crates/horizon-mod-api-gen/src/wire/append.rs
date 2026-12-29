@@ -11,6 +11,9 @@ pub(super) struct Append {
     pub(super) field: usize,
     pub(super) element: Ty,
     pub(super) equal: String,
+    /// Earlier signatures covered just the prefix comparisons for cases
+    /// an older guest could receive and append.
+    pub(super) older: Vec<(u32, String)>,
 }
 
 pub(super) fn detect(
@@ -68,7 +71,9 @@ pub(super) fn detect(
         return Ok(None);
     };
     let mut cases = Vec::new();
+    let mut revisions = Vec::new();
     for case in variants.variants {
+        revisions.push(crate::surface::since_attribute(&case.attrs).unwrap_or_default());
         let fields = match case.fields {
             Fields::Unnamed(fields) => fields.unnamed,
             Fields::Unit => Default::default(),
@@ -87,6 +92,25 @@ pub(super) fn detect(
     let Some(equal) = equal_cases(types, path, &cases) else {
         return Ok(None);
     };
+    let mut older = Vec::new();
+    for since in revisions
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if since != 0 {
+            let kept = cases
+                .iter()
+                .zip(&revisions)
+                .filter(|(_, revision)| **revision < since)
+                .map(|(case, _)| case.clone())
+                .collect::<Vec<_>>();
+            older.push((
+                since,
+                equal_cases(types, path, &kept).expect("a subset of checked cases"),
+            ));
+        }
+    }
     let type_name = types.defs[*e].rust.rsplit("::").next().unwrap().to_string();
     let implementations = types
         .index
@@ -206,6 +230,7 @@ pub(super) fn detect(
         field: *field,
         element,
         equal,
+        older,
     }))
 }
 

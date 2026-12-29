@@ -710,6 +710,9 @@ pub struct WasmMod {
 
 #[derive(Clone)]
 struct ModuleResources {
+    /// Also available to a proxy before it borrows the group's store so it
+    /// can lend only the host that this revision received.
+    revision: u32,
     released: Arc<Releases<Id>>,
     prepared_releases: Arc<Releases<(u32, u32)>>,
     prepared: Arc<Mutex<crate::prepared::Slots>>,
@@ -746,6 +749,10 @@ pub(crate) struct WeakWasmMod {
     resources: ModuleResources,
 }
 impl WeakWasmMod {
+    pub(crate) fn wire_revision(&self) -> u32 {
+        self.resources.revision
+    }
+
     pub(crate) fn equip_instance(&self) -> usize {
         Arc::as_ptr(&self.resources.prepared) as usize
     }
@@ -949,7 +956,8 @@ impl WasmHandler {
             note(call);
             return &[];
         }
-        let value = crate::boundary::subscriptions_of(owner, names);
+        let value =
+            crate::published_hooks::subscriptions(owner, names, self.module.wire_revision());
         self.module
             .resources
             .subscriptions
@@ -1180,6 +1188,10 @@ fn host_reply(mut caller: Caller<'_, State>, ptr: u32) -> wasmtime::Result<()> {
 }
 
 impl WasmMod {
+    pub(crate) fn wire_revision(&self) -> u32 {
+        self.resources.revision
+    }
+
     pub(crate) fn check_prepared_hooks(&self, hooks: &[Option<HookId>]) -> Result<(), String> {
         // Asking a handler for its subscriptions can stop the mod (`refuse_changed`).
         if self.is_stopped() {
@@ -1459,6 +1471,7 @@ impl WasmMod {
             }
             exports.push((name, input, hook, Arc::new(prepared_entries), older));
         }
+        let revision = group.store.data().revision;
         let lending = group.store.data().lending.clone();
         let running = Arc::new(Running {
             lending,
@@ -1483,6 +1496,7 @@ impl WasmMod {
                 subscribed: &[],
                 listeners: &[],
                 resources: ModuleResources {
+                    revision,
                     released: Arc::default(),
                     prepared_releases: Arc::default(),
                     prepared: Arc::default(),

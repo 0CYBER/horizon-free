@@ -6,6 +6,8 @@ use syn::{Data, DeriveInput, Fields, Type, parse_quote, visit::Visit};
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let mut via: Option<Type> = None;
+    let mut before: Option<u32> = None;
+    let mut previous: Option<Type> = None;
     let mut contract: Option<syn::Path> = None;
     let mut internal_field_layouts = false;
     let mut published: Option<syn::LitStr> = None;
@@ -27,6 +29,14 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                     published = Some(meta.value()?.parse()?);
                     return Ok(());
                 }
+                if meta.path.is_ident("before") && before.is_none() {
+                    before = Some(meta.value()?.parse::<syn::LitInt>()?.base10_parse()?);
+                    return Ok(());
+                }
+                if meta.path.is_ident("previous") && previous.is_none() {
+                    previous = Some(meta.value()?.parse()?);
+                    return Ok(());
+                }
                 if !meta.path.is_ident("via") || via.is_some() {
                     return Err(meta.error("expected one `via = Type`"));
                 }
@@ -36,10 +46,16 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         }
     }
     let w = contract.unwrap_or_else(|| parse_quote!(::mod_api::wire));
-    if via.is_some() && (internal_field_layouts || published.is_some()) {
+    if before.is_some() != previous.is_some() {
         return Err(syn::Error::new_spanned(
             name,
-            "internal_field_layouts and name require a structural derive",
+            "use `before = N, previous = Type` together",
+        ));
+    }
+    if via.is_some() && (internal_field_layouts || published.is_some() || previous.is_some()) {
+        return Err(syn::Error::new_spanned(
+            name,
+            "internal_field_layouts, name and previous require a structural derive",
         ));
     }
     if via.is_none() {
@@ -259,6 +275,43 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     } else {
         quote!(#(#owned)*)
     };
+    // An older form may have a different field type, not just fewer fields. Its own
+    // derive supplies both the layout and the bytes. A value it cannot express gets
+    // the same refusal as a case the older reader has no tag for.
+    let (mut old_layout, mut old_put, mut old_take) = Default::default();
+    if let Some((revision, was)) = before.zip(previous) {
+        newest = newest.max(revision);
+        min = quote!({
+            let now = #min;
+            let was = <#was as #w::Wire>::MIN;
+            if now < was { now } else { was }
+        });
+        old_layout = quote! {
+            if !#w::layout_knows(#revision) {
+                return <#was as #w::Wire>::layout(visiting);
+            }
+        };
+        old_put = quote! {
+            if !out.knows(#revision) {
+                match <#was as ::core::convert::TryFrom<&Self>>::try_from(self) {
+                    ::core::result::Result::Ok(value) => out.put(&value),
+                    ::core::result::Result::Err(_) => out.fail(#w::WireError::Newer(::core::stringify!(#name))),
+                }
+                return;
+            }
+        };
+        old_take = quote! {
+            if !input.knows(#revision) {
+                return <Self as ::core::convert::TryFrom<#was>>::try_from(input.take::<#was>()?)
+                    .map_err(|_| #w::WireError::Invalid(::core::stringify!(#name)));
+            }
+        };
+    }
+    let old_owned = before.map(|revision| {
+        quote! {
+            if !out.knows(#revision) { return <Self as #w::Wire>::put(&self, out); }
+        }
+    });
     // Explicit internal opt-in: do not emit a cfg(test) trait method in external
     // derives, whose mod_api dependency is compiled without cfg(test).
     let schema = internal_field_layouts.then(|| {
@@ -279,6 +332,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             const LAYOUT_SEED: ::core::primitive::u64 = #w::layout_name(#layout_name);
             fn layout(visiting: &mut ::std::vec::Vec<&'static ::core::primitive::str>) -> ::core::primitive::u64 {
                 #known
+                #old_layout
                 let identity = ::core::any::type_name::<Self>();
                 if visiting.contains(&identity) { return #w::layout_name("recursive"); }
                 visiting.push(identity);
@@ -286,9 +340,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 visiting.pop();
                 hash
             }
-            fn put(&self, out: &mut #w::Writer) { #put }
-            fn put_owned(self, out: &mut #w::Writer) { #put_owned }
-            fn take(input: &mut #w::Reader<'_>) -> ::core::result::Result<Self, #w::WireError> { #take }
+            fn put(&self, out: &mut #w::Writer) { #old_put #put }
+            fn put_owned(self, out: &mut #w::Writer) { #old_owned #put_owned }
+            fn take(input: &mut #w::Reader<'_>) -> ::core::result::Result<Self, #w::WireError> { #old_take #take }
         }
     })
 }

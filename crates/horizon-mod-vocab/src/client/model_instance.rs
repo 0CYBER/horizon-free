@@ -134,6 +134,7 @@ impl ModelInstance {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = crate::published_events::InstanceError)]
 pub enum InstanceError {
     /// The handle is stale or not a resolved standalone model.
     Model(crate::ModelError),
@@ -210,6 +211,7 @@ impl InstanceGroupRef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
+#[wire(before = 3, previous = crate::published_events::GroupError)]
 pub enum GroupError {
     /// The group belongs to another mod, was destroyed, its owner was disabled,
     /// or its world/resources retired. Re-enabling or slot reuse cannot revive it.

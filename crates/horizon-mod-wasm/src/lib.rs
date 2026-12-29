@@ -37,6 +37,7 @@ pub(crate) mod boundary {
     include!(concat!(env!("OUT_DIR"), "/wire_host_generated.rs"));
 }
 pub use runtime::{CallClass, WasmHandler, WasmMod};
+mod published_hooks;
 
 #[cfg(any(test, feature = "test-copy-probe"))]
 pub mod test_log;
