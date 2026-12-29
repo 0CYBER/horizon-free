@@ -4,7 +4,6 @@
     nightly.py pick [--force]      which commit tonight's nightly builds: GitHub outputs and nightly-notes.md
     nightly.py rotate              renames the current `nightly` pre-release to nightly-<its date>, frees the tag
     nightly.py not-superseded <sha>  fails when the published nightly is not an ancestor of <sha>
-    nightly.py prune [--days 7]    deletes the nightly-<date> pre-releases and tags older than that, nothing else
     nightly.py prune-builds [--days 7]   deletes the nightly/build-<date>-<n> branches older than that, but the
                                    newest and any a published nightly points to
     nightly.py keep-source <sha> <date>  tags the nightly's commit nightly-source/<date>-<short>, for good
@@ -21,7 +20,7 @@ A nightly builds main plus the pull requests the trusted reviewers picked (the s
 in their order and pushed as nightly/build-<date>-<n>; with no set, main alone. Main is its newest commit where
 this repository's checks and the vanilla harnesses passed (tools/parity_gate.py), as for a release
 (release_train.green_main_head), or still run the harnesses (nothing is published before they pass), or NIGHTLY_BASE when the caller gives that commit. It is published as the
-`nightly` pre-release; the previous one stays a week as nightly-<date>.
+`nightly` pre-release; the previous one stays as nightly-<date>.
 On horizon-rust/horizon the Nightly is exactly main's commit (PR picks are refused), and the SDK built for that commit
 (`sdk-<sha>`, published first by nightly-build.yml) is its pair: its sdk.json goes into the Nightly's signed sums.
 Its notes list what reached main since the previous nightly, then the picked pull requests. Runs from main's
@@ -29,7 +28,7 @@ checkout with `gh`; it reads and merges the branches with git and never runs any
 
 Each nightly ships its exact source: horizon-source.tar.gz (`git archive` of the commit, signed with the builds) on
 the release, and the tag nightly-source/<date>-<short>, which no prune deletes. Native mods pin a nightly's commit
-(docs/native-mods.md), so that commit must stay downloadable after its release and build branch are gone.
+(docs/native-mods.md), so that commit must stay downloadable after its build branch is gone.
 """
 from __future__ import annotations
 
@@ -596,26 +595,6 @@ def rotate() -> None:
     print(f"nightly -> {dated}")
 
 
-def stale(tags: list[dict], today: dt.date, days: int) -> list[str]:
-    """The dated nightly pre-releases older than `days`: never a release, never `nightly` itself.
-
-    `days` is a retention window and must be non-negative: a negative value would move the
-    cutoff past today and mark every dated nightly, including today's, for deletion.
-    """
-    if days < 0:
-        raise ValueError(f"--days must be non-negative, got {days}")
-    cutoff = today - dt.timedelta(days=days)
-    return [r["tagName"] for r in tags if r["isPrerelease"] and (m := DATED.match(r["tagName"]))
-            and dt.date.fromisoformat(m.group(1)) < cutoff]
-
-
-def prune(days: int) -> None:
-    tags = json.loads(gh("release", "list", "--limit", "200", "--json", "tagName,isPrerelease"))
-    for tag in stale(tags, dt.datetime.now(dt.timezone.utc).date(), days):
-        gh("release", "delete", tag, "--cleanup-tag", "--yes")
-        print(f"deleted {tag}")
-
-
 BUILD = re.compile(r"^nightly/build-(\d{4}-\d{2}-\d{2})-(\d+)$")
 
 
@@ -702,7 +681,6 @@ def main() -> None:
     previous.add_argument("sha")
     previous.add_argument("surface", type=Path)
     previous.add_argument("calls", type=Path)
-    sub.add_parser("prune").add_argument("--days", type=int, default=7)
     sub.add_parser("prune-builds").add_argument("--days", type=int, default=7)
     keep = sub.add_parser("keep-source")
     keep.add_argument("sha")
@@ -739,8 +717,6 @@ def main() -> None:
         prune_builds(args.days)
     elif args.cmd == "keep-source":
         keep_source(args.sha, args.date)
-    else:
-        prune(args.days)
 
 
 if __name__ == "__main__":

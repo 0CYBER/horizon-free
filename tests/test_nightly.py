@@ -52,25 +52,6 @@ def notes(chosen=None, picked=(), left_out=(), merged=(), issues=()):
 
 
 class NightlyTests(unittest.TestCase):
-    def test_only_old_dated_nightlies_are_pruned(self):
-        tags = [{"tagName": "nightly", "isPrerelease": True},
-                {"tagName": "nightly-2026-10-20", "isPrerelease": True},
-                {"tagName": "nightly-2026-10-21", "isPrerelease": True},
-                {"tagName": "nightly-2026-10-19", "isPrerelease": False},
-                {"tagName": "v0.2.80", "isPrerelease": False},
-                {"tagName": "nightly-2026-10-15-extra", "isPrerelease": True}]
-        self.assertEqual(nightly.stale(tags, dt.date(2026, 10, 28), 7), ["nightly-2026-10-20"])
-
-    def test_a_negative_retention_window_is_refused_and_today_is_never_pruned(self):
-        tags = [{"tagName": f"nightly-2026-11-{day:02d}", "isPrerelease": True} for day in range(10, 18)]
-        today = dt.date(2026, 11, 17)
-        self.assertEqual(nightly.stale(tags, today, 7), [])
-        # Even at a zero-day window the cutoff is today, so today's nightly is never older than it.
-        self.assertNotIn("nightly-2026-11-17", nightly.stale(tags, today, 0))
-        # A negative window used to move the cutoff into the future and doom every tag, today's included.
-        with self.assertRaisesRegex(ValueError, "non-negative"):
-            nightly.stale(tags, today, -1)
-
     def test_notes_list_what_reached_main_as_a_release_did(self):
         merged = [merged_pr(1, "Fix pistons", ["feature"], issues=[7]), merged_pr(2, "Water flows", []),
                   merged_pr(3, "CI only", ["skip-release"]), merged_pr(4, "Docs", [], paths=[])]
@@ -101,9 +82,8 @@ class NightlyTests(unittest.TestCase):
         text = notes(chosen=nightly.Ref("main", sha, None))
         self.assertIn(f"Source: commit {sha}, kept for good as the tag `nightly-source/2026-10-28-0c02067`", text)
 
-    def test_the_source_tag_outlives_every_prune(self):
+    def test_the_source_tag_is_not_a_dated_nightly(self):
         tag = nightly.source_tag("2026-10-20", "a" * 40)
-        self.assertEqual(nightly.stale([{"tagName": tag, "isPrerelease": True}], dt.date(2026, 11, 28), 7), [])
         self.assertIsNone(nightly.DATED.match(tag))
 
 
@@ -1265,7 +1245,7 @@ class OffMainDryRunTests(unittest.TestCase):
         self.assertEqual(step["env"]["NIGHTLY_OFF_MAIN"], "${{ inputs.off_main }}")
         self.assertEqual(pick["outputs"]["dry_run"], "${{ steps.mode.outputs.dry_run }}")
         # Every step that publishes, tags, rotates or prunes runs only when it isn't a dry run.
-        publishing = ("gh release", "nightly.py rotate", "keep-source", "nightly.py prune ", "git/refs")
+        publishing = ("gh release", "nightly.py rotate", "keep-source", "git/refs")
         steps = 0
         for name, job in jobs.items():
             if name == "dry-run-cleanup":

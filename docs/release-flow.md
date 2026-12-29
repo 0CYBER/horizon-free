@@ -446,7 +446,7 @@ keep a working build until they update themselves. `.github/release-line.txt` st
   `nightly-<date>-<commit>`, after checking its checksums signed for the Nightly channel. A player on the newest
   release, on a Nightly or on nothing moves to it at the next check; a version picked by hand or pinned by an
   instance stays. Worlds are in the game's folder, never in a version's, so nothing touches them. The "Nightly
-  builds" setting is gone. The last week's Nightlies (`nightly-<date>`) and the old releases stay on the Versions
+  builds" setting is gone. Earlier Nightlies (`nightly-<date>`) and the old releases stay on the Versions
   page.
 - **Servers** (#3331): `horizon-server update`, `install.sh` and `install.ps1` follow the Nightly the same way.
 - **Kira** posts each Nightly in #releases; the bug template asks for the version the game shows.
@@ -648,8 +648,7 @@ These workflows currently have separate concurrency groups (`nightly-build` and 
 publication-time checks alone would not make concurrent deletion safe.
 
 Nightly publication rotates `nightly` to `nightly-YYYY-MM-DD`, replacing a previous dated release for the same
-day. It prunes dated releases whose date is strictly older than UTC today minus seven days; it never expires
-the current `nightly`. `nightly.py source_line` writes the full source commit into release notes, and
+day. Dated releases are not deleted for their age. `nightly.py source_line` writes the full source commit into release notes, and
 `keep-source` preserves it under `nightly-source/<date>-<short>`. Those permanent source tags preserve source
 availability, not a promise to retain compiled SDKs forever.
 
@@ -665,8 +664,7 @@ building against it needs the compiled assets back.
 
 At one UTC instant T, let R be **all actually existing** current and dated Nightly releases, including drafts,
 plus matching Nightly tags without a release. Protect each one's resolved full source SHA, regardless of age.
-Do not assume a dated Nightly is gone just because its date is outside the usual seven-day window. A failed or
-stalled Nightly cleanup must not turn a still-downloadable game into an unpaired game.
+Dated Nightlies are not deleted for their age, so their SDKs stay protected.
 
 Keep every exact-SHA SDK referenced by R, and the **10 newest unreferenced exact-SHA SDK releases**, ordered by
 publication time (`published_at`) descending, then release ID descending as a deterministic tie-breaker.
@@ -679,13 +677,10 @@ The reserve covers SDKs published since the last Nightly pick that no Nightly re
 Never delete unrelated tags, release families, permanent source tags or build branches in this operation.
 
 After a successful complete sweep the SDK release count is at most `distinct protected SHAs + 10` (assuming
-one exact-SHA release per SHA). Under normal dated-Nightly cleanup this is at most 19: eight inclusive UTC
-date buckets and one current Nightly, often fewer because pins overlap. This is a count bound, not a byte
-quota. If older Nightlies remain, the bound grows with their distinct pins; a hard global cap cannot coexist
-with preserving every retained Nightly. Report excess retained Nightlies for repair rather than overriding
-their protection. API failures likewise favor availability over the target bound.
+one exact-SHA release per SHA). Dated Nightlies are kept, so that count grows with every Nightly: this is no
+cap on storage. API failures favor availability over the target bound.
 
-Installed games whose Nightly release has already expired are not additional server-side roots: their source
+Installed games whose Nightly release is gone are not additional server-side roots: their source
 tag stays, but their SDK may eventually be evicted. Keeping their SDK indefinitely would require an additional
 reference-registration contract and would defeat this bound. Do not delete a player's local SDK cache.
 
@@ -851,8 +846,7 @@ picks it again (`/nightly add`).
 
 Every Nightly ships its exact source. Its notes name the commit; `horizon-source.tar.gz` on the release is that
 commit's `git archive`, signed with the builds in `SHA256SUMS`; and `nightly.py keep-source` tags the commit
-`nightly-source/<date>-<short>`. That tag is never pruned, unlike the `nightly-<date>` release and the
-`nightly/build-*` branch (7 days each), because native mods pin a Nightly's commit and the launcher downloads that
+`nightly-source/<date>-<short>`. That tag is never pruned, unlike the `nightly/build-*` branch (7 days), because native mods pin a Nightly's commit and the launcher downloads that
 commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)).
 
 ### Published native mod compatibility
@@ -1084,7 +1078,7 @@ Only forks can build those picks. The official Nightly uses main alone (`.github
   checks the signature, the smoke test and that no `release-blocker` is open (as a release; a dry run only warns, so
   `/nightly dry-run <pr>` still tries a blocker's fix), renames the
   previous `nightly` pre-release to `nightly-<its date>`, publishes the new one as the `nightly` pre-release (never
-  GitHub's latest), and deletes the `nightly-<date>` pre-releases and tags older than 7 days, nothing else.
+  GitHub's latest). Dated Nightlies are kept.
 - **The signing key never meets the pull requests' code.** Every workflow file and script runs from main's copy (a
   schedule and `issue_comment` run the default branch; `uses: ./…` takes the caller's commit), never a merge
   request's `.github/`, and a pull request that changes `.github/` or `tools/ci/` is refused. `build` compiles the
