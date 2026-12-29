@@ -11,8 +11,8 @@ For each entry without `owner_ids`, every login in `owners` is looked up (`gh ap
 written only when every owner resolves, because once an entry has IDs, only they count. A login GitHub no longer
 knows, or whose current account differs from the one the form recorded when it submitted for that login (the
 `Co-authored-by: <login> <<id>+<login>@users.noreply.github.com>` lines of the entry's commits), is printed and the
-entry is left alone: that is either a rename (look at who it is) or a login someone else now holds. Nothing is
-guessed. The exit status is 1 when anything was left alone.
+entry is left alone: that is either a rename (look at who it is) or a login someone else now holds. Entries
+listing the same account twice also need manual correction. The exit status is 1 when anything was left alone.
 """
 from __future__ import annotations
 
@@ -20,29 +20,37 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
-OWNERS = re.compile(r"^owners[ \t]*=[ \t]*\[(?P<list>[^\]\n]*)\][ \t]*$", re.M)
-OWNER_IDS = re.compile(r"^owner_ids\s*=", re.M)
 CO_AUTHOR = re.compile(r"^Co-authored-by: (?P<login>[^<\s]+) <(?P<id>\d+)\+(?P=login)@users\.noreply\.github\.com>\s*$",
                        re.M | re.I)
 
 
-def owners_of(text: str) -> list[str] | None:
-    """The `owners` array, when it is on one line as the registry writes it; None otherwise."""
-    m = OWNERS.search(text)
-    if not m:
-        return None
-    return [o.strip().strip('"').strip("'") for o in m.group("list").split(",") if o.strip()]
+def owners_end(text: str) -> int | None:
+    """Find the line that adds the root `owners` key, keeping the registry's one-line requirement."""
+    # tomllib gives us values but no source positions. Both prefixes must parse so a line in
+    # a multiline string or array cannot qualify, even when it looks exactly like an assignment.
+    for line in re.finditer(r"^[^=\r\n]+=[^\r\n]*", text, re.M):
+        try:
+            if "owners" not in tomllib.loads(line[0]):
+                continue
+            if "owners" not in tomllib.loads(text[:line.start()]) and "owners" in tomllib.loads(text[:line.end()]):
+                return line.end()
+        except tomllib.TOMLDecodeError:
+            continue
+    return None
 
 
 def with_owner_ids(text: str, ids: list[int]) -> str:
     """`text` with `owner_ids = [...]` on the line after `owners`."""
-    m = OWNERS.search(text)
-    assert m, "no owners line"
+    end = owners_end(text)
+    if end is None:
+        raise ValueError("no one-line owners array")
+    newline = "\r\n" if text.startswith("\r\n", end) or (end == len(text) and "\r\n" in text) else "\n"
     line = f"owner_ids = [{', '.join(str(i) for i in ids)}]"
-    return text[: m.end()] + "\n" + line + text[m.end():]
+    return text[:end] + newline + line + text[end:]
 
 
 def recorded_ids(log: str) -> dict[str, set[int]]:
@@ -68,15 +76,19 @@ def history(repo: Path, path: Path) -> str:
 def plan(text: str, log: str, resolve) -> tuple[list[int] | None, list[str]]:
     """The IDs to write for one entry (None: leave it alone) and the problems found. `resolve(login)` is
     GitHub's user for a login, or None."""
-    if OWNER_IDS.search(text):
+    try:
+        entry = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        return None, [f"invalid TOML: {error}"]
+    if "owner_ids" in entry:
         return None, []
-    owners = owners_of(text)
-    if not owners:
+    owners = entry.get("owners")
+    if not isinstance(owners, list) or not owners or owners_end(text) is None:
         return None, ["no one-line `owners = [...]`: fill it in by hand"]
     recorded = recorded_ids(log)
     ids, problems = [], []
     for login in owners:
-        if not LOGIN.match(login):
+        if not isinstance(login, str) or not LOGIN.fullmatch(login):
             problems.append(f"{login!r} is not a GitHub login")
             continue
         user = resolve(login)
@@ -92,6 +104,10 @@ def plan(text: str, log: str, resolve) -> tuple[list[int] | None, list[str]]:
         if user["id"] not in seen:
             problems.append(f"@{login} is account {user['id']} now, but the form recorded {sorted(seen)} for that "
                             "login: a rename or a reclaimed login; decide by hand")
+            continue
+        # Entry::check_fields requires one ID per owner, so dropping repeated IDs alone is invalid.
+        if user["id"] in ids:
+            problems.append(f"@{login}: duplicate account {user['id']} in owners: correct it by hand")
             continue
         ids.append(int(user["id"]))
     return (None if problems else ids), problems
@@ -114,8 +130,12 @@ def main(argv: list[str]) -> int:
 
     left, done = 0, 0
     for path in mods:
-        text = path.read_text()
-        ids, problems = plan(text, history(repo, path), resolve)
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            ids, problems = None, [f"invalid UTF-8: {error}"]
+        else:
+            ids, problems = plan(text, history(repo, path), resolve)
         if problems:
             left += 1
             for p in problems:
@@ -125,7 +145,7 @@ def main(argv: list[str]) -> int:
         done += 1
         print(f"{path.name}: owner_ids = {ids}")
         if write:
-            path.write_text(with_owner_ids(text, ids))
+            path.write_bytes(with_owner_ids(text, ids).encode("utf-8"))
     print(f"{done} entries {'written' if write else 'to write (dry run: --write writes them)'}, {left} left alone")
     return 1 if left else 0
 
