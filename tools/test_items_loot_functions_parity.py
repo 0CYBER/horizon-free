@@ -130,6 +130,13 @@ BLOCKS = [
     ('pink', 'diamond', [fn('sequence', functions=[lore('append', 'a'), DRAWS]), DRAWS]),
     ('gray', 'map', [VILLAGE, MAP_ONLY]),
     ('light_gray', 'map', [NOWHERE, MAP_ONLY]),
+    # Only the first set contains the broken block. A missing restriction and
+    # an empty list have opposite meanings in BlockPredicate.matchesState.
+    ('cyan', 'stick', [
+        fn('set_count', count=2, condition=fn('match_block', blocks=['stone', 'cyan_wool'])),
+        fn('set_count', count=3, condition=fn('match_block', blocks=['minecraft:stone', 'minecraft:dirt'])),
+        fn('set_count', count=4, condition=fn('match_block', blocks=[])),
+    ]),
 ]
 def enchanted(**entry):
     return {'predicates': {'minecraft:enchantments': [entry]}}

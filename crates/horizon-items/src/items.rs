@@ -1988,7 +1988,13 @@ impl Items {
         }
         let blocks_ok = match &c["blocks"].as_str().or(c["block"].as_str()) {
             Some(spec) => self.block_matches(spec, block),
-            None => true,
+            // BlockPredicate.matchesState: an absent set accepts any block,
+            // an empty direct set accepts none.
+            None => c["blocks"].as_array().is_none_or(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .any(|id| full(id) == block)
+            }),
         };
         // `BlockPredicate.components`: each listed component must equal the
         // block entity's collected value exactly (not a subset pattern), as
