@@ -5,6 +5,7 @@
 #   bash tools/ci/checks-runners.sh install < token   # register (token on stdin), install, start; again to update
 #   bash tools/ci/checks-runners.sh status
 #   bash tools/ci/checks-runners.sh uninstall < token  # stop and unregister (a remove-token)
+#   bash tools/ci/checks-runners.sh job-started       # print the before-job hook (linux-runner.sh installs it too)
 #
 # The token is made on a machine whose gh has admin on the repository, never printed or stored here:
 #   gh api -X POST repos/horizon-rust/horizon/actions/runners/registration-token --jq .token |
@@ -40,27 +41,41 @@ runners() {
   for i in $(seq 1 "$light"); do echo "horizon-light-$i playhorizon-light,horizon-light"; done
 }
 
-shared_files() {
-  mkdir -p "$shared/bin" "$shared/cargo"
-  local python
-  python=$(command -v python3.13 || echo "$HOME/.local/bin/python3.13")
-  [ -x "$python" ] || { echo "No python3.13: uv python install 3.13, then link it into ~/.local/bin"; exit 1; }
-  ln -sfn "$python" "$shared/bin/python3"
-  ln -sfn "$python" "$shared/bin/python"
-  cat > "$shared/job-started.sh" <<'EOF'
+job_started() {
+  cat <<'EOF'
 #!/usr/bin/env bash
-# ACTIONS_RUNNER_HOOK_JOB_STARTED of the checks runners (tools/ci/checks-runners.sh): runs before each job's steps;
-# a failure fails the job. A fork's pull request runs its own copy of the workflows, so its runs-on can name any
-# runner whatever ci.yml says: on a runner whose .env lacks HORIZON_RUNNER_POOL=checks (the light runners) such a job
-# stops here, before any of its code is on disk. The checks runners take a fork's pull request (approved by a
-# maintainer first, isolated user, no secret).
+# ACTIONS_RUNNER_HOOK_JOB_STARTED of the checks runners (tools/ci/checks-runners.sh) and the horizon-game runner
+# (tools/ci/linux-runner.sh): runs before each job's steps. A fork's pull request runs its own copy of the workflows, so
+# its runs-on can name any runner whatever ci.yml says: on a runner whose .env lacks HORIZON_RUNNER_POOL=checks (the
+# light runners and the horizon-game one) such a job stops here, before any of its code is on disk. The checks runners
+# take a fork's pull request (approved by a maintainer first, isolated user, no secret).
+#
+# A failed hook doesn't stop the job by itself: the runner goes on to the workflow's own steps and runs those with
+# `if: always()` (StepsRunner.cs in actions/runner v2.338.0). So refuse() also kills the Runner.Worker that started this
+# hook, and the runner's listener reports the job as failed. It looks only at this process's ancestors in its own
+# session, which the worker shares; a test starts a session of its own, so it can't reach the worker it runs under.
 set -euo pipefail
+refuse() {
+  echo "::error::$1"
+  local pid=$$ session="" stat fields
+  while [ "$pid" -gt 1 ] && read -r stat 2>/dev/null < "/proc/$pid/stat"; do
+    read -r -a fields <<< "${stat##*) }"  # after "pid (name) ": state, parent, process group, session
+    [ "${fields[3]}" = "${session:=${fields[3]}}" ] || break
+    if [[ $stat == "$pid (Runner.Worker) "* ]]; then
+      kill -KILL "$pid" || true
+      exit 1
+    fi
+    pid=${fields[1]}
+  done
+  echo "No Runner.Worker above this hook: only the hook itself fails"
+  exit 1
+}
+trap '' INT TERM  # cancelling the run must not end the hook before it has decided
 case ${GITHUB_EVENT_NAME:-} in
   pull_request|pull_request_review|pull_request_review_comment)
     head=$(jq -r '.pull_request.head.repo.full_name // "unknown"' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || echo unknown)
     if [ "$head" != "${GITHUB_REPOSITORY:-}" ] && [ "${HORIZON_RUNNER_POOL:-}" != checks ]; then
-      echo "::error::A pull request from $head never runs on this self-hosted runner: use runs-on ubuntu-latest for forks"
-      exit 1
+      refuse "A pull request from $head never runs on this self-hosted runner: use runs-on ubuntu-latest for forks"
     fi;;
   merge_group)
     # The queue's own branch in this repository: main plus what a maintainer reviewed and queued (its workflow files
@@ -68,9 +83,10 @@ case ${GITHUB_EVENT_NAME:-} in
     ref=$(jq -r '.merge_group.head_ref // ""' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)
     case $ref in
       refs/heads/gh-readonly-queue/main/*) ;;
-      *) echo "::error::A merge_group run for $ref is not main's merge queue"; exit 1;;
+      *) refuse "A merge_group run for $ref is not main's merge queue";;
     esac;;
 esac
+trap - INT TERM
 if [ -n "${CARGO_TARGET_DIR:-}" ] && [ -d "$CARGO_TARGET_DIR" ]; then
   size=$(du -s --block-size=1G "$CARGO_TARGET_DIR" | cut -f1)
   if [ "$size" -gt "${MAX_TARGET_GB:-40}" ]; then
@@ -94,6 +110,16 @@ if [ -n "${RUNNER_WORKSPACE:-}" ] && [ -d "$RUNNER_WORKSPACE/../../_diag" ]; the
   find "$RUNNER_WORKSPACE/../../_diag" -maxdepth 1 -type f -name '*.log' -mmin +1440 -delete 2>/dev/null || true
 fi
 EOF
+}
+
+shared_files() {
+  mkdir -p "$shared/bin" "$shared/cargo"
+  local python
+  python=$(command -v python3.13 || echo "$HOME/.local/bin/python3.13")
+  [ -x "$python" ] || { echo "No python3.13: uv python install 3.13, then link it into ~/.local/bin"; exit 1; }
+  ln -sfn "$python" "$shared/bin/python3"
+  ln -sfn "$python" "$shared/bin/python"
+  job_started > "$shared/job-started.sh"
   chmod +x "$shared/job-started.sh"
 }
 
@@ -227,5 +253,6 @@ uninstall() {
 
 case ${1:-} in
   install|status|uninstall) "$1" ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  job-started) job_started ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac

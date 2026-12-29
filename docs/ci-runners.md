@@ -532,7 +532,10 @@ checks runners may take it:
 3. A fork's pull request runs its *own* copy of the workflows, so it could name the light labels anyway. Before
    every job, the runners' `job-started.sh` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`) fails any pull request event whose
    head repository isn't this one, before a line of it is on disk, unless the runner's `.env` sets
-   `HORIZON_RUNNER_POOL=checks` (only the checks runners do, the light ones never).
+   `HORIZON_RUNNER_POOL=checks` (only the checks runners do, the light ones never). It also kills the job's
+   `Runner.Worker`, since the runner would still run steps with `if: always()` after a failed hook; the job then shows
+   as failed, perhaps without the hook's message. `tools/ci/linux-runner.sh`
+   installs the same hook on a `horizon-game` runner, which holds the imported Minecraft files, without that setting.
 4. The repository asks a maintainer to approve the runs of every outside contributor's pull request (Settings →
    Actions → "Require approval for all external contributors").
 
