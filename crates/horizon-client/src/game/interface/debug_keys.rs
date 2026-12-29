@@ -24,6 +24,21 @@ use winit::keyboard::KeyCode;
 const YELLOW: u32 = 0xFF_FF55;
 const RED: u32 = 0xFF_5555;
 
+fn filtering_fact(settings: &horizon_client::settings::Settings, anisotropic: bool) -> Fact {
+    let mode = settings.file.int("textureFiltering").clamp(0, 2);
+    let caption =
+        Fact::default().value(horizon_client::lang::get(settings.texture_filtering_key()));
+    if mode != 2 {
+        return caption;
+    }
+    let samples = if anisotropic {
+        horizon_client::gfx::sampler_anisotropy(settings.file.int("maxAnisotropyBit"))
+    } else {
+        1
+    };
+    caption.text(" ").value(samples).text("x")
+}
+
 /// The overlay's CPU name. Reading it can start a process (`reg`, `sysctl`), which the render
 /// thread shouldn't wait for, so [`warm_debug_cpu`] reads it ahead.
 static DEBUG_CPU: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -501,7 +516,15 @@ impl Game<'_> {
         };
         fact("Clouds", Fact::default().value(clouds));
         fact("Biome Blend", Fact::default().value(s.biome_blend));
-        fact("Filtering", Fact::default().value("None"));
+        fact(
+            "Filtering",
+            filtering_fact(
+                s,
+                self.renderer
+                    .as_ref()
+                    .is_some_and(|r| r.anisotropic_filtering),
+            ),
+        );
         fact(
             "Multi-draw",
             on(self.renderer.as_ref().is_some_and(|r| r.multi_draw)),
@@ -1726,6 +1749,40 @@ impl DensityCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filtering_shows_the_localized_mode_and_supported_multiplier() {
+        use horizon_client::{lang, options_file::V, settings::Settings};
+
+        let language = lang::Language::of(
+            "de_de",
+            [
+                ("options.textureFiltering.none".into(), "Keine".into()),
+                ("options.textureFiltering.rgss".into(), "RGSS".into()),
+                (
+                    "options.textureFiltering.anisotropic".into(),
+                    "Anisotrop".into(),
+                ),
+            ],
+        );
+        lang::scoped(language, || {
+            let mut settings = Settings::default();
+            for (mode, bit, supported, expected) in [
+                (1, 3, true, "RGSS"),
+                (2, 2, true, "Anisotrop 4x"),
+                (2, 3, true, "Anisotrop 8x"),
+                (2, 3, false, "Anisotrop 1x"),
+                (0, 3, true, "Keine"),
+            ] {
+                settings.file.set("textureFiltering", V::Int(mode));
+                settings.file.set("maxAnisotropyBit", V::Int(bit));
+                assert_eq!(
+                    filtering_fact(&settings, supported).result().plain(),
+                    expected
+                );
+            }
+        });
+    }
 
     fn block(x: i32) -> QueryReply {
         QueryReply::Block {

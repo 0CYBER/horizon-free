@@ -182,6 +182,17 @@ pub(crate) const MOUSE_OPTIONS: &[Opt] = &[
     Opt::AllowCursorChanges,
 ];
 
+impl Settings {
+    /// The localized caption key shared by video options and F3.
+    pub fn texture_filtering_key(&self) -> &'static str {
+        [
+            "options.textureFiltering.none",
+            "options.textureFiltering.rgss",
+            "options.textureFiltering.anisotropic",
+        ][self.file.int("textureFiltering").clamp(0, 2) as usize]
+    }
+}
+
 impl Opt {
     /// Keep controls visible while their underlying systems are still missing.
     pub(crate) fn available(self) -> bool {
@@ -487,11 +498,7 @@ impl Opt {
                     "options.exclusiveFullscreen.off"
                 }
             }
-            Opt::TextureFiltering => [
-                "options.textureFiltering.none",
-                "options.textureFiltering.rgss",
-                "options.textureFiltering.anisotropic",
-            ][s.file.int("textureFiltering").clamp(0, 2) as usize],
+            Opt::TextureFiltering => s.texture_filtering_key(),
             // `MusicToastDisplayState`: a tooltip per value.
             Opt::MusicToast => [
                 "options.musicToast.never",
@@ -853,11 +860,7 @@ impl Opt {
             Opt::Vsync => on_off(s.vsync),
             Opt::Fullscreen => on_off(s.fullscreen),
             Opt::ExclusiveFullscreen => on_off(s.file.bool("exclusiveFullscreen")),
-            Opt::TextureFiltering => tr([
-                "options.textureFiltering.none",
-                "options.textureFiltering.rgss",
-                "options.textureFiltering.anisotropic",
-            ][s.file.int("textureFiltering").clamp(0, 2) as usize]),
+            Opt::TextureFiltering => tr(s.texture_filtering_key()),
             Opt::GraphicsBackend => tr(match s.horizon.api {
                 crate::graphics::GraphicsApi::OpenGl => "options.graphicsApi.opengl",
                 crate::graphics::GraphicsApi::Vulkan => "options.graphicsApi.vulkanNonExperimental",
