@@ -22,6 +22,8 @@ struct Frame {
 }
 struct Run {
     first: u32,
+    // The flat vertex shader gets the origin from the page's block table.
+    by_vertex: u32,
 }
 
 const UNTESTED: u32 = 0x80000000u;
@@ -195,7 +197,9 @@ fn write_draw(second: bool, indices: u32, first_index: u32) {
     if second {
         at += frame.phase1 * 5u;
     }
-    let words = array<u32, 5>(indices, 1u, first_index, chunk.base, chunk.instance);
+    // Keep chunk.instance for the tests. Only the draw changes on flat frames.
+    let first_instance = select(chunk.instance, 0u, run.by_vertex != 0u);
+    let words = array<u32, 5>(indices, 1u, first_index, chunk.base, first_instance);
     for (var i = 0u; i < 5u; i++) {
         draws[at + i] = words[i];
     }

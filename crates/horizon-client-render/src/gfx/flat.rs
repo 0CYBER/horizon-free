@@ -1156,6 +1156,12 @@ impl Flat {
             self.unbind();
             return false;
         }
+        // The camera can have only solid draws, all drawn indirectly by the quad culler.
+        // The vertex shader still needs the flat origins, but there's no list to flatten.
+        if solid_draws > 0 && solid_draws == draws.len() && skip == (0..solid_draws) {
+            self.unbind();
+            return true;
+        }
         let Plan {
             phase1_calls,
             solid_calls,

@@ -223,6 +223,20 @@ Horizon's downloads hold no NVIDIA binary, header or SDK file. The game's side, 
 
 **Exclusive Fullscreen** sets the display to the picked mode, or the desktop's size with none picked. It is borderless on Wayland, whose windows can't set a mode, and on a Mac whenever the mode is the desktop's own: a Retina display lists that size only as its 1x mode, and switching to it left the game in part of the screen ([#16768](https://github.com/horizon-rust/horizon/issues/16768)).
 
+## Quad culling on flat terrain
+
+On Intel Gen11 and Gen12 Vulkan drivers affected by #29393, flat draws look up each
+section's origin by vertex because the driver can give an instance attribute the wrong
+offset. To try quad culling on this path, launch with `HORIZON_QUAD_CULL=1` or
+`HORIZON_QUAD_CULL=measure`. The latter times both paths when GPU timestamps are
+available. Leave the variable unset to keep the current driver defaults.
+
+This trial needs native multi-draw and compute occlusion. It skips direct draws, packs,
+the visibility buffer and 4x MSAA. At high draw counts the camera's solid draws use a
+shorter index list and instance zero. Translucent draws keep their usual order. For an
+A/B check, use `HORIZON_QUAD_CULL=0` for the control. On another Vulkan GPU,
+`HORIZON_FLAT_DRAWS=1` forces the same layout in both runs.
+
 ## Visibility buffer (experimental)
 
 `HORIZON_VISBUFFER=1` (read at startup, off by default) draws solid terrain through a visibility buffer (`gfx/visbuffer.rs`, `visbuffer.wgsl`). Pass 1 rasterises the solid draws, near sections and far terrain alike, writing only depth and, per pixel, a 32-bit ID of the quad it shows (bit 31 set, the arena page in bits 22 to 30, the quad in that page below); cutout and fading quads keep their alpha test and dither there, the other quads never discard, so a tiled GPU still hides what lies behind them. Pass 2 is one full-screen draw with up to 16 arena pages bound (more pages, more draws; one draw per page made each GPU thread group shade once for every page among its pixels, 36 ms instead of 2 at 1440p): it reads the quad's corners from its page and its section's origin (through a copy of the drawn pages' block tables in one buffer) as the vertex shaders do, runs the terrain vertex code on the triangle the pixel falls in, interpolates with perspective-correct barycentrics (homogeneous 2D rasterisation, so corners behind the camera need no clipping) and works out the UV's screen gradients over that triangle as `dpdxFine`/`dpdyFine` would, so the texel, mip level and RGSS blend, light, HDR light and fog come out as in the normal path. Both passes sample only the side of RGSS's blend with nearest texels that it keeps (one tap where the texels are large), which gives the same value. Each solid pixel is then shaded once, however many quads were drawn over it and however small they are.

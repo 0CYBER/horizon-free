@@ -6,7 +6,8 @@
 //! each quad of the frame's draws as the vertex stage would and writes the indices of the
 //! ones that can reach the screen, in the draw's order, into an index buffer of its own;
 //! each draw is split into chunks of up to `CHUNK` quads, an indirect draw each, under the
-//! same base vertex and instance, so the vertex and fragment shaders are the usual ones.
+//! same base vertex. On flat frames the draw uses instance zero and the usual flat vertex
+//! shader reads its section's origin by vertex. Elsewhere the instance names the origin.
 //!
 //! It follows `cull`'s two phases, so nothing is ever left out of a frame that could show:
 //! a bit per quad remembers whether the last test saw it. Before the world pass, phase 1's
@@ -203,12 +204,8 @@ impl Gate {
 
 /// The frame's draws and what they are read with.
 pub(super) struct Lists<'a> {
-    /// The solid draws, `phase1` of them phase 1's, and their arena pages.
-    pub draws: &'a [[u32; 5]],
-    pub pages: &'a [(u32, Option<u32>)],
-    pub phase1: usize,
-    /// Instances from this on are far tiles'.
-    pub sections: usize,
+    /// The vertex shader looks up the origin by vertex instead of by instance.
+    pub flat: bool,
     /// `cull`'s phase 2 draws.
     pub section_draws: &'a wgpu::Buffer,
     pub origins: &'a wgpu::Buffer,
@@ -290,10 +287,28 @@ pub(super) enum Mode {
     Measured,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Policy {
+    pub mode: Mode,
+    pub flat: bool,
+}
+
+/// Only the layout of an eligible measurement matters. A frame drawing a shader
+/// pack or using another path in between leaves the measured layout alone.
+fn select_layout(tune: &mut Tune, last_flat: &mut bool, flat: bool) {
+    if *last_flat != flat {
+        *last_flat = flat;
+        // A fresh trial gets its own serial, so late results from the old one are dropped.
+        *tune = Tune::new(&QUADS);
+    }
+}
+
 pub struct QuadCull {
     pub(super) gate: Gate,
+    pub(super) flat: bool,
     /// `Mode::Measured`'s choice.
     tune: Option<Tune>,
+    tuned_flat: bool,
     /// Whether the tuner has this frame cull, and the mark its GPU time comes back with.
     on: bool,
     mark: Option<u32>,
@@ -364,17 +379,20 @@ fn entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntr
 /// Whether and how: `HORIZON_QUAD_CULL=1`, `0` or `measure` says. Else, under Vulkan, always
 /// on discrete NVIDIA and AMD GPUs, where the vertex work it saves is far past the compute it
 /// costs, and where it measures faster on integrated AMD and Intel GPUs.
-pub(super) fn wanted(info: &wgpu::AdapterInfo, device: &wgpu::Device) -> Option<Mode> {
+pub(super) fn wanted(info: &wgpu::AdapterInfo, device: &wgpu::Device) -> Option<Policy> {
     let limits = device.limits();
     if limits.max_storage_buffers_per_shader_stage < 8 || limits.max_bind_groups < 4 {
         return None;
     }
-    match std::env::var("HORIZON_QUAD_CULL").as_deref() {
-        Ok("0") => None,
-        Ok("1") => Some(Mode::Always),
-        Ok("measure") => Some(Mode::Measured),
-        _ => default_mode(info),
-    }
+    // Flat Vulkan is opt-in until the affected Intel drivers have been measured (#29393).
+    let flat = info.backend == wgpu::Backend::Vulkan;
+    let (mode, flat) = match std::env::var("HORIZON_QUAD_CULL").as_deref() {
+        Ok("0") => return None,
+        Ok("1") => (Mode::Always, flat),
+        Ok("measure") => (Mode::Measured, flat),
+        _ => (default_mode(info)?, false),
+    };
+    Some(Policy { mode, flat })
 }
 
 fn default_mode(info: &wgpu::AdapterInfo) -> Option<Mode> {
@@ -396,11 +414,11 @@ impl QuadCull {
         device: &wgpu::Device,
         terrain: &str,
         hiz: &wgpu::BindGroupLayout,
-        mode: Mode,
+        policy: Policy,
     ) -> Option<Self> {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let cull = Self::build(device, terrain, hiz, mode);
+        let cull = Self::build(device, terrain, hiz, policy);
         let validation = pollster::block_on(validation.pop());
         let memory = pollster::block_on(memory.pop());
         if let Some(e) = validation.or(memory) {
@@ -414,7 +432,7 @@ impl QuadCull {
         device: &wgpu::Device,
         terrain: &str,
         hiz: &wgpu::BindGroupLayout,
-        mode: Mode,
+        policy: Policy,
     ) -> Self {
         use wgpu::BufferBindingType::{Storage, Uniform};
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -477,7 +495,9 @@ impl QuadCull {
         let storage = wgpu::BufferUsages::STORAGE;
         Self {
             gate: Gate::default(),
-            tune: (mode == Mode::Measured).then(|| Tune::new(&QUADS)),
+            flat: policy.flat,
+            tune: (policy.mode == Mode::Measured).then(|| Tune::new(&QUADS)),
+            tuned_flat: false,
             on: false,
             mark: None,
             first: pipeline("cull_first"),
@@ -525,6 +545,16 @@ impl QuadCull {
     pub(super) fn begin_frame(&mut self) {
         self.on = false;
         self.mark = None;
+    }
+
+    /// Start over on a layout change where both layouts can be measured.
+    pub(super) fn tune_layout(&mut self, flat: bool) {
+        if self.flat
+            && self.gate.on()
+            && let Some(tune) = &mut self.tune
+        {
+            select_layout(tune, &mut self.tuned_flat, flat);
+        }
     }
 
     /// Before a frame that could cull quads: whether it should, which also forces `cull`'s
@@ -640,29 +670,14 @@ impl QuadCull {
         self.mark.take().filter(|_| culled == on)
     }
 
-    /// The frame's chunks and buffers, and phase 1's pass, recorded before the world pass.
-    /// `false` where this frame draws without it.
-    pub(super) fn prepare(
+    /// Plan solid draws before flattening so they need only one set of indices.
+    pub(super) fn plan(
         &mut self,
-        device: &wgpu::Device,
-        uploads: &mut Uploads,
-        encoder: &mut wgpu::CommandEncoder,
-        arena: &mut Arena,
-        lists: Lists<'_>,
-        timing: Option<&mut PassTiming>,
+        draws: &[[u32; 5]],
+        pages: &[(u32, Option<u32>)],
+        phase1: usize,
+        sections: usize,
     ) -> bool {
-        let Lists {
-            draws,
-            pages,
-            phase1,
-            sections,
-            section_draws,
-            origins,
-            globals,
-            size,
-            hiz,
-        } = lists;
-        self.forget(encoder, arena);
         (self.first_runs, self.first_chunks) = split_into(
             &mut self.list,
             &mut self.run_list,
@@ -671,9 +686,37 @@ impl QuadCull {
             phase1,
             sections,
         );
-        if self.list.is_empty() {
-            return false;
-        }
+        !self.list.is_empty()
+    }
+
+    /// The indirect calls replacing the flat solid calls. Phase 2 revisits phase 1's runs.
+    pub(super) fn draw_calls(&self, limit: u32) -> usize {
+        self.run_list[..self.first_runs]
+            .iter()
+            .chain(&self.run_list)
+            .map(|r| r.count.div_ceil(limit.max(1)) as usize)
+            .sum()
+    }
+
+    /// The frame's buffers and phase 1's pass, recorded before the world pass.
+    pub(super) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        uploads: &mut Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        arena: &mut Arena,
+        lists: Lists<'_>,
+        timing: Option<&mut PassTiming>,
+    ) {
+        let Lists {
+            flat,
+            section_draws,
+            origins,
+            globals,
+            size,
+            hiz,
+        } = lists;
+        self.forget(encoder, arena);
         let previous = self.wanted_words;
         self.read_counts(device);
         if self.wanted_words != previous {
@@ -698,7 +741,13 @@ impl QuadCull {
                 device,
                 "Quad culling draws",
                 2 * self.capacity * DRAW_BYTES,
-                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+                wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::INDIRECT
+                    | if cfg!(test) {
+                        wgpu::BufferUsages::COPY_SRC
+                    } else {
+                        wgpu::BufferUsages::empty()
+                    },
             );
             self.shared = None;
         }
@@ -721,7 +770,9 @@ impl QuadCull {
         uploads.buffer(encoder, &self.chunks, 0, bytemuck::cast_slice(&self.list));
         let mut words = vec![0u32; (runs * RUN_STRIDE / 4) as usize];
         for (i, r) in self.run_list.iter().enumerate() {
-            words[i * (RUN_STRIDE / 4) as usize] = r.first;
+            let at = i * (RUN_STRIDE / 4) as usize;
+            words[at] = r.first;
+            words[at + 1] = u32::from(flat);
         }
         uploads.buffer(encoder, &self.runs, 0, bytemuck::cast_slice(&words));
         uploads.buffer(encoder, &self.cursor, 0, bytemuck::bytes_of(&0u32));
@@ -741,7 +792,6 @@ impl QuadCull {
             // Phase 1's pass reads no depth, but the layout has its group.
             self.dispatch(&mut pass, hiz, &self.run_list[..self.first_runs]);
         }
-        true
     }
 
     /// Clears the bits of arena ranges handed out since the last frame that culled.
@@ -903,8 +953,8 @@ impl QuadCull {
     }
 
     /// Draws phase 1's chunks, or with `second` phase 2's, under the pipeline bound, with
-    /// the origins at vertex slot 1; `flat` gives each page's vertices. Leaves the pass with
-    /// another index buffer.
+    /// the origins in the page table or at vertex slot 1. `flat` gives each page's vertices.
+    /// Leaves the pass with another index buffer.
     pub(super) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -1006,6 +1056,65 @@ mod tests {
     }
 
     #[test]
+    fn quad_trials_and_delayed_times_stay_with_their_draw_layout() {
+        use super::{Key, QUADS, Tune, select_layout};
+        use std::time::{Duration, Instant};
+
+        let key = Key {
+            pixels: 2e6,
+            sections: 4_000.0,
+            msaa: false,
+        };
+        let mut tune = Tune::new(&QUADS);
+        let mut clock = Instant::now();
+        let mut last_flat = false;
+        let mut late = Vec::new();
+        // Five seconds at 100 fps leaves a trial in progress. Per-section draws
+        // benefit from culling. Save their times to also simulate a late readback.
+        for i in 0..500 {
+            clock += Duration::from_millis(10);
+            select_layout(&mut tune, &mut last_flat, false);
+            if let Some(mark) = tune.frame(key, clock) {
+                let ms = if tune.on() { 8.0 } else { 10.0 };
+                if i % 3 == 0 {
+                    tune.sample(mark, ms);
+                } else {
+                    late.push((mark, ms));
+                }
+            }
+        }
+        assert!(!late.is_empty());
+        // With flat draws, culling costs more. A sparse set of new timestamps
+        // must not be outvoted by old ones arriving during the flat trial.
+        for i in 0..700 {
+            clock += Duration::from_millis(10);
+            select_layout(&mut tune, &mut last_flat, true);
+            if let Some(mark) = tune.frame(key, clock) {
+                for (old, ms) in late.drain(..) {
+                    tune.sample(old, ms);
+                }
+                if i % 4 == 0 {
+                    tune.sample(mark, if tune.on() { 12.0 } else { 10.0 });
+                }
+            }
+        }
+        assert!(late.is_empty());
+        assert!(!tune.on());
+        // A completed decision also belongs to one layout.
+        for _ in 0..700 {
+            clock += Duration::from_millis(10);
+            select_layout(&mut tune, &mut last_flat, false);
+            if let Some(mark) = tune.frame(key, clock) {
+                tune.sample(mark, if tune.on() { 8.0 } else { 10.0 });
+            }
+        }
+        assert!(tune.on());
+        select_layout(&mut tune, &mut last_flat, true);
+        tune.frame(key, clock);
+        assert!(!tune.on());
+    }
+
+    #[test]
     fn only_vulkan_gpus_cull_and_integrated_ones_only_as_measured() {
         use super::{Mode, default_mode};
         use wgpu::{Backend, DeviceType};
@@ -1057,6 +1166,103 @@ mod tests {
             [(0, 4), (4, 2)]
         );
         assert_eq!((first_runs, first_chunks), (1, 4));
+    }
+
+    /// Two sections with a different origin from section zero. Both are fading, so they
+    /// should be drawn whole in their own phase. The shader must still look up the original
+    /// section even when it writes a zero first instance for the flat pipeline.
+    #[test]
+    fn flat_quad_draws_use_instance_zero_in_both_phases() {
+        use super::{Arena, Lists, Mode, Policy, QuadCull, Uploads};
+        use crate::gfx::{Globals, cull, test_gpu};
+        use wgpu::BufferUsages as Usage;
+        let _gpu = test_gpu::lock();
+        let Some((adapter, device, queue)) = test_gpu::optional_device() else {
+            return;
+        };
+        if !test_gpu::require_support(
+            cull::compute_hiz_supported(&adapter, &device)
+                && device.limits().max_storage_buffers_per_shader_stage >= 8,
+            "quad culling needs compute Hi-Z and eight storage bindings",
+        ) {
+            return;
+        }
+        let cull = cull::Cull::new(
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            cull::DepthTest::Compute,
+        )
+        .unwrap();
+        let mut quads = QuadCull::new(
+            &device,
+            &crate::gfx::terrain_shader(),
+            cull.hiz_read_layout().unwrap(),
+            Policy {
+                mode: Mode::Always,
+                flat: true,
+            },
+        )
+        .unwrap();
+        let hiz = cull.hiz_read_group().unwrap();
+        let mut arena = Arena::new(&device, 24, 64, true);
+        let mut uploads = Uploads::new(&device);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let (page, _) = arena.alloc(&device, &mut encoder, 64).unwrap();
+        let globals = super::buffer(
+            &device,
+            "globals",
+            size_of::<Globals>() as u64,
+            Usage::UNIFORM,
+        );
+        let origins = super::buffer(&device, "origins", 3 * 16, Usage::STORAGE);
+        queue.write_buffer(&origins, 0, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, 1.0]));
+        let draws = [[6, 1, 0, 4, 1], [12, 0, 0, 12, 2]];
+        let phase2 = super::buffer(&device, "seen section", 20, Usage::STORAGE);
+        queue.write_buffer(&phase2, 0, bytemuck::cast_slice(&[12u32, 1, 0, 12, 2]));
+        for flat in [false, true] {
+            let draw_instances = if flat { [0, 0] } else { [1, 2] };
+            assert!(quads.plan(&draws, &[(page, None); 2], 1, 3));
+            quads.prepare(
+                &device,
+                &mut uploads,
+                &mut encoder,
+                &mut arena,
+                Lists {
+                    flat,
+                    section_draws: &phase2,
+                    origins: &origins,
+                    globals: &globals,
+                    size: [32, 32],
+                    hiz,
+                },
+                None,
+            );
+            quads.test(&mut encoder, hiz, None);
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            encoder = device.create_command_encoder(&Default::default());
+            let (tx, rx) = std::sync::mpsc::channel();
+            wgpu::util::DownloadBuffer::read_buffer(
+                &device,
+                &queue,
+                &quads.draws.slice(..60),
+                move |r| {
+                    let bytes = r.unwrap();
+                    tx.send(bytemuck::pod_read_unaligned::<[[u32; 5]; 3]>(&bytes))
+                        .unwrap();
+                },
+            );
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let [first, second] = draw_instances;
+            assert_eq!(
+                rx.recv().unwrap(),
+                [
+                    [6, 1, 0, 4, first],
+                    [0, 1, 0, 4, first],
+                    [12, 1, 0, 12, second]
+                ]
+            );
+        }
     }
 
     #[test]

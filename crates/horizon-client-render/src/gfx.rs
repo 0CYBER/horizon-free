@@ -5729,7 +5729,7 @@ impl Renderer {
         let quad_hiz = cull.as_ref().and_then(cull::Cull::hiz_read_layout).zip(
             quad_cull::wanted(&info, &device)
                 // Measured needs the GPU's times; without them nothing changes.
-                .filter(|&mode| mode == quad_cull::Mode::Always || gpu_timer.is_some()),
+                .filter(|policy| policy.mode == quad_cull::Mode::Always || gpu_timer.is_some()),
         );
         let (solid, solid_opaque, solid_cutout, solid_mirror, flipped, quad_cull) = match &flat {
             Some(f) => {
@@ -5771,8 +5771,8 @@ impl Renderer {
                     );
                     let flipped =
                         section("Terrain solid (flipped)", "vs_section", "fs_solid", front);
-                    let quad_cull = quad_hiz.and_then(|(hiz, mode)| {
-                        quad_cull::QuadCull::new(&device, &terrain_shader(), hiz, mode)
+                    let quad_cull = quad_hiz.and_then(|(hiz, policy)| {
+                        quad_cull::QuadCull::new(&device, &terrain_shader(), hiz, policy)
                     });
                 }
                 (
@@ -9694,9 +9694,24 @@ impl Renderer {
                 counters_frame: self.own_timing.as_ref().is_some_and(|t| t.counters_frame()),
             },
         );
-        // Where quads are culled one by one, every frame culls: they hide far more than
-        // whole sections do.
-        let quads_able = !self.drew_flat
+        // Decide this frame's path before the tuner asks to cull every section. Flat
+        // draws copy the CPU's lists alone, never the GPU culling or mesh shader lists.
+        let want_flat = self.flat_on
+            && !mesh_frame
+            && !gpu_frame
+            && self
+                .flat
+                .as_ref()
+                .is_some_and(|f| listed >= f.min_sections || pack_terrain || shadow_view.is_some());
+        // A flat camera's solid draws can use the quad culler's indirect index list.
+        // Leave direct draws, emulated multi-draws and packs on their usual paths.
+        let flat_quads = self.multi_draw_limit != 0
+            && self.quad_cull.as_ref().is_some_and(|q| q.flat)
+            && self.flat.as_ref().is_some_and(|f| !f.direct)
+            && self.external.is_none()
+            && !pack_post
+            && shadow_view.is_none();
+        let quads_able = (!want_flat || flat_quads)
             && self.visbuf.is_none()
             && mirror_plane.is_none()
             && (self.external.as_deref())
@@ -9738,10 +9753,15 @@ impl Renderer {
                     && visible.len() >= c.min_sections
             })
             .and_then(|cull| {
+                // The tuner uses the last frame's render size. Skip the sample when
+                // switching between per-section draws and the flat layout.
                 let always = quads_able
+                    && self.drew_flat == want_flat
                     && cull.hiz_read_layout().is_some()
-                    && (self.quad_cull.as_mut())
-                        .is_some_and(|q| q.wants(quads_key, Instant::now()));
+                    && self.quad_cull.as_mut().is_some_and(|q| {
+                        q.tune_layout(want_flat);
+                        q.wants(quads_key, Instant::now())
+                    });
                 cull.begin(&self.device, always).then_some(cull)
             });
         self.phase2_draws.clear();
@@ -11338,18 +11358,29 @@ impl Renderer {
             }
             flat::shadow::View::new(self.external.as_deref()?, view)
         });
+        // Reserve camera solids for the quad culler before building the flat list. The
+        // other draws keep their order and the same page tables, including all world views.
+        let quads_planned = self.quad_cull.as_mut().is_some_and(|quads| {
+            let draws = &self.draws[..solid_draws as usize];
+            let count = draws.iter().map(|d| u64::from(d[0] / 6)).sum();
+            quads.gate.listed(count)
+                && quads_able
+                && quads.allowed()
+                && culling
+                && !split_solid
+                && self
+                    .cull
+                    .as_ref()
+                    .is_some_and(|c| c.hiz_read_layout().is_some())
+                && quads.plan(
+                    draws,
+                    &self.draw_pages[..draws.len()],
+                    phase1_draws as usize,
+                    visible.len(),
+                )
+        });
         let flat_frame = match &mut self.flat {
-            Some(flat)
-                if self.flat_on
-                    && !mesh_frame
-                    // They copy the CPU's lists alone (GPU culling is never offered
-                    // where vanilla frames draw flat).
-                    && !gpu_frame
-                    && !self.draws.is_empty()
-                    && (listed >= flat.min_sections
-                        || pack_terrain
-                        || shadow_view.is_some()) =>
-            {
+            Some(flat) if want_flat && !self.draws.is_empty() => {
                 // The visibility buffer's phase 2 IDs need each call's page (`visbuffer`).
                 flat.page_instances = self.visbuf.is_some()
                     && !pack_terrain
@@ -11370,7 +11401,9 @@ impl Renderer {
                         solid_draws as usize,
                         lists.marks([shadow_first, shadow_opaque_end, shadow_first + shadow_solid]),
                         [opaque_end, cutout_start, phase2_cutout as usize],
-                        if shadow_indirect {
+                        if quads_planned {
+                            0..solid_draws as usize
+                        } else if shadow_indirect {
                             shadow_solid_draws.clone()
                         } else {
                             0..0
@@ -11459,6 +11492,9 @@ impl Renderer {
         self.drew_flat = flat_frame;
         if flat_frame {
             section_draw_calls = self.flat.as_ref().map_or(0, |f| f.shadow_calls[0]);
+            if quads_planned && let Some(quads) = &self.quad_cull {
+                section_draw_calls += quads.draw_calls(self.multi_draw_limit);
+            }
         }
         // The draws the indirect buffer gives (`indirect_upload`).
         // The water mirror draws phase 2's sections whole from the indirect buffer (the camera's
@@ -12014,37 +12050,23 @@ impl Renderer {
             })];
             // Per-quad culling of the solid draws, where the frame's test reads a depth pyramid
             // and the solid pass is the usual one.
-            let listed: u64 = self.draws[..solid_draws as usize]
-                .iter()
-                .map(|d| u64::from(d[0] / 6))
-                .sum();
             let mut quads_culled = false;
-            if let Some(quads) = &mut self.quad_cull
-                && quads.gate.listed(listed)
-                && quads.allowed()
-                && culling
-                && !flat_frame
-                && !mesh_frame
-                && mirror.is_none()
-                && !split_solid
+            if quads_planned
+                && want_flat == flat_frame
                 && !pack_draws_terrain
                 && material.is_none()
-                && self.visbuf.is_none()
-                && solid_draws > 0
-                && let Some(cull) = &self.cull
+                && let Some(quads) = &mut self.quad_cull
+                && let Some(cull) = cull
                 && let Some(hiz) = cull.hiz_read_group()
             {
                 let depth = world_depth.texture();
-                quads_culled = quads.prepare(
+                quads.prepare(
                     &self.device,
                     &mut self.uploads,
                     &mut encoder,
                     &mut self.arena,
                     quad_cull::Lists {
-                        draws: &self.draws[..solid_draws as usize],
-                        pages: &self.draw_pages[..solid_draws as usize],
-                        phase1: phase1_draws as usize,
-                        sections: visible.len(),
+                        flat: flat_frame,
                         section_draws: &cull.phase2,
                         origins: &self.instances,
                         globals: &self.globals,
@@ -12053,10 +12075,14 @@ impl Renderer {
                     },
                     self.own_timing.as_mut(),
                 );
+                quads_culled = true;
             }
+            debug_assert!(!flat_frame || !quads_planned || quads_culled);
             if let Some(quads) = &mut self.quad_cull {
                 // Never the same frame as the pre-pass's: a pack's terrain is not culled by quad.
                 if let Some(mark) = quads.end_frame(quads_culled)
+                    // Flat allocation can fall back even on the trial's unculled frames.
+                    && want_flat == flat_frame
                     && let Some(timer) = &mut self.gpu_timer
                 {
                     timer.mark(Some(mark));
@@ -12287,7 +12313,7 @@ impl Renderer {
             match self
                 .flat
                 .as_ref()
-                .filter(|_| (flat_frame || mesh_frame) && !pack_draws_terrain)
+                .filter(|_| (flat_frame || mesh_frame) && !pack_draws_terrain && !quads_culled)
             {
                 _ if pack_draws_terrain => {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -12578,6 +12604,13 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 None => {
+                    // Quad draws use the same commands on both paths. Only the flat shader
+                    // can recover each section's origin without an instance attribute.
+                    let solid_pipeline = if flat_frame {
+                        self.flat.as_ref().expect("flat frame").solid.get(hdr)
+                    } else {
+                        solid_pipeline
+                    };
                     // Without a native material, on Metal, the opaque pass, then the
                     // cutout one (terrain.wgsl's `opaque_quad`), each over phase 1's
                     // and phase 2's lists with quads for it. Lists laid out for a split
@@ -12613,7 +12646,9 @@ impl Renderer {
                     // The solid pipelines, a native material's too, read the page themselves.
                     let pulled = self.flat.is_some();
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.set_vertex_buffer(1, self.instances.slice(..));
+                    if !flat_frame {
+                        pass.set_vertex_buffer(1, self.instances.slice(..));
+                    }
                     pass.stage(self.own_timing.as_mut(), "solid terrain");
                     match cull {
                         Some(cull) => {
@@ -12691,7 +12726,9 @@ impl Renderer {
                                 self.indices.slice(..),
                                 wgpu::IndexFormat::Uint32,
                             );
-                            pass.set_vertex_buffer(1, self.instances.slice(..));
+                            if !flat_frame {
+                                pass.set_vertex_buffer(1, self.instances.slice(..));
+                            }
                             pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                             for (pipeline, _, draws) in passes {
                                 pass.set_pipeline(pipeline);
