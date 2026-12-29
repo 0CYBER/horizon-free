@@ -31,9 +31,9 @@ struct NonLivingLanding<'g, 'a> {
     id: u32,
     at: Vec3,
     bounds: Aabb,
-    /// The distance and modifier `causeFallDamage` was called with: a falling block hurts by it,
-    /// a minecart hands it to its riders.
-    fall_damage: Option<(f64, f32)>,
+    /// A falling block uses the distance. A minecart passes all three
+    /// arguments of `causeFallDamage` to its riders.
+    fall_damage: Option<(f64, f32, LandingDamage)>,
 }
 impl BlockPushWorld for NonLivingLanding<'_, '_> {
     type Error = String;
@@ -59,7 +59,7 @@ impl BlockPushWorld for NonLivingLanding<'_, '_> {
     }
 }
 impl BlockLandingWorld for NonLivingLanding<'_, '_> {
-    type DamageSource = ();
+    type DamageSource = LandingDamage;
     type Sound = Option<&'static str>;
     fn is_server_level(&self) -> bool {
         true
@@ -97,13 +97,22 @@ impl BlockLandingWorld for NonLivingLanding<'_, '_> {
     fn suppressing_bounce(&mut self) -> Result<bool, String> {
         Ok(false)
     }
-    fn damage_source(&mut self, _: DamageSourceOwner, _: LandingDamage) -> Result<(), String> {
-        Ok(())
+    fn damage_source(
+        &mut self,
+        _: DamageSourceOwner,
+        source: LandingDamage,
+    ) -> Result<LandingDamage, String> {
+        Ok(source)
     }
     // `Entity.causeFallDamage` is false for all of these; a falling block's
     // override hurts what it lands in and a minecart's reaches its riders (the caller does both).
-    fn cause_fall_damage(&mut self, distance: f64, modifier: f32, _: ()) -> Result<bool, String> {
-        self.fall_damage = Some((distance, modifier));
+    fn cause_fall_damage(
+        &mut self,
+        distance: f64,
+        modifier: f32,
+        source: LandingDamage,
+    ) -> Result<bool, String> {
+        self.fall_damage = Some((distance, modifier, source));
         Ok(false)
     }
     fn known_sound(&self, sound: LandingSound) -> Option<&'static str> {
@@ -168,9 +177,34 @@ impl BlockLandingWorld for NonLivingLanding<'_, '_> {
 }
 
 impl Game<'_> {
+    /// `Entity.applyEffectsFromBlocks` for a free rocket or an experience orb.
+    /// A resetting block forgets the old fall, then the recorded drop counts,
+    /// then `EntityFluidInteraction.getFallDistanceMultiplier` scales the sum.
+    pub(super) fn fall_after_move(
+        &self,
+        fall: f64,
+        movement: MovementRecord,
+        bounds_at: impl Fn(Vec3) -> Aabb,
+        in_water: bool,
+        in_lava: bool,
+    ) -> f64 {
+        let dy = movement.to.y - movement.from.y;
+        if in_water || (fall == 0.0 && dy >= 0.0) {
+            return 0.0;
+        }
+        let broken = self.fall_break(movement, bounds_at);
+        if broken.water {
+            return 0.0;
+        }
+        let mut fall = if broken.reset { 0.0 } else { fall };
+        if dy < 0.0 {
+            fall -= dy;
+        }
+        if in_lava { fall * 0.5 } else { fall }
+    }
     /// `Block.fallOn` for entity `id`, which isn't living, landing at `at`
     /// (its box `bounds`) after falling `fall`, at `getOnPosLegacy` in its
-    /// supporting column. Returns the distance and modifier it called
+    /// supporting column. Returns the arguments it called
     /// `causeFallDamage` with: none on powder snow, the fall plus 2.5 on a
     /// stalagmite's tip, half on a bed. A client runs none of it.
     pub(super) fn non_living_fall_on(
@@ -180,7 +214,7 @@ impl Game<'_> {
         bounds: Aabb,
         support: Option<BlockPos>,
         fall: f64,
-    ) -> Option<(f64, f32)> {
+    ) -> Option<(f64, f32, LandingDamage)> {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return None;
         }
@@ -210,6 +244,15 @@ impl Game<'_> {
         movement: MovementRecord,
         bounds_at: impl Fn(Vec3) -> Aabb,
     ) -> FallBreak {
+        self.fall_break_with(movement, bounds_at, |_| {})
+    }
+    /// Walk the same cells for a vehicle's additional block effects.
+    pub(super) fn fall_break_with(
+        &self,
+        movement: MovementRecord,
+        bounds_at: impl Fn(Vec3) -> Aabb,
+        mut on_block: impl FnMut(&str),
+    ) -> FallBreak {
         let resetting = &self.res.motion().fall_reset;
         FallBreak::along(movement, bounds_at, |at| {
             let name = &self
@@ -217,6 +260,7 @@ impl Game<'_> {
                 .facts()
                 .get(self.world.block(at.x, at.y, at.z))
                 .name;
+            on_block(name);
             FallCell {
                 resets: resetting.contains(&**name),
                 water: self

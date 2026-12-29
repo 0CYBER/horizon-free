@@ -6,7 +6,6 @@ use horizon_client::collisions::SceneCollisions;
 use horizon_client::entities::body_blocks::{BodyOnBlocks, BounceRules};
 use horizon_client::entity_rules::EntityRules;
 use horizon_core::{geometry::Vec3, position::BlockPos};
-use horizon_world::entity_move::MovementRecord;
 impl Game<'_> {
     /// A boat or a minecart at `position`, for what the block under it does to its speed.
     pub(super) fn on_blocks(&self, position: Vec3, support: Option<BlockPos>) -> BodyOnBlocks<'_> {
@@ -28,83 +27,55 @@ impl Game<'_> {
         let to = from.add_vector(delta);
         let moved = self.move_cart_once(c, delta);
         if self.minecart_improvements() {
-            // `Entity.applyEffectsFromBlocks` sweeps the whole move.
-            let swept = |c: &Minecart, from: Vec3, delta: Vec3| MovementRecord {
-                from,
-                to: c.position,
-                original: Some(delta),
-            };
-            if moved.is_some() {
-                self.cart_fall(c, swept(c, from, delta), &[from.y - c.position.y]);
-            }
+            // The behavior checks the whole step after any second move.
             let (horizontal, vertical) = moved.unwrap_or_default();
             if self.new_cart_push_and_pickup(c, horizontal, vertical) {
-                let from = c.position;
-                let rest = to.subtract(from);
-                if self.move_cart_once(c, rest).is_some() {
-                    self.cart_fall(c, swept(c, from, rest), &[from.y - c.position.y]);
-                }
+                let _ = self.move_cart_once(c, to.subtract(c.position));
             }
-        } else {
+        } else if moved.is_some() {
+            // The old behavior checks the fall at the new position first,
+            // then checks the move's drop separately.
             self.cart_block_effects(c, None);
-            if moved.is_some() {
-                // `applyEffectsFromBlocks(position(), position())` sees only where the move ends,
-                // and checks the fall so far; `move` then adds its own drop and checks again.
-                let here = MovementRecord {
-                    from: c.position,
-                    to: c.position,
-                    original: None,
-                };
-                self.cart_fall(c, here, &[0.0, from.y - c.position.y]);
-            }
+            self.cart_fall(c, from.y - c.position.y);
         }
     }
-    /// `Entity.updateFallDistanceAndCheckFallDamage` once for each of `drops`, after
-    /// `checkInsideBlocks` over `movement`: a landing runs `fallOn`, whose `causeFallDamage` sets
-    /// a TNT minecart off at (fall / 10) squared and reaches whoever rides the cart. Only the
-    /// server owns a cart's fall (`isLocalInstanceAuthoritative`), so a client adds no damage of
-    /// its own and takes away none its server deals, whatever version that runs.
-    fn cart_fall(&mut self, c: &mut Minecart, movement: MovementRecord, drops: &[f64]) {
+    /// `Entity.updateFallDistanceAndCheckFallDamage` uses the last fluid sample
+    /// on every check, including checks with zero displacement. Water visited
+    /// in this tick's block passes also cancels the drop. Only the server
+    /// owns a cart's fall and the damage handed on to its riders.
+    pub(super) fn cart_fall(&mut self, c: &mut Minecart, drop: f64) {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return;
         }
-        // Most carts stand on their rails or roll along level ones.
-        if c.fall_distance == 0.0 && drops.iter().all(|drop| *drop <= 0.0) {
+        c.fall_distance += drop.max(0.0);
+        if c.touched_water || c.in_water {
+            c.fall_distance = 0.0;
+        } else if c.in_lava {
+            c.fall_distance *= 0.5;
+        }
+        if !c.on_ground {
             return;
         }
-        let (bounds, at) = (c.bounds(), c.position);
-        let broken = self.fall_break(movement, |p| bounds.move_by(p.subtract(at)));
-        if broken.reset {
-            c.fall_distance = 0.0;
-        }
-        for drop in drops {
-            c.fall_distance += drop.max(0.0);
-            // `isInWater` is of the tick before.
-            if broken.water || c.in_water {
-                c.fall_distance = 0.0;
-            }
-            if !c.on_ground {
-                continue;
-            }
-            if c.fall_distance > 0.0 {
-                let support = c.support.supporting_block;
-                if let Some((distance, modifier)) =
-                    self.non_living_fall_on(c.id, at, bounds, support, c.fall_distance)
-                {
-                    if c.kind == CartKind::Tnt && distance >= 3.0 {
-                        let power = distance / 10.0;
-                        c.fall_blast.get_or_insert(power * power);
-                    }
-                    c.rider_falls.push(RiderFall {
-                        riders: self.fall_riders(c.id),
-                        distance,
-                        modifier,
-                    });
+        let (at, bounds) = (c.position, c.bounds());
+        if c.fall_distance > 0.0 {
+            let support = c.support.supporting_block;
+            if let Some((distance, modifier, source)) =
+                self.non_living_fall_on(c.id, at, bounds, support, c.fall_distance)
+            {
+                if c.kind == CartKind::Tnt && distance >= 3.0 {
+                    let power = distance / 10.0;
+                    c.fall_blast.get_or_insert(power * power);
                 }
-                self.post_landing_event(at, support, false);
+                c.rider_falls.push(RiderFall {
+                    riders: self.fall_riders(c.id),
+                    distance,
+                    modifier,
+                    source,
+                });
             }
-            c.fall_distance = 0.0;
+            self.post_landing_event(at, support, false);
         }
+        c.fall_distance = 0.0;
     }
     /// One `Entity.move` for a cart: collisions zero the blocked
     /// components, the world border's walls among them

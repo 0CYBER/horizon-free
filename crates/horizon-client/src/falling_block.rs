@@ -293,7 +293,9 @@ impl Seen {
         }
     }
 }
-pub(crate) fn inside_blocks(
+/// Walk one recorded move, visiting a block once a contact with it succeeds.
+/// The visitor gets the block, precision flag and endpoints of the current leg.
+pub fn inside_blocks(
     bounds: impl Fn(Vec3) -> Aabb,
     from: Vec3,
     to: Vec3,

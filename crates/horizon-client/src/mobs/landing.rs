@@ -4,7 +4,7 @@
 //! LOGS: none; the block writes and sounds go out as MobEvents.
 //! READS-BY: mobs::living::Mob::fall_on_block.
 //! ENDS-WHEN: the landing registry covers a mob's whole fall and this adapter is merged into crate::landing.
-use super::{DamageKind, Mob, MobEvent, MobWorld};
+use super::{Mob, MobEvent, MobWorld};
 use crate::collisions::SceneCollisions;
 use crate::health::DamageLevel;
 use horizon_core::{
@@ -72,7 +72,7 @@ impl BlockPushWorld for MobLanding<'_, '_, '_> {
     }
 }
 impl BlockLandingWorld for MobLanding<'_, '_, '_> {
-    type DamageSource = DamageKind;
+    type DamageSource = LandingDamage;
     /// The sound event, or none for a sound a mob's landing never makes.
     type Sound = Option<&'static str>;
     fn is_server_level(&self) -> bool {
@@ -136,17 +136,14 @@ impl BlockLandingWorld for MobLanding<'_, '_, '_> {
         &mut self,
         _: DamageSourceOwner,
         kind: LandingDamage,
-    ) -> Result<DamageKind, String> {
-        Ok(match kind {
-            LandingDamage::Fall => DamageKind::Fall,
-            LandingDamage::Stalagmite => DamageKind::Stalagmite,
-        })
+    ) -> Result<LandingDamage, String> {
+        Ok(kind)
     }
     fn cause_fall_damage(
         &mut self,
         distance: f64,
         multiplier: f32,
-        source: DamageKind,
+        source: LandingDamage,
     ) -> Result<bool, String> {
         let contact = Some((self.w, self.pos));
         Ok(self.mob.cause_fall_damage_at(

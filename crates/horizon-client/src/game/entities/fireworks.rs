@@ -77,48 +77,16 @@ impl Game<'_> {
         let at = [r.position.x, r.position.y, r.position.z];
         self.projectile_own_event("minecraft:splash", r.owner, r.guest, at, None);
     }
-    /// `Entity.move` after a free rocket's move (`from`, the move it asked
-    /// for, the one it made): a move of a block or more casts for a reset
-    /// block or water, `checkFallDamage` adds the drop outside water and on
-    /// the ground posts HIT_GROUND after a fall and resets it; then
-    /// `applyEffectsFromBlocks`: a cobweb or powder snow makes it stuck and
-    /// resets the fall, as does a bubble column (whose push the rocket's
-    /// `setDeltaMovement(movement2)` undoes).
+    /// `FireworkRocketEntity.tick` applies block effects before the fall
+    /// check. Restoring the flight velocity undoes a bubble column's push.
     fn rocket_moved(
         &mut self,
         r: &mut Rocket,
         (from, wanted, moved): (Vec3, Vec3, Vec3),
-        water: bool,
+        in_water: bool,
+        in_lava: bool,
     ) {
-        r.fall_distance = self.vehicle_fall_reset(r.fall_distance, from, moved);
-        if !water && moved.y < 0.0 {
-            r.fall_distance -= f64::from(moved.y as f32);
-        }
-        if r.on_ground {
-            if r.fall_distance > 0.0 {
-                // Block.fallOn, then HIT_GROUND.
-                self.non_living_fall_on(
-                    r.id,
-                    r.position,
-                    r.bounds(),
-                    r.support.supporting_block,
-                    r.fall_distance,
-                );
-                let p = r.position;
-                let state = self.landing_state(p, r.support.supporting_block);
-                let at = [p.x, p.y, p.z];
-                self.projectile_own_event(
-                    "minecraft:hit_ground",
-                    r.owner,
-                    r.guest,
-                    at,
-                    Some(state),
-                );
-            }
-            r.fall_distance = 0.0;
-        }
-        let length = moved.length_squared();
-        let recorded = length > 1.0e-7 || wanted.length_squared() - length < 1.0e-7;
+        let original = horizon_client::entities::move_applies(wanted, moved).then_some(wanted);
         let (world, facts) = (&self.world, self.res.facts());
         let (registry, collision) = (self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
@@ -128,7 +96,7 @@ impl Game<'_> {
             bounds: rocket,
             from,
             to: r.position,
-            original: recorded.then_some(wanted),
+            original,
         };
         let applied = horizon_client::falling_block::apply_effects_from_blocks_of(
             effects,
@@ -152,6 +120,43 @@ impl Game<'_> {
         }
         for pos in tops {
             self.bubble_column_particles(pos);
+        }
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        r.fall_distance = self.fall_after_move(
+            r.fall_distance,
+            horizon_world::entity_move::MovementRecord {
+                from,
+                to: r.position,
+                original,
+            },
+            rocket,
+            in_water,
+            in_lava,
+        );
+        if r.on_ground {
+            if r.fall_distance > 0.0 {
+                // Block.fallOn, then HIT_GROUND.
+                self.non_living_fall_on(
+                    r.id,
+                    r.position,
+                    r.bounds(),
+                    r.support.supporting_block,
+                    r.fall_distance,
+                );
+                let p = r.position;
+                let state = self.landing_state(p, r.support.supporting_block);
+                let at = [p.x, p.y, p.z];
+                self.projectile_own_event(
+                    "minecraft:hit_ground",
+                    r.owner,
+                    r.guest,
+                    at,
+                    Some(state),
+                );
+            }
+            r.fall_distance = 0.0;
         }
     }
     /// A rocket built from `own`, the rocket's own random (`Entity.random`): the
@@ -425,9 +430,8 @@ impl Game<'_> {
                 r.left_owner = super::potions::thrown_left_owner(&boxes, r.position, r.velocity);
                 ridden = who;
             }
-            // Entity.baseTick (updateFluidInteraction): water resets the fall,
-            // entering it after the first tick splashes, currents push it; lava
-            // halves the fall.
+            // Entity.baseTick: currents and the entry splash happen here.
+            // A free rocket uses this fluid sample for its fall after moving.
             let before = r.velocity;
             let (water, lava, _) = horizon_client::entities::update_entity_fluids(
                 r.bounds(),
@@ -438,17 +442,10 @@ impl Game<'_> {
                 &self.res.motion().fluids,
                 &self.loop_context,
             );
-            if water > 0.0 {
-                r.fall_distance = 0.0;
-                if !r.was_touching_water && !r.first_tick {
-                    self.rocket_splash(&r, before);
-                }
+            if water > 0.0 && !r.was_touching_water && !r.first_tick {
+                self.rocket_splash(&r, before);
             }
             r.was_touching_water = water > 0.0;
-            // Entity.isInLava is false on the first tick (firstTick).
-            if lava > 0.0 && !r.first_tick {
-                r.fall_distance *= 0.5;
-            }
             r.first_tick = false;
             // `Entity.baseTick`: fire counts down a tick, and water clears it.
             if water > 0.0 {
@@ -481,7 +478,7 @@ impl Game<'_> {
                     subject: None,
                 };
                 if let Some(flight) = r.free_flight(&mut scene, &self.loop_context) {
-                    self.rocket_moved(&mut r, flight, water > 0.0);
+                    self.rocket_moved(&mut r, flight, water > 0.0, lava > 0.0);
                 }
             }
             self.entity_powder_snow_particles(

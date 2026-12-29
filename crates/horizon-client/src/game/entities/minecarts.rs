@@ -944,8 +944,6 @@ impl Game<'_> {
         }
 
         c.tick_count += 1;
-        // The tick-end lava pass reads this after the tick clears the flag.
-        c.first_tick_now = c.first_tick;
         c.last_tick = Some(self.ticks);
         c.previous = c.position;
         c.previous_yaw = c.yaw;
@@ -1020,13 +1018,16 @@ impl Game<'_> {
             self.push_from_ticked_cart(c, slot, index);
         }
         // AbstractMinecart.tick: updateFluidInteraction, a stream pushes the cart.
-        c.in_water = c
-            .push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context)
-            .0
-            > 0.0;
-        // updateFluidInteraction: being in water resets the fall distance.
-        if c.in_water {
-            c.fall_distance = 0.0;
+        let (water, lava) =
+            c.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
+        c.in_water = water > 0.0;
+        c.in_lava = lava > 0.0;
+        c.touched_water = false;
+        // AbstractMinecart.tick uses the refreshed sample for its own hurt
+        // and halving, including on the cart's very first tick.
+        if c.in_lava {
+            c.fall_distance *= 0.5;
+            c.lava_hits += 1;
         }
         // Entity.move: water (WaterFluid.entityInside) and rain put a burning
         // entity out. (Powder snow and a water cauldron do too; not here yet.)
@@ -1817,49 +1818,36 @@ impl Game<'_> {
                     horizon_threads::work::set_entity(horizon_threads::work::entity_id(
                         self.carts[i].kind.id(),
                     ));
-                    // `Entity.isInLava` is false while `firstTick` stands.
-                    // The tick recorded whether it was the cart's first
-                    // (`first_tick_now`), on the server and rider paths
-                    // alike, before clearing the flag itself.
-                    let first_tick = self.carts[i].first_tick_now;
                     self.cart_fire_tick(id, i);
                     self.cart_cactus_tick(id, i);
                     self.cart_rider_falls(id, i);
-                    self.cart_lava_tick(id, i, first_tick);
+                    self.cart_lava_tick(id, i);
                 }
             }
         }
         horizon_threads::work::clear_work();
     }
-    /// `lavaHurt` twice a tick in lava: from `LavaFluid.entityInside` in the
-    /// behaviour's `applyEffectsFromBlocks`, then from `AbstractMinecart.tick`'s
-    /// own `isInLava`. The second breaks the cart, or primes a TNT minecart
-    /// (`MinecartTNT.destroy` for a fire source). A cart has no `baseTick`,
-    /// so the fire `lavaIgnite` lights never burns it. On the cart's first
-    /// tick `isInLava` is false (`Entity.firstTick`): no second hurt, and no
-    /// halving of the fall distance the tick's branch does after its hurt.
-    fn cart_lava_tick(&mut self, id: u32, slot: usize, first_tick: bool) {
+    /// `LavaFluid.entityInside` and cauldrons can each queue a hurt per
+    /// block per pass. The cart's own tick adds another when immersed.
+    /// Apply them once the cart is stored, stopping when a hurt breaks it.
+    fn cart_lava_tick(&mut self, id: u32, slot: usize) {
         let Some(i) = cart_at(&self.carts, id, slot) else {
             return;
         };
-        // Cauldrons queue a hurt per block and pass, even on the first
-        // tick. Only actual fluid gets the extra isInLava hurt and fall reset.
-        let hits = self.carts[i].lava_cauldron_hits;
-        if hits != 0 {
-            self.carts.update(i, |c| c.lava_cauldron_hits = 0);
-            self.ignite_cart(id, i, 300);
-            let c = &self.carts[i];
-            if c.in_water || self.in_rain(c.position, c.position.y + HEIGHT) {
-                self.clear_cart_fire(id);
-            }
+        let hits = self.carts[i].lava_hits;
+        if hits == 0 {
+            return;
         }
-        for pass in 0..hits + if first_tick { 1 } else { 2 } {
+        self.carts.update(i, |c| c.lava_hits = 0);
+        self.ignite_cart(id, i, 300);
+        let c = &self.carts[i];
+        if !c.in_lava && (c.in_water || self.in_rain(c.position, c.position.y + HEIGHT)) {
+            self.clear_cart_fire(id);
+        }
+        for _ in 0..hits {
             let Some(i) = cart_at(&self.carts, id, slot) else {
                 return;
             };
-            if pass >= hits && !self.in_lava(self.carts[i].bounds()) {
-                return;
-            }
             let p = self.carts[i].position;
             let kind = self.carts[i].kind.id();
             let source = horizon_client::health::HurtSource {
@@ -1876,12 +1864,6 @@ impl Game<'_> {
             {
                 self.lava_hurt_sound([p.x, p.y, p.z]);
             }
-        }
-        if !first_tick
-            && let Some(i) = cart_at(&self.carts, id, slot)
-            && self.in_lava(self.carts[i].bounds())
-        {
-            self.carts.update(i, |c| c.fall_distance *= 0.5);
         }
     }
     /// `ClientPacketListener.postAddEntitySoundInstance` for the carts that

@@ -658,18 +658,41 @@ impl Game<'_> {
 }
 
 impl Game<'_> {
-    /// `Entity.move`'s fall bookkeeping after orb `i`'s move: a move of a
-    /// block or more casts for a reset block or water, `checkFallDamage` adds
-    /// the drop outside water and, on the ground after a fall, runs the
-    /// block's `fallOn` (farmland's random draw, honey's slide), posts
-    /// HIT_GROUND, then forgets it.
+    /// `ExperienceOrb.tick`: the move's block effects precede the fall
+    /// check. Only a fall left after them runs `fallOn` and posts HIT_GROUND.
     pub(super) fn orb_moved(&mut self, i: usize, step: horizon_client::entities::OrbMove) {
-        let o = &self.orbs[i];
-        let mut fall = self.vehicle_fall_reset(o.fall_distance, step.from, step.moved);
-        if !step.in_water && step.moved.y < 0.0 {
-            fall -= f64::from(step.moved.y as f32);
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
         }
-        if !step.skipped && o.on_ground {
+        if step.skipped {
+            // Canceling Entity.move skips the landing, but not the fluid
+            // contact already sampled in baseTick (isInLava skips tick one).
+            let orb = &mut self.orbs[i];
+            if step.in_water {
+                orb.fall_distance = 0.0;
+            } else if step.in_lava && orb.ticks > 1 {
+                orb.fall_distance *= 0.5;
+            }
+            return;
+        }
+        let o = &self.orbs[i];
+        let dims = horizon_client::pose::Dimensions::from_array(o.dims());
+        let mut fall = self.fall_after_move(
+            if step.reset_fall {
+                0.0
+            } else {
+                o.fall_distance
+            },
+            horizon_world::entity_move::MovementRecord {
+                from: step.from,
+                to: o.position,
+                original: step.original,
+            },
+            |at| dims.bounds(at),
+            step.in_water,
+            step.in_lava,
+        );
+        if o.on_ground {
             if fall > 0.0 {
                 // Entity.checkFallDamage: the block's fallOn, then HIT_GROUND.
                 let (id, position, bounds) = (o.id, o.position, o.bounds());
@@ -677,10 +700,6 @@ impl Game<'_> {
                 self.non_living_fall_on(id, position, bounds, support, fall);
                 self.post_landing_event(position, support, false);
             }
-            fall = 0.0;
-        }
-        // applyEffectsFromBlocks runs after checkFallDamage: a bubble column resets the fall.
-        if step.reset_fall {
             fall = 0.0;
         }
         self.orbs[i].fall_distance = fall;

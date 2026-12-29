@@ -27,7 +27,14 @@ fn landing(w: &MobWorld<'_>, types: &MobTypes, client_side: bool) -> Vec<MobEven
     let mut m = ridden_horse(types, client_side);
     let mut level = crate::health::TestLevel::new(0);
     let mut events = Vec::new();
-    m.cause_fall_damage_from(w.loop_context, &mut level.level(), 20.0, 1.0, &mut events);
+    m.cause_fall_damage_from(
+        w.loop_context,
+        &mut level.level(),
+        20.0,
+        1.0,
+        horizon_world::block_landing::LandingDamage::Fall,
+        &mut events,
+    );
     events
 }
 

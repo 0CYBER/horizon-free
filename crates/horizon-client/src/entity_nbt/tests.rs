@@ -1216,6 +1216,7 @@ fn creeper_fall_swell_uses_custom_fuse_without_a_zero_floor() {
             level,
             100.0,
             0.0,
+            horizon_world::block_landing::LandingDamage::Fall,
             &mut Vec::new(),
         );
         assert_eq!(mob.swell, expected, "Fuse={fuse:?}");

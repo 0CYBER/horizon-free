@@ -1,0 +1,7 @@
+horizon-client game::creatures::loaded_arrow_shot_tests::a_canceled_orb_move_keeps_fluid_contact_without_landing lib daily resources
+horizon-client game::creatures::loaded_arrow_shot_tests::a_rocket_in_lava_halves_the_fall_including_its_drop lib daily resources
+horizon-client game::creatures::loaded_arrow_shot_tests::an_orb_counts_its_drop_after_a_web_but_not_in_water lib daily resources
+horizon-client game::creatures::loaded_arrow_shot_tests::water_grazed_by_a_landing_rocket_prevents_its_ground_event lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_downward_piston_push_checks_the_fall_when_the_mob_lands lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_mod_move_breaks_a_fall_only_on_the_axes_it_crosses lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_piston_push_into_water_breaks_a_mobs_fall_immediately lib daily resources

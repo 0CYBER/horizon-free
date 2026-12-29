@@ -161,6 +161,7 @@ pub struct RiderFall {
     pub riders: FallRiders,
     pub distance: f64,
     pub modifier: f32,
+    pub source: horizon_world::block_landing::LandingDamage,
 }
 #[derive(Clone, Debug)]
 pub struct Minecart {
@@ -208,8 +209,8 @@ pub struct Minecart {
     pub ticks_frozen: i32,
     /// The cactus hits its `applyEffectsFromBlocks` met this tick, taken once it is stored.
     pub cactus_hits: u32,
-    /// `LavaCauldronBlock.entityInside` hurts pending on the stored cart.
-    pub lava_cauldron_hits: usize,
+    /// Lava and lava cauldron hits pending on the stored cart.
+    pub lava_hits: usize,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
     /// stays between ticks (it sets the push's length), only saving drops it.
@@ -232,10 +233,6 @@ pub struct Minecart {
     pub loot: Option<horizon_client::save::PendingContainerLoot>,
     /// `Entity.firstTick`: not ticked yet (saved as `HasTicked`).
     pub first_tick: bool,
-    /// `first_tick` as it stood when the cart last ticked, kept for the
-    /// tick-end lava pass that runs after the tick cleared the flag itself.
-    /// Set at every tick's entry, on the server and rider paths alike.
-    pub first_tick_now: bool,
     /// Where the cart stood right after the move of this tick (the old
     /// behavior's `AbstractMinecart.move` runs `applyEffectsFromBlocks` there);
     /// taken by the fire pass.
@@ -245,6 +242,10 @@ pub struct Minecart {
     /// goes by where the cart was a tick before, and a new cart's first
     /// move is a dry one.
     pub in_water: bool,
+    /// Lava height, sampled with water after the behavior finishes.
+    pub in_lava: bool,
+    /// Water touched during any block pass since the last fluid sample.
+    pub touched_water: bool,
     /// Command block minecarts: the cart's `BaseCommandBlock` (command,
     /// success count, last output, output tracking). The block-only flags of
     /// `CommandBlock` stay unset.
@@ -658,7 +659,7 @@ impl Minecart {
             no_gravity: false,
             ticks_frozen: 0,
             cactus_hits: 0,
-            lava_cauldron_hits: 0,
+            lava_hits: 0,
             items: vec![None; kind.slots()],
             fuel: 0,
             push: Vec3::ZERO,
@@ -669,9 +670,10 @@ impl Minecart {
             enabled: true,
             loot: None,
             first_tick: true,
-            first_tick_now: false,
             fire_move_at: None,
             in_water: false,
+            in_lava: false,
+            touched_water: false,
             command: horizon_client::command_block::CommandBlock::default(),
             tick_count: 0,
             last_tick: None,

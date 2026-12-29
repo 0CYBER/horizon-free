@@ -783,8 +783,11 @@ pub struct Guest {
     /// What sent this guest back, and how often (diagnostics, `lan::pullback`).
     pub(super) pullbacks: super::pullback::Tally,
     pub ticks: u64,
-    /// The moves accepted since the game last looked, for ServerPlayer.doCheckFallDamage.
+    /// Moves accepted since the last body tick, for each packet's fall check.
     pub moves: Vec<GuestMove>,
+    /// Moves before the latest teleport still need their per-packet fall checks, but
+    /// `Entity.teleportSetPosition` cleared them from the body's block contact history.
+    pub moves_before_teleport: usize,
     /// Whether the guest was on the ground before the first of `moves`.
     pub moves_from_ground: bool,
     /// The bursts that reached the guest's body after `moves`, which vanilla has checked by then
@@ -1345,6 +1348,7 @@ impl Guest {
             pullbacks: Default::default(),
             ticks: 0,
             moves: Vec::new(),
+            moves_before_teleport: 0,
             moves_from_ground: false,
             bursts_after_moves: Vec::new(),
             moves_origin: MoveOrigin::default(),

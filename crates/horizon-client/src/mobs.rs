@@ -1229,6 +1229,8 @@ pub const WOLF_ARMOR_DURABILITY: i32 = 64;
 #[derive(Clone, Debug, Default)]
 pub struct Extra {
     pub client_side: bool, // `Level.isClientSide`: a client copy, which `Entity.hurt` leaves alone.
+    /// Accepted player-controlled moves waiting for the server's block-effects pass.
+    pub client_moves: Option<Box<horizon_world::entity_move::MovementHistory>>,
     /// Saved fish/axolotl bucket flag; tadpoles save a constant true value.
     pub from_bucket: bool,
     /// Tags a mod gave the mob before it joined a level (`finalize_spawn`'s
@@ -3122,6 +3124,7 @@ pub enum MobEvent {
         mob: u32,
         distance: f64,
         modifier: f32,
+        source: horizon_world::block_landing::LandingDamage,
     },
 }
 

@@ -645,6 +645,136 @@ fn a_cloud_follows_a_guest_driven_boat_only_when_it_ticks() {
     assert_eq!(game.breath_clouds[0].at, seat);
 }
 
+/// AbstractBoat.tick runs the block passes on both sides of a ride. Only
+/// the authority counts the drop there. The server checks its guest's
+/// packets before it knows which blocks the boat crossed.
+#[test]
+#[ignore = "daily"]
+fn a_boats_fall_uses_the_water_or_web_crossed_between_packets() {
+    use crate::game::boats::Boat;
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-fall-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_origin(&mut game, Chunk::empty(0, 0));
+    host_vehicle_game(&mut game, "boat-fall-test", 2);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+
+    let start = Vec3::new(3.5, 205.5, 4.5);
+    let air = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:air")
+        .unwrap();
+    // At z=6 only the straight line between the endpoints crosses the
+    // block. The packet's axis-ordered path goes around it.
+    for (name, z, after_effects, next) in [
+        ("minecraft:water", 4, 4.125, 0.0),
+        ("minecraft:cobweb", 4, 0.0, 0.0),
+        ("minecraft:water", 6, 4.125, 4.125),
+        ("minecraft:cobweb", 6, 4.125, 4.125),
+    ] {
+        let dz = if z == 4 { 0.0 } else { 4.0 };
+        let packet = play::MoveVehicleRequest {
+            position: [8.5, 205.375, start.z + dz],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        };
+        let state = game.pack.assets.registry.default_state(name).unwrap();
+        game.world.set(6, 205, z, state).unwrap();
+        let mut boat = Boat::new(7, "oak".into(), start, 0.0);
+        boat.fall_distance = 4.0;
+        boat.velocity = Vec3::new(5.0, -0.125, dz);
+        let moved = game.tick_boat(boat.clone(), false);
+        assert!(moved.position.x > 7.75 && moved.position.y < start.y);
+        if z == 6 && name == "minecraft:water" {
+            // The second pass touches water after counting the drop.
+            assert!((moved.fall_distance - 4.165).abs() < 1e-8);
+        } else {
+            assert_eq!(moved.fall_distance, 0.0, "server move through {name}");
+        }
+
+        boat.velocity = Vec3::ZERO;
+        game.boats.clear();
+        game.boats.push(boat);
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(2, |g| g.vehicle_good = Some(start.components()))
+            .unwrap();
+        tick_then_move(&mut game, 2, &packet);
+        assert_eq!(game.boats[0].position.x, 8.5);
+        assert_eq!(game.boats[0].fall_distance, 4.125, "packet before {name}");
+        game.tick_boats();
+        assert_eq!(game.boats[0].fall_distance, after_effects, "crossed {name}");
+        tick_then_move(&mut game, 2, &packet);
+        assert_eq!(game.boats[0].fall_distance, next, "next check after {name}");
+        game.world.set(6, 205, z, air).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn reboarding_after_an_undriven_tick_does_not_replay_a_web_crossing() {
+    use crate::game::boats::Boat;
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-reboard-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_origin(&mut game, Chunk::empty(0, 0));
+    host_vehicle_game(&mut game, "boat-reboard-test", 2);
+    let start = Vec3::new(3.5, 205.5, 4.5);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
+    driver.vehicle_good = Some(start.components());
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+    let mut boat = Boat::new(7, "oak".into(), start, 0.0);
+    boat.no_gravity = true;
+    boat.fall_distance = 4.0;
+    game.boats.push(boat);
+    assert!(game.run_command("setblock 6 205 4 cobweb"));
+    tick_then_move(
+        &mut game,
+        2,
+        &play::MoveVehicleRequest {
+            position: [8.5, 205.375, 4.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+        },
+    );
+    assert_eq!(game.boats[0].fall_distance, 4.125);
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(2, Guest::stop_riding)
+        .unwrap();
+    game.tick_boats();
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(2, |g| g.vehicle = Some(7))
+        .unwrap();
+    game.tick_boats();
+    assert_eq!(game.boats[0].fall_distance, 4.125);
+    assert_eq!(game.boats[0].stuck, Vec3::ZERO);
+}
+
 /// The SMP land→water sink (#23894): the driver's client ticks its boat,
 /// sends each new place with `guest_move_vehicle`, and applies the
 /// server boat's velocity whenever the tracker would broadcast it (only
@@ -770,11 +900,12 @@ fn a_guests_horse_falls_and_lands() {
             chunk.set(x, 199, z, stone);
         }
     }
-    // Off the fall's line: only the long moves at the end cross them.
+    // A short accepted move into the first cobweb, then a rejected move
+    // through the second one into the wall.
     chunk.set(6, 205, 4, cobweb);
-    chunk.set(8, 205, 4, cobweb);
+    chunk.set(9, 205, 4, cobweb);
     for y in 205..=207 {
-        chunk.set(10, y, 4, stone);
+        chunk.set(11, y, 4, stone);
     }
     forceload_origin(&mut game, chunk);
     assert!(game.run_command("summon minecraft:horse 4.5 210 4.5 {NoAI:1b,Tame:1b}"));
@@ -796,6 +927,7 @@ fn a_guests_horse_falls_and_lands() {
         &mut crate::health::TestLevel::new(0).level(),
         10.0,
         1.0,
+        horizon_world::block_landing::LandingDamage::Fall,
         &mut Vec::new(),
     );
     assert!(
@@ -845,45 +977,58 @@ fn a_guests_horse_falls_and_lands() {
     });
     assert!(dust, "the guest sees the landing dust");
 
-    // Entity.move in `vehicle.move`: a move of a block or more casts along
-    // it (FALLDAMAGE_RESETTING, WATER), and the cobweb it crosses resets
-    // the fall (a fall loaded from its save, here) before the move counts.
-    tick_then_move(&mut game, 2, &move_to(205.5, false));
-    assert_eq!(game.mobs[0].position.y, 205.5, "the guest lifts the horse");
+    let effects = |game: &mut Game<'_>| {
+        let mut horse = game.mobs[0].clone();
+        horse.apply_effects_from_blocks(&game.mob_world_base(&[]), &mut Vec::new());
+        game.mobs[0] = horse;
+    };
+    let steer = |game: &mut Game<'_>, x, y| {
+        tick_then_move(
+            game,
+            2,
+            &play::MoveVehicleRequest {
+                position: [x, y, 4.5],
+                yaw: 0.0,
+                pitch: 0.0,
+                on_ground: false,
+            },
+        );
+    };
+    steer(&mut game, 5.25, 205.5);
+    effects(&mut game);
     game.mobs[0].fall_distance = 4.0;
-    tick_then_move(
-        &mut game,
-        2,
-        &play::MoveVehicleRequest {
-            position: [6.5, 205.5, 4.5],
-            yaw: 0.0,
-            pitch: 0.0,
-            on_ground: false,
-        },
-    );
-    assert_eq!(game.mobs[0].position.x, 6.5, "the guest moves the horse on");
-    assert_eq!(
-        game.mobs[0].fall_distance, 0.0,
-        "a long move through a cobweb resets the fall"
-    );
-    // handleMoveVehicle moves the horse before it checks the move: one
-    // into a wall is put back (moved wrongly), and keeps the reset.
+    steer(&mut game, 6.125, 205.375);
+    assert_eq!(game.mobs[0].position.x, 6.125);
+    // The packet checks the fall before LivingEntity.aiStep processes the
+    // recorded move. Even a move shorter than a block reaches the cobweb.
+    assert_eq!(game.mobs[0].fall_distance, 4.125);
+    effects(&mut game);
+    assert_eq!(game.mobs[0].fall_distance, 0.0);
+    steer(&mut game, 7.875, 205.375);
+    effects(&mut game);
     game.mobs[0].fall_distance = 4.0;
-    tick_then_move(
-        &mut game,
-        2,
-        &play::MoveVehicleRequest {
-            position: [11.5, 205.5, 4.5],
-            yaw: 0.0,
-            pitch: 0.0,
-            on_ground: false,
-        },
-    );
-    assert_eq!(game.mobs[0].position.x, 6.5, "the move is put back");
+    steer(&mut game, 12.5, 205.375);
+    assert_eq!(game.mobs[0].position.x, 7.875, "the move is put back");
+    effects(&mut game);
     assert_eq!(
-        game.mobs[0].fall_distance, 0.0,
-        "a move put back keeps the cobweb's reset"
+        game.mobs[0].fall_distance, 4.0,
+        "a rejected move leaves no contact"
     );
+
+    // The horse's side brushes water while its centre stays in the dry
+    // column. The next fall check sees the water visited by the walk.
+    let water = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:water")
+        .unwrap();
+    game.world.set(8, 205, 5, water).unwrap();
+    steer(&mut game, 8.125, 205.25);
+    effects(&mut game);
+    assert_eq!(game.mobs[0].fall_distance, 4.125);
+    steer(&mut game, 8.125, 205.25);
+    assert_eq!(game.mobs[0].fall_distance, 0.0);
 }
 
 /// handleMoveVehicle's `vehicle.move(PLAYER, ...)` runs

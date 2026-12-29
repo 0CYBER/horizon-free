@@ -208,12 +208,10 @@ impl ItemEntity {
 }
 impl ExperienceOrb {
     /// `Entity.updateFluidInteraction`: refreshes fluid immersion over the
-    /// orb's box and pushes its velocity by any water or lava current; water
-    /// resets its fall, and `Entity.baseTick` halves it in lava (`isInLava`
-    /// is false on the orb's first tick, `Entity.firstTick`). Answers
+    /// orb's box and pushes its velocity by any water or lava current. Answers
     /// `isEyeInFluid(FluidTags.WATER)` for the effective eye, normally `0.425`
-    /// above the orb's feet, `isInWater`, and `isInLava` (before
-    /// `Entity.firstTick` is taken into account).
+    /// above the orb's feet, `isInWater`, and `isInLava`. The latter two
+    /// scale the whole fall after the move in `applyEffectsFromBlocks`.
     pub fn update_fluids(
         &mut self,
         world: &World,
@@ -229,13 +227,6 @@ impl ExperienceOrb {
             fluids,
             context,
         );
-        if water > 0.0 {
-            self.fall_distance = 0.0;
-        }
-        // `tick_among` counts this tick first: `tickCount` is 1 on the first.
-        if lava > 0.0 && self.ticks > 1 {
-            self.fall_distance *= 0.5;
-        }
         (eye, water > 0.0, lava > 0.0)
     }
 }

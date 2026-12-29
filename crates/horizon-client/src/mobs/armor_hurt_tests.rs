@@ -74,7 +74,7 @@ fn a_client_copy_takes_no_fall_damage() {
         1.0,
         &mut events,
         None,
-        DamageKind::Fall,
+        horizon_world::block_landing::LandingDamage::Fall,
     );
     assert_eq!(m.health, health);
     assert_eq!(m.hurt_time, 0);
@@ -88,7 +88,7 @@ fn a_client_copy_takes_no_fall_damage() {
         1.0,
         &mut events,
         None,
-        DamageKind::Fall,
+        horizon_world::block_landing::LandingDamage::Fall,
     );
     assert!(server.health < health);
 }

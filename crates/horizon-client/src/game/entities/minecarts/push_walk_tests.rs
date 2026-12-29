@@ -53,13 +53,11 @@ fn pushed(prefilter: bool) -> Vec<(u32, [u64; 3])> {
     velocities
 }
 
-/// A guest-ridden cart's first tick runs in the guest's turn, before
-/// `tick_carts`' lava pass: `Entity.isInLava` is still false on that tick, so
-/// the tick-end hurt and fall halving wait for its second, while the
-/// `entityInside` hurt lands on the first.
+/// The guest ticks the cart, and the server applies the queued lava hurts
+/// after that turn. Neither path should count a fall check twice.
 #[test]
 #[ignore = "daily"]
-fn a_guest_ridden_carts_first_tick_in_lava_hurts_once() {
+fn a_guest_ridden_cart_scales_its_fall_in_lava() {
     let guests: Vec<(u32, &str, f64)> = vec![(2, "Rider", 8.5)];
     let mut resources = None;
     let (mut game, _received) = game_of(&mut resources, &guests);
@@ -89,26 +87,15 @@ fn a_guest_ridden_carts_first_tick_in_lava_hurts_once() {
     game.tick_guests();
     game.tick_carts();
     let cart = &game.carts[0];
-    assert_eq!(cart.damage, 40.0, "one lava hurt on the first tick");
+    assert_eq!(cart.damage, 120.0);
     assert!(cart.fuse >= 0, "the hurt primed the TNT cart");
-    // The fall only grew by the tick's own drop (gravity over one tick);
-    // halving would have put it near 2.
-    assert!(
-        (4.0..4.1).contains(&cart.fall_distance),
-        "no halving on the first tick: {}",
-        cart.fall_distance
-    );
+    assert!((cart.fall_distance - 2.02).abs() < 1e-9);
+    game.carts.update(0, |c| c.fuse = 80);
     game.tick_guests();
     game.tick_carts();
     let cart = &game.carts[0];
-    // The second tick counts the first hurt down by one, then both hurts
-    // land (40 + 40 over the remaining 39) and the fall halves.
-    assert_eq!(cart.damage, 119.0, "both lava hurts on the second tick");
-    assert!(
-        (2.0..2.2).contains(&cart.fall_distance),
-        "the second tick halves the fall: {}",
-        cart.fall_distance
-    );
+    assert_eq!(cart.damage, 239.0);
+    assert!((cart.fall_distance - 0.135_999_999_940).abs() < 1e-9);
 }
 
 /// `AbstractMinecart.push`'s guard is `hasPassenger` on the cart pushed:

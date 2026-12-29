@@ -39,6 +39,20 @@ impl MovementHistory {
     pub fn records(&self) -> &VecDeque<MovementRecord> {
         &self.records
     }
+    /// `Entity.applyEffectsFromBlocks` finishes the recorded path with
+    /// any displacement from the last move to the snapped position.
+    pub fn ending_at(&self, position: Vec3) -> impl Iterator<Item = MovementRecord> + '_ {
+        let snap = self.records.back().and_then(|last| {
+            (last.to.distance_squared(position) > f64::from(9.999_999_4e-11_f32)).then_some(
+                MovementRecord {
+                    from: last.to,
+                    to: position,
+                    original: None,
+                },
+            )
+        });
+        self.records.iter().copied().chain(snap)
+    }
     pub fn add(&mut self, record: MovementRecord) {
         if self.records.len() >= 100 {
             let first = self.records.pop_front().unwrap();

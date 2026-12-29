@@ -12,6 +12,9 @@ flow points +x, and a glass end. A projectile without motion (and, for the snowb
 gravity) waits in the flowing block. The arrow lane is the control (arrows already had the push). The servers are
 stepped; after every step each projectile's exact Pos and Motion are read with `data get`. The transcripts must
 match vanilla's (the oracle) line for line, and vanilla's must show every projectile moving +x.
+
+Separate lanes compare the fall distance of an orb and an angled rocket grazing water or crossing a web, a
+rocket dropping through lava, and boats sweeping through water or webs on straight and diagonal paths.
 """
 import re
 import sys
@@ -49,6 +52,43 @@ BLOCKS = ['time set 6000', *[line for *_rest, z, fluid in LANES for line in chan
 ENTITIES = [f'summon minecraft:{kind} 4.5 -59.8 {z}.5 {{{data}Tags:["{tag}"]}}' for tag, kind, data, z, _ in LANES]
 
 
+def fall_cases():
+    # Keep these lanes above the channels, with all contacts inside forced chunks.
+    for name, kind, x, data in [('orb', 'experience_orb', 12.875, 'Value:1,NoGravity:1b'),
+                                ('rocket', 'firework_rocket', 22.9375, 'LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b')]:
+        for block, z in [('water', 4), ('cobweb', 8), ('air', 12), ('lava', 16)]:
+            if name == 'orb' and block == 'lava':
+                continue  # ExperienceOrb.tick launches it in a random direction.
+            # Only the edge of the box enters the water. Start inside the lava,
+            # then sample again on the tick the rocket leaves it.
+            y = 201.75 if block == 'lava' else 202.125
+            cell_x = int(x) + int(block == 'water')
+            yield f'{name}_{block}', f'setblock {cell_x} 201 {z} minecraft:{block}', (
+                f'minecraft:{kind} {x} {y} {z}.5 {{{data},Motion:[0d,-0.5d,0d],fall_distance:4d')
+    for block, x in [('water', 3), ('cobweb', 19)]:
+        for path, z, dz in [('straight', 20, 0), ('diagonal', 25, 4)]:
+            # The diagonal's axis-ordered move misses the block. The boat's
+            # second, straight block pass reaches it after counting the drop.
+            yield f'boat_{block}_{path}', f'setblock {x + 3} 205 {z + dz // 2} minecraft:{block}', (
+                f'minecraft:oak_boat {x}.5 205.5 {z}.5 {{Motion:[5d,-0.125d,{dz}d],fall_distance:4d')
+
+
+FALL_CASES = list(fall_cases())
+
+
+def read_falls(server, tick):
+    tags = [tag for tag, *_ in FALL_CASES if tick <= 1 or (tick == 2 and tag == 'rocket_lava')]
+    if not tags:
+        return []
+    start = len(server.lines)
+    for tag in tags:
+        server.console(f'data get entity @e[tag={tag},limit=1] fall_distance')
+    game_time(server, timeout=120)
+    replies = [line.split('entity data: ', 1)[1] for line in server.lines[start:] if 'entity data: ' in line]
+    assert len(replies) == len(tags), (tick, tags, server.lines[start:])
+    return [f'tick {tick} {tag} fall {float(value.strip().removesuffix("d"))}' for tag, value in zip(tags, replies)]
+
+
 def run(label, command, world, build):
     directory = build / label
     locator.server_dir(directory, world)
@@ -60,13 +100,18 @@ def run(label, command, world, build):
         force_load(server, 31, 31)
         for command_line in BLOCKS:
             server.console(command_line)
+        for _, block, _ in FALL_CASES:
+            server.console(block)
         game_time(server, timeout=120)  # Drain the console queue while frozen.
         for command_line in ENTITIES:
             server.console(command_line)
+        for tag, _, entity in FALL_CASES:
+            server.console(f'summon {entity},Tags:["{tag}"]}}')
         game_time(server, timeout=120)  # Drain the console queue while frozen.
         for tick in range(TICKS + 1):
             if tick:
                 step(server)
+            lines.extend(read_falls(server, tick))
             start = len(server.lines)
             for tag, *_rest in LANES:
                 for path in ('Pos', 'Motion'):
@@ -95,6 +140,20 @@ def proves(vanilla):
             return f'{tag} is gone'
         if not float(line.split('motion ')[1].split()[0]) > 0.0:
             return f'the current did not push {tag}'
+    falls = {(int(tick), tag): float(value) for _, tick, tag, _, value in
+             (line.split() for line in vanilla if ' fall ' in line)}
+    for tag, *_ in FALL_CASES:
+        if falls[0, tag] != 4.0:
+            return f'{tag} did not start with the supplied fall'
+    for name in ('orb', 'rocket'):
+        if not falls[1, name + '_water'] == 0 < falls[1, name + '_cobweb'] < 4 < falls[1, name + '_air']:
+            return f'{name} did not exercise the water, web and air paths'
+    if not 0 < falls[2, 'rocket_lava'] < falls[1, 'rocket_lava'] < 4:
+        return 'the rocket did not damp its fall on both lava ticks'
+    if not falls[1, 'boat_water_straight'] == 0 < falls[1, 'boat_water_diagonal']:
+        return 'the boat paths did not distinguish early and late water contact'
+    if any(falls[1, 'boat_cobweb_' + path] for path in ('straight', 'diagonal')):
+        return 'a boat missed the web'
     return None
 
 

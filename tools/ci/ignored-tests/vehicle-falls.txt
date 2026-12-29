@@ -1,6 +1,10 @@
 # Falls of minecarts, boats and falling blocks, and what their riders take, using prepared vanilla resources.
 horizon-client game::falling_tick_tests::a_block_that_fell_through_water_falls_on_without_a_fall lib daily resources
+horizon-client game::lan_vehicles::controller_tests::a_boats_fall_uses_the_water_or_web_crossed_between_packets lib daily resources
+horizon-client game::lan_vehicles::controller_tests::reboarding_after_an_undriven_tick_does_not_replay_a_web_crossing lib daily resources
 horizon-client game::minecarts::rider_fall_tests::a_boat_that_falls_ten_blocks_does_not_hurt_its_rider lib daily resources
+horizon-client game::minecarts::rider_fall_tests::a_cart_landing_on_a_dripstone_tip_credits_the_stalagmite lib daily resources
 horizon-client game::minecarts::rider_fall_tests::a_minecart_that_falls_ten_blocks_hurts_its_rider lib daily resources
 horizon-client game::minecarts::rider_fall_tests::a_mob_a_cart_picks_up_as_it_lands_takes_no_fall lib daily resources
+horizon-client game::minecarts::rider_fall_tests::an_experimental_cart_counts_the_drop_on_both_passes lib daily resources
 horizon-client game::minecarts::rider_fall_tests::water_where_a_cart_lands_takes_its_fall_away lib daily resources

@@ -187,7 +187,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: false,
                 reset_fall: false,
                 clear_freeze: false,
@@ -201,7 +202,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: false,
                 reset_fall: false,
                 clear_freeze: false,
@@ -214,7 +216,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
             OrbMove {
                 skipped: false,
                 from,
-                moved: down,
+                original: Some(down),
+                in_lava: false,
                 in_water: true,
                 reset_fall: false,
                 clear_freeze: false,
@@ -231,9 +234,69 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         assert_eq!(game.orbs[i].fall_distance, 0.0);
     });
 }
-/// `BubbleColumnBlock.entityInside` -> `Entity.onInsideBubbleColumn` resets the fall after
-/// the move counted it: an orb dropping from dry air into a column below a glass pane
-/// (not its surface) forgets its fall that tick.
+#[test]
+#[ignore = "daily"]
+fn a_canceled_orb_move_keeps_fluid_contact_without_landing() {
+    use horizon_client::entities::OrbMove;
+    with_game(|game| {
+        assert!(game.run_command("summon experience_orb 6.5 200 10.5 {Value:1}"));
+        let i = game.orbs.len() - 1;
+        start_events();
+        for (in_water, ticks, expected) in [(true, 2, 0.0), (false, 1, 4.0), (false, 2, 2.0)] {
+            let orb = &mut game.orbs[i];
+            orb.fall_distance = 4.0;
+            orb.on_ground = true;
+            orb.ticks = ticks;
+            let from = orb.position;
+            game.orb_moved(
+                i,
+                OrbMove {
+                    skipped: true,
+                    from,
+                    original: None,
+                    in_water,
+                    in_lava: !in_water,
+                    reset_fall: false,
+                    clear_freeze: false,
+                },
+            );
+            assert_eq!(game.orbs[i].fall_distance, expected);
+        }
+        let events =
+            crate::game::sculk::TEST_POSTED_EVENTS.with(|v| v.borrow_mut().take().unwrap());
+        assert!(!events.iter().any(|e| e.0 == "minecraft:hit_ground"));
+    });
+}
+
+/// `Entity.applyEffectsFromBlocks`: a half-block drop adds to the fall after
+/// a web resets it, but water brushing the side erases even this drop.
+#[test]
+#[ignore = "daily"]
+fn an_orb_counts_its_drop_after_a_web_but_not_in_water() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 6 201 10 cobweb"));
+        assert!(game.run_command("setblock 7 201 12 water"));
+        for z in [10, 12, 14] {
+            assert!(game.run_command(&format!(
+                "summon experience_orb 6.875 202.125 {z}.5 {{Value:1,NoGravity:1b,fall_distance:4d,Motion:[0d,-0.5d,0d]}}"
+            )));
+        }
+        game.tick_world(true).unwrap();
+        assert_eq!(game.orbs.len(), 3);
+        for orb in game.orbs.iter() {
+            assert_eq!(orb.position.y, 201.625);
+            let expected = match orb.position.z as i32 {
+                10 => 0.5,
+                12 => 0.0,
+                14 => 4.5,
+                _ => unreachable!(),
+            };
+            assert_eq!(orb.fall_distance, expected, "at {:?}", orb.position);
+        }
+    });
+}
+/// An orb dropping from dry air into a bubble column below a glass pane
+/// touches water and forgets its fall that tick (`Entity.checkInsideBlocks`).
 #[test]
 #[ignore = "daily"]
 fn an_orb_dropping_into_a_bubble_column_forgets_its_fall() {
@@ -281,8 +344,9 @@ fn a_landing_orb_runs_the_blocks_fall_on() {
                 OrbMove {
                     skipped: false,
                     from: Vec3::new(6.5, 201.5, 10.5),
-                    moved: Vec3::new(0.0, -0.5, 0.0),
+                    original: Some(Vec3::new(0.0, -0.5, 0.0)),
                     in_water: false,
+                    in_lava: false,
                     reset_fall: false,
                     clear_freeze: false,
                 },
@@ -338,6 +402,53 @@ fn an_item_dropping_through_water_onto_honey_slides_before_it_splashes() {
         );
     });
 }
+/// `Entity.checkInsideBlocks` visits water under just one edge of the rocket
+/// before `checkFallDamage` can post HIT_GROUND. Both rockets start above the water.
+#[test]
+#[ignore = "daily"]
+fn water_grazed_by_a_landing_rocket_prevents_its_ground_event() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 7 200 10 water"));
+        for z in [10, 12] {
+            assert!(game.run_command(&format!(
+                "summon firework_rocket 6.9375 200.9375 {z}.5 {{LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b,Motion:[0d,-1d,0d]}}"
+            )));
+        }
+        start_events();
+        game.tick_rockets();
+        let landings: Vec<_> = crate::game::sculk::TEST_POSTED_EVENTS.with(|v| {
+            std::mem::take(v.borrow_mut().as_mut().unwrap())
+                .into_iter()
+                .filter(|e| e.0 == "minecraft:hit_ground")
+                .map(|e| e.1[2])
+                .collect()
+        });
+        stop_events();
+        assert_eq!(game.rockets.len(), 2);
+        assert!(game.rockets.iter().all(|r| r.on_ground));
+        assert_eq!(landings, [12.5]);
+    });
+}
+
+/// `EntityFluidInteraction.getFallDistanceMultiplier` halves the whole
+/// fall in lava, including on the first tick and the tick the rocket leaves.
+#[test]
+#[ignore = "daily"]
+fn a_rocket_in_lava_halves_the_fall_including_its_drop() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 6 202 10 lava"));
+        assert!(game.run_command(
+            "summon firework_rocket 6.5 202.75 10.5 {LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b,fall_distance:4d,Motion:[0d,-0.5d,0d]}"
+        ));
+        game.update_chunk_tickets();
+        for (height, fall) in [(202.25, 2.25), (201.75, 1.375)] {
+            game.tick_rockets();
+            assert_eq!(game.rockets[0].position.y, height);
+            assert_eq!(game.rockets[0].fall_distance, fall);
+        }
+    });
+}
+
 /// #14318: an angled rocket falling onto stone builds up its fall and posts
 /// HIT_GROUND when it lands (`Entity.checkFallDamage`); one falling into water
 /// splashes once (`Entity.doWaterSplashEffect`: the sound and SPLASH) and lands

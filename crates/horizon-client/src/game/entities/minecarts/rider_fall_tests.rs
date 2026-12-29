@@ -82,6 +82,79 @@ fn a_boat_that_falls_ten_blocks_does_not_hurt_its_rider() {
     });
 }
 
+/// NewMinecartBehavior applies effects twice, first for the recorded move,
+/// then from the old position. Each pass counts the drop, even off rails.
+#[test]
+#[ignore = "daily"]
+fn an_experimental_cart_counts_the_drop_on_both_passes() {
+    with_game(|game| {
+        let mut features = game.level.enabled_features.to_vec();
+        features.push("minecraft:minecart_improvements".into());
+        game.level.enabled_features = features.into();
+        game.ui.rules =
+            horizon_client::gamerules::GameRules::with_features(&game.level.enabled_features);
+        for (block, first, second) in [
+            ("minecraft:air", 4.08, 4.235_999_999_046),
+            ("minecraft:lava", 2.04, 0.284_249_999_821),
+        ] {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let state = game.pack.assets.registry.default_state(block).unwrap();
+            game.world.set(8, 64, 8, state).unwrap();
+            let mut cart = Minecart::new(VEHICLE, CartKind::Rideable, Vec3::new(8.5, 64.0, 8.5));
+            cart.fall_distance = 4.0;
+            // Values from AbstractMinecart.tick on the pinned 26.4.1 server.
+            for expected in [first, second] {
+                assert!(game.tick_cart(&mut cart, [0.0; 2], 0, &mut CartIndex::default()));
+                assert!(
+                    (cart.fall_distance - expected).abs() < 1e-9,
+                    "{block}: expected {expected}, got {}",
+                    cart.fall_distance
+                );
+            }
+        }
+    });
+}
+
+/// SpeleothemBlock.fallOn passes the stalagmite source through the cart
+/// to the rider. The combat record chooses the player's death message.
+#[test]
+#[ignore = "daily"]
+fn a_cart_landing_on_a_dripstone_tip_credits_the_stalagmite() {
+    with_game(|game| {
+        floor(game, "minecraft:air");
+        let tip = game
+            .pack
+            .assets
+            .registry
+            .id_by_properties(
+                "minecraft:pointed_dripstone",
+                &[
+                    ("thickness", "tip"),
+                    ("vertical_direction", "up"),
+                    ("waterlogged", "false"),
+                ],
+            )
+            .unwrap();
+        game.world.set(8, 64, 8, tip).unwrap();
+        let at = Vec3::new(8.5, 65.5, 8.5);
+        game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
+        game.riding = Some(VEHICLE);
+        let mut cart = Minecart::new(VEHICLE, CartKind::Rideable, at);
+        cart.fall_distance = 12.0;
+        game.move_cart(&mut cart, Vec3::new(0.0, -2.0, 0.0));
+        assert!(cart.on_ground);
+        game.carts.push(cart);
+        game.cart_rider_falls(VEHICLE, 0);
+        let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
+        game.record_combat(&events);
+        assert_eq!(game.player.as_ref().unwrap().health.health(), 0.0);
+        let message = game.combat_death_message_for(horizon_client::text::Text::literal("Rider"));
+        assert_eq!(message.translation_key(), Some("death.attack.stalagmite"));
+    });
+}
+
 /// The fall so far lands before the move's own drop does (`AbstractMinecart.move`).
 #[test]
 #[ignore = "daily"]

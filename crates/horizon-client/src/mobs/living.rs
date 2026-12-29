@@ -16,7 +16,7 @@ use horizon_core::{
 use horizon_world::attributes::entity::Catalog;
 use horizon_world::native_load_context::{LoopContext, LoopSide};
 use horizon_world::{
-    block_landing::LandingEntityKind,
+    block_landing::{LandingDamage, LandingEntityKind},
     entity_fluid::{CurrentAccumulator, CurrentTarget},
     entity_move::{MovementRecord, MoverType},
     fluid::{FluidKind, FluidState},
@@ -1109,9 +1109,18 @@ impl Mob {
         from: Vec3,
         to: Vec3,
     ) {
+        let client_moves = self.extra.client_moves.take();
         // Entity.isAffectedByBlocks: a mob with noPhysics (a mod's setter) takes none.
         if self.no_physics {
             return;
+        }
+        // handleMoveVehicle has already counted the packet's drop. A mount
+        // steered by a client still walks its blocks here, without adding the
+        // drop again. A final absSnapTo can extend the recorded path.
+        if let Some(moves) = client_moves {
+            for movement in moves.ending_at(self.position) {
+                self.break_fall(w, movement);
+            }
         }
         let mut tops = Vec::new();
         // Entity.applyEffectsFromBlocks walks the recorded move, so a mob
@@ -1148,7 +1157,7 @@ impl Mob {
     }
     /// `handleMoveVehicle` for a mount its rider's client moves, after the move:
     /// `setOnGroundWithMovement` with the client's ground (`checkSupportingBlock`),
-    /// then `doCheckFallDamage` with the client's move `delta`. The server's
+    /// then the fall check with the client's move `delta`. The server's
     /// `Entity.move` counted no fall: it isn't the mount's authority.
     pub fn client_moved_fall(
         &mut self,
@@ -1240,6 +1249,33 @@ impl Mob {
             self.impulse_impact_pos = prev;
             self.impulse_grace_time = prev_grace;
         }
+    }
+    /// `PistonMovingBlockEntity.moveEntityByPiston` immediately applies the
+    /// blocks along the straight segment from the old position to the new one.
+    /// Use the push's own ground and support for a landing, even on an AI mob.
+    pub fn piston_moved_fall(
+        &mut self,
+        w: &MobWorld,
+        level: &mut DamageLevel<'_>,
+        from: Vec3,
+        on_ground: bool,
+        events: &mut Vec<MobEvent>,
+    ) {
+        let moved = self.position.subtract(from);
+        if self.fall_distance == 0.0 && moved.y >= 0.0 {
+            return;
+        }
+        self.on_ground = on_ground;
+        self.check_supporting_block(w, Some(moved));
+        self.break_fall(
+            w,
+            MovementRecord {
+                from,
+                to: self.position,
+                original: None,
+            },
+        );
+        self.check_fall_damage(w, level, moved, events);
     }
     /// The part of `Entity.checkInsideBlocks` the fall check waits for: a resetting block the
     /// move's centre passes through (`Entity.onInsideBlock`) and water its box touches
@@ -1761,7 +1797,7 @@ impl Mob {
                 1.0,
                 events,
                 Some((w, pos)),
-                super::DamageKind::Fall,
+                LandingDamage::Fall,
             );
         }
     }
@@ -1797,17 +1833,10 @@ impl Mob {
         level: &mut DamageLevel<'_>,
         distance: f64,
         modifier: f32,
+        source: LandingDamage,
         events: &mut Vec<MobEvent>,
     ) {
-        self.cause_fall_damage_at(
-            context,
-            level,
-            distance,
-            modifier,
-            events,
-            None,
-            super::DamageKind::Fall,
-        );
+        self.cause_fall_damage_at(context, level, distance, modifier, events, None, source);
     }
     /// True when the fall hurt (`causeFallDamage`'s result).
     pub(super) fn cause_fall_damage_at(
@@ -1818,7 +1847,7 @@ impl Mob {
         modifier: f32,
         events: &mut Vec<MobEvent>,
         contact: Option<(&MobWorld, [i32; 3])>,
-        source: super::DamageKind,
+        source: LandingDamage,
     ) -> bool {
         // Breeze.causeFallDamage: a landing from higher than three blocks.
         if self.species() == super::Species::Breeze && distance > 3.0 {
@@ -1900,7 +1929,7 @@ impl Mob {
         let damage = f64::from(self.mod_block_fall(level, contact, landed, damage as f32));
         // LivingEntity.causeFallDamage lets the riders fall first.
         if !horse {
-            self.fall_to_passengers(distance, modifier, events);
+            self.fall_to_passengers(distance, modifier, source, events);
         }
         if damage > 0.0 {
             // A fall that hurt ends the impulse context, as a landing at or
@@ -1928,9 +1957,13 @@ impl Mob {
                 events.push(self.played_sound(sound, 1.0, 1.0));
                 self.block_fall_sound(contact, events);
             }
-            self.damage(level, damage as f32, super::Damage::of(source));
+            let kind = match source {
+                LandingDamage::Fall => super::DamageKind::Fall,
+                LandingDamage::Stalagmite => super::DamageKind::Stalagmite,
+            };
+            self.damage(level, damage as f32, super::Damage::of(kind));
             if horse {
-                self.fall_to_passengers(distance, modifier, events);
+                self.fall_to_passengers(distance, modifier, source, events);
                 self.block_fall_sound(contact, events);
             }
             return true;
@@ -1962,12 +1995,19 @@ impl Mob {
     /// `Entity.propagateFallToPassengers`: the game gives the fall to each
     /// passenger (`causeFallDamage`), a mob or a player, for this mob is
     /// borrowed here.
-    fn fall_to_passengers(&self, distance: f64, modifier: f32, events: &mut Vec<MobEvent>) {
+    fn fall_to_passengers(
+        &self,
+        distance: f64,
+        modifier: f32,
+        source: LandingDamage,
+        events: &mut Vec<MobEvent>,
+    ) {
         if self.rider.is_some() || self.extra.rider.is_some() {
             events.push(MobEvent::FallToPassengers {
                 mob: self.id,
                 distance,
                 modifier,
+                source,
             });
         }
     }
@@ -4177,7 +4217,7 @@ mod tests {
             1.0,
             &mut events,
             None,
-            super::super::DamageKind::Fall,
+            horizon_world::block_landing::LandingDamage::Fall,
         ));
         assert_eq!(plain.health, 9.0);
 
@@ -4196,7 +4236,7 @@ mod tests {
             1.0,
             &mut events,
             None,
-            super::super::DamageKind::Fall,
+            horizon_world::block_landing::LandingDamage::Fall,
         ));
         assert_eq!(boosted.health, 10.0);
         assert!(boosted.cause_fall_damage_at(
@@ -4206,7 +4246,7 @@ mod tests {
             1.0,
             &mut events,
             None,
-            super::super::DamageKind::Fall,
+            horizon_world::block_landing::LandingDamage::Fall,
         ));
         assert_eq!(boosted.health, 9.0);
 
@@ -4251,7 +4291,7 @@ mod tests {
             1.0,
             &mut events,
             None,
-            super::super::DamageKind::Fall,
+            horizon_world::block_landing::LandingDamage::Fall,
         ));
         assert_eq!(custom.health, 10.0);
     }
@@ -4281,7 +4321,7 @@ mod tests {
                 1.0,
                 events,
                 None,
-                super::super::DamageKind::Fall,
+                horizon_world::block_landing::LandingDamage::Fall,
             ));
         };
         // Within grace: a 15-block fall struck at y=10 credits 10 below it:
@@ -4330,7 +4370,7 @@ mod tests {
             1.0,
             &mut events,
             None,
-            super::super::DamageKind::Fall,
+            horizon_world::block_landing::LandingDamage::Fall,
         ));
         assert_eq!(landed.health, 30.0);
         assert_eq!(

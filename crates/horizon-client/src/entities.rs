@@ -1175,17 +1175,19 @@ pub struct ExperienceOrb {
     /// `dims` and `bounds` use it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
 }
-/// An orb's `Entity.move` this tick, for the fall bookkeeping its caller
-/// finishes (the long-move cast, `checkFallDamage`'s HIT_GROUND).
+/// An orb's move and fluid sample for the `applyEffectsFromBlocks` fall check.
 #[derive(Clone, Copy, Debug)]
 pub struct OrbMove {
     /// A canceled Entity.move has no checkFallDamage, even on a grounded orb.
     pub skipped: bool,
     pub from: Vec3,
-    pub moved: Vec3,
-    /// `Entity.isInWater` from this tick's fluid step.
+    /// `Entity.Movement.axisDependentOriginalMovement` determines the order
+    /// of the horizontal legs, even when a collision shortened one of them.
+    pub original: Option<Vec3>,
+    /// `EntityFluidInteraction` at the start of the tick.
     pub in_water: bool,
-    /// A bubble column the orb is inside reset its fall after the move
+    pub in_lava: bool,
+    /// A bubble column the orb is inside reset its fall before the drop
     /// (`Entity.onInsideBubbleColumn`).
     pub reset_fall: bool,
     /// `LavaCauldronBlock.entityInside` queued `CLEAR_FREEZE`.
@@ -1489,8 +1491,9 @@ impl ExperienceOrb {
                 OrbMove {
                     skipped: true,
                     from: self.position,
-                    moved: Vec3::ZERO,
+                    original: None,
                     in_water: false,
+                    in_lava: false,
                     reset_fall: false,
                     clear_freeze: false,
                 },
@@ -1646,7 +1649,7 @@ impl ExperienceOrb {
         // column lifts or drags the orb. `applyEffectsFromBlocks` walks the move's
         // axis-ordered path, the lava contact's walk, so a column the orb leaves this tick
         // still counts and one beside its path does not; one it is inside resets its fall
-        // after the move counted it (the caller's `OrbMove::reset_fall`).
+        // before the drop is added (the caller's `OrbMove::reset_fall`).
         let mut reset_fall = false;
         let mut velocity = self.velocity;
         let dims = crate::pose::Dimensions::from_array(self.dims());
@@ -1716,8 +1719,9 @@ impl ExperienceOrb {
         let step = OrbMove {
             skipped: gate.skipped(),
             from,
-            moved,
+            original: move_applies(wanted, moved).then_some(wanted),
             in_water,
+            in_lava,
             reset_fall,
             clear_freeze,
         };

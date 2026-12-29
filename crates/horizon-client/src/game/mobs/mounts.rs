@@ -17,6 +17,7 @@ use horizon_core::{
     geometry::{Aabb, Vec3, VoxelShape, trig},
     random::RandomSource,
 };
+use horizon_world::block_landing::LandingDamage;
 
 pub(super) fn steering_item(species: Species, main: Option<&str>, offhand: Option<&str>) -> bool {
     let item = match species {
@@ -1176,9 +1177,15 @@ impl Game<'_> {
     /// `causeFallDamage` of its fall, as the mount's own damage does. The local
     /// player, the server players and the mob on its back each get it, with
     /// their own safe distance and armour.
-    pub(super) fn fall_to_passengers(&mut self, mob: u32, distance: f64, modifier: f32) {
+    pub(super) fn fall_to_passengers(
+        &mut self,
+        mob: u32,
+        distance: f64,
+        modifier: f32,
+        source: LandingDamage,
+    ) {
         let riders = self.fall_riders(mob);
-        self.fall_to(&riders, distance, modifier);
+        self.fall_to(&riders, distance, modifier, source);
     }
     /// `Entity.getPassengers` of `vehicle` now, for a fall that reaches them later in the tick.
     pub(super) fn fall_riders(&self, vehicle: u32) -> FallRiders {
@@ -1206,15 +1213,21 @@ impl Game<'_> {
         }
     }
     /// `causeFallDamage` on each of `riders`.
-    pub(super) fn fall_to(&mut self, riders: &FallRiders, distance: f64, modifier: f32) {
+    pub(super) fn fall_to(
+        &mut self,
+        riders: &FallRiders,
+        distance: f64,
+        modifier: f32,
+        source: LandingDamage,
+    ) {
         if riders.player {
-            self.rider_fall_damage(distance, modifier);
+            self.rider_fall_damage(distance, modifier, source);
         }
         for &conn in &riders.guests {
             if self.lan_acting == Some(conn) {
-                self.rider_fall_damage(distance, modifier);
+                self.rider_fall_damage(distance, modifier, source);
             } else {
-                self.guest_hit_by(conn, |g| g.rider_fall_damage(distance, modifier));
+                self.guest_hit_by(conn, |g| g.rider_fall_damage(distance, modifier, source));
             }
         }
         for &rider in &riders.mobs {
@@ -1225,6 +1238,7 @@ impl Game<'_> {
                     crate::game::entity::damage_level_of!(self),
                     distance,
                     modifier,
+                    source,
                     &mut events,
                 );
                 let _ = self.handle_mob_events(events);
@@ -1236,7 +1250,12 @@ impl Game<'_> {
     /// landing code's own fall damage for the player: creative flight is
     /// exempt, and the statistic, the sounds and the damage records wait in the
     /// player's events for its next tick, as a landing of its own leaves them.
-    pub(super) fn rider_fall_damage(&mut self, distance: f64, modifier: f32) {
+    pub(super) fn rider_fall_damage(
+        &mut self,
+        distance: f64,
+        modifier: f32,
+        source: LandingDamage,
+    ) {
         let Some(player) = self.player.as_mut() else {
             return;
         };
@@ -1253,7 +1272,7 @@ impl Game<'_> {
             tag_items: Some(world_items!(self)),
             block_registries: Some(&self.pack.block_registries),
         }
-        .cause_mount_fall(distance, modifier);
+        .cause_mount_fall(distance, modifier, source);
     }
     /// `PlayerRideableJumping`: horses, camels and nautili (the dash).
     fn jumps(species: Species) -> bool {

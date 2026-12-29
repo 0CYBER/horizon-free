@@ -254,12 +254,10 @@ fn a_tnt_cart_blasts_as_whoever_lit_it() {
     );
 }
 
-/// Lava on a cart's first tick: `Entity.isInLava` is false while `firstTick`
-/// stands, so only `LavaFluid.entityInside`'s hurt lands (40 damage, priming
-/// a TNT cart) and the fall distance is not halved. The next tick takes both
-/// hurts and the halving (`AbstractMinecart.tick`'s branch).
+/// The three old-behavior checks use the previous fluid sample. Only the
+/// final check in AbstractMinecart.tick uses the new sample.
 #[test]
-fn lava_hurts_a_cart_once_on_its_first_tick() {
+fn the_tick_a_cart_leaves_lava_still_scales_each_fall_check() {
     let mut resources = None;
     let Some(mut game) = server(&mut resources) else {
         return;
@@ -268,37 +266,23 @@ fn lava_hurts_a_cart_once_on_its_first_tick() {
         (0, 0),
         std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
     );
-    let lava = game
-        .pack
-        .assets
-        .registry
-        .default_state("minecraft:lava")
-        .unwrap();
+    let registry = game.pack.assets.registry;
+    let lava = registry.default_state("minecraft:lava").unwrap();
+    let air = registry.default_state("minecraft:air").unwrap();
     game.world.set(8, 64, 8, lava).unwrap();
-    let still = |game: &Game<'_>, id: u32| {
-        game.carts
-            .iter()
-            .find(|c| c.id == id)
-            .expect("the primed cart is still there")
-            .clone()
-    };
-    game.carts.clear();
-    game.carts
-        .push(Minecart::new(42, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5)));
-    game.carts.update(0, |c| c.fall_distance = 4.0);
-    game.cart_lava_tick(42, 0, true);
-    let cart = still(&game, 42);
-    assert_eq!(cart.damage, 40.0, "one lava hurt on the first tick");
-    assert!(cart.fuse >= 0, "the hurt primed the TNT cart");
-    assert_eq!(cart.fall_distance, 4.0, "no halving on the first tick");
-    game.carts.clear();
-    game.carts
-        .push(Minecart::new(43, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5)));
-    game.carts.update(0, |c| c.fall_distance = 4.0);
-    game.cart_lava_tick(43, 0, false);
-    let cart = still(&game, 43);
-    assert_eq!(cart.damage, 80.0, "both lava hurts on a later tick");
-    assert_eq!(cart.fall_distance, 2.0, "the tick's branch halves the fall");
+    let mut cart = Minecart::new(42, CartKind::Tnt, Vec3::new(8.5, 64.0, 8.5));
+    cart.fall_distance = 4.0;
+    cart.no_gravity = true;
+    game.carts.push(cart);
+    game.tick_carts();
+    assert_eq!(game.carts[0].fall_distance, 2.0);
+    assert_eq!(game.carts[0].damage, 120.0);
+    assert!(game.carts[0].fuse >= 0);
+    game.carts.update(0, |c| c.fuse = 80);
+    game.world.set(8, 64, 8, air).unwrap();
+    game.tick_carts();
+    assert_eq!(game.carts[0].fall_distance, 0.25);
+    assert_eq!(game.carts[0].damage, 119.0);
 }
 
 /// A cauldron has two block passes but no `isInLava` pass. A TNT cart
@@ -332,11 +316,10 @@ fn a_lava_cauldron_primes_a_cart_without_fluid_immersion() {
     assert_eq!(cart.fall_distance, 4.0);
 }
 
-/// The same first-tick lava gate through the unridden server loop: the tick
-/// records `first_tick_now` before clearing `first_tick`, and the tick-end
-/// lava pass reads it (`tick_carts_now`), rather than a caller passing it.
+/// A cart updates its fluid sample after the behavior's movement and
+/// halves the fall in lava even on its first tick.
 #[test]
-fn an_unridden_carts_first_tick_in_lava_hurts_once() {
+fn an_unridden_cart_scales_its_fall_during_and_after_lava_moves() {
     let mut resources = None;
     let Some(mut game) = server(&mut resources) else {
         return;
@@ -358,23 +341,16 @@ fn an_unridden_carts_first_tick_in_lava_hurts_once() {
     game.carts.update(0, |c| c.fall_distance = 4.0);
     game.tick_carts();
     let cart = &game.carts[0];
-    assert_eq!(cart.damage, 40.0, "one lava hurt on the first tick");
+    assert_eq!(cart.damage, 120.0, "two block passes and one tick-end hurt");
     assert!(cart.fuse >= 0, "the hurt primed the TNT cart");
-    assert!(
-        (4.0..4.2).contains(&cart.fall_distance),
-        "no halving on the first tick: {}",
-        cart.fall_distance
-    );
+    assert!((cart.fall_distance - 2.02).abs() < 1e-9);
     // Keep the random fuse from going out on the second tick.
     game.carts.update(0, |c| c.fuse = 80);
     game.tick_carts();
     let cart = &game.carts[0];
-    assert_eq!(cart.damage, 119.0, "both lava hurts on the second tick");
-    assert!(
-        (2.0..2.2).contains(&cart.fall_distance),
-        "the second tick halves the fall: {}",
-        cart.fall_distance
-    );
+    assert_eq!(cart.damage, 239.0);
+    // Vanilla 26.4.1 with the old behavior, starting at y=64 and fall=4.
+    assert!((cart.fall_distance - 0.135_999_999_940).abs() < 1e-9);
 }
 
 /// A cart lit by an ownerless arrow blasts as the arrow, and that blast
