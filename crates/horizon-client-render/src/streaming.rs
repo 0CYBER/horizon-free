@@ -1382,6 +1382,8 @@ pub struct Streaming {
     /// What the queued jobs' priorities were computed from (`requeue`): the
     /// centre, the band, the extra areas, and the forced chunks.
     queue_basis: forced_ring::Basis,
+    /// Re-rank any extra mesh jobs still waiting on the next update.
+    restore_mesh_priority: bool,
     finishing: FxHashSet<(i32, i32)>,
     decorates: bool,
     /// `ChunkGenerator::decorates_beside_final`.
@@ -2318,6 +2320,7 @@ impl Streaming {
             decoration_order: DecorationOrder::default(),
             order_area: None,
             queue_basis: Default::default(),
+            restore_mesh_priority: false,
             finishing: Default::default(),
             decorates: generator.decorates(),
             saves_beside_final: generator.decorates_beside_final(),
@@ -2726,7 +2729,8 @@ impl Streaming {
     /// render distance 32 nothing was decorated until every proto chunk had
     /// been generated.
     fn requeue(&mut self) {
-        if !forced_ring::basis_changed(self) {
+        let restore = std::mem::take(&mut self.restore_mesh_priority);
+        if !forced_ring::basis_changed(self) && !restore {
             return;
         }
         // Take the heap under the lock, but do the O(n) distance pass without it. Workers can
@@ -4018,7 +4022,27 @@ impl Streaming {
         // Meshes waiting for upload count too: when uploads fall behind (a
         // low frame rate at a wide distance), meshing on held gigabytes of
         // them until the system swapped.
-        let room = (self.workers * 32).saturating_sub(self.meshing.len() + self.upload_backlog);
+        const MESHES_PER_WORKER: usize = 32;
+        const REFILL_LIMIT: usize = 4 * MESHES_PER_WORKER;
+        let usual = workers * MESHES_PER_WORKER;
+        let held = self.meshing.len() + self.upload_backlog;
+        let mut room = usual.saturating_sub(held);
+        // A single worker can finish 32 cheap meshes long before the next
+        // frame (#25102). When the last batch drained, allow up to a normal
+        // four-worker batch. Budget half a frame per worker, at most 8 ms.
+        // Check the queue too, since a replaced job can still be waiting.
+        if self.remote
+            && usual < REFILL_LIMIT
+            && held == 0
+            && !world.dirty_sections.is_empty()
+            && let Some(gap) = gap
+            && let Some(cost) = job_stats::ewma_nanos(5).filter(|&n| n > 0)
+            && self.shared.queue.try_lock().is_ok_and(|q| q.is_empty())
+        {
+            let budget = (gap.as_nanos() / 2).min(8_000_000) as u64;
+            let fit = budget * workers as u64 / cost;
+            room = room.max(fit.min(REFILL_LIMIT as u64) as usize);
+        }
         // Column by column: skip scanning dirty columns entirely when no mesh
         // room is available or nothing is dirty.
         if room > 0 && !world.dirty_sections.is_empty() {
@@ -4145,6 +4169,7 @@ impl Streaming {
                             .assign(self.center, &self.alias, (*x, *z));
                 }
             }
+            self.restore_mesh_priority = lower_extra_mesh_priority(&mut batch, usual);
             if !batch.is_empty() {
                 self.shared.queue.lock().unwrap().extend(batch.drain(..));
             }
@@ -5728,6 +5753,19 @@ impl Drop for ReleaseLightScratch {
         crate::light::release_scratch();
     }
 }
+/// Let the integrated server generate and light the view's edge before the
+/// extra meshes on the shared workers. Keep each job's original bias and ask
+/// for a re-rank next update so the extra work cannot starve while stationary.
+fn lower_extra_mesh_priority(batch: &mut [Queued], usual: usize) -> bool {
+    if batch.len() <= usual {
+        return false;
+    }
+    for job in &mut batch[usual..] {
+        job.priority = job.priority.saturating_add(AFTER_PLAYERS);
+    }
+    true
+}
+
 /// The queued jobs' priorities computed again from each one's column
 /// `distance` (`Streaming::submit`).
 fn rank_again(queue: &mut BinaryHeap<Queued>, distance: impl Fn(i32, i32) -> i64) {
@@ -8392,6 +8430,35 @@ mod tests {
         assert_eq!(gated_first_start, 0);
         assert_eq!(ungated_first_start, 0);
         assert!(gated_first_start <= ungated_first_start);
+    }
+
+    #[test]
+    fn extra_meshes_yield_to_generation_for_one_update() {
+        let mut world = air_mesh_world();
+        world
+            .dirty_sections
+            .insert_column_mask((0, 0), SectionMask::below(2));
+        let mut pass = MeshPass::default();
+        pass.submit(&mut world, 2, false);
+        // One ordinary mesh, one extra, and generation at the edge of the view.
+        let restore = lower_extra_mesh_priority(&mut pass.jobs, 1);
+        let mut queue = BinaryHeap::from(pass.jobs);
+        let edge = Job::Generate(24, 0, None);
+        queue.push(Queued {
+            priority: queued_priority(24 * 24, 0, &edge),
+            at: Some((24, 0)),
+            bias: 0,
+            order: 3,
+            job: edge,
+        });
+        assert_eq!(queue.pop().and_then(|job| job.at), Some((0, 0)));
+        assert_eq!(queue.peek().and_then(|job| job.at), Some((24, 0)));
+
+        // On the next update the camera has not moved and the edge is still busy.
+        if restore {
+            rank_again(&mut queue, |x, z| i64::from(x * x + z * z));
+        }
+        assert_eq!(queue.pop().and_then(|job| job.at), Some((0, 0)));
     }
 
     #[test]
