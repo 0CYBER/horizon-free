@@ -60,6 +60,7 @@ impl FeatureType for Pillar {
 /// and every write recorded.
 struct World {
     registry: &'static BlockRegistry,
+    failed: bool,
     air: BlockStateId,
     stone: BlockStateId,
     biome: Option<&'static str>,
@@ -78,6 +79,7 @@ impl World {
     fn new(registry: &'static BlockRegistry) -> Self {
         Self {
             registry,
+            failed: false,
             air: registry.default_state("minecraft:air").unwrap(),
             stone: registry.default_state("minecraft:stone").unwrap(),
             biome: None,
@@ -96,6 +98,9 @@ impl World {
     }
 }
 impl ModFeatureWorld for World {
+    fn failed(&self) -> bool {
+        self.failed
+    }
     fn can_occlude(&mut self, position: [i32; 3]) -> Option<bool> {
         self.occlude_asks.push(position);
         Some(position[1] == 70)
@@ -223,6 +228,7 @@ pub(in crate::game) fn registry() -> &'static BlockRegistry {
 /// The `test:pillar` type as the engine sees it, without a mod's registration.
 fn pillar_adapter() -> TypeAdapter {
     TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:pillar",
@@ -360,11 +366,208 @@ impl FeatureType for Breaks {
     }
 }
 
-/// A panic in the mod's `place` is not caught: it leaves the adapter as a panic, for the game's
-/// crash path, while the thread is marked as inside that mod's call of that type. The mark ends
-/// with the call.
 #[test]
-fn a_panic_in_a_mod_feature_propagates_naming_the_mod_and_type() {
+fn refusal_is_not_a_fault_but_an_explicit_callback_error_disables_the_type() {
+    struct Choice;
+    impl FeatureType for Choice {
+        fn place(
+            &self,
+            _: &mut dyn FeatureContext,
+            [x, ..]: [i32; 3],
+        ) -> Result<bool, FeatureError> {
+            match x {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(FeatureError::new(std::io::Error::other("bad height"))),
+            }
+        }
+    }
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let mut world = World::new(registry());
+    let choice = TypeAdapter {
+        owner: Owner {
+            mod_id: "example",
+            id: "example:choice",
+        },
+        disabled: Arc::default(),
+        config: Arc::from([]),
+        feature_type: Arc::new(Choice),
+    };
+    let feature = choice.decode(r#"{"type":"example:choice"}"#).unwrap();
+    let place = |world: &mut World, x| feature.place(world, &mut Fixed(0), [x, 0, 0]);
+    assert_eq!(place(&mut world, 0), Ok(false));
+    assert_eq!(place(&mut world, 1), Ok(true));
+    world.failed = true;
+    assert_eq!(place(&mut world, 2).unwrap_err(), "bad height");
+    world.failed = false;
+    assert_eq!(place(&mut world, 1), Ok(true));
+    let reason = place(&mut world, 2).unwrap_err();
+    assert!(reason.contains("Mod example feature type example:choice"));
+    assert!(reason.contains("bad height"));
+    assert!(place(&mut world, 1).unwrap_err().contains("disabled"));
+}
+
+#[test]
+fn an_engine_panic_is_not_a_callback_fault() {
+    struct Read;
+    impl FeatureType for Read {
+        fn place(
+            &self,
+            context: &mut dyn FeatureContext,
+            _: [i32; 3],
+        ) -> Result<bool, FeatureError> {
+            Ok(context.random().next_int_bound(4) == 1)
+        }
+    }
+    struct BrokenRandom;
+    impl ModFeatureRandom for BrokenRandom {
+        fn next_int_bound(&mut self, _: i32) -> i32 {
+            // The crash hook decides whether to write the report here, before unwinding.
+            std::panic::panic_any((
+                "engine random",
+                mod_api::content::crash::in_recovery_scope(),
+            ))
+        }
+        fn next_int(&mut self) -> i32 {
+            unreachable!()
+        }
+        fn next_long(&mut self) -> i64 {
+            unreachable!()
+        }
+        fn next_float(&mut self) -> f32 {
+            unreachable!()
+        }
+        fn next_double(&mut self) -> f64 {
+            unreachable!()
+        }
+        fn next_boolean(&mut self) -> bool {
+            unreachable!()
+        }
+        fn next_gaussian(&mut self) -> f64 {
+            unreachable!()
+        }
+    }
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let mut world = World::new(registry());
+    let feature = TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:read",
+        },
+        disabled: Arc::default(),
+        config: Arc::from([]),
+        feature_type: Arc::new(Read),
+    }
+    .decode(r#"{"type":"test:read"}"#)
+    .unwrap();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        feature.place(&mut world, &mut BrokenRandom, [0; 3])
+    }));
+    assert_eq!(
+        panic.unwrap_err().downcast_ref::<(&str, bool)>(),
+        Some(&("engine random", false))
+    );
+    assert_eq!(feature.place(&mut world, &mut Fixed(1), [0; 3]), Ok(true));
+}
+
+fn faulty_feature(callback: impl FeatureType, disabled: Arc<AtomicBool>) -> Arc<dyn ModFeature> {
+    TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:faulty",
+        },
+        disabled,
+        config: Arc::from([]),
+        feature_type: Arc::new(callback),
+    }
+    .decode(r#"{"type":"test:faulty"}"#)
+    .unwrap()
+}
+
+#[test]
+fn a_successful_context_read_during_unwind_keeps_the_mod_panic_contained() {
+    struct ReadOnDrop<'a>(&'a mut dyn FeatureContext, &'a AtomicBool);
+    impl Drop for ReadOnDrop<'_> {
+        fn drop(&mut self) {
+            self.1.store(
+                self.0.seed() == Some(0) && mod_api::content::crash::in_recovery_scope(),
+                Ordering::Relaxed,
+            );
+        }
+    }
+    struct Broken(Arc<AtomicBool>);
+    impl FeatureType for Broken {
+        fn place(
+            &self,
+            context: &mut dyn FeatureContext,
+            _: [i32; 3],
+        ) -> Result<bool, FeatureError> {
+            let _cleanup = ReadOnDrop(context, &self.0);
+            panic!("broken placement")
+        }
+    }
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let mut world = World::new(registry());
+    let read = Arc::<AtomicBool>::default();
+    let feature = faulty_feature(Broken(read.clone()), Arc::default());
+    let mut place = || {
+        feature
+            .place(&mut world, &mut Fixed(0), [0; 3])
+            .unwrap_err()
+    };
+    assert!(place().contains("broken placement"));
+    assert!(read.load(Ordering::Relaxed));
+    assert!(place().ends_with("disabled for this session"));
+}
+
+#[test]
+fn a_panicking_payload_is_dropped_under_recovery_after_disabling_its_feature() {
+    #[derive(Clone)]
+    struct Broken {
+        disabled: Arc<AtomicBool>,
+        recovered: Arc<AtomicBool>,
+    }
+    struct Payload(Broken);
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.0.recovered.store(
+                self.0.disabled.load(Ordering::Acquire)
+                    && mod_api::content::crash::in_recovery_scope(),
+                Ordering::Relaxed,
+            );
+            panic!("payload cleanup")
+        }
+    }
+    impl FeatureType for Broken {
+        fn place(&self, _: &mut dyn FeatureContext, _: [i32; 3]) -> Result<bool, FeatureError> {
+            std::panic::panic_any(Payload(self.clone()))
+        }
+    }
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let mut world = World::new(registry());
+    let recovered = Arc::<AtomicBool>::default();
+    let disabled = Arc::<AtomicBool>::default();
+    let feature = faulty_feature(
+        Broken {
+            disabled: disabled.clone(),
+            recovered: recovered.clone(),
+        },
+        disabled,
+    );
+    let mut place = || {
+        feature
+            .place(&mut world, &mut Fixed(0), [0; 3])
+            .unwrap_err()
+    };
+    assert!(place().contains("non-string payload"));
+    assert!(recovered.load(Ordering::Relaxed));
+    assert!(place().ends_with("disabled for this session"));
+}
+
+/// A caught panic disables every configuration of the broken type, including those decoded
+/// later and called on another worker. A different registration can still place.
+#[test]
+fn a_panic_in_a_mod_feature_disables_only_its_type_across_workers() {
     drop(mod_platform::content::crash::enter_native_mod(
         mod_api::content::crash::ModCall {
             id: "test",
@@ -375,6 +578,7 @@ fn a_panic_in_a_mod_feature_propagates_naming_the_mod_and_type() {
     mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
     let registry = registry();
     let breaks = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "breaker",
             id: "breaker:boulder",
@@ -384,15 +588,39 @@ fn a_panic_in_a_mod_feature_propagates_naming_the_mod_and_type() {
     };
     let broken = breaks.decode(r#"{"type":"breaker:boulder"}"#).unwrap();
     let mut world = World::new(registry);
-    let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        broken.place(&mut world, &mut Fixed(0), [0, 0, 0])
-    }));
-    let payload = placed.expect_err("place panics");
-    assert_eq!(
-        payload.downcast_ref::<String>().map(String::as_str),
-        Some("breaker place breaker:boulder")
+    let other = breaks.decode(r#"{"type":"breaker:boulder"}"#).unwrap();
+    let error = broken
+        .place(&mut world, &mut Fixed(0), [0, 0, 0])
+        .unwrap_err();
+    assert!(
+        error.contains("Mod breaker feature type breaker:boulder"),
+        "{error}"
     );
+    assert!(error.contains("breaker place breaker:boulder"), "{error}");
     assert!(mod_api::content::crash::current_native_call().is_none());
+    let later = breaks.decode(r#"{"type":"breaker:boulder"}"#).unwrap();
+    std::thread::spawn(move || {
+        for feature in [broken, other, later] {
+            let error = feature
+                .place(&mut world, &mut Fixed(0), [0, 0, 0])
+                .unwrap_err();
+            assert_eq!(
+                error,
+                "Mod breaker feature type breaker:boulder disabled for this session"
+            );
+        }
+    })
+    .join()
+    .unwrap();
+    let pillar = pillar_adapter()
+        .decode(r#"{"type":"test:pillar","height":2}"#)
+        .unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(pillar.place(&mut world, &mut Fixed(0), [0, 0, 0]), Ok(true));
+    assert_eq!(
+        world.writes,
+        [([0, 64, 0], world.stone), ([0, 65, 0], world.stone)]
+    );
 }
 
 /// `{"type": "test:flags"}`: two stones above the origin, the lower written with `CLIENTS`
@@ -422,6 +650,7 @@ fn a_features_block_writes_keep_their_flags() {
     mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
     let registry = registry();
     let flagged = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:flags",
@@ -473,6 +702,7 @@ fn a_features_face_sturdy_and_attach_questions_reach_the_world() {
     let registry = registry();
     let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
     let probe = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:probe",
@@ -537,6 +767,7 @@ fn a_features_can_occlude_question_reaches_the_world() {
     let registry = registry();
     let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
     let probe = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:occlude",
@@ -631,6 +862,163 @@ fn a_wasm_mods_feature_type_is_refused_by_name() {
     );
 }
 
+#[test]
+#[ignore = "daily"]
+fn full_chunk_feature_entities_commit_to_saves_and_tracking_clients_only_on_success() {
+    use crate::game::native_entity_refs::tests::{run_fresh_cases, with_game};
+    use horizon_client::{chunk::Chunk, save};
+    use horizon_core::{nbt::Tag, position::BlockPos};
+
+    // The executable freezes the feature registry at startup.
+    if run_fresh_cases(
+        "game::native_feature_types::tests::full_chunk_feature_entities_commit_to_saves_and_tracking_clients_only_on_success",
+        "HORIZON_ATOMIC_FEATURE_CHILD",
+        &["live"],
+    ) {
+        return;
+    }
+    struct PlaceChest(BlockKey);
+    impl FeatureType for PlaceChest {
+        fn place(&self, ctx: &mut dyn FeatureContext, at: [i32; 3]) -> Result<bool, FeatureError> {
+            let chest = ctx.state(self.0);
+            let flags =
+                BlockUpdateFlags::INVISIBLE | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
+            assert!(ctx.ensure_can_write(at));
+            for refused in [[32, 64, 4], [4, 320, 4]] {
+                assert!(!ctx.ensure_can_write(refused));
+                assert!(!ctx.set_block(refused, chest, flags));
+                assert!(!ctx.block_entity(refused, Compound::new()));
+            }
+            let changed = ctx.set_block(at, chest, flags);
+            assert_eq!(ctx.block(at), Some(chest));
+            assert!(!ctx.set_block(at, chest, flags), "already staged");
+            assert!(!ctx.block_entity([at[0], at[1] + 1, at[2]], Compound::new()));
+            let name = if changed { "Cache" } else { "Second" };
+            let nbt = Compound::from([("CustomName".into(), Tag::String(name.into()))]);
+            assert!(ctx.block_entity(at, nbt));
+            match at[0] {
+                1 => Ok(false),
+                2 => Err(FeatureError::new(std::io::Error::other("after chest"))),
+                3 => panic!("after chest"),
+                _ => Ok(true),
+            }
+        }
+    }
+    struct Registers;
+    #[mod_api::__subscriptions]
+    impl Hooks for Registers {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let chest = r.block_key("minecraft:chest");
+            for name in ["cache", "broken", "panics"] {
+                r.register_feature_type(name, vec![], PlaceChest(chest));
+            }
+        }
+    }
+    let mods: mod_api::Mods = vec![ModEntry::new("test", Box::new(Registers))].into();
+    mod_platform::__private::install(mods.clone());
+    install_parts(&mods).unwrap();
+    with_game(|game| {
+        install();
+        game.options.dedicated = Some(Vec::new());
+        game.install_live_features();
+        for x in -1..=1 {
+            for z in -1..=1 {
+                game.world
+                    .chunks
+                    .insert((x, z), Arc::new(Chunk::empty(x, z)));
+            }
+        }
+        let registry = game.pack.assets.registry;
+        let place = |game: &mut crate::game::Game<'_>, name: &str, x| {
+            let json = format!(r#"{{"type":"test:{name}"}}"#);
+            game.with_level(|b, level, ticks| {
+                b.place_inline_feature(level, ticks, &json, BlockPos::new(x, 64, 4))
+            })
+            .unwrap()
+            .0
+        };
+        game.world.modified.clear();
+        game.world.dirty_sections.clear();
+        game.world.block_log = Some(Vec::new());
+        for (name, x) in [
+            ("cache", 1),
+            ("broken", 2),
+            ("panics", 3),
+            ("broken", 5),
+            ("panics", 6),
+        ] {
+            assert!(!place(game, name, x));
+            assert_eq!(
+                game.world.block(x, 64, 4),
+                registry.default_state("minecraft:air").unwrap()
+            );
+            assert!(!game.world.block_entities.contains_key(&(x, 64, 4)));
+            assert!(game.world.modified.is_empty());
+            assert!(game.world.dirty_sections.is_empty());
+            assert!(game.world.block_log.as_ref().unwrap().is_empty());
+            assert!(game.level_events.is_empty());
+        }
+        let at = (4, 64, 4);
+        for name in ["Cache", "Second"] {
+            game.world.modified.clear();
+            game.world.block_log.as_mut().unwrap().clear();
+            assert!(place(game, "cache", 4));
+            game.process_level_events().unwrap();
+            assert_eq!(
+                game.world.block(4, 64, 4),
+                registry.default_state("minecraft:chest").unwrap()
+            );
+            assert_eq!(game.world.block_name(at), Some(&Tag::String(name.into())));
+            assert!(game.world.modified.contains(&(0, 0)));
+            // Even the second placement, which only updates NBT, reaches tracking clients.
+            assert!(game.world.block_log.as_ref().unwrap().contains(&at));
+            let resident = game.world.chunks.get(&(0, 0)).unwrap();
+            let snapshot = game.with_entities([resident]).remove(0);
+            let encoded = save::encode(&snapshot, registry, game.res.biomes());
+            let Tag::List(tags) = encoded.tag.get("block_entities").unwrap() else {
+                panic!("missing entities")
+            };
+            assert!(tags.iter().any(|tag| tag.get("CustomName")
+                == Some(&Tag::String(name.into()))
+                && tag.get("x") == Some(&Tag::Int(4))
+                && tag.get("z") == Some(&Tag::Int(4))));
+            let decoded = save::decode(&encoded, registry, game.res.biomes()).unwrap();
+            assert!(decoded.block_entities.iter().any(|(key, _)| *key == at));
+        }
+    });
+}
+
+#[test]
+fn a_feature_entity_uses_the_block_type_and_cannot_redirect_its_coordinates() {
+    use horizon_core::nbt::Tag;
+    let pos = [-7, 60, 3];
+    let payload = Compound::from([
+        ("CustomName".into(), Tag::String("Cache".into())),
+        ("x".into(), Tag::Int(17)),
+    ]);
+    assert!(feature_entity("minecraft:stone", pos, payload.clone()).is_none());
+    let saved = Tag::Compound(feature_entity("minecraft:chest", pos, payload).unwrap());
+    assert_eq!(
+        saved.get("id"),
+        Some(&Tag::String("minecraft:chest".into()))
+    );
+    assert_eq!(saved.get("CustomName"), Some(&Tag::String("Cache".into())));
+    assert_eq!(saved.get("x"), Some(&Tag::Int(-7)));
+    for bad in [Tag::String("minecraft:barrel".into()), Tag::Int(4)] {
+        assert!(
+            feature_entity("minecraft:chest", pos, Compound::from([("id".into(), bad)])).is_none()
+        );
+    }
+    assert!(
+        feature_entity(
+            "minecraft:chest",
+            pos,
+            Compound::from([("invalid".into(), Tag::End)])
+        )
+        .is_none()
+    );
+}
+
 /// A feature type that queries `context.biome(origin)` and places stone only when the queried
 /// biome key matches its expected key; records every `BiomeKey` it observed.
 struct BiomePlacer {
@@ -668,6 +1056,7 @@ fn a_feature_queries_the_published_biome_key_snapshot_and_places_by_biome() {
         block: mod_api::__private::block_key("minecraft:stone").unwrap(),
     });
     let adapter = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:biome_placer",
@@ -759,6 +1148,7 @@ fn feature_context_forwards_seed_and_dimension() {
     let registry = registry();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let adapter = TypeAdapter {
+        disabled: Arc::default(),
         owner: Owner {
             mod_id: "test",
             id: "test:recorder",

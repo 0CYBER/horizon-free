@@ -225,6 +225,34 @@ pub fn in_recovery_scope() -> bool {
     RECOVERY_DEPTH.with(|depth| depth.get() > 0)
 }
 
+/// Let the panic hook report an engine failure even when a recoverable callback called in.
+/// Record only an unwind that starts here, since mod destructors can also call the engine.
+// hidden: platform-owned instrumentation plumbing, not a mod authoring surface.
+#[doc(hidden)]
+#[must_use]
+#[inline]
+pub fn enter_engine_call(unwound: &Cell<bool>) -> impl Drop + '_ {
+    struct EngineCall<'a> {
+        depth: u32,
+        panicking: bool,
+        unwound: &'a Cell<bool>,
+    }
+    impl Drop for EngineCall<'_> {
+        #[inline]
+        fn drop(&mut self) {
+            RECOVERY_DEPTH.with(|depth| depth.set(self.depth));
+            if !self.panicking && std::thread::panicking() {
+                self.unwound.set(true);
+            }
+        }
+    }
+    EngineCall {
+        depth: RECOVERY_DEPTH.with(|depth| depth.replace(0)),
+        panicking: std::thread::panicking(),
+        unwound,
+    }
+}
+
 /// Run `f` inside a recoverable scope, catching unwinds and restoring the scope on exit.
 // hidden: platform-owned instrumentation plumbing, not a mod authoring surface.
 #[doc(hidden)]

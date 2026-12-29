@@ -173,7 +173,7 @@ class ModBlockEntityAnyTemplateTests(unittest.TestCase):
         draw = (next(CLIENT.glob('game/*/native_block_entity_draw.rs'))).read_text(encoding="utf-8")
         update = (LEVEL / "update.rs").read_text(encoding="utf-8")
         pistons = (LEVEL / "pistons.rs").read_text(encoding="utf-8")
-        removal = between(method(update, "chunk_set_block_state"), "} else if ", "{")
+        removal = between(method(update, "remove_replaced_entity"), "} else if ", "{")
         tail = between(pistons, "        } else if b.table.bool(state, b.props.extended) {\n            return false;\n        }\n", "    }\n    /// `IBlockExtension.isSlimeBlock`")
         fixture = (FIXTURE.replace("HAS_MOD", method(game, "has_mod_block_entity"))
                    .replace("HAS_NATIVE", method(game, "has_native_block_entity"))

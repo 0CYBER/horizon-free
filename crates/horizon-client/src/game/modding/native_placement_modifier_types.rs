@@ -53,7 +53,7 @@ impl ModPlacementModifier for ModifierAdapter {
         let biome_keys = worker.biome_keys();
         let mut context = Placing {
             world,
-            random: Draws(random),
+            random: Draws::new(random),
             worker: &worker,
             biome_keys,
             config: &self.config,

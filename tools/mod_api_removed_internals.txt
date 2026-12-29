@@ -496,6 +496,8 @@ horizon_client_render::particles::ParticleEngine::made  kind=field  #24174
 horizon_client::game::campfire_douse::Game<'_>::modified_campfire  #22649
 horizon_client::game::native_components::ITEM_ENVIRONMENT_DAMAGE  kind=const  #23774
 horizon_client::game::native_feature_types::BIOME_WARNED  #22396
+horizon_client::game::native_feature_types::BLOCK_ENTITY_WARNED  #30481
+horizon_client::game::native_feature_types::unbacked  #30481
 horizon_client::game::native_merchant_refs::registry_index  #19382
 # Standalone textures replace the HUD atlas page and its slot allocator.
 horizon_client_render::hud::dynamic_textures::Cuts  #19396

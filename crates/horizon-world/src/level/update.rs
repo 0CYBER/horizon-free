@@ -373,6 +373,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let Some(old) = self.chunk_set_block_state(pos, state, update_flags) else {
             return false;
         };
+        self.finish_block_change(pos, old, state, update_flags, limit);
+        true
+    }
+    pub(super) fn finish_block_change(
+        &mut self,
+        pos: BlockPos,
+        old: BlockStateId,
+        state: BlockStateId,
+        update_flags: i32,
+        limit: i32,
+    ) {
         let new = self.state(pos);
         if new == state {
             if update_flags & flags::UPDATE_CLIENTS != 0
@@ -400,7 +411,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             // Level.setBlock ends with updatePOIOnBlockStateChange (NeoForge's onBlockStateChange).
             self.notify_state_change(pos, old, state);
         }
-        true
     }
     /// A write inside a running neighbour update only queued its own updates, so its notice
     /// waits until they have all run, in the order of the writes, and is queued only when
@@ -428,6 +438,31 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             return None;
         }
         self.level.observe_block_changed(pos, old, state);
+        let updates = self.remove_replaced_entity(pos, old, state, update_flags);
+        if !self.run_placement_hooks(pos, old, state, update_flags, updates) {
+            return None;
+        }
+        let landed = self.state(pos);
+        if self.block_of(landed) == self.block_of(state) {
+            self.ensure_placed_entity(pos, landed);
+        }
+        Some(old)
+    }
+    pub(super) fn ensure_placed_entity(&mut self, pos: BlockPos, state: BlockStateId) {
+        self.level.ensure_block_entity(pos, state);
+        if self.companion == Some(pos) {
+            self.level.ensure_companion_block_entity(pos, state);
+        }
+    }
+    /// Remove the previous entity in write order. Jukebox notifications belong with the
+    /// other neighbour updates, which live mod features defer until every edit is installed.
+    pub(super) fn remove_replaced_entity(
+        &mut self,
+        pos: BlockPos,
+        old: BlockStateId,
+        state: BlockStateId,
+        update_flags: i32,
+    ) -> u8 {
         let new_block = self.block_of(state);
         let block_changed = self.block_of(old) != new_block;
         let client_side = self.level.is_client_side();
@@ -454,13 +489,26 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 || self.level.has_mod_block_entity(pos))
             && !self.keeps_block_entity(state, old)
         {
-            let updates = self.level.remove_block_entity(pos, old, side_effects);
-            if !client_side {
-                for _ in 0..updates {
-                    // JukeboxBlockEntity.onSongChanged.
-                    let block = self.block_of(old);
-                    self.update_neighbors_at(pos, block);
-                }
+            return self.level.remove_block_entity(pos, old, side_effects);
+        }
+        0
+    }
+    pub(super) fn run_placement_hooks(
+        &mut self,
+        pos: BlockPos,
+        old: BlockStateId,
+        state: BlockStateId,
+        update_flags: i32,
+        updates: u8,
+    ) -> bool {
+        let new_block = self.block_of(state);
+        let block_changed = self.block_of(old) != new_block;
+        let client_side = self.level.is_client_side();
+        if !client_side {
+            for _ in 0..updates {
+                // JukeboxBlockEntity.onSongChanged.
+                let block = self.block_of(old);
+                self.update_neighbors_at(pos, block);
             }
         }
         let moved = update_flags & flags::UPDATE_MOVE_BY_PISTON != 0;
@@ -471,7 +519,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.sourceless(|sim| sim.affect_neighbors_after_removal(old, pos, moved));
         }
         if self.block_of(self.state(pos)) != new_block {
-            return None;
+            return false;
         }
         // LevelChunk.setBlockState runs onPlace on the server only
         // (!level.isClientSide && (flags & 512) == 0): a client's copy of the
@@ -480,14 +528,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if !client_side && update_flags & flags::UPDATE_SKIP_ON_PLACE == 0 {
             self.sourceless(|sim| sim.on_place(state, pos, old, moved));
         }
-        let landed = self.state(pos);
-        if self.block_of(landed) == new_block {
-            self.level.ensure_block_entity(pos, landed);
-            if self.companion == Some(pos) {
-                self.level.ensure_companion_block_entity(pos, landed);
-            }
-        }
-        Some(old)
+        true
     }
     /// `BlockState.shouldChangedStateKeepBlockEntity(oldState)`: copper chests
     /// and copper golem statues keep theirs across their weathering states.

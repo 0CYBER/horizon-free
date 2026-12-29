@@ -4698,6 +4698,26 @@ impl Game<'_> {
                 LevelEvent::BlockEvent {
                     pos,
                     state,
+                    kind: "feature_block_entity",
+                } => {
+                    let key = (pos.x, pos.y, pos.z);
+                    // A later edit may have removed the entity before this event drained.
+                    if self.world.block_entities.contains_key(&key)
+                        && self
+                            .res
+                            .facts()
+                            .get(self.world.block(pos.x, pos.y, pos.z))
+                            .name
+                            == self.res.facts().get(state).name
+                    {
+                        self.update_spawner_display(key);
+                        self.block_entity_updated(key);
+                        self.container_changed(key);
+                    }
+                }
+                LevelEvent::BlockEvent {
+                    pos,
+                    state,
                     kind: "dispense",
                 } => self.dispense_from(pos, state)?,
                 LevelEvent::BlockEvent {

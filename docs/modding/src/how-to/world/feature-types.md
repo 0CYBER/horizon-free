@@ -88,12 +88,18 @@ schema order, defaults filled in. Block keys you need are best resolved once wit
 
 World generation has no `Host`. Features place while chunks decorate, on worker threads, many at
 once: your `FeatureType` must be `Send + Sync`, keep no mutable state, and give the same blocks for
-the same seed, origin, config and draws. A panic is not caught: it takes the game's crash path, and
-the report names your mod and the type.
+the same seed, origin, config and draws. Only native mods can register feature types. A
+WebAssembly mod's data pack can use a type registered by a native mod.
 
 `FeatureType::place(&self, context, origin)` answers `Ok(true)` when it placed and `Ok(false)` when
-it chose not to. Return `Err(FeatureError::new(cause))` when the placement failed; the game reports
-it as it does a vanilla feature that fails.
+it chose not to. Only `Ok(true)` commits. During the call you can read back your own writes,
+but the world sees no blocks, block entities or update effects until you succeed. Returning
+`Ok(false)` discards the placement and leaves the type available. It does not rewind the random.
+
+Return `Err(FeatureError::new(cause))` for a fault in your code. An error or panic discards the
+placement, logs your mod and feature type, and disables that type for the session across all
+configurations and workers. Later calls to that type fail without running your code. A failed
+world read ends just that placement.
 
 | `FeatureContext` method | Purpose |
 |---|---|
@@ -110,7 +116,7 @@ it as it does a vanilla feature that fails.
 | `state`, `state_with`, `is_air`, `metadata` | Build a `BlockState` from a `BlockKey` (with properties), test it, borrow the block metadata |
 | `dimension` | The id of the dimension being decorated (or placed into, by a command) — `minecraft:overworld`, say — `None` where the world can't say |
 | `biome` | The resolved biome at a position as a `BiomeKey`, or `None` when the biome is unavailable, has no key in the active world data, or a read/write failed |
-| `block_entity` | Reserved: not backed yet, see below |
+| `block_entity` | Set block entity data at a writable position, including on a loaded live chunk |
 
 Writes reach the chunks being decorated: the centre chunk and the ring around it, as Java's
 `WorldGenRegion`. `set_block` hands your flags to the world unchanged, as Java's `setBlock` does:
@@ -147,12 +153,12 @@ biome returns `Some(false)`. Worlds without a noise palette, including live
 `/place feature`, return `None` and the feature may continue. Stay inside the generation
 region, since an out-of-region read ends the placement.
 
-`block_entity` is named now but not backed yet: it logs a warning the first time a mod asks, then
-answers `false`.
-
-Feature types are native only: a WebAssembly mod's `register_feature_type` stops loading with a
-message naming the type, but its data pack can name a type a native mod registered. Entities and
-post-processing marks are not reachable from a mod feature yet.
+`block_entity(pos, nbt)` uses the block at `pos`, including a block you just staged. Supply a
+matching `id` (for example `minecraft:chest`) or omit it to use the block's own type. The game
+sets `x`, `y`, `z` from `pos`. A mismatched type, invalid data, a block without an entity, an
+unloaded live chunk or an already completed neighbour during decoration answers `false`.
+If the entity is essential to your feature, return `Ok(false)` in that case to discard the
+block too. A successful placement persists the entity and sends live updates to watching clients.
 
 ## Placement modifier types
 

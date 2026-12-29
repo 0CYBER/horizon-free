@@ -631,7 +631,7 @@ impl<'r> BlockSurvivalRegistry<'r> {
         let neighbor = self.read(world, at)?;
         self.can_attach(world, neighbor, at, direction)
     }
-    fn can_attach<W: SurvivalWorld>(
+    pub(crate) fn can_attach<W: SurvivalWorld>(
         &self,
         world: &mut W,
         neighbor: BlockStateId,

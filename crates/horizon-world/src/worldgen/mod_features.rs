@@ -18,6 +18,8 @@ use horizon_core::random::RandomSource;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
+pub mod journal;
+
 /// A feature type's engine side, as the executable's adapter sees it.
 pub trait ModFeatureType: Send + Sync {
     /// One `{"type": "modid:name", ...}` object, as JSON text, into its feature; `Err` leaves
@@ -25,8 +27,8 @@ pub trait ModFeatureType: Send + Sync {
     fn decode(&self, json: &str) -> Result<Arc<dyn ModFeature>, String>;
 }
 
-/// A decoded feature. A panic in it is not caught: it unwinds out of decoration, to the
-/// worker's panic policy.
+/// A decoded feature. The executable contains faults at the mod call, not around the
+/// engine's placement and commit. Only `Ok(true)` publishes this call's journal.
 pub trait ModFeature: Send + Sync {
     /// Place at `origin`: `Ok(true)` when it placed, `Ok(false)` when it chose not to, `Err`
     /// with the reason when the placement failed.
@@ -43,6 +45,14 @@ pub trait ModFeature: Send + Sync {
 /// the world can't answer at all (`block_in_tag`, `seed`, `dimension`, `min_y`, `max_y`)
 /// answers `None` without failing the feature.
 pub trait ModFeatureWorld {
+    /// The first refused world read or write takes precedence over a mod's return value.
+    fn failed(&self) -> bool {
+        false
+    }
+    /// Stage a validated block entity at its owning block, in write order.
+    fn block_entity(&mut self, _position: [i32; 3], _nbt: horizon_core::nbt::Compound) -> bool {
+        false
+    }
     /// The block registry the world's state ids belong to; `None` where the world has none.
     fn registry(&self) -> Option<&BlockRegistry>;
     fn block(&mut self, position: [i32; 3]) -> Option<BlockStateId>;
@@ -194,11 +204,13 @@ impl ModFeatureDefinition {
         let mut access = Access {
             world,
             failed: None,
+            journal: journal::Journal::default(),
         };
         let placed = self.feature.place(&mut access, &mut Draws(random), origin);
-        match (access.failed, placed) {
+        match (access.failed.take(), placed) {
             (Some(error), _) => Err(error),
-            (None, Ok(placed)) => Ok(placed),
+            (None, Ok(true)) => access.commit(),
+            (None, Ok(false)) => Ok(false),
             (None, Err(reason)) => Err(FeatureExecutionError::Query(PlacementQueryError::Failed(
                 format!("feature type {}: {reason}", self.id),
             ))),
@@ -210,6 +222,7 @@ impl ModFeatureDefinition {
 struct Access<'a, W: FeatureWorld> {
     world: &'a mut W,
     failed: Option<FeatureExecutionError<W::Error>>,
+    journal: journal::Journal,
 }
 impl<W: FeatureWorld> Access<'_, W> {
     fn world<T>(&mut self, result: Result<T, W::Error>) -> Option<T> {
@@ -247,6 +260,12 @@ impl<W: FeatureWorld> Access<'_, W> {
     }
 }
 impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
+    fn failed(&self) -> bool {
+        self.failed.is_some()
+    }
+    fn block_entity(&mut self, position: [i32; 3], nbt: horizon_core::nbt::Compound) -> bool {
+        self.stage_entity(position, nbt)
+    }
     fn registry(&self) -> Option<&BlockRegistry> {
         self.world.block_registry()
     }
@@ -254,10 +273,18 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         if self.failed.is_some() {
             return None;
         }
+        if let Some(state) = self.staged_block(position) {
+            return Some(state);
+        }
         let result = self.world.block(position);
         self.world(result)
     }
     fn block_in_tag(&mut self, position: [i32; 3], tag: &str) -> Option<bool> {
+        if !self.failed()
+            && let Some(state) = self.staged_block(position)
+        {
+            return self.sink().in_tag(state, tag);
+        }
         self.read_optional(|world| world.block_matches_tag(position, tag))
     }
     fn noise_biome_is(&mut self, quart: [i32; 3], id: &str) -> Option<bool> {
@@ -278,25 +305,21 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         self.world.biome_name(id)
     }
     fn ensure_can_write(&mut self, position: [i32; 3]) -> bool {
-        if self.failed.is_some() {
-            return false;
-        }
-        let result = self.world.ensure_can_write(position);
-        self.query(result).unwrap_or(false)
+        matches!(
+            self.target(position),
+            Some(journal::Target::Live | journal::Target::Proto | journal::Target::Ignored)
+        )
     }
     fn set_block(&mut self, position: [i32; 3], state: BlockStateId, flags: i32) -> bool {
-        if self.failed.is_some() {
-            return false;
-        }
-        let result = self.world.set_block(position, state, flags);
-        self.world(result).unwrap_or(false)
+        self.stage(position, state, flags)
     }
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Option<i32> {
         if self.failed.is_some() {
             return None;
         }
         let result = self.world.height(kind, x, z);
-        self.query(result)
+        let base = self.query(result)?;
+        self.staged_height(kind, x, z, base)
     }
     fn seed(&mut self) -> Option<i64> {
         if self.failed.is_some() {
@@ -306,7 +329,17 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         self.optional(result)
     }
     fn dimension(&mut self) -> Option<&str> {
-        self.world.dimension().ok()
+        if self.failed() {
+            return None;
+        }
+        match self.world.dimension() {
+            Ok(id) => Some(id),
+            Err(PlacementQueryError::Unavailable) => None,
+            Err(error) => {
+                self.failed = Some(FeatureExecutionError::Query(error));
+                None
+            }
+        }
     }
     fn min_y(&mut self) -> Option<i32> {
         if self.failed.is_some() {
@@ -331,6 +364,10 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         if self.failed.is_some() {
             return None;
         }
+        if let Some(state) = self.staged_block(position) {
+            let result = self.sink().sturdy(position, state, direction, support);
+            return self.optional(result);
+        }
         let result = match support {
             FaceSupport::Full => self.world.face_sturdy(position, direction),
             FaceSupport::Center => self.world.center_sturdy(position, direction),
@@ -352,6 +389,12 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
     ) -> Option<bool> {
         if self.failed.is_some() {
             return None;
+        }
+        let step = direction.normal();
+        let neighbour = std::array::from_fn(|i| position[i].wrapping_add(step[i]));
+        if let Some(state) = self.staged_block(neighbour) {
+            let result = self.sink().attaches(neighbour, state, direction);
+            return self.optional(result);
         }
         let result = self.world.attachment_at(position, direction);
         self.optional(result)
@@ -452,6 +495,9 @@ mod tests {
     }
     impl FeatureWorld for World {
         type Error = String;
+        fn mod_feature_sink(&mut self) -> Option<&mut dyn journal::Sink<Error = String>> {
+            Some(self)
+        }
         fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, String> {
             if position[1] >= self.fails_at_y {
                 return Err(format!("no chunk at {position:?}"));
@@ -468,6 +514,127 @@ mod tests {
             Ok(true)
         }
     }
+    impl journal::Sink for World {
+        type Error = String;
+
+        fn stored_column(&self, x: i32, z: i32) -> (i32, i32) {
+            (x.rem_euclid(16), z.rem_euclid(16))
+        }
+
+        fn target(&mut self, at: [i32; 3]) -> Result<journal::Target, String> {
+            self.block(at)?;
+            Ok(journal::Target::Proto)
+        }
+
+        fn commit(&mut self, edits: Vec<journal::Edit>) -> Result<(), String> {
+            for edit in edits {
+                let journal::Edit::Block(at, state, flags) = edit else {
+                    panic!("unexpected entity");
+                };
+                self.set_block(at, state, flags)?;
+            }
+            Ok(())
+        }
+
+        fn opaque(&self, _: HeightmapType, state: BlockStateId) -> bool {
+            state == BlockStateId(3)
+        }
+
+        fn in_tag(&self, state: BlockStateId, tag: &str) -> Option<bool> {
+            Some(tag == "test:stone" && state == BlockStateId(3))
+        }
+
+        fn sturdy(
+            &mut self,
+            _: [i32; 3],
+            state: BlockStateId,
+            _: horizon_core::geometry::Direction,
+            _: FaceSupport,
+        ) -> Result<bool, PlacementQueryError> {
+            Ok(state == BlockStateId(3))
+        }
+
+        fn attaches(
+            &mut self,
+            _: [i32; 3],
+            state: BlockStateId,
+            _: horizon_core::geometry::Direction,
+        ) -> Result<bool, PlacementQueryError> {
+            Ok(state == BlockStateId(3))
+        }
+    }
+
+    #[test]
+    fn only_a_success_publishes_the_ordered_writes_seen_by_the_callback() {
+        use horizon_core::geometry::Direction;
+        struct Change(Result<bool, String>);
+        impl ModFeature for Change {
+            fn place(
+                &self,
+                world: &mut dyn ModFeatureWorld,
+                _: &mut dyn ModFeatureRandom,
+                at: [i32; 3],
+            ) -> Result<bool, String> {
+                let stone = BlockStateId(3);
+                let air = BlockStateId(0);
+                assert_eq!(world.block(at), Some(air));
+                assert!(world.set_block(at, stone, 2));
+                assert_eq!(world.block(at), Some(stone));
+                assert_eq!(world.height(HeightmapType::WorldSurface, 2, 4), Some(73));
+                assert_eq!(world.block([18, 72, -12]), Some(stone));
+                assert_eq!(world.height(HeightmapType::WorldSurface, 18, -12), Some(73));
+                assert_eq!(world.block_in_tag(at, "test:stone"), Some(true));
+                assert_eq!(
+                    world.face_sturdy(at, Direction::Up, FaceSupport::Full),
+                    Some(true)
+                );
+                assert_eq!(world.can_attach_to([2, 73, 4], Direction::Down), Some(true));
+                assert!(world.set_block(at, air, 260));
+                assert_eq!(world.block(at), Some(air));
+                assert_eq!(world.block_in_tag(at, "test:stone"), Some(false));
+                assert_eq!(world.height(HeightmapType::WorldSurface, 2, 4), Some(64));
+                // Remove the previous surface and expose a lower staged block.
+                assert!(world.set_block([2, 55, 4], stone, 2));
+                assert!(world.set_block([18, 63, -12], air, 2));
+                assert_eq!(world.height(HeightmapType::WorldSurface, 2, 4), Some(56));
+                self.0.clone()
+            }
+        }
+        let mut world = World {
+            registry: registry(),
+            writes: Vec::new(),
+            fails_at_y: i32::MAX,
+        };
+        let at = [2, 72, 4];
+        for answer in [Ok(false), Err("broken".to_owned()), Ok(true)] {
+            let feature = ModFeatureDefinition {
+                id: "test:change".to_owned(),
+                feature: Arc::new(Change(answer.clone())),
+            };
+            let result = feature.place(&mut world, &mut LegacyRandom::new(0), at);
+            let committed = answer == Ok(true);
+            match answer {
+                Ok(placed) => assert_eq!(result.unwrap(), placed),
+                Err(message) => assert!(matches!(result, Err(FeatureExecutionError::Query(
+                    PlacementQueryError::Failed(e)
+                )) if e.contains(&message))),
+            }
+            if committed {
+                assert_eq!(
+                    world.writes,
+                    [
+                        (at, BlockStateId(3), 2),
+                        (at, BlockStateId(0), 260),
+                        ([2, 55, 4], BlockStateId(3), 2),
+                        ([18, 63, -12], BlockStateId(0), 2)
+                    ]
+                );
+            } else {
+                assert!(world.writes.is_empty());
+            }
+        }
+    }
+
     impl PlacementContext for World {
         fn generation(&self) -> WorldGenerationContext {
             WorldGenerationContext::new(-64, 384, 63)
@@ -502,6 +669,7 @@ mod tests {
         let mut access = Access {
             world: &mut world,
             failed: None,
+            journal: journal::Journal::default(),
         };
         assert_eq!(access.noise_biome_is([-1, 16, 0], "minecraft:plains"), None);
         assert_eq!(access.sea_level(), Some(63));
@@ -509,7 +677,7 @@ mod tests {
         assert_eq!(access.block([0, 66, 0]), None);
         assert_eq!(access.sea_level(), None);
         assert!(!access.set_block([0, 65, 0], BlockStateId(3), 3));
-        assert_eq!(world.writes, [([0, 64, 0], BlockStateId(3), 3)]);
+        assert!(world.writes.is_empty());
     }
 
     fn types() -> ModFeatureTypes {
@@ -610,7 +778,7 @@ mod tests {
             ),
             "{result:?}"
         );
-        assert_eq!(world.writes.len(), 2, "{:?}", world.writes);
+        assert!(world.writes.is_empty());
 
         // A world whose registry has no stone: the feature refuses, writing nothing.
         let empty = Box::leak(Box::new(
@@ -934,6 +1102,9 @@ mod tests {
     struct Supporting(World);
     impl FeatureWorld for Supporting {
         type Error = String;
+        fn mod_feature_sink(&mut self) -> Option<&mut dyn journal::Sink<Error = String>> {
+            Some(&mut self.0)
+        }
         fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, String> {
             self.0.block(position)
         }

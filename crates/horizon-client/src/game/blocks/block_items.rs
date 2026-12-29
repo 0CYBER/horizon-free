@@ -71,6 +71,16 @@ pub(super) fn item_block_state_in(
     new
 }
 
+pub(super) fn loaded_block_name(entity: &BlockEntity, tag: &Tag) -> Option<Tag> {
+    match entity {
+        BlockEntity::Banner(_) | BlockEntity::Sign(_) => None,
+        BlockEntity::Mod(_) => {
+            save::text(tag.get("CustomName")).map(|name| Tag::String(name.as_str().into()))
+        }
+        _ => tag.get("CustomName").and_then(block_entity_nbt::component),
+    }
+}
+
 /// `BlockState.getCloneItemStack`'s item: the block's own item, unless the
 /// block overrides it. A block with no item of its own still has one to pick:
 /// a stem's seeds, a crop's seed item, a vine's harvest.
@@ -180,12 +190,8 @@ impl Game<'_> {
         if matches!(entity, BlockEntity::Banner(_) | BlockEntity::Sign(_)) {
             return false;
         }
-        let name = if matches!(entity, BlockEntity::Mod(_)) {
-            save::text(tag.get("CustomName")).map(|name| Tag::String(name.as_str().into()))
-        } else {
-            tag.get("CustomName").and_then(block_entity_nbt::component)
-        };
-        self.world.set_block_name(key, name)
+        self.world
+            .set_block_name(key, loaded_block_name(entity, tag))
     }
 
     /// `BlockState.getCloneItemStack` of the block at `pos`, then, with

@@ -20,13 +20,14 @@ use std::sync::Arc;
 /// the game, and called from many worker threads at once.
 ///
 /// It must place deterministically (the same world seed, origin, config and draws give the same
-/// blocks on every thread and every run) and must not panic: a panic is not caught and takes the
-/// game's crash path, naming the mod and the type.
+/// blocks on every thread and every run). A callback error or panic discards the
+/// placement, reports the mod and type, and disables that registration for this session.
 pub trait FeatureType: Send + Sync + 'static {
     /// Place at `origin`, reading the feature's config with [`FeatureContext::config`].
     /// `Ok(true)` when it placed, `Ok(false)` when it chose not to (as vanilla's `place`
-    /// answering `false`). An `Err` fails this placement, which the game reports as it does a
-    /// vanilla feature that fails.
+    /// answering `false`). Only `Ok(true)` commits staged blocks, entities and their updates.
+    /// A world read failure aborts placement without disabling the type. Reserve `Err` for
+    /// faults in the callback itself.
     fn place(
         &self,
         context: &mut dyn FeatureContext,
@@ -67,10 +68,10 @@ impl std::error::Error for FeatureError {
 /// feature's decoded config, the placed feature's random and the block metadata to build states
 /// from.
 ///
-/// A read or write the world refuses (outside what it may touch) ends the feature: the remaining
-/// reads answer `None`, the writes `false`, and the game reports the failure as it does a
-/// vanilla feature's. A query this world can't answer at all answers `None` without ending the
-/// feature.
+/// A write outside the writable area answers `false` and the feature can continue. A query
+/// this world can't answer at all likewise answers `None`. A world error, such as a read
+/// beyond the generation region, discards the placement. All subsequent reads answer
+/// `None` and writes answer `false` for the rest of the call.
 pub trait FeatureContext {
     /// Immutable block metadata, safe to borrow on this worker; build states with
     /// [`BlockState::with`] and read their properties with [`BlockState::property`].
@@ -134,9 +135,10 @@ pub trait FeatureContext {
     fn set_block(&mut self, pos: [i32; 3], state: BlockState, flags: BlockUpdateFlags) -> bool;
     /// The height of the heightmap kind at (x, z), or `None` once a read or write failed.
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Option<i32>;
-    /// Load `nbt` into the block entity at `pos`, answering whether it was loaded.
-    ///
-    /// Not yet backed: always `false`, with a warning logged the first time it is asked.
+    /// Stage `nbt` for the block at `pos`, including a block written earlier in this call.
+    /// The block determines the entity type. A supplied `id` must match. Coordinates come
+    /// from `pos`. Returns `false` for invalid data, an unsupported block or a non-writable
+    /// position. On success a live level saves the entity and notifies tracking clients.
     fn block_entity(&mut self, pos: [i32; 3], nbt: Compound) -> bool;
     /// `BlockState.isFaceSturdy(level, pos, face, support)` of the block at `pos`: whether its
     /// `face` gives `support` (a full face, or the centre post a lantern or torch needs), from

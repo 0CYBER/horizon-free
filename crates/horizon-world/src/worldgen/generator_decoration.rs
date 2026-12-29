@@ -29,6 +29,7 @@ use super::{
 };
 use super::{
     generator_blocks::BlockBehavior,
+    mod_features::{FaceSupport, journal},
     state_provider::{StateProviderBindings, StateProviderCatalog},
 };
 use crate::{
@@ -1047,8 +1048,84 @@ impl World<'_> {
         self.zone.contains_block(BlockPos::new(x, y, z)) && self.keeps([x, y, z])
     }
 }
+impl journal::Sink for World<'_> {
+    type Error = RegionError;
+
+    fn target(&mut self, at: [i32; 3]) -> Result<journal::Target, RegionError> {
+        // ensure_can_write already checked the zone. Validate residency *before* journalling;
+        // every subsequent set_block uses this same resident chunk and a checked registry id.
+        let chunk = self.region.chunk(at[0] >> 4, at[2] >> 4)?;
+        Ok(
+            if self.is_full_chunk(at)
+                || !(chunk.min_y()..chunk.min_y() + chunk.height()).contains(&at[1])
+            {
+                journal::Target::Ignored
+            } else {
+                journal::Target::Proto
+            },
+        )
+    }
+
+    fn commit(&mut self, edits: Vec<journal::Edit>) -> Result<(), RegionError> {
+        for edit in edits {
+            match edit {
+                journal::Edit::Block(at, state, flags) => {
+                    self.set_block(at, state, flags)?;
+                }
+                journal::Edit::BlockEntity(at, nbt) => self
+                    .set_block_entity(at, nbt)
+                    .map_err(|_| RegionError::InvalidChunks)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn opaque(&self, kind: HeightmapType, state: BlockStateId) -> bool {
+        // All nine chunks share the same state table.
+        kind.is_opaque(self.region.chunks().next().unwrap().block_properties(state))
+    }
+
+    fn in_tag(&self, state: BlockStateId, tag: &str) -> Option<bool> {
+        Some(
+            self.decoration
+                .bindings
+                .tags
+                .get(tag)
+                .is_some_and(|s| s.contains(&state)),
+        )
+    }
+
+    fn sturdy(
+        &mut self,
+        at: [i32; 3],
+        state: BlockStateId,
+        direction: Direction,
+        support: FaceSupport,
+    ) -> Result<bool, PlacementQueryError> {
+        match support {
+            FaceSupport::Full => self.state_face_sturdy(state, at, direction),
+            FaceSupport::Center => self.state_center_sturdy(state, at, direction),
+        }
+    }
+
+    fn attaches(
+        &mut self,
+        neighbour: [i32; 3],
+        state: BlockStateId,
+        direction: Direction,
+    ) -> Result<bool, PlacementQueryError> {
+        self.blocks()?
+            .survival
+            .can_attach(self, state, neighbour, direction)
+            .map_err(query)
+    }
+}
+
 impl FeatureWorld for World<'_> {
     type Error = RegionError;
+    fn mod_feature_sink(&mut self) -> Option<&mut dyn journal::Sink<Error = RegionError>> {
+        Some(self)
+    }
     #[inline]
     fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, RegionError> {
         self.region.block(position)
@@ -1214,6 +1291,22 @@ pub(crate) fn end_gateway_exit_nbt(exit: [i32; 3], exact: bool) -> horizon_core:
         nbt.insert("ExactTeleport".into(), Tag::Byte(1));
     }
     nbt
+}
+impl World<'_> {
+    fn state_center_sturdy(
+        &mut self,
+        state: BlockStateId,
+        position: [i32; 3],
+        direction: Direction,
+    ) -> Result<bool, PlacementQueryError> {
+        if let (None, Some(behaviours)) = (self.blocks, self.behaviours) {
+            return Ok(behaviours.is_face_sturdy_center(state, direction));
+        }
+        let support = &self.blocks()?.support;
+        support
+            .is_face_sturdy(self, state, position, direction, SupportType::Center)
+            .map_err(query)
+    }
 }
 impl<'a> World<'a> {
     fn blocks(&self) -> Result<&'a BlockBehavior, PlacementQueryError> {
@@ -1386,13 +1479,7 @@ impl PlacementContext for World<'_> {
         direction: Direction,
     ) -> Result<bool, PlacementQueryError> {
         let state = self.region.block_state(position)?;
-        if let (None, Some(behaviours)) = (self.blocks, self.behaviours) {
-            return Ok(behaviours.is_face_sturdy_center(state, direction));
-        }
-        let support = &self.blocks()?.support;
-        support
-            .is_face_sturdy(self, state, position, direction, SupportType::Center)
-            .map_err(query)
+        self.state_center_sturdy(state, position, direction)
     }
     fn can_occlude(&mut self, state: BlockStateId) -> Result<bool, PlacementQueryError> {
         if let Some(behaviours) = self.behaviours {

@@ -1,5 +1,7 @@
 # A mod feature type placed by a biome's decoration step, read with prepared worldgen data (#21414).
 # PACKAGE TEST TARGET daily REASON
+horizon-client game::native_feature_types::tests::full_chunk_feature_entities_commit_to_saves_and_tracking_clients_only_on_success lib daily resources
 horizon-world worldgen::generator::mod_feature_tests::a_biome_step_places_a_pack_feature_of_a_mod_type lib daily resources
+horizon-world worldgen::generator::mod_feature_tests::a_decorating_feature_stages_its_block_entities_with_their_blocks lib daily resources
 horizon-world worldgen::generator::mod_feature_tests::a_mod_feature_queries_the_chosen_biome_in_fixed_and_multi_noise_worlds lib daily resources
 horizon-world worldgen::generator::mod_feature_tests::a_mod_feature_reads_dimension_and_seed_during_decoration lib daily resources

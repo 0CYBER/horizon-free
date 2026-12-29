@@ -163,6 +163,70 @@ fn a_biome_step_places_a_pack_feature_of_a_mod_type() {
     );
 }
 
+#[test]
+#[ignore = "daily"]
+fn a_decorating_feature_stages_its_block_entities_with_their_blocks() {
+    use horizon_core::nbt::{Compound, Tag};
+    struct Cache(bool);
+    impl ModFeatureType for Cache {
+        fn decode(&self, _: &str) -> Result<Arc<dyn ModFeature>, String> {
+            Ok(Arc::new(Cache(self.0)))
+        }
+    }
+    impl ModFeature for Cache {
+        fn place(
+            &self,
+            world: &mut dyn ModFeatureWorld,
+            _: &mut dyn ModFeatureRandom,
+            at: [i32; 3],
+        ) -> Result<bool, String> {
+            let chest = world
+                .registry()
+                .unwrap()
+                .default_state("minecraft:chest")
+                .unwrap();
+            let [x, y, z] = at;
+            assert!(world.set_block(at, chest, 2));
+            assert_eq!(world.block(at), Some(chest));
+            assert_eq!(
+                world.height(crate::heightmap::HeightmapType::WorldSurfaceWg, x, z),
+                Some(y + 1)
+            );
+            let payload = || {
+                Compound::from([
+                    ("id".into(), Tag::String("minecraft:chest".into())),
+                    ("CustomName".into(), Tag::String("Buried".into())),
+                ])
+            };
+            assert!(world.block_entity(at, payload()));
+            // The ring ends one chunk away. Refused writes don't leak to another region.
+            assert!(!world.block_entity([x + 32, y, z], payload()));
+            Ok(self.0)
+        }
+    }
+    let center = ChunkPos::new(5, -3);
+    for commit in [false, true] {
+        let types = ModFeatureTypes::from([(
+            "worldgen_test:pillar".to_owned(),
+            Arc::new(Cache(commit)) as Arc<dyn ModFeatureType>,
+        )]);
+        let (chunk, stats) = with_test_types(&types, || decorate(&generator(1), center));
+        let caches: Vec<_> = chunk
+            .block_entities
+            .iter()
+            .filter(|(_, data)| {
+                data.get(&"CustomName".into()) == Some(&Tag::String("Buried".into()))
+            })
+            .collect();
+        assert_eq!(caches.len(), usize::from(commit), "{stats:?}");
+        if let Some(([x, y, z], _)) = caches.first().copied() {
+            assert_eq!(chunk.block_name(*x, *y, *z), "minecraft:chest");
+        } else {
+            assert!((-64..320).all(|y| chunk.block_name(center.x * 16, y, center.z * 16) != "minecraft:chest"));
+        }
+    }
+}
+
 /// `{"type": "worldgen_test:biome_marker"}`: queries the biome at `origin` and places a
 /// different block depending on the biome (gold for `minecraft:the_void`, diamond for the
 /// configured `target`, emerald for any other biome; nothing if `world.biome` answers `None`).

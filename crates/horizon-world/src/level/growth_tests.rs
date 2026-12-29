@@ -55,6 +55,10 @@ struct Level {
     world_seed: i64,
     day: i64,
     block_entities: Vec<(BlockPos, horizon_core::nbt::Compound)>,
+    watch: Option<BlockPos>,
+    on_place: Vec<(BlockPos, BlockStateId, bool)>,
+    neighbor_states: Vec<BlockStateId>,
+    refuse_write: Option<BlockPos>,
     /// What a mod's `BlockGrowFeatureEvent` grows when vanilla has no feature.
     supplied: Option<&'static str>,
     /// A mod's `CropGrowEvent.Pre` answer (`None`: `DEFAULT`).
@@ -75,6 +79,9 @@ impl LevelAccess for Level {
         self.blocks.get(&pos).copied().unwrap_or(self.air)
     }
     fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+        if self.refuse_write == Some(pos) {
+            return None;
+        }
         Some(self.blocks.insert(pos, state).unwrap_or(self.air))
     }
     fn is_loaded(&self, _pos: BlockPos) -> bool {
@@ -100,6 +107,33 @@ impl LevelAccess for Level {
     }
     fn load_block_entity(&mut self, pos: BlockPos, nbt: horizon_core::nbt::Compound) {
         self.block_entities.push((pos, nbt));
+    }
+    fn before_on_place(
+        &mut self,
+        _: &mut Ticks,
+        pos: BlockPos,
+        _: &mut BlockStateId,
+        _: BlockStateId,
+        _: bool,
+        _: &mut bool,
+    ) {
+        if let Some(watch) = self.watch {
+            let loaded = self.block_entities.iter().any(|(at, _)| *at == watch);
+            self.on_place.push((pos, self.block_state(watch), loaded));
+        }
+    }
+    fn observe_neighbor_changed(
+        &mut self,
+        _: &mut Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+        _: BlockId,
+        _: bool,
+    ) -> bool {
+        if self.watch == Some(pos) {
+            self.neighbor_states.push(state);
+        }
+        false
     }
     fn block_grow_feature<'a>(
         &mut self,
@@ -161,6 +195,10 @@ impl World {
                 world_seed: 0,
                 day: 6000,
                 block_entities: Vec::new(),
+                watch: None,
+                on_place: Vec::new(),
+                neighbor_states: Vec::new(),
+                refuse_write: None,
                 supplied: None,
                 crop: None,
                 crop_asked: Vec::new(),
@@ -1387,6 +1425,86 @@ fn the_crop_hook_decides_growth_and_keeps_vanillas_rolls() {
     let (w, _) = crop_tick(f, cactus, "sand", Some(false));
     assert_eq!(w.level.crop_asked, [(origin.offset(0, 1, 0), true)]);
     assert_eq!(w.level.block_state(origin), w.id("cactus", &[("age", "0")]));
+}
+
+#[test]
+fn live_mod_feature_hooks_see_the_complete_placement_once_on_success_only() {
+    use crate::worldgen::mod_features::{
+        ModFeature, ModFeatureRandom, ModFeatureType, ModFeatureTypes, ModFeatureWorld,
+        with_test_types,
+    };
+
+    #[derive(Clone, Copy)]
+    struct Pair(BlockStateId, BlockStateId);
+    impl ModFeatureType for Pair {
+        fn decode(&self, _: &str) -> Result<Arc<dyn ModFeature>, String> {
+            Ok(Arc::new(*self))
+        }
+    }
+    impl ModFeature for Pair {
+        fn place(
+            &self,
+            world: &mut dyn ModFeatureWorld,
+            _: &mut dyn ModFeatureRandom,
+            [x, y, z]: [i32; 3],
+        ) -> Result<bool, String> {
+            assert!(world.set_block([x, y, z], self.0, flags::UPDATE_ALL));
+            if x == 3 {
+                // A late storage failure must also undo repeated writes to the first cell.
+                assert!(world.set_block([x, y, z], self.1, flags::UPDATE_ALL));
+            }
+            if x != 1 {
+                let chest = [x + 1, y, z];
+                assert!(world.set_block(chest, self.1, flags::UPDATE_ALL));
+                assert!(world.block_entity(chest, Default::default()));
+            }
+            Ok(x != 0)
+        }
+    }
+    let Some(f) = fixture() else { return };
+    let stone = f.registry.default_state("minecraft:stone").unwrap();
+    let chest = f.registry.default_state("minecraft:chest").unwrap();
+    let mut types = ModFeatureTypes::new();
+    types.insert("test_live:pair".to_owned(), Arc::new(Pair(stone, chest)));
+    with_test_types(&types, || {
+        for x in 0..=3 {
+            let mut w = World::new(f, 5);
+            let first = BlockPos::new(x, 64, 0);
+            let second = BlockPos::new(x + 1, 64, 0);
+            w.level.watch = Some(second);
+            w.level.refuse_write = (x == 3).then_some(second);
+            let (placed, _) = f
+                .behaviours
+                .place_inline_feature(
+                    &mut w.level,
+                    &mut w.ticks,
+                    r#"{"type":"test_live:pair"}"#,
+                    first,
+                )
+                .unwrap();
+            assert_eq!(placed, matches!(x, 1 | 2));
+            match x {
+                0 | 3 => {
+                    assert_eq!(w.level.block_state(first), w.level.air);
+                    assert_eq!(w.level.block_state(second), w.level.air);
+                    assert!(w.level.block_entities.is_empty());
+                    assert!(w.level.on_place.is_empty());
+                    assert!(w.level.neighbor_states.is_empty());
+                }
+                1 => {
+                    assert_eq!(w.level.on_place, [(first, w.level.air, false)]);
+                    assert_eq!(w.level.neighbor_states, [w.level.air]);
+                }
+                _ => {
+                    assert_eq!(
+                        w.level.on_place,
+                        [(first, chest, true), (second, chest, true)]
+                    );
+                    assert_eq!(w.level.neighbor_states, [chest]);
+                }
+            }
+        }
+    });
 }
 
 /// Live `place_inline_feature` forwards the level's dimension id and world seed to mod features.

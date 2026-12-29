@@ -29,6 +29,13 @@ impl FeatureBlocks {
 }
 pub trait FeatureWorld {
     type Error;
+    /// Vanilla setters alone cannot commit a batch atomically. Hosts accepting writes by
+    /// mod features provide the matching checked batch sink; other worlds remain readable.
+    fn mod_feature_sink(
+        &mut self,
+    ) -> Option<&mut dyn super::mod_features::journal::Sink<Error = Self::Error>> {
+        None
+    }
     fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, Self::Error>;
     /// Walk the column from `position` by `step` (1 or -1) while `keep`
     /// holds for the block there, reading at most `limit` blocks. Returns the
