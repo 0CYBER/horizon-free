@@ -38,6 +38,29 @@ fn a_linux_entry_plays_its_instance() {
 }
 
 #[test]
+fn a_linux_entry_with_percent_in_its_executable_forwards_the_instance() {
+    let id = "port:Pack's %20; extras";
+    let entry = desktop_entry(Path::new("/opt/Horizon%20Launcher.AppImage"), id, "My pack");
+    let line = entry.lines().find(|line| line.starts_with("Exec="));
+    assert_eq!(
+        line,
+        Some(
+            r#"Exec=sh -c 'exec "$@"' _ "/opt/Horizon%%20Launcher.AppImage" play --instance "port:Pack's %%20; extras""#
+        )
+    );
+    assert!(entry.contains("\nTryExec=/opt/Horizon%20Launcher.AppImage\n"));
+    assert!(entry.ends_with(&format!("\nX-Horizon-Instance={id}\n")));
+
+    // A percent in the instance ID alone does not need the executable wrapper.
+    let entry = desktop_entry(Path::new("/opt/Horizon Launcher.AppImage"), id, "My pack");
+    let line = entry.lines().find(|line| line.starts_with("Exec="));
+    assert_eq!(
+        line,
+        Some(r#"Exec="/opt/Horizon Launcher.AppImage" play --instance "port:Pack's %%20; extras""#)
+    );
+}
+
+#[test]
 fn a_mac_app_runs_a_script_that_plays_its_instance() {
     let files = mac_app(
         Path::new("/Applications/Horizon Launcher.app/Contents/MacOS/horizon-launcher"),
