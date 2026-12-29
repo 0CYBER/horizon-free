@@ -2,8 +2,15 @@ name: Windows 7 build
 
 on:
   push:
-    branches: [Dev, Dev-ChatGPT]
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows7-build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -17,8 +24,7 @@ jobs:
 
       - name: Install nightly Rust
         run: rustup toolchain install nightly --profile minimal --component rust-src
-      # s
-      # YY-Thunks supplies fallbacks for functions that Windows 7 does not have.
+
       - name: Get YY-Thunks
         shell: pwsh
         run: |
@@ -28,7 +34,6 @@ jobs:
           if (-not $obj) { throw 'YY_Thunks_for_Win7.obj (x64) not found' }
           "RUSTFLAGS=-C target-feature=+crt-static -C link-arg=$($obj.FullName)" >> $env:GITHUB_ENV
 
-      # No controller support, and the system allocator instead of mimalloc.
       - name: Build game
         run: cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-game --no-default-features --features audio,horizon-extras,system-allocator
 
@@ -38,15 +43,13 @@ jobs:
       - name: Collect files and check imported functions
         shell: pwsh
         run: |
-          New-Item -ItemType Directory dist | Out-Null
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "target/$env:TARGET/release/horizon-client.exe","target/$env:TARGET/release/horizon-prepare.exe","research-lock.json" dist
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $link = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe" | Select-Object -First 1
           $dumpbin = Join-Path (Split-Path $link) dumpbin.exe
-          # Windows 7 has no combase.dll. Forward CoTaskMemFree to ole32 and
-          # provide the Windows 8+ CoIncrementMTAUsage behavior with a persistent MTA thread.
           ("LIBRARY combase" + [Environment]::NewLine + "EXPORTS" + [Environment]::NewLine + "    CoTaskMemFree=ole32.CoTaskMemFree" + [Environment]::NewLine + "    CoIncrementMTAUsage") | Set-Content -Encoding ascii combase.def
-          # Initialize the Visual C++ + Windows SDK environment before compiling/linking.
           $vsRoot = & $vswhere -latest -property installationPath | Select-Object -First 1
           $vsDevCmd = Join-Path $vsRoot "Common7\Tools\VsDevCmd.bat"
           $buildShim = "call `"$vsDevCmd`" -no_logo -arch=x64 -host_arch=x64 && cl.exe /nologo /O2 /MT /W4 /c /Fodist\combase.obj tools\windows7\combase.c && link.exe /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib"
@@ -55,7 +58,6 @@ jobs:
           & $dumpbin /exports dist\combase.dll | Set-Content dist\combase-exports.txt
           if (-not (Select-String -Path dist\combase-exports.txt -Pattern 'CoIncrementMTAUsage')) { throw 'combase.dll is missing CoIncrementMTAUsage export' }
 
-          # These are absent on Windows 7 and must not remain as static imports.
           $unsupported = 'CpuSet|GetCurrentThreadStackLimits|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
           foreach ($exe in @("horizon-client.exe", "horizon-prepare.exe")) {
             $importsFile = "dist/$exe.imports.txt"
@@ -71,3 +73,5 @@ jobs:
         with:
           name: horizon-win7-x64
           path: dist/
+          if-no-files-found: error
+          retention-days: 30
