@@ -21,6 +21,9 @@ const VANILLA_LEAF_BLOCKS: &[&str] = &[
     "azalea_leaves",
     "flowering_azalea_leaves",
     "pale_oak_leaves",
+    "red_poplar_leaves",
+    "orange_poplar_leaves",
+    "yellow_poplar_leaves",
 ];
 
 /// Whether any active resource pack overrides leaf blockstates, models, or textures,
@@ -95,6 +98,9 @@ fn filter_blocks_leaves(filters: &[Filter]) -> bool {
         blocked(&format!("assets/minecraft/blockstates/{leaf}.json"))
             || blocked(&format!("assets/minecraft/models/block/{leaf}.json"))
             || blocked(&format!("assets/minecraft/textures/block/{leaf}.png"))
+            || blocked(&format!(
+                "assets/minecraft/textures/block/{leaf}.png.mcmeta"
+            ))
     })
 }
 
@@ -143,27 +149,35 @@ fn is_leaf_token(token: &str) -> bool {
         .any(|part| part.eq_ignore_ascii_case("leaves"))
 }
 
+// These are parts of BambooStalkBlock's multipart model. The mesher culls
+// LeavesBlock faces, so changing the bamboo artwork cannot affect its canopy.
+fn bamboo_foliage(stem: &str) -> bool {
+    matches!(stem, "bamboo_small_leaves" | "bamboo_large_leaves")
+}
+
 fn is_leaf_asset_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix("assets/") else {
         return false;
     };
-    let Some((_, rel)) = rest.split_once('/') else {
+    let Some((namespace, rel)) = rest.split_once('/') else {
         return false;
     };
     if let Some(sub) = rel.strip_prefix("blockstates/") {
         let stem = sub.strip_suffix(".json").unwrap_or(sub);
         return stem.split('/').any(is_leaf_token);
     }
-    if let Some(sub) = rel.strip_prefix("models/block/") {
-        let stem = sub.strip_suffix(".json").unwrap_or(sub);
-        return stem.split('/').any(is_leaf_token);
-    }
-    if let Some(sub) = rel.strip_prefix("textures/block/") {
+    let stem = if let Some(sub) = rel.strip_prefix("models/block/") {
+        sub.strip_suffix(".json").unwrap_or(sub)
+    } else if let Some(sub) = rel.strip_prefix("textures/block/") {
         let stem = sub.strip_suffix(".mcmeta").unwrap_or(sub);
-        let stem = stem.strip_suffix(".png").unwrap_or(stem);
-        return stem.split('/').any(is_leaf_token);
+        stem.strip_suffix(".png").unwrap_or(stem)
+    } else {
+        return false;
+    };
+    if namespace == "minecraft" && bamboo_foliage(stem) {
+        return false;
     }
-    false
+    stem.split('/').any(is_leaf_token)
 }
 
 fn is_ctm_properties_path(path: &str) -> bool {
@@ -175,6 +189,18 @@ fn is_ctm_properties_path(path: &str) -> bool {
     };
     (rel.starts_with("optifine/ctm/") || rel.starts_with("mcpatcher/ctm/"))
         && rel.ends_with(".properties")
+}
+
+fn is_leaf_tile(token: &str) -> bool {
+    let file = token.rsplit([':', '/']).next().unwrap_or(token);
+    let stem = file.strip_suffix(".png").unwrap_or(file);
+    if bamboo_foliage(stem)
+        && horizon_optifine::ctm::sprite_path(token)
+            == Some(format!("assets/minecraft/textures/block/{stem}.png"))
+    {
+        return false;
+    }
+    is_leaf_token(stem)
 }
 
 fn ctm_properties_targets_leaves(path: &str, bytes: &[u8]) -> bool {
@@ -205,21 +231,15 @@ fn ctm_properties_targets_leaves(path: &str, bytes: &[u8]) -> bool {
     }
 
     if let Some(tiles) = match_tiles {
-        for token in tiles.split_whitespace() {
-            let without_ns = token.rsplit(':').next().unwrap_or(token);
-            let file = without_ns.rsplit('/').next().unwrap_or(without_ns);
-            let stem = file.strip_suffix(".png").unwrap_or(file);
-            if is_leaf_token(stem) {
-                return true;
-            }
-        }
+        return tiles.split_whitespace().any(is_leaf_tile);
     }
 
-    if match_blocks.is_none() && match_tiles.is_none() {
+    if match_blocks.is_none() {
         let file = path.rsplit('/').next().unwrap_or(path);
         let stem = file.strip_suffix(".properties").unwrap_or(file);
-        let stem = stem.strip_prefix("block_").unwrap_or(stem);
-        return is_leaf_token(stem);
+        return stem
+            .strip_prefix("block_")
+            .map_or_else(|| is_leaf_tile(stem), is_leaf_token);
     }
 
     false
@@ -294,6 +314,30 @@ mod tests {
         let grass_server = server_pack(1, &grass_zip_path).unwrap();
         assert!(!packs_override_leaves(&[grass_pack.clone(), grass_server]));
 
+        let bamboo = write_pack_dir(
+            "bamboo",
+            mcmeta,
+            &[
+                (
+                    "assets/minecraft/models/block/bamboo_small_leaves.json",
+                    b"{}",
+                ),
+                (
+                    "assets/minecraft/textures/block/bamboo_large_leaves.png",
+                    b"b",
+                ),
+                (
+                    "assets/minecraft/optifine/ctm/bamboo.properties",
+                    b"matchTiles=minecraft:block/bamboo_small_leaves\nmethod=fixed\ntiles=0\n",
+                ),
+                (
+                    "assets/minecraft/optifine/ctm/bamboo_large_leaves.properties",
+                    b"method=fixed\ntiles=0\n",
+                ),
+            ],
+        );
+        assert!(!packs_override_leaves(std::slice::from_ref(&bamboo)));
+
         // 3. Leaf blockstate override disables leaf culling.
         let leaf_bs = write_pack_dir(
             "leaf_bs",
@@ -316,7 +360,17 @@ mod tests {
             mcmeta,
             &[("assets/minecraft/textures/block/cherry_leaves.png", b"x")],
         );
-        assert!(packs_override_leaves(&[leaf_tex]));
+        assert!(packs_override_leaves(&[bamboo, leaf_tex]));
+
+        let custom = write_pack_dir(
+            "custom",
+            mcmeta,
+            &[(
+                "assets/example/textures/block/bamboo_large_leaves.png",
+                b"x",
+            )],
+        );
+        assert!(packs_override_leaves(&[custom]));
 
         // 6. CTM rule targeting leaves (matchBlocks, matchTiles, and implicit filename) disables leaf culling.
         let ctm_blocks = write_pack_dir(
@@ -356,6 +410,20 @@ mod tests {
             &[],
         );
         assert!(packs_override_leaves(&[leaf_filter]));
+
+        for (name, path) in [
+            ("red", "textures/block/red_poplar_leaves\\.png"),
+            ("orange", "models/block/orange_poplar_leaves\\.json"),
+            ("yellow", "blockstates/yellow_poplar_leaves\\.json"),
+            ("meta", "textures/block/oak_leaves\\.png\\.mcmeta"),
+        ] {
+            let meta = serde_json::json!({
+                "pack": {"description":"f","pack_format":97},
+                "filter": {"block":[{"namespace":"minecraft","path":path}]}
+            });
+            let pack = write_pack_dir(name, meta.to_string().as_bytes(), &[]);
+            assert!(packs_override_leaves(&[pack]), "{name}");
+        }
 
         let grass_filter = write_pack_dir(
             "grass_filter",
