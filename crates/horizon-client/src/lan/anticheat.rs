@@ -13,6 +13,7 @@ use horizon_anticheat::{
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::nbt::{JavaString, Tag};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     io::Write,
     path::Path,
@@ -2011,8 +2012,9 @@ impl Hub {
             let breaker = ac.breaker.lock().unwrap_or_else(PoisonError::into_inner);
             breaker.effective_mode(check, configured_mode, &ac.config.circuit_breaker, now_ms)
         };
-        let mut eff_cfg = ac.config.clone();
+        let mut eff_cfg = Cow::Borrowed(&ac.config);
         if effective_mode != configured_mode {
+            let eff_cfg = eff_cfg.to_mut();
             match check {
                 Check::Timer => eff_cfg.timer.mode = effective_mode,
                 Check::Ground => eff_cfg.ground.mode = effective_mode,

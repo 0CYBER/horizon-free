@@ -230,6 +230,25 @@ fn anticheat_alerts_route_across_regions_without_double_sending() {
     assert!(decode_system_chats(&server_hidden_op_rx).is_empty());
 }
 
+#[test]
+fn combat_flags_use_the_configured_mode_again_after_breaker_cooldown() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    let mut config = lag_test_config();
+    config.circuit_breaker.enabled = true;
+    config.circuit_breaker.max_distinct_players = 1;
+    config.circuit_breaker.downgrade_to = CheckMode::LogOnly;
+    let cooldown = config.circuit_breaker.cooldown_ms;
+    hub.set_anticheat(config);
+
+    let mut flag_at = |now| {
+        hub.anticheat.as_mut().unwrap().set_test_clock_ms(now);
+        hub.flag(0, Check::Combat, 5.0, "test", &mut Vec::new())
+    };
+    assert!(flag_at(1_000.0));
+    assert!(!flag_at(1_001.0));
+    assert!(flag_at(1_001.0 + cooldown));
+}
+
 /// The flag that trips the circuit breaker says the check is wrong: it kicks nobody. Without the
 /// breaker the same flag does.
 #[test]
