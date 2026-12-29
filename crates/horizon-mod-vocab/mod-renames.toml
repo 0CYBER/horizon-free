@@ -82,3 +82,8 @@ why = "The hook asked on both sides, as this one was in that build. Today's use_
 from = "UseAnimationEvent"
 to = "UseAnimationV2Event"
 why = "The event of that hook, with the same fields."
+
+[[made_for]]
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
+# Full literals before flat and the three sky flags (#31425).
+dimension_defaults = true

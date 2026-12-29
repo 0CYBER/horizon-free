@@ -147,8 +147,57 @@ fn the_shipped_list_is_read_whole() {
         .parse()
         .unwrap();
     for made_for in list["made_for"].as_array().unwrap() {
-        let rows = made_for["rename"].as_array().unwrap();
+        let rows = made_for.get("rename").and_then(toml::Value::as_array);
         let read = read(&folder, made_for["horizon"].as_str().unwrap()).unwrap();
-        assert_eq!(read.len(), rows.len());
+        assert_eq!(read.0.len(), rows.map_or(0, Vec::len));
+        assert!(!read.0.is_empty() || read.1);
     }
+}
+
+const OLD_FIELDS: &str = "min_y, height, logical_height, has_skylight, has_ceiling, generator, noise_settings, biome, biome_source, mod_biome_source, biomes, biome_points, biome_scale, biome_preset, has_fixed_time, has_ender_dragon_fight, coordinate_scale, ambient_light, infiniburn, monster_spawn_light_level, monster_spawn_block_light_limit, skybox, cardinal_light, water_evaporates, fast_lava, respawn_anchor_works, nether_portal_spawns_piglin, piglins_zombify, snow_golem_melts, can_start_raid, sky_light_level, sea_level, bed_can_sleep, bed_can_set_spawn, bed_destroy_on_use, bed_destroy_on_leave, straw_bed_can_sleep, straw_bed_can_set_spawn, straw_bed_destroy_on_use, straw_bed_destroy_on_leave, sky_color, fog_color, cloud_height, day_cycle";
+
+#[test]
+fn the_complete_old_dimension_literal_gets_defaults_in_the_build_copy_only() {
+    let list = format!("format = 1\n[[made_for]]\nhorizon = \"{A}\"\ndimension_defaults = true\n");
+    let fields = OLD_FIELDS;
+    let source = format!("use mod_api::DimensionSettings; fn f() {{ let a = DimensionSettings {{ {fields}, }}; let b = DimensionSettings {{ {fields}, ..other }}; }}");
+    let (compiled, kept, _) = built("dimension-defaults", Some(&list), &source);
+    assert_eq!(kept, source);
+    assert_eq!(
+        compiled,
+        source.replacen(", }", ", ..::core::default::Default::default()}", 1)
+    );
+}
+
+#[test]
+fn dimension_defaults_preserve_the_bom_and_shebang() {
+    for prefix in ["\u{feff}", "\u{feff}#!/usr/bin/env rust-script\n"] {
+        let source = format!("{prefix}use mod_api::{{self, DimensionSettings}}; fn f() {{ DimensionSettings {{ {OLD_FIELDS} }} }}");
+        assert_eq!(
+            dimension_defaults(&source),
+            Some(source.replace(" } }", " , ..::core::default::Default::default()} }"))
+        );
+    }
+}
+
+#[test]
+fn a_dimension_literal_needs_an_unambiguous_sdk_import() {
+    let literal = format!("DimensionSettings {{ {OLD_FIELDS} }}");
+    for source in [
+        format!("define_type!(DimensionSettings); fn f() {{ {literal} }}"),
+        format!("use other::DimensionSettings; fn f() {{ {literal} }}"),
+        format!("use mod_api::DimensionSettings; mod child {{ define_type!(DimensionSettings); fn f() {{ {literal} }} }}"),
+        format!("use mod_api::DimensionSettings; fn f() {{ use other::DimensionSettings; {literal} }}"),
+        format!("use mod_api::DimensionSettings; fn f() {{ make_type!(); {literal} }}"),
+    ] {
+        assert_eq!(dimension_defaults(&source), None);
+    }
+}
+
+#[test]
+fn a_repeated_field_does_not_complete_a_dimension_literal() {
+    let fields = OLD_FIELDS.replace("day_cycle", "height");
+    let source =
+        format!("use mod_api::DimensionSettings; fn f() {{ DimensionSettings {{ {fields} }} }}");
+    assert_eq!(dimension_defaults(&source), None);
 }
