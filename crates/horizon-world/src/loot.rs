@@ -1804,7 +1804,7 @@ mod load_resources;
 #[path = "loot/stack_components.rs"]
 mod stack_components;
 use crate::item_predicate::{ItemLookup, int_of, matches_stack, tag_str, unsigned_byte_of};
-pub use stack_components::same_text;
+pub use stack_components::{same_component, same_text};
 pub mod nesting;
 pub mod number_math;
 #[cfg(test)]

@@ -354,6 +354,142 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             json!({"items": "minecraft:air", "count": 0}),
             true,
         ),
+        // `Codec.FLOAT` reads 32 bits, an attribute's amount has 64.
+        exact(
+            "custom_model_data",
+            [json!({"floats": [0.1]}), json!({"floats": [0.10000000149]})],
+            true,
+        ),
+        exact(
+            "custom_model_data",
+            [json!({"floats": [0.1]}), json!({"floats": [0.1001]})],
+            false,
+        ),
+        exact(
+            "attribute_modifiers",
+            [
+                json!([{"type": "armor", "id": "a:b", "operation": "add_value", "amount": 0.5}]),
+                json!([{"type": "armor", "id": "a:b", "operation": "add_value", "amount": 0.5000000001}]),
+            ],
+            false,
+        ),
+        // An override's text is no id.
+        exact(
+            "attribute_modifiers",
+            ["x", "minecraft:x"].map(|text| {
+                json!([{"type": "armor", "id": "a:b", "operation": "add_value", "amount": 1,
+                    "display": {"type": "override", "value": text}}])
+            }),
+            false,
+        ),
+        exact(
+            "pot_decorations",
+            [
+                json!({"back": {"id": "brick"}}),
+                json!({"back": {"id": "minecraft:brick", "count": 1, "components": {}}}),
+            ],
+            true,
+        ),
+        exact(
+            "pot_decorations",
+            [json!({"back": "brick"}), json!({"back": "minecraft:brick"})],
+            true,
+        ),
+        exact(
+            "bundle_contents",
+            [json!(["stick"]), json!([{"id": "stick"}])],
+            true,
+        ),
+        exact(
+            "custom_model_data",
+            [json!({"floats": [16777216]}), json!({"floats": [16777217]})],
+            true,
+        ),
+        // `Codec.INT` cuts the decimals off where a float would round up.
+        exact(
+            "food",
+            [
+                json!({"nutrition": 4, "saturation": 1}),
+                json!({"nutrition": 3.99999999, "saturation": 1}),
+            ],
+            false,
+        ),
+        exact(
+            "food",
+            [
+                json!({"nutrition": 3, "saturation": 1}),
+                json!({"nutrition": 3.99999999, "saturation": 1}),
+            ],
+            true,
+        ),
+        // A field at its codec's default is the same as no field.
+        exact(
+            "tooltip_display",
+            [
+                json!({}),
+                json!({"hide_tooltip": false, "split_lines": true}),
+            ],
+            true,
+        ),
+        exact(
+            "tooltip_display",
+            [json!({}), json!({"split_lines": false})],
+            false,
+        ),
+        exact(
+            "custom_model_data",
+            [
+                json!({"strings": ["a"]}),
+                json!({"strings": ["a"], "flags": []}),
+            ],
+            true,
+        ),
+        exact(
+            "custom_model_data",
+            [
+                json!({"strings": ["a"]}),
+                json!({"strings": ["a"], "flags": [false]}),
+            ],
+            false,
+        ),
+        exact(
+            "custom_model_data",
+            [json!({"colors": [[1, 0, 0]]}), json!({"colors": [-65536]})],
+            true,
+        ),
+        exact(
+            "potion_contents",
+            [
+                json!({"potion": "healing"}),
+                json!({"potion": "healing", "custom_effects": []}),
+            ],
+            true,
+        ),
+        exact(
+            "potion_contents",
+            [
+                json!({"potion": "healing"}),
+                json!({"potion": "healing", "custom_color": 0}),
+            ],
+            false,
+        ),
+        // An effect's icon shows with its particles.
+        exact(
+            "potion_contents",
+            [
+                json!({"custom_effects": [{"id": "speed", "show_particles": false}]}),
+                json!({"custom_effects": [{"id": "speed", "duration": 0, "show_particles": false, "show_icon": false}]}),
+            ],
+            true,
+        ),
+        exact(
+            "potion_contents",
+            [
+                json!({"custom_effects": [{"id": "speed", "show_particles": false}]}),
+                json!({"custom_effects": [{"id": "speed", "duration": 0, "show_particles": false, "show_icon": true}]}),
+            ],
+            false,
+        ),
     ];
     for (i, (item, mut modifier, filter, passes)) in cases.into_iter().enumerate() {
         modifier.push(json!({"type": "minecraft:filtered", "item_filter": filter,
@@ -553,6 +689,22 @@ fn functions_leave_the_stack_vanilla_leaves() {
             vec![(
                 "minecraft:suspicious_stew_effects",
                 "[{id:\"minecraft:saturation\",duration:5}]",
+            )],
+        ),
+        // An empty stack has no components, so the old color and name are gone.
+        (
+            "potion",
+            json!([
+                components(json!({"potion_contents": {"custom_color": 255, "custom_name": "a"}})),
+                count(0),
+                {"type": "minecraft:set_potion", "id": "swiftness"},
+                count(1)
+            ]),
+            "potion",
+            1,
+            vec![(
+                "minecraft:potion_contents",
+                "{potion:\"minecraft:swiftness\"}",
             )],
         ),
     ];

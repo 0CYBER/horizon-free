@@ -860,6 +860,93 @@ fn item_predicate_reads_bare_component_keys() {
     let bare = json!({"components": {"minecraft:potion_contents": "swiftness"}});
     assert!(item(&bare, &potion, &Flat));
 }
+/// `DataComponentExactPredicate.test` compares decoded values: a codec's default may be
+/// written out and a float has 32 bits, but a text or an entity's raw NBT is as written.
+#[test]
+fn exact_components_compare_decoded_values() {
+    use horizon_core::nbt::Tag;
+    let horn = |text: &str| json!({"sound_event": "a", "use_duration": 1.0, "range": 1.0, "description": text});
+    let bundled = |id: &str, value: serde_json::Value| json!([{"id": "minecraft:chest", "components": {id: value}}]);
+    let lock = |name: &str| json!({"components": {"minecraft:custom_name": name}});
+    let bee = |health: Tag| {
+        let bee = Tag::compound([("id", Tag::String("bee".into())), ("Health", health)]);
+        let bee = Tag::compound([
+            ("entity_data", bee),
+            ("ticks_in_hive", Tag::Int(1)),
+            ("min_ticks_in_hive", Tag::Int(2)),
+        ]);
+        Tag::List(vec![bee])
+    };
+    let tag = |v: serde_json::Value| crate::scoreboard::json_to_tag(&v);
+    let cases = [
+        (
+            "tooltip_display",
+            tag(json!({})),
+            tag(json!({"hide_tooltip": false})),
+            true,
+        ),
+        (
+            "tooltip_display",
+            tag(json!({})),
+            tag(json!({"hide_tooltip": true})),
+            false,
+        ),
+        (
+            "custom_model_data",
+            tag(json!({"floats": [0.1]})),
+            tag(json!({"floats": [0.10000000149], "flags": []})),
+            true,
+        ),
+        (
+            "instrument",
+            tag(horn("minecraft:x")),
+            tag(horn("x")),
+            false,
+        ),
+        // A text of a mod's component or of a lock is no id, also inside a stack.
+        (
+            "bundle_contents",
+            tag(bundled("example:label", json!("a"))),
+            tag(bundled("example:label", json!("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("minecraft:lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("a"))),
+            true,
+        ),
+        ("bees", bee(Tag::Byte(1)), bee(Tag::Byte(1)), true),
+        ("bees", bee(Tag::Byte(1)), bee(Tag::Int(1)), false),
+    ];
+    for (id, have, want, equal) in cases {
+        let id = format!("minecraft:{id}");
+        assert_eq!(
+            same_component(&id, &want, &have),
+            equal,
+            "{id} {have:?} {want:?}"
+        );
+    }
+    // A bare potion is contents without a color.
+    let potion = |contents: serde_json::Value| ItemView {
+        id: "minecraft:potion".into(),
+        count: 1,
+        potion: Some("minecraft:healing".into()),
+        prototype: Some(tag(json!({"minecraft:potion_contents": contents}))),
+        ..Default::default()
+    };
+    let bare = json!({"components": {"minecraft:potion_contents": "healing"}});
+    let plain = json!({"potion": "minecraft:healing"});
+    let colored = json!({"potion": "minecraft:healing", "custom_color": 255});
+    assert!(item(&bare, &potion(plain), &Flat));
+    assert!(!item(&bare, &potion(colored), &Flat));
+}
 /// `JukeboxPlayablePredicate`: "Sound of Music"
 /// (`adventure/play_jukebox_in_meadows`) tests its tool with only
 /// `{"predicates": {"minecraft:jukebox_playable": {}}}`, so a stack without the

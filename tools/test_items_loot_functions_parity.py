@@ -113,6 +113,12 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
         shared.patch(stored_enchantments={'minecraft:sharpness': 2}), lore('append', 'a')]),
     ('dyed and named', 'leather_boots', [
         shared.patch(dyed_color=255, custom_name={'text': 'N', 'color': 'red'}, repair_cost=3), lore('append', 'a')]),
+    ('potion on empty', 'potion', [
+        shared.patch(potion_contents={'potion': 'healing', 'custom_color': 255}),
+        shared.EMPTY, shared.SWIFT, shared.ONE]),
+    ('random potion on empty', 'potion', [
+        shared.patch(potion_contents={'custom_color': 255}), shared.EMPTY,
+        fn('set_random_potion', options=['minecraft:swiftness']), shared.ONE]),
 ]
 BLOCKS = [
     ('white', 'diamond', [lore('append', 'a')]),

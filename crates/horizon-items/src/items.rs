@@ -4016,7 +4016,8 @@ impl<R: RandomSource> LootContext<'_, R> {
                         }
                     };
                     if let Some(id) = pick {
-                        stack.data_mut().potion = Some(Arc::from(id.as_str()));
+                        *stack = std::mem::replace(stack, ItemStack::new("minecraft:air", 0))
+                            .with_potion(&id);
                     }
                 }
                 "minecraft:set_components" => {

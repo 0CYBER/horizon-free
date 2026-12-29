@@ -587,6 +587,41 @@ fn an_id_without_a_namespace_is_minecrafts() {
     assert!(!data.matches_block_state(&glass, "minecraft:dirt", &props));
 }
 
+/// `ItemStack.getComponents` of an empty stack is empty, so the color doesn't come back with
+/// the count.
+#[test]
+fn a_potion_set_on_an_emptied_stack_drops_the_old_contents() {
+    let data = data(vec![]);
+    let roll = |modifier: Value| {
+        let table = json!({"pools":[{"rolls":1,"entries":[
+            {"type":"minecraft:item","name":"minecraft:potion","modifier":modifier}]}]});
+        let mut random = LegacyRandom::new(7);
+        let mut drops = data.inline_loot_table_with_tool(&table, None, &mut random);
+        assert_eq!(drops.len(), 1);
+        drops.remove(0)
+    };
+    let count = |count: i32| json!({"type":"minecraft:set_count","count":count});
+    let color = json!({"type":"minecraft:set_components",
+        "components":{"minecraft:potion_contents":{"custom_color":255}}});
+    for potion in [
+        json!({"type":"minecraft:set_potion","id":"minecraft:swiftness"}),
+        json!({"type":"minecraft:set_random_potion","options":["minecraft:swiftness"]}),
+    ] {
+        let colored = roll(json!([color, potion]));
+        let emptied = roll(json!([color, count(0), potion, count(1)]));
+        assert_eq!(colored.potion(), Some("minecraft:swiftness"));
+        let color = &colored.data().unwrap().potion_extra;
+        assert_eq!(color.len(), 1);
+        assert_eq!(color[0].0, "custom_color");
+        assert_eq!(
+            horizon_world::item_predicate::int_of(&color[0].1),
+            Some(255)
+        );
+        assert_eq!(emptied.potion(), Some("minecraft:swiftness"));
+        assert_eq!(emptied.data().unwrap().potion_extra, []);
+    }
+}
+
 /// `LootPool.addRandomItems`: base `rolls` draws before `bonus_rolls`
 /// (`rolls.getInt(context) + Mth.floor(bonusRolls.getFloat(context) * context.getLuck())`).
 #[test]

@@ -1244,6 +1244,10 @@ impl ItemStack {
         }
     }
     pub fn with_potion(mut self, potion: &str) -> Self {
+        if self.count == 0 {
+            // `ItemStack.getComponents` of an empty stack is empty, so no color or effect stays.
+            self.data_mut().potion_extra.clear();
+        }
         self.data_mut().potion = Some(Arc::from(potion));
         self
     }
