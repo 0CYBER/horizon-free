@@ -12,7 +12,7 @@ use horizon_core::{
     random::{LegacyRandom, RandomSource as _},
 };
 use horizon_items::items::ItemStack;
-use mod_api::{Authority, LevelRef};
+use mod_api::{Authority, LevelRef, LootBlockEntity, LootRoll};
 use std::sync::Arc;
 
 /// A weighted pool rolled 1 to 3 times (flint 6, iron nuggets 3 with a binomial
@@ -42,6 +42,37 @@ const SIFT: &str = r#"{"type":"minecraft:fishing","pools":[
 const SEQUENCE: &str = r#"{"type":"minecraft:fishing","random_sequence":"test:sift_sequence","pools":[
  {"rolls":{"type":"minecraft:uniform","min":1,"max":3},"entries":[{"type":"minecraft:item","name":"minecraft:flint"}]}]}"#;
 
+const OFFSET: &str = r#"{"pools":[
+ {"rolls":1,"condition":{"type":"minecraft:location_check","offsetY":1,
+  "predicate":{"block":{"blocks":"minecraft:stone"},"dimension":"minecraft:overworld",
+  "position":{"y":{"min":101.5,"max":101.5}}}},
+  "entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},
+ {"rolls":1,"condition":{"type":"minecraft:location_check","offsetY":1,
+  "predicate":{"block":{"blocks":"minecraft:stone"},"dimension":"minecraft:the_nether"}},
+  "entries":[{"type":"minecraft:item","name":"minecraft:coal"}]}
+]}"#;
+
+const CONTEXT: &str = r#"{"pools":[
+ {"rolls":1,"bonus_rolls":0.75,"entries":[{"type":"minecraft:item","name":"minecraft:stick",
+  "modifier":{"type":"minecraft:copy_components","source":"block_entity","include":["minecraft:custom_name"]}}]},
+ {"rolls":1,"condition":{"type":"minecraft:match_block"},
+  "entries":[{"type":"minecraft:item","name":"minecraft:oak_log",
+  "modifier":{"type":"minecraft:copy_state","block":"minecraft:oak_log","properties":["axis"]}}]},
+ {"rolls":1,"condition":{"type":"minecraft:all_of","terms":[
+  {"type":"minecraft:match_tool","predicate":{"items":"minecraft:iron_shovel"}},
+  {"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:entity_type":"minecraft:player"}},
+  {"type":"minecraft:match_block","blocks":"minecraft:oak_log","state":{"axis":"x"},"nbt":"{id:'minecraft:chest'}"}]},
+  "entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},
+ {"rolls":1,"condition":{"type":"minecraft:location_check","predicate":{"block":{"blocks":"minecraft:chest"}}},
+  "entries":[{"type":"minecraft:item","name":"minecraft:emerald"}]},
+ {"rolls":1,"condition":{"type":"minecraft:all_of","terms":[
+  {"type":"minecraft:match_block","nbt":"{CustomName:'Saved'}"},
+  {"type":"minecraft:location_check","predicate":{"block":{"nbt":"{CustomName:'Live'}"}}}]},
+  "entries":[{"type":"minecraft:item","name":"minecraft:gold_ingot"}]},
+ {"rolls":1,"condition":{"type":"minecraft:survives_explosion"},
+  "entries":[{"type":"minecraft:item","name":"minecraft:flint"}]}
+]}"#;
+
 /// The centre of block 8 100 8, the origin `fish … 8 100 8` gives.
 const ORIGIN: [f64; 3] = [8.5, 100.5, 8.5];
 const COMMAND_SHOVEL: &str = "minecraft:iron_shovel";
@@ -66,6 +97,7 @@ fn game<'a>(
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
     );
     let settings = Settings::default();
+    let loading = super::tests::resource_load_lock();
     let loaded = load_resources(
         horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
         Vec::new(),
@@ -79,6 +111,7 @@ fn game<'a>(
         &mut |_, _| unreachable!(),
     )
     .unwrap();
+    drop(loading);
     let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
     options.resources = root.clone();
     options.execution_role = execution_role::ExecutionRole::IntegratedServer;
@@ -120,6 +153,8 @@ fn game<'a>(
     .unwrap();
     std::fs::write(tables.join("sift.json"), SIFT).unwrap();
     std::fs::write(tables.join("sequence.json"), SEQUENCE).unwrap();
+    std::fs::write(tables.join("offset.json"), OFFSET).unwrap();
+    std::fs::write(tables.join("context.json"), CONTEXT).unwrap();
     std::fs::write(tables.join("small.json"), r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:ender_pearl","modifier":[{"type":"minecraft:set_components","components":{"minecraft:max_stack_size":8}},{"type":"minecraft:set_count","count":40}]}]}]}"#).unwrap();
     std::fs::write(
         dir.join("datapacks.json"),
@@ -284,6 +319,22 @@ fn a_table_with_a_random_sequence_draws_from_it_not_the_level() {
     let rolled = game
         .level_roll_loot(level, "test:sequence", ORIGIN, None, None)
         .unwrap();
+    let seed = game.level.seed;
+    let id = "test:sift_sequence";
+    // The uniform 1..3 provider takes one bounded draw. The pool has a single entry.
+    let mut expected = sequences.clone();
+    let expected = expected.get(id, seed);
+    let count = 1 + expected.next_int_bound(3).unwrap();
+    game.rand_sequences = sequences.clone();
+    let explicit = level
+        .roll_loot_with(&mut game, "test:sequence", &LootRoll::new(ORIGIN))
+        .unwrap()
+        .unwrap();
+    assert_eq!(explicit.len(), count as usize);
+    assert_eq!(
+        game.rand_sequences.get(id, seed).next_long(),
+        expected.next_long()
+    );
     assert_eq!(
         game.world.random.next_long(),
         LegacyRandom::new(7).next_long(),
@@ -371,5 +422,232 @@ fn a_loot_place_reads_only_a_loaded_origin() {
     assert!(
         supplied.light.is_none(),
         "the unloaded origin still has no light"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn supplied_loot_parameters_are_independent_of_the_world_at_the_origin() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::containers::BlockEntity;
+    use mod_api::{Compound, Tag};
+    let mut resources = None;
+    let (mut game, level) = game(&mut resources, "parameters");
+    super::tests::bind_local_player(&mut game, 9000, 99);
+    game.load_server_loot();
+    let chest = game.block_state_id("minecraft:chest").unwrap();
+    game.world.set(8, 100, 8, chest).unwrap();
+    let key = (8, 100, 8);
+    game.world
+        .block_entities
+        .insert(key, BlockEntity::Chest(vec![None; 27]));
+    let live_name = Tag::String("Live".into());
+    game.world.set_block_name(key, Some(live_name.clone()));
+    let handle = game.block_entity(level, [8, 100, 8]).unwrap();
+
+    let component = |stack: &mod_api::ItemStack, id: &str| {
+        stack.components()?.as_nbt().get(&id.into()).cloned()
+    };
+    let mut roll = LootRoll::new(ORIGIN);
+    let drops = level
+        .roll_loot_with(&mut game, "test:context", &roll)
+        .unwrap()
+        .unwrap();
+    // Only the location check sees the chest. The roll has no BLOCK_STATE or BLOCK_ENTITY.
+    assert_eq!(drops.len(), 3);
+    assert_eq!(drops[1].item().id(&game), "minecraft:emerald");
+    assert_eq!(component(&drops[0], "minecraft:custom_name"), None);
+    assert_eq!(
+        level.roll_loot(&mut game, "test:context", ORIGIN, None, None),
+        Ok(Some(drops))
+    );
+
+    roll.luck = Some(2.5);
+    roll.tool = Some(shovel(false).try_into_api().unwrap());
+    roll.entity = Some(game.entity(9000).unwrap());
+    roll.block_state = Some(
+        game.block_state_id("minecraft:oak_log[axis=x]")
+            .unwrap()
+            .try_into_api()
+            .unwrap(),
+    );
+    roll.block_entity = Some(LootBlockEntity::Loaded(handle));
+    roll.explosion_radius = Some(2.0);
+    *game.world.random = LegacyRandom::new(7);
+    let drops = level
+        .roll_loot_with(&mut game, "test:context", &roll)
+        .unwrap()
+        .unwrap();
+    // The explosion consumed the first float of java.util.Random(7).
+    assert_eq!(
+        game.world.random.next_int_bound(1 << 24).unwrap(),
+        10_712_884
+    );
+    assert_eq!(
+        drops.iter().map(|s| s.item().id(&game)).collect::<Vec<_>>(),
+        [
+            "minecraft:stick",
+            "minecraft:stick",
+            "minecraft:oak_log",
+            "minecraft:diamond",
+            "minecraft:emerald"
+        ]
+    );
+    assert_eq!(
+        component(&drops[0], "minecraft:custom_name"),
+        Some(live_name)
+    );
+    assert_eq!(
+        component(&drops[2], "minecraft:block_state")
+            .unwrap()
+            .get("axis"),
+        Some(&Tag::String("x".into()))
+    );
+    assert_eq!(game.world.block(8, 100, 8), chest);
+    assert_eq!(game.block_entity(level, [8, 100, 8]), Some(handle));
+
+    // A detached block entity works without a state or origin. It cannot
+    // borrow a state or the custom name from the previous roll.
+    let mut detached = LootRoll::default();
+    let saved_name = Tag::String("Saved".into());
+    detached.block_entity = Some(LootBlockEntity::Saved(Compound::from([
+        ("id".into(), Tag::String("minecraft:chest".into())),
+        ("CustomName".into(), saved_name.clone()),
+    ])));
+    let drops = level
+        .roll_loot_with(&mut game, "test:context", &detached)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        drops.iter().map(|s| s.item().id(&game)).collect::<Vec<_>>(),
+        ["minecraft:stick", "minecraft:flint"]
+    );
+    assert_eq!(
+        component(&drops[0], "minecraft:custom_name"),
+        Some(saved_name.clone())
+    );
+    detached.origin = Some(ORIGIN);
+    detached.block_state = roll.block_state;
+    let drops = level
+        .roll_loot_with(&mut game, "test:context", &detached)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        drops.iter().map(|s| s.item().id(&game)).collect::<Vec<_>>(),
+        [
+            "minecraft:stick",
+            "minecraft:oak_log",
+            "minecraft:emerald",
+            "minecraft:gold_ingot",
+            "minecraft:flint"
+        ]
+    );
+    assert_eq!(
+        component(&drops[0], "minecraft:custom_name"),
+        Some(saved_name)
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn offset_loot_location_checks_the_world_at_the_shifted_position() {
+    use crate::game::api_values::TryIntoApi;
+    let mut resources = None;
+    let (mut game, level) = game(&mut resources, "offset");
+    let stone = game.block_state_id("minecraft:stone").unwrap();
+    let dirt = game.block_state_id("minecraft:dirt").unwrap();
+    game.world.set(8, 101, 8, stone).unwrap();
+    let mut roll = LootRoll::new(ORIGIN);
+    roll.block_state = Some(dirt.try_into_api().unwrap());
+    let drops = level
+        .roll_loot_with(&mut game, "test:offset", &roll)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        drops.iter().map(|s| s.item().id(&game)).collect::<Vec<_>>(),
+        ["minecraft:diamond"]
+    );
+    // Neither the supplied state nor the origin's own block can satisfy the offset.
+    game.world.set(8, 100, 8, stone).unwrap();
+    game.world.set(8, 101, 8, dirt).unwrap();
+    roll.block_state = Some(stone.try_into_api().unwrap());
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:offset", &roll),
+        Ok(Some(Vec::new()))
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn invalid_loot_parameters_refuse_before_a_draw() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::containers::BlockEntity;
+    use mod_api::{BlockStateRecord, StackWriteError};
+    let mut resources = None;
+    let (mut game, level) = game(&mut resources, "refused");
+    let mut roll = LootRoll::new(ORIGIN);
+    let key = (8, 100, 8);
+    game.world
+        .block_entities
+        .insert(key, BlockEntity::Chest(vec![None; 27]));
+    let stale = game.block_entity(level, [8, 100, 8]).unwrap();
+    game.world.block_entities.remove(&key);
+    game.world
+        .block_entities
+        .insert(key, BlockEntity::Chest(vec![None; 27]));
+    let stone = game
+        .block_state_id("minecraft:stone")
+        .unwrap()
+        .try_into_api()
+        .unwrap();
+    *game.world.random = LegacyRandom::new(7);
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:absent", &roll),
+        Ok(None)
+    );
+    for luck in [f32::NAN, -1025.0, 1025.0] {
+        roll.luck = Some(luck);
+        assert_eq!(
+            level.roll_loot_with(&mut game, "test:sift", &roll),
+            Ok(None)
+        );
+    }
+    roll.luck = None;
+    roll.explosion_radius = Some(f32::INFINITY);
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:sift", &roll),
+        Ok(None)
+    );
+    roll.explosion_radius = None;
+    roll.block_entity = Some(LootBlockEntity::Loaded(stale));
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:sift", &roll),
+        Ok(None)
+    );
+    let sequence = "test:sift_sequence";
+    let seed = game.level.seed;
+    let next = game.rand_sequences.clone().get(sequence, seed).next_long();
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:sequence", &roll),
+        Ok(None)
+    );
+    assert_eq!(game.rand_sequences.get(sequence, seed).next_long(), next);
+    roll.block_entity = None;
+    roll.block_state = Some(BlockStateRecord::new(stone.block(), u16::MAX).into());
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:sift", &roll),
+        Ok(None)
+    );
+    roll.block_state = None;
+    let mut tool = shovel(false).try_into_api().unwrap();
+    tool.set_count(2).unwrap();
+    roll.tool = Some(tool);
+    assert_eq!(
+        level.roll_loot_with(&mut game, "test:sift", &roll),
+        Err(StackWriteError::CountExceeded { maximum: 1 })
+    );
+    assert_eq!(
+        game.world.random.next_long(),
+        LegacyRandom::new(7).next_long()
     );
 }

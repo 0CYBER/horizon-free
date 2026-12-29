@@ -98,6 +98,9 @@ fn queried_context_and_ability_reach_native_adapter() {
             modify_default_components: |_, _, _| {},
             loot_function: |_, _, _, _, _| {},
             loot_condition: |kind, _, ctx, holds, _| {
+                if kind == "test:without_entity" {
+                    *holds = ctx.entity.is_none();
+                }
                 if kind == "test:query" {
                     OBSERVED_CONTEXT.with(|v| {
                         *v.borrow_mut() =
@@ -119,6 +122,36 @@ fn queried_context_and_ability_reach_native_adapter() {
         })
         .is_ok()
     );
+    // A death or advancement table has THIS_ENTITY for vanilla predicates.
+    // Existing items-engine condition hooks still see the documented absence.
+    let rewards = data(vec![(
+        "test:reward",
+        json!({"pools":[{"rolls":1,"condition":{"type":"test:without_entity"},
+            "entries":[{"type":"minecraft:item","name":"minecraft:emerald"}]}]}),
+    )]);
+    let player = horizon_world::loot::LootEntity::new("minecraft:player");
+    let mut random = LegacyRandom::new(7);
+    for drops in [
+        rewards.loot_table_with_target(
+            "test:reward",
+            false,
+            None,
+            &player,
+            &|_, _| true,
+            &mut random,
+        ),
+        rewards.entity_drops_with_target(
+            "test:reward",
+            false,
+            None,
+            &player,
+            &|_, _| true,
+            &mut random,
+            false,
+        ),
+    ] {
+        assert_eq!(drops, [ItemStack::new("minecraft:emerald", 1)]);
+    }
     let stack = || {
         super::loot_of(&ItemStack {
             stack_id: horizon_core::provenance::StackId::NONE,
@@ -1042,4 +1075,85 @@ fn aborted_add_table_keeps_pre_abort_stacks_and_skips_later_modifiers() {
     assert_eq!(ids, ["minecraft:obsidian", "minecraft:stone"]);
     assert_eq!(rng.next_long(), LegacyRandom::new(3).next_long());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// LootPool.addRandomItems floors the bonus even for negative luck. The
+/// nested pool's two entries change places at luck 1, without a weight draw.
+#[test]
+fn named_roll_luck_reaches_nested_bonus_rolls_and_quality() {
+    let items = data(vec![
+        (
+            "test:outer",
+            json!({"pools":[{"rolls":1,"entries":[
+                {"type":"minecraft:loot_table","value":"test:inner"}
+            ]}]}),
+        ),
+        (
+            "test:inner",
+            json!({"pools":[{"rolls":2,"bonus_rolls":0.75,"entries":[
+                {"type":"minecraft:item","name":"minecraft:flint","weight":1,"quality":-1},
+                {"type":"minecraft:item","name":"minecraft:diamond","weight":0,"quality":1}
+            ]}]}),
+        ),
+    ]);
+    for (luck, name, count) in [
+        (-0.5, "minecraft:flint", 1),
+        (0.0, "minecraft:flint", 2),
+        (2.5, "minecraft:diamond", 3),
+    ] {
+        let mut random = LegacyRandom::new(7);
+        let drops = items
+            .roll_loot_table_with(
+                "test:outer",
+                LootTableRoll {
+                    luck,
+                    ..Default::default()
+                },
+                &mut random,
+            )
+            .unwrap();
+        assert_eq!(drops, vec![ItemStack::new(name, 1); count]);
+        assert_eq!(random.next_long(), LegacyRandom::new(7).next_long());
+    }
+}
+
+/// ExplosionCondition and ApplyExplosionDecay on Java Random(7). The first
+/// float exceeds 1/2, then only draws 4, 5 and 6 survive. A present radius
+/// of zero or one still consumes all nine draws, while absence consumes none.
+#[test]
+fn named_roll_distinguishes_absent_and_present_explosion_radius() {
+    let items = data(vec![(
+        "test:blast",
+        json!({"pools":[
+            {"rolls":1,"condition":{"type":"minecraft:survives_explosion"},
+             "entries":[{"type":"minecraft:item","name":"minecraft:flint"}]},
+            {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick",
+             "modifier":[{"type":"minecraft:set_count","count":8},{"type":"minecraft:explosion_decay"}]}]}
+        ]}),
+    )]);
+    for (explosion_radius, survives, sticks, next) in [
+        (None, true, 8, 12_259_095),
+        (Some(0.0), true, 8, 9_548_746),
+        (Some(1.0), true, 8, 9_548_746),
+        (Some(2.0), false, 3, 9_548_746),
+    ] {
+        let mut random = LegacyRandom::new(7);
+        let drops = items
+            .roll_loot_table_with(
+                "test:blast",
+                LootTableRoll {
+                    explosion_radius,
+                    ..Default::default()
+                },
+                &mut random,
+            )
+            .unwrap();
+        let mut expected = Vec::new();
+        if survives {
+            expected.push(ItemStack::new("minecraft:flint", 1));
+        }
+        expected.push(ItemStack::new("minecraft:stick", sticks));
+        assert_eq!(drops, expected);
+        assert_eq!(random.next_int_bound(1 << 24).unwrap(), next);
+    }
 }

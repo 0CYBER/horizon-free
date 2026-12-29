@@ -242,6 +242,50 @@ pub struct ExplorationMap {
     pub skip_existing_chunks: bool,
 }
 
+/// Inputs to [`crate::LevelRef::roll_loot_with`]. Start with [`Self::new`] at a position or
+/// [`Self::default`] for a roll without an origin. Only the parameters you set are supplied.
+#[derive(Clone, Debug, Default, PartialEq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct LootRoll {
+    /// `ORIGIN` for location checks and exploration maps, in world coordinates.
+    pub origin: Option<[f64; 3]>,
+    /// `TOOL` for tool predicates and enchantment bonuses.
+    pub tool: Option<crate::ItemStack>,
+    /// `THIS_ENTITY` for the table's vanilla predicates. The items engine's
+    /// `loot_condition` and `loot_function` hooks keep their usual empty entity field.
+    pub entity: Option<crate::EntityRef>,
+    /// `LootParams.Builder.withLuck` for bonus rolls and entry quality. Defaults to zero.
+    pub luck: Option<f32>,
+    /// `BLOCK_STATE` for `match_block` and `copy_state`, independent of the block at `origin`.
+    pub block_state: Option<crate::BlockState>,
+    /// `BLOCK_ENTITY` for block predicates and functions that copy data or components.
+    pub block_entity: Option<LootBlockEntity>,
+    /// `EXPLOSION_RADIUS` for `survives_explosion` and `explosion_decay`.
+    /// Without it neither consumes any random draws.
+    pub explosion_radius: Option<f32>,
+}
+
+impl LootRoll {
+    /// A roll with only `ORIGIN` set.
+    pub fn new(origin: [f64; 3]) -> Self {
+        Self {
+            origin: Some(origin),
+            ..Self::default()
+        }
+    }
+}
+
+/// A block entity a [`LootRoll`] reads without placing or breaking a block.
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum LootBlockEntity {
+    /// Read a loaded block entity in the rolling level, including its collected components.
+    Loaded(crate::BlockEntityRef),
+    /// A detached block entity's saved compound. Include its `id` for type-specific components
+    /// and any position metadata the table should see. No world data is filled in.
+    Saved(crate::Compound),
+}
+
 /// An owned view of the parameters supplied to a mod's loot kind.
 /// The game fills it only when that kind has subscribed listeners.
 #[derive(Clone, Debug, PartialEq)]

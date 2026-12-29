@@ -17,6 +17,8 @@ mod display_query_tests;
 pub(in crate::game) mod dragon_parts_table;
 #[path = "native_entity_refs/dragon_query.rs"]
 mod dragon_query;
+#[path = "native_entity_refs/roll_loot.rs"]
+mod roll_loot;
 #[cfg(test)]
 #[path = "native_entity_refs/roll_loot_tests.rs"]
 mod roll_loot_tests;

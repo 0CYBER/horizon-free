@@ -1950,6 +1950,21 @@ impl Items {
         let standing = format!("{namespace}:blocks/{standing}");
         self.loot.contains_key(&standing).then_some(standing)
     }
+    /// Test a location against the level at ORIGIN, which can differ from
+    /// a roll's explicitly provided BLOCK_STATE and BLOCK_ENTITY.
+    pub fn matches_loot_location(
+        &self,
+        condition: &Value,
+        place: &horizon_world::loot::LootPlace,
+    ) -> bool {
+        horizon_world::loot::evaluate_location_check(
+            condition,
+            Some(place),
+            None,
+            &|registry, value| self.holder_set(registry, value),
+        )
+    }
+
     /// `BlockPredicate` state matching shared with block loot conditions.
     pub fn matches_block_state(
         &self,
@@ -1957,6 +1972,20 @@ impl Items {
         block: &str,
         properties: &horizon_world::chunk::BlockProperties,
     ) -> bool {
+        // MatchBlock.test requires BLOCK_STATE even for an empty predicate.
+        if block.is_empty() {
+            return false;
+        }
+        if let Some(nbt) = c.get("nbt") {
+            let Some(pattern) = horizon_world::loot::nbt_predicate_tag(nbt) else {
+                return false;
+            };
+            let place = horizon_world::loot::current_native_loot_place();
+            let saved = place.as_ref().and_then(|p| p.block_entity.as_ref());
+            if !horizon_core::nbt::compare_nbt(&pattern, saved) {
+                return false;
+            }
+        }
         let blocks_ok = match &c["blocks"].as_str().or(c["block"].as_str()) {
             Some(spec) => self.block_matches(spec, block),
             None => true,
@@ -2100,14 +2129,15 @@ impl Items {
         random: &mut R,
         keep_empty: bool,
     ) -> Vec<ItemStack> {
-        self.table_raw(
+        self.roll_loot_table_with(
             id,
-            killed_by_player,
-            held,
-            false,
-            EntitySlots::default(),
+            LootTableRoll {
+                killed_by_player,
+                held,
+                keep_empty,
+                ..Default::default()
+            },
             random,
-            keep_empty,
         )
         .unwrap_or_default()
     }
@@ -2125,17 +2155,15 @@ impl Items {
         matcher: &dyn Fn(&Value, &horizon_world::loot::LootEntity) -> bool,
         random: &mut R,
     ) -> Vec<ItemStack> {
-        self.table_raw(
+        self.roll_loot_table_with(
             id,
-            killed_by_player,
-            held,
-            true,
-            EntitySlots {
+            LootTableRoll {
+                killed_by_player,
+                held,
                 this: Some((target, matcher)),
                 ..Default::default()
             },
             random,
-            false,
         )
         .unwrap_or_default()
     }
@@ -2157,12 +2185,10 @@ impl Items {
         matcher: &dyn Fn(&Value, &horizon_world::loot::LootEntity) -> bool,
         random: &mut R,
     ) -> Vec<ItemStack> {
-        self.table_raw(
+        self.roll_loot_table_with(
             id,
-            false,
-            held,
-            false,
-            EntitySlots {
+            LootTableRoll {
+                held,
                 target: target.map(|entity| (entity, matcher)),
                 interacting: interacting.map(|entity| (entity, matcher)),
                 // No ORIGIN in ENTITY_INTERACT: `LocationCheck` fails.
@@ -2170,7 +2196,6 @@ impl Items {
                 ..Default::default()
             },
             random,
-            false,
         )
         .unwrap_or_default()
     }
@@ -2186,39 +2211,41 @@ impl Items {
         this_entity: bool,
         random: &mut R,
     ) -> Option<Vec<ItemStack>> {
-        self.table_raw(
+        self.roll_loot_table_with(
             id,
-            false,
-            held,
-            this_entity,
-            EntitySlots::default(),
+            LootTableRoll {
+                held,
+                this_entity,
+                ..Default::default()
+            },
             random,
-            false,
         )
     }
-    /// `LootTable.getRandomItems` of table `id` with no block (split stacks).
-    fn table_raw<R: RandomSource>(
+    /// `LootTable.getRandomItems` of any named table with explicit parameters.
+    /// The caller supplies the place and block entity with `with_native_loot_place`.
+    pub fn roll_loot_table_with<R: RandomSource>(
         &self,
         id: &str,
-        killed_by_player: bool,
-        held: Option<&ItemStack>,
-        this_entity: bool,
-        slots: EntitySlots<'_>,
+        roll: LootTableRoll<'_>,
         random: &mut R,
-        keep_empty: bool,
     ) -> Option<Vec<ItemStack>> {
         let table = self.loot.get(id)?;
         let empty = horizon_world::chunk::BlockProperties::new();
+        let (block, properties) = roll.block.map_or(("", &empty), |state| {
+            (state.name.as_str(), &state.properties)
+        });
         let ctx = LootContext {
-            held,
-            killed_by_player,
-            this_entity,
-            target: slots.this,
-            interact_target: slots.target,
-            interact_actor: slots.interacting,
-            location: slots.location,
-            keep_empty,
-            ..LootContext::new(self, "", &empty)
+            held: roll.held,
+            killed_by_player: roll.killed_by_player,
+            this_entity: roll.this_entity || roll.this.is_some(),
+            target: roll.this,
+            interact_target: roll.target,
+            interact_actor: roll.interacting,
+            location: roll.location,
+            keep_empty: roll.keep_empty,
+            luck: roll.luck,
+            explosion_radius: roll.explosion_radius,
+            ..LootContext::new(self, block, properties)
         };
         // LootTable.getRandomItemsRaw visits the table itself first.
         NESTED_ROLLS.with(|v| v.borrow_mut().push(id.to_owned()));
@@ -2468,7 +2495,7 @@ impl<R: RandomSource> LootContext<'_, R> {
             } else {
                 Self::number(&pool["bonus_rolls"], random)
             };
-            let rolls = (base + (bonus * ctx.luck).floor() as i32).max(0) as u32;
+            let rolls = base.wrapping_add((bonus * ctx.luck).floor() as i32).max(0) as u32;
             for _ in 0..rolls {
                 // A throw in this pool's or the table's functions unwinds
                 // before the stack is accepted: discard it, roll no more.
@@ -2563,17 +2590,32 @@ type EntityTarget<'a> = (
     &'a horizon_world::loot::LootEntity,
     &'a dyn Fn(&Value, &horizon_world::loot::LootEntity) -> bool,
 );
-/// The entity slots a table roll binds, by their JSON names:
-/// `this` (THIS_ENTITY), and the `ENTITY_INTERACT` pair `target_entity`
-/// (who was used on) and `interacting_entity` (who used).
-#[derive(Default)]
-struct EntitySlots<'a> {
-    this: Option<EntityTarget<'a>>,
-    target: Option<EntityTarget<'a>>,
-    interacting: Option<EntityTarget<'a>>,
-    /// Bound only by `ENTITY_INTERACT`, which has no ORIGIN: answers
-    /// false to every `location_check`, as vanilla's missing ORIGIN does.
-    location: Option<&'a dyn Fn(&Value) -> Option<bool>>,
+/// Parameters of a named item table. A missing block stays absent even when
+/// the level at the origin has been captured for `location_check`.
+#[derive(Clone, Copy, Default)]
+pub struct LootTableRoll<'a> {
+    /// TOOL, including the tool's component patch.
+    pub held: Option<&'a ItemStack>,
+    /// BLOCK_STATE, independent of the block at ORIGIN.
+    pub block: Option<&'a horizon_world::chunk::BlockState>,
+    /// LootParams.getLuck for bonus rolls and entry quality.
+    pub luck: f32,
+    /// EXPLOSION_RADIUS for explosion survival and decay.
+    pub explosion_radius: Option<f32>,
+    /// A caller with only the presence of THIS_ENTITY and no predicate facts.
+    pub this_entity: bool,
+    /// THIS_ENTITY and the matcher that tests its predicates.
+    pub this: Option<EntityTarget<'a>>,
+    /// TARGET_ENTITY of an interaction.
+    pub target: Option<EntityTarget<'a>>,
+    /// INTERACTING_ENTITY of an interaction.
+    pub interacting: Option<EntityTarget<'a>>,
+    /// Whether a player is credited for a kill.
+    pub killed_by_player: bool,
+    /// An optional level reader, including an explicit refusal when there is no ORIGIN.
+    pub location: Option<&'a dyn Fn(&Value) -> Option<bool>>,
+    /// Retain emitted empty slots for command replacement output.
+    pub keep_empty: bool,
 }
 struct LootContext<'a, R> {
     query: std::rc::Rc<horizon_world::loot::query::LootQuery>,
@@ -3019,14 +3061,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                         .any(|axis| c[*axis].as_i64().is_some_and(|n| n != 0))
                         || horizon_world::loot::current_native_loot_place()
                             .as_deref()
-                            .is_none_or(|place| {
-                                horizon_world::loot::evaluate_location_check(
-                                    c,
-                                    Some(place),
-                                    None,
-                                    &|registry, value| self.items.holder_set(registry, value),
-                                )
-                            })
+                            .is_none_or(|place| self.items.matches_loot_location(c, place))
                 }),
             // A mod's own kind: the condition hook answers.
             k if !c.is_null() && k.contains(':') && !k.starts_with("minecraft:") => {

@@ -1,0 +1,3 @@
+horizon-client game::native_entity_refs::roll_loot_tests::invalid_loot_parameters_refuse_before_a_draw lib daily resources
+horizon-client game::native_entity_refs::roll_loot_tests::offset_loot_location_checks_the_world_at_the_shifted_position lib daily resources
+horizon-client game::native_entity_refs::roll_loot_tests::supplied_loot_parameters_are_independent_of_the_world_at_the_origin lib daily resources
