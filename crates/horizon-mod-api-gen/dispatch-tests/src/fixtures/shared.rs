@@ -190,6 +190,9 @@ fn packet_filter_matches(_: &ModEntry, _: &ClientPacket) -> bool {
 fn contain_listener_refusal(f: impl FnOnce() -> bool) -> bool {
     f()
 }
+fn taken_alone(host: &mut dyn ServerHost, ask: impl FnOnce(&mut dyn ServerHost) -> Flow) -> bool {
+    matches!(ask(host), Flow::Cancel)
+}
 fn entered(hook_id: HookId, hook: &'static str) -> impl Iterator<Item = &'static dyn Hooks> {
     entered_with_id(hook_id, hook).map(|(_, hooks)| hooks)
 }

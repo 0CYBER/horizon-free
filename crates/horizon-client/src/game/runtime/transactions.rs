@@ -480,6 +480,11 @@ impl Game<'_> {
     /// Refused when `seal` names no open transaction: only whoever opened one ends it, never a
     /// handler lent its `Transaction` (a hopper's move lends the game's own).
     pub(in crate::game) fn transaction_close(&mut self, seal: &TransactionSeal, commit: bool) {
+        self.try_transaction_close(seal, commit);
+    }
+    /// [`Self::transaction_close`], saying whether the changes stand: a listener can still refuse
+    /// the outermost commit (`validate_menu_changes`).
+    fn try_transaction_close(&mut self, seal: &TransactionSeal, commit: bool) -> bool {
         let (token, close) = mod_api::__private::seal_tokens(seal);
         let Some(at) = self
             .transactions
@@ -487,7 +492,7 @@ impl Game<'_> {
             .position(|level| level.token == token && level.close_token == close)
         else {
             log::warn!("Horizon: refused to close a transaction the seal does not end");
-            return;
+            return false;
         };
         if self.transactions.len() > at + 1 {
             log::warn!("Horizon: aborted a transaction left open inside the one being closed");
@@ -501,6 +506,32 @@ impl Game<'_> {
         if commit && at == 0 {
             self.notice_entity_menu_commit();
         }
+        commit
+    }
+    /// Runs `f` in a transaction that commits on `Some`. None when `f` gave it or the commit was
+    /// refused, with everything `f` changed in the transaction put back.
+    pub(in crate::game) fn commit_or_undo<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<T> {
+        /// Aborts when `f` unwinds.
+        struct Open<'a, 'g> {
+            game: &'a mut Game<'g>,
+            seal: Option<TransactionSeal>,
+        }
+        impl Drop for Open<'_, '_> {
+            fn drop(&mut self) {
+                if let Some(seal) = self.seal.take() {
+                    self.game.transaction_close(&seal, false);
+                }
+            }
+        }
+        let seal = Some(self.transaction_open());
+        let mut open = Open { game: self, seal };
+        let result = f(open.game);
+        let seal = open.seal.take()?;
+        let committed = open.game.try_transaction_close(&seal, result.is_some());
+        result.filter(|_| committed)
     }
     /// Whether `tx` names an open transaction: a write given any other changes nothing, so none
     /// happens outside the journal.

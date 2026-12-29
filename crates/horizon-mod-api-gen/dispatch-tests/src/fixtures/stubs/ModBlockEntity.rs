@@ -10,6 +10,12 @@ impl ModBlockEntity {
             ..Default::default()
         }
     }
+    pub(super) fn snapshot(&self) -> Vec<i32> {
+        self.data.clone()
+    }
+    pub(super) fn apply_snapshot(&mut self, data: Vec<i32>) {
+        self.data = data;
+    }
     pub(super) fn id(&self) -> &str {
         &self.id
     }

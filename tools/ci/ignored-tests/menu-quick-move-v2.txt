@@ -1,0 +1,4 @@
+# A shift-click a mod takes whole empties the clicked slot, for a guest and the world's owner.
+horizon-client game::native_hooks::menu_quick_move_v2_tests::a_shift_click_a_mod_takes_whole_empties_the_slot lib daily resources
+# The two of #30420 and #30416 together: what it puts in a mod entity shows in another player's menu over that entity.
+horizon-client game::native_hooks::menu_quick_move_v2_tests::what_a_shift_click_puts_in_a_mod_entity_shows_to_who_looks_into_it lib daily resources

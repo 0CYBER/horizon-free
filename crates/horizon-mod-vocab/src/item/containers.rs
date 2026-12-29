@@ -48,7 +48,7 @@ pub struct ModRevision {
 // hidden: the game's snapshot of a mod block entity, read by generated boundary code
 /// An entity's transport form; identity and revision are read-only on writeback.
 #[doc(hidden)]
-#[derive(horizon_mod_api_macros::Wire)]
+#[derive(Clone, horizon_mod_api_macros::Wire)]
 pub struct ModBlockEntitySnapshot {
     pub(crate) id: String,
     pub(crate) fields: ModBlockEntityFields,
@@ -76,6 +76,10 @@ impl From<ModBlockEntitySnapshot> for ModBlockEntity {
     }
 }
 impl ModBlockEntity {
+    /// Everything a callback can change, for [`Self::apply_snapshot`] to put back.
+    pub(crate) fn snapshot(&self) -> ModBlockEntitySnapshot {
+        self.into()
+    }
     /// Apply returned mutable state through the native revision path, never its identity.
     pub(crate) fn apply_snapshot(&mut self, snapshot: ModBlockEntitySnapshot) {
         if self.fields != snapshot.fields {

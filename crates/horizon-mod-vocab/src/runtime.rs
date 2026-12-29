@@ -467,6 +467,19 @@ pub(crate) fn entered_parts<'a, P: ?Sized>(
         })
 }
 
+/// Asks one Part of an `undo_declined` hook in a transaction of its own, which stands only when
+/// the Part took the moment. True when it did.
+pub(crate) fn taken_alone(
+    host: &mut dyn ServerHost,
+    ask: impl FnOnce(&mut dyn ServerHost) -> Flow,
+) -> bool {
+    run_transaction(host, |host, _| match ask(host) {
+        Flow::Cancel => Ok(()),
+        Flow::Continue => Err(()),
+    })
+    .is_ok()
+}
+
 pub(crate) struct Entered<'a> {
     pub(crate) mods: std::slice::Iter<'a, ModEntry>,
     pub(crate) hook: &'static str,

@@ -1,0 +1,7 @@
+ids = [
+    "hook:menu_quick_move_v2",
+    "method:BlockEntityPart::menu_quick_move_v2",
+    "type:MenuQuickMoveV2Event",
+]
+why = "menu_quick_move hands a mod the shift-clicked stack as an ItemStack, which can't be empty, so a mod that moved the whole stack could not say so and the slot kept a second copy. menu_quick_move_v2 hands it as an Option: None empties the slot."
+migrate = "Additive: menu_quick_move is asked as before when no menu_quick_move_v2 took the click. Move a menu_quick_move that can take a whole stack to menu_quick_move_v2 (MenuQuickMoveV2Event): take from event.stack, leave None when nothing is left, and return Flow::Cancel."

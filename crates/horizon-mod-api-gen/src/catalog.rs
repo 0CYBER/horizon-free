@@ -118,6 +118,9 @@ pub struct Hook {
     /// unwinds is switched off for this hook for the session, and the outputs it had written roll
     /// back to what the game requested (arismoko/horizon#2414 ruling).
     pub isolate: bool,
+    /// A cancel Part hook that asks each Part alone: what one that answers `Flow::Continue`
+    /// changed is undone before the next is asked.
+    pub undo_declined: bool,
     pub scope: Option<PartScope>,
     /// Optional Part trait (`"item"`) that shares this plain global `cancel` hook's `HookId`
     /// when the dispatch key varies by phase.
@@ -288,6 +291,7 @@ struct ModApiEntry {
     owner: Option<String>,
     collect_validator: Option<String>,
     isolate: Option<bool>,
+    undo_declined: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -385,6 +389,15 @@ impl Hook {
                 error: "isolate is for a global cancel hook".into(),
             });
         }
+        let undo_declined = api.undo_declined.unwrap_or(false);
+        if undo_declined
+            && (api.contract != Contract::Cancel || scope.is_none() || entry.side != Side::Server)
+        {
+            return Err(CatalogError::InvalidHook {
+                hook: name.clone(),
+                error: "undo_declined is for a server cancel hook of a Part".into(),
+            });
+        }
         if let Some(part) = api.part
             && (part != PartKind::Item
                 || api.contract != Contract::Cancel
@@ -416,6 +429,7 @@ impl Hook {
             owner: api.owner,
             collect_validator: api.collect_validator,
             isolate,
+            undo_declined,
             scope,
             part: api.part,
             host: entry.host,
@@ -676,6 +690,7 @@ impl Declared {
                             "owner",
                             "collect_validator",
                             "isolate",
+                            "undo_declined",
                         ] {
                             if let Some(value) = entry.remove(key) {
                                 api.insert(key.into(), value);
@@ -873,6 +888,7 @@ impl Hook {
             owner: None,
             collect_validator: None,
             isolate: false,
+            undo_declined: false,
             scope: None,
             part: None,
             host: None,
@@ -1333,6 +1349,28 @@ mod stack_count_tests {
         )
         .unwrap();
         assert_eq!(catalog.hooks[0].stack_count, Some(StackCount::Trim));
+    }
+
+    #[test]
+    fn undo_declined_requires_a_server_cancel_hook_of_a_part() {
+        let parse = |arguments: &str| {
+            let declaration = format!(
+                "trait Hooks {{ /// Doc.\n#[hook({arguments}, undo_declined=true)] fn asked(); }}"
+            );
+            Catalog::parse(&[("test.rs".into(), declaration)])
+        };
+        let ok = parse(
+            r#"side="server", contract="cancel", out="handled", scope="block_entity", key="entity""#,
+        )
+        .unwrap();
+        assert!(ok.hooks[0].undo_declined);
+        for bad in [
+            r#"side="server", contract="cancel", out="handled""#,
+            r#"side="client", contract="cancel", out="handled", scope="block_entity", key="entity""#,
+            r#"side="server", contract="replace", out="handled", scope="block_entity", key="entity""#,
+        ] {
+            assert!(parse(bad).is_err(), "expected error for {bad}");
+        }
     }
 
     #[test]

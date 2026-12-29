@@ -17,6 +17,11 @@ pub trait Hooks {
     /// the game moves the stack as for any container; a later mod sees what
     /// an earlier one did to `stack`.
     ///
+    /// `stack` can't be emptied here (an `ItemStack` holds at least one item),
+    /// so a click that may move the whole stack belongs in
+    /// `menu_quick_move_v2`. That hook is asked first, and this one only when
+    /// no mod took the click there.
+    ///
     /// For a mod container on a vanilla menu type and on a mod menu type,
     /// the left or right button, a slot that holds something and that the
     /// mod's screen shows; not for a spectator or a dead player, a menu no

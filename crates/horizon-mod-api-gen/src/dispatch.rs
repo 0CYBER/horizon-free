@@ -403,6 +403,9 @@ pub(super) fn emit<'a>(
         // The fields an isolated dispatch rolls back to the requested values on a listener's
         // unwind (arismoko/horizon#2414 ruling), each with whether the event holds it behind a `&mut`.
         let mut rollback: Vec<(String, bool)> = Vec::new();
+        // What each Part of an `undo_declined` hook starts from, and how that is put back.
+        let mut undo_keep = String::new();
+        let mut undo_restore = String::new();
         let stack_outputs: Vec<_> = args
             .iter()
             .chain(output.as_ref().filter(|_| contract == Contract::Collect))
@@ -488,6 +491,22 @@ pub(super) fn emit<'a>(
                 ty.clone()
             };
             let (field, scalar) = lifetimes.field(&field_ty);
+            if hook.undo_declined && matches!(ty, Type::Reference(r) if r.mutability.is_some()) {
+                if scalar {
+                    return Err(format!(
+                        "{}: undo_declined does not support the mutable scalar {name}",
+                        hook.name
+                    ));
+                }
+                if mutable_entity {
+                    undo_keep.push_str(&format!("let __asked_{name} = {name}.snapshot(); "));
+                    undo_restore
+                        .push_str(&format!("{name}.apply_snapshot(__asked_{name}.clone()); "));
+                } else {
+                    undo_keep.push_str(&format!("let __asked_{name} = {name}.clone(); "));
+                    undo_restore.push_str(&format!("{name}.clone_from(&__asked_{name}); "));
+                }
+            }
             if scalar {
                 rollback.push((name.clone(), false));
             } else if matches!(&field_ty, Type::Reference(reference) if reference.mutability.is_some())
@@ -515,11 +534,19 @@ pub(super) fn emit<'a>(
                 inits.push(format!("{name}: *{name}"));
                 write_back.push_str(&format!("*{name} = {event}.{name};"));
             } else if mutable_entity {
-                inits.push(format!("{name}: ModBlockEntityView::new({name})"));
+                inits.push(if hook.undo_declined {
+                    format!("{name}: ModBlockEntityView::new(&mut *{name})")
+                } else {
+                    format!("{name}: ModBlockEntityView::new({name})")
+                });
             } else if optional_mutable_entity {
                 inits.push(format!("{name}: {name}.map(ModBlockEntityView::new)"));
             } else if batch_entry.is_some() {
                 inits.push(format!("{name}: &mut {batch}"));
+            } else if hook.undo_declined
+                && matches!(ty, Type::Reference(r) if r.mutability.is_some())
+            {
+                inits.push(format!("{name}: &mut *{name}"));
             } else {
                 inits.push(name.clone());
             }
@@ -1076,12 +1103,22 @@ pub(super) fn emit<'a>(
                         format!("super::parts(HookId::{hook_id}, \"{name}\")")
                     }
                 ),
-                format!(
-                    "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ {} }}",
-                    call(&part_item, "break"),
-                ),
+                if hook.undo_declined {
+                    // Each Part gets a transaction and an event of its own.
+                    let (host, _) = host.as_ref().expect("a server hook has a host");
+                    format!(
+                        "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ if super::taken_alone(&mut *{host}, |{host}| {{ {build} {part_item}.{name}({invoke}) }}) {{ *{o} = true; break; }} {undo_restore} }}",
+                        o = out.unwrap()
+                    )
+                } else {
+                    format!(
+                        "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ {} }}",
+                        call(&part_item, "break"),
+                    )
+                },
             ),
         };
+        let build = if hook.undo_declined { undo_keep } else { build };
         let write_back = if name == "block_entity_tick" {
             format!(
                 "*{event}.reply = if tick_changed {{ BlockEntityTickReply::Changed }} else {{ BlockEntityTickReply::Unchanged }}; {write_back}"

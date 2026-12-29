@@ -31,7 +31,7 @@ pub(crate) use runtime::TEST_MODS;
 pub use runtime::{Flow, ModEntry, Mods, subscribed_by};
 pub(crate) use runtime::{
     entered, entered_owned_with_id, entered_parts, entered_with_id, install, listened, mark_mod,
-    mod_index_on, mods, packet_filter_matches, set_mod_enabled,
+    mod_index_on, mods, packet_filter_matches, set_mod_enabled, taken_alone,
 };
 pub use world::types::*;
 #[doc(hidden)]

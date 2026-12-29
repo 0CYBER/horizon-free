@@ -295,14 +295,11 @@ impl Game<'_> {
         let mut taken = std::mem::take(&mut **m);
         let items = taken.items.clone();
         let mut handled = false;
-        self.api_menu_quick_move(
-            [pos.0, pos.1, pos.2],
-            &mut taken,
-            size,
-            slot,
-            &mut stack,
-            &mut handled,
-        );
+        let at_block = [pos.0, pos.1, pos.2];
+        self.api_menu_quick_move_v2(at_block, &mut taken, size, slot, &mut stack, &mut handled);
+        if !handled {
+            self.api_menu_quick_move(at_block, &mut taken, size, slot, &mut stack, &mut handled);
+        }
         settle(
             at,
             handled,
