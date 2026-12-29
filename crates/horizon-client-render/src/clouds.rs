@@ -4,6 +4,15 @@ use std::sync::Arc;
 use crate::gfx::{frame_targets, submit};
 use crate::mesher::Vertex;
 
+pub(crate) mod gpu;
+
+// The offscreen parity test compares the actual streams bound for both draws.
+const READBACK: wgpu::BufferUsages = if cfg!(test) {
+    wgpu::BufferUsages::COPY_SRC
+} else {
+    wgpu::BufferUsages::empty()
+};
+
 /// `EnvironmentAttributes.CLOUD_HEIGHT`'s default, and the overworld's `visual/cloud_height`.
 pub const CLOUD_HEIGHT: f32 = 192.33;
 
@@ -299,15 +308,32 @@ impl Input<'_> {
 
 const CELL_FILLED: u8 = 0x80;
 
+/// The texture is immutable until a resource reload replaces the renderer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MaskSource {
+    w: u32,
+    h: u32,
+    ptr: usize,
+    len: usize,
+}
+
+impl From<&Texture> for MaskSource {
+    fn from((w, h, texels): &Texture) -> Self {
+        Self {
+            w: *w,
+            h: *h,
+            ptr: texels.as_ptr() as usize,
+            len: texels.len(),
+        }
+    }
+}
+
 /// Precomputed per-texel occupancy and 4-neighbour emptiness bits for the cloud
 /// texture. Replaces 5 wrapped lookups (and 10 `i64::rem_euclid` divisions) per
 /// filled cell with a single byte load from an L2-resident table (64 KiB for
 /// vanilla's 256×256 texture).
 struct CloudMask {
-    w: u32,
-    h: u32,
-    source_ptr: usize,
-    source_len: usize,
+    source: MaskSource,
     filled_count: u32,
     /// `0` for empty cells; `CELL_FILLED` plus bits 2..=5 for empty north/south/west/east
     /// neighbours (matching `face_mask` direction bits).
@@ -315,23 +341,14 @@ struct CloudMask {
 }
 
 impl CloudMask {
-    fn matches(&self, texture: &(u32, u32, Vec<bool>)) -> bool {
-        self.w == texture.0
-            && self.h == texture.1
-            && self.source_ptr == texture.2.as_ptr() as usize
-            && self.source_len == texture.2.len()
-    }
-
-    fn build(texture: &(u32, u32, Vec<bool>)) -> Self {
+    fn build(texture: &Texture) -> Self {
+        let source = MaskSource::from(texture);
         let (w, h, cells) = texture;
         let (w_usize, h_usize) = (*w as usize, *h as usize);
         let total = w_usize.saturating_mul(h_usize);
         if total == 0 || cells.len() < total {
             return Self {
-                w: *w,
-                h: *h,
-                source_ptr: cells.as_ptr() as usize,
-                source_len: cells.len(),
+                source,
                 filled_count: 0,
                 bits: Box::new([]),
             };
@@ -366,10 +383,7 @@ impl CloudMask {
             }
         }
         Self {
-            w: *w,
-            h: *h,
-            source_ptr: cells.as_ptr() as usize,
-            source_len: cells.len(),
+            source,
             filled_count,
             bits,
         }
@@ -690,7 +704,11 @@ impl Mesh {
         if self.key.as_ref() == Some(&key) {
             return (false, uniform);
         }
-        if self.mask.as_ref().is_none_or(|m| !m.matches(input.texture)) {
+        if self
+            .mask
+            .as_ref()
+            .is_none_or(|m| m.source != MaskSource::from(input.texture))
+        {
             self.mask = Some(CloudMask::build(input.texture));
         }
         let mask = self.mask.as_ref().expect("cloud mask built");
@@ -719,8 +737,9 @@ impl Mesh {
 
         // Pre-size on cold builds using the texture's actual cloud fill ratio so
         // `quads` avoids repeated doubling reallocations and 2x capacity overshoot.
+        let MaskSource { w, h, .. } = mask.source;
         if self.quads.capacity() == 0 {
-            let total = (mask.w as usize).saturating_mul(mask.h as usize).max(1);
+            let total = (w as usize).saturating_mul(h as usize).max(1);
             let est_filled =
                 (self.cells.len() as u64 * u64::from(mask.filled_count) / total as u64) as usize;
             let per_cell = if !input.fast && key.top && key.bottom {
@@ -732,7 +751,6 @@ impl Mesh {
                 .reserve((est_filled * per_cell + est_filled / 2).max(64));
         }
 
-        let (w, h) = (mask.w, mask.h);
         let mask_bits = &mask.bits;
         let (cell_x, cell_z) = (key.cell_x, key.cell_z);
         let vert_mask = u8::from(key.bottom) | (u8::from(key.top) << 1);
@@ -948,7 +966,7 @@ impl Job {
         let instances = buffer(
             "Cloud quads",
             mesh.quad_count() * 2 * std::mem::size_of::<u32>(),
-            wgpu::BufferUsages::VERTEX,
+            wgpu::BufferUsages::VERTEX | READBACK,
             &|view| {
                 for (i, quad) in mesh.instances().enumerate() {
                     let at = i * 4;
@@ -1012,6 +1030,7 @@ impl Target<'_> {
 /// entering or leaving the layer, a jump) is built by the frame that needs it.
 #[derive(Default)]
 pub(crate) struct Rebuild {
+    pub gpu: gpu::Builder,
     drawn: Option<Drawn>,
     pending: Option<std::thread::JoinHandle<Option<Built>>>,
     /// The texture's copy a build on another thread reads, and which texture it copied.
@@ -1019,8 +1038,17 @@ pub(crate) struct Rebuild {
 }
 
 impl Rebuild {
+    /// Compile alongside the renderer's other pipelines, not on the first frame in a world.
+    pub fn new(adapter: &wgpu::Adapter, device: &wgpu::Device, previous: Option<&Self>) -> Self {
+        Self {
+            gpu: gpu::Builder::new(adapter, device, previous.map(|r| &r.gpu)),
+            ..Default::default()
+        }
+    }
+
     /// Builds the mesh again on the next `prepare`.
     pub fn forget(&mut self) {
+        self.gpu.forget();
         self.drawn = None;
         self.pending = None;
     }
@@ -1083,6 +1111,7 @@ impl Rebuild {
             }
         }
         self.pending = None;
+        let _span = crate::spans::guard("cloud rebuild");
         let job = self.job(input, full);
         let mesh = std::mem::take(target.mesh);
         let built = job.build(mesh, device, &queue.unordered(), true)?;

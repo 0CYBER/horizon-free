@@ -5111,7 +5111,13 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         };
+        let previous_clouds = previous.map(|renderer| &renderer.cloud_rebuild);
         together! { parallel;
+        let cloud_rebuild = if crate::clouds::gpu::wanted(&info) {
+            crate::clouds::Rebuild::new(&adapter, &device, previous_clouds)
+        } else {
+            crate::clouds::Rebuild::default()
+        };
         let hud = HudRenderer::new(
             &device,
             overlay_format,
@@ -6110,7 +6116,7 @@ impl Renderer {
             cloud_mesh: Default::default(),
             cloud_instances,
             cloud_vertices: None,
-            cloud_rebuild: Default::default(),
+            cloud_rebuild,
             cloud_uniform,
             cloud_group,
             additive_pipeline,
@@ -10699,11 +10705,19 @@ impl Renderer {
         // cloud program still draws the vanilla mesh.
         let mod_clouds = native_render::world_clouds_hooked() && !oit_on && !pack_draws_clouds;
         let Some(PreparedClouds {
+            indirect: cloud_draw,
             quads: cloud_quads,
             alpha: cloud_alpha,
             ranges: cloud_range_buf,
             range_count: cloud_range_count,
-        }) = self.prepare_clouds(&mut encoder, frame, &view, mod_clouds, pack_draws_clouds)
+        }) = self.prepare_clouds(
+            &mut encoder,
+            frame,
+            &view,
+            mod_clouds,
+            pack_draws_clouds,
+            oit_on,
+        )
         else {
             return self.abandon_frame(frame_targets::Abandoned::grown(
                 encoder,
@@ -10720,7 +10734,7 @@ impl Renderer {
             frame.entities
         };
         let cloud_ranges = &cloud_range_buf[..cloud_range_count];
-        let clouds_in_view = !cloud_ranges.is_empty();
+        let clouds_in_view = cloud_draw.is_some() || !cloud_ranges.is_empty();
         // OIT clouds are gated on a positive `cloud_alpha` on the CPU so the
         // depth-bounds fragment shader needs no `discard` and keeps Early-Z.
         // Faint positive alpha still runs every stage (its transmittance and
@@ -13415,8 +13429,12 @@ impl Renderer {
                 // stage blends commutatively; here off-screen sectors are
                 // clipped by the rasterizer instead.
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.set_vertex_buffer(0, self.cloud_instances.slice(..));
-                pass.draw_indexed(0..6, 0, 0..cloud_quads);
+                if let Some(draw) = &cloud_draw {
+                    draw.draw(&mut pass);
+                } else {
+                    pass.set_vertex_buffer(0, self.cloud_instances.slice(..));
+                    pass.draw_indexed(0..6, 0, 0..cloud_quads);
+                }
             }
             // LevelRenderer.executeClassicTransparency: weather after translucent
             // terrain and clouds, so the water behind the rain is drawn first.

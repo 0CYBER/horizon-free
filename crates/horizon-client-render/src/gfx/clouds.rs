@@ -2,8 +2,13 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 /// What `Renderer::prepare_clouds` leaves for the frame's draws.
+#[derive(Default)]
 pub(super) struct PreparedClouds {
+    pub(super) indirect: Option<crate::clouds::gpu::Draw>,
     pub(super) quads: u32,
     pub(super) alpha: f32,
     /// The sector-ordered quads of the sectors in view: the first `range_count`.
@@ -21,25 +26,34 @@ impl Renderer {
         view: &Frustum,
         mod_clouds: bool,
         pack_draws_clouds: bool,
+        oit: bool,
     ) -> Option<PreparedClouds> {
         let native_clouds = self.executor.is_none_or(|c| !c.hides_clouds) && !mod_clouds;
         let (cloud_quads, cloud_offset, cloud_alpha) =
             if let Some(input) = frame.clouds.as_ref().filter(|_| native_clouds) {
                 let prepared = crate::spans::time("clouds", || {
+                    if !oit
+                        && !pack_draws_clouds
+                        && let Some((uniform, draw)) = self.cloud_rebuild.gpu.prepare(
+                            &self.device,
+                            encoder,
+                            &mut self.uploads,
+                            self.own_timing.as_mut(),
+                            input,
+                        )
+                    {
+                        return Some((0, uniform, Some(draw)));
+                    }
                     let target = crate::clouds::Target {
                         mesh: &mut self.cloud_mesh,
                         instances: &mut self.cloud_instances,
                         vertices: &mut self.cloud_vertices,
                     };
-                    self.cloud_rebuild.prepare(
-                        target,
-                        &self.device,
-                        &self.queue,
-                        input,
-                        pack_draws_clouds,
-                    )
+                    self.cloud_rebuild
+                        .prepare(target, &self.device, &self.queue, input, pack_draws_clouds)
+                        .map(|(quads, uniform)| (quads, uniform, None))
                 });
-                let Some((quads, uniform)) = prepared else {
+                let Some((quads, uniform, indirect)) = prepared else {
                     // The mesh is built again once there is room.
                     self.cloud_rebuild.forget();
                     return None;
@@ -50,6 +64,20 @@ impl Renderer {
                     0,
                     bytemuck::bytes_of(&uniform),
                 );
+                if let Some(draw) = indirect {
+                    // Classic blending draws the entire disc in ring order. Only reject
+                    // a wholly invisible slab, with the same padding as the CPU tiles.
+                    let origin = Vec3::from_array(uniform.offset());
+                    let radius = draw.radius;
+                    let top = if input.fast { 0.0 } else { 4.0 };
+                    let pad = Vec3::splat(0.5);
+                    let min = origin + Vec3::new(-radius, 0.0, -radius) - pad;
+                    let max = origin + Vec3::new(radius + 12.0, top, radius + 12.0) + pad;
+                    return Some(PreparedClouds {
+                        indirect: view.intersects(min, max).then_some(draw),
+                        ..Default::default()
+                    });
+                }
                 (quads, uniform.offset(), uniform.alpha())
             } else {
                 (0, [0.0; 3], 0.0)
@@ -126,6 +154,7 @@ impl Renderer {
             }
         }
         Some(PreparedClouds {
+            indirect: None,
             quads: cloud_quads,
             alpha: cloud_alpha,
             ranges: cloud_range_buf,
