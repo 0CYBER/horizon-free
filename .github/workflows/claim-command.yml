@@ -25,10 +25,12 @@ jobs:
       startsWith(github.event.comment.body, '/unclaim') ||
       startsWith(github.event.comment.body, '🤖 Agent: /claim') ||
       startsWith(github.event.comment.body, '🤖 Agent: /unclaim'))
-    # One command per issue at a time, so two `/claim`s can't both find it free. On the job, not the workflow:
-    # the skipped runs of ordinary comments must not cancel a waiting one.
+    # One command at a time, in order: two `/claim`s can't both find an issue free, and one person's `/claim`s on
+    # several issues can't all count the same open claims and pass the limit together. On the job, not the workflow:
+    # the skipped runs of ordinary comments must not join the queue.
     concurrency:
-      group: claim-${{ github.event.issue.number }}
+      group: claim-command
+      queue: max
     # One of our small runners (horizon-light), out of GitHub's pool: main's script only (docs/ci-runners.md).
     runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5

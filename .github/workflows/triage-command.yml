@@ -20,7 +20,16 @@ jobs:
       startsWith(github.event.comment.body, '/close') ||
       startsWith(github.event.comment.body, '/reopen') ||
       startsWith(github.event.comment.body, '/label') ||
-      startsWith(github.event.comment.body, '/unlabel'))
+      startsWith(github.event.comment.body, '/unlabel') ||
+      startsWith(github.event.comment.body, '🤖 Agent: /close') ||
+      startsWith(github.event.comment.body, '🤖 Agent: /reopen') ||
+      startsWith(github.event.comment.body, '🤖 Agent: /label') ||
+      startsWith(github.event.comment.body, '🤖 Agent: /unlabel'))
+    # One command per reviewer at a time, in order: each run counts the answers of the ones before it, so a burst
+    # can't pass the daily limit. On the job, not the workflow: the skipped runs of ordinary comments must not wait.
+    concurrency:
+      group: triage-${{ github.event.comment.user.id }}
+      queue: max
     # One of our small runners (label horizon-light, docs/ci-runners.md): main's script only, as above.
     runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5

@@ -1,3 +1,4 @@
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,6 +8,9 @@ from tools.ci import nightly_set as ns
 from tools.ci import triage_command as tc
 
 ROOT = Path(__file__).resolve().parents[1]
+with mock.patch("sys.path", [str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"), *sys.path]):
+    import yaml
+
 NOW = datetime(2026, 10, 28, 12, tzinfo=timezone.utc)
 URL = "https://github.com/horizon-rust/horizon/issues/5#issuecomment-1"
 # Fixture accounts: the decision is by numeric ID, so each test login has one. Ludovic's real ID may not be filled in
@@ -310,6 +314,34 @@ class WorkflowTests(unittest.TestCase):
         for perm in ("issues: write", "pull-requests: write", "contents: read"):
             self.assertIn(perm, text)
         self.assertNotIn("contents: write", text)
+
+    def test_the_job_starts_for_every_command_the_script_takes(self):
+        condition = self.job()["if"]
+        for said, meant in [("&&", " and "), ("||", " or "), ("github.event.comment.user.type", "author"),
+                            ("github.event.comment.body", "body")]:
+            condition = condition.replace(said, meant)
+
+        def starts(body, author="User"):
+            return eval(condition, {"startsWith": str.startswith, "body": body, "author": author})
+
+        for verb in tc.COMMANDS:
+            for said in (f"/{verb}", f"🤖 Agent: /{verb}"):  # an agent's comments start this way (AGENTS.md)
+                with self.subTest(said=said):
+                    self.assertTrue(starts(said))
+                    self.assertFalse(starts(said, author="Bot"))
+                    self.assertFalse(starts(f"Please {said}"))
+                    self.assertEqual(tc.parse(f"{said} bug" if "label" in verb else said).verb, verb)
+        for said in ("", "Thanks!", "🤖 Agent: this can be closed", "/claim"):
+            self.assertFalse(starts(said), said)
+
+    def test_one_reviewers_commands_wait_for_each_other(self):
+        # Each run counts the answers of the earlier ones, so two at once would both count the same.
+        self.assertEqual(self.job()["concurrency"],
+                         {"group": "triage-${{ github.event.comment.user.id }}", "queue": "max"})
+
+    @staticmethod
+    def job():
+        return yaml.safe_load((ROOT / ".github/workflows/triage-command.yml").read_text())["jobs"]["command"]
 
 
 if __name__ == "__main__":
