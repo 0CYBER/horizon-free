@@ -698,3 +698,122 @@ fn profiles_with_linked_telemetry_folders_are_skipped_and_their_targets_untouche
     std::fs::remove_dir_all(&main).unwrap();
     std::fs::remove_dir_all(&outside).unwrap();
 }
+
+#[test]
+fn another_launcher_cannot_save_an_answer_during_deletion() {
+    let home = temp_home("concurrent-answer");
+    answer_all(&home);
+    let old = Consent::load(&home);
+    delete_my_data_in(&home, Some("mock".into()), |_, _, _| {
+        assert!(answer_in(&home, Choices::NONE).is_err());
+        Ok(())
+    })
+    .unwrap();
+    let fresh = answer_in(&home, Choices::NONE).unwrap();
+    assert_ne!(fresh.install_id, old.install_id);
+    assert_ne!(fresh.delete_secret, old.delete_secret);
+    assert_eq!(Consent::load(&home), fresh);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn confirmed_deletion_survives_a_failed_local_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("failed-rotation");
+    answer_all(&home);
+    let old = Consent::load(&home);
+    let dir = horizon_telemetry::dir(&home);
+    let result = delete_my_data_in(&home, Some("mock".into()), |_, id, _| {
+        assert_eq!(id, old.install_id);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        Ok(())
+    });
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(result.is_err());
+    let saved = Consent::load(&home);
+    assert_ne!(saved.install_id, old.install_id);
+    assert!(!saved.allows(Kind::Crash));
+    delete_my_data_in(&home, Some("mock".into()), |_, _, _| Ok(())).unwrap();
+    let fresh = Consent::load(&home);
+    assert!(fresh.allows(Kind::Crash));
+    assert_ne!(fresh.install_id, old.install_id);
+    assert_ne!(fresh.delete_secret, old.delete_secret);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_interrupted_deletion_can_be_retried_after_changing_choices() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("interrupted-delete");
+    answer_all(&home);
+    let old = Consent::load(&home);
+    let dir = horizon_telemetry::dir(&home);
+    let result = delete_my_data_in(&home, Some("mock".into()), |_, _, _| {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        Err("offline".into())
+    });
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(result.is_err());
+    let choices = Choices {
+        crashes: true,
+        ..Choices::NONE
+    };
+    let saved = answer_in(&home, choices).unwrap();
+    assert!(!saved.allows(Kind::Crash));
+    let mut retried = false;
+    delete_my_data_in(&home, Some("mock".into()), |_, id, secret| {
+        assert_eq!(id, old.install_id);
+        assert_eq!(secret, old.delete_secret);
+        retried = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(retried);
+    let fresh = Consent::load(&home);
+    assert_eq!(fresh.choices, choices);
+    assert!(fresh.allows(Kind::Crash));
+    assert_ne!(fresh.install_id, old.install_id);
+    assert_ne!(fresh.delete_secret, old.delete_secret);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn refused_pending_deletion_does_not_suggest_reactivating_the_install() {
+    let home = temp_home("pending-refused");
+    answer_all(&home);
+    let mut pending = Consent::load(&home);
+    pending.pending_delete = std::mem::take(&mut pending.install_id);
+    pending.save(&home).unwrap();
+    let error = delete_my_data_in(&home, Some("mock".into()), |_, _, _| {
+        Err("the server refused this deletion (403): no valid delete secret is registered".into())
+    })
+    .unwrap_err();
+    assert!(error.contains("403"));
+    assert!(!error.contains("once an upload"), "{error}");
+    assert_eq!(Consent::load(&home), pending);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_consent_preserves_an_interrupted_deletion() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp_home("unreadable-delete");
+    answer_all(&home);
+    let mut pending = Consent::load(&home);
+    pending.pending_delete = std::mem::take(&mut pending.install_id);
+    pending.save(&home).unwrap();
+    let path = Consent::path(&home);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let retry = delete_my_data_in(&home, Some("mock".into()), |_, _, _| {
+        panic!("unreadable proof")
+    });
+    let answer = answer_in(&home, Choices::ALL);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(retry.is_err());
+    assert!(answer.is_err());
+    assert_eq!(Consent::load(&home), pending);
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -424,3 +424,72 @@ fn an_upgraded_install_mints_persists_and_reuses_its_delete_secret() {
     );
     assert_eq!(Consent::load(&home).delete_secret, saved.delete_secret);
 }
+
+#[test]
+fn overlapping_flushes_send_and_count_each_batch_once() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let home = home("overlap");
+    answer(&home, Choices::ALL);
+    for i in 0..65 {
+        let mut item = crash();
+        item.version = format!("v{i}");
+        leftover(&home, &item, &format!("{i}.json"));
+    }
+    let (other_url, other_seen) = mock_server(204);
+    let at_home = home.clone();
+    let (tx, rx) = mpsc::channel();
+    let (url, seen) = mock_server_with(204, move || {
+        let home = at_home.clone();
+        let other_url = other_url.clone();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(upload::flush(&home, &other_url));
+        });
+        // The second launcher must defer while the first owns the queue.
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Flush::Later));
+    });
+    assert_eq!(
+        upload::flush(&home, &url),
+        Flush::Sent {
+            items: 65,
+            batches: 2
+        }
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert!(other_seen.lock().unwrap().is_empty());
+    let versions: std::collections::BTreeSet<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|(_, bytes)| batch::decode(bytes).unwrap().items)
+        .map(|item| item.version)
+        .collect();
+    assert_eq!(versions, (0..65).map(|i| format!("v{i}")).collect());
+    assert!(outbox::pending(&home).is_empty());
+    let state: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(horizon_telemetry::dir(&home).join("upload.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["batches"], 2);
+}
+
+#[test]
+fn clearing_the_queue_without_changing_id_stops_later_batches() {
+    let home = home("cleared");
+    answer(&home, Choices::ALL);
+    for i in 0..65 {
+        leftover(&home, &crash(), &format!("{i}.json"));
+    }
+    let at_home = home.clone();
+    let (url, seen) = mock_server_with(204, move || outbox::clear(&at_home).unwrap());
+    assert_eq!(
+        upload::flush(&home, &url),
+        Flush::Sent {
+            items: 64,
+            batches: 1
+        }
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

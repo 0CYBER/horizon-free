@@ -69,6 +69,10 @@ pub struct Consent {
     /// so they can be deleted, and nothing else. Empty until then.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub install_id: String,
+    /// While a deletion is in flight, its ID is usable only for retrying the deletion.
+    /// A crash or failed final save must never make this ID active again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pending_delete: String,
     /// Random, made with the install ID and replaced whenever it is. It proves possession to
     /// the server on `DELETE /v1/installs/<id>` and is kept only on this machine: the server
     /// gets (and keeps) only its SHA-256 ([`delete_hash`]), from the batches this install
@@ -87,10 +91,16 @@ impl Consent {
 
     /// The saved answer; a missing or unreadable file is "never asked", which allows nothing.
     pub fn load(home: &Path) -> Self {
-        std::fs::read(Self::path(home))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Self::load_for_update(home).unwrap_or_default()
+    }
+
+    /// Writers must not replace an unreadable answer and lose the proof for deletion.
+    pub fn load_for_update(home: &Path) -> std::io::Result<Self> {
+        match std::fs::read(Self::path(home)) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn save(&self, home: &Path) -> std::io::Result<()> {
@@ -118,7 +128,8 @@ impl Consent {
         self.version = CONSENT_VERSION;
         self.answered = crate::now_secs();
         self.choices = choices;
-        if choices.any() {
+        // Preserve the proof across a settings change until a retry confirms deletion.
+        if choices.any() && self.pending_delete.is_empty() {
             if self.install_id.is_empty() {
                 self.install_id = new_install_id();
             }
@@ -134,6 +145,7 @@ impl Consent {
     /// a fresh one, rather than pairing a new ID with a guessable secret or silently reusing
     /// the deleted one.
     pub fn reset_install_id(&mut self) -> bool {
+        self.pending_delete.clear();
         self.rotate_install_id(new_delete_secret())
     }
 

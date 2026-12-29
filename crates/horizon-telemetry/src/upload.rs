@@ -65,14 +65,18 @@ fn agent() -> ureq::Agent {
 /// Neither goes on without it. A batch waits for a deletion to end; the deletion, which the window
 /// asks for, takes [`hold_now`].
 pub fn hold(home: &Path) -> Result<std::fs::File, String> {
-    let (file, path) = lock_file(home)?;
+    let (file, path) = lock_file(home, "upload.lock")?;
     file.lock().map_err(|e| not_locked(&path, e))?;
     Ok(file)
 }
 
 /// [`hold`] without waiting: None while a batch is out.
 pub fn hold_now(home: &Path) -> Result<Option<std::fs::File>, String> {
-    let (file, path) = lock_file(home)?;
+    try_hold(home, "upload.lock")
+}
+
+fn try_hold(home: &Path, name: &str) -> Result<Option<std::fs::File>, String> {
+    let (file, path) = lock_file(home, name)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -80,9 +84,9 @@ pub fn hold_now(home: &Path) -> Result<Option<std::fs::File>, String> {
     }
 }
 
-fn lock_file(home: &Path) -> Result<(std::fs::File, PathBuf), String> {
+fn lock_file(home: &Path, name: &str) -> Result<(std::fs::File, PathBuf), String> {
     let dir = crate::dir(home);
-    let path = dir.join("upload.lock");
+    let path = dir.join(name);
     let file = std::fs::create_dir_all(&dir).and_then(|()| {
         std::fs::File::options()
             .create(true)
@@ -105,6 +109,13 @@ pub fn flush(home: &Path, endpoint: &str) -> Flush {
     if outbox::pending(home).is_empty() {
         return Flush::Nothing;
     }
+    // Keep ownership of the queue snapshot and upload.json through the last save.
+    // upload.lock still opens between batches for a deletion or a change of consent.
+    let _flush = match try_hold(home, "flush.lock") {
+        Ok(Some(file)) => file,
+        Ok(None) => return Flush::Later,
+        Err(e) => return Flush::Failed(e),
+    };
     let held = match hold(home) {
         Ok(held) => held,
         Err(e) => return Flush::Failed(e),
@@ -159,6 +170,12 @@ pub fn flush(home: &Path, endpoint: &str) -> Flush {
             || !group.iter().all(|(_, item)| now.allows(item.kind()))
         {
             break;
+        }
+        // Clearing the outbox with sending disabled keeps the ID. Do not send a
+        // cached copy of a removed report, even if its switch is back on.
+        group.retain(|(path, _)| path.is_file());
+        if group.is_empty() {
+            continue;
         }
         let list = group.iter().map(|(_, item)| item.clone()).collect();
         let mut batch = Batch::new(&consent.install_id, list);

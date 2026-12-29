@@ -17,12 +17,13 @@ Two exceptions:
 
 - `version` is the consent version the player answered (`CONSENT_VERSION`). It goes up when what is collected changes. The launcher then asks again, and until the player answers nothing new is kept or sent.
 - `answered` is when they answered, in seconds since 1970 (UTC).
-- `install_id` is 128 random bits, made the first time the player says yes to anything. It ties their items together so they can be deleted, and nothing else. "Delete my data" asks the server to delete everything under it, then replaces it.
+- `install_id` is 128 random bits, made the first time the player says yes to anything. It ties their items together so they can be deleted, and nothing else. "Delete my data" takes the ID out of use before asking the server to delete everything under it. After confirmation, the launcher clears waiting items and saves a fresh ID if any switch is on.
+- If the first request fails, the launcher tries to restore the previous ID and choices. If deletion is interrupted or a local write fails after the request, the ID stays inactive as `pending_delete`. Changing switches still saves your choices. Use "Delete my data" again to finish deletion before uploads resume. A failed retry leaves the ID inactive. If the server refuses a retry for an older install without a registered proof (403), Horizon cannot send another batch under that ID to register it. The old rows must expire before deletion can be confirmed. Retry after the retention period (180 days by default).
 
 Nothing leaves the machine without consent:
 
 - `outbox::push` keeps an item only if its kind is allowed.
-- `upload::flush` reads the consent again before sending and deletes any waiting item whose kind the player has turned off since, so with everything off it never opens a connection. It looks again before each batch, and "Delete my data" and a batch never run at once (`telemetry/upload.lock`), so no batch is sent under a deleted ID. A batch that timed out here can still reach the server after a deletion.
+- `upload::flush` reads the consent again before sending and deletes any waiting item whose kind the player has turned off since, so with everything off it never opens a connection. It looks again before each batch, and "Delete my data" and a batch never run at once (`telemetry/upload.lock`), so no batch is sent under a deleted ID. Saving a choice uses the same lock. A batch that timed out here can still reach the server after a deletion.
 
 `crates/horizon-telemetry/tests/consent_gating.rs` checks this against a local mock server that counts connections.
 
@@ -67,7 +68,7 @@ Never sent: account names or UUIDs, world names, server or LAN addresses, chat, 
 ## Storage and sending
 
 - `telemetry/outbox/` holds one JSON file per item, `<day>-<kind>-<random>.json`. It never holds more than 200 items or 2 MiB, and the oldest go first. `kept.json` counts today's items per kind against the caps above.
-- The launcher sends the outbox when it starts and when it closes. Items go as one JSON batch (`{"schema":1,"install_id":…,"items":[…]}`, up to 64 items and 1 MiB), compressed with zstd: `POST /v1/batch` with `Content-Encoding: zstd`. A day's perf summaries are under 2 KB on the wire.
+- The launcher sends the outbox when it starts and when it closes. Only one launcher at a time reads the queue for upload and updates the daily batch count and retry time (`telemetry/flush.lock`). Items go as one JSON batch (`{"schema":1,"install_id":…,"items":[…]}`, up to 64 items and 1 MiB), compressed with zstd: `POST /v1/batch` with `Content-Encoding: zstd`. A day's perf summaries are under 2 KB on the wire.
 - After a failure the launcher waits a minute, doubling up to a day, and sends at most 8 batches a day. A batch the server refuses with a 4xx (not 429) is dropped.
 - The server is `https://telemetry.playhorizon.dev` (`DEFAULT_ENDPOINT`), on Horizon's own server, behind Cloudflare. `HORIZON_TELEMETRY_URL` names another one (a local server); `HORIZON_TELEMETRY_URL=off` sends nothing at all, no ping either. Tests, CI and the benchmark and test harnesses set `off`.
 - What is sent still depends on the switches: with the four switches off nothing but the ping leaves, and the outbox stays empty. With the ping's switch off too, no telemetry leaves from the next game start on.
