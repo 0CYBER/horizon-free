@@ -13,6 +13,46 @@ fn names_sort_by_time() {
 }
 
 #[test]
+fn exact_backup_name_wins_over_zip_extension_shorthand() {
+    // list_in orders names descending, so the double extension sorts first.
+    let mut backups = [
+        "world.zip.zip",
+        "world.zip",
+        "single.zip",
+        "2026-11-02_00-00-00-snapshot.zip",
+        "2026-11-01_00-00-00-snapshot.zip",
+    ]
+    .map(|name| Backup {
+        name: name.into(),
+        bytes: 1,
+    });
+    let where_ = "backups/";
+    assert_eq!(find_in(&backups, where_, "world").unwrap(), "world.zip");
+    assert_eq!(
+        find_in(&backups, where_, "world.zip.zip").unwrap(),
+        "world.zip.zip"
+    );
+    // An extensionless shorthand still works even if the name contains a dot.
+    assert_eq!(
+        find_in(&backups[..1], where_, "world.zip").unwrap(),
+        "world.zip.zip"
+    );
+    assert_eq!(find_in(&backups, where_, "sing").unwrap(), "single.zip");
+    assert!(find_in(&backups, where_, "2026-11").is_err());
+    assert_eq!(
+        find_in(&backups, where_, "snapshot").unwrap(),
+        "2026-11-02_00-00-00-snapshot.zip"
+    );
+    assert!(find_in(&backups, where_, "missing").is_err());
+    assert!(find_in(&backups, where_, " ").is_err());
+
+    // A precise filename must win, regardless of iteration order.
+    assert_eq!(find_in(&backups, where_, "world.zip").unwrap(), "world.zip");
+    backups.swap(0, 1);
+    assert_eq!(find_in(&backups, where_, "world.zip").unwrap(), "world.zip");
+}
+
+#[test]
 fn files_compressed_at_once_are_the_worlds_files_in_order() {
     let dir = std::env::temp_dir().join(format!(
         "horizon-server-backup-parallel-{}",
