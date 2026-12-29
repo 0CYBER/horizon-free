@@ -2,6 +2,33 @@
 
 Call `host.disconnect(reason)` through `ClientHost` to leave the joined server or world at the end of the frame, outside hooks. Pass `Some(Text)` to show a disconnect reason or `None` for the normal leave flow. The disconnect screen renders the reason in the player's language, like other translatable text: a translatable component shows its translated text and a plain-text reason is unchanged. The call returns `Result<(), DisconnectError>`: `Unavailable` means no world is joined, it is closing, or a save is pending, and `Text` reports an invalid reason (a malformed or too-deep component is refused by that name and nothing changes). A pending request belongs to its current world epoch and cannot leave a later world. Server code continues to use the separate player disconnect operation.
 
+## Before joining a server
+
+`client_connect_pre` runs once before the client attempts a multiplayer connection.
+It covers saved servers, Direct Connection, LAN games, quick play, retries and
+server transfers. A server-list ping or a single-player memory connection skips it.
+You can cancel a join even if the address would fail to resolve.
+
+```rust,ignore
+fn client_connect_pre(
+    &self,
+    _host: &dyn ClientHost,
+    event: &mut ClientConnectPreEvent<'_>,
+) -> Flow {
+    if event.name == Some("Retired test server") && event.address == "localhost:25570" {
+        return Flow::Cancel;
+    }
+    Flow::Continue
+}
+```
+
+Each listener receives the original address with friend-invite secrets redacted.
+`name` is the display name of the selected saved row. It is absent for invites
+and joins without a saved row. Only the cancellation decision affects the
+connection. Cancelling leaves the current menu open. On transfer the previous
+connection has ended, so the client leaves that server. Use
+`client_connection_init` for initialization after successful configuration.
+
 ## Typed payloads
 
 A typed payload sends a value of your own type on a registered channel. Its body is the value's

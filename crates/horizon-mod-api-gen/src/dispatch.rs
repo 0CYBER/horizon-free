@@ -1039,8 +1039,12 @@ pub(super) fn emit<'a>(
             let cancel = format!(
                 "if matches!({mod_item}.{name}({invoke}), Flow::Cancel) {{ {event}.cancelled = true; }}"
             );
-            // The raw player-command hook can already have executed the command.
-            let cancel = if sticky_cancel {
+            // A listener can rebind borrowed fields on its event. Never let a prior mod
+            // substitute the destination a later pre-connect listener is deciding on.
+            let cancel = if name == "client_connect_pre" {
+                format!("{event}.address = address; {event}.name = name; {cancel}")
+            } else if sticky_cancel {
+                // The raw player-command hook can already have executed the command.
                 format!(
                     "let __was_cancelled = {event}.cancelled; {cancel} {event}.cancelled |= __was_cancelled;"
                 )

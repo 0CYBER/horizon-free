@@ -108,6 +108,19 @@ impl Game<'_> {
     ) -> Result<()> {
         self.connect_server_with_options(address, name, cookies, false, false, None)
     }
+    /// `ConnectScreen.startConnecting`, before the connector or its server pack state exists.
+    pub(super) fn veto_client_connect(&self, address: &str, server_name: Option<&str>) -> bool {
+        if !mod_api::__private::listened(mod_api::HookId::ClientConnectPre) {
+            return false;
+        }
+        let shown = horizon_client::net::shown_address(address);
+        // An imported row can repeat the invite as its display name.
+        let server_name = server_name.filter(|_| !address.starts_with(horizon_client::net::FRIEND));
+        let mut cancel = false;
+        self.native_client_connect_pre(&shown, server_name, &mut cancel);
+        cancel
+    }
+
     /// `ConnectScreen.startConnecting`: keep LAN discovery's server kind through loading.
     pub(super) fn connect_server_with_options_body(
         &mut self,
@@ -118,10 +131,6 @@ impl Game<'_> {
         realm: bool,
         server_name: Option<&str>,
     ) -> Result<()> {
-        super::super::world_loading::preload_server_loot(
-            &self.options.resources,
-            &self.res.core.item_data,
-        );
         if self.defer_world_entry(super::super::PendingWorldEntry::Server {
             address: address.to_owned(),
             server_name: server_name.map(str::to_owned),
@@ -133,6 +142,26 @@ impl Game<'_> {
         })? {
             return Ok(());
         }
+        // A deferred join reaches this point only when it resumes. A transfer already
+        // asked before choosing whether to keep the previous server's packs.
+        if cookies.is_none() && self.veto_client_connect(address, server_name) {
+            // A synchronous quick play launch may never have shown a title. Otherwise
+            // leave the current page, selection and typed address alone.
+            if self.title.is_none() && !self.options.split_guest {
+                let mut title = self
+                    .new_title(std::env::current_dir()?.join("saves"))
+                    .with_user(|| self.options.player_name());
+                title.last_server = self.settings.file.string("lastServer");
+                title.skip_multiplayer_warning = self.settings.file.bool("skipMultiplayerWarning");
+                self.show_title(title);
+                self.capture(false);
+            }
+            return Ok(());
+        }
+        super::super::world_loading::preload_server_loot(
+            &self.options.resources,
+            &self.res.core.item_data,
+        );
         self.join_world_rest()?;
         self.client_logging_out();
         if let Err(error) = self.join_server(address, name, None, cookies, lan, realm, server_name)
@@ -1088,6 +1117,10 @@ impl Game<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "connect_pre_tests.rs"]
+mod connect_pre_tests;
 
 #[cfg(test)]
 mod tests {

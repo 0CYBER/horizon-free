@@ -1,0 +1,3 @@
+ids = ["hook:client_connect_pre", "method:Hooks::client_connect_pre", "type:ClientConnectPreEvent"]
+why = "A client mod can inspect or cancel an external join before the client starts connecting, including attempts that fail before configuration."
+migrate = "Additive. Listen to client_connect_pre to inspect the address and optional saved server name. Return Flow::Cancel to stop that attempt. Keep client_connection_init for play initialization."

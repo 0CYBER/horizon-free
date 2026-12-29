@@ -1,0 +1,2 @@
+horizon-client game::remote::connection::connect_pre_tests::a_veto_keeps_the_join_page_and_a_retry_uses_the_real_destination lib daily resources
+horizon-client game::remote::connection::connect_pre_tests::local_play_skips_the_hook_and_a_vetoed_transfer_finishes_disconnecting lib daily resources

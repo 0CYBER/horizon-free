@@ -509,6 +509,11 @@ impl Game<'_> {
                         })
                     });
                     if let Some((address, name, cookies)) = transfer {
+                        // The old connection is gone. A veto needs a normal disconnect,
+                        // including the pack cleanup and return to the server list.
+                        if self.veto_client_connect(&address, None) {
+                            return self.leave_server(None);
+                        }
                         self.leave_server_for_transfer()?;
                         self.connect_server_with_cookies(&address, &name, Some(cookies))?;
                         return Ok(());

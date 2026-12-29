@@ -3662,6 +3662,29 @@ mod tests {
         Arc::new(AuthSession::parse(json).unwrap())
     }
 
+    #[test]
+    fn client_connect_pre_prevents_an_authenticated_login_while_loading() {
+        struct Stop;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Stop {
+            fn client_connect_pre(
+                &self,
+                _: &dyn mod_api::ClientHost,
+                _: &mut mod_api::ClientConnectPreEvent<'_>,
+            ) -> mod_api::Flow {
+                mod_api::Flow::Cancel
+            }
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let account = probe_account();
+        let mods = vec![mod_api::ModEntry::new("stop", Box::new(Stop))];
+        mod_platform::testing::with_mods(mods.into(), || {
+            early_login::start(&address, account.clone(), Language::new);
+            assert!(early_login::take(&address, Some(&account)).is_none());
+        });
+    }
+
     /// `--server`: the login made while the game loads is the one the connection plays on.
     #[test]
     fn a_connection_goes_on_with_the_login_made_while_loading() {

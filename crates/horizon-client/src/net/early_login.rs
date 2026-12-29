@@ -97,7 +97,11 @@ pub fn start(
     auth: Arc<AuthSession>,
     language: impl FnOnce() -> Language + Send + 'static,
 ) {
-    if !address.starts_with(FRIEND) {
+    // Subscriptions are frozen before the loading window opens. When a mod can veto
+    // this join, wait for the client host instead of opening a socket speculatively.
+    if !address.starts_with(FRIEND)
+        && !mod_api::__private::listened(mod_api::HookId::ClientConnectPre)
+    {
         *slot() = EarlyLogin::start(address, auth, language, HELD_FOR);
     }
 }
