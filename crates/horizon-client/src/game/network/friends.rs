@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 mod screen;
 
 use screen::{self as friends_screen, Action, FriendsView};
-pub use screen::{TITLE, title};
+pub use screen::{FriendsView as View, Setup, TITLE, title};
 
 pub(super) struct Sharing {
     host: Host,
@@ -31,8 +31,23 @@ pub(super) struct Sharing {
     wrong: u32,
     notice: Option<String>,
     copied: Option<Instant>,
+    /// The next code goes to the clipboard: it was asked for on the screen.
+    copy_next: bool,
+    /// The relay may still add its short code to the code.
+    relay: bool,
     /// Sessions carried directly and through the relay so far.
     paths: (u32, u32),
+}
+
+impl Sharing {
+    /// Whether the code is the one to send: it opens the world, and the relay's answer is in it.
+    fn settled(&self) -> bool {
+        let state = self.host.state();
+        self.code.is_some()
+            && self.code == state.invite
+            && (state.short.is_some()
+                || (!self.host.relay_only() && (!self.relay || state.relay_problem.is_some())))
+    }
 }
 
 pub const HELP: &[&str] = &[
@@ -55,6 +70,13 @@ fn stun_servers() -> Vec<String> {
 
 fn env_flag(name: &str, default: bool) -> bool {
     std::env::var(name).map_or(default, |v| v != "0")
+}
+
+/// Whether a world with `guest_commands` and a mode it may `force` needs new settings for friends
+/// with or without `commands`. As the world options screen has them: guests with commands choose
+/// their mode, and the others have the world's.
+fn lan_settings_change(guest_commands: bool, force: bool, commands: bool) -> bool {
+    guest_commands != commands || force == commands
 }
 
 /// What the screen says under who can join: what to do when friends on the
@@ -120,8 +142,71 @@ fn summary(state: &HostState) -> String {
 }
 
 impl Game<'_> {
-    /// Start sharing the open world.
+    /// The pause menu's Friends button.
+    pub(super) fn open_friends(&mut self) {
+        self.friends_drawn = None;
+        self.read_friends_setup();
+        self.set_screen(super::Screen::Friends);
+    }
+
+    /// The screen's settings start as the world has them.
+    fn read_friends_setup(&mut self) {
+        let options = match &self.integrated {
+            Some(server) => server.call(|g| g.server_options()),
+            None => Some(self.server_options()),
+        };
+        self.friends_setup = options.map(|o| Setup {
+            mode: o.default_mode,
+            hardcore: o.hardcore,
+            commands: o.guest_commands,
+            cheats: o.cheats,
+        });
+    }
+
+    /// Give the open world the screen's settings; false when it doesn't answer.
+    fn apply_friends_setup(&mut self, setup: Setup) -> bool {
+        let apply = move |g: &mut Game<'_>| {
+            let commands = setup.guest_commands();
+            let now = g.server_options();
+            if lan_settings_change(now.guest_commands, now.force, commands) {
+                g.lan_apply_settings(commands, !commands);
+            }
+            if now.default_mode != setup.mode {
+                g.set_default_game_mode(setup.mode);
+                g.update_game_mode_based_on_permission();
+                // Without cheats it is forced on the host too, but it is for friends.
+                g.set_owner_mode(now.personal_mode);
+            }
+        };
+        match &self.integrated {
+            Some(server) => server.call(apply).is_some(),
+            None => {
+                apply(self);
+                true
+            }
+        }
+    }
+
+    /// Send a friend away, as `/kick` does.
+    fn friends_kick(&mut self, id: u128) {
+        let kick = move |g: &mut Game<'_>| {
+            let reason = horizon_protocol::text::translatable("multiplayer.disconnect.kicked", &[]);
+            g.kick_uuid(id, reason);
+        };
+        match &self.integrated {
+            Some(server) => {
+                server.post(kick);
+            }
+            None => kick(self),
+        }
+    }
+
+    /// Start sharing the open world, guests without commands.
     pub(super) fn friends_start(&mut self) -> Result<()> {
+        self.friends_start_with(None)
+    }
+    /// With the screen's settings, which the world has before anyone can join.
+    fn friends_start_with(&mut self, setup: Option<Setup>) -> Result<()> {
         if self.friends.is_some() {
             return Ok(());
         }
@@ -139,12 +224,24 @@ impl Game<'_> {
                 force_game_mode: true,
             })?;
         }
+        if setup.is_some_and(|setup| !self.apply_friends_setup(setup)) {
+            if opened_lan {
+                self.lan_close(true);
+            }
+            return Err(lang::get_or(
+                "horizon.friends.no_answer",
+                "The world isn't answering, so it can't be shared yet. Go back and open this screen again.",
+            )
+            .into());
+        }
         let port = self.lan_port().ok_or("the world isn't open to LAN")?;
+        let relay = horizon_client::net::friends_relay_setting();
+        let has_relay = relay.is_some();
         let host = match Host::start(HostConfig {
             lan: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             protocol: PROTOCOL_VERSION,
             game: GAME_VERSION.to_owned(),
-            relay: horizon_client::net::friends_relay_setting(),
+            relay,
             path: PathMode::from_env(),
             port: std::env::var("HORIZON_FRIENDS_PORT")
                 .ok()
@@ -173,6 +270,8 @@ impl Game<'_> {
             wrong: 0,
             notice: None,
             copied: None,
+            copy_next: false,
+            relay: has_relay,
             paths: (0, 0),
         });
         Ok(())
@@ -219,7 +318,7 @@ impl Game<'_> {
                         ));
                         sharing.wrong = 0;
                     }
-                    announce = sharing.code.is_none();
+                    announce = sharing.code.is_none() && !sharing.copy_next;
                     sharing.code = Some(code);
                 }
                 HostEvent::WrongCode { count } => {
@@ -237,15 +336,26 @@ impl Game<'_> {
                         "horizon.friends.relay_stopped",
                         "Too many wrong short codes, so the relay is off until you share again. Friends can still join with the full code.",
                     );
+                    sharing.relay = false;
                     sharing.notice = Some(text.clone());
                     stopped = Some(text);
                 }
             }
         }
+        let copy = sharing.copy_next && sharing.settled();
+        if copy {
+            sharing.copy_next = false;
+        }
         if let Some(text) = stopped {
             self.system_message(Text::literal(text));
         }
-        if announce {
+        if copy {
+            self.friends_copy();
+            self.system_message(Text::literal(lang::get_or(
+                "horizon.friends.code_copied",
+                "Your invite code is copied: paste it to your friends.",
+            )));
+        } else if announce {
             self.system_message(Text::literal(lang::get_or(
                 "horizon.friends.code_ready",
                 "Your invite code is ready: Game Menu, Play with Friends. Copy it and send it to your friends.",
@@ -276,8 +386,8 @@ impl Game<'_> {
         let heads: Vec<_> =
             friends_screen::heads(&self.gui.atlas, (batch.width, batch.height), &view)
                 .into_iter()
-                .zip(self.friends_guests())
-                .map(|(at, (id, _))| (at, self.player_face_skin(id)))
+                .zip(&view.guest_ids)
+                .map(|(at, id)| (at, self.player_face_skin(*id)))
                 .collect();
         friends_screen::draw(
             batch,
@@ -292,9 +402,13 @@ impl Game<'_> {
                 self.draw_screen_phase(batch, phase);
             },
         );
+        self.friends_drawn = Some(view);
     }
     pub(super) fn friends_screen_click(&mut self) {
-        let view = self.friends_view();
+        // What the player saw as they clicked: a guest who joins since moves the others.
+        let Some(view) = self.friends_drawn.clone() else {
+            return;
+        };
         let Some(action) =
             friends_screen::click(&self.gui.atlas, self.gui_size(), self.cursor.input(), &view)
         else {
@@ -302,8 +416,22 @@ impl Game<'_> {
         };
         self.audio.play_button_click();
         match action {
+            Action::Mode => {
+                if let Some(setup) = &mut self.friends_setup {
+                    setup.mode = (setup.mode + 1).rem_euclid(4);
+                }
+            }
+            Action::Commands => {
+                if let Some(setup) = &mut self.friends_setup {
+                    setup.commands = !setup.commands;
+                }
+            }
             Action::Share => {
-                if let Err(e) = self.friends_start() {
+                let started = self.friends_start_with(self.friends_setup);
+                if let Some(sharing) = self.friends.as_mut() {
+                    sharing.copy_next = true;
+                }
+                if let Err(e) = started {
                     self.system_message(Text::literal(
                         lang::get_or(
                             "horizon.friends.share_failed",
@@ -314,7 +442,23 @@ impl Game<'_> {
                 }
             }
             Action::Copy => self.friends_copy(),
-            Action::Stop => self.friends_stop(),
+            Action::Renew => {
+                if let Some(sharing) = self.friends.as_mut() {
+                    match sharing.host.renew() {
+                        Ok(()) => {
+                            sharing.copy_next = true;
+                            sharing.wrong = 0;
+                            sharing.notice = None;
+                        }
+                        Err(e) => log::warn!("Horizon: no new invite code: {e}"),
+                    }
+                }
+            }
+            Action::Kick(id) => self.friends_kick(id),
+            Action::Stop => {
+                self.friends_stop();
+                self.read_friends_setup();
+            }
             // The system browser, as the folder buttons open their folders.
             Action::Help => {
                 if let Some(url) = &view.help {
@@ -335,6 +479,7 @@ impl Game<'_> {
         let Some(s) = &self.friends else {
             return FriendsView {
                 shown: self.remote.is_none() || self.integrated.is_some(),
+                setup: self.friends_setup,
                 ..FriendsView::default()
             };
         };
@@ -346,6 +491,7 @@ impl Game<'_> {
         // Through the relay only, the code opens nothing before the relay answers.
         let usable = !s.host.relay_only() || state.short.is_some();
         let code = s.code.clone().filter(|_| usable);
+        let (guest_ids, guests) = self.friends_guests().into_iter().unzip();
         FriendsView {
             shown: true,
             sharing: true,
@@ -353,7 +499,9 @@ impl Game<'_> {
             code,
             status: advice(&s.host),
             reachable,
-            guests: self.friends_guests().into_iter().map(|g| g.1).collect(),
+            guests,
+            guest_ids,
+            setup: self.friends_setup,
             notice: s.notice.clone(),
             copied: s
                 .copied
@@ -416,5 +564,17 @@ impl Game<'_> {
             }
             _ => Err("friends host|stop|status".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Open to LAN before sharing, without commands but with a mode for each guest to choose.
+    #[test]
+    fn an_open_world_that_forces_no_mode_gets_new_settings() {
+        assert!(super::lan_settings_change(false, false, false));
+        assert!(!super::lan_settings_change(false, true, false));
+        assert!(super::lan_settings_change(true, true, true));
+        assert!(!super::lan_settings_change(true, false, true));
     }
 }

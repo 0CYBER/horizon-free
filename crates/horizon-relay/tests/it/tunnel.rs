@@ -588,3 +588,43 @@ fn slow_first_lines_and_too_many_connections_are_closed() {
     );
     drop(held);
 }
+
+/// A code that went too far is replaced: it opens nothing any more, the new one does, and a
+/// friend already in plays on. The relay's short code changes with it.
+#[test]
+fn a_new_code_ends_the_old_one_and_keeps_the_guests() {
+    let host = start(None, PathMode::DirectOnly);
+    let (old, _) = invite_of(&host, false);
+    let playing = join(&old, None, PathMode::DirectOnly).unwrap();
+    // In: a guest still on the way as the code changes is refused.
+    wait_event(&host, |e| {
+        matches!(e, HostEvent::Connected { .. }).then_some(())
+    });
+    host.renew().unwrap();
+    let (new, _) = invite_of(&host, false);
+    assert_ne!(old, new);
+    assert!(join(&old, None, PathMode::DirectOnly).is_err());
+    round_trip(
+        join(&new, None, PathMode::DirectOnly).unwrap(),
+        &payload(1000),
+    );
+    round_trip(playing, &payload(1000));
+}
+
+#[test]
+fn a_new_code_changes_the_relays_short_code() {
+    let (_relay, address) = relay(generous());
+    let host = start(Some(&address), PathMode::RelayOnly);
+    let (_, old) = invite_of(&host, true);
+    let old = old.unwrap().to_string();
+    host.renew().unwrap();
+    let (_, new) = invite_of(&host, true);
+    let new = new.unwrap().to_string();
+    assert_ne!(old, new);
+    assert!(join(&old, Some(&address), PathMode::RelayOnly).is_err());
+    round_trip(
+        join(&new, Some(&address), PathMode::RelayOnly).unwrap(),
+        &payload(1000),
+    );
+    assert_eq!(host.state().relay_problem, None);
+}

@@ -2350,6 +2350,12 @@ struct Game<'a> {
     /// The open world is shared behind an invite code (game/network/friends.rs).
     #[cfg(feature = "friends")]
     friends: Option<friends::Sharing>,
+    /// What friends may do, as the screen has it before sharing.
+    #[cfg(feature = "friends")]
+    friends_setup: Option<friends::Setup>,
+    /// The Friends screen as last drawn, which a click is on.
+    #[cfg(feature = "friends")]
+    friends_drawn: Option<friends::View>,
     /// The Social Interactions screen and the players whose chat is hidden (game/network/social.rs).
     social: social::Social,
     world_options: Option<lan_screen::WorldOptions>,
@@ -12943,6 +12949,10 @@ impl<'a> Game<'a> {
             game_tests: game_tests::GameTests::default(),
             #[cfg(feature = "friends")]
             friends: None,
+            #[cfg(feature = "friends")]
+            friends_setup: None,
+            #[cfg(feature = "friends")]
+            friends_drawn: None,
             social: Default::default(),
             debug_keys: Default::default(),
             debug_charts: Default::default(),

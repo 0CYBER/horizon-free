@@ -43,6 +43,26 @@ pub struct FriendsView {
     pub notice: Option<String>,
     /// The code was just copied.
     pub copied: bool,
+    /// Who each of the guests is.
+    pub guest_ids: Vec<u128>,
+    /// None: the world didn't say what friends may do, so it isn't shared.
+    pub setup: Option<Setup>,
+}
+/// What friends may do, chosen before sharing: the world options screen's own settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    /// The world's default game mode, which friends play in.
+    pub mode: i32,
+    /// Hardcore keeps its mode.
+    pub hardcore: bool,
+    /// Friends may use commands, where the world allows them.
+    pub commands: bool,
+    pub cheats: bool,
+}
+impl Setup {
+    pub fn guest_commands(self) -> bool {
+        self.commands && self.cheats
+    }
 }
 
 /// A button's action.
@@ -51,6 +71,12 @@ pub enum Action {
     Share,
     Copy,
     Stop,
+    /// The next game mode.
+    Mode,
+    Commands,
+    /// A new code: the old one ends.
+    Renew,
+    Kick(u128),
     /// Open the troubleshooting page.
     Help,
     Done,
@@ -60,6 +86,8 @@ fn grey() -> u32 {
     rgba(160, 160, 160, 255)
 }
 const WHITE: u32 = u32::MAX;
+/// `GameType`'s names, by id.
+const MODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
 /// Who can join, and its colour: `ChatFormatting.GREEN`, `GOLD` and grey.
 fn state(view: &FriendsView) -> (String, u32) {
     if view.code.is_none() {
@@ -90,6 +118,17 @@ struct Button {
     action: Action,
     active: bool,
 }
+impl Button {
+    fn height(&self) -> f32 {
+        match self.action {
+            Action::Kick(_) => KICK,
+            _ => 20.0,
+        }
+    }
+    fn hovered(&self, cursor: (f32, f32)) -> bool {
+        self.active && ui::hovered(cursor, self.x, self.y, self.w, self.height())
+    }
+}
 
 /// A player's name, with room before it for their head (8 pixels, as in the tab list).
 struct Row {
@@ -97,7 +136,9 @@ struct Row {
     y: f32,
     name: String,
 }
-const ROW: f32 = 12.0;
+const ROW: f32 = 16.0;
+/// A Kick button's height, centred on the row's text.
+const KICK: f32 = 14.0;
 /// The state line's square.
 const DOT: f32 = 5.0;
 
@@ -199,11 +240,11 @@ fn page_with(
             page.frame = Some([left, top, width, y - top]);
             y += 4.0;
         }
-        let half = ((width - 8.0) / 2.0).floor();
+        let third = ((width - 8.0) / 3.0).floor();
         page.buttons.push(Button {
             x: left,
             y,
-            w: half,
+            w: third,
             label: if view.copied {
                 tr("horizon.friends.copied", "Copied")
             } else {
@@ -213,9 +254,17 @@ fn page_with(
             active: view.code.is_some(),
         });
         page.buttons.push(Button {
-            x: left + width - half,
+            x: left + third + 4.0,
             y,
-            w: half,
+            w: third,
+            label: tr("horizon.friends.new_code", "New Code"),
+            action: Action::Renew,
+            active: view.code.is_some(),
+        });
+        page.buttons.push(Button {
+            x: left + width - third,
+            y,
+            w: third,
             label: tr("horizon.friends.stop_sharing", "Stop Sharing"),
             action: Action::Stop,
             active: true,
@@ -237,7 +286,7 @@ fn page_with(
                 1,
             );
             add(&mut page.lines, &here, WHITE, &mut y);
-            y += 2.0;
+            y += 4.0;
             // Two columns; the last cell counts who has no room above the footer.
             let cells = 2 * ((bottom - y) / ROW).max(0.0) as usize;
             fits = cells > 0;
@@ -251,8 +300,20 @@ fn page_with(
                 let x = left + 4.0 + (i % 2) as f32 * (width / 2.0).floor();
                 (x, y + (i / 2) as f32 * ROW)
             };
+            let kick = tr("horizon.friends.kick", "Kick");
+            let kick_w = HudBatch::text_width(atlas, &kick).ceil() + 8.0;
             for (i, guest) in view.guests.iter().take(shown).enumerate() {
                 let (x, y) = cell(i);
+                if let Some(&id) = view.guest_ids.get(i) {
+                    page.buttons.push(Button {
+                        x: x + (width / 2.0).floor() - 8.0 - kick_w,
+                        y: y - 3.0,
+                        w: kick_w,
+                        label: kick.clone(),
+                        action: Action::Kick(id),
+                        active: true,
+                    });
+                }
                 page.rows.push(Row {
                     x,
                     y,
@@ -281,14 +342,60 @@ fn page_with(
             &mut y,
         );
         y += 4.0;
-        add(&mut page.lines, &hint(), grey(), &mut y);
+        // The advice about what is under it, while that keeps its place above the footer.
+        let hint = match view.setup {
+            None if view.shown => tr(
+                "horizon.friends.no_answer",
+                "The world isn't answering, so it can't be shared yet. Go back and open this screen again.",
+            ),
+            _ => hint(),
+        };
+        if y + 10.0 * wrap(&hint, width, atlas).len() as f32 + 8.0 + 44.0 <= bottom {
+            add(&mut page.lines, &hint, grey(), &mut y);
+        }
+        y += 8.0;
+        let ready = view.shown && view.setup.is_some();
+        let setup = view.setup.unwrap_or_default();
+        let mode = MODES[setup.mode.clamp(0, 3) as usize];
+        let commands = if setup.guest_commands() {
+            "options.on"
+        } else {
+            "options.off"
+        };
+        // The world options screen's labels, whose settings these are.
+        for (x, key, value, action, active) in [
+            (
+                cx - 154.0,
+                "options.worldOptions.game_mode",
+                format!("selectWorld.gameMode.{mode}"),
+                Action::Mode,
+                !setup.hardcore,
+            ),
+            (
+                cx + 4.0,
+                "options.worldOptions.guest.command_access",
+                commands.to_owned(),
+                Action::Commands,
+                setup.cheats,
+            ),
+        ] {
+            let args = [Text::translate(key, &[]), Text::translate(&value, &[])];
+            page.buttons.push(Button {
+                x,
+                y,
+                w: 150.0,
+                label: Text::translate("options.generic_value", &args).plain(),
+                action,
+                active: ready && active,
+            });
+        }
         page.buttons.push(Button {
             x: cx - 100.0,
-            y: y + 8.0,
+            y: y + 24.0,
             w: 200.0,
             label: tr("horizon.friends.start_sharing", "Start Sharing"),
             action: Action::Share,
-            active: view.shown,
+            active: ready,
         });
     }
     // Done, beside Troubleshooting when friends on the internet can't reach the host.
@@ -372,7 +479,7 @@ pub fn draw(
         batch.text(atlas, &row.name, row.x + 11.0, row.y, WHITE, true);
     }
     for b in page.buttons {
-        let hover = b.active && ui::hovered(cursor, b.x, b.y, b.w, 20.0);
+        let hover = b.hovered(cursor);
         if matches!(b.action, Action::Done) {
             horizon_client::widgets::declare_action(
                 horizon_client::widgets::Action::Done,
@@ -386,7 +493,7 @@ pub fn draw(
             b.x,
             b.y,
             b.w,
-            20.0,
+            b.height(),
             &label(&b.label),
             b.active,
             hover,
@@ -418,7 +525,7 @@ pub fn click(
     layout(atlas, size, view)
         .1
         .into_iter()
-        .find(|b| b.active && ui::hovered(cursor, b.x, b.y, b.w, 20.0))
+        .find(|b| b.hovered(cursor))
         .map(|b| b.action)
 }
 
@@ -437,9 +544,13 @@ mod tests {
     fn share_then_copy_and_stop() {
         let atlas = atlas();
         let size = (427.0, 240.0);
-        let idle = FriendsView {
+        let unanswered = FriendsView {
             shown: true,
             ..FriendsView::default()
+        };
+        let idle = FriendsView {
+            setup: Some(Setup::default()),
+            ..unanswered.clone()
         };
         let buttons = layout(&atlas, size, &idle).1;
         let share = buttons.iter().find(|b| b.action == Action::Share).unwrap();
@@ -447,6 +558,9 @@ mod tests {
             click(&atlas, size, (share.x + 1.0, share.y + 1.0), &idle),
             Some(Action::Share)
         );
+        for b in layout(&atlas, size, &unanswered).1 {
+            assert_eq!(b.active, b.action == Action::Done, "nothing to go by");
+        }
         let sharing = FriendsView {
             shown: true,
             sharing: true,
@@ -462,7 +576,13 @@ mod tests {
             ..sharing
         };
         let buttons = layout(&atlas, size, &with_code).1;
-        for action in [Action::Copy, Action::Stop, Action::Help, Action::Done] {
+        for action in [
+            Action::Copy,
+            Action::Renew,
+            Action::Stop,
+            Action::Help,
+            Action::Done,
+        ] {
             let b = buttons.iter().find(|b| b.action == action).unwrap();
             assert_eq!(
                 click(&atlas, size, (b.x + 1.0, b.y + 1.0), &with_code),
@@ -506,6 +626,7 @@ mod tests {
                         status: status.to_owned(),
                         notice: notice.cloned(),
                         guests: (0..guests).map(|i| format!("Player{i}")).collect(),
+                        guest_ids: (0..guests as u128).collect(),
                         ..FriendsView::default()
                     };
                     let plain = page(&atlas, size, &view);
@@ -518,7 +639,7 @@ mod tests {
                             assert!(HudBatch::text_width(&atlas, line) <= size.0);
                         }
                         for b in &page.buttons {
-                            assert!(b.action == Action::Done || b.y + 20.0 <= bottom);
+                            assert!(b.action == Action::Done || b.y + b.height() <= bottom + 3.0);
                         }
                         assert!(page.rows.iter().all(|r| r.y + 8.0 <= bottom));
                         let counted: usize = page.rows[page.listed..]
@@ -526,12 +647,53 @@ mod tests {
                             .map(|r| r.name[1..].parse::<usize>().unwrap())
                             .sum();
                         assert_eq!(page.listed + counted, guests, "{size:?} {status:?}");
+                        // Each one listed can be sent away, by their own button.
+                        let kicks = page.buttons.iter().filter_map(|b| match b.action {
+                            Action::Kick(id) => Some((id, (b.x + 1.0, b.y + 1.0))),
+                            _ => None,
+                        });
+                        let kicks: Vec<_> = kicks.collect();
+                        assert_eq!(kicks.len(), page.listed);
+                        for (i, (id, _)) in kicks.iter().enumerate() {
+                            assert_eq!(*id, i as u128);
+                        }
                     }
-                    if guests <= 7 && status.is_empty() {
-                        assert_eq!(plain.listed, guests, "a full world fits: {size:?}");
+                    for b in plain.buttons.iter().filter(|b| b.active) {
+                        let at = (b.x + 1.0, b.y + 1.0);
+                        assert_eq!(click(&atlas, size, at, &view), Some(b.action));
+                    }
+                    if guests <= 4 && status.is_empty() {
+                        assert_eq!(plain.listed, guests, "a few friends fit: {size:?}");
                     }
                 }
             }
+        }
+    }
+
+    /// Hardcore keeps its mode, and commands need a world that allows them.
+    #[test]
+    fn the_settings_follow_the_world() {
+        let atlas = atlas();
+        for (hardcore, cheats) in [(false, true), (true, false)] {
+            let setup = Setup {
+                hardcore,
+                commands: true,
+                cheats,
+                ..Setup::default()
+            };
+            assert_eq!(setup.guest_commands(), cheats);
+            let view = FriendsView {
+                shown: true,
+                setup: Some(setup),
+                ..FriendsView::default()
+            };
+            let buttons = layout(&atlas, (320.0, 240.0), &view).1;
+            let active = |action| buttons.iter().find(|b| b.action == action).unwrap().active;
+            assert_eq!(active(Action::Mode), !hardcore);
+            assert_eq!(active(Action::Commands), cheats);
+            assert!(active(Action::Share));
+            let mut above = buttons.iter().filter(|b| b.action != Action::Done);
+            assert!(above.all(|b| b.y + 20.0 <= 240.0 - 33.0));
         }
     }
 }
