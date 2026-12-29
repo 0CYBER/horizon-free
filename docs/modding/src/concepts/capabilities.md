@@ -14,6 +14,7 @@ r.block_entity_capability(&ITEMS, &pipe, |_, at| {
 Here, `PipeItems` is your implementation of `ResourceHandler<ItemResource>`. Its `BlockSide` context
 contains the level, position and requested side. Return `None` to let another provider answer.
 This registration corresponds to NeoForge's `RegisterCapabilitiesEvent`.
+For blocks that transmit rotation, see [Connect machines with a shaft](../how-to/world/kinetic-networks.md).
 
 ## Register and look up providers
 
