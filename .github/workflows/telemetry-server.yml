@@ -1,18 +1,31 @@
 name: telemetry-server
-# The ingest server is its own workspace (crates/horizon-telemetry-server), so the checks job doesn't build
-# it: this one does, when it or the crate it shares with the launcher and the game changes.
+# This service has its own Cargo.lock. Cover its local dependencies on both pushes and pull requests.
 on:
   push:
     branches: [main]
-    paths:
-      - 'crates/horizon-telemetry/**'
-      - 'crates/horizon-telemetry-server/**'
+    paths: &service-paths
       - '.github/workflows/telemetry-server.yml'
+      - 'Cargo.toml'
+      - 'crates/horizon-addresses/**'
+      - 'crates/horizon-assets/**'
+      - 'crates/horizon-bench/**'
+      - 'crates/horizon-core/**'
+      - 'crates/horizon-guest-stack/**'
+      - 'crates/horizon-hooks/**'
+      - 'crates/horizon-mod-api-macros/**'
+      - 'crates/horizon-mod-runtime/**'
+      - 'crates/horizon-perf-format/**'
+      - 'crates/horizon-platform/**'
+      - 'crates/horizon-protocol/**'
+      - 'crates/horizon-simd/**'
+      - 'crates/horizon-system/**'
+      - 'crates/horizon-telemetry-server/**'
+      - 'crates/horizon-telemetry/**'
+      - 'crates/horizon-threads/**'
+      - 'crates/horizon-world/**'
+      - 'third_party/libmimalloc-sys/**'
   pull_request:
-    paths:
-      - 'crates/horizon-telemetry/**'
-      - 'crates/horizon-telemetry-server/**'
-      - '.github/workflows/telemetry-server.yml'
+    paths: *service-paths
 permissions:
   contents: read
 concurrency:

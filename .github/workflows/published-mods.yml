@@ -3,13 +3,16 @@ name: published-mods
 # fails when one that compiled before the change doesn't now, naming the mod and the call. verify's mod API part compares
 # the two APIs' surfaces, where a change with a note passes: this shows what it does to real mods. It is not part of
 # `verify`, so a break that is meant can still merge. Mods broken before the change never fail it.
-# The compile step runs only for crates native mods compile. The mods and the crates they need are other people's code,
-# and those crates' build scripts and macros run: nothing they could have written is kept. Its cache holds the
-# downloaded mods, is saved before anything compiles and is checked by hash again when it is read. The compile step
-# runs last, with none of the job's environment, and the job has no secrets.
+# Compile when a native mod dependency or a source read by the API generator changes.
+# The mods and their dependencies run third-party build scripts and macros. Discard everything they write.
+# Cache downloaded mods before compiling and verify their hashes on read. The compile step runs last,
+# with none of the job's environment, and the job has no secrets.
 on:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/layering/mod_vocab_state.json'
       - 'crates/**'
       - 'tools/ci/patch_impact.py'
       - 'tools/ci/mod_impact.py'
@@ -19,17 +22,53 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'tools/layering/mod_vocab_state.json'
       - 'tools/ci/patch_impact.py'
       - 'crates/horizon-platform/examples/patch_impact.rs'
       - 'crates/horizon-core/**'
       - 'crates/horizon-mod-api/**'
       - 'crates/horizon-mod-api-gen/**'
       - 'crates/horizon-mod-source/**'
+      - 'crates/horizon-mod-surface/**'
+      - 'crates/horizon-simd/**'
       - 'crates/horizon-game-discovery/**'
       - 'crates/horizon-mod-api-macros/**'
       - 'crates/horizon-mod-runtime/**'
       - 'crates/horizon-mod-vocab/**'
+      # The API generator also reads native_hooks and the modules that define free-function hooks.
+      # Keep these paths in sync with the compile scope below.
+      - 'crates/horizon-client-render/src/gfx/stars.rs'
+      - 'crates/horizon-client-render/src/mod_block_state_models.rs'
+      - 'crates/horizon-client-render/src/mod_model_loaders.rs'
+      - 'crates/horizon-client-render/src/mod_sprite_sources.rs'
+      - 'crates/horizon-client-render/src/models/catalog/baking_result.rs'
+      - 'crates/horizon-client-render/src/particles/hooks.rs'
+      - 'crates/horizon-client-render/src/sound_engine/hooks.rs'
+      - 'crates/horizon-client/src/block_sounds.rs'
+      - 'crates/horizon-client/src/breathing.rs'
+      - 'crates/horizon-client/src/crafting/mod_kinds.rs'
+      - 'crates/horizon-client/src/crafting/native_hooks.rs'
+      - 'crates/horizon-client/src/game/native_hooks/**'
+      - 'crates/horizon-client/src/hunger.rs'
+      - 'crates/horizon-client/src/lan/conn.rs'
+      - 'crates/horizon-client/src/lan/guest.rs'
+      - 'crates/horizon-client/src/lan/hub.rs'
+      - 'crates/horizon-client/src/lan/menu.rs'
+      - 'crates/horizon-client/src/landing.rs'
+      - 'crates/horizon-client/src/menu.rs'
+      - 'crates/horizon-client/src/menu/container_items.rs'
+      - 'crates/horizon-client/src/menu/max_stack.rs'
+      - 'crates/horizon-client/src/mobs/enderman.rs'
+      - 'crates/horizon-client/src/mobs/render.rs'
+      - 'crates/horizon-client/src/motion.rs'
+      - 'crates/horizon-client/src/motion/ladder.rs'
+      - 'crates/horizon-client/src/motion/surface.rs'
+      - 'crates/horizon-client/src/move_gate.rs'
+      - 'crates/horizon-client/src/stations.rs'
+      - 'crates/horizon-world/src/item_defaults.rs'
+      - 'crates/horizon-world/src/loot.rs'
       - 'tools/ci/published*mods.*'
       - '.github/workflows/published-mods.yml'
 permissions:
@@ -55,8 +94,18 @@ jobs:
         run: |
           # A multi-commit push can put BASE outside this shallow checkout.
           # A missing base runs the compile, just like a matching change.
-          if ! git diff --quiet "$BASE" HEAD -- Cargo.lock \
-            crates/horizon-{core,mod-api,mod-api-gen,mod-api-macros,mod-runtime,mod-vocab} \
+          if ! git diff --quiet "$BASE" HEAD -- Cargo.toml Cargo.lock tools/layering/mod_vocab_state.json \
+            crates/horizon-{core,game-discovery,mod-api,mod-api-gen,mod-api-macros,mod-runtime,mod-source,mod-surface,mod-vocab,simd} \
+            crates/horizon-client/src/game/native_hooks \
+            crates/horizon-client/src/{block_sounds,breathing,hunger,landing,menu,motion,move_gate,stations}.rs \
+            crates/horizon-client/src/crafting/{mod_kinds,native_hooks}.rs \
+            crates/horizon-client/src/lan/{conn,guest,hub,menu}.rs \
+            crates/horizon-client/src/menu/{container_items,max_stack}.rs \
+            crates/horizon-client/src/mobs/{enderman,render}.rs \
+            crates/horizon-client/src/motion/{ladder,surface}.rs \
+            crates/horizon-client-render/src/{gfx/stars,models/catalog/baking_result,particles/hooks,sound_engine/hooks}.rs \
+            crates/horizon-client-render/src/{mod_block_state_models,mod_model_loaders,mod_sprite_sources}.rs \
+            crates/horizon-world/src/{item_defaults,loot}.rs \
             'tools/ci/published*mods.*' .github/workflows/published-mods.yml; then
             echo "compile=true" >> "$GITHUB_OUTPUT"
           fi
@@ -109,7 +158,7 @@ jobs:
       - id: snapshot
         if: github.event_name == 'push' || steps.scope.outputs.compare
         env:
-          INDEXER: ${{ hashFiles('Cargo.lock', 'crates/horizon-core/src/version.rs', 'crates/horizon-mod-api-gen/**', 'crates/horizon-mod-source/**', 'crates/horizon-game-discovery/**', 'crates/horizon-platform/examples/patch_impact.rs', 'tools/ci/patch_impact.py') }}
+          INDEXER: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/horizon-mod-surface/**', 'crates/horizon-core/src/version.rs', 'crates/horizon-mod-api-gen/**', 'crates/horizon-mod-source/**', 'crates/horizon-game-discovery/**', 'crates/horizon-platform/examples/patch_impact.rs', 'tools/ci/patch_impact.py') }}
         run: |
           echo "prefix=patch-impact-$INDEXER-" >> "$GITHUB_OUTPUT"
           echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
