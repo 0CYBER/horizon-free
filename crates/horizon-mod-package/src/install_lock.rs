@@ -64,7 +64,10 @@ impl Drop for HomeLockGuard {
         if let Some(state) = locks.get_mut(&self.path) {
             state.count -= 1;
             if state.count == 0 {
-                locks.remove(&self.path);
+                // A child started meanwhile can hold a copy of the file: unlock, not only close.
+                if let Some(file) = locks.remove(&self.path).and_then(|state| state.file) {
+                    let _ = file.unlock();
+                }
                 reg.condvar.notify_all();
             }
         }
