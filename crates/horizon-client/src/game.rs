@@ -978,7 +978,7 @@ pub struct PackResources {
     polytone_post: Option<Arc<horizon_client::polytone_post::PolytonePost>>,
     /// The packs' Polytone custom colours (`polytone/colors.json`).
     polytone_colors: Arc<horizon_client::pack_palette::PackColors>,
-    /// Whether any active local or server resource pack overrides or filters leaf assets.
+    /// Whether any active local or server resource pack prevents leaf culling.
     pub(crate) packs_override_leaves: bool,
 }
 

@@ -272,7 +272,7 @@ pub struct Settings {
     /// The name of the Horizon shader pack the renderer has loaded, from its manifest (set by
     /// the game, not saved): `shader_packs` holds no titles until its page was opened.
     pub running_pack: Option<String>,
-    /// Whether the currently loaded resource packs override or filter leaf assets (set by the
+    /// Whether the currently loaded resource packs prevent leaf culling (set by the
     /// game on pack load/reload, not saved). `None` falls back to `!horizon.vanilla_models(...)`.
     pub packs_override_leaves: Option<bool>,
 }

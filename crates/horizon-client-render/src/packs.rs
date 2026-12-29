@@ -1088,7 +1088,7 @@ fn resolve(packs: &[Pack]) -> io::Result<ResolvedPacks> {
 }
 
 /// [`resolve`] over pack layers already opened. With `leaf_overrides`, the
-/// same listing also answers whether a pack overrides leaves
+/// same listing also answers whether a pack prevents leaf culling
 /// ([`packs_override_leaves`]), so a caller asking both opens and lists each
 /// pack once instead of twice.
 fn resolve_opened(
@@ -1204,7 +1204,7 @@ pub fn resources(
     ))
 }
 
-/// [`resources`] and whether any active pack overrides or filters leaf assets
+/// [`resources`] and whether any active pack prevents leaf culling
 /// ([`packs_override_leaves`]): both from one open and listing of each pack
 /// layer, where a caller asking for the two separately did it twice.
 pub fn resources_with_leaf_overrides(

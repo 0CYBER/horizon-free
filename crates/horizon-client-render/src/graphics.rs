@@ -989,9 +989,9 @@ impl Graphics {
             .chain(server_packs)
             .all(|id| id == "vanilla")
     }
-    /// The leaf culling the mesher may apply. Any active resource pack that
-    /// overrides or filters leaf assets (or could not be inspected) falls back
-    /// to `Off`, which draws exactly vanilla's leaves.
+    /// The leaf culling the mesher may apply. A pack that changes leaf
+    /// geometry or fails inspection forces `Off`. Texture swaps alone keep
+    /// the player's choice.
     pub fn leaf_culling_effective(&self, packs_override_leaves: bool) -> LeafCullingMode {
         if packs_override_leaves {
             LeafCullingMode::Off

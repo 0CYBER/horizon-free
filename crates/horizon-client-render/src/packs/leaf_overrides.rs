@@ -1,6 +1,6 @@
-//! Inspects active resource packs to determine whether any of them override or
-//! filter leaf blockstates, models, or textures (or apply CTM rules to leaves).
-//! Used to keep leaf culling enabled for packs that never touch leaves.
+//! Check whether active resource packs prevent leaf culling. Replacing a
+//! vanilla leaf sprite or its metadata changes the view through the leaves
+//! but keeps the faces the mesher works with.
 
 use super::{Filter, Pack, Source, pack_files};
 use std::{
@@ -26,7 +26,7 @@ const VANILLA_LEAF_BLOCKS: &[&str] = &[
     "yellow_poplar_leaves",
 ];
 
-/// Whether any active resource pack overrides leaf blockstates, models, or textures,
+/// Whether any active resource pack overrides leaf blockstates, models or unknown leaf assets,
 /// filters leaf assets out via `pack.mcmeta`, has CTM rules targeting leaves, or
 /// cannot be opened/listed (fail-safe to `true`).
 pub fn packs_override_leaves(packs: &[Pack]) -> bool {
@@ -65,7 +65,7 @@ pub fn pack_header_overrides_leaves(pack: &Pack) -> bool {
 }
 
 /// Whether one pack's listed files override leaves: a leaf blockstate, model,
-/// texture or `.mcmeta`, or a CTM rule that targets them (or cannot be read).
+/// unknown leaf texture, or a CTM rule that targets them (or cannot be read).
 /// `files` are resource names with the source and name that supply each.
 pub fn listed_files_override_leaves<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a crate::resource_source::ResourceSource, &'a str)>,
@@ -170,6 +170,12 @@ fn is_leaf_asset_path(path: &str) -> bool {
         sub.strip_suffix(".json").unwrap_or(sub)
     } else if let Some(sub) = rel.strip_prefix("textures/block/") {
         let stem = sub.strip_suffix(".mcmeta").unwrap_or(sub);
+        if let Some(sprite) = stem.strip_suffix(".png")
+            && namespace == "minecraft"
+            && VANILLA_LEAF_BLOCKS.contains(&sprite)
+        {
+            return false;
+        }
         stem.strip_suffix(".png").unwrap_or(stem)
     } else {
         return false;
@@ -352,15 +358,32 @@ mod tests {
             mcmeta,
             &[("assets/minecraft/models/block/leaves.json", b"{}")],
         );
-        assert!(packs_override_leaves(&[leaf_model]));
+        assert!(packs_override_leaves(std::slice::from_ref(&leaf_model)));
 
-        // 5. Leaf texture override disables leaf culling.
+        // 5. Vanilla sprites and their metadata leave the leaf model intact.
         let leaf_tex = write_pack_dir(
             "leaf_tex",
             mcmeta,
-            &[("assets/minecraft/textures/block/cherry_leaves.png", b"x")],
+            &[
+                ("assets/minecraft/textures/block/cherry_leaves.png", b"x"),
+                (
+                    "assets/minecraft/textures/block/oak_leaves.png.mcmeta",
+                    b"{}",
+                ),
+            ],
         );
-        assert!(packs_override_leaves(&[bamboo, leaf_tex]));
+        let zip = write_zip(
+            "textures.zip",
+            mcmeta,
+            &[(
+                "assets/minecraft/textures/block/red_poplar_leaves.png",
+                b"x",
+            )],
+        );
+        let mut stack = vec![bamboo, leaf_tex, server_pack(1, &zip).unwrap()];
+        assert!(!packs_override_leaves(&stack));
+        stack.push(leaf_model);
+        assert!(packs_override_leaves(&stack));
 
         let custom = write_pack_dir(
             "custom",

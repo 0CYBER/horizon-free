@@ -211,12 +211,12 @@ impl ResourceRoot {
             packs_override_leaves: self.0.packs_override_leaves,
         }))
     }
-    /// Record whether any active resource pack in this root overrides or filters leaf assets.
+    /// Record whether any active resource pack in this root prevents leaf culling.
     pub fn with_packs_override_leaves(mut self, overrides: bool) -> Self {
         Arc::make_mut(&mut self.0).packs_override_leaves = overrides;
         self
     }
-    /// Whether any active resource pack in this root overrides or filters leaf assets.
+    /// Whether any active resource pack in this root prevents leaf culling.
     pub fn packs_override_leaves(&self) -> bool {
         self.0.packs_override_leaves
     }
