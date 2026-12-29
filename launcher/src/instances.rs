@@ -1230,7 +1230,7 @@ fn launch_instances() -> Result<Vec<Instance>, String> {
 
 /// Whether two display names are the same ignoring case, with Unicode
 /// folding (as the lists sort them): `CAFÉ` matches `café`.
-fn folded_name_eq(a: &str, b: &str) -> bool {
+pub fn folded_name_eq(a: &str, b: &str) -> bool {
     a.chars()
         .flat_map(char::to_lowercase)
         .eq(b.chars().flat_map(char::to_lowercase))

@@ -91,7 +91,7 @@ impl JavaChoice {
 /// `base`, or "base 2", "base 3"… when an instance already has it (names ignore case, as
 /// `instances::create` does).
 fn free_name(base: String, taken: &[&str]) -> String {
-    let free = |n: &String| !taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+    let free = |n: &String| !taken.iter().any(|t| instances::folded_name_eq(t, n));
     if free(&base) {
         return base;
     }
@@ -580,6 +580,15 @@ mod tests {
         assert_eq!(
             free_name("My Horizon".into(), &["my horizon", "My Horizon 2"]),
             "My Horizon 3"
+        );
+        assert_eq!(
+            free_name("Мой Horizon".into(), &["мой Horizon"]),
+            "Мой Horizon 2"
+        );
+        // Taken names include the removed instance's reserved name as well.
+        assert_eq!(
+            free_name("Мой Horizon".into(), &["мой Horizon", "МОЙ HORIZON 2"]),
+            "Мой Horizon 3"
         );
     }
 }
