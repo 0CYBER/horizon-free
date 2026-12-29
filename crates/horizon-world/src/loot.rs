@@ -1334,12 +1334,17 @@ fn nbt_path_get(root: &Tag, segs: &[PathSeg]) -> Vec<Tag> {
 /// `NbtPath.getOrCreate`/`set` walking: intermediate compounds and lists
 /// are created as the segments demand, a filter with no match gains an
 /// empty compound element, and `leaf` runs at every selected location.
-/// Returns whether the leaf applied at any selected location. An existing
+/// Returns whether the leaf applied or APPEND created a list parent. An existing
 /// value of the wrong type is never coerced here (a freshly created
 /// `End` placeholder may become the compound or list the next segment
 /// needs); a segment that cannot be reached makes the walk fail without
 /// having committed the leaf, and the caller restores its snapshot.
-fn nbt_path_edit(node: &mut Tag, segs: &[PathSeg], leaf: &mut dyn FnMut(&mut Tag) -> bool) -> bool {
+fn nbt_path_edit(
+    node: &mut Tag,
+    segs: &[PathSeg],
+    append: bool,
+    leaf: &mut dyn FnMut(&mut Tag) -> bool,
+) -> bool {
     match segs.first() {
         None => leaf(node),
         Some(PathSeg::Key(key)) => {
@@ -1350,11 +1355,16 @@ fn nbt_path_edit(node: &mut Tag, segs: &[PathSeg], leaf: &mut dyn FnMut(&mut Tag
                 return false;
             };
             let child = map.entry(key.as_str().into()).or_insert(Tag::End);
-            nbt_path_edit(child, &segs[1..], leaf)
+            nbt_path_edit(child, &segs[1..], append, leaf)
         }
         Some(PathSeg::Index(index)) => {
             if matches!(node, Tag::End) {
                 *node = Tag::List(Vec::new());
+                // APPEND calls NbtPath.getOrCreate. The parent list is
+                // created even though IndexedElementNode finds no element.
+                if append {
+                    return true;
+                }
             }
             let Tag::List(values) = node else {
                 return false;
@@ -1368,20 +1378,28 @@ fn nbt_path_edit(node: &mut Tag, segs: &[PathSeg], leaf: &mut dyn FnMut(&mut Tag
                 return false;
             }
             let at = at as usize;
-            if at == values.len() {
+            if !append && at == values.len() {
                 values.push(Tag::End);
-            } else if at > values.len() {
-                return false;
             }
-            nbt_path_edit(&mut values[at], &segs[1..], leaf)
+            values
+                .get_mut(at)
+                .is_some_and(|child| nbt_path_edit(child, &segs[1..], append, leaf))
         }
         Some(PathSeg::AllElements) => {
+            if append && matches!(node, Tag::End) {
+                *node = Tag::List(Vec::new());
+            }
             let Tag::List(values) = node else {
                 return false;
             };
+            // AllElementsNode.getOrCreateTag supplies one child for an
+            // empty list. The next node (or APPEND itself) chooses its type.
+            if append && values.is_empty() {
+                values.push(Tag::End);
+            }
             let mut applied = false;
             for value in values.iter_mut() {
-                applied |= nbt_path_edit(value, &segs[1..], leaf);
+                applied |= nbt_path_edit(value, &segs[1..], append, leaf);
             }
             applied
         }
@@ -1408,7 +1426,7 @@ fn nbt_path_edit(node: &mut Tag, segs: &[PathSeg], leaf: &mut dyn FnMut(&mut Tag
             }
             let mut applied = false;
             for at in matched {
-                applied |= nbt_path_edit(&mut values[at], &segs[1..], leaf);
+                applied |= nbt_path_edit(&mut values[at], &segs[1..], append, leaf);
             }
             applied
         }
@@ -1462,19 +1480,18 @@ pub fn apply_copy_ops(target: &mut horizon_core::nbt::Compound, source: &Tag, op
             continue;
         }
         let segs = parse_nbt_path(op["target"].as_str().unwrap_or(""));
-        // One operation commits whole or not at all: a target that cannot
-        // be reached, or that exists with a type the operation cannot use,
-        // leaves the destination as it was.
+        // Roll back a refused edit. APPEND can create a list parent even
+        // when an index selects no element in it.
         let before = root.clone();
         let applied = match op["op"].as_str().unwrap_or("") {
             "replace" => {
                 let value = found.last().cloned().unwrap_or(Tag::End);
-                nbt_path_edit(&mut root, &segs, &mut |node| {
+                nbt_path_edit(&mut root, &segs, false, &mut |node| {
                     *node = value.clone();
                     true
                 })
             }
-            "append" => nbt_path_edit(&mut root, &segs, &mut |node| {
+            "append" => nbt_path_edit(&mut root, &segs, true, &mut |node| {
                 if matches!(node, Tag::End) {
                     *node = Tag::List(Vec::new());
                 }
@@ -1484,7 +1501,7 @@ pub fn apply_copy_ops(target: &mut horizon_core::nbt::Compound, source: &Tag, op
                 values.extend_from_slice(&found);
                 true
             }),
-            "merge" => nbt_path_edit(&mut root, &segs, &mut |node| {
+            "merge" => nbt_path_edit(&mut root, &segs, false, &mut |node| {
                 if matches!(node, Tag::End) {
                     *node = Tag::Compound(Default::default());
                 }
@@ -6047,6 +6064,22 @@ mod native_kinds_tests {
                 None => 0,
             });
             assert_eq!(count, 13, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn append_to_an_empty_wildcard_creates_one_destination_list() {
+        let source = Tag::compound([("n", Tag::Int(2))]);
+        let ops = serde_json::json!([{"op":"append", "source":"n", "target":"a[]"}]);
+        for start in ["{}", "{a:[]}"] {
+            let Tag::Compound(mut target) = horizon_core::nbt::parse_snbt(start).unwrap().0 else {
+                unreachable!()
+            };
+            apply_copy_ops(&mut target, &source, &ops);
+            assert!(matches!(
+                target.get(&"a".into()),
+                Some(Tag::List(entries)) if matches!(entries.as_slice(), [Tag::List(_)])
+            ));
         }
     }
 

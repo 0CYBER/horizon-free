@@ -256,6 +256,14 @@ def loot_tables():
               for i, (_, name, functions) in enumerate(CASES)}
     for color, name, functions in BLOCKS:
         tables[f'minecraft:blocks/{color}_wool'] = table('block', name, functions, f'parity:{color}')
+    # APPEND's [] creates one child in an empty list. An index at the end
+    # never grows a list, even when getOrCreate just created its parent.
+    tables['minecraft:blocks/dropper'] = table('block', 'stick', [
+        data('{empty:[],full:[[7]],each:[{},{}],last:[{},{}]}'),
+        fn('copy_custom_data', source={'type': 'minecraft:context', 'target': 'block_entity'},
+           ops=[{'source': 'x', 'target': path, 'op': 'append'} for path in (
+               'empty[].tail[0]', 'fresh[][0]', 'missing[0]', 'full[1]', 'each[].b[0]', 'last[-1].b[0]')]),
+    ], 'parity:append_targets')
     for mob, (name, listed) in MOB_DROPS.items():
         tables[f'minecraft:entities/{mob}'] = table(
             'entity', name, fn('copy_components', source='this', **listed), f'parity:{mob}')
@@ -346,6 +354,11 @@ def program():
         cmd('/damage @e[tag=lf_stand,limit=1] 1 explosion', f'{label}: break', admission=False)
         cmd(f'/data get entity {drops} Item', f'{label}: drop', admission=False)
         cmd(f'/kill {drops}', f'{label}: clear', admission=False)
+    drops = '@e[type=item,x=9,y=223,z=1,distance=..3,nbt={Item:{id:"minecraft:stick"}},limit=1]'
+    cmd('/setblock 9 223 1 dropper', 'append targets: place', 1)
+    cmd('/setblock 9 223 1 air destroy', 'append targets: break', 1)
+    cmd(f'/data get entity {drops} Item', 'append targets: drop', 3)
+    cmd(f'/kill {drops}', 'append targets: clear', 1)
     cmd('/forceload remove 0 0 15 31', 'cleanup-force', 2)
     return ops
 
