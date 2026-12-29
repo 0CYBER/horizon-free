@@ -3084,6 +3084,20 @@ fn pregen_closes_the_region_files_it_is_past() {
     }
 }
 
+#[test]
+fn the_last_idle_pass_closes_a_region_written_during_unload() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = super::SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    let entity = Tag::compound([("x", Tag::Int(7))]);
+    save.save_entities_later(vec![((0, 0), vec![entity.clone()])])
+        .unwrap();
+    save.flush().unwrap();
+    assert_eq!(save.entity_regions.lock().unwrap().open(), 1);
+    save.close_idle_regions();
+    assert_eq!(save.entity_regions.lock().unwrap().open(), 0);
+    assert_eq!(save.load_entities(0, 0), vec![entity]);
+}
+
 /// A region with an old `.mcc` it could not remove stays open: only its handle knows to try again.
 #[test]
 fn a_region_with_an_mcc_left_to_remove_stays_open() {
@@ -3118,6 +3132,8 @@ fn a_region_with_an_mcc_left_to_remove_stays_open() {
         save.close_unused_regions(&|_, _| true);
         assert!(is_open());
     }
+    save.close_idle_regions();
+    assert!(is_open());
     let region = save.regions.lock().unwrap().regions[&(0, 0)].0.clone();
     region.unwrap().lock().unwrap().sync().unwrap();
     assert!(!mcc.exists());

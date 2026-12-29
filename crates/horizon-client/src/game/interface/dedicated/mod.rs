@@ -3566,7 +3566,12 @@ impl Game<'_> {
     /// and the starts of every chunk players had visited since the start stayed otherwise.
     /// While players are on or a `/pregen` task is left, the threads give back what their heaps
     /// hold free every [`RELEASE_WHILE_BUSY`].
-    fn give_memory_back_when_empty(&self, state: &mut ServerState, players: usize, now: Instant) {
+    fn give_memory_back_when_empty(
+        &mut self,
+        state: &mut ServerState,
+        players: usize,
+        now: Instant,
+    ) {
         let busy = players > 0 || self.pregen_level().is_some();
         if !empty_pass_due(&mut state.empty_since, &mut state.given_back, busy, now) {
             if busy && now.duration_since(state.released_at) >= RELEASE_WHILE_BUSY {
@@ -3581,6 +3586,16 @@ impl Game<'_> {
             host.hub.encoder.forget_cache();
         }
         if state.given_back == GIVE_BACK_AFTER.len() {
+            // Unloading can still write regions after the first pass. Their open files
+            // keep the headers in memory even after the last column goes.
+            for save in self.level_saves() {
+                save.close_idle_regions();
+            }
+            // The tracker reuses each entity's metadata and equipment from tick to tick.
+            // After the last guest leaves, even a small crowd can leave megabytes behind.
+            if let Some(host) = &mut self.lan {
+                host.states.shrink_to_fit();
+            }
             self.streaming.forget_kept_starts();
             for streaming in self.levels.parked_streamings() {
                 streaming.forget_kept_starts();

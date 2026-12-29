@@ -3001,16 +3001,18 @@ impl RegionFiles {
             .as_ref()
             .is_some_and(|r| r.try_lock().is_ok_and(|r| r.needs_sync()))
     }
-    /// Close the regions with a chunk in their last row that `which` names and
-    /// that were not asked for since the last call. One with a sync to finish
-    /// stays, for its next write to try again.
-    fn close_unused(&mut self, which: &dyn Fn(i32, i32) -> bool) {
+    /// Only `/pregen` keeps recently used files for the next strip.
+    /// A file with a sync to finish stays open so its next write can retry.
+    fn close_unused(&mut self, past: Option<&dyn Fn(i32, i32) -> bool>) {
         let before = std::mem::replace(&mut self.closed_at, self.clock);
         self.regions.retain(|&(x, z), region| {
-            let used = region.1;
-            let (x0, last_row) = (x << 5, (z << 5) + 31);
-            let named = || (x0..x0 + 32).any(|x| which(x, last_row));
-            used > before || !named() || !Self::closable(region) || Self::unfinished(region)
+            if let Some(past) = past {
+                let (x0, last_row) = (x << 5, (z << 5) + 31);
+                if region.1 > before || !(x0..x0 + 32).any(|x| past(x, last_row)) {
+                    return true;
+                }
+            }
+            !Self::closable(region) || Self::unfinished(region)
         });
     }
     /// Close the least recently used regions until there is room for one
@@ -4204,14 +4206,20 @@ fn is_portal_ticket(ticket: &Tag) -> bool {
     matches!(ticket.get("type"), Some(Tag::String(t)) if *t == JavaString::from("minecraft:portal"))
 }
 impl SaveDir {
-    /// Close the region files `/pregen` is past: those with a chunk in their
-    /// last row that `which` names, and that nothing asked for since the last
-    /// call. Each open one keeps its header in memory, and opens again when
-    /// asked for.
+    /// Close region files unused since the previous sweep that `/pregen`
+    /// is past. A region is past when `which` names a chunk in its last row.
     pub fn close_unused_regions(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.sweep_regions(Some(which));
+    }
+    /// The empty server's final pass closes even recently used region files,
+    /// leaving open any still held or with a sync to finish.
+    pub fn close_idle_regions(&self) {
+        self.sweep_regions(None);
+    }
+    fn sweep_regions(&self, past: Option<&dyn Fn(i32, i32) -> bool>) {
         for cache in [&self.regions, &self.entity_regions, &self.poi_regions] {
             if let Ok(mut cache) = cache.lock() {
-                cache.close_unused(which);
+                cache.close_unused(past);
             }
         }
     }
