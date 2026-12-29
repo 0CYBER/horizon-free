@@ -187,8 +187,12 @@ jobs:
         with:
           name: windows-signed
           path: signed
-      - name: The architecture asked for
-        run: python tools/check_pe_arch.py "${{ matrix.pe_arch }}" "$EXE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ matrix.pe_arch }}
+          path: unsigned
+      - name: Same architecture and bytes as the build, apart from signing
+        run: python tools/check_pe_arch.py "${{ matrix.pe_arch }}" "$EXE" --signed-from "unsigned/${{ matrix.pe_arch }}/horizon-launcher.exe"
       - name: Signed by the test certificate, and still our launcher
         shell: pwsh
         env:

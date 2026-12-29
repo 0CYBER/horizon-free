@@ -19,10 +19,43 @@ def pe_machine(data):
     return struct.unpack_from("<H", data, pe + 4)[0]
 
 
-def check(path, architecture):
+def check_signed_build(build, signed):
+    """Compare a PE32+ launcher with its signed copy before running it.
+
+    Signing updates CheckSum and the Certificate Table entry and appends the
+    aligned table. Derive all permitted offsets from the unsigned build.
+    https://learn.microsoft.com/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only
+    The PowerShell check separately verifies the signature and its signer.
+    """
+    pe_machine(build)
+    pe = struct.unpack_from("<I", build, 0x3C)[0]
+    optional = pe + 24
+    size = struct.unpack_from("<H", build, pe + 20)[0]
+    if (pe < 64 or size < 152 or optional + size > len(build)
+            or struct.unpack_from("<H", build, optional)[0] != 0x20B
+            or struct.unpack_from("<I", build, optional + 108)[0] < 5):
+        raise ValueError("expected a PE32+ build with a certificate directory")
+    checksum, directory = optional + 64, optional + 144
+    if build[directory:directory + 8] != bytes(8):
+        raise ValueError("build already has a certificate table")
+
+    start, length = struct.unpack_from("<II", signed, directory)
+    padding = -len(build) % 8
+    if (start != len(build) + padding or length < 8 or length % 8 or start + length != len(signed)
+            or signed[len(build):start] != bytes(padding)):
+        raise ValueError("expected an aligned certificate table appended to the build")
+    for begin, end in ((0, checksum), (checksum + 4, directory), (directory + 8, len(build))):
+        if memoryview(build)[begin:end] != memoryview(signed)[begin:end]:
+            raise ValueError("signed executable differs from the unsigned build")
+
+
+def check(path, architecture, signed_from=None):
     expected = MACHINES[architecture]
     try:
-        actual = pe_machine(Path(path).read_bytes())
+        data = Path(path).read_bytes()
+        actual = pe_machine(data)
+        if signed_from is not None:
+            check_signed_build(Path(signed_from).read_bytes(), data)
     except (OSError, ValueError, struct.error) as error:
         print(f"{path}: {error}", file=sys.stderr)
         return False
@@ -37,8 +70,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("architecture", choices=MACHINES)
     parser.add_argument("binaries", nargs="+")
+    parser.add_argument("--signed-from", metavar="BUILD", help="also compare with the unsigned PE32+ build")
     args = parser.parse_args()
-    sys.exit(0 if all(check(path, args.architecture) for path in args.binaries) else 1)
+    sys.exit(0 if all(check(path, args.architecture, args.signed_from) for path in args.binaries) else 1)
 
 
 if __name__ == "__main__":
