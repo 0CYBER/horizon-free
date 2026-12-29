@@ -1632,34 +1632,12 @@ impl Game<'_> {
         );
         true
     }
-    /// `ContainerEntity.interactWithContainerVehicle` (`AbstractChestBoat`):
-    /// the chest's 27 slots go under a placeholder key that the menu edits; a
-    /// server hands them to the player as a `ChestMenu` (`as_guest` ->
-    /// `lan_open_container`). `AbstractChestBoat.interact` fires
-    /// `CONTAINER_OPEN` and angers the piglins that see it.
+    /// Secondary use and the inventory key while riding request the same chest menu.
     pub(super) fn open_chest_boat_container(&mut self, i: usize) {
-        let b = &self.boats[i];
-        let key = (i32::MAX - 15, super::minecarts::CART_KEY_Y, b.id as i32);
-        let at = [b.position.x, b.position.y, b.position.z];
-        let items = b.items.clone();
-        // `startOpen` shares one container, it does not reset it: a stand-in
-        // another player's menu is still editing over stays as it is.
-        if !self.world.block_entities.contains_key(&key) {
-            self.world
-                .block_entities
-                .insert(key, horizon_client::containers::BlockEntity::Chest(items));
-        }
-        self.container = Some(key);
-        self.set_screen(super::Screen::Inventory);
-        self.capture(false);
-        self.right = false;
-        let ctx = self.player_context(None);
-        self.post_game_event("minecraft:container_open", at, ctx);
-        self.anger_piglins(true);
+        self.open_vehicle_container(self.boats[i].id);
     }
-    /// `AbstractChestBoat.openCustomInventoryScreen` (`HasCustomInventoryScreen`),
-    /// the inventory key while riding a chest boat: its chest opens, not the
-    /// player's inventory.
+    /// `AbstractChestBoat.openCustomInventoryScreen`: route the rider's inventory
+    /// key to vehicle admission. The key is handled even if the menu is refused.
     pub(super) fn open_ridden_chest_boat(&mut self) -> bool {
         let Some(id) = self.riding else {
             return false;
@@ -1787,9 +1765,10 @@ impl Game<'_> {
             .is_some_and(|tag| horizon_client::save::PendingContainerLoot::from_tag(tag).is_some())
     }
 
-    /// Existing boat access routes all use the shared unpack operation.
+    /// `AbstractChestBoat.unpackLootTable`: forward the boat and optional opener
+    /// to the shared loot roll.
     pub(super) fn unpack_boat_loot(&mut self, i: usize, player: bool) {
-        let player = player.then(|| self.native_acting_player()).flatten();
+        let player = player.then(|| self.breaking_player()).flatten();
         self.unpack_loot(
             super::container_loot::LootTarget::Boat(self.boats[i].id),
             player,

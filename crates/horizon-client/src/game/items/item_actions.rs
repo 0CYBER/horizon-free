@@ -11,11 +11,18 @@ impl Game<'_> {
 
     /// `Minecraft.startUseItem`: the main hand, then the off hand.
     pub(super) fn use_item_as_player(&mut self) -> Result<Option<Hand>> {
-        // Spectators only look (MultiPlayerGameMode.useItemOn/useItem pass),
-        // but on a server a spectator's use on a block opens the block's
-        // menu (ServerPlayerGameMode.useItemOn).
+        // `Player.interactOn`: a spectator asks the entity's MenuProvider
+        // directly, without boarding, swinging or calling Entity.interact.
+        // Like ServerPlayerGameMode.useItemOn this still passes.
         if self.spectator() {
-            if let Some(GuestUse::OnBlock(hand)) = self.guest_use
+            let entity = match self.guest_use {
+                Some(GuestUse::Entity(_, target)) => Some(target.id),
+                None => self.pick_entity_hit().flatten(),
+                _ => None,
+            };
+            if let Some(id) = entity {
+                self.open_vehicle_container(id as u32);
+            } else if let Some(GuestUse::OnBlock(hand)) = self.guest_use
                 && let Some(hit) = self.pick()
             {
                 self.with_hand(hand, |game| {

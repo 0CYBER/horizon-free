@@ -2175,10 +2175,12 @@ impl Game<'_> {
             _ => Some(self.carts.update(i, |c| edit(&mut c.items))),
         }
     }
-    fn unpack_cart_loot(&mut self, i: usize) {
+    /// Pass the admitted opener and cart identity to the shared loot roll.
+    pub(super) fn unpack_cart_loot(&mut self, i: usize) {
+        let player = self.breaking_player();
         self.unpack_loot(
             super::container_loot::LootTarget::Cart(self.carts[i].id),
-            self.native_acting_player(),
+            player,
         );
     }
     /// `interact`: ride, open or fuel the cart under the crosshair, or the one
@@ -2252,35 +2254,10 @@ impl Game<'_> {
         self.swing_arm();
         true
     }
-    /// `AbstractMinecartContainer.interact`: the menu opens over the cart's
-    /// own slots, kept under a placeholder key until it closes
-    /// (`store_cart_items`/`close_cart_container`).
+    /// `AbstractMinecartContainer.interact`: ask before `createMenu` can
+    /// unpack the loot table or share the cart's slots with another viewer.
     pub(super) fn open_cart_container(&mut self, i: usize) {
-        self.unpack_cart_loot(i);
-        let c = self.carts[i].clone();
-        let key = (i32::MAX - 15, CART_KEY_Y, c.id as i32);
-        // `startOpen` shares one container, it does not reset it: a stand-in
-        // another player's menu is still editing over stays as it is.
-        if !self.world.block_entities.contains_key(&key) {
-            self.world
-                .block_entities
-                .insert(key, BlockEntity::Chest(c.items.clone()));
-        }
-        self.container = Some(key);
-        self.set_screen(super::Screen::Inventory);
-        self.capture(false);
-        self.right = false;
-        if c.kind == CartKind::Chest {
-            // `MinecartChest.interact` (which overrides
-            // `AbstractMinecartContainer.interact`): a successful open fires
-            // CONTAINER_OPEN with the player and angers the piglins that see
-            // it. `MinecartHopper` does not override it, so a hopper minecart
-            // fires neither. Vanilla plays no open sound for a chest minecart.
-            let at = [c.position.x, c.position.y, c.position.z];
-            let ctx = self.player_context(None);
-            self.post_game_event("minecraft:container_open", at, ctx);
-            self.anger_piglins(true);
-        }
+        self.open_vehicle_container(self.carts[i].id);
     }
     /// Closing the cart's container open under `key` copies the items back.
     pub(super) fn close_cart_container(&mut self, key: (i32, i32, i32)) {

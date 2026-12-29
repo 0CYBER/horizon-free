@@ -1,6 +1,87 @@
 use super::*;
+use crate::game::{
+    commands::Target,
+    minecarts::{CART_KEY_Y, CartKind},
+};
+
+/// The provider being opened, not an index into a list that a hook can edit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct VehicleMenu {
+    id: u32,
+    join: horizon_client::join_seq::JoinSeq,
+    cart: Option<CartKind>,
+}
+
+impl VehicleMenu {
+    fn find(game: &Game<'_>, id: u32) -> Option<Self> {
+        let (join, cart) = match game.level_entity(id as i32)? {
+            Target::Cart(_) => {
+                let c = game
+                    .carts
+                    .iter()
+                    .find(|c| c.id == id && c.kind.slots() > 0)?;
+                (c.join, Some(c.kind))
+            }
+            Target::Boat(_) => {
+                let b = game.boats.iter().find(|b| b.id == id && b.chest)?;
+                (b.join, None)
+            }
+            _ => return None,
+        };
+        Some(Self { id, join, cart })
+    }
+
+    fn key(self) -> (i32, i32, i32) {
+        (i32::MAX - 15, CART_KEY_Y, self.id as i32)
+    }
+
+    fn index(self, game: &Game<'_>) -> Option<usize> {
+        match self.cart {
+            Some(kind) if !game.target_removed(&Target::Cart(self.id)) => game
+                .carts
+                .iter()
+                .position(|c| c.id == self.id && c.join == self.join && c.kind == kind),
+            None if !game.target_removed(&Target::Boat(self.id)) => game
+                .boats
+                .iter()
+                .position(|b| b.id == self.id && b.join == self.join && b.chest),
+            _ => None,
+        }
+    }
+
+    fn menu(self) -> &'static str {
+        // Chest boats and chest carts both use ChestMenu.threeRows.
+        let kind = self.cart.unwrap_or(CartKind::Chest);
+        horizon_client::containers::vehicle_menu(kind.id())
+            .unwrap()
+            .0
+    }
+
+    fn pending(self, game: &Game<'_>, index: usize) -> bool {
+        match self.cart {
+            Some(_) => game.carts[index].loot.is_some(),
+            None => game.boat_loot_pending(self.id),
+        }
+    }
+}
 
 impl Game<'_> {
+    fn menu_hooks_allow(
+        &mut self,
+        uuid: u128,
+        name: &str,
+        kind: &str,
+        pos: Option<[i32; 3]>,
+        is_ender: bool,
+    ) -> bool {
+        let mut cancel = false;
+        self.native_container_opened(uuid, name, kind, pos, &mut cancel);
+        if !cancel {
+            let menu_owner = is_ender.then_some(name);
+            self.native_container_opening(uuid, name, kind, pos, menu_owner, &mut cancel);
+        }
+        !cancel
+    }
     /// Whether the mods let the guest open the menu `kind`. Both opening hooks
     /// run with the guest's state swapped in, before the previous menu closes.
     pub(in crate::game) fn guest_may_open(
@@ -17,21 +98,10 @@ impl Game<'_> {
             return false;
         }
         let (uuid, name) = (guest.uuid, guest.name.clone());
-        let mut cancel = false;
-        let mut hook = |game: &mut Self| {
-            game.native_container_opened(uuid, &name, kind, pos, &mut cancel);
-            if !cancel {
-                let menu_owner = is_ender.then_some(name.as_str());
-                game.native_container_opening(uuid, &name, kind, pos, menu_owner, &mut cancel);
-            }
-        };
-        // The guest whose turn it is is in place already.
-        if self.lan_acting == Some(conn) {
-            hook(self);
-        } else {
-            self.as_guest(conn, hook);
-        }
-        !cancel
+        self.as_guest_here(conn, |game| {
+            game.menu_hooks_allow(uuid, &name, kind, pos, is_ender)
+        })
+        .unwrap_or(true)
     }
 
     /// Hand a container the guest opened over (ServerPlayer.openMenu);
@@ -403,108 +473,212 @@ impl Game<'_> {
         MenuOpen::Opened
     }
 
-    /// `ContainerEntity.interactWithContainerVehicle` for a guest: the menu
-    /// the vehicle's own `MenuProvider.createMenu` builds - three rows of a
-    /// `ChestMenu` for a chest boat or a chest minecart, a `HopperMenu` for a
-    /// hopper minecart - titled with the vehicle's name.
-    pub(super) fn lan_open_vehicle_container(&mut self, conn: u32, pos: (i32, i32, i32)) -> bool {
-        let entity_type = if let Some(cart) = self.carts.iter().find(|c| c.id as i32 == pos.2) {
-            cart.kind.id().to_owned()
-        } else if let Some(boat) = self.boats.iter().find(|b| b.id as i32 == pos.2) {
-            if !boat.chest {
-                return false;
+    /// `ContainerEntity.interactWithContainerVehicle`: the one admission
+    /// point for a cart, a chest boat and the ridden boat's inventory key.
+    /// A guest hands only the approved key to `leave_guest`. In particular
+    /// no refused use has slots to write back or a viewer to undo.
+    pub(in crate::game) fn open_vehicle_container(&mut self, id: u32) {
+        let Some(vehicle) = VehicleMenu::find(self, id) else {
+            return;
+        };
+        if self.lan_acting_fake || self.spectator_cannot_open_vehicle(vehicle) {
+            return;
+        }
+        let menu = vehicle.menu();
+        if let Some(conn) = self.lan_acting {
+            let Some(generation) = self.vehicle_viewer(conn) else {
+                return;
+            };
+            if self.guest_may_open(conn, menu, None, false)
+                && self.vehicle_viewer(conn) == Some(generation)
+                && vehicle.index(self).is_some()
+                && !self.spectator_cannot_open_vehicle(vehicle)
+            {
+                self.container = Some(vehicle.key());
             }
-            boat.entity_type()
         } else {
-            return false;
+            if mod_api::__private::listened(mod_api::HookId::ContainerOpened)
+                || mod_api::__private::listened(mod_api::HookId::ContainerOpening)
+            {
+                let uuid = self.native_acting_id();
+                let name = self.acting_player_name().to_owned();
+                if !self.menu_hooks_allow(uuid, &name, menu, None, false) {
+                    return;
+                }
+            }
+            if vehicle.index(self).is_some() && !self.spectator_cannot_open_vehicle(vehicle) {
+                self.create_vehicle_menu(vehicle);
+            }
+        }
+    }
+
+    /// A callback may disconnect the requester or install its own window.
+    fn vehicle_viewer(&self, conn: u32) -> Option<(u64, Option<i32>)> {
+        let host = self.lan.as_ref()?;
+        let guest = host.hub.guest(conn)?;
+        let alive = if self.lan_acting == Some(conn) {
+            self.player
+                .as_ref()
+                .is_some_and(|p| !p.health.dead_or_dying())
+        } else {
+            guest.health > 0.0
         };
-        // `createMenu` (ChestMenu.threeRows or a HopperMenu), and
-        // `MenuProvider.getDisplayName`, the vehicle's name key.
-        let Some((menu, _)) = horizon_client::containers::vehicle_menu(&entity_type) else {
+        (alive && !guest.disconnect_pending && !guest.dead && host.hub.here(guest))
+            .then_some((guest.menu_generation, guest.menu.as_ref().map(|m| m.window)))
+    }
+
+    /// Refuse a spectator only while loot is pending, before hooks or slot sharing.
+    fn spectator_cannot_open_vehicle(&mut self, vehicle: VehicleMenu) -> bool {
+        if !self.spectator() {
             return false;
-        };
-        let title = horizon_protocol::text::translatable(
-            &horizon_client::containers::vehicle_menu_name(&entity_type),
-            &[],
-        );
-        let slots = Slots::Block(pos);
-        let Some(host) = self.lan.as_ref() else {
-            return false;
-        };
-        // The mods may stop the menu; the click is spent. A fake player is
-        // stopped here too: the stand-in the open staged leaves the level
-        // through the close path, its items back on the vehicle, where a
-        // later transfer finds them. A stand-in another guest's menu still
-        // backs is not this use's to remove: the close is only for the one
-        // nobody is looking at.
-        let boat = self
-            .boats
-            .iter()
-            .position(|b| b.id as i32 == pos.2 && b.chest);
-        let spectator_pending = boat.is_some_and(|i| {
-            host.hub.guest(conn).is_some_and(|g| g.spectator())
-                && self.boat_loot_pending(self.boats[i].id)
-        });
-        if spectator_pending {
-            // ServerPlayer.openMenu: the refused spectator's action bar, red.
-            let message = horizon_client::text::Text::translate("container.spectatorCantOpen", &[])
-                .with_color(horizon_client::text::RED);
-            host.hub.send_to(
-                conn,
-                &C::SystemChat(play::SystemChat {
-                    content: horizon_client::lan::data::component_nbt(&message.component()),
-                    overlay: true,
-                }),
+        }
+        let pending = vehicle
+            .index(self)
+            .is_some_and(|i| vehicle.pending(self, i));
+        if pending {
+            self.send_overlay_message(
+                horizon_client::text::Text::translate("container.spectatorCantOpen", &[])
+                    .with_color(horizon_client::text::RED),
             );
         }
-        if spectator_pending || !self.guest_may_open(conn, menu, None, false) {
-            let viewed = self.lan.as_ref().is_some_and(|host| {
-                host.hub
-                    .guests
-                    .iter()
-                    .filter(|g| host.hub.here(g))
-                    .any(|g| {
-                        g.menu
-                            .as_ref()
-                            .is_some_and(|m| m.slots == Slots::Block(pos))
-                    })
-            });
-            if !viewed {
-                self.close_cart_container(pos);
-            }
-            return true;
+        pending
+    }
+
+    /// `ServerPlayer.openMenu`: after the approved use returns the guest's
+    /// previous menu owners to the hub, close that menu before `createMenu`.
+    pub(super) fn lan_open_vehicle_container(&mut self, conn: u32, pos: (i32, i32, i32)) -> bool {
+        let Some(vehicle) = VehicleMenu::find(self, pos.2 as u32) else {
+            return false;
+        };
+        if self.vehicle_viewer(conn).is_none() {
+            return false;
         }
-        if let Some(i) = boat
-            && self.boat_loot_pending(self.boats[i].id)
-        {
-            let id = self.boats[i].id;
-            self.unpack_boat_loot(i, true);
-            // Advancement rewards can remove the boat while generating its loot.
-            if !self.boats.iter().any(|boat| boat.id == id) {
+        if self.guest_window_open(conn) {
+            self.guest_close_menus_and_tell(conn);
+            if self.vehicle_viewer(conn).is_none() || self.guest_window_open(conn) {
                 return false;
             }
         }
-        let Some(items) = self
-            .lan
-            .as_ref()
-            .and_then(|host| host.hub.guest(conn))
-            .and_then(|g| slots.read(&self.world, g))
-        else {
-            return false;
-        };
-        // ServerPlayer.openMenu closes the menu that was open.
-        self.guest_close_all(conn);
-        let Some(host) = self.lan.as_mut() else {
-            return false;
-        };
-        if host
-            .hub
-            .open_container(conn, menu, None, title, pos, slots, items, None)
-            .is_none()
-        {
-            return false;
+        self.as_guest_here(conn, |game| game.create_vehicle_menu(vehicle))
+            .unwrap_or(false)
+    }
+
+    /// `AbstractMinecartContainer.createMenu` and `AbstractChestBoat.createMenu`:
+    /// recheck spectator access and unpack pending loot in the opener's turn
+    /// before sharing slots. Return the live index and whether we own the
+    /// new placeholder, so a failed open cannot remove another viewer's slots.
+    fn prepare_vehicle_slots(&mut self, vehicle: VehicleMenu) -> Option<(usize, bool)> {
+        let mut i = vehicle.index(self)?;
+        if vehicle.pending(self, i) {
+            if self.spectator_cannot_open_vehicle(vehicle) {
+                return None;
+            }
+            match vehicle.cart {
+                Some(_) => self.unpack_cart_loot(i),
+                None => self.unpack_boat_loot(i, true),
+            }
+            i = vehicle.index(self)?;
+            // An advancement listener can open a station or crafting table.
+            // Those windows live outside Guest.menu and also own the screen.
+            if let Some(conn) = self.lan_acting
+                && (self.vehicle_viewer(conn).is_none() || self.guest_window_open(conn))
+            {
+                return None;
+            }
         }
-        self.player_menu_opening(conn);
+        let key = vehicle.key();
+        // `startOpen` shares live edits; never reset another viewer's slots.
+        let new = !self.world.block_entities.contains_key(&key);
+        if new {
+            let items = match vehicle.cart {
+                Some(_) => self.carts[i].items.clone(),
+                None => self.boats[i].items.clone(),
+            };
+            self.world
+                .block_entities
+                .insert(key, BlockEntity::Chest(items));
+        }
+        Some((i, new))
+    }
+
+    /// Create the admitted window before firing the chest interaction effects.
+    fn create_vehicle_menu(&mut self, vehicle: VehicleMenu) -> bool {
+        let key = vehicle.key();
+        if let Some(conn) = self.lan_acting {
+            let Some((i, new)) = self.prepare_vehicle_slots(vehicle) else {
+                return false;
+            };
+            let boat;
+            let entity_type = match vehicle.cart {
+                Some(kind) => kind.id(),
+                None => {
+                    boat = self.boats[i].entity_type();
+                    &boat
+                }
+            };
+            let title = horizon_protocol::text::translatable(
+                &horizon_client::containers::vehicle_menu_name(entity_type),
+                &[],
+            );
+            let slots = Slots::Block(key);
+            let items = self
+                .world
+                .block_entities
+                .get(&key)
+                .unwrap()
+                .slots()
+                .to_vec();
+            let window = self.open_with_own_items(conn, |host| {
+                host.hub
+                    .open_container(conn, vehicle.menu(), None, title, key, slots, items, None)
+            });
+            if window.is_none() {
+                if new {
+                    self.world.block_entities.remove(&key);
+                }
+                return false;
+            }
+            let generation = self.vehicle_viewer(conn);
+            self.player_menu_opening(conn);
+            // An open listener can replace the menu or discard its provider.
+            if self.vehicle_viewer(conn) != generation {
+                return true;
+            }
+        } else {
+            if !self.set_screen_with_menu(Screen::Inventory, |game| {
+                if game.container.is_some() {
+                    game.close_container();
+                }
+                if game.prepare_vehicle_slots(vehicle).is_none() {
+                    return false;
+                }
+                game.container = Some(key);
+                true
+            }) {
+                return false;
+            }
+            self.capture(false);
+            self.right = false;
+        }
+        let Some(i) = vehicle.index(self) else {
+            if let Some(conn) = self.lan_acting {
+                self.guest_close_menus_and_tell(conn);
+            } else if self.container == Some(key) {
+                self.close_container();
+            }
+            return false;
+        };
+        // `MinecartChest.interact` / `AbstractChestBoat.interact` run these
+        // after openMenu. Neither a hopper nor a spectator calls them.
+        if !self.spectator() && vehicle.cart != Some(CartKind::Hopper) {
+            let at = match vehicle.cart {
+                Some(_) => self.carts[i].position,
+                None => self.boats[i].position,
+            };
+            let ctx = self.player_context(None);
+            self.post_game_event("minecraft:container_open", [at.x, at.y, at.z], ctx);
+            self.anger_piglins(true);
+        }
         true
     }
 

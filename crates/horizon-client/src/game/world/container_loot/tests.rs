@@ -1383,6 +1383,22 @@ fn transfers_between_containers() {
     ]);
 }
 
+#[path = "vehicle_open_tests.rs"]
+mod vehicle_open_tests;
+
+#[test]
+#[ignore = "daily"]
+fn vehicle_container_admission() {
+    if crate::game::native_entity_refs::tests::run_fresh_cases(
+        "game::container_loot::tests::vehicle_container_admission",
+        "HORIZON_VEHICLE_ADMISSION_CHILD",
+        &["vehicles"],
+    ) {
+        return;
+    }
+    with_game(vehicle_open_tests::exercise);
+}
+
 #[test]
 #[ignore = "daily"]
 fn player_and_world_triggers() {

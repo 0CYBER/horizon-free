@@ -145,8 +145,9 @@ impl Game<'_> {
         let id = self.native_acting_id();
         self.player(id)
     }
-    /// Consumes metadata before callbacks, so reentrant access cannot roll twice.
-    /// A player context is captured from the admitted actor, also during as_guest.
+    /// `ContainerEntity.unpackChestVehicleLootTable` for carts and boats, shared
+    /// with block containers. Only player access supplies luck, the opener and
+    /// the loot criterion. Consume metadata before callbacks to prevent a second roll.
     pub(super) fn unpack_loot(&mut self, target: LootTarget, player: Option<mod_api::PlayerRef>) {
         if let LootTarget::Block(key) = target {
             let stored = self.world.block_entities.stored(key);
@@ -178,12 +179,12 @@ impl Game<'_> {
         if pending.is_some_and(|pending| !loot.has_table(&pending.table_id())) {
             return;
         }
-        let (pending, pos) = match target {
+        let (pending, pos, vehicle_join) = match target {
             LootTarget::Block(key) => {
                 let Some(pending) = take_block_pending(&mut self.world, key) else {
                     return;
                 };
-                (pending, key)
+                (pending, key, None)
             }
             LootTarget::Cart(id) => {
                 let Some(i) = self.carts.iter().position(|c| c.id == id) else {
@@ -201,6 +202,7 @@ impl Game<'_> {
                         c.position.y.floor() as i32,
                         c.position.z.floor() as i32,
                     ),
+                    Some(c.join),
                 )
             }
             LootTarget::Boat(id) => {
@@ -227,6 +229,7 @@ impl Game<'_> {
                         b.position.y.floor() as i32,
                         b.position.z.floor() as i32,
                     ),
+                    Some(b.join),
                 )
             }
         };
@@ -249,11 +252,32 @@ impl Game<'_> {
         let origin = match target {
             LootTarget::Block(_) => [pos.0 as f64 + 0.5, pos.1 as f64 + 0.5, pos.2 as f64 + 0.5],
             LootTarget::Cart(id) => {
-                let p = self.carts.iter().find(|c| c.id == id).unwrap().position;
+                // Advancement rewards can remove a vehicle before the fill.
+                let Some(cart) = self
+                    .carts
+                    .iter()
+                    .find(|c| c.id == id && Some(c.join) == vehicle_join)
+                else {
+                    return;
+                };
+                if player.is_some() && self.target_removed(&super::commands::Target::Cart(id)) {
+                    return;
+                }
+                let p = cart.position;
                 [p.x, p.y, p.z]
             }
             LootTarget::Boat(id) => {
-                let p = self.boats.iter().find(|b| b.id == id).unwrap().position;
+                let Some(boat) = self
+                    .boats
+                    .iter()
+                    .find(|b| b.id == id && Some(b.join) == vehicle_join)
+                else {
+                    return;
+                };
+                if player.is_some() && self.target_removed(&super::commands::Target::Boat(id)) {
+                    return;
+                }
+                let p = boat.position;
                 [p.x, p.y, p.z]
             }
         };
