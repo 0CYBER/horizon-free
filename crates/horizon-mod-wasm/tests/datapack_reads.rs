@@ -5,6 +5,7 @@ struct World(
     DatapackRegistrySet,
     std::cell::Cell<[u32; 3]>,
     std::cell::Cell<bool>,
+    std::collections::HashMap<TagKey, Vec<ItemKey>>,
 );
 impl Host for World {
     fn backend(&self) -> Option<BackendRef<'_>> {
@@ -14,7 +15,31 @@ impl Host for World {
 impl Backend for World {}
 mod_api::impl_backend_areas!(World, except(levels));
 impl mod_api::prelude::LevelsClientBackend for World {}
-mod_api::impl_host_areas!(World, except(levels, keys));
+mod_api::impl_host_areas!(World, except(levels, keys, tags, items));
+impl mod_api::prelude::ItemsHost for World {
+    fn item_key(&self, id: &Identifier) -> Option<ItemKey> {
+        mod_api::__private::item_key_by_identifier(id)
+    }
+}
+impl mod_api::prelude::TagsHost for World {
+    fn tags(&self) -> &dyn Tags {
+        self
+    }
+}
+impl Tags for World {
+    fn key(&self, id: &Identifier) -> Option<TagKey> {
+        mod_api::__private::tag_key(id)
+    }
+    fn lookup_items(&self, key: TagKey) -> ItemTagLookup {
+        self.3
+            .get(&key)
+            .cloned()
+            .map_or(ItemTagLookup::Missing, ItemTagLookup::Members)
+    }
+    fn items(&self, key: TagKey) -> Option<Vec<ItemKey>> {
+        Some(self.3.get(&key).cloned().unwrap_or_default())
+    }
+}
 impl mod_api::prelude::LevelsHost for World {
     fn is_loaded(&self, id: &str) -> bool {
         if id == "datapack_fixture_completed" {
@@ -161,10 +186,26 @@ fn real_wasm_datapack_reads_preserve_values_and_ordering() {
             DatapackRegistrySet::first(candidate, 8),
             std::cell::Cell::new([0; 3]),
             std::cell::Cell::new(false),
+            Default::default(),
         );
         mod_api::testing::with_mods(loaded.into_mods().into(), || {
             mod_api::__private::mark_game_thread();
             let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            mod_api::testing::FakeRegistries::default()
+                .resolve_items(
+                    ["minecraft:coal", "minecraft:stick"].map(|id| Identifier::parse(id).unwrap()),
+                )
+                .unwrap();
+            let key =
+                |name| mod_api::__private::tag_key(&Identifier::parse(name).unwrap()).unwrap();
+            world.3.insert(key("wasm_fixture:empty"), vec![]);
+            world.3.insert(
+                key("wasm_fixture:ordered"),
+                vec![
+                    mod_api::__private::item_key("minecraft:stick").unwrap(),
+                    mod_api::__private::item_key("minecraft:coal").unwrap(),
+                ],
+            );
             mod_api::dispatch_server_started(&mut world, true);
             assert!(
                 world.2.get(),

@@ -32,6 +32,8 @@ pub(in crate::game) struct BlockTables<'a> {
     pub facts: &'a BlockFacts,
     pub behaviours: &'a Behaviours,
     pub items: &'a Items,
+    /// The published tag service for parts called through this lightweight host.
+    pub tag_items: Option<&'a Items>,
     pub motion: &'a horizon_client::motion::MotionResources,
     pub collision: &'a BlockCollisionRegistry<'a>,
     pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry<'static>,
@@ -455,7 +457,7 @@ impl BlockTables<'_> {
     }
 }
 
-super::native_tags::impl_tags!(BlockTables<'_>, tables, Some(tables.items));
+super::native_tags::impl_tags!(BlockTables<'_>, tables, tables.tag_items);
 
 impl mod_api::Host for BlockTables<'_> {
     fn backend(&self) -> Option<mod_api::BackendRef<'_>> {
@@ -845,6 +847,7 @@ impl Game<'_> {
             facts: self.res.facts(),
             behaviours: self.res.behaviours(),
             items: self.items(),
+            tag_items: self.native_tag_items(),
             motion: self.motion,
             collision: self.collision,
             suffocation: self.mob_suffocation(),

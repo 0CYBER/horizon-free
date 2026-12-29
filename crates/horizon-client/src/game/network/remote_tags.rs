@@ -121,7 +121,6 @@ impl Game<'_> {
             self.resolve_enchant_particles();
             return;
         }
-        let has_item_tags = r.registries.tags.contains_key("minecraft:item");
         let names = SyncedNames {
             builtin: &r.builtin,
             dynamic: &r.registries,
@@ -203,8 +202,8 @@ impl Game<'_> {
         };
         self.install_parts(parts);
         if let Some(r) = self.remote.as_mut() {
+            r.has_item_tags = items.has_tag_registry(TagRegistry::Item);
             r.tags = Some(items);
-            r.has_item_tags = has_item_tags;
         }
         self.refresh_recipe_property_context();
         self.announce_data_bound(mod_api::TagsUpdateCause::ClientPacketReceived {
@@ -323,6 +322,7 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_client_notice_reads_each_applied_set_of_server_tags() {
+        use mod_api::{BlockTagLookup, FluidTagLookup, ItemTagLookup, Tags};
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mods = vec![ModEntry::new("tags_probe", Box::new(Probe(seen.clone())))].into();
         mod_platform::testing::with_mods(mods, || {
@@ -357,8 +357,32 @@ mod tests {
                 ));
                 assert!(seen.lock().unwrap().is_empty());
                 assert!(game.native_tag_items().is_none());
+                let key = |name| Tags::key(game, &Identifier::parse(name).unwrap()).unwrap();
+                let items = key("test:items");
+                let blocks = key("test:blocks");
+                let fluids = key("test:fluids");
+                let empty = key("test:empty");
+                assert_eq!(game.lookup_items(items), ItemTagLookup::Unavailable);
+                assert_eq!(game.lookup_blocks(blocks), BlockTagLookup::Unavailable);
+                assert_eq!(
+                    game.block_tables().lookup_blocks(blocks),
+                    BlockTagLookup::Unavailable
+                );
+                assert_eq!(game.lookup_fluids(fluids), FluidTagLookup::Unavailable);
 
                 game.handle_packet(login()).unwrap();
+                assert_eq!(
+                    game.lookup_items(items),
+                    ItemTagLookup::Members(vec![
+                        mod_api::__private::item_key("minecraft:stick").unwrap()
+                    ])
+                );
+                let dirt = mod_api::__private::block_key("minecraft:dirt").unwrap();
+                assert_eq!(
+                    game.lookup_blocks(blocks),
+                    BlockTagLookup::Members(vec![block_key("minecraft:stone"), dirt])
+                );
+                assert_eq!(game.lookup_items(empty), ItemTagLookup::Missing);
                 // The parser answers only in a world, which the client is in once it has a player.
                 game.player = Some(
                     crate::game::PlayerMotion::new(
@@ -394,14 +418,43 @@ mod tests {
                 );
 
                 // An update in play replaces the registries it names and keeps the others.
-                game.handle_packet(C::UpdateTags(update(
+                let mut packet = update(
                     &builtin,
                     &[
                         ("minecraft:block", "test:blocks", &["minecraft:dirt"]),
                         ("minecraft:item", "test:other", &["minecraft:stick"]),
                     ],
-                )))
-                .unwrap();
+                );
+                packet.registries[1].tags.push(TagEntry {
+                    name: "test:empty".into(),
+                    ids: vec![],
+                });
+                game.handle_packet(C::UpdateTags(packet)).unwrap();
+                assert_eq!(game.lookup_items(items), ItemTagLookup::Missing);
+                assert_eq!(game.lookup_items(empty), ItemTagLookup::Members(vec![]));
+                assert_eq!(
+                    game.lookup_blocks(blocks),
+                    BlockTagLookup::Members(vec![dirt])
+                );
+                assert_eq!(
+                    game.block_tables().lookup_blocks(blocks),
+                    BlockTagLookup::Members(vec![dirt])
+                );
+                game.with_level(|_, level, _| {
+                    let tags = mod_api::LevelHost::tags(level);
+                    assert_eq!(tags.lookup_items(items), ItemTagLookup::Missing);
+                    assert_eq!(tags.lookup_items(empty), ItemTagLookup::Members(vec![]));
+                    assert_eq!(
+                        tags.lookup_blocks(blocks),
+                        BlockTagLookup::Members(vec![dirt])
+                    );
+                });
+                assert_eq!(
+                    game.lookup_fluids(fluids),
+                    FluidTagLookup::Members(vec![
+                        mod_api::__private::fluid_key("minecraft:lava").unwrap()
+                    ])
+                );
                 let seen = seen.lock().unwrap();
                 assert_eq!(seen.len(), 2);
                 assert_eq!(
@@ -429,7 +482,7 @@ mod tests {
     #[ignore = "daily"]
     fn integrated_enchantment_support_reads_the_received_item_tags() {
         use mod_api::__private::{ModPhase, PhaseOwner, current_phase};
-        use mod_api::{ClientHost, ClientTickPreEvent};
+        use mod_api::{ClientHost, ClientTickPreEvent, FluidTagLookup, ItemTagLookup, Tags};
 
         type Notice = (TagsUpdateCause, Option<Vec<String>>);
         type Facts = (bool, bool);
@@ -496,7 +549,11 @@ mod tests {
                 let _world = PhaseOwner::scope(ModPhase::World);
                 game.mod_phase = PhaseOwner::new(ModPhase::World);
                 game.native_client_tick_pre();
-
+                let key = Tags::key(
+                    game,
+                    &Identifier::parse("minecraft:enchantable/sharp_weapon").unwrap(),
+                )
+                .unwrap();
                 for (i, tags) in [
                     update(
                         &builtin,
@@ -552,6 +609,15 @@ mod tests {
                     assert_eq!(current_phase(), ModPhase::World);
                     assert_eq!(notices.lock().unwrap().len(), i + 1);
                     assert_eq!(game.remote.as_ref().unwrap().has_item_tags, i != 0);
+                    // An omitted registry is unavailable until first supplied. A bound empty
+                    // tag and an explicitly empty registry have different lookup results.
+                    match i {
+                        0 => assert_eq!(game.lookup_items(key), ItemTagLookup::Unavailable),
+                        2 => assert_eq!(game.lookup_items(key), ItemTagLookup::Members(vec![])),
+                        3..=5 => assert_eq!(game.lookup_items(key), ItemTagLookup::Missing),
+                        _ => {}
+                    }
+                    assert_eq!(game.lookup_fluids(key), FluidTagLookup::Unavailable);
                     game.native_client_tick_pre();
                 }
                 let cause = TagsUpdateCause::ClientPacketReceived {

@@ -624,9 +624,7 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
         self.world.shape.height
     }
     fn block_in_tag(&self, block: mod_api::BlockKey, tag: &str) -> Option<bool> {
-        if !self.native_authoritative {
-            return None;
-        }
+        self.block_tables.tag_items?;
         super::native_world_read::block_in_tag(block, tag)
     }
     fn tags(&self) -> &dyn mod_api::Tags {
@@ -654,8 +652,11 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
         )
     }
     fn fluid_in_tag(&self, fluid: &str, tag: &str) -> Option<bool> {
-        self.native_authoritative
-            .then(|| super::native_world_read::fluid_in_tag(self.items, fluid, tag))
+        Some(super::native_world_read::fluid_in_tag(
+            self.block_tables.tag_items?,
+            fluid,
+            tag,
+        ))
     }
     fn state_with_property(
         &self,
@@ -1389,11 +1390,7 @@ where
     }
 }
 
-super::native_tags::impl_tags!(
-    super::GameLevel<'_>,
-    level,
-    level.native_authoritative.then_some(level.items)
-);
+super::native_tags::impl_tags!(super::GameLevel<'_>, level, level.block_tables.tag_items);
 super::native_tags::impl_tags!(super::native_hooks::HitLevel<'_>, level, level.0.tags());
 
 #[cfg(test)]

@@ -17,11 +17,48 @@ impl TagKey {
     }
 }
 
+/// Result of [`Tags::lookup_items`] in one authoritative snapshot.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+pub enum ItemTagLookup {
+    /// No authoritative snapshot or a member could not be mapped to an item key.
+    Unavailable,
+    /// No item tag bound under this name.
+    Missing,
+    /// Bound members in vanilla order. The list can be empty.
+    Members(Vec<ItemKey>),
+}
+
+/// Result of [`Tags::lookup_blocks`] in one authoritative snapshot.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+pub enum BlockTagLookup {
+    /// No authoritative snapshot or a member could not be mapped to a block key.
+    Unavailable,
+    /// No block tag bound under this name.
+    Missing,
+    /// Bound members in vanilla order. The list can be empty.
+    Members(Vec<BlockKey>),
+}
+
+/// Result of [`Tags::lookup_fluids`] in one authoritative snapshot.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+pub enum FluidTagLookup {
+    /// No authoritative snapshot or a member could not be mapped to a fluid key.
+    Unavailable,
+    /// No fluid tag bound under this name.
+    Missing,
+    /// Bound members in vanilla order. The list can be empty.
+    Members(Vec<FluidKey>),
+}
+
 /// Read merged block, item, fluid, entity type, block entity type and damage type tags without
-/// borrowing the game's registry structs. Unknown tags answer false or an empty member list. A
-/// client reads the tags its server sent. Membership reads answer `None` before authoritative
-/// tags are loaded, on a client before its server's are applied, or while their key table is
-/// unavailable.
+/// borrowing the game's registry structs. Clients read data pack tags from the server.
+/// Typed lookups for those tags answer `Unavailable` until the server supplies the
+/// requested registry. Clients also generate `horizon:class/*` block tags from block
+/// definitions when they apply their first tag update, even if it omits block tags.
+/// The list reads treat missing tags as empty. The `lookup_*` methods distinguish them.
 pub trait Tags {
     /// Resolve a validated name once. The name need not currently have members;
     /// retain its key across reloads. None if the runtime cannot allocate a name slot.
@@ -57,6 +94,20 @@ pub trait Tags {
     /// damage type registry is bound.
     fn damage_type_in_tag(&self, _damage_type: &str, _tag: TagKey) -> Option<bool> {
         None
+    }
+    /// Read the bound item tag in vanilla order, including unrequested items. A missing
+    /// required entry prevents binding (`Missing`). Missing optional entries are skipped
+    /// and can leave `Members(vec![])`. Never returns a partial list.
+    fn lookup_items(&self, _tag: TagKey) -> ItemTagLookup {
+        ItemTagLookup::Unavailable
+    }
+    /// Read the bound block tag, including unrequested blocks, as [`Tags::lookup_items`].
+    fn lookup_blocks(&self, _tag: TagKey) -> BlockTagLookup {
+        BlockTagLookup::Unavailable
+    }
+    /// Read the bound fluid tag as [`Tags::lookup_items`].
+    fn lookup_fluids(&self, _tag: TagKey) -> FluidTagLookup {
+        FluidTagLookup::Unavailable
     }
     /// Item members in vanilla's order, including unrequested vanilla items.
     /// Unknown tags are empty; unavailable authoritative tags or item mappings answer None.
@@ -159,7 +210,7 @@ pub trait Tags {
 }
 
 /// Unavailable tag service used by default on level views without tag tables:
-/// every read answers `None` without panicking.
+/// reads answer `None` or `Unavailable` without panicking.
 pub(crate) struct NoTags;
 
 impl Tags for NoTags {

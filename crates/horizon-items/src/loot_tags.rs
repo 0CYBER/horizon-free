@@ -1,7 +1,22 @@
 //! Borrow the item engine's authoritative merged tags during custom loot evaluation.
-use crate::items::Items;
+use crate::items::{Items, TagRegistry};
+use horizon_world::loot::BoundTag;
 
 impl horizon_world::loot::LootTags for Items {
+    fn bound_tag(&self, registry: &str, tag: &str) -> BoundTag<'_> {
+        let kind = match registry {
+            "item" => TagRegistry::Item,
+            "block" => TagRegistry::Block,
+            "fluid" => TagRegistry::Fluid,
+            _ => return BoundTag::Unavailable,
+        };
+        match self.tag_members(kind, tag) {
+            // Generated class tags can exist before a server sends its block tags.
+            Some(ids) => BoundTag::Members(ids),
+            None if self.has_tag_registry(kind) => BoundTag::Missing,
+            None => BoundTag::Unavailable,
+        }
+    }
     fn members(&self, registry: &str, tag: &str) -> Vec<String> {
         match registry {
             "item" => &self.item_tag_order,
@@ -80,7 +95,6 @@ fn sorted_members(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::TagRegistry;
     use horizon_world::loot::LootTags;
     use std::collections::HashMap;
     use std::sync::Arc;

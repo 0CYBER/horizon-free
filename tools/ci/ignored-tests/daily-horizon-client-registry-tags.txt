@@ -1,1 +1,2 @@
 horizon-client game::sculk::tests::world_tag_reload_changes_sensor_events_and_loot_membership lib daily resources
+horizon-client game::server_reload::tests::mod_tag_lookups_follow_successful_server_bindings lib daily resources

@@ -9,6 +9,16 @@ impl mod_api::Tags for TagView {
         assert_eq!(item, REGISTERED_ITEM.get().unwrap());
         mod_api::__private::with_tag_name(tag, |name| Some(name? == "test:ingredients"))
     }
+    fn lookup_items(&self, tag: mod_api::TagKey) -> mod_api::ItemTagLookup {
+        mod_api::__private::with_tag_name(tag, |name| match name {
+            Some("test:ingredients") => {
+                mod_api::ItemTagLookup::Members(vec![REGISTERED_ITEM.get().unwrap()])
+            }
+            Some("test:empty") => mod_api::ItemTagLookup::Members(vec![]),
+            Some(_) => mod_api::ItemTagLookup::Missing,
+            None => mod_api::ItemTagLookup::Unavailable,
+        })
+    }
     fn items(&self, tag: mod_api::TagKey) -> Option<Vec<mod_api::ItemKey>> {
         mod_api::__private::with_tag_name(tag, |name| {
             Some(if name? == "test:ingredients" {

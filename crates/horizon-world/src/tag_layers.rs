@@ -75,8 +75,10 @@ impl TagLayers {
         )
     }
 
-    /// Read a flat layer without rebuilding it or cloning its members.
-    pub(crate) fn bound_ids(&self) -> impl ExactSizeIterator<Item = &String> {
+    /// Read a normalized loot layer without rebuilding it or cloning its members.
+    /// Only use this for [`crate::loot::BoundTag::Layer`]. An unresolved file
+    /// may still contain nested tags, removals and missing references.
+    pub fn bound_ids(&self) -> impl ExactSizeIterator<Item = &String> {
         self.0.iter().map(|entry| &entry.id)
     }
 

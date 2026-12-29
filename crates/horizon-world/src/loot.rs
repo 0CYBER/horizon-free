@@ -22,7 +22,7 @@ pub mod level_checks;
 mod loot_tags;
 use horizon_core::identifier::full;
 use horizon_core::random::{InvalidBound, LegacyRandom, RandomSource};
-pub use loot_tags::LootTags;
+pub use loot_tags::{BoundTag, LootTags};
 use serde_json::Value;
 use std::{
     cell::RefCell,

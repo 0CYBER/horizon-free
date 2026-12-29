@@ -58,6 +58,25 @@ mod tests {
     }
 
     #[test]
+    fn fake_tag_lookups_distinguish_unresolved_and_empty_registries() {
+        use crate::{Identifier, ItemTagLookup, Tags};
+
+        with_mods(std::sync::Arc::from([]), || {
+            crate::__private::part_tests::install_parts_fixture(&[]).unwrap();
+            let mut registry = FakeRegistries::default();
+            let tag = registry
+                .key(&Identifier::parse("test:unknown").unwrap())
+                .unwrap();
+            assert_eq!(registry.lookup_items(tag), ItemTagLookup::Unavailable);
+            registry
+                .resolve_items([Identifier::parse("minecraft:stick").unwrap()])
+                .unwrap();
+            assert_eq!(registry.lookup_items(tag), ItemTagLookup::Missing);
+            assert_eq!(registry.items(tag), Some(vec![]));
+        });
+    }
+
+    #[test]
     fn with_mods_restores_parts_on_exit_and_unwind() {
         use mod_vocab::__private::custom_stat_declarations;
 

@@ -55,5 +55,32 @@ pub fn read(host: &dyn mod_api::Host) {
         .unwrap();
     assert!(stone.as_block_key(host).is_some());
     assert_eq!(stone.as_item_key(host), None);
+    let tags = host.tags();
+    let id = |name| mod_api::Identifier::parse(name).unwrap();
+    let missing = tags.key(&id("wasm_fixture:missing")).unwrap();
+    let empty = tags.key(&id("wasm_fixture:empty")).unwrap();
+    let ordered = tags.key(&id("wasm_fixture:ordered")).unwrap();
+    assert_eq!(tags.items(missing), Some(vec![]));
+    assert_eq!(tags.items(empty), Some(vec![]));
+    assert_eq!(tags.lookup_items(missing), mod_api::ItemTagLookup::Missing);
+    assert_eq!(
+        tags.lookup_items(empty),
+        mod_api::ItemTagLookup::Members(vec![])
+    );
+    assert_eq!(
+        tags.lookup_items(ordered),
+        mod_api::ItemTagLookup::Members(vec![
+            host.item_key(&id("minecraft:stick")).unwrap(),
+            host.item_key(&id("minecraft:coal")).unwrap(),
+        ])
+    );
+    assert_eq!(
+        tags.lookup_blocks(ordered),
+        mod_api::BlockTagLookup::Unavailable
+    );
+    assert_eq!(
+        tags.lookup_fluids(ordered),
+        mod_api::FluidTagLookup::Unavailable
+    );
     assert!(host.is_loaded("datapack_fixture_completed"));
 }

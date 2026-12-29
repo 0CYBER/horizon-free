@@ -9,8 +9,9 @@ Every loaded item, vanilla or modded, has an `ItemKey`. Resolve identifiers thro
 `Host::item_key` once when loading data and retain the key. Forward references requested during
 registration keep their slots when the load completes; unresolved references refuse the load.
 Keys are process-local identities, not persistent names. Tags likewise have retained `TagKey`
-identities, while their item and fluid membership is read through `Host::tags` and changes on
-reload. Unknown tags are empty; unavailable authoritative mappings return `None`.
+identities, while their item, block and fluid membership is read through `Host::tags` and changes on
+reload. `items(tag)` treats unknown tags as empty and returns `None` for unavailable mappings.
+Use `lookup_items(tag)` to distinguish `Missing`, `Unavailable` and `Members(keys)`.
 
 ## Stored values and effective components
 

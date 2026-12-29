@@ -1,6 +1,7 @@
 //! One membership implementation for full-game and in-write tag services.
 use horizon_items::items::Items;
-use mod_api::{BlockKey, FluidKey, ItemKey, TagKey};
+use horizon_world::loot::{BoundTag, LootTags};
+use mod_api::{BlockKey, BlockTagLookup, FluidKey, FluidTagLookup, ItemKey, ItemTagLookup, TagKey};
 
 pub(super) fn is_in_tag(items: Option<&Items>, item: ItemKey, tag: TagKey) -> Option<bool> {
     let items = items?;
@@ -22,6 +23,78 @@ pub(super) fn damage_type_in_tag(
     let items = items?;
     mod_api::__private::with_tag_name(tag, |name| items.damage_type_in_tag(damage_type, name?))
 }
+
+// Read exactly one bound tag from the game or loot snapshot. A missing key mapping
+// invalidates the entire read, so mods never see a partially mapped tag.
+fn lookup<K, R>(
+    source: Option<&(impl LootTags + ?Sized)>,
+    registry: &str,
+    tag: TagKey,
+    key: impl Fn(&str) -> Option<K>,
+    missing: R,
+    members: fn(Vec<K>) -> R,
+) -> Option<R> {
+    let source = source?;
+    mod_api::__private::with_tag_name(tag, |name| {
+        let resolve = |id: &String| key(id);
+        let keys: Option<Vec<K>> = match source.bound_tag(registry, name?) {
+            BoundTag::Unavailable => return None,
+            BoundTag::Missing => return Some(missing),
+            BoundTag::Members(ids) => ids.iter().map(resolve).collect(),
+            BoundTag::Layer(layer) => layer.bound_ids().map(resolve).collect(),
+        };
+        keys.map(members)
+    })
+}
+
+pub(super) fn lookup_items(
+    source: Option<&(impl LootTags + ?Sized)>,
+    tag: TagKey,
+) -> ItemTagLookup {
+    use ItemTagLookup::*;
+    lookup(
+        source,
+        "item",
+        tag,
+        mod_api::__private::item_key,
+        Missing,
+        Members,
+    )
+    .unwrap_or(Unavailable)
+}
+
+pub(super) fn lookup_blocks(
+    source: Option<&(impl LootTags + ?Sized)>,
+    tag: TagKey,
+) -> BlockTagLookup {
+    use BlockTagLookup::*;
+    lookup(
+        source,
+        "block",
+        tag,
+        mod_api::__private::block_key,
+        Missing,
+        Members,
+    )
+    .unwrap_or(Unavailable)
+}
+
+pub(super) fn lookup_fluids(
+    source: Option<&(impl LootTags + ?Sized)>,
+    tag: TagKey,
+) -> FluidTagLookup {
+    use FluidTagLookup::*;
+    lookup(
+        source,
+        "fluid",
+        tag,
+        mod_api::__private::fluid_key,
+        Missing,
+        Members,
+    )
+    .unwrap_or(Unavailable)
+}
+
 pub(super) fn items(items: Option<&Items>, tag: TagKey) -> Option<Vec<ItemKey>> {
     let items = items?;
     mod_api::__private::with_tag_name(tag, |name| {
@@ -158,6 +231,18 @@ macro_rules! impl_tags {
                 let $this = self;
                 $crate::game::native_tags::damage_type_in_tag($items, damage_type, tag)
             }
+            fn lookup_items(&self, tag: mod_api::TagKey) -> mod_api::ItemTagLookup {
+                let $this = self;
+                $crate::game::native_tags::lookup_items($items, tag)
+            }
+            fn lookup_blocks(&self, tag: mod_api::TagKey) -> mod_api::BlockTagLookup {
+                let $this = self;
+                $crate::game::native_tags::lookup_blocks($items, tag)
+            }
+            fn lookup_fluids(&self, tag: mod_api::TagKey) -> mod_api::FluidTagLookup {
+                let $this = self;
+                $crate::game::native_tags::lookup_fluids($items, tag)
+            }
             fn items(&self, tag: mod_api::TagKey) -> Option<Vec<mod_api::ItemKey>> {
                 let $this = self;
                 $crate::game::native_tags::items($items, tag)
@@ -261,6 +346,10 @@ mod tests {
             blocks(Some(&table), tag),
             None,
             "no partial member list on unresolved block mapping"
+        );
+        assert_eq!(
+            mod_api::Tags::lookup_blocks(&TagView(Some(&table)), tag),
+            BlockTagLookup::Unavailable
         );
     }
 

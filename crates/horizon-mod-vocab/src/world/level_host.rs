@@ -98,7 +98,7 @@ pub trait LevelHost {
         unimplemented!("LevelHost::block_in_tag")
     }
     /// The merged-tag service for this level's owning-thread context.
-    /// Views without tag tables answer `None` on every read.
+    /// Views without tag tables answer `Unavailable` for typed lookups and `None` otherwise.
     fn tags(&self) -> &dyn Tags {
         &crate::world::tags::NoTags
     }

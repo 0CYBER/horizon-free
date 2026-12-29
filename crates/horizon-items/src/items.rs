@@ -586,6 +586,9 @@ pub struct Items {
     /// Fluid tag name -> member fluid names (`minecraft:water` holds `minecraft:water` and
     /// `minecraft:flowing_water`).
     pub fluid_tags: HashMap<String, HashSet<String>>,
+    /// Registries published through `set_tags`, including those with no names.
+    /// A client may receive the three registries in different updates.
+    tag_registries: [bool; 3],
     /// Item tags in vanilla's order (`TagLoader`: file order, nested tags in
     /// place, first occurrence kept), the order `TagSlotDisplay` resolves.
     pub item_tag_order: HashMap<String, Vec<String>>,
@@ -650,18 +653,10 @@ impl Items {
     ) -> Self {
         let mut items = self.clone();
         if let Some(tags) = block_tags {
-            items.block_tag_order = tags.clone();
-            items.block_tags = tags
-                .into_iter()
-                .map(|(name, members)| (name, members.into_iter().collect()))
-                .collect();
+            items.set_tags(TagRegistry::Block, tags);
         }
         if let Some(tags) = item_tags {
-            items.item_tags = tags
-                .iter()
-                .map(|(name, members)| (name.clone(), members.iter().cloned().collect()))
-                .collect();
-            items.item_tag_order = tags;
+            items.set_tags(TagRegistry::Item, tags);
         }
         if let Some(tags) = entity_type_tags {
             items.entity_type_tags = Arc::new(
@@ -1443,6 +1438,7 @@ impl Items {
             block_tags: Default::default(),
             item_tags: Default::default(),
             fluid_tags: Default::default(),
+            tag_registries: [false; 3],
             item_tag_order: Default::default(),
             block_tag_order: Default::default(),
             fluid_tag_order: Default::default(),
@@ -1548,6 +1544,7 @@ impl Items {
             block_tags: HashMap::new(),
             item_tags: HashMap::new(),
             fluid_tags: HashMap::new(),
+            tag_registries: [false; 3],
             item_tag_order: HashMap::new(),
             block_tag_order: HashMap::new(),
             fluid_tag_order: HashMap::new(),
@@ -1574,6 +1571,7 @@ impl Items {
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(item_tags: HashMap<String, HashSet<String>>) -> Self {
         Self {
+            tag_registries: [true; 3],
             item_tag_order: item_tags
                 .iter()
                 .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
@@ -1582,8 +1580,13 @@ impl Items {
             ..Self::empty()
         }
     }
+    /// Whether the registry has supplied its tags, even if it supplied an empty set.
+    pub fn has_tag_registry(&self, registry: TagRegistry) -> bool {
+        self.tag_registries[registry as usize]
+    }
     /// Replace one registry's tags with `tags`, each tag's members in order.
     pub fn set_tags(&mut self, registry: TagRegistry, tags: HashMap<String, Vec<String>>) {
+        self.tag_registries[registry as usize] = true;
         let (sets, order) = match registry {
             TagRegistry::Block => (&mut self.block_tags, &mut self.block_tag_order),
             TagRegistry::Item => (&mut self.item_tags, &mut self.item_tag_order),

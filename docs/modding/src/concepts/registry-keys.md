@@ -352,9 +352,29 @@ read and write an optional owned NBT patch; a plain stack has no patch allocatio
 `host.tags()` and a restricted level host's `tags()` expose the same `Tags` service. Resolve
 a validated identifier once with `tags.key(&identifier)` and retain its `TagKey`. The runtime
 owns tag-name slots for the process; reload replaces membership, not names or key identity.
-`tags.is_in_tag(item_key, tag_key)` tests merged item membership. `tags.items(tag_key)`
+For a single name, use `tags.lookup_items(tag_key)`, `tags.lookup_blocks(tag_key)` or
+`tags.lookup_fluids(tag_key)`. They return `ItemTagLookup`, `BlockTagLookup` or `FluidTagLookup`
+on native and Wasm, including in loot callbacks.
+
+- `Unavailable` means the requested tag data has not been published or a member cannot be
+  mapped to its key. Retry after `tags_updated`.
+- `Missing` means the name did not bind in that registry. A required member or nested tag that
+  cannot be resolved prevents the entire tag from binding.
+- `Members(keys)` gives the bound tag in vanilla order. `Members(vec![])` is a real tag,
+  for example when all its entries are absent and optional.
+
+Clients receive data pack tags from the server, sometimes in separate updates for each
+registry. Until the server sends block tags, a lookup for a data pack block tag returns
+`Unavailable`. The client generates `horizon:class/*` tags locally from block definitions
+when it applies its first tag update. For example, an item-only update can make
+`horizon:class/fence` readable while `minecraft:logs` remains unavailable.
+
+Use `item_tag_names()`, `block_tag_names()` or `fluid_tag_names()` to enumerate bound names,
+including empty tags. Keep the key across reloads and look up its current members each time.
+
+`tags.is_in_tag(item_key, tag_key)` tests merged item membership. `tags.items(tag_key)`,
 `tags.blocks(tag_key)` and `tags.fluids(tag_key)` return registered keys in vanilla's member order. Unknown tags
-return false or empty lists. Clients read the tags sent by their server. Membership reads return `None` before
+return false or empty lists. Membership reads return `None` before
 authoritative tags are applied or if the relevant registry mapping is unavailable. Key resolution itself can be
 refused if the runtime cannot allocate a name slot. No lookup stringifies a retained key.
 Block enumeration returns `BlockKey` values, including blocks no mod requested. An unresolved

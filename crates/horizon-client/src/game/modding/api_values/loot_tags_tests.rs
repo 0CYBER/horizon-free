@@ -14,6 +14,10 @@ impl Hooks for TagReader {
             .key(&mod_api::Identifier::parse("test:ingredients").unwrap())
             .unwrap();
         let members = event.tags.items(tag).unwrap();
+        assert!(matches!(
+            event.tags.lookup_items(tag),
+            mod_api::ItemTagLookup::Members(keys) if keys == members
+        ));
         // The reverse read agrees with `is_in_tag`: the tag is listed exactly when it holds.
         let in_tag = event.tags.is_in_tag(event.stack.item, tag) == Some(true);
         assert_eq!(
@@ -49,6 +53,10 @@ impl Hooks for TagReader {
             .key(&mod_api::Identifier::parse("test:missing").unwrap())
             .unwrap();
         assert_eq!(event.tags.is_in_tag(stick, missing), Some(false));
+        assert_eq!(
+            event.tags.lookup_items(missing),
+            mod_api::ItemTagLookup::Missing
+        );
         assert!(event.tags.items(missing).unwrap().is_empty());
     }
 }
@@ -123,6 +131,72 @@ fn loot_tags_lists_bound_tag_names_including_empty_without_interning() {
 }
 
 #[test]
+fn loot_lookups_use_only_successfully_bound_tags() {
+    use mod_api::{BlockTagLookup, FluidTagLookup, ItemTagLookup, Tags};
+    super::super::prepare_stack_boundary_tests();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("items.json"),
+        r#"{"minecraft:stick":{},"minecraft:dirt":{}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("command-registries.json"),
+        r#"{"by_registry":{"minecraft:block":{"ids":[]},"minecraft:fluid":{"ids":[]}}}"#,
+    )
+    .unwrap();
+    for kind in ["item", "block", "fluid"] {
+        let tags = root.join("data/demo/tags").join(kind);
+        std::fs::create_dir_all(&tags).unwrap();
+        for (name, json) in [
+            ("bad", r#"{"values":["demo:absent"]}"#),
+            ("parent", r##"{"values":["#demo:bad"]}"##),
+            ("cycle", r##"{"values":["#demo:cycle"]}"##),
+            (
+                "optional",
+                r#"{"values":[{"id":"demo:absent","required":false}]}"#,
+            ),
+            ("empty", r#"{"values":[]}"#),
+        ] {
+            std::fs::write(tags.join(format!("{name}.json")), json).unwrap();
+        }
+    }
+    std::fs::write(
+        root.join("data/demo/tags/item/ordered.json"),
+        r##"{"values":["minecraft:stick","#demo:empty","minecraft:dirt","minecraft:stick"]}"##,
+    )
+    .unwrap();
+    let defaults = horizon_world::item_defaults::read(root).unwrap();
+    let data = engine::LootData::load(root, &engine::PackOverlay::NONE, &defaults).unwrap();
+    let tags = crate::game::loot_tags::LootTags(&data);
+    let id = |name| mod_api::Identifier::parse(name).unwrap();
+    let ordered = tags.key(&id("demo:ordered")).unwrap();
+    assert_eq!(
+        tags.lookup_items(ordered),
+        ItemTagLookup::Members(vec![
+            mod_api::__private::item_key("minecraft:stick").unwrap(),
+            mod_api::__private::item_key("minecraft:dirt").unwrap(),
+        ])
+    );
+    for name in ["demo:bad", "demo:parent", "demo:cycle", "demo:never"] {
+        let key = tags.key(&id(name)).unwrap();
+        assert_eq!(tags.lookup_items(key), ItemTagLookup::Missing);
+        assert_eq!(tags.lookup_blocks(key), BlockTagLookup::Missing);
+        assert_eq!(tags.lookup_fluids(key), FluidTagLookup::Missing);
+        assert_eq!(tags.items(key), Some(vec![]));
+        assert!(!tags.item_tag_names().unwrap().contains(&id(name)));
+    }
+    for name in ["demo:optional", "demo:empty"] {
+        let key = tags.key(&id(name)).unwrap();
+        assert_eq!(tags.lookup_items(key), ItemTagLookup::Members(vec![]));
+        assert_eq!(tags.lookup_blocks(key), BlockTagLookup::Members(vec![]));
+        assert_eq!(tags.lookup_fluids(key), FluidTagLookup::Members(vec![]));
+        assert!(tags.item_tag_names().unwrap().contains(&id(name)));
+    }
+}
+
+#[test]
 fn type_tag_reads_are_unavailable_without_registry_exports() {
     super::super::prepare_stack_boundary_tests();
     let dir = tempfile::tempdir().unwrap();
@@ -149,6 +223,21 @@ fn type_tag_reads_are_unavailable_without_registry_exports() {
     .unwrap();
     use mod_api::Tags;
     let view = crate::game::loot_tags::LootTags(&loot_data);
+    let key = view
+        .key(&mod_api::Identifier::parse("demo:unknown").unwrap())
+        .unwrap();
+    assert_eq!(
+        view.lookup_blocks(key),
+        mod_api::BlockTagLookup::Unavailable
+    );
+    assert_eq!(
+        view.lookup_fluids(key),
+        mod_api::FluidTagLookup::Unavailable
+    );
+    assert_eq!(
+        crate::game::loot_tags::LootTags(&TestTags).lookup_items(key),
+        mod_api::ItemTagLookup::Unavailable
+    );
     assert_eq!(view.entity_type_tags("demo:zombie"), None);
     assert_eq!(view.block_entity_type_tags("demo:furnace"), None);
 }

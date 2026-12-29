@@ -48,14 +48,21 @@ impl mod_api::Tags for TableLevel {
     fn name(&self, tag: mod_api::TagKey) -> Option<mod_api::Identifier> {
         mod_api::__private::with_tag_name(tag, |name| mod_api::Identifier::parse(name?).ok())
     }
-    fn blocks(&self, tag: mod_api::TagKey) -> Option<Vec<mod_api::BlockKey>> {
-        mod_api::__private::with_tag_name(tag, |name| {
-            Some(if name? == "minecraft:mineable/pickaxe" {
-                vec![self.stone]
-            } else {
-                vec![]
-            })
+    fn lookup_blocks(&self, tag: mod_api::TagKey) -> mod_api::BlockTagLookup {
+        use mod_api::BlockTagLookup;
+        mod_api::__private::with_tag_name(tag, |name| match name {
+            Some("minecraft:mineable/pickaxe") => BlockTagLookup::Members(vec![self.stone]),
+            Some("demo:empty") => BlockTagLookup::Members(vec![]),
+            Some(_) => BlockTagLookup::Missing,
+            None => BlockTagLookup::Unavailable,
         })
+    }
+    fn blocks(&self, tag: mod_api::TagKey) -> Option<Vec<mod_api::BlockKey>> {
+        match self.lookup_blocks(tag) {
+            mod_api::BlockTagLookup::Members(members) => Some(members),
+            mod_api::BlockTagLookup::Missing => Some(vec![]),
+            _ => None,
+        }
     }
 }
 
@@ -144,6 +151,21 @@ fn level_views_serve_block_states_and_tags_on_native_and_wasm() {
         assert_eq!(gt.blocks(key), Some(vec![stone]));
         let other_key = gt.key(&other).expect("other tag key");
         assert_eq!(gt.blocks(other_key), Some(vec![]));
+        let empty_key = gt
+            .key(&mod_api::Identifier::parse("demo:empty").unwrap())
+            .unwrap();
+        assert_eq!(
+            gt.lookup_blocks(key),
+            mod_api::BlockTagLookup::Members(vec![stone])
+        );
+        assert_eq!(
+            gt.lookup_blocks(other_key),
+            mod_api::BlockTagLookup::Missing
+        );
+        assert_eq!(
+            gt.lookup_blocks(empty_key),
+            mod_api::BlockTagLookup::Members(vec![])
+        );
     };
 
     // Lent as LevelHost.
@@ -197,6 +219,18 @@ fn level_views_serve_block_states_and_tags_on_native_and_wasm() {
         assert_eq!(tags.key(&pickaxe), None);
         assert_eq!(tags.name(known_tag), None);
         assert_eq!(tags.blocks(known_tag), None);
+        assert_eq!(
+            tags.lookup_items(known_tag),
+            mod_api::ItemTagLookup::Unavailable
+        );
+        assert_eq!(
+            tags.lookup_blocks(known_tag),
+            mod_api::BlockTagLookup::Unavailable
+        );
+        assert_eq!(
+            tags.lookup_fluids(known_tag),
+            mod_api::FluidTagLookup::Unavailable
+        );
         assert_eq!(tags.item_tag_names(), None);
         assert_eq!(tags.block_tag_names(), None);
         assert_eq!(tags.fluid_tag_names(), None);

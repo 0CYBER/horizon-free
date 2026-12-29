@@ -193,7 +193,7 @@ impl GameLevel<'_> {
             fluid_tables: None,
             behaviours: Some(self.behaviours),
             biomes: Some(self.biomes),
-            items: self.native_authoritative.then_some(self.items),
+            items: self.block_tables.tag_items,
             block_registries: Some(self.block_registries),
             enabled_features: Some(self.enabled_features),
             api_level: self.api_level,

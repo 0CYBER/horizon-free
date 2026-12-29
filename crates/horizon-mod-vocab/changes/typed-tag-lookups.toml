@@ -1,0 +1,9 @@
+ids = [
+    "method:Tags::lookup_items",
+    "method:Tags::lookup_blocks",
+    "method:Tags::lookup_fluids",
+    "type:ItemTagLookup",
+    "type:BlockTagLookup",
+    "type:FluidTagLookup",
+]
+why = "A mod can distinguish an unavailable registry, an unbound name and a bound tag with zero or more ordered members. Existing member-list methods keep treating missing tags as empty."

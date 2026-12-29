@@ -69,6 +69,15 @@ impl Tags for LootTags<'_> {
     fn fluid_tag_names(&self) -> Option<Vec<Identifier>> {
         self.bound_tag_names("fluid")
     }
+    fn lookup_items(&self, tag: TagKey) -> mod_api::ItemTagLookup {
+        crate::game::native_tags::lookup_items(Some(self.0), tag)
+    }
+    fn lookup_blocks(&self, tag: TagKey) -> mod_api::BlockTagLookup {
+        crate::game::native_tags::lookup_blocks(Some(self.0), tag)
+    }
+    fn lookup_fluids(&self, tag: TagKey) -> mod_api::FluidTagLookup {
+        crate::game::native_tags::lookup_fluids(Some(self.0), tag)
+    }
     fn items(&self, tag: TagKey) -> Option<Vec<ItemKey>> {
         mod_api::__private::with_tag_name(tag, |tag| {
             self.0

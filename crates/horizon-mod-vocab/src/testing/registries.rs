@@ -179,6 +179,24 @@ impl crate::Tags for FakeRegistries {
         Self::resolved_item_id(item)?;
         Some(false)
     }
+    fn lookup_items(&self, tag: crate::TagKey) -> crate::ItemTagLookup {
+        match self.items(tag) {
+            Some(_) => crate::ItemTagLookup::Missing,
+            None => crate::ItemTagLookup::Unavailable,
+        }
+    }
+    fn lookup_blocks(&self, tag: crate::TagKey) -> crate::BlockTagLookup {
+        match self.blocks(tag) {
+            Some(_) => crate::BlockTagLookup::Missing,
+            None => crate::BlockTagLookup::Unavailable,
+        }
+    }
+    fn lookup_fluids(&self, tag: crate::TagKey) -> crate::FluidTagLookup {
+        match self.fluids(tag) {
+            Some(_) => crate::FluidTagLookup::Missing,
+            None => crate::FluidTagLookup::Unavailable,
+        }
+    }
     fn items(&self, _: crate::TagKey) -> Option<Vec<crate::ItemKey>> {
         crate::parts::installed()?.resolved_items.get()?;
         Some(Vec::new())
