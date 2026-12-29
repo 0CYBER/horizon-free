@@ -53,6 +53,9 @@ impl Browser {
         &self,
         request: impl FnOnce(SocketAddr, StreamOwned<ClientConnection, TcpStream>) -> T,
     ) -> T {
+        // Keep the socket open until the gateway thread ends, or its last
+        // write can fail against a client that has already hung up.
+        let mut open = None;
         thread::scope(|scope| {
             scope.spawn(|| {
                 self.gateway
@@ -63,6 +66,7 @@ impl Browser {
             let client = ClientConnection::new(self.tls.clone(), addr.ip().into()).unwrap();
             let tcp = TcpStream::connect(addr).unwrap();
             tcp.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+            open = Some(tcp.try_clone().unwrap());
             request(addr, StreamOwned::new(client, tcp))
         })
     }
