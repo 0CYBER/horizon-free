@@ -535,7 +535,7 @@ impl Component {
                 }
             }
             // InstrumentComponent.STREAM_CODEC: a holder, a reference's id plus one.
-            // A direct instrument has no registry name: read past.
+            // Keep a direct instrument's bytes for the item's component codec.
             INSTRUMENT => {
                 let start = r.position();
                 skip::component(INSTRUMENT, r)?;
@@ -1054,30 +1054,6 @@ fn typed_entity_data_up(kind: i32, active: &ids::Ids, r: &mut Reader) -> Result<
     w.bytes(r.since(start));
     Ok(w.data)
 }
-/// A direct instrument (holder 0) before 26.3 has no durability_damage VarInt after its range: sound,
-/// use duration, range, then the description. Written this way for 1.21.2 to 26.2 (`Way::Down`); 1.21.1
-/// and older take `v1_21_1::write_instrument`.
-fn write_instrument_down(bytes: &[u8]) -> Option<Vec<u8>> {
-    // Only before 26.3: a 26.3 client reads the durability damage too.
-    if !matches!(ids::active(), Some((ids, ids::Way::Down))
-        if !ids.quirks.components_before_1_21_2 && ids.quirks.tag_slot_display_is_id)
-    {
-        return None;
-    }
-    let mut r = Reader::new(bytes);
-    if r.varint().ok()? != 0 {
-        return None;
-    }
-    skip::sound(&mut r).ok()?;
-    r.f32().ok()?;
-    r.f32().ok()?;
-    let durability = r.position();
-    r.varint().ok()?;
-    let mut w = Writer::new();
-    w.bytes(&bytes[..durability]);
-    w.bytes(r.rest());
-    Some(w.data)
-}
 
 /// Whether `damage_resistant` is being written down as a bare `TagKey` string (1.21.2–1.21.11).
 fn bare_tag_resistance_down() -> bool {
@@ -1099,6 +1075,11 @@ pub(crate) fn sendable_added(kind: i32, c: &Component) -> bool {
     }
     if kind == component::DAMAGE_RESISTANT && bare_tag_resistance_down() {
         return matches!(c, Component::Raw(bytes) if write_tag_resistance(bytes).is_ok());
+    }
+    // Pre-1.21.5 patches and merchant costs count their entries before writing each value.
+    // Leave out a direct instrument if the client's registry lacks its sound.
+    if kind == component::INSTRUMENT {
+        return raw_bytes(kind, c).is_ok();
     }
     true
 }
@@ -1223,11 +1204,34 @@ fn pot_templates(r: &mut Reader, w: &mut Writer) -> Result<()> {
     Ok(())
 }
 
+/// EitherHolder.streamCodec writes a flag before the holder until 26.1. Instruments only
+/// gained this wrapper in 1.21.5, when InstrumentComponent replaced the plain holder.
+fn either_holder(kind: i32, quirks: ids::Quirks) -> bool {
+    use component::*;
+    if !quirks.either_holders_and_tag_resistance {
+        return false;
+    }
+    match kind {
+        JUKEBOX_PLAYABLE
+        | PROVIDES_TRIM_MATERIAL
+        | DAMAGE_TYPE
+        | CHICKEN_VARIANT
+        | ZOMBIE_NAUTILUS_VARIANT => true,
+        INSTRUMENT => !quirks.components_before_1_21_5,
+        _ => false,
+    }
+}
+
 /// Reads the start of a component `kind` (a pinned id) whose layout changed since the version of the
 /// server whose packet is read on this thread ([`ids::quirks`]).
 fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
     use component::*;
     let quirks = ids::quirks();
+    // Unwrap before converting the holder itself. A ResourceKey has no registry id here.
+    if either_holder(kind, quirks) && !r.bool()? {
+        r.string(32767)?;
+        return Ok(Older::Dropped);
+    }
     // An older server's typed entity data and holder sets (below) renumber and drop what the pinned
     // registries lack; the 26.3 bridge, which refuses it, is for the layouts of the rest.
     let renumbered_below = older_than_26_3()
@@ -1239,24 +1243,6 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
         return Ok(Older::Rewritten(bytes));
     }
     Ok(match kind {
-        // EitherHolder.streamCodec: ByteBufCodecs.either(the holder, its ResourceKey), a flag set for the
-        // holder, which then reads as the pinned one does. A key names an entry of the server's registry
-        // that the pinned holder can't point to without its numbering.
-        DAMAGE_TYPE
-        | INSTRUMENT
-        | PROVIDES_TRIM_MATERIAL
-        | JUKEBOX_PLAYABLE
-        | CHICKEN_VARIANT
-        | ZOMBIE_NAUTILUS_VARIANT
-            if quirks.either_holders_and_tag_resistance =>
-        {
-            if r.bool()? {
-                Older::Pinned
-            } else {
-                r.string(32767)?;
-                Older::Dropped
-            }
-        }
         // TagKey.streamCodec: the tag's id. A HolderSet names a tag behind a 0. provides_banner_patterns
         // is a bare tag too until 26.1 (1.21.5 to 1.21.11 clients).
         DAMAGE_RESISTANT | PROVIDES_BANNER_PATTERNS if quirks.either_holders_and_tag_resistance => {
@@ -1858,19 +1844,7 @@ fn write_prepared(kind: i32, c: &Component, raw: Option<&[u8]>, w: &mut Writer) 
         PROVIDES_BANNER_PATTERNS => quirks.either_holders_and_tag_resistance,
         _ => false,
     };
-    // These are EitherHolders until 26.1 (the codecs go through EitherHolder.streamCodec in the 1.21.4, 1.21.5,
-    // 1.21.8, 1.21.10 and 1.21.11 client jars): a flag set for the holder, which is what the pinned value is.
-    // An instrument is a plain holder until 1.21.4 (its InstrumentComponent wrapper is 1.21.5's).
-    let either = match kind {
-        JUKEBOX_PLAYABLE
-        | PROVIDES_TRIM_MATERIAL
-        | DAMAGE_TYPE
-        | CHICKEN_VARIANT
-        | ZOMBIE_NAUTILUS_VARIANT => true,
-        INSTRUMENT => !quirks.components_before_1_21_5,
-        _ => false,
-    };
-    if renumbered && either && quirks.either_holders_and_tag_resistance {
+    if either_holder(kind, quirks) {
         w.bool(true);
     }
     // A direct TrimMaterial is a MaterialAssetGroup for these clients, as the trim component's is
@@ -2046,11 +2020,6 @@ fn raw_for_client(kind: i32, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     if kind == component::DAMAGE_RESISTANT && bare_tag_resistance_down() {
         // A direct-list holder set has no bare-tag form: an error, so it is left out.
         return write_tag_resistance(bytes).map(Some);
-    }
-    if kind == component::INSTRUMENT
-        && let Some(bytes) = write_instrument_down(bytes)
-    {
-        return Ok(Some(bytes));
     }
     if let Some(bytes) = v1_21_5::write(kind, bytes)? {
         return Ok(Some(bytes));

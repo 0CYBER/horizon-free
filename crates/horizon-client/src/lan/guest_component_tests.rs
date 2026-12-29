@@ -7,9 +7,10 @@ use horizon_protocol::item::{Slot, component};
 use horizon_protocol::registry::{Builtin, Dynamic, Ids};
 
 /// Ids of the vanilla 26.4.1 server the bytes below come from.
-const VANILLA_IDS: [(&str, &str, i32); 20] = [
+const VANILLA_IDS: [(&str, &str, i32); 21] = [
     ("minecraft:item", "minecraft:diamond", 1035),
     ("minecraft:item", "minecraft:stick", 1083),
+    ("minecraft:item", "minecraft:goat_horn", 1530),
     ("minecraft:sound_event", "minecraft:entity.cow.ambient", 315),
     ("minecraft:sound_event", "minecraft:item.shears.snip", 999),
     ("minecraft:sound_event", "minecraft:item.shield.break", 1007),
@@ -246,6 +247,14 @@ fn malformed_equipment_and_combat_components_are_left_out_whole() {
         ("equippable", "{}"),
         ("equippable", r#"{slot:"tail"}"#),
         ("equippable", r#"{slot:"chest",allowed_entities:"a:none"}"#),
+        (
+            "instrument",
+            r#"{sound_event:"minecraft:entity.cow.ambient",use_duration:0.75f,range:0f,description:"Moo"}"#,
+        ),
+        (
+            "instrument",
+            r#"{sound_event:"minecraft:entity.cow.ambient",use_duration:0.75f,range:48f,description:{}}"#,
+        ),
         ("enchantable", "{}"),
         ("enchantable", "{value:0}"),
         ("repairable", "{}"),
@@ -333,6 +342,55 @@ fn vanilla_registries() -> Builtin {
         builtin.registries.insert(registry, Ids::from_names(names));
     }
     builtin
+}
+
+/// ItemStack.OPTIONAL_STREAM_CODEC bytes from the 26.4.1 VanillaItemWireOracle.
+/// A horn may inline the instrument whether the sound itself is inline or registered.
+#[test]
+fn a_goat_horn_keeps_its_inline_instrument_across_the_wire() {
+    let builtin = vanilla_registries();
+    let items = crate::items::Items::empty();
+    let key = "minecraft:instrument";
+    for (snbt, expected, sound, ticks, range, damage) in [
+        (
+            r#"{sound_event:{sound_id:"example:signal",range:9.5f},use_duration:1.75f,range:32f,durability_damage:3,description:"Signal"}"#,
+            "01fa0b01004000000e6578616d706c653a7369676e616c01411800003fe0000042000000030800065369676e616c",
+            "example:signal",
+            35,
+            32.0,
+            3,
+        ),
+        (
+            r#"{sound_event:"minecraft:entity.cow.ambient",use_duration:0.75f,range:48f,description:"Moo"}"#,
+            "01fa0b01004000bc023f40000042400000000800034d6f6f",
+            "minecraft:entity.cow.ambient",
+            15,
+            48.0,
+            0,
+        ),
+    ] {
+        let mut horn = ItemStack::new("minecraft:goat_horn", 1);
+        horn.data_mut().set_other(key, Some(parse(snbt)));
+        let sent = stack_to_network(
+            |item| vanilla_id("minecraft:item", item).unwrap(),
+            vanilla_id,
+            &Some(horn),
+        );
+        let mut w = Writer::new();
+        Slot::write(&sent, &mut w);
+        let hex: String = w.data.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, expected);
+        let mut r = Reader::new(&w.data);
+        let wire = Slot::read(&mut r).unwrap().unwrap();
+        assert_eq!(r.remaining(), 0);
+        let read = crate::item_sync::from_network(&wire, &builtin, &Dynamic::default());
+        let instrument = items.instrument(&read).unwrap();
+        assert_eq!(instrument.sound, sound);
+        assert_eq!(instrument.use_ticks(), ticks);
+        assert_eq!(instrument.range, range);
+        assert_eq!(instrument.durability_damage, damage);
+        assert_eq!(read.data().unwrap().other(key), Some(&parse(snbt)));
+    }
 }
 
 #[test]

@@ -25,11 +25,8 @@ fn bridge(kind: i32, r: &mut Reader, w: &mut Writer, up: bool) -> Option<Result<
     Some(match kind {
         component::CONSUMABLE if !quirks.components_before_1_21_2 => consumable(r, w, up),
         component::EQUIPPABLE if !quirks.components_before_1_21_6 => equippable(r, w, up),
-        component::INSTRUMENT
-            if !quirks.either_holders_and_tag_resistance && !quirks.components_before_1_21_5 =>
-        {
-            instrument(r, w, up)
-        }
+        // Earlier instruments measure duration in ticks and have their own codec in v1_21_1.
+        component::INSTRUMENT if !quirks.components_before_1_21_2 => instrument(r, w, up),
         component::JUKEBOX_PLAYABLE
             if !quirks.either_holders_and_tag_resistance && !quirks.components_before_1_21_5 =>
         {
@@ -136,10 +133,17 @@ fn instrument(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
             sound(r, w)?;
             w.f32(r.f32()?);
             w.f32(r.f32()?);
-            w.varint(r.varint()?);
+            // Instrument.DIRECT_STREAM_CODEC gained durability_damage in 26.3.
+            if !super::older_than_26_3() {
+                w.varint(r.varint()?);
+            } else if up {
+                w.varint(0);
+            } else {
+                r.varint()?;
+            }
             w.nbt(&r.nbt()?);
         }
-        id => {
+        id @ 1.. => {
             let mapped = if up {
                 ids::synced_up("minecraft:instrument", id - 1)
             } else {
@@ -152,6 +156,7 @@ fn instrument(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
             }
             w.varint(mapped + 1);
         }
+        _ => return Err(Error::new("negative instrument holder")),
     }
     Ok(())
 }
@@ -557,13 +562,14 @@ fn sound(r: &mut Reader, w: &mut Writer) -> Result<()> {
                 w.bool(false);
             }
         }
-        id => {
+        id @ 1.. => {
             let mapped = ids::sound_event(id - 1);
             if mapped < 0 {
                 return Err(Error::new("sound absent from the other side's registry"));
             }
             w.varint(mapped + 1);
         }
+        _ => return Err(Error::new("negative sound holder")),
     }
     Ok(())
 }
@@ -662,6 +668,72 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    fn write_horn(version: ServerVersion, instrument: &str) -> Vec<u8> {
+        use crate::{
+            buf::Codec,
+            item::{Slot, Stack},
+        };
+        let mut horn = Stack::new(1530, 1);
+        horn.added
+            .push((component::INSTRUMENT, Component::Raw(bytes(instrument))));
+        let mut w = Writer::new();
+        let _down = ids::renumbering(version.ids().unwrap(), ids::Way::Down);
+        Slot::write(&Some(horn), &mut w);
+        w.data
+    }
+
+    #[test]
+    fn direct_instruments_use_the_peers_sound_registry_before_26_3() {
+        use crate::{buf::Codec, item::Slot};
+        // entity.cow.ambient is 315 pinned, 450 in 26.2, 369 in 1.21.5 and 367 in 1.21.4.
+        // Only 1.21.5 of these three wraps the instrument in an EitherHolder.
+        let pinned = "00bc023f40000042400000030800034d6f6f"; // 0.75 s, 48 blocks, 3 damage, "Moo"
+        for (version, wire) in [
+            (
+                ServerVersion::V26_2,
+                "01e70a01003d00c3033f400000424000000800034d6f6f",
+            ),
+            (
+                ServerVersion::V1_21_5,
+                "01f3090100340100f2023f400000424000000800034d6f6f",
+            ),
+            (
+                ServerVersion::V1_21_4,
+                "01e80901003200f0023f400000424000000800034d6f6f",
+            ),
+        ] {
+            let wire = bytes(wire);
+            assert_eq!(write_horn(version, pinned), wire, "{version:?}");
+            // An older stack comes back with the pinned sound and zero durability damage.
+            let _up = ids::renumbering(version.ids().unwrap(), ids::Way::Up);
+            let mut r = Reader::new(&wire);
+            let horn = Slot::read(&mut r).unwrap().unwrap();
+            assert_eq!(r.remaining(), 0, "{version:?}");
+            assert_eq!(
+                horn.component(component::INSTRUMENT),
+                Some(&Component::Raw(bytes(
+                    "00bc023f40000042400000000800034d6f6f"
+                ))),
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_instrument_whose_sound_the_client_lacks_is_left_out_of_the_patch() {
+        // Neither the regular patch writer nor the pre-1.21.5 writer can send
+        // entity.chicken_picky.step (261). The horn itself still goes through.
+        let pinned = "0086023f40000042400000030800034d6f6f";
+        assert_eq!(
+            write_horn(ServerVersion::V26_2, pinned),
+            bytes("01e70a0000")
+        );
+        assert_eq!(
+            write_horn(ServerVersion::V1_21_4, pinned),
+            bytes("01e8090000")
+        );
     }
 
     fn normalise(kind: i32, old: &[u8]) -> (i32, Vec<u8>) {

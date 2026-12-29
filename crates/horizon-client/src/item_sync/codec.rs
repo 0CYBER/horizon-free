@@ -32,7 +32,8 @@ pub(crate) enum Shape {
     Id(&'static str),
     /// `ByteBufCodecs.holder`: the id plus one. An entry written out in
     /// place (id 0) uses the registry's direct codec when supported.
-    Holder(&'static str),
+    Holder(&'static str, Option<&'static Shape>),
+    Description,
     HolderSet(&'static str),
     Sound,
     Enum(&'static [(i32, &'static str)]),
@@ -103,6 +104,21 @@ const NON_NEGATIVE: Shape = Shape::FloatRange(0.0, f32::MAX);
 // Smallest positive float, including subnormals.
 const POSITIVE: Shape = Shape::FloatRange(f32::from_bits(1), f32::MAX);
 const UNIT_INTERVAL: Shape = Shape::FloatRange(0.0, 1.0);
+
+// Instrument.DIRECT_STREAM_CODEC: the instrument and its sound are independent holders.
+const INSTRUMENT: Shape = Shape::Record(&[
+    required("sound_event", Shape::Sound),
+    required("use_duration", NON_NEGATIVE),
+    required("range", POSITIVE),
+    default("durability_damage", Shape::VarInt { min: 0 }, || {
+        Tag::Int(0)
+    }),
+    required("description", Shape::Description),
+]);
+const TRIM_MATERIAL: Shape = Shape::Record(&[
+    required("palette_id", Shape::Ident),
+    required("description", Shape::Description),
+]);
 
 const PIERCING: &[Field] = &[
     default("deals_knockback", Shape::Bool, yes),
@@ -263,8 +279,9 @@ pub(crate) fn shape(name: &str) -> Option<Shape> {
         "map_decorations" => Shape::MapDecorations,
         "lock" => Shape::Lock,
         "dispense_behavior" => Shape::NbtEntry("minecraft:dispense_behavior"),
-        "jukebox_playable" => Shape::Holder("minecraft:jukebox_song"),
-        "provides_trim_material" => Shape::Holder("minecraft:trim_material"),
+        "jukebox_playable" => Shape::Holder("minecraft:jukebox_song", None),
+        "instrument" => Shape::Holder("minecraft:instrument", Some(&INSTRUMENT)),
+        "provides_trim_material" => Shape::Holder("minecraft:trim_material", Some(&TRIM_MATERIAL)),
         "glider" => Shape::Unit,
         "note_block_sound" => Shape::Ident,
         "break_sound" => Shape::Sound,
@@ -570,14 +587,12 @@ impl Shape {
                 let Tag::Compound(_) = value else { return None };
             }
             Self::Id(registry) => w.varint((cx.id)(registry, &identifier(&text(value)?)?)?),
-            Self::Holder("minecraft:trim_material") if matches!(value, Tag::Compound(_)) => {
-                let palette = identifier(&text(value.get("palette_id")?)?)?;
-                let description = description(value.get("description")?)?;
+            Self::Description => w.nbt(description(value)?),
+            Self::Holder(_, Some(direct)) if matches!(value, Tag::Compound(_)) => {
                 w.varint(0);
-                w.string(&palette);
-                w.nbt(description);
+                direct.write(value, cx, w)?;
             }
-            Self::Holder(registry) => {
+            Self::Holder(registry, _) => {
                 w.varint((cx.id)(registry, &identifier(&text(value)?)?)?.checked_add(1)?)
             }
             Self::HolderSet(registry) => (cx.holder_set)(registry, value, w)?,
@@ -686,11 +701,13 @@ impl Shape {
             },
             Self::Unit => Tag::Compound(Default::default()),
             Self::Id(registry) => string(&(cx.name)(registry, r.varint().ok()?)?),
-            Self::Holder(registry) => match r.varint().ok()? {
-                0 if *registry == "minecraft:trim_material" => Tag::compound([
-                    ("palette_id", string(&identifier(&r.string(32767).ok()?)?)),
-                    ("description", description(&r.nbt().ok()?)?.clone()),
-                ]),
+            Self::Description => {
+                let value = r.nbt().ok()?;
+                description(&value)?;
+                value
+            }
+            Self::Holder(registry, direct) => match r.varint().ok()? {
+                0 => (*direct)?.read(r, cx)?,
                 id if id > 0 => string(&(cx.name)(registry, id - 1)?),
                 _ => return None,
             },

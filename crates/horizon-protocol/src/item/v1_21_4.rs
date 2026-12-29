@@ -100,14 +100,7 @@ pub(super) fn read_added_legacy(raw: i32, r: &mut Reader) -> Result<Option<(i32,
         return Ok(None);
     }
     let kind = ids::component(raw);
-    // InstrumentComponent's EitherHolder wrapper starts in 1.21.5; this era sends
-    // Instrument.STREAM_CODEC directly. Earlier duration layouts are handled by v1_21_1.
-    let layout = if kind == component::INSTRUMENT {
-        Older::Pinned
-    } else {
-        older_layout(kind, r)?
-    };
-    let component = match layout {
+    let component = match older_layout(kind, r)? {
         Older::Dropped => {
             // The component goes, its trailing flag is still on the wire.
             if TOOLTIP_FLAGS.contains(&kind) {
