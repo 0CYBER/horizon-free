@@ -1026,8 +1026,16 @@ What leaves the game: there are no `profile-summary`, `-query`, `-diff`, `-list`
 
 ## 10. Overhead budgets
 
-Each producer measures its own cost during the capture and writes it to `Stop.overhead`. The summary's `cost` line
-prints it, and adds a warning when a budget is exceeded.
+The summary's `cost` line uses the estimates in `Stop.overhead`. These do not include the full cost of
+recording a client frame. To measure that path separately, run
+`cargo run --profile fast -p horizon-client-perf --example client_recording_bench`.
+
+The benchmark reports median wall nanoseconds per frame across nine runs after warmup. Compare always-on
+health recording with a capture of the same frames, then with a capture that also copies and aggregates three
+pre-timed spans per frame. Each run feeds 60 seconds at 60 fps without sleeping, including the once-a-second
+gauge updates through `ServerPerf::tick`. Timing excludes capture setup, shutdown and readback. It includes
+queueing work for background threads, but does not measure their CPU time. No rendering, sampling, slow frames,
+GPU queries or timeline recording are involved. These synthetic costs cannot establish a live frame-rate change.
 
 | Producer | When on | Budget | Known measurement |
 |---|---|---|---|
