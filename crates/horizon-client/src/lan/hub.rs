@@ -7403,6 +7403,9 @@ impl Hub {
     /// floats. `Hub::collide`'s `stands` sees only a downward step of this move, which a
     /// still player does not send; support at the destination is the same fact.
     fn stands_on_solid_entity(&self, i: usize, at: [f64; 3], ctx: &TickCtx) -> bool {
+        if self.mod_box_supports(&self.guests[i], at) {
+            return true;
+        }
         let width = self.guests[i].dimensions().width;
         !ctx.entities.is_empty()
             && (ctx

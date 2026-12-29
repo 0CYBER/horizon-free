@@ -21,16 +21,18 @@ use super::{Over, Played, Replay};
 use crate::motion::PlayerMotion;
 use crate::sprint::Keys;
 use codec::{R, Result, W};
-use horizon_core::geometry::Vec3;
+use horizon_core::geometry::{Aabb, Vec3};
 use std::io::{Read, Write};
 
 /// The layout of the file. A build writes `FORMAT` and reads `LEGACY_FORMAT..=FORMAT`.
-pub const FORMAT: u32 = 10;
+pub const FORMAT: u32 = 11;
 const LEGACY_FORMAT: u32 = 7;
 /// Added the fight and its participants; the last format without effects in a status.
 const FIGHT_FORMAT: u32 = 8;
 /// Added effects in a status; the last format with Riptide levels in launches.
 const EFFECTS_FORMAT: u32 = 9;
+/// Added launch strength; the last format without mod box entries.
+const STRENGTH_FORMAT: u32 = 10;
 
 const MAGIC: &[u8; 8] = b"HZACWIN\0";
 
@@ -480,6 +482,8 @@ pub struct Step {
     pub ops: Vec<Op>,
     pub turn: Turn,
     pub sync: Sync,
+    /// Solid boxes the mod types supplied for this player in this turn, after stack filtering.
+    pub mod_boxes: Vec<Aabb>,
     /// The server's copy of the player whole ([`codec::put_body`]), where the turn made a replay
     /// anew from it.
     pub server: Option<Vec<u8>>,
@@ -516,6 +520,14 @@ pub fn put_step(w: &mut W, step: &Step) {
     w.u64(step.turned.plays);
     w.len(step.played.len());
     step.played.iter().for_each(|p| codec::put_played(w, p));
+    if !step.mod_boxes.is_empty() {
+        w.u8(5);
+        w.len(step.mod_boxes.len());
+        for b in &step.mod_boxes {
+            w.three(b.min_position().components());
+            w.three(b.max_position().components());
+        }
+    }
 }
 
 /// The excuse of the step before it.
@@ -960,6 +972,7 @@ fn get_timeline(r: &mut R, template: &codec::Attributes) -> Result<Timeline> {
                     ops,
                     turn,
                     sync,
+                    mod_boxes: Vec::new(),
                     server,
                     over,
                     turned,
@@ -975,6 +988,23 @@ fn get_timeline(r: &mut R, template: &codec::Attributes) -> Result<Timeline> {
             }
             3 => timeline.combat_events.push(get_combat_event(r)?),
             4 => timeline.combatants.push(get_combatants(r)?),
+            5 => {
+                let step = timeline
+                    .steps
+                    .last_mut()
+                    .ok_or("mod boxes without a step")?;
+                for _ in 0..r.count()? {
+                    let lo = r.three()?;
+                    let hi = r.three()?;
+                    if !(0..3).all(|i| lo[i].is_finite() && hi[i].is_finite() && lo[i] < hi[i]) {
+                        return Err("invalid mod box".into());
+                    }
+                    step.mod_boxes.push(Aabb::new(
+                        Vec3::new(lo[0], lo[1], lo[2]),
+                        Vec3::new(hi[0], hi[1], hi[2]),
+                    ));
+                }
+            }
             k => return Err(format!("no step entry {k}")),
         }
     }
@@ -1155,8 +1185,8 @@ impl Window {
         gz.finish()
     }
 
-    /// A file's bytes read back. Supports formats v7 and v8 (legacy), v9 (launch levels), and
-    /// v10 (current).
+    /// Reads formats v7 and v8 (legacy), v9 (launch levels), v10 (launch strengths)
+    /// and v11 (per-turn mod collision boxes).
     pub fn from_bytes(file: &[u8]) -> Result<Self> {
         let mut bytes = Vec::new();
         flate2::read::GzDecoder::new(file)
@@ -1254,7 +1284,7 @@ impl Window {
             },
             steps,
             legacy_status: format < EFFECTS_FORMAT,
-            legacy_launch: format < FORMAT,
+            legacy_launch: format < STRENGTH_FORMAT,
         })
     }
 
@@ -1283,9 +1313,14 @@ pub trait Scene {
     fn state(&self, block: &BlockName) -> Option<u32>;
     fn set(&mut self, at: [i32; 3], state: u32);
     /// One client tick of `body` with these keys and sprinting, as `Game::guest_replay` plays it:
-    /// the push out of a wall the body is in (`motion::closest_space`) read from the blocks first,
-    /// then `MotionWorld::replayed_tick`.
-    fn run(&mut self, body: &mut PlayerMotion, keys: Keys, sprinting: bool) -> crate::Result<()>;
+    /// use the turn's mod boxes for both `motion::closest_space` and `MotionWorld::replayed_tick`.
+    fn run(
+        &mut self,
+        body: &mut PlayerMotion,
+        keys: Keys,
+        sprinting: bool,
+        mod_boxes: &[Aabb],
+    ) -> crate::Result<()>;
 }
 
 /// One turn played again: what it made live and what it makes now.
@@ -1414,7 +1449,9 @@ pub fn play(
             &mut replay,
             &server,
             step.turn,
-            |body: &mut PlayerMotion, keys, sprinting| scene.run(body, keys, sprinting),
+            |body: &mut PlayerMotion, keys, sprinting| {
+                scene.run(body, keys, sprinting, &step.mod_boxes)
+            },
         );
         let n = usize::try_from(now_turned.plays).unwrap_or(usize::MAX);
         let now_played = replay.as_deref().map_or(Vec::new(), |r| {
@@ -1451,7 +1488,7 @@ pub fn play(
 /// A [`Scene`] of the test data's blocks and movement code, with no block but the window's.
 #[cfg(test)]
 pub(crate) mod test_scene {
-    use super::{BlockName, Scene};
+    use super::{Aabb, BlockName, Scene};
     use crate::motion::{MotionWorld, PlayerMotion};
     use crate::sprint::Keys;
     use crate::test_fixtures::Vanilla;
@@ -1511,15 +1548,17 @@ pub(crate) mod test_scene {
             body: &mut PlayerMotion,
             keys: Keys,
             sprinting: bool,
+            mod_boxes: &[Aabb],
         ) -> crate::Result<()> {
             let f = self.f;
             body.nudge = crate::motion::closest_space::closest_space_nudge(
                 body,
                 &self.world,
                 &f.suffocation,
+                mod_boxes,
             );
             MotionWorld {
-                entities: &[],
+                entities: mod_boxes,
                 player: body,
                 scene: &mut self.world,
                 assets: &f.assets,

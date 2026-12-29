@@ -282,24 +282,33 @@ mod tests {
         RegistrationContext,
     };
 
-    struct DeclareOne(&'static str);
+    struct DeclareTypes(&'static str);
 
     #[mod_api::__subscriptions]
-    impl Hooks for DeclareOne {
+    impl Hooks for DeclareTypes {
         fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-            r.declare_general_entity(
-                self.0,
-                GeneralEntityCategory::Misc,
-                0.8,
-                1.2,
-                GeneralSavePolicy::Save,
-                true,
-                8,
-                3,
-                1,
-                &[],
-            )
-            .unwrap();
+            let mut declare = |path: &str, height| {
+                r.declare_general_entity(
+                    path,
+                    GeneralEntityCategory::Misc,
+                    0.8,
+                    height,
+                    GeneralSavePolicy::Save,
+                    true,
+                    8,
+                    3,
+                    1,
+                    &[],
+                )
+                .unwrap();
+            };
+            declare(self.0, 1.2);
+            if self.0 == "wall" {
+                declare("ghost", 1.2);
+                declare("flat", 0.0);
+                r.set_general_entity_collidable("wall", true).unwrap();
+                r.set_general_entity_collidable("flat", true).unwrap();
+            }
         }
     }
 
@@ -307,7 +316,7 @@ mod tests {
         mod_platform::__private::initialize().expect("test registration requires mod API runtime");
         let _phase =
             mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Registration);
-        let mods: Mods = vec![ModEntry::new("testmod", Box::new(DeclareOne(path)))].into();
+        let mods: Mods = vec![ModEntry::new("testmod", Box::new(DeclareTypes(path)))].into();
         mod_platform::testing::with_mods(mods, || {
             let schema = mod_api::__private::RuleSchema {
                 category: &|_| false,
@@ -460,6 +469,179 @@ mod tests {
                 table.shown_iter().map(|row| row.id).collect::<Vec<_>>(),
                 [33, 91, 47, 6, 4]
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn mod_boxes_stop_local_travel_and_choose_an_exit_but_boats_do_not_push_out() {
+        use crate::game::{boats::Boat, native_entity_refs::tests::with_client_game};
+
+        with_declared_type("wall", || {
+            with_client_game(|game| {
+                let (client, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(client, "SolidTest").unwrap();
+                let remote = game.remote.as_mut().unwrap();
+                remote.level_load.finish();
+                remote.entity_id = 7;
+                game.screen = Screen::Playing;
+                game.streaming
+                    .insert_remote(&mut game.world, Chunk::empty(0, 0));
+                let at = Vec3::new(3.5, 64.0, 5.5);
+                let walk = |game: &mut Game<'_>, push: Vec3| {
+                    game.player = Some(PlayerMotion::new(game.motion, at).unwrap());
+                    let vanilla = game.player_vanilla_collisions();
+                    game.tick_local_player(vanilla, push, 7, None).unwrap();
+                    game.player.as_ref().unwrap().position
+                };
+                // The boat reaches the center, west, north and south columns. If it counted
+                // as a wall the player would move east.
+                game.boats
+                    .push(Boat::new(9, "oak".into(), Vec3::new(3.3, 64.0, 5.5), 0.0));
+                assert_eq!(walk(game, Vec3::ZERO).x, at.x);
+                game.boats.clear();
+
+                // Both overlap the player's column. The ghost did not opt in and the
+                // flat row has no volume, even though its plane cuts the body.
+                for (id, kind, y) in [(99, "testmod:ghost", 64.0), (100, "testmod:flat", 65.0)] {
+                    let msg = Message::Spawn(spawn_msg(id, kind, [3.5, y, 5.5]));
+                    game.remote_general_entity(&general_entity::encode(&msg).unwrap());
+                    let rows = &mut game.remote.as_mut().unwrap().general_entities;
+                    rows.note_attachment_snapshot(id);
+                    assert!(rows.shown(id).is_some());
+                }
+                for (id, x, z) in [
+                    (101, 3.5, 5.5),
+                    (102, 2.5, 5.5),
+                    (103, 3.5, 4.5),
+                    (104, 3.5, 6.5),
+                    (105, 4.5, 5.5),
+                    (106, 9.5, 9.5),
+                ] {
+                    let msg = Message::Spawn(spawn_msg(id, "testmod:wall", [x, 64.0, z]));
+                    game.remote_general_entity(&general_entity::encode(&msg).unwrap());
+                    if id != 101 {
+                        game.remote
+                            .as_mut()
+                            .unwrap()
+                            .general_entities
+                            .note_attachment_snapshot(id);
+                    }
+                }
+                // East is occupied only by an indirect passenger of this player.
+                game.remote_set_passengers(7, &[106]);
+                game.remote_set_passengers(106, &[105]);
+                assert_eq!(walk(game, Vec3::ZERO).x, at.x, "center not shown yet");
+                game.remote
+                    .as_mut()
+                    .unwrap()
+                    .general_entities
+                    .note_attachment_snapshot(101);
+                assert_eq!(walk(game, Vec3::ZERO).x, 3.6);
+                game.riding = Some(999);
+                assert_eq!(walk(game, Vec3::ZERO).x, 3.6, "seat gone this tick");
+                assert_eq!(game.riding, None);
+                game.remote_set_passengers(7, &[]);
+                assert_eq!(walk(game, Vec3::ZERO).x, at.x, "no free side");
+                game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![101] }))
+                    .unwrap();
+                let end = walk(game, Vec3::new(0.0, 0.0, 0.8));
+                assert_eq!(end.x, at.x);
+                assert!((end.z - 5.8).abs() < 1.0e-6, "south wall: {end:?}");
+                assert!(game.player.as_ref().unwrap().collision.horizontal);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn mod_boxes_push_and_clip_bots_and_the_same_guest_replay() {
+        use horizon_client::lan::prediction::record::Record;
+        use mod_api::{EntitySpawn, PlayerInput, SpawnBody};
+
+        with_declared_type("wall", || {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                game.native_level_opened(crate::game::Dim::Overworld);
+                game.build_registries();
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let _world =
+                    mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+                let mut config = horizon_anticheat::Config::default();
+                config.log.clear();
+                config.prediction.enabled = true;
+                config.budget.max_tick_budget_us = 0;
+                game.lan.as_mut().unwrap().hub.set_anticheat(config);
+                let start = Vec3::new(3.5, 64.0, 5.5);
+                let body = PlayerMotion::new(game.motion, start).unwrap();
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(12, |g| {
+                    g.position = start.components();
+                    g.motion = Some(Box::new(body));
+                    g.loaded = true;
+                    g.loading = false;
+                    g.load_timeout = 0;
+                    let mut record = Record::default();
+                    record.teleported(g.position, false);
+                    g.record = Some(Box::new(record));
+                    g.sent_chunks.insert((0, 0));
+                })
+                .unwrap();
+                game.next_entity = 1000;
+                let level = game.level(game.dim.id()).unwrap();
+                let spawn = EntitySpawn::new(SpawnBody::General);
+                let ids =
+                    [(3.5, 5.5), (2.5, 5.5), (3.5, 4.5), (3.5, 6.5), (4.5, 5.5)].map(|(x, z)| {
+                        game.level_spawn_entity(level, "testmod:wall", [x, 64.0, z], &spawn)
+                            .unwrap()
+                            .id()
+                    });
+                let player = game.player(12).unwrap();
+                let idle = PlayerInput::default();
+                let boxed = game.player_simulate_move(player, idle).unwrap();
+                assert_eq!(boxed.position, start.components());
+                // Only this guest carries the box on the east. A passenger of someone
+                // else still blocks the north side.
+                let rows = &mut game.resident_entities.general.rows;
+                rows[4].mount = Some(player.entity().id());
+                rows[2].mount = Some(13);
+                let escaped = game.player_simulate_move(player, idle).unwrap();
+                assert_eq!(escaped.position, [3.6, 64.0, 5.5]);
+                let mut moving = idle;
+                moving.velocity = Some([0.0, 0.0, 0.8]);
+                let clipped = game.player_simulate_move(player, moving).unwrap();
+                assert!(clipped.horizontal_collision);
+                assert!((clipped.position[2] - 5.8).abs() < 1.0e-6);
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(12, |g| {
+                    let record = g.record.as_deref_mut().unwrap();
+                    record.pong(1, 1);
+                    record.moved(Some(escaped.position), Some((0.0, 0.0)), 0);
+                    record.tick_end(0, false);
+                    g.previous_position = g.position;
+                    g.position = escaped.position;
+                })
+                .unwrap();
+                game.guest_replay(12);
+                let g = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                let played = g.replay.as_deref().unwrap().ticks.back().unwrap();
+                assert!(played.offset < 1.0e-7, "guest diverged: {played:?}");
+
+                // The center never blocks its owner or a rider of that owner.
+                // Neither exemption may swallow the passenger of an unrelated player.
+                let mut obstacles = Vec::new();
+                let center = g.motion.as_deref().unwrap().bounds();
+                let north = center.move_by(Vec3::new(0.0, 0.0, -1.0));
+                let east = center.move_by(Vec3::new(1.0, 0.0, 0.0));
+                for (id, vehicle) in [(ids[0], None), (12, Some(ids[0]))] {
+                    obstacles.clear();
+                    game.add_player_mod_boxes(&mut obstacles, id, vehicle);
+                    assert!(!obstacles.iter().any(|b| b.intersects(center)));
+                    assert!(obstacles.iter().any(|b| b.intersects(north)));
+                    assert_eq!(obstacles.iter().any(|b| b.intersects(east)), id != 12);
+                }
+            });
         });
     }
 

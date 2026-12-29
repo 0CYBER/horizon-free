@@ -157,6 +157,13 @@ impl Game<'_> {
             }
         });
         let item_use = self.guest_use_slowdown(conn);
+        let mut mod_boxes = Vec::new();
+        if let Some(g) = self.lan.as_ref().and_then(|host| host.hub.guest(conn))
+            && !g.spectator()
+            && g.vehicle.is_none()
+        {
+            self.add_player_mod_boxes(&mut mod_boxes, g.entity_id as u32, None);
+        }
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -224,7 +231,7 @@ impl Game<'_> {
                     let met = body.lids.take();
                     let shown = met.map(|(at, _)| lids.show(&mut self.world, at));
                     let mut motion = MotionWorld {
-                        entities: &[],
+                        entities: &mod_boxes,
                         player: body,
                         scene: &mut self.world,
                         assets: &self.pack.assets,
@@ -247,9 +254,12 @@ impl Game<'_> {
                                 pushed = motion.replayed_lid_push(push.step);
                             }
                         }
-                        // Game.sync_player_body's part that depends on the blocks.
-                        motion.player.nudge =
-                            super::closest_space_nudge(motion.player, motion.scene, suffocation);
+                        motion.player.nudge = super::closest_space_nudge(
+                            motion.player,
+                            motion.scene,
+                            suffocation,
+                            &mod_boxes,
+                        );
                         pushed.and_then(|()| motion.replayed_tick(keys, sprinting))
                     };
                     if let Some(shown) = shown {
@@ -268,7 +278,7 @@ impl Game<'_> {
                     tolerance,
                     blatant_speed,
                 };
-                play_turn(g, recorder.as_deref_mut(), dim, turn, tick, run)
+                play_turn(g, recorder.as_deref_mut(), dim, turn, tick, &mod_boxes, run)
             })
             .flatten();
         if let Some(ac) = host.hub.anticheat.as_deref_mut() {

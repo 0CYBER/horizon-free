@@ -458,7 +458,8 @@ impl Game<'_> {
     /// (`canCollideWith`, which for every mover but a vehicle is
     /// `canBeCollidedWith`): a boat, a living shulker, a happy ghast held
     /// still. A pushed boat or minecart collides by `canVehicleCollide`
-    /// instead, which this doesn't cover, and the player moves itself.
+    /// instead, which this doesn't cover. Players take only the mod solids
+    /// here; the ordinary player tick handles vanilla entity collisions.
     fn pushed_entity_colliders(&self, target: MoveWho) -> Vec<Aabb> {
         match target {
             MoveWho::Entity(EntityHandle::Boat(_) | EntityHandle::Cart(_)) => Vec::new(),
@@ -468,7 +469,18 @@ impl Game<'_> {
                 boxes.retain(|b| *b != own);
                 boxes
             }
-            _ => Vec::new(),
+            MoveWho::Player => {
+                let mut boxes = Vec::new();
+                self.add_player_mod_boxes(&mut boxes, self.own_entity_id() as u32, self.riding);
+                boxes
+            }
+            MoveWho::Guest(conn) => {
+                let mut boxes = Vec::new();
+                if let Some(g) = self.command_guest(conn) {
+                    self.add_player_mod_boxes(&mut boxes, g.entity_id as u32, g.vehicle);
+                }
+                boxes
+            }
         }
     }
 

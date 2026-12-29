@@ -73,6 +73,7 @@ fn v12_combat_events_and_combatants_roundtrip_and_reconstruct_fight() {
                 blatant_speed: 0.25,
             },
             sync: Sync::default(),
+            mod_boxes: Vec::new(),
             server: None,
             over: None,
             turned: crate::lan::prediction::turn::Turned {
@@ -466,6 +467,7 @@ fn v12_pvp_overhead_and_storage_measurement() {
                     blatant_speed: 0.25,
                 },
                 sync: Sync::default(),
+                mod_boxes: Vec::new(),
                 server: None,
                 over: None,
                 turned: crate::lan::prediction::turn::Turned {

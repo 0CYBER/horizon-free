@@ -3077,16 +3077,11 @@ impl Game<'_> {
     fn clip_ray(&self, origin: [f64; 3], dir: [f64; 3], reach: f64) -> Option<Hit> {
         self.clip_ray_fluids(origin, dir, reach, false)
     }
-    /// `LocalPlayer.moveTowardsClosestSpace` at the body's four corners
-    /// (aiStep, unless a spectator or a passenger): a corner inside a
-    /// suffocating block sets a 0.1 speed towards the nearest side that is
-    /// free, on that side's axis; a later corner overwrites an earlier one.
-    /// Suffocating is a full collision cube that is also a full render cube,
-    /// as `in_wall` has it.
-    fn closest_space_nudge(&self) -> [Option<f64>; 2] {
+    /// Skip the shared push-out query for spectators and passengers.
+    fn closest_space_nudge(&self, mod_boxes: &[Aabb]) -> [Option<f64>; 2] {
         match self.player.as_ref() {
             Some(p) if !p.spectator && self.riding.is_none() => {
-                closest_space_nudge(p, &self.world, self.mob_suffocation())
+                closest_space_nudge(p, &self.world, self.mob_suffocation(), mod_boxes)
             }
             _ => [None; 2],
         }
@@ -3098,7 +3093,7 @@ impl Game<'_> {
     /// (PowderSnowBlock.canEntityWalkOnPowderSnow), freeze-immune wear
     /// (LivingEntity.canFreeze), the dimension's FAST_LAVA, the sleeping
     /// pose and blindness (Player.isMobilityRestricted, which stops a sprint).
-    pub(crate) fn sync_player_body(&mut self) {
+    pub(crate) fn sync_player_body(&mut self, mod_boxes: &[Aabb]) {
         let glider = self.glider_worn();
         let sleeping = self.sleeping.is_some();
         let item_in_use = self
@@ -3120,7 +3115,7 @@ impl Game<'_> {
         let freeze_immune = self.wears_freeze_immune();
         let burn_immune = self.wears_burn_from_stepping_immunity();
         let breathes_under_water = self.player_breathes_under_water();
-        let nudge = self.closest_space_nudge();
+        let nudge = self.closest_space_nudge(mod_boxes);
         let fast_lava = self.dimension_type().fast_lava;
         let blind = self.potions.effects.get("blindness").is_some();
         let Some(player) = self.player.as_mut() else {

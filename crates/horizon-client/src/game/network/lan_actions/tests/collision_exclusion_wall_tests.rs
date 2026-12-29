@@ -70,11 +70,18 @@ fn a_block_in_a_players_exclusions_does_not_push_it_out() {
             horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(3.5, 64.0, 5.5))
                 .unwrap();
         let nudge = |game: &Game<'_>, body: &horizon_client::motion::PlayerMotion| {
-            crate::game::closest_space_nudge(body, &game.world, game.mob_suffocation())
+            crate::game::closest_space_nudge(body, &game.world, game.mob_suffocation(), &[])
         };
         // Every corner is in the stone; east is the nearest free side: 0.1 a tick east.
         assert_eq!(nudge(game, &body), [Some(0.1), None]);
         body.collision_exclusions.set(&OPENING).unwrap();
         assert_eq!(nudge(game, &body), [None, None]);
+        // The hole spares the stone but not a mod's solid box in the same column.
+        let solid =
+            horizon_core::geometry::Aabb::new(Vec3::new(3.1, 65.2, 5.1), Vec3::new(3.9, 65.4, 5.9));
+        assert_eq!(
+            crate::game::closest_space_nudge(&body, &game.world, game.mob_suffocation(), &[solid]),
+            [Some(0.1), None]
+        );
     });
 }

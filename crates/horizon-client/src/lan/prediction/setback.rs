@@ -561,7 +561,7 @@ mod tests {
         };
 
         let tick_once = |world: &mut World, body: &mut PlayerMotion| {
-            body.nudge = closest_space_nudge(body, world, &f.suffocation);
+            body.nudge = closest_space_nudge(body, world, &f.suffocation, &[]);
             MotionWorld {
                 entities: &[],
                 player: body,
@@ -627,7 +627,7 @@ mod tests {
                     blatant_speed: 0.25,
                 },
                 |body, keys, sprinting| {
-                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation);
+                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation, &[]);
                     MotionWorld {
                         entities: &[],
                         player: body,
@@ -683,7 +683,7 @@ mod tests {
                     blatant_speed: 0.25,
                 },
                 |body, keys, sprinting| {
-                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation);
+                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation, &[]);
                     MotionWorld {
                         entities: &[],
                         player: body,
@@ -732,7 +732,7 @@ mod tests {
                     blatant_speed: 0.25,
                 },
                 |body, keys, sprinting| {
-                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation);
+                    body.nudge = closest_space_nudge(body, &server_world, &f.suffocation, &[]);
                     MotionWorld {
                         entities: &[],
                         player: body,

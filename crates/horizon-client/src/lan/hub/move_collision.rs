@@ -127,13 +127,16 @@ impl Hub {
         // Entity.collide: the level's blocks, the entities that `canBeCollidedWith` the
         // player and the world border's walls (`CollisionGetter.borderCollision`, at the
         // player's x and z before the move).
+        let entities = self
+            .solids
+            .for_player(&self.entity_colliders, g.entity_id as u32);
         let scene = EntityCollisions {
             blocks: SceneCollisions {
                 world: ctx.world,
                 binding,
                 subject: None,
             },
-            entities: &self.entity_colliders,
+            entities: &entities,
             border: Some((ctx.border.geometry(), [g.position[0], g.position[2]])),
         };
         // A Player-cause move through the move gate (arismoko/horizon#2414); the gate records the movement
@@ -190,14 +193,18 @@ impl Hub {
             })
             .map(|(_, part)| part)
             .collect();
-        let boats = check.refusal != Some(Cause::Block)
-            && self.entity_colliders.iter().any(|b| b.intersects(reach));
+        let boats =
+            check.refusal != Some(Cause::Block) && entities.iter().any(|b| b.intersects(reach));
         if lids.is_empty() && !boats {
             return check;
         }
-        let certain = self
-            .solids
-            .certain(&g.dimension, &self.entity_colliders, heard, &reach);
+        let certain = self.solids.certain(
+            &g.dimension,
+            &self.entity_colliders,
+            heard,
+            &reach,
+            g.entity_id as u32,
+        );
         let scene = EntityCollisions {
             blocks: SceneCollisions {
                 world: ctx.world,
@@ -222,6 +229,16 @@ impl Hub {
         )
     }
 
+    pub(in crate::lan) fn mod_box_supports(&self, g: &Guest, at: [f64; 3]) -> bool {
+        !self.solids.mod_roots.is_empty()
+            && self.solids.mod_support(
+                &self.entity_colliders,
+                g.entity_id as u32,
+                at,
+                g.dimensions().width,
+            )
+    }
+
     /// Whether guest `i`'s box at `at` rests on something: the same collision as a move's,
     /// exclusions included, cuts a little fall from there short. Unlike [`Self::collide`]'s
     /// `stands`, it doesn't need the move to have come down onto it: a client sends a landing
@@ -231,6 +248,9 @@ impl Hub {
         let Some(binding) = ctx.collision else {
             return false;
         };
+        if self.mod_box_supports(g, at) {
+            return true;
+        }
         let mut scene = SceneCollisions {
             world: ctx.world,
             binding,
@@ -338,13 +358,16 @@ impl Hub {
         if g.spectator() {
             return;
         }
+        let entities = self
+            .solids
+            .for_player(&self.entity_colliders, g.entity_id as u32);
         let scene = EntityCollisions {
             blocks: SceneCollisions {
                 world,
                 binding,
                 subject: None,
             },
-            entities: &self.entity_colliders,
+            entities: &entities,
             border: Some((border, [x, z])),
         };
         let check = g.with_client_collisions(|| {

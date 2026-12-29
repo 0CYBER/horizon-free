@@ -141,10 +141,17 @@ impl Game<'_> {
             // Further below zero than one tick can fall: a landing in it has fallen nothing.
             body.fall_distance = -1.0E6;
         }
-        // Game.sync_player_body's part that depends on the blocks, as the replay does.
-        body.nudge = crate::game::closest_space_nudge(&body, &self.world, self.mob_suffocation());
+        // The client and guest replay also use these boxes for both wall escape and travel.
+        let mut mod_boxes = Vec::new();
+        self.add_player_mod_boxes(&mut mod_boxes, player.entity().id(), None);
+        body.nudge = crate::game::closest_space_nudge(
+            &body,
+            &self.world,
+            self.mob_suffocation(),
+            &mod_boxes,
+        );
         MotionWorld {
-            entities: &[],
+            entities: &mod_boxes,
             player: &mut body,
             scene: &mut self.world,
             assets: &self.pack.assets,

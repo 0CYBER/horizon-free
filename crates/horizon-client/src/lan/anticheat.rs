@@ -1742,6 +1742,9 @@ impl Hub {
             return None;
         }
         let binding = ctx.collision?;
+        if self.mod_box_supports(g, to) {
+            return Some(true);
+        }
         let half = f64::from(g.dimensions().width) / 2.0;
         let lo =
             [to[0] - half - 0.0625, to[1] - 0.6, to[2] - half - 0.0625].map(|v| v.floor() as i32);

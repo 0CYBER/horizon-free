@@ -452,8 +452,8 @@ impl Game<'_> {
             let step = motion
                 .and_then(|m| m.attribute("minecraft:step_height").ok())
                 .map_or(0.6, |v| v as f32);
-            let mut entities = Vec::new();
-            self.guest_entity_collisions(&mut entities, &mut Vec::new());
+            let mut entities = self.guest_vanilla_colliders().map(|(_, b)| b).collect();
+            self.add_player_mod_boxes(&mut entities, entity_id, None);
             let context = CollisionContext::position(start.y)
                 .with_descending(guest.sneaking)
                 .with_entity_kind(EntityContextKind::Player);

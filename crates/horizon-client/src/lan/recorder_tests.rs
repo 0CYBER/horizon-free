@@ -1014,6 +1014,7 @@ fn a_turn_of_several_ticks_has_its_whole_way_in_the_box() {
             blatant_speed: 0.25,
         },
         sync: crate::lan::prediction::window::Sync::default(),
+        mod_boxes: Vec::new(),
         server: None,
         over: None,
         turned: Turned {

@@ -212,6 +212,10 @@ Inside a transaction the join waits for the root commit, so a spawn a mod then k
 
 It returns the entity's handle, or `None` with nothing spawned: a kind not of the body's family (vanilla kinds and mobs are not `General`), an `owner` (no family spawned this way keeps one yet), a velocity or rotation that isn't finite, a position that isn't finite, outside `Level.isInSpawnableBounds` or in an unloaded chunk, a level not in place, a client, a `finalize_spawn` that cancelled a mob, or a mod that kept the entity out.
 
+In a native or Wasm mod installed on both sides, call `r.set_general_entity_collidable("hull", true).unwrap()` after declaring `hull` during registration. Each instance gets one axis-aligned box centered horizontally at its feet. Give it a positive width and height. Both sides use the declared size and `entity_set_dimensions` refuses changes. The client starts using the box once it has both the spawn and the first attachment snapshot.
+
+Players can stand on the box. If it appears around them, the game checks the box alongside suffocating blocks when choosing a free side to move toward. Players ignore their own box and the entire stack of entities riding the same vehicle. Other vehicles' passengers still collide. Block collision exclusions leave solid entity boxes intact.
+
 ```rust,ignore
 fn server_tick(&self, host: &mut dyn mod_api::ServerHost, _: &mut mod_api::ServerTickEvent<'_>) {
     let Some(level) = host.level("minecraft:overworld") else { return };

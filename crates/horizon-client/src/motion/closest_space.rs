@@ -1,76 +1,35 @@
 //! `LocalPlayer.moveTowardsClosestSpace`: the push out of a wall the player's body is in. The
 //! game's player, its replay of each guest, and a flag window played again all take it from here.
 use crate::{mobs::suffocation::suffocating_shape_intersects, motion::PlayerMotion, world::World};
-use horizon_core::{
-    geometry::{Aabb, Vec3},
-    jmath::Floor,
-    position::BlockPos,
-};
+use horizon_core::{geometry::Aabb, jmath::Floor, position::BlockPos};
 use horizon_world::suffocation::SuffocationRegistry;
 
-/// `LocalPlayer.moveTowardsClosestSpace` at the body's four corners (aiStep, unless a spectator or a
-/// passenger): a corner inside a suffocating block sets a 0.1 speed towards the nearest side that is
-/// free, on that side's axis; a later corner overwrites an earlier one. A corner's column is
-/// "inside" as `LocalPlayer.suffocatesAt` has it: the column's cell spanning the body's height,
-/// deflated by 1e-7, shares volume with the collision shape of a block that `isSuffocating`
-/// (`CollisionGetter.collidesWithSuffocatingBlock`): a closed shulker box, farmland, a dirt path,
-/// soul sand and mud too, glass and an open shulker box never. Outside the player's collision
-/// exclusions (arismoko/horizon#3717). A block whose block entity published its collision
-/// (`BlockEntityShapes`) answers with that shape.
+mod columns;
+
+/// `CollisionGetter.collidesWithSuffocatingBlock` for the player's deflated column:
+/// skip excluded cells and test each remaining block's suffocation predicate and
+/// collision shape. `columns::nudge` also checks the mover's filtered mod boxes,
+/// never vanilla entity boxes.
 pub fn closest_space_nudge(
     p: &PlayerMotion,
     world: &World,
     suffocation: &SuffocationRegistry<'_>,
+    mod_boxes: &[Aabb],
 ) -> [Option<f64>; 2] {
-    use horizon_core::geometry::Axis;
-    let mut out = [None; 2];
-    let body = p.bounds();
-    let (min_y, max_y) = (body.min(Axis::Y), body.max(Axis::Y));
-    let suffocates_at = |x: i32, z: i32| {
-        let (x0, z0) = (f64::from(x), f64::from(z));
-        let area = Aabb::new(
-            Vec3::new(x0 + 1.0e-7, min_y + 1.0e-7, z0 + 1.0e-7),
-            Vec3::new(x0 + 1.0 - 1.0e-7, max_y - 1.0e-7, z0 + 1.0 - 1.0e-7),
-        );
-        let (y0, y1) = ((min_y + 1.0e-7).floor_i32(), (max_y - 1.0e-7).floor_i32());
-        (y0..=y1).any(|y| {
-            !p.collision_exclusions.spares(BlockPos::new(x, y, z))
-                && suffocating_shape_intersects(world, suffocation, [x, y, z], &area)
-        })
-    };
-    let side = f64::from(p.dimensions.width) * 0.35;
-    let (px, pz) = (p.position.x, p.position.z);
-    for (x, z) in [
-        (px - side, pz + side),
-        (px - side, pz - side),
-        (px + side, pz - side),
-        (px + side, pz + side),
-    ] {
-        let (bx, bz) = (x.floor() as i32, z.floor() as i32);
-        if !suffocates_at(bx, bz) {
-            continue;
-        }
-        let (xd, zd) = (x - f64::from(bx), z - f64::from(bz));
-        // WEST, EAST, NORTH, SOUTH: (axis, step, distance to that edge).
-        let mut closest = 1.797_693_134_862_315_7e308; // Double.MAX_VALUE
-        let mut chosen = None;
-        for (axis, step, distance) in [(0, -1, xd), (0, 1, 1.0 - xd), (1, -1, zd), (1, 1, 1.0 - zd)]
-        {
-            let (nx, nz) = if axis == 0 {
-                (bx + step, bz)
-            } else {
-                (bx, bz + step)
-            };
-            if distance < closest && !suffocates_at(nx, nz) {
-                closest = distance;
-                chosen = Some((axis, step));
-            }
-        }
-        if let Some((axis, step)) = chosen {
-            out[axis] = Some(0.1 * f64::from(step));
-        }
-    }
-    out
+    columns::nudge(
+        p.position,
+        p.dimensions.width,
+        p.bounds(),
+        mod_boxes,
+        |x, z, area| {
+            let y0 = area.min_position().y.floor_i32();
+            let y1 = area.max_position().y.floor_i32();
+            (y0..=y1).any(|y| {
+                !p.collision_exclusions.spares(BlockPos::new(x, y, z))
+                    && suffocating_shape_intersects(world, suffocation, [x, y, z], area)
+            })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -78,6 +37,7 @@ mod tests {
     use super::*;
     use crate::block_entity_anim::ShulkerStatus;
     use crate::mobs::suffocation::in_wall;
+    use horizon_core::geometry::Vec3;
 
     /// One block at (3, 64, 5) in an otherwise empty scene; `open` gives it an opened lid.
     fn scene(fixture: &crate::test_fixtures::Vanilla, block: &str, open: bool) -> World {
@@ -110,7 +70,7 @@ mod tests {
         };
         let pushed = |world: &World, feet_y: f64| {
             let body = PlayerMotion::new(&fixture.motion, Vec3::new(3.5, feet_y, 5.5)).unwrap();
-            closest_space_nudge(&body, world, &fixture.suffocation) != [None, None]
+            closest_space_nudge(&body, world, &fixture.suffocation, &[]) != [None, None]
         };
         for (block, top) in [
             ("minecraft:stone", 1.0),

@@ -82,6 +82,9 @@ riding player, or invalid input. `apply_move` takes only a fake (a real player's
 refuses inside another player's turn. Call them from a server tick hook (`server_tick`) to walk a bot; attacks
 and item uses stay `perform_action`.
 
+Both movement calls account for [solid general entities](../world/spawning.md) when clipping a move and
+pushing a player out of a wall. A player can carry a solid passenger without colliding with it.
+
 ## Secondary use
 
 On either side, `player.entity().is_shift_key_down(host)` reads semantic secondary use rather than a physical

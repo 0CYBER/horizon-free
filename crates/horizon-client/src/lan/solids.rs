@@ -1,5 +1,5 @@
 //! Where the entities a player can stand on have been lately (`Entity.canBeCollidedWith`: boats
-//! and rafts, living shulkers, happy ghasts held still).
+//! and rafts, living shulkers, happy ghasts held still, and solid mod entities).
 //!
 //! A client moves against the copy of such an entity it has: late by its round trip, up to three
 //! ticks behind while it steps to the last place it heard (`InterpolationHandler`), a 1/4096 step
@@ -9,6 +9,7 @@
 //! player whose own copy held it up.
 use horizon_core::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Vec3};
+use std::borrow::Cow;
 
 /// The most server ticks a place is remembered, however far behind the client is.
 const KEPT: u64 = 40;
@@ -136,6 +137,9 @@ impl Level {
 pub struct Solids {
     /// The ids of the entities behind `Hub::entity_colliders`, in its order; the game sets both.
     pub ids: Vec<u32>,
+    /// Root vehicle (self if unmounted) of each mod collider, the suffix of `ids`.
+    /// Never mixed into the tracking ids: each rider has its own movement history.
+    pub mod_roots: Vec<u32>,
     levels: FxHashMap<String, Level>,
 }
 
@@ -163,7 +167,53 @@ impl Solids {
     /// Forget every level: the hub's ticks start again.
     pub(super) fn clear(&mut self) {
         self.ids.clear();
+        self.mod_roots.clear();
         self.levels.clear();
+    }
+
+    /// The hub checks walking guests only: the mover is its own root. Even then it may
+    /// be carrying a mod entity, possibly indirectly. Ordinary entities are unaffected.
+    fn own_box(&self, k: usize, player: u32) -> bool {
+        let start = self.ids.len() - self.mod_roots.len();
+        k >= start
+            && k < self.ids.len()
+            && (self.ids[k] == player || self.mod_roots[k - start] == player)
+    }
+
+    pub(super) fn for_player<'a>(&self, boxes: &'a [Aabb], player: u32) -> Cow<'a, [Aabb]> {
+        let start = self.ids.len() - self.mod_roots.len();
+        if !(start..self.ids.len()).any(|k| self.own_box(k, player)) {
+            return Cow::Borrowed(boxes);
+        }
+        Cow::Owned(
+            boxes
+                .iter()
+                .enumerate()
+                .filter_map(|(k, b)| (!self.own_box(k, player)).then_some(*b))
+                .collect(),
+        )
+    }
+
+    /// A client sends the already clipped landing, often with no downward motion left.
+    /// Count a mod box under its feet with the same vertical allowance as a boat.
+    pub(super) fn mod_support(
+        &self,
+        boxes: &[Aabb],
+        player: u32,
+        [x, y, z]: [f64; 3],
+        width: f32,
+    ) -> bool {
+        let half = f64::from(width) / 2.0;
+        let start = self.ids.len() - self.mod_roots.len();
+        (start..self.ids.len()).any(|k| {
+            let (lo, hi) = (boxes[k].min_position(), boxes[k].max_position());
+            (y - hi.y).abs() <= 0.0625
+                && x + half > lo.x
+                && x - half < hi.x
+                && z + half > lo.z
+                && z - half < hi.z
+                && !self.own_box(k, player)
+        })
     }
 
     /// Of the solid entities at `boxes` near `reach`, the space no copy of theirs a client could
@@ -174,13 +224,14 @@ impl Solids {
         boxes: &[Aabb],
         since: u64,
         reach: &Aabb,
+        player: u32,
     ) -> Vec<Aabb> {
         let level = self.levels.get(dimension);
         let track = |k| level?.tracks.get(self.ids.get(k)?);
         boxes
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.intersects(*reach))
+            .filter(|(k, b)| b.intersects(*reach) && !self.own_box(*k, player))
             .filter_map(|(k, b)| match track(k) {
                 Some(track) => track.common(since),
                 None => filled([b].into_iter()),
@@ -222,10 +273,34 @@ mod tests {
     }
 
     #[test]
+    fn mod_riders_do_not_block_or_support_their_own_player() {
+        let mut s = Solids {
+            ids: vec![1, 23, 24],
+            mod_roots: vec![7, 8],
+            ..Solids::default()
+        };
+        let vanilla = boat(0.0, 62.5);
+        let rider = boat(3.0, 62.5);
+        let other = boat(6.0, 62.5);
+        let boxes = [vanilla, rider, other];
+        assert_eq!(&*s.for_player(&boxes, 7), &[vanilla, other]);
+        assert_eq!(&*s.for_player(&boxes, 8), &[vanilla, rider]);
+        assert_eq!(&*s.for_player(&boxes, 23), &[vanilla, other]);
+        assert!(!s.mod_support(&boxes, 7, [3.0, 63.0625, 0.0], 0.6));
+        assert!(s.mod_support(&boxes, 8, [3.0, 63.0625, 0.0], 0.6));
+        assert!(!s.mod_support(&boxes, 8, [3.0, 64.0, 0.0], 0.6));
+        assert!(!s.mod_support(&boxes, 8, [0.0, 63.0625, 0.0], 0.6));
+        // A second pass against the client's plausible positions must not put a rider back.
+        s.note("a", &boxes, 1);
+        assert!(s.certain("a", &boxes, 1, &rider, 7).is_empty());
+        assert!(!s.certain("a", &boxes, 1, &rider, 8).is_empty());
+    }
+
+    #[test]
     fn only_space_every_copy_fills_is_certain() {
         let near = boat(0.0, 62.5).inflate(Vec3::new(50.0, 50.0, 50.0));
         let still = solids(&[(1, Some(boat(0.0, 62.5))), (20, Some(boat(0.0, 62.5)))]);
-        let certain = |s: &Solids, now| s.certain("a", &[now], 10, &near);
+        let certain = |s: &Solids, now| s.certain("a", &[now], 10, &near, 1);
         let boxes = certain(&still, boat(0.0, 62.5));
         assert_eq!(boxes.len(), 1);
         assert!((boxes[0].max_position().y - 63.0625).abs() < 2.0e-4);
@@ -240,7 +315,7 @@ mod tests {
         let placed = solids(&[(15, Some(boat(0.0, 62.5))), (20, Some(boat(0.0, 62.5)))]);
         assert!(certain(&placed, boat(0.0, 62.5)).is_empty());
         let left = solids(&[(1, Some(boat(0.0, 62.5))), (20, None)]);
-        assert!(left.certain("a", &[], 10, &near).is_empty());
+        assert!(left.certain("a", &[], 10, &near, 1).is_empty());
         // One without a history lies where it is.
         let rest = certain(&Solids::default(), boat(0.0, 62.5));
         assert!((rest[0].max_position().y - 63.0625).abs() < 2.0e-4);

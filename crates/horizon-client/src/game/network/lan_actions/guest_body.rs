@@ -257,6 +257,10 @@ impl Game<'_> {
             let burn_immune = game.wears_burn_from_stepping_immunity();
             let breathes_under_water = game.player_breathes_under_water();
             let boat = game.riding_boat_fluid_box();
+            // The server copy recomputes pose and travel after accepting the guest's
+            // packets. Use the same solids as the client prediction for both.
+            let mut mod_boxes = Vec::new();
+            game.add_player_mod_boxes(&mut mod_boxes, id, game.riding);
             let portal_is_instant = (game.ui.rules)
                 .int_at(horizon_client::gamerules::vanilla::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY)
                 == 0;
@@ -281,7 +285,7 @@ impl Game<'_> {
             player.fluids.boat = boat;
             player.respiration = respiration;
             let mut w = MotionWorld {
-                entities: &[],
+                entities: &mod_boxes,
                 player,
                 scene: &mut game.world,
                 assets: &game.pack.assets,
@@ -447,7 +451,7 @@ impl Game<'_> {
                     return (early_events, None);
                 };
                 let mut w = MotionWorld {
-                    entities: &[],
+                    entities: &mod_boxes,
                     player,
                     scene: &mut game.world,
                     assets: &game.pack.assets,
@@ -560,7 +564,7 @@ impl Game<'_> {
                 player.carry_client_movement(tick_movement);
             }
             let _ = MotionWorld {
-                entities: &[],
+                entities: &mod_boxes,
                 player,
                 scene: &mut game.world,
                 assets: &game.pack.assets,

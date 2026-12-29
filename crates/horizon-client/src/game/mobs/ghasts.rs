@@ -42,52 +42,84 @@ impl Game<'_> {
     /// yielding `(id, root_vehicle, bounds)` from shown remote rows on a remote
     /// client or resident rows locally/on the server. `root_vehicle` is
     /// `Some(getRootVehicle)` when the entity rides something.
-    pub(super) fn collidable_general_entities(&self) -> Vec<(u32, Option<u32>, Aabb)> {
+    fn visit_mod_boxes(&self, mut add: impl FnMut(u32, Option<u32>, Aabb)) {
+        let mut visit = |id, riding: bool, at: Vec3, (width, height): (f64, f64)| {
+            // Build from the declared size on both sides. A zero or negative extent
+            // supplies no volume, even when the plane cuts a body or an exit column.
+            if width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            let half = width / 2.0;
+            let bounds = Aabb::new_ordered(
+                Vec3::new(at.x - half, at.y, at.z - half),
+                Vec3::new(at.x + half, at.y + height, at.z + half),
+            );
+            if bounds
+                .size()
+                .components()
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0)
+            {
+                add(id, riding.then(|| self.pick_root_vehicle(id)), bounds);
+            }
+        };
         if let Some(remote) = self.remote.as_ref() {
             let catalog = super::general::general_type_catalog();
-            return remote
-                .general_entities
-                .shown_iter()
-                .filter(|row| row.id > 0 && catalog.collidable(row.type_slot))
-                .map(|row| {
-                    let (width, height) = catalog.dimensions(row.type_slot);
-                    let half = width / 2.0;
-                    let p = row.position;
-                    let bounds = Aabb::new(
-                        Vec3::new(p[0] - half, p[1], p[2] - half),
-                        Vec3::new(p[0] + half, p[1] + height, p[2] + half),
-                    );
-                    let id = row.id as u32;
-                    let root = remote
-                        .entities
-                        .get(&row.id)
-                        .and_then(|t| t.vehicle)
-                        .map(|_| self.pick_root_vehicle(id));
-                    (id, root, bounds)
-                })
-                .collect();
+            for row in remote.general_entities.shown_iter() {
+                if row.id <= 0 || !catalog.collidable(row.type_slot) {
+                    continue;
+                }
+                let id = row.id as u32;
+                let [x, y, z] = row.position;
+                visit(
+                    id,
+                    remote.passenger_vehicles.contains_key(&id),
+                    Vec3::new(x, y, z),
+                    catalog.dimensions(row.type_slot),
+                );
+            }
+            return;
         }
-        if self.resident_entities.general.rows.is_empty() {
-            return Vec::new();
+        for row in self.resident_entities.general.rows.iter() {
+            if row.id != 0
+                && row.is_collidable()
+                && !self
+                    .persist
+                    .removals
+                    .contains(&super::commands::Target::General(row.id))
+            {
+                visit(
+                    row.id,
+                    row.mount.is_some(),
+                    row.position,
+                    row.effective_dimensions(),
+                );
+            }
         }
-        use super::entity::Entity as _;
-        self.resident_entities
-            .general
-            .rows
-            .iter()
-            .filter(|row| {
-                row.id != 0
-                    && row.is_collidable()
-                    && !self
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::General(row.id))
-            })
-            .map(|row| {
-                let root = row.mount.map(|_| self.pick_root_vehicle(row.id));
-                (row.id, root, row.bounds())
-            })
-            .collect()
+    }
+
+    pub(super) fn collidable_general_entities(&self) -> Vec<(u32, Option<u32>, Aabb)> {
+        let mut boxes = Vec::new();
+        self.visit_mod_boxes(|id, root, bounds| boxes.push((id, root, bounds)));
+        boxes
+    }
+
+    /// The boxes opted into `set_general_entity_collidable` for this body, not the camera.
+    /// A player can itself carry a passenger, and an unrelated vehicle's riders still collide.
+    pub(super) fn add_player_mod_boxes(
+        &self,
+        boxes: &mut Vec<Aabb>,
+        player: u32,
+        vehicle: Option<u32>,
+    ) {
+        let root = vehicle.map_or(player, |v| self.pick_root_vehicle(v));
+        self.visit_mod_boxes(|id, mounted_on, bounds| {
+            // The resident parent lookup can stop at the player: its own
+            // vehicle is stored on the player/guest, not on a general row.
+            if id != player && mounted_on != Some(player) && mounted_on.unwrap_or(id) != root {
+                boxes.push(bounds);
+            }
+        });
     }
     /// Whether any entity stops movers at all (`stand_entity_collisions` would not be empty): a
     /// boat, a living shulker, a held-still happy ghast, or a collidable mod general entity.
@@ -102,11 +134,18 @@ impl Game<'_> {
     /// (`AbstractBoat.canBeCollidedWith`), and collidable mod general entities,
     /// except the player's own vehicle chain.
     pub(super) fn player_entity_collisions(&self) -> Vec<Aabb> {
+        let mut boxes = self.player_vanilla_collisions();
+        if self.player.is_some() {
+            self.add_player_mod_boxes(&mut boxes, self.own_entity_id() as u32, self.riding);
+        }
+        boxes
+    }
+
+    pub(super) fn player_vanilla_collisions(&self) -> Vec<Aabb> {
         let Some(p) = &self.player else {
             return Vec::new();
         };
-        let mut boxes: Vec<Aabb> = self
-            .mobs
+        self.mobs
             .iter()
             .filter(|m| {
                 (m.species() == horizon_client::mobs::Species::HappyGhast
@@ -121,13 +160,7 @@ impl Game<'_> {
                     .filter(|b| Some(b.id) != self.riding)
                     .map(|b| self.client_boat_bounds(b)),
             )
-            .collect();
-        for (id, _, bounds) in self.collidable_general_entities() {
-            if Some(id) != self.riding && !self.same_camera_vehicle_chain(id) {
-                boxes.push(bounds);
-            }
-        }
-        boxes
+            .collect()
     }
     /// `EntityGetter.getEntityCollisions` for a mover that is neither a player nor a
     /// happy ghast (a dropped item, an armor stand, primed TNT, a falling block): the
@@ -149,49 +182,40 @@ impl Game<'_> {
             )
             .collect()
     }
+    pub(super) fn guest_vanilla_colliders(&self) -> impl Iterator<Item = (u32, Aabb)> + '_ {
+        self.mobs
+            .iter()
+            .filter(|m| stops_movers(m))
+            .map(|m| (m.id, m.bounds()))
+            .chain(self.boats.iter().map(|b| (b.id, b.bounds())))
+    }
+
     /// Server `EntityGetter.getEntityCollisions` for a guest's move
     /// (`ServerGamePacketListenerImpl.handlePlayerPositionChange`), written into the hub
     /// before it drains the guests' packets. On the server `HappyGhast.canBeCollidedWith`
     /// is the still timeout for a player too, so a guest collides with what an item does
     /// ([`Self::item_entity_collisions`]). A passenger's move replays no collision, so no
     /// vehicle is left out (`isPassengerOfSameVehicle`).
-    /// `ids`: whose each box is.
+    /// `ids`: whose each box is. The mod boxes come last, with their roots so each
+    /// walking guest can leave out its own passengers without dropping anyone else's.
     pub(in crate::game) fn guest_entity_collisions(
         &self,
         into: &mut Vec<Aabb>,
         ids: &mut Vec<u32>,
+        mod_roots: &mut Vec<u32>,
     ) {
         ids.clear();
-        ids.extend(
-            self.mobs
-                .iter()
-                .filter(|m| stops_movers(m))
-                .map(|m| m.id)
-                .chain(self.boats.iter().map(|b| b.id)),
-        );
         into.clear();
-        into.extend(
-            self.mobs
-                .iter()
-                .filter(|m| stops_movers(m))
-                .map(|m| m.bounds())
-                .chain(self.boats.iter().map(super::boats::Boat::bounds)),
-        );
-        if !self.resident_entities.general.rows.is_empty() {
-            use super::entity::Entity as _;
-            for row in self.resident_entities.general.rows.iter() {
-                if row.id != 0
-                    && row.is_collidable()
-                    && !self
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::General(row.id))
-                {
-                    ids.push(row.id);
-                    into.push(row.bounds());
-                }
-            }
+        mod_roots.clear();
+        for (id, bounds) in self.guest_vanilla_colliders() {
+            ids.push(id);
+            into.push(bounds);
         }
+        self.visit_mod_boxes(|id, root, bounds| {
+            ids.push(id);
+            into.push(bounds);
+            mod_roots.push(root.unwrap_or(id));
+        });
     }
     /// [`Self::item_entity_collisions`] for an armor stand, which mobs can ride
     /// (`/ride`): each mob's box comes with the vehicle at the bottom of what it rides,
@@ -564,7 +588,7 @@ mod ghastling_hatch_tests {
 
                 let mut guest_boxes = Vec::new();
                 let mut guest_ids = Vec::new();
-                game.guest_entity_collisions(&mut guest_boxes, &mut guest_ids);
+                game.guest_entity_collisions(&mut guest_boxes, &mut guest_ids, &mut Vec::new());
                 assert_eq!(guest_boxes, vec![expected]);
                 assert_eq!(guest_ids, vec![501]);
 

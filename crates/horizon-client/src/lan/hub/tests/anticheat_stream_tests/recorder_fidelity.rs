@@ -12,6 +12,7 @@ use crate::lan::prediction::window::{self, Again, Verdict, Window, codec};
 use crate::lan::recorder::{Level, Recorder, play_turn};
 use crate::motion::closest_space::closest_space_nudge;
 use horizon_anticheat::RecorderConfig;
+use horizon_core::geometry::Aabb;
 
 const DIM: &str = "minecraft:overworld";
 /// The level a player changes to ([`Event::ChangeLevelAfterTurn`]): the same blocks, by another name.
@@ -43,7 +44,7 @@ fn recorder_config() -> RecorderConfig {
 /// `Game::lan_recorder_tick` do it: the turn through the recorder, the excuse by the game's rules
 /// (the scene has no entities, and no firework), the flags, the ping, and the windows due. Returns
 /// the turn's ticks that counted.
-fn turn(bench: &mut Bench) -> Option<Over> {
+fn turn(bench: &mut Bench, mod_boxes: &[Aabb]) -> Option<Over> {
     let fixture = bench.f;
     let tick = bench.hub.ticks;
     let mut recorder = bench
@@ -64,13 +65,12 @@ fn turn(bench: &mut Bench) -> Option<Over> {
             blatant_speed: 0.25,
         };
         let run = |body: &mut PlayerMotion, keys, sprinting| {
-            // Game::guest_replay's push out of a wall, read from the blocks before the tick.
-            body.nudge = closest_space_nudge(body, &*world, &fixture.suffocation);
+            body.nudge = closest_space_nudge(body, &*world, &fixture.suffocation, mod_boxes);
             if body.nudge != [None; 2] {
                 NUDGED.set(NUDGED.get() + 1);
             }
             MotionWorld {
-                entities: &[],
+                entities: mod_boxes,
                 player: body,
                 scene: &mut *world,
                 assets: &fixture.assets,
@@ -84,7 +84,15 @@ fn turn(bench: &mut Bench) -> Option<Over> {
             }
             .replayed_tick(keys, sprinting)
         };
-        play_turn(g, recorder.as_deref_mut(), LEVEL.get(), inputs, tick, run)
+        play_turn(
+            g,
+            recorder.as_deref_mut(),
+            LEVEL.get(),
+            inputs,
+            tick,
+            mod_boxes,
+            run,
+        )
     });
     if let Some(ac) = bench.hub.anticheat.as_deref_mut() {
         ac.recorder = recorder;
@@ -200,6 +208,8 @@ enum Event {
     Reload,
     /// Stone where its body is, at its feet: it is pushed out sideways.
     Bury,
+    /// A mod puts a solid box through the player for this turn only.
+    ModBox,
     /// It goes this far faster (a speed cheat) or up (a fly) than its keys take it.
     Speed(f64),
     Fly(f64),
@@ -479,7 +489,10 @@ fn record(f: &'static Vanilla, run: &Run, kept: Kept) -> Recorded {
         }
         turns += 1;
         let began = std::time::Instant::now();
-        let over = turn(&mut bench);
+        let solid = events
+            .contains(&Event::ModBox)
+            .then(|| bench.client.bounds());
+        let over = turn(&mut bench, solid.as_slice());
         spent += began.elapsed();
         worst = worst.max(began.elapsed());
         for event in &events {
@@ -959,6 +972,28 @@ fn a_buried_player_is_pushed_out_alike() {
     assert_same_turns(&differ);
 }
 
+#[test]
+fn a_transient_mod_box_pushes_the_same_in_a_saved_window() {
+    let Some(f) = fixture() else {
+        return;
+    };
+    let run = Run {
+        yard: Yard::Bare,
+        seed: 53,
+        ticks: 64,
+        events: vec![
+            (0..64, Event::Keys(0)),
+            (20..21, Event::ModBox),
+            (25..26, Event::Mark),
+        ],
+    };
+    let before = NUDGED.get();
+    let written = record(f, &run, Kept::Channel);
+    assert!(NUDGED.get() > before);
+    assert!(!written.windows.is_empty());
+    assert_replays(f, &written.windows);
+}
+
 /// A client takes a teleport sent after its turn (as a setback is) and says it went elsewhere, in a
 /// turn of several ticks: the replay's body starts where the teleport took it, where no turn had
 /// the player, so the window has the blocks there, and plays again as it went.
@@ -1263,6 +1298,20 @@ fn a_window_from_a_keyframe_in_a_spin_plays_again_alike() {
                 w.keyframe.tick
             );
         }
+        // A format 10 turn without mod boxes has the same bytes as this one,
+        // including the launch strength. Reading it as a level shifts the whole stream.
+        if at == keyframe + 1 {
+            use std::io::{Read, Write};
+            let file = w.to_bytes().unwrap();
+            let mut plain = Vec::new();
+            flate2::read::GzDecoder::new(file.as_slice())
+                .read_to_end(&mut plain)
+                .unwrap();
+            plain[8..12].copy_from_slice(&10_u32.to_le_bytes());
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            gz.write_all(&plain).unwrap();
+            assert_complete_replay(f, &Window::from_bytes(&gz.finish().unwrap()).unwrap());
+        }
         for a in again(f, w) {
             turns += 1;
             if !a.same() {
@@ -1486,6 +1535,7 @@ fn other_turn(bench: &mut Bench, other: &mut crate::lan::guest::Guest) {
         DIM,
         inputs,
         tick,
+        &[],
         |_, _, _| Ok(()),
     );
 }
