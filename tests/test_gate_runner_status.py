@@ -1,15 +1,17 @@
 """Exercise the gate verdict with a real scratch parity subprocess."""
 
+import argparse
 import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from tools import gate
+from tools import gate, supervise
 
 
 WORKER = """
@@ -54,3 +56,45 @@ class GateRunnerStatusTests(unittest.TestCase):
                 self.assertEqual(report["passed"], expected == 0)
                 if runner_status != 0 and (runner_status != 1 or not failures):
                     self.assertIn(f"runner exited with status {runner_status}", output.getvalue())
+
+    def test_gate_records_the_final_worktree_and_flags_changes_in_status(self):
+        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false"]
+        edit = "from pathlib import Path; Path('tracked').write_text('edited')"
+        cases = [
+            ("clean", [*git, "status", "--porcelain"], 0, False),
+            ("edit", [sys.executable, "-c", edit], 0, True),
+            ("failed edit", [sys.executable, "-c", edit + "; raise SystemExit(1)"], 1, True),
+            ("new commit", [*git, "commit", "--allow-empty", "-m", "advance"], 0, False),
+        ]
+        for name, command, status, dirty in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                (root / ".gitignore").write_text(".local/\n")
+                (root / "tracked").write_text("initial")
+                for args in (["init", "-q", "-b", "base"], ["add", "."], ["commit", "-qm", "start"]):
+                    subprocess.run([*git, *args], cwd=root, check=True, capture_output=True)
+                result = root / ".local/gate.json"
+                with mock.patch.object(gate, "ROOT", root), mock.patch.object(gate, "RESULT", result), \
+                        mock.patch.object(gate, "steps", return_value=[("fixture", command)]), \
+                        mock.patch.object(sys, "argv", ["gate.py", "--quick"]), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(gate.main(), status)
+                report = json.loads(result.read_text())
+                self.assertEqual(report["passed"], status == 0)
+                self.assertEqual(report["final_dirty"], dirty)
+                self.assertEqual(report["dirty"], name != "clean")  # Earlier supervisors only know this flag.
+                current = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=root, text=True).strip()
+                self.assertEqual(report["commit"], current)
+
+                def status_line():
+                    with mock.patch.object(supervise, "ROOT", root), contextlib.redirect_stdout(io.StringIO()) as output:
+                        supervise.status(argparse.Namespace(base="base", push_to="integration"))
+                    return output.getvalue()
+
+                line = status_line()
+                self.assertEqual("changed during run" in line, name != "clean")
+                if name == "new commit":
+                    self.assertNotIn("older commit", line)
+                    subprocess.run([*git, "commit", "-qm", "later", "--allow-empty"], cwd=root, check=True)
+                    later = status_line()
+                    self.assertIn("older commit", later)
+                    self.assertIn("changed during run", later)

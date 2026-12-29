@@ -116,7 +116,9 @@ def status(args):
         if gate.exists():
             result = json.loads(gate.read_text())
             verdict = ("passed" if result["passed"] else "failed") + ("" if result["parity"] else " (no harnesses)")
-            if result["commit"] != git("rev-parse", "HEAD", cwd=path) or result["dirty"]:
+            if result.get("changed_during_run"):
+                verdict += ", changed during run"
+            if result["commit"] != git("rev-parse", "HEAD", cwd=path) or result.get("final_dirty", result["dirty"]):
                 verdict += ", older commit"
         print(f"{path.name:<16} {branch:<26} {count(f'{args.base}..HEAD', path):>5} {count(f'HEAD..{args.base}', path):>6}"
               f" {dirty:>5} {unpushed:>8}  {verdict}")
