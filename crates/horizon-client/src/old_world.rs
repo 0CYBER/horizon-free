@@ -173,6 +173,9 @@ impl OldWorld for SavedOldWorld {
     fn prefetch_old_chunks(&self, chunks: &mut [ChunkPos]) {
         self.save.prefetch_old_chunks(chunks);
     }
+    fn may_have_saved_start(&self, x: i32, z: i32, names: &[String]) -> bool {
+        self.save.may_have_saved_start(x, z, names)
+    }
     fn saved_starts(&self, x: i32, z: i32) -> Vec<horizon_world::worldgen::blending::SavedStart> {
         self.save
             .raw_chunk(x, z)

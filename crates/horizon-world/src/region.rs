@@ -98,12 +98,39 @@ impl ChunkRecord {
     /// [`nbt`](Self::nbt) with only the root's entries named in `keys`; the others are read past
     /// with the same checks, not built. It reads and refuses the same records.
     pub fn nbt_entries(&self, limits: Limits, keys: &[&str]) -> io::Result<NamedTag> {
+        self.selected_entries(limits, keys, None)
+    }
+    /// Read the old-chunk fields and, in the same pass, the names under
+    /// `structures.starts`. A missing or ambiguous list is not proof of absence.
+    pub fn structure_probe(&self, limits: Limits) -> io::Result<(NamedTag, Option<Box<[String]>>)> {
+        let mut starts = None;
+        let root =
+            self.selected_entries(limits, &["DataVersion", "blending_data"], Some(&mut starts))?;
+        Ok((root, starts))
+    }
+    fn selected_entries(
+        &self,
+        limits: Limits,
+        keys: &[&str],
+        mut starts: Option<&mut Option<Box<[String]>>>,
+    ) -> io::Result<NamedTag> {
         self.decoded(limits, |bytes| {
             let Some(mut file) = nbt::Cursor::file(bytes, limits)? else {
                 return nbt::read_named(bytes, limits).map(|(root, _)| root);
             };
             let mut root = nbt::Compound::new();
             while let Some((key, id)) = file.next_key()? {
+                if let Some(out) = starts.as_deref_mut()
+                    && key.is("structures")
+                {
+                    *out = if id == 10 {
+                        start_names(&mut file)?
+                    } else {
+                        file.skip(id, 1)?;
+                        None
+                    };
+                    continue;
+                }
                 match keys.iter().find(|name| key.is(name)) {
                     Some(&name) => {
                         root.insert(name.into(), file.tag(id, 1)?);
@@ -150,6 +177,45 @@ impl ChunkRecord {
             result
         })
     }
+}
+
+/// Skip the pieces, even for a potential match. Bound retained names per
+/// chunk and fall back to the full reader for unusual or oversized keys.
+fn start_names(file: &mut nbt::Cursor<'_>) -> Result<Option<Box<[String]>>, nbt::Error> {
+    file.compound(1)?;
+    let mut starts = None;
+    while let Some((key, id)) = file.next_key()? {
+        if !key.is("starts") {
+            file.skip(id, 2)?;
+            continue;
+        }
+        if id != 10 {
+            file.skip(id, 2)?;
+            starts = None;
+            continue;
+        }
+        file.compound(2)?;
+        let mut names = Some(Vec::new());
+        let mut budget = 256;
+        while let Some((name, id)) = file.next_key()? {
+            if let Some(keys) = &mut names {
+                if let Some(key) = name.as_ascii()
+                    && key.contains(':')
+                    && !key.starts_with(':')
+                    && keys.len() < 8
+                    && key.len() <= budget
+                {
+                    budget -= key.len();
+                    keys.push(key.to_owned());
+                } else {
+                    names = None;
+                }
+            }
+            file.skip(id, 3)?;
+        }
+        starts = names.map(Vec::into_boxed_slice);
+    }
+    Ok(starts)
 }
 
 /// What a region file's bytes are kept in: the file, or in tests a disk that

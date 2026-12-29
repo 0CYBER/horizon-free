@@ -1645,6 +1645,13 @@ pub struct Key<'a> {
     decoded: Option<JavaString>,
 }
 impl Key<'_> {
+    /// Borrow an ASCII key directly. Noncanonical encodings need the decoded key.
+    pub fn as_ascii(&self) -> Option<&str> {
+        if self.decoded.is_some() {
+            return None;
+        }
+        std::str::from_utf8(self.bytes).ok()
+    }
     pub fn is(&self, name: &str) -> bool {
         match &self.decoded {
             None => self.bytes == name.as_bytes(),

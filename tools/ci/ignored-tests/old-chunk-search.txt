@@ -1,1 +1,2 @@
 horizon-client-lib save::tests::old_chunk_search_refreshes_a_scanned_region_after_an_upgrade lib daily resources
+horizon-client-lib save::tests::old_chunk_search_reads_only_requested_starts_and_honours_references lib daily resources

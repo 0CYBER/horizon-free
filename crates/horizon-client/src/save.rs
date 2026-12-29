@@ -4151,8 +4151,14 @@ fn record_entities(record: &Tag) -> Option<Vec<Tag>> {
 /// already paid to scan. A rewrite invalidates just its own bit in either.
 #[derive(Default)]
 struct OldChunks {
-    single: HashMap<(i32, i32), bool>,
+    single: HashMap<(i32, i32), OldProbe>,
     scans: HashMap<(i32, i32), OldScan>,
+}
+
+#[derive(Default)]
+struct OldProbe {
+    old: bool,
+    starts: Option<Box<[String]>>,
 }
 
 struct OldScan {
@@ -4173,8 +4179,8 @@ impl OldScan {
 
 impl OldChunks {
     fn get(&self, x: i32, z: i32) -> Option<bool> {
-        if let Some(&old) = self.single.get(&(x, z)) {
-            return Some(old);
+        if let Some(probe) = self.single.get(&(x, z)) {
+            return Some(probe.old);
         }
         let scan = self.scans.get(&(x >> 5, z >> 5))?;
         let bits = scan.bits.get()?;
@@ -4979,7 +4985,10 @@ impl SaveDir {
         let key = (x, z);
         let sequence = {
             let cache = self.old_chunks.lock().ok()?;
-            if let Some(old) = cache.get(x, z) {
+            if let Some(old) = cache.get(x, z)
+                // A dense blending scan knows the age but not the starts.
+                && (!prefetch || !old || cache.single.contains_key(&key))
+            {
                 return Some(old);
             }
             self.sequence.load(Ordering::Relaxed)
@@ -4998,29 +5007,43 @@ impl SaveDir {
                 .ok()
                 .map(|root| root.is_some_and(|root| record_is_old(&root)));
         }
-        let old = match self.anvil_old_chunk(x, z) {
-            Some(old) => old,
+        let probe = match self.anvil_old_chunk(x, z) {
+            Some(probe) => probe,
             None if prefetch => return None,
-            None => self
-                .try_read_record_raw("region", x, z)
-                .ok()?
-                .is_some_and(|root| record_is_old(&root)),
+            None => OldProbe {
+                old: self
+                    .try_read_record_raw("region", x, z)
+                    .ok()?
+                    .is_some_and(|root| record_is_old(&root)),
+                starts: None,
+            },
         };
+        let old = probe.old;
         // A newly registered write also invalidates a read still in flight.
         let mut cache = self.old_chunks.lock().ok()?;
         if self.sequence.load(Ordering::Relaxed) == sequence {
-            // Enough for three full radius-50 searches. Clearing bools
-            // instead of retaining the single-query bitmap of every region
-            // keeps sparse exploration bounded.
+            // Enough for three full radius-50 searches. Each answer holds
+            // at most eight names and 256 bytes of key text.
             if cache.single.len() >= 32768 {
                 cache.single.clear();
             }
-            cache.single.insert(key, old);
+            cache.single.insert(key, probe);
         }
         Some(old)
     }
 
-    fn anvil_old_chunk(&self, x: i32, z: i32) -> Option<bool> {
+    pub(crate) fn may_have_saved_start(&self, x: i32, z: i32, names: &[String]) -> bool {
+        let Ok(cache) = self.old_chunks.lock() else {
+            return true;
+        };
+        cache
+            .single
+            .get(&(x, z))
+            .and_then(|probe| probe.starts.as_ref())
+            .is_none_or(|starts| starts.iter().any(|key| names.contains(key)))
+    }
+
+    fn anvil_old_chunk(&self, x: i32, z: i32) -> Option<OldProbe> {
         if self.backend.is_some() {
             return None;
         }
@@ -5055,15 +5078,22 @@ impl SaveDir {
                 record
             }
         };
-        let old = match record {
-            None => false,
-            Some(record) => record_is_old(
-                &record
-                    .nbt_entries(Limits::saved(), &["DataVersion", "blending_data"])
-                    .ok()?,
-            ),
+        let Some(record) = record else {
+            return Some(OldProbe::default());
         };
-        Some(old)
+        let (root, mut starts) = record.structure_probe(Limits::saved()).ok()?;
+        let old = record_is_old(&root);
+        // From 26.3 through 26.4.1 no chunk fix renames start keys. Older
+        // layouts must pass through the normal upgrade before comparison.
+        if !old
+            || !matches!(
+                root.tag.get("DataVersion"),
+                Some(Tag::Int(5023..=WORLD_DATA_VERSION))
+            )
+        {
+            starts = None;
+        }
+        Some(OldProbe { old, starts })
     }
 
     pub(crate) fn prefetch_old_chunks(&self, chunks: &mut [ChunkPos]) {

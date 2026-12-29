@@ -2143,6 +2143,12 @@ where
             world.prefetch_old_chunks(chunks);
         }
     }
+    fn may_have_saved_start(&self, chunk: ChunkPos, names: &[String]) -> bool {
+        self.pipeline
+            .old_world
+            .get()
+            .is_none_or(|world| world.may_have_saved_start(chunk.x, chunk.z, names))
+    }
     fn saved_starts(&self, chunk: ChunkPos) -> Vec<super::blending::SavedStart> {
         self.pipeline
             .old_world

@@ -1364,9 +1364,14 @@ impl StructureState {
                 // jigsaw's start piece and its biome), and only then are all its starts built,
                 // layouts included. A map's search for a camp of a rarer biome built thousands of
                 // chunks' starts on the server thread, seconds of it (#8669).
-                if this.starts.get((chunk.x, chunk.z)).is_none()
-                    && !context.is_old_chunk(chunk)
-                    && !wanted_structures.iter().any(|&s| {
+                if this.starts.get((chunk.x, chunk.z)).is_none() {
+                    if context.is_old_chunk(chunk) {
+                        // Only rule out misses. A possible hit still needs the
+                        // saved pieces and the normal reference checks below.
+                        if !context.may_have_saved_start(chunk, names) {
+                            return None;
+                        }
+                    } else if !wanted_structures.iter().any(|&s| {
                         may_start(
                             &this.registry,
                             &this.resources,
@@ -1376,9 +1381,9 @@ impl StructureState {
                             chunk,
                             eff_seed,
                         )
-                    })
-                {
-                    return None;
+                    }) {
+                        return None;
+                    }
                 }
                 this.starts_at(context, chunk)
                     .iter()

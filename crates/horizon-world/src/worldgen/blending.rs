@@ -414,6 +414,10 @@ pub trait OldWorld: Send + Sync {
     /// Optional read-ahead for a batch of structure candidates. Only storage
     /// metadata may be fetched. The search still decides in placement order.
     fn prefetch_old_chunks(&self, _chunks: &mut [ChunkPos]) {}
+    /// False only when saved metadata rules out all requested starts.
+    fn may_have_saved_start(&self, _x: i32, _z: i32, _names: &[String]) -> bool {
+        true
+    }
     /// The blending data of the old chunk at `x, z`, its border columns
     /// calculated, or None for a chunk that is not old.
     fn blending(&self, x: i32, z: i32) -> Option<Arc<BlendingData>>;
