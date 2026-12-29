@@ -108,6 +108,9 @@ enum Frame {
 
 pub(super) fn take(input: &mut Reader<'_>) -> Result<Tag, WireError> {
     let mut frames = Vec::new();
+    // Every list element has its own four-byte tag code. A nested list
+    // cannot reserve the same input bytes again for its own elements.
+    let mut list_slots = input.rest().len() / size_of::<u32>();
     let result = (|| {
         loop {
             let code = input.take::<u32>()?;
@@ -127,7 +130,10 @@ pub(super) fn take(input: &mut Reader<'_>) -> Result<Tag, WireError> {
                 9 => {
                     let len = input.take_len(4)?;
                     if len != 0 {
-                        frames.push(Frame::List(len, Vec::with_capacity(len)));
+                        list_slots = list_slots.checked_sub(len).ok_or(WireError::Length)?;
+                        let mut list = Vec::new();
+                        list.try_reserve_exact(len).map_err(|_| WireError::Length)?;
+                        frames.push(Frame::List(len, list));
                         continue;
                     }
                     Tag::List(Vec::new())

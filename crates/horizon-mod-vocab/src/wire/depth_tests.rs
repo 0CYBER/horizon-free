@@ -166,6 +166,27 @@ fn datapack_schema_families_fit_the_guest_shadow_stack() {
 }
 
 #[test]
+fn nested_tag_lists_cannot_claim_the_same_elements_twice() {
+    // Each list separately fits the bytes following its header, but the
+    // outer list still needs four siblings after the inner list.
+    let mut out = Writer::new();
+    for word in [9u32, 5, 9, 5, 0, 0, 0, 0, 0] {
+        out.put(&word);
+    }
+    assert!(matches!(
+        Reader::decode::<Tag>(out.bytes()),
+        Err(WireError::Length)
+    ));
+
+    for _ in 0..4 {
+        out.put(&0u32);
+    }
+    let mut expected = vec![Tag::List(vec![Tag::End; 5])];
+    expected.extend([Tag::End, Tag::End, Tag::End, Tag::End]);
+    assert_eq!(Reader::decode::<Tag>(out.bytes()), Ok(Tag::List(expected)));
+}
+
+#[test]
 fn vanilla_trees_keep_their_depth_on_the_guest_shadow_stack() {
     std::thread::Builder::new()
         .stack_size(GUEST_STACK)

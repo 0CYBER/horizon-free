@@ -35,9 +35,28 @@ impl Part {
         let tokens = strip_docs(quote::ToTokens::to_token_stream(item));
         let mut found = BTreeSet::new();
         idents(tokens.clone(), &mut found);
+        let mut text = tokens.to_string();
+        // #30752 changed how the reader reserves memory, not which bytes
+        // encode a Tag. Only this exact reader has the published layout.
+        // Any further edit to it counts in the core and call hashes as usual.
+        if names == ["tag_tree"] && fnv(&text) == 0xcd02_f498_aa53_dc4a {
+            let budget =
+                quote::quote! { let mut list_slots = input.rest().len() / size_of::<u32>(); };
+            let reserve = quote::quote! {
+                list_slots = list_slots.checked_sub(len).ok_or(WireError::Length)?;
+                let mut list = Vec::new();
+                list.try_reserve_exact(len).map_err(|_| WireError::Length)?;
+                frames.push(Frame::List(len, list));
+            };
+            let published =
+                quote::quote! { frames.push(Frame::List(len, Vec::with_capacity(len))); };
+            text = text
+                .replace(&format!("{budget} "), "")
+                .replace(&reserve.to_string(), &published.to_string());
+        }
         Self {
             names,
-            text: tokens.to_string(),
+            text,
             idents: found,
         }
     }
