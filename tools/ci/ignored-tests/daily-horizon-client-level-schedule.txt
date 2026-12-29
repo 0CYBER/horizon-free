@@ -1,0 +1,3 @@
+horizon-client game::native_level_refs::tests::scheduled_ticks_keep_the_first_deadline_and_run_the_matching_type lib daily resources
+horizon-client game::native_level_refs::tests::scheduled_ticks_publish_only_on_root_commit lib daily resources
+horizon-client game::native_level_refs::tests::scheduled_ticks_refuse_unavailable_targets_without_loading_chunks lib daily resources

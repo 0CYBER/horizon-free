@@ -62,6 +62,13 @@ Use `host.block_state_default(key)` for a block's default state and
 `host.block_in_tag(key, tag)` for membership in a string tag name. On a restricted
 level host, `schedule_block_tick(pos, key, delay)` also takes a `BlockKey`.
 
+From any server hook, use `level.schedule_block_tick(host, pos, block, delay)`
+with a `BlockKey` or `level.schedule_fluid_tick(host, pos, fluid, delay)` with a
+`FluidKey` on the current `LevelRef`. Both queue a normal-priority tick after
+`delay` game ticks. A duplicate returns `true` and keeps the first deadline.
+A transaction queues the tick on commit. Neither call loads chunks. A fluid
+registered only for tanks has no world tick and returns `false`.
+
 `host.block_states().states_of(key)` returns `Option<BlockStateRange>` in immutable
 local ordinal order. It returns `None` before metadata is published, for an unknown block,
 or without a game-backed host. Its iterator yields owned `BlockState`s; it is not a span of world

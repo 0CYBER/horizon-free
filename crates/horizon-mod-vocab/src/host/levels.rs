@@ -1612,6 +1612,33 @@ pub trait LevelsBackendMut {
         colors: &[u8],
     ) -> Option<i32>;
     /// Side: server.
+    /// Schedule `block` at `pos` in `delay` game ticks at normal priority
+    /// (`Level.scheduleTick`). Even a zero delay waits for the scheduled tick pass.
+    /// A duplicate keeps the original deadline and returns true. The block must still
+    /// match when the tick runs. In a transaction the request waits for root commit.
+    /// False for an unknown block, a stale or parked level, a client, a refused write
+    /// or a position outside the build height or without a loaded tick queue.
+    #[access(WorldOnly)]
+    fn level_schedule_block_tick(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        block: BlockKey,
+        delay: i32,
+    ) -> bool;
+    /// Side: server.
+    /// Schedule `fluid` at `pos` in `delay` game ticks at normal priority, under the
+    /// same rules as `schedule_block_tick`. Source and flowing forms share a tick.
+    /// False for an unknown fluid or one with no world form.
+    #[access(WorldOnly)]
+    fn level_schedule_fluid_tick(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        fluid: FluidKey,
+        delay: i32,
+    ) -> bool;
+    /// Side: server.
     /// Run the block at `pos`'s scheduled tick now (`ServerLevel.tickBlock`): the path a due
     /// tick from the queue takes, the block's part first, else `BlockState.tick`, with the same
     /// random draws and level events. The queue is not read or changed; `schedule_block_tick`

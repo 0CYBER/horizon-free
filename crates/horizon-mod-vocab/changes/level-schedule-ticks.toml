@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::schedule_block_tick", "handle:LevelRef::schedule_fluid_tick"]
+why = "Commands, items, block entities and other server hooks can queue normal block and fluid ticks through the current LevelRef. The game checks the target when the tick comes due."
+migrate = "Additive. Pass a BlockKey or FluidKey and a delay in game ticks. The existing block callback methods are unchanged."
