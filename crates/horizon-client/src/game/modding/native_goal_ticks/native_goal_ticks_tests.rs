@@ -832,6 +832,103 @@ fn set_target_refuses_what_the_write_handle_refuses() {
 
 #[test]
 #[ignore = "daily"]
+fn a_goal_picks_spots_with_the_mobs_random_and_navigation() {
+    use mod_api::RandomPos;
+    with_game(|game| {
+        let mut chunk = crate::chunk::Chunk::empty(0, 0);
+        chunk.lit = true;
+        game.world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        for x in 3..=13 {
+            for z in 3..=13 {
+                game.world.set(x, 64, z, stone).unwrap();
+            }
+        }
+        zombie(game, 73, [8.5, 65.0, 8.5]);
+        let mut mob = game.mobs.pop().unwrap();
+        let world = game.mob_world_base(&[]);
+        let mut backend = super::GoalCx {
+            m: &mut mob,
+            w: &world,
+            host: game,
+            blows: None,
+        };
+        let mut cx = GoalContext::new(&mut backend);
+        let east = [18.5, 65.0, 8.5];
+        let flight = |fly_height| RandomPos::AirTowards {
+            target: east,
+            fly_height,
+            max_radians: 0.0,
+        };
+        cx.random().set_seed(1);
+        assert_eq!(cx.random_pos(RandomPos::Land, -1, 0), None);
+        assert_eq!(cx.random_pos(RandomPos::Default, 2, i32::MAX), None);
+        assert_eq!(cx.random_pos(flight(i32::MAX), 0, 1), None);
+        let invalid_cone = RandomPos::DefaultTowards {
+            target: east,
+            max_radians: f64::INFINITY,
+        };
+        assert_eq!(cx.random_pos(invalid_cone, 3, 0), None);
+        // Squaring either horizontal component would overflow the bearing.
+        let far = [1e200, 65.0, 1e200];
+        for kind in [
+            RandomPos::DefaultTowards {
+                target: far,
+                max_radians: 0.0,
+            },
+            RandomPos::DefaultAway(far),
+            RandomPos::LandTowards(far),
+            RandomPos::LandAway(far),
+            RandomPos::AirTowards {
+                target: far,
+                fly_height: 2,
+                max_radians: 0.0,
+            },
+        ] {
+            assert_eq!(cx.random_pos(kind, 3, 0), None);
+        }
+        assert_eq!(
+            cx.random_pos(RandomPos::LandAway([f64::NAN; 3]), 3, 0),
+            None
+        );
+        // java.util.Random(1), after no draws.
+        assert_eq!(cx.random().next_int(), -1155869325);
+
+        // A uniformly lit floor gives every candidate the same score. For
+        // ten Java draws of (nextInt(7), nextInt(1), nextInt(7)), the first
+        // offset is (1, 0, -2) and the next nextInt() is -985540886.
+        for kind in [RandomPos::Default, RandomPos::Land] {
+            cx.random().set_seed(1);
+            assert_eq!(cx.random_pos(kind, 3, 0), Some([9.5, 65.0, 6.5]));
+            assert_eq!(cx.random().next_int(), -985540886);
+        }
+        for kind in [
+            RandomPos::LandTowards(east),
+            RandomPos::DefaultTowards {
+                target: east,
+                max_radians: 0.0,
+            },
+        ] {
+            cx.random().set_seed(1);
+            assert!(cx.random_pos(kind, 3, 0).unwrap()[0] > 8.5);
+        }
+        for kind in [RandomPos::DefaultAway(east), RandomPos::LandAway(east)] {
+            cx.random().set_seed(1);
+            assert!(cx.random_pos(kind, 3, 0).unwrap()[0] < 8.5);
+        }
+        // A valid search can still return no candidate above the build height.
+        assert_eq!(cx.random_pos(flight(1000), 0, 0), None);
+        assert_eq!(cx.random_pos(flight(2), 0, 0), Some([8.5, 67.0, 8.5]));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn move_and_look_inputs_pass_the_navigation_boundary() {
     /// The `move_to` answers, and what the look control ended up wanting.
     static RESULTS: Mutex<Vec<(bool, bool, Option<[f64; 3]>)>> = Mutex::new(Vec::new());

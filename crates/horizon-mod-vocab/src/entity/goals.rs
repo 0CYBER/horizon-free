@@ -94,6 +94,40 @@ impl GoalFlags {
     }
 }
 
+// no wire: the native goal passes this request directly to its borrowed GoalContext backend.
+/// How [`GoalContext::random_pos`] chooses a destination. Directions use
+/// the horizontal bearing from the mob to the supplied point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum RandomPos {
+    /// `DefaultRandomPos.getPos` uses the mob's own navigation rules.
+    Default,
+    /// `DefaultRandomPos.getPosTowards` searches a cone facing a point.
+    DefaultTowards {
+        /// World coordinates of the point to approach.
+        target: [f64; 3],
+        /// Maximum angle to either side of the bearing, in radians.
+        max_radians: f64,
+    },
+    /// `DefaultRandomPos.getPosAway` searches away from this point.
+    DefaultAway([f64; 3]),
+    /// `LandRandomPos.getPos` moves candidates out of solid blocks and avoids water.
+    Land,
+    /// `LandRandomPos.getPosTowards` searches on land toward this point.
+    LandTowards([f64; 3]),
+    /// `LandRandomPos.getPosAway` searches on land away from this point.
+    LandAway([f64; 3]),
+    /// `AirRandomPos.getPosTowards` searches clear of solids and water without requiring ground.
+    AirTowards {
+        /// World coordinates of the point to approach.
+        target: [f64; 3],
+        /// Vertical offset in blocks added to each candidate.
+        fly_height: i32,
+        /// Maximum angle to either side of the bearing, in radians.
+        max_radians: f64,
+    },
+}
+
 /// A mod's own mob goal, run by the mob's goal selector beside vanilla's: the
 /// same priorities and interruption, its state its own (one object per mob,
 /// built in [`crate::EntityPart::register_goals`] at every `Mob` construction, so a
@@ -235,6 +269,23 @@ impl<'a> GoalContext<'a> {
     pub fn random(&mut self) -> &mut LegacyRandom {
         self.inner.random()
     }
+    /// Pick a position as the mob's own goals do, using its random stream,
+    /// home restriction, path costs and preferences. The two radii in blocks
+    /// apply to initial samples. A shift toward home or a climb out of solid
+    /// blocks can take the result farther. This does not start a path.
+    ///
+    /// Returns `None` if no candidate qualifies. Negative radii, integer
+    /// overflow in the sampling range, points outside the navigation coordinate
+    /// limits or angles outside 0..=π are refused before drawing from the mob's
+    /// random stream.
+    pub fn random_pos(
+        &mut self,
+        kind: RandomPos,
+        horizontal: i32,
+        vertical: i32,
+    ) -> Option<[f64; 3]> {
+        self.inner.random_pos(kind, horizontal, vertical)
+    }
     /// `getNavigation().moveTo(x, y, z, speed)`: start a path to `at`. False
     /// when the numbers are not ones the pathfinder takes or no path starts.
     /// As in vanilla, a goal of the mob's own that creates a path replaces
@@ -340,6 +391,15 @@ pub trait GoalCxBackend {
     fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool;
     /// `GoalContext::add_delta_movement`.
     fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool;
+    /// `GoalContext::random_pos`.
+    fn random_pos(
+        &mut self,
+        _kind: RandomPos,
+        _horizontal: i32,
+        _vertical: i32,
+    ) -> Option<[f64; 3]> {
+        None
+    }
 }
 
 #[cfg(test)]

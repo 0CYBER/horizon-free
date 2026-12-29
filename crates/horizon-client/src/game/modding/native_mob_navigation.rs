@@ -7,10 +7,14 @@ use mod_api::{MobRef, MoveToPathError, PathType};
 /// block arithmetic. The mob handles' boundary, shared with a goal tick's own
 /// `move_to` (arismoko/horizon#1077) — one check, not a copy per caller.
 pub(super) fn navigation_move_accepts(at: [f64; 3], speed: f64) -> bool {
-    speed.is_finite()
-        && at
-            .iter()
-            .all(|v| v.is_finite() && v.abs() <= 2_000_000_000.0)
+    speed.is_finite() && navigation_point_accepts(at)
+}
+
+/// Keep pathfinder block arithmetic and the squared direction used by
+/// RandomPos within range.
+pub(super) fn navigation_point_accepts(at: [f64; 3]) -> bool {
+    at.iter()
+        .all(|v| v.is_finite() && v.abs() <= 2_000_000_000.0)
 }
 
 /// The coordinates a mod hands a mob's look control (`setLookAt(x, y, z)`):

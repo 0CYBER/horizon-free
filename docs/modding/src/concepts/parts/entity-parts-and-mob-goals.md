@@ -44,6 +44,16 @@ stuck check and per-node timeout still drop it as for any path. Unloaded and out
 are classified using void air without loading chunks; finite positions are not refused for their
 size. Submission, classification and trimming take linear work and allocate per-node storage.
 Optional per-node type overrides are not supported: the engine supplies every classification.
+
+To choose a destination in a goal, call `cx.random_pos(RandomPos::Land, 10, 7)`.
+The two radii apply to the initial horizontal and vertical samples, in blocks. A shift toward
+home or a climb out of solid blocks can put the destination beyond those radii. The mob uses its
+own random stream, home restriction and path costs. Pass the result to `cx.move_to(pos, speed)`
+to try a path. A search can return `None` and leaves any current path alone.
+`RandomPos::Default` uses the mob's navigation rules. Both `Default` and `Land` have
+`Towards` and `Away` variants. For flight, `AirTowards` takes a target, a vertical offset
+in blocks and a maximum angle in radians to either side of the bearing.
+
 Other writes include `look_at(pos)` (`LookControl`), `jump()`,
 `delta_movement()`, `set_delta_movement([x, y, z])`, and `add_delta_movement([dx, dy, dz])`
 (`Entity.getDeltaMovement`, `setDeltaMovement`, and `addDeltaMovement` on the ticking mob,

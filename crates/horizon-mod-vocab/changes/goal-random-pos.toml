@@ -1,0 +1,3 @@
+ids = ["handle:GoalContext::random_pos", "type:RandomPos"]
+why = "A mod goal could start a path but could not ask the mob to choose a destination using its own movement rules."
+migrate = "Additive. Use cx.random_pos(RandomPos::Land, 10, 7) to pick a spot, then pass it to cx.move_to to try a path."

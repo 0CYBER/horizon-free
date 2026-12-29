@@ -502,6 +502,48 @@ impl GoalCxBackend for GoalCx<'_, '_> {
         &mut self.m.random
     }
 
+    fn random_pos(&mut self, kind: mod_api::RandomPos, h: i32, v: i32) -> Option<[f64; 3]> {
+        use super::native_mob_navigation::navigation_point_accepts as point;
+        use mod_api::RandomPos;
+
+        // RandomPos samples nextInt(2 * radius + 1). Reject invalid requests
+        // before any draw, including the vertical offset of a flight.
+        let radius = 0..=i32::MAX / 2;
+        if !radius.contains(&h) || !radius.contains(&v) {
+            return None;
+        }
+        let cone = |target, angle| point(target) && (0.0..=std::f64::consts::PI).contains(&angle);
+        match kind {
+            RandomPos::Default => self.m.default_random_pos(self.w, h, v),
+            RandomPos::DefaultTowards {
+                target,
+                max_radians,
+            } if cone(target, max_radians) => {
+                self.m
+                    .default_random_pos_towards(self.w, h, v, target, max_radians)
+            }
+            RandomPos::DefaultAway(at) if point(at) => {
+                self.m.default_random_pos_away(self.w, h, v, at)
+            }
+            RandomPos::Land => self.m.land_random_pos(self.w, h, v),
+            RandomPos::LandTowards(at) if point(at) => {
+                self.m.land_random_pos_towards(self.w, h, v, at)
+            }
+            RandomPos::LandAway(at) if point(at) => self.m.land_random_pos_away(self.w, h, v, at),
+            RandomPos::AirTowards {
+                target,
+                fly_height,
+                max_radians,
+            } if cone(target, max_radians) => {
+                fly_height.checked_sub(v)?;
+                fly_height.checked_add(v)?;
+                self.m
+                    .air_random_pos_towards(self.w, h, v, fly_height, target, max_radians)
+            }
+            _ => None,
+        }
+    }
+
     fn move_to(&mut self, at: [f64; 3], speed: f64) -> bool {
         // The navigation handle's own boundary: numbers the pathfinder does
         // not take refuse here as they refuse there.

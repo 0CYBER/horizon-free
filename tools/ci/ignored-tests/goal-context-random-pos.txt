@@ -1,0 +1,2 @@
+# A native goal picks destinations in a prepared level.
+horizon-client game::native_goal_ticks::tests::a_goal_picks_spots_with_the_mobs_random_and_navigation lib daily resources
