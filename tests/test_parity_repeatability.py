@@ -35,6 +35,18 @@ class FirstDifferenceTests(unittest.TestCase):
         self.assertEqual(found[2:], (1, 0))
         self.assertIsNone(repeatability.first_difference(dump([0, 1]), dump([0, 1])))
 
+    def test_structured_tick_or_dimension_compares_as_a_document(self):
+        for before, after, path in (
+            ({"tick": [1]}, {"tick": [2]}, "[1].tick[0]"),
+            ({"tick": 1, "dimension": {"id": 1}}, {"tick": 1, "dimension": {"id": 2}}, "[1].dimension.id"),
+        ):
+            with self.subTest(path=path):
+                left = [{"tick": 0}, before]
+                right = [{"tick": 0}, after]
+                self.assertIsNone(repeatability.first_difference(left, left))
+                self.assertEqual(repeatability.first_difference(left, right),
+                                 ("<document>", path, 1, 2))
+
     def test_json_true_is_not_identical_to_one(self):
         self.assertIsNotNone(repeatability.first_difference({"on": True}, {"on": 1}))
         self.assertIsNone(repeatability.first_difference({"on": True}, {"on": True}))

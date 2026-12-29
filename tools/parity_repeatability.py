@@ -111,7 +111,7 @@ def first_difference(left, right, *, plain_text=True):
     carries one; duplicate rows for one tick are compared row by row in file order rather than
     collapsed, so a superseded duplicate that differs is not hidden. Other JSON compares as one value
     (JSON booleans are never equal to numbers); plain text compares line by line."""
-    if _is_tick_dump(left) and _is_tick_dump(right):
+    if _is_alignable_tick_dump(left) and _is_alignable_tick_dump(right):
         def by_tick(rows):
             grouped = {}
             for row in rows:
