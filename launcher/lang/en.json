@@ -2236,5 +2236,7 @@
   "The other mod will be tried.": "The other mod will be tried.",
   "The other {count} will be tried.": "The other {count} will be tried.",
   "1 native mod will be tried.": "1 native mod will be tried.",
-  "{count} native mods will be tried.": "{count} native mods will be tried."
+  "{count} native mods will be tried.": "{count} native mods will be tried.",
+  "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "Reports are being sent right now, so nothing was deleted. Try again in a moment.",
+  "Nothing was deleted, as the uploads could not be paused: {error}": "Nothing was deleted, as the uploads could not be paused: {error}"
 }

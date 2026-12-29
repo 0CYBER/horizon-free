@@ -2352,5 +2352,7 @@
   "The other mod will be tried.": "将尝试使用另一个模组。",
   "The other {count} will be tried.": "将尝试使用其余 {count} 个模组。",
   "1 native mod will be tried.": "将尝试使用 1 个原生模组。",
-  "{count} native mods will be tried.": "将尝试使用 {count} 个原生模组。"
+  "{count} native mods will be tried.": "将尝试使用 {count} 个原生模组。",
+  "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "正在发送报告，因此未删除任何内容。请稍后重试。",
+  "Nothing was deleted, as the uploads could not be paused: {error}": "无法暂停上传，因此未删除任何内容：{error}"
 }

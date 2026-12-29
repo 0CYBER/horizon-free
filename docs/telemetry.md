@@ -22,7 +22,7 @@ Two exceptions:
 Nothing leaves the machine without consent:
 
 - `outbox::push` keeps an item only if its kind is allowed.
-- `upload::flush` reads the consent again before sending and deletes any waiting item whose kind the player has turned off since, so with everything off it never opens a connection.
+- `upload::flush` reads the consent again before sending and deletes any waiting item whose kind the player has turned off since, so with everything off it never opens a connection. It looks again before each batch, and "Delete my data" and a batch never run at once (`telemetry/upload.lock`), so no batch is sent under a deleted ID. A batch that timed out here can still reach the server after a deletion.
 
 `crates/horizon-telemetry/tests/consent_gating.rs` checks this against a local mock server that counts connections.
 

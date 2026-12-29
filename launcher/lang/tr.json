@@ -1396,5 +1396,7 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo bu modlar için tek bir {crate} sürümü gerektiriyor ancak sabitlenen sürümlerin hiçbiri tüm gereksinimleri ({requirements}) karşılamıyor. Mod geliştiricilerinin ortak bir sürümde anlaşması gerekiyor.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} modların gereksinimlerini karşılamıyor.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock dosyasında {crate} {version}, {parent} paketinin bağımlılığı olarak belirtilmemiş.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Yüklü modların hiçbiri {crate} {version} için sabitlenen bağımlılıkları sağlamıyor."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Yüklü modların hiçbiri {crate} {version} için sabitlenen bağımlılıkları sağlamıyor.",
+  "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "Raporlar şu anda gönderiliyor, bu yüzden hiçbir şey silinmedi. Biraz sonra tekrar deneyin.",
+  "Nothing was deleted, as the uploads could not be paused: {error}": "Gönderimler duraklatılamadığı için hiçbir şey silinmedi: {error}"
 }

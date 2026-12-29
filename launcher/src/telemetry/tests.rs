@@ -323,12 +323,48 @@ fn deleting_with_sending_off_keeps_the_id_to_ask_again() {
         Some("https://example.org".into()),
         |_, from, proof| {
             asked.set(from == id && proof == secret && !proof.is_empty());
+            // No batch can leave until the install has its new ID.
+            let lock = std::fs::File::open(horizon_telemetry::dir(&home).join("upload.lock"));
+            assert!(lock.unwrap().try_lock().is_err());
             Ok(())
         },
     )
     .unwrap();
     assert!(asked.get() && said.contains("deleted everything"), "{said}");
     assert_ne!(Consent::load(&home).install_id, id);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_deletion_that_cannot_be_locked_does_not_ask_the_server() {
+    let home = std::env::temp_dir().join(format!(
+        "horizon-launcher-delete-unlocked-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut consent = Consent::load(&home);
+    consent.answer(Choices::ALL);
+    consent.save(&home).unwrap();
+    let item = Item::new(Source::Launcher, "0.1.5", Payload::Crash(Crash::default()));
+    assert!(outbox::push(&home, &item).unwrap());
+    let refused = |why: &str| {
+        let error = delete_my_data_in(&home, Some("https://example.org".into()), |_, _, _| {
+            panic!("the server isn't asked")
+        })
+        .unwrap_err();
+        assert!(error.contains(why), "{error}");
+        assert_eq!(Consent::load(&home), consent);
+        assert_eq!(outbox::pending(&home).len(), 1);
+    };
+    // While a batch is out it doesn't wait: the window would stand still.
+    let batch = upload::hold(&home).unwrap();
+    refused("Reports are being sent right now");
+    drop(batch);
+    // A folder in the lock file's place can't be locked.
+    let lock = horizon_telemetry::dir(&home).join("upload.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    refused("could not be paused");
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -420,6 +456,8 @@ fn deleting_a_legacy_install_with_an_unsavable_secret_asks_nothing() {
     let item = Item::new(Source::Launcher, "0.1.5", Payload::Crash(Crash::default()));
     assert!(outbox::push(&home, &item).unwrap());
     let dir = horizon_telemetry::dir(&home);
+    // The lock can still be taken: the secret alone can't be saved.
+    drop(upload::hold(&home).unwrap());
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let asked = std::cell::Cell::new(false);
     let refused = delete_my_data_in(&home, Some("https://example.org".into()), |_, _, _| {

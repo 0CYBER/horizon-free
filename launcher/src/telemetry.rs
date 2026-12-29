@@ -10,7 +10,11 @@ use horizon_telemetry::scrub::Scrubber;
 use horizon_telemetry::upload::{self, Flush};
 use horizon_telemetry::{outbox, Choices, Consent, Item, Kind, Payload, Source};
 
-use crate::{account::Accounts, backend};
+use crate::{
+    account::Accounts,
+    backend,
+    i18n::{tr, trf},
+};
 
 /// How the data question and Settings open: the switches are off, the ping is on.
 pub const OPENING: &str = "These reports are off until you turn them on. The \"I'm playing\" ping is on until you turn it off.";
@@ -392,6 +396,21 @@ fn delete_my_data_in(
     endpoint: Option<String>,
     delete: impl FnOnce(&str, &str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
+    // No batch leaves under the old ID once the server has deleted it.
+    let _held =
+        match upload::hold_now(home) {
+            Ok(Some(held)) => held,
+            Ok(None) => return Err(tr(
+                "Reports are being sent right now, so nothing was deleted. Try again in a moment.",
+            )
+            .into()),
+            Err(e) => {
+                return Err(trf(
+                    "Nothing was deleted, as the uploads could not be paused: {error}",
+                    &[("error", &e)],
+                ))
+            }
+        };
     let mut consent = Consent::load(home);
     // An install saved before delete secrets existed gains and keeps one now, so the deletion
     // below presents the same secret its next upload would register. One that cannot be saved
