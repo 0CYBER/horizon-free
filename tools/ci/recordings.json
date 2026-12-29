@@ -1,16 +1,16 @@
 {
   "linux": {
-    "commit": "77be968ada8106b1c2a2586c265a5aa6239b860f",
-    "file": "linux-3bc135c3d2739ef5.profdata.xz",
+    "commit": "e89be2ba721fe6b5b6babd22ee6ec4488494afb9",
+    "file": "linux-1a56b7f3c2171c73.profdata.xz",
     "made": "2026-12-29",
     "rust": "1.99.1",
-    "sha256": "3bc135c3d2739ef5188e51b80b2cf7392f96f545298a016e0d91ed6f6e6fe0d9"
+    "sha256": "1a56b7f3c2171c73cd54b797466848a8fe2264890bcb46936dc9834fc6e6be5c"
   },
   "windows": {
-    "commit": "77be968ada8106b1c2a2586c265a5aa6239b860f",
-    "file": "windows-4a7f5a2a37e409d6.profdata.xz",
+    "commit": "e89be2ba721fe6b5b6babd22ee6ec4488494afb9",
+    "file": "windows-6720bf2b649471af.profdata.xz",
     "made": "2026-12-29",
     "rust": "1.99.1",
-    "sha256": "4a7f5a2a37e409d609c8bfaa7c404f1d753235ab441d2cee12b2d4be944e10e8"
+    "sha256": "6720bf2b649471af7c92a7c8ee61bb11cb31241746742296944ca74873e793ce"
   }
 }
