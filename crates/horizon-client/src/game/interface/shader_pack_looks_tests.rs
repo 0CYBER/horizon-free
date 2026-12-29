@@ -52,7 +52,7 @@ fn mesh(game: &super::Game<'_>, sy: i32) -> SectionMesh {
         nether_shading: false,
         shader_pack_lighting: false,
         separate_ao: false,
-        shader_pack: false,
+        shader_pack: game.renderer.as_ref().unwrap().shader_pack_kind() == Some("iris"),
         looks: s.looks,
         assets: &context.assets,
         render: &context.render,
@@ -604,5 +604,97 @@ fn sections_without_looks_are_dropped_when_looks_turn_on() {
         assert!(game.streaming.looks, "the game meshes with looks");
         upload(game, key);
         held_as_handed(game, key, "meshed again with looks");
+    });
+}
+
+/// A post-only pack can use merged solid terrain. A pack that takes any terrain
+/// pass needs the original faces and their sources, even when replacing it in place.
+#[test]
+#[ignore = "daily"]
+fn iris_terrain_passes_restore_individual_faces_and_sources() {
+    use horizon_client::mesher::packed;
+    use horizon_shaders::{Macros, Pack, read_properties};
+
+    let name =
+        "game::shader_pack_looks_tests::iris_terrain_passes_restore_individual_faces_and_sources";
+    if run_fresh_cases(name, "HORIZON_TEST_GREEDY_IRIS", &["1"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let (_event_loop, key) = scene(game);
+        game.settings.horizon.greedy_meshing = true;
+        game.settings.smooth_lighting = false;
+        game.settings.biome_blend = 0;
+        game.apply_settings();
+        let brick = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:bricks")
+            .unwrap();
+        let y = game.world.bottom_y() + key.1 * 16 + 6;
+        for x in 4..12 {
+            for z in 4..12 {
+                game.world.set(x, y, z, brick).unwrap();
+            }
+        }
+        let mut translucent = None;
+        for pass in [None, Some("gbuffers_terrain"), None, Some("gbuffers_water")] {
+            let files = tempfile::tempdir().unwrap();
+            let dir = files.path().join("shaders");
+            std::fs::create_dir(&dir).unwrap();
+            for program in ["composite"].into_iter().chain(pass) {
+                std::fs::write(
+                    dir.join(format!("{program}.vsh")),
+                    "#version 120\nvoid main() { gl_Position = ftransform(); }\n",
+                )
+                .unwrap();
+                let fragment = "#version 120\n/* DRAWBUFFERS:0 */\n\
+                    void main() { gl_FragData[0] = vec4(1.0); }\n";
+                std::fs::write(dir.join(format!("{program}.fsh")), fragment).unwrap();
+            }
+            let pack = Pack::open(files.path()).unwrap();
+            let mut macros = Macros::standard();
+            let (props, _) = read_properties(&pack, &mut macros);
+            let renderer = game.renderer.as_mut().unwrap();
+            let post = renderer.translate_pack(&pack, "", &props, &macros).unwrap();
+            renderer
+                .set_shader_pack(0, Some(post), &[])
+                .unwrap()
+                .unwrap();
+            frame(game);
+            assert!(
+                !game.renderer.as_ref().unwrap().has_section(key),
+                "{pass:?}"
+            );
+            // Exercise the compact mesher on software adapters too. The upload
+            // below uses the actual device layout.
+            let previous = packed::packing();
+            packed::pack_quads(true);
+            let section = mesh(game, key.1);
+            packed::pack_quads(previous);
+            let tops = section
+                .solid
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|quad| quad.iter().all(|v| v.pos[1] == 7.0))
+                .count();
+            if pass.is_some() {
+                assert_eq!(tops, 64, "{pass:?}");
+                assert_eq!(section.solid_sources.len(), section.solid.len() / 4);
+            } else {
+                assert_eq!(tops, 1);
+                assert!(section.solid_sources.is_empty());
+            }
+            assert!(!section.translucent_sources.is_empty());
+            if let Some(first) = &translucent {
+                assert_eq!(&section.translucent_sources, first);
+            } else {
+                translucent = Some(section.translucent_sources);
+            }
+            upload(game, key);
+            assert!(game.renderer.as_ref().unwrap().has_section(key));
+        }
     });
 }

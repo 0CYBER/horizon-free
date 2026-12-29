@@ -1,0 +1,2 @@
+# A post-only Iris pack yielding terrain to compiled geometry programs.
+horizon-client game::shader_pack_looks_tests::iris_terrain_passes_restore_individual_faces_and_sources lib daily resources

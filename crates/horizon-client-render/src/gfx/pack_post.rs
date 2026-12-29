@@ -6381,13 +6381,13 @@ impl PackPost {
         !pass.group.shadow() && pass.group != Group::Final && sizes.any(|s| Some(s) != first)
     }
 
+    /// Includes split programs and fallbacks chosen when the pack was built.
+    pub(super) fn reads_terrain(&self) -> bool {
+        self.has_terrain() || self.has_water() || self.has_shadow()
+    }
+
     pub(super) fn with_attribute_ids(mut self, ids: impl FnOnce() -> Vec<i32>) -> Self {
-        if self.block_ids.is_none()
-            && (self.terrain.is_some()
-                || self.split_terrain()
-                || self.water.is_some()
-                || self.has_shadow())
-        {
+        if self.block_ids.is_none() && self.reads_terrain() {
             self.attribute_ids = Some(ids());
         }
         self

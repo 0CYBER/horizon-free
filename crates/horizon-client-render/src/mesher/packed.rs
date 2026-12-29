@@ -84,8 +84,8 @@ pub fn packing() -> bool {
     PACK.load(Ordering::Relaxed)
 }
 
-/// Whether every decoder of the records reads `GREEDY`: a shader pack's GLSL one
-/// (`gfx/pack_atlas.rs`) does not, so nothing is merged while a pack draws.
+/// Whether every consumer can read `GREEDY`. The GLSL decoder in `gfx/pack_atlas.rs`
+/// cannot, so a pack that draws terrain keeps individual block faces.
 static GREEDY_DECODABLE: AtomicBool = AtomicBool::new(true);
 
 pub fn greedy_decodable() -> bool {

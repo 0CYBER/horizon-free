@@ -851,6 +851,11 @@ impl SectionMesh {
     pub fn sort_solid(&mut self) {
         self.solid_greedy.clear();
         if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
+            // A pack here leaves all terrain to Horizon. Block layer routing has
+            // already used the sources, and merged faces have no single owner.
+            if narrow::sourcing() {
+                self.solid_sources.clear();
+            }
             self.greedy_merge_solid_inner(narrow::narrowing());
         }
         let quads = self.solid.len() / 4;

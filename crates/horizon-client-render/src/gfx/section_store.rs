@@ -173,6 +173,7 @@ impl Renderer {
             self.indices = Self::quad_indices(&self.device, quads)?;
             self.index_quads = quads;
         }
+        let pack_sources = self.pack_needs_solid_sources();
         let encoder = self.section_copies.get_or_insert_with(|| {
             self.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -195,7 +196,7 @@ impl Renderer {
             && !mesh.packed.is_empty()
             && solid > 0
             && (!mesh.narrow || narrow_ok)
-            && (!pack || mesh.narrow_sourced || mesh.packed_far);
+            && (!pack_sources || mesh.narrow_sourced || mesh.packed_far);
         let solid_slots = if packed {
             mesh.packed.len() as u64
         } else {
@@ -1201,6 +1202,17 @@ impl Renderer {
             flat.set_translucent_page_vertices(arena.page_vertices());
         }
     }
+    /// Only opt-in greedy meshes can omit the pack's per-block solid sources, and
+    /// only when Horizon draws all the terrain. GLSL cannot decode repeated UVs.
+    fn pack_needs_solid_sources(&self) -> bool {
+        self.pack_post
+            .as_ref()
+            .and_then(|(_, post)| post.as_ref())
+            .is_some_and(|post| {
+                !crate::mesher::greedy_meshing() || self.ray_scene.is_some() || post.reads_terrain()
+            })
+    }
+
     /// Uploads solid quads in the compact layout (`packed_quads`) unless a pack reads the
     /// arena's vertices as `TerrainVertex`es: a `shaders/` pack's terrain and shadow
     /// programs outside flat draws (flat ones unpack the records, narrow ones with their
@@ -1210,7 +1222,7 @@ impl Renderer {
         if self.world_held {
             return;
         }
-        let pack = self.pack_post.as_ref().and_then(|p| p.1.as_ref()).is_some();
+        let pack = self.pack_needs_solid_sources();
         // The ray scene stores a quad's corners with UVs in 16 bits: no repeats.
         // A native material sees sprite-local UVs. Its optional vertex and
         // displacement stages also need the corners of each block.
@@ -1221,18 +1233,19 @@ impl Renderer {
             self.sections_dropped = true;
             self.clear_sections(self.layout);
         }
+        let active = self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
         let want = want_packed_layout(
             self.flat.is_some(),
-            pack,
+            active,
             self.pack_terrain_flat,
             self.packed_on,
         );
-        narrow::source_quads(pack);
+        narrow::source_quads(active);
         // Sections uploaded before a pack drew carry no sources for it: the first world
         // frame with one meshes them all again.
-        if pack != self.pack_laid_out {
-            self.pack_laid_out = pack;
-            if pack && !self.sections.is_empty() {
+        if active != self.pack_laid_out {
+            self.pack_laid_out = active;
+            if active && !self.sections.is_empty() {
                 self.sections_dropped = true;
                 self.clear_sections(self.layout);
             }
