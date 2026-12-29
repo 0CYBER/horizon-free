@@ -264,6 +264,10 @@ impl Game<'_> {
         event: WindowEvent,
         origin: input_trace::InputOrigin,
     ) {
+        let redraw = matches!(event, WindowEvent::RedrawRequested);
+        if redraw && let Some(timing) = &mut self.profile.perf.redraw {
+            timing.redraw(Instant::now(), origin == input_trace::InputOrigin::User);
+        }
         // A pointer a mod's screen moved (`set_pointer`) moves before this event is heard.
         self.apply_pointer_request(event_loop);
         let input = matches!(
@@ -277,6 +281,9 @@ impl Game<'_> {
             game.handle_window_event_as(event_loop, id, event, origin);
         });
         self.forget_stale_native_title_request();
+        if redraw && let Some(timing) = &mut self.profile.perf.redraw {
+            timing.finish_redraw(Instant::now());
+        }
     }
 
     pub(super) fn handle_window_event_as(
@@ -619,6 +626,9 @@ impl Game<'_> {
                 Ok(true) => event_loop.exit(),
                 Ok(false) => {
                     if let Some(window) = &self.window {
+                        if let Some(timing) = &mut self.profile.perf.redraw {
+                            timing.request(Instant::now());
+                        }
                         window.request_redraw();
                     }
                     // Yield between polls even when disk I/O is slow.
@@ -716,6 +726,9 @@ impl Game<'_> {
                     input_trace::InputOrigin::Game,
                 );
             } else {
+                if let Some(timing) = &mut self.profile.perf.redraw {
+                    timing.request(Instant::now());
+                }
                 w.request_redraw();
             }
         } else if self.options.windowless() {
@@ -774,6 +787,9 @@ impl ApplicationHandler for Game<'_> {
         if let Some(renderer) = &mut self.renderer {
             match renderer.resume_android_surface() {
                 Ok(window) => {
+                    if let Some(timing) = &mut self.profile.perf.redraw {
+                        timing.request(Instant::now());
+                    }
                     window.request_redraw();
                     self.window = Some(window);
                     self.reset_android_frame_timing();
@@ -872,6 +888,73 @@ impl ApplicationHandler for Game<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(timing) = &mut self.profile.perf.redraw else {
+            return self.window_input(event_loop, id, event);
+        };
+        let start = Instant::now();
+        let kind = match &event {
+            WindowEvent::RedrawRequested => return self.window_input(event_loop, id, event),
+            WindowEvent::CursorMoved { .. } => ("cursor_moved", true),
+            WindowEvent::CursorEntered { .. } => ("cursor_entered", true),
+            WindowEvent::CursorLeft { .. } => ("cursor_left", true),
+            WindowEvent::MouseInput { .. } => ("mouse_input", true),
+            WindowEvent::MouseWheel { .. } => ("mouse_wheel", true),
+            WindowEvent::KeyboardInput { .. } => ("keyboard_input", false),
+            WindowEvent::ModifiersChanged(_) => ("modifiers", false),
+            WindowEvent::Ime(_) => ("ime", false),
+            WindowEvent::Focused(_) => ("focused", false),
+            WindowEvent::Occluded(_) => ("occluded", false),
+            WindowEvent::Resized(_) => ("resized", false),
+            WindowEvent::Moved(_) => ("moved", false),
+            WindowEvent::ScaleFactorChanged { .. } => ("scale_factor", false),
+            WindowEvent::Touch(_) => ("touch", false),
+            _ => ("other_window", false),
+        };
+        timing.enter(start);
+        self.window_input(event_loop, id, event);
+        if let Some(timing) = &mut self.profile.perf.redraw {
+            timing.handler(kind.0, kind.1, start, Instant::now());
+        }
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        let Some(timing) = &mut self.profile.perf.redraw else {
+            return self.device_input(event_loop, event);
+        };
+        let start = Instant::now();
+        timing.enter(start);
+        let (kind, mouse) = match &event {
+            DeviceEvent::MouseMotion { .. } => ("raw_mouse_motion", true),
+            DeviceEvent::MouseWheel { .. } => ("raw_mouse_wheel", true),
+            DeviceEvent::Button { .. } => ("device_button", false),
+            DeviceEvent::Motion { .. } => ("device_axis", false),
+            _ => ("other_device", false),
+        };
+        self.device_input(event_loop, event);
+        if let Some(timing) = &mut self.profile.perf.redraw {
+            timing.handler(kind, mouse, start, Instant::now());
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(timing) = &mut self.profile.perf.redraw {
+            timing.begin_idle(Instant::now());
+        }
+        self.idle(event_loop);
+        if let Some(timing) = &mut self.profile.perf.redraw {
+            timing.end_idle(Instant::now());
+        }
+    }
+    /// The application is ending. On macOS, Quit (Cmd+Q) ends it through
+    /// applicationWillTerminate without a CloseRequested; vanilla's GLFW
+    /// window turns it into a window close, so Minecraft.stop saves the world.
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.shut_down();
+    }
+}
+
+impl Game<'_> {
+    fn window_input(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         // ios: fingers drive the touch controls (game/interface/touch_input.rs).
         #[cfg(target_os = "ios")]
         if let WindowEvent::Touch(touch) = event {
@@ -937,7 +1020,7 @@ impl ApplicationHandler for Game<'_> {
             });
         }
     }
-    fn device_event(&mut self, event_loop: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+    fn device_input(&mut self, event_loop: &ActiveEventLoop, event: DeviceEvent) {
         #[cfg(target_os = "android")]
         if self.window.is_none() {
             return;
@@ -981,15 +1064,6 @@ impl ApplicationHandler for Game<'_> {
             }
             self.play_mouse_motion(event_loop, x, y);
         }
-    }
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.idle(event_loop);
-    }
-    /// The application is ending. On macOS, Quit (Cmd+Q) ends it through
-    /// applicationWillTerminate without a CloseRequested; vanilla's GLFW
-    /// window turns it into a window close, so Minecraft.stop saves the world.
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.shut_down();
     }
 }
 

@@ -70,6 +70,7 @@ fn cost(n: &Names, name: &str, wall_ms: f32, cpu_ms: f32, depth: u32) -> SpanCos
 
 fn event(t: f64, counter: u64, wall_ms: f32, cpu_ms: f32, top: Vec<SpanCost>) -> SlowEvent {
     SlowEvent {
+        redraw_gap: None,
         side: SERVER,
         t,
         unit: Unit::Tick as i32,
@@ -396,6 +397,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
         }),
         worst: vec![
             WorstUnit {
+                redraw_gap: None,
                 t: 4.0,
                 counter: 7,
                 wall_ms: 312.4,
@@ -408,6 +410,7 @@ pub fn capture(n: &Names) -> Vec<Field> {
                 cpu_unmeasured: false,
             },
             WorstUnit {
+                redraw_gap: None,
                 t: 6.0,
                 counter: 101,
                 wall_ms: 200.0,

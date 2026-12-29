@@ -37,6 +37,7 @@ fn add_cpu(acc: &mut Option<f64>, cpu_ms: Option<f64>) {
 }
 
 struct Worst {
+    redraw_gap: Option<Box<horizon_perf_format::v1::RedrawGap>>,
     t: f64,
     counter: u64,
     wall_ms: f32,
@@ -293,6 +294,15 @@ impl SpanRecorder {
 
     /// Adds one tick; returns the block it closed, if it began a new one.
     pub fn unit(&mut self, tick: Tick, strings: &mut Interner) -> Option<SpanBlock> {
+        self.unit_with_gap(tick, strings, None)
+    }
+
+    pub(super) fn unit_with_gap(
+        &mut self,
+        tick: Tick,
+        strings: &mut Interner,
+        redraw_gap: Option<Box<horizon_perf_format::v1::RedrawGap>>,
+    ) -> Option<SpanBlock> {
         let Tick {
             t,
             counter,
@@ -334,6 +344,7 @@ impl SpanRecorder {
                 self.worst.swap_remove(cheapest);
             }
             self.worst.push(Worst {
+                redraw_gap,
                 t,
                 counter,
                 wall_ms,
@@ -418,6 +429,7 @@ impl SpanRecorder {
             worst: worst
                 .into_iter()
                 .map(|w| WorstUnit {
+                    redraw_gap: w.redraw_gap,
                     t: w.t,
                     counter: w.counter,
                     wall_ms: w.wall_ms,

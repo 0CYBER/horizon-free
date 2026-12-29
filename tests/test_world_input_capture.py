@@ -814,7 +814,6 @@ use mouse::{MouseLook, LookOptions, Rotation};
 struct ActiveEventLoop;
 trait EventLoopCtl {}
 impl EventLoopCtl for ActiveEventLoop {}
-struct DeviceId;
 enum DeviceEvent { MouseMotion { delta: (f64, f64) }, Other }
 #[derive(PartialEq)] enum Screen { Playing, Paused, Mod }
 // `native_hooks/shared.rs`: a mod screen that grabbed the pointer collects the motion.
@@ -875,8 +874,8 @@ fn main() {
                 scripted, unclaimed_window: unclaimed, replay: Replay { driver: replay.then_some(()) },
                 native_screen_pointer: ModScreenPointer::default(),
             };
-            game.device_event(&ActiveEventLoop, DeviceId, DeviceEvent::MouseMotion { delta: (0.0, 0.0) });
-            game.device_event(&ActiveEventLoop, DeviceId, DeviceEvent::MouseMotion { delta: (20.0, -10.0) });
+            game.device_input(&ActiveEventLoop, DeviceEvent::MouseMotion { delta: (0.0, 0.0) });
+            game.device_input(&ActiveEventLoop, DeviceEvent::MouseMotion { delta: (20.0, -10.0) });
             let look = LookOptions { sensitivity: 0.5, smooth_camera: false, scoping: false, invert_x: false, invert_y: false, yaw_scale: 1.0 };
             let (x, y) = game.mouse.handle_accumulated_movement(1.0, true, true, look).unwrap();
             let mut rotation = Rotation { x_rot: 0.0, y_rot: 0.0, x_rot_o: 0.0, y_rot_o: 0.0 };
@@ -895,7 +894,7 @@ fn main() {
             unclaimed_window: false, replay: Replay { driver: None },
             native_screen_pointer: ModScreenPointer { grab, motion: [0.0; 2] },
         };
-        game.device_event(&ActiveEventLoop, DeviceId, DeviceEvent::MouseMotion { delta: (20.0, -10.0) });
+        game.device_input(&ActiveEventLoop, DeviceEvent::MouseMotion { delta: (20.0, -10.0) });
         let look = LookOptions { sensitivity: 0.5, smooth_camera: false, scoping: false, invert_x: false, invert_y: false, yaw_scale: 1.0 };
         let turned = game.mouse.handle_accumulated_movement(1.0, true, true, look)
             .map_or(false, |(x, y)| x != 0.0 || y != 0.0);
@@ -906,7 +905,7 @@ fn main() {
 }
 '''
         fixture = fixture.replace("MOUSE_PATH", (ROOT / "crates/horizon-client-input/src/mouse.rs").as_posix())
-        fixture = fixture.replace("METHOD", method(source, "device_event") + "\n" +
+        fixture = fixture.replace("METHOD", method(source, "device_input") + "\n" +
                                   method(source, "play_mouse_motion"))
         self.run_fixture(fixture, "native-mouse")
 

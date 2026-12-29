@@ -142,6 +142,7 @@ fn expected() -> Capture {
             ],
         }],
         slow_history: vec![SlowEvent {
+            redraw_gap: None,
             side: SERVER,
             t: -2.0,
             unit: Unit::Tick as i32,
@@ -212,6 +213,7 @@ fn expected() -> Capture {
             values: vec![42.0],
         }],
         slow: vec![SlowEvent {
+            redraw_gap: None,
             side: SERVER,
             t: 2.0,
             unit: Unit::Tick as i32,

@@ -245,6 +245,7 @@ fn unmeasured_cpu_reads_as_null_in_queries_and_dash_in_summary_distinct_from_zer
             cpu_unmeasured: vec![false, true],
         }),
         Field::Slow(SlowEvent {
+            redraw_gap: None,
             side: server,
             t: 1.0,
             unit: Unit::Tick as i32,
@@ -295,6 +296,7 @@ fn unmeasured_cpu_reads_as_null_in_queries_and_dash_in_summary_distinct_from_zer
                 },
             ],
             worst: vec![WorstUnit {
+                redraw_gap: None,
                 t: 2.0,
                 counter: 43,
                 wall_ms: 90.0,

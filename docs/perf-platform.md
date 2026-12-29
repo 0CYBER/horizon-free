@@ -505,6 +505,12 @@ horizon-ctl profile mark NAME
   A local writer also saves `profile-….hzperf.summary.json` with its main thread's timing, up to ten root phases
   and five worst frames or ticks. Phase means include units where the phase was absent. Largest spans can
   include child work. The companion stays local and expires with the capture.
+  Client slow events and worst frames include `redraw_gap` for complete wall intervals seen during capture.
+  Add the previous redraw's remaining work, handler and skipped totals, both outside times and the arriving
+  redraw's setup to recover the interval. `outside_pending_ms` is time outside measured callbacks with a redraw
+  outstanding. It includes native dispatch, sleep and scheduling. Request latency overlaps these times and
+  runs from the first coalesced request to native delivery. Mouse counts are callbacks, so a physical move
+  can contribute both a cursor move and raw motion. No coordinates, keys or device identifiers are recorded.
   Local detailed completion reports `summary_saved`. If publication fails, chat warns and the capture is still usable. A remote server sends only the capture.
 - **As built:** in single player a bare `profile` writes both sides into the window's file. The server thread
   (`game/world/integrated/capture.rs`) is handed the file's writer, a clone of its sender, and the capture's start as an

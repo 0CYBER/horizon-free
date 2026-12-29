@@ -1114,6 +1114,15 @@ fn detailed_chat_capture_saves_frame_costs_and_spikes_beside_the_capture() {
         Vec::new(),
     )
     .unwrap();
+    let r = perf.redraw.as_mut().unwrap();
+    let start = Instant::now();
+    r.redraw(start, true);
+    r.presented(start, false, true, false, true);
+    r.finish_redraw(start);
+    r.request(start);
+    let end = start + Duration::from_millis(100);
+    r.redraw(end, true);
+    r.presented(end, true, false, true, true);
     run(&mut perf, 0, 1, 3, 100.0);
     assert!(perf.stop(1.0, R::Normal));
     let saved = perf.take_saved(true).pop().unwrap().unwrap();
@@ -1122,6 +1131,15 @@ fn detailed_chat_capture_saves_frame_costs_and_spikes_beside_the_capture() {
         &fs::read(saved.path.with_extension("hzperf.summary.json")).unwrap(),
     )
     .unwrap();
+    let capture = read(&saved.path);
+    let gap = capture.slow[0].redraw_gap.as_ref().unwrap();
+    assert_eq!(gap.request_longest_ms, 100.0);
+    assert_eq!(capture.spans[0].worst[0].redraw_gap.as_ref(), Some(gap));
+    assert_eq!(
+        report["worst"][0]["redraw_gap"]["outside_pending_ms"],
+        100.0
+    );
+    assert!(report["worst"][1].get("redraw_gap").is_none());
     assert_eq!(report["timing"]["count"], 3);
     assert_eq!(report["timing"]["mean_ms"], 44.0);
     assert_eq!(report["timing"]["slowest_1pct_ms"], 100.0);

@@ -52,7 +52,7 @@ fn panel_receives_only_named_nonrepeat_presses() {
     def test_original_event_after_handling_and_source_gates(self):
         source = "".join((ROOT / "crates/horizon-client/src" / path).read_text(encoding="utf-8")
                          for path in ("game/runtime/window_handler.rs", "game.rs"))
-        actual = method(source, "window_event")
+        actual = method(source, "window_input")
         fixture = r"""
 type WindowId = i32;
 struct ActiveEventLoop;
@@ -140,7 +140,7 @@ fn all_actions_consumption_and_window_gates() {
                     (true,7,true,false), (false,7,false,false)] {
                     let mut game = Game { window: window.then_some(Window), modifiers: 5, early, input: false,
                         unclaimed_window: false, calls: vec![], observed: vec![] };
-                    game.window_event(&ActiveEventLoop, id, WindowEvent::KeyboardInput { event: original.clone(), is_synthetic: synthetic });
+                    game.window_input(&ActiveEventLoop, id, WindowEvent::KeyboardInput { event: original.clone(), is_synthetic: synthetic });
                     let mut expected = vec!["handle"];
                     if !early { expected.push("finish"); }
                     if fires { expected.push("hook"); }
@@ -152,13 +152,13 @@ fn all_actions_consumption_and_window_gates() {
     }
     let mut game = Game { window: Some(Window), modifiers: 5, early: false, input: false,
         unclaimed_window: false, calls: vec![], observed: vec![] };
-    game.window_event(&ActiveEventLoop, 7, WindowEvent::Other);
+    game.window_input(&ActiveEventLoop, 7, WindowEvent::Other);
     assert!(game.observed.is_empty());
     // Nor does a person's key at an agent's window no one has clicked yet.
     let mut game = Game { window: Some(Window), modifiers: 5, early: false, input: false,
         unclaimed_window: true, calls: vec![], observed: vec![] };
     let key = KeyEvent { physical_key: PhysicalKey::Code(1), text: "z", state: ElementState::Pressed, repeat: false };
-    game.window_event(&ActiveEventLoop, 7, WindowEvent::KeyboardInput { event: key, is_synthetic: false });
+    game.window_input(&ActiveEventLoop, 7, WindowEvent::KeyboardInput { event: key, is_synthetic: false });
     assert!(game.observed.is_empty());
 }
 """.replace("METHOD", actual)

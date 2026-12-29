@@ -41,6 +41,8 @@ struct Phase {
 
 #[derive(Serialize)]
 struct Spike {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    redraw_gap: Option<Box<horizon_perf_format::v1::RedrawGap>>,
     counter: u64,
     seconds: f64,
     wall_ms: f32,
@@ -77,6 +79,7 @@ impl Report {
                     .iter()
                     .max_by(|a, b| a.wall_ms.total_cmp(&b.wall_ms));
                 Spike {
+                    redraw_gap: w.redraw_gap.clone(),
                     counter: w.counter,
                     seconds: w.t,
                     wall_ms: w.wall_ms,

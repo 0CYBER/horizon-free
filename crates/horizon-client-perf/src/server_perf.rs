@@ -183,6 +183,7 @@ struct Session {
     sampling: Option<Sampling>,
     block_names: Vec<String>,
     spans: SpanRecorder,
+    redraw_gap: Option<Box<horizon_perf_format::v1::RedrawGap>>,
     regions: Option<regions::Recording>,
     traffic: TrafficRecorder,
     gpu: GpuMode,
@@ -225,6 +226,12 @@ pub struct ServerPerf {
 }
 
 impl ServerPerf {
+    pub(crate) fn set_redraw_gap(&mut self, gap: horizon_perf_format::v1::RedrawGap) {
+        if let Some(session) = &mut self.session {
+            session.redraw_gap = Some(Box::new(gap));
+        }
+    }
+
     /// `start` is the clock reading (seconds) every later time is on; `slow_ms` is the slow ring's threshold.
     pub fn new(start: f64, slow_ms: f32) -> Self {
         Self::with_role(Role::DEDICATED, start, slow_ms)
@@ -474,6 +481,7 @@ impl ServerPerf {
             counters: CounterReporter::new(self.role.side),
             sampling,
             block_names: options.block_names,
+            redraw_gap: None,
             spans: SpanRecorder::new(self.role.span_thread, self.role.side, self.role.unit),
             regions: None,
             traffic: TrafficRecorder::new(options.wire),
@@ -752,7 +760,10 @@ impl Session {
             cpu_ms: detail.and_then(|d| d.cpu_ms),
             spans: detail.map_or(&[], |d| &d.spans),
         };
-        if let Some(block) = self.spans.unit(tick, &mut self.strings) {
+        if let Some(block) =
+            self.spans
+                .unit_with_gap(tick, &mut self.strings, self.redraw_gap.take())
+        {
             self.entries();
             self.tx.send(Field::SpanBlock(block));
         }
@@ -853,7 +864,8 @@ impl Session {
     }
 
     fn slow(&mut self, record: &SlowRecord) {
-        let event = record.to_proto(self.side, self.origin, &mut self.strings);
+        let mut event = record.to_proto(self.side, self.origin, &mut self.strings);
+        event.redraw_gap = self.redraw_gap.clone();
         self.entries();
         self.tx.send(Field::Slow(event));
     }

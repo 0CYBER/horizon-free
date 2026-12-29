@@ -133,6 +133,7 @@ fn client_fields() -> Vec<Field> {
         }));
     }
     fields.push(Field::Slow(SlowEvent {
+        redraw_gap: None,
         side: CLIENT,
         t: 4.0,
         unit: Unit::Frame as i32,
@@ -196,6 +197,7 @@ fn watched_fields() -> Vec<Field> {
             ..Default::default()
         }),
         Field::Slow(SlowEvent {
+            redraw_gap: None,
             side: SERVER,
             t: 2.5,
             unit: Unit::Tick as i32,
@@ -216,6 +218,7 @@ fn watched_fields() -> Vec<Field> {
             ..Default::default()
         }),
         Field::Slow(SlowEvent {
+            redraw_gap: None,
             side: CLIENT,
             t: 2.6,
             unit: Unit::Frame as i32,

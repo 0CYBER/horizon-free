@@ -32,6 +32,7 @@ impl SlowRecord {
     /// As proto with `t` relative to `origin` and the span names interned.
     pub fn to_proto(&self, side: Side, origin: f64, strings: &mut Interner) -> SlowEvent {
         SlowEvent {
+            redraw_gap: None,
             side: side as i32,
             t: self.t - origin,
             unit: self.unit as i32,

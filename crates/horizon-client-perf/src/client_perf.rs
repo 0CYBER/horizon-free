@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+mod redraw;
 pub mod request;
+use redraw::RedrawTiming;
 
 #[cfg(test)]
 mod tests;
@@ -64,6 +66,7 @@ pub struct Join {
 /// The client's health history, always on, and the capture running from it, if any.
 pub struct ClientPerf {
     perf: ServerPerf,
+    pub redraw: Option<Box<RedrawTiming>>,
     epoch: Instant,
     cpu_ms: Vec<f32>,
     gpu_ms: Vec<f32>,
@@ -95,6 +98,7 @@ impl ClientPerf {
         Self {
             perf: ServerPerf::with_role(Role::CLIENT, 0.0, slow_ms),
             epoch: Instant::now(),
+            redraw: None,
             cpu_ms: Vec::new(),
             gpu_ms: Vec::new(),
             window: None,
@@ -145,6 +149,9 @@ impl ClientPerf {
         world: impl FnOnce() -> WorldCounts,
         gpu: impl FnOnce() -> Option<GpuReadout>,
     ) {
+        if let Some(gap) = self.redraw.as_mut().and_then(|r| r.completed.take()) {
+            self.perf.set_redraw_gap(gap);
+        }
         self.cpu_ms.push(cpu_ms);
         self.gpu_ms.extend(gpu_ms);
         if self.perf.gauges_due(t) {
@@ -204,6 +211,7 @@ impl ClientPerf {
             Some(s) => (t + f64::from(s), StopReason::Normal),
             None => (t + MAX_WINDOW_S, StopReason::WindowCap),
         });
+        self.redraw = Some(Box::default());
         self.running = Some((options.clone(), trigger));
         Ok(path)
     }
@@ -248,6 +256,7 @@ impl ClientPerf {
     ) -> bool {
         self.window = None;
         self.running = None;
+        self.redraw = None;
         let end = CaptureEnd {
             gpu,
             bench,

@@ -27,6 +27,7 @@ fn history(
     top: &[(&str, f32, f32, u32)],
 ) -> Field {
     Field::SlowHistory(SlowEvent {
+        redraw_gap: None,
         side: CLIENT,
         t,
         unit: Unit::Frame as i32,

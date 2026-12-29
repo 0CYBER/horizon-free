@@ -154,6 +154,7 @@ pub fn capture() -> Vec<Field> {
         .map(|i| {
             let wall = 312.4 - f64::from(i) * 9.0;
             WorstUnit {
+                redraw_gap: None,
                 t: 5.0 + f64::from(i) * 7.0,
                 counter: 47_000 + u64::from(i) * 13,
                 wall_ms: wall as f32,
@@ -217,6 +218,7 @@ pub fn capture() -> Vec<Field> {
 
     for i in 0..100u64 {
         body.push(Field::Slow(SlowEvent {
+            redraw_gap: None,
             side: SERVER,
             t: i as f64 * 1.1,
             unit: Unit::Tick as i32,

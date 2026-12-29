@@ -39,6 +39,7 @@ fn watched_fields() -> Vec<Field> {
         }),
         health(SERVER, 2.0, 19.5),
         Field::Slow(SlowEvent {
+            redraw_gap: None,
             side: SERVER,
             t: 2.5,
             unit: Unit::Tick as i32,

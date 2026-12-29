@@ -318,6 +318,31 @@ message CounterSample {
   repeated double values = 4;
 }
 
+// Wall time between presented frame starts. Request latency overlaps the other times.
+message RedrawGap {
+  float previous_redraw_ms = 1;
+  float redraw_setup_ms = 2;
+  repeated EventCost handlers = 3;
+  repeated EventCost skipped = 4;
+  float outside_pending_ms = 5;
+  float outside_unrequested_ms = 6;
+  uint32 requests_delivered = 7;
+  float request_total_ms = 8;
+  float request_longest_ms = 9;
+  uint32 mouse_events = 10;
+  bool cursor_visible = 11;
+  bool grabbed = 12;
+  bool menu_open = 13;
+}
+
+message EventCost {
+  // Fixed handler kind or skip reason. Never event contents.
+  string kind = 1;
+  uint32 count = 2;
+  float total_ms = 3;
+  float longest_ms = 4;
+}
+
 // A tick or frame over the slow threshold.
 message SlowEvent {
   Side side = 1;
@@ -331,6 +356,7 @@ message SlowEvent {
   repeated SpanCost top = 7;
   // True when cpu_ms was not measured (absent/false in older captures).
   bool cpu_unmeasured = 8;
+  RedrawGap redraw_gap = 9;
 }
 
 message SpanCost {
@@ -479,6 +505,7 @@ message WorstUnit {
   repeated SpanCost spans = 5;
   // True when cpu_ms was not measured (absent/false in older captures).
   bool cpu_unmeasured = 6;
+  RedrawGap redraw_gap = 7;
 }
 
 message TimingSummary {

@@ -3391,6 +3391,7 @@ dependencies = [
  "prost-build",
  "prost-types",
  "protox",
+ "serde",
 ]
 
 [[package]]

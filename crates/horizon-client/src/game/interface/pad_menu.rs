@@ -2147,6 +2147,13 @@ impl Game<'_> {
         }
     }
 
+    pub(super) fn os_pointer_visible(&self) -> bool {
+        self.window.is_some()
+            && (!self.options.offscreen || self.split_window)
+            && !self.captured
+            && !self.pad.menu.os_hidden
+    }
+
     fn pad_show_os_pointer(&mut self, show: bool) {
         // While the game's grab is internal the system pointer stays as it is; the first poll
         // after shows or hides it.

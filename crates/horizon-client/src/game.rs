@@ -10795,6 +10795,9 @@ impl Game<'_> {
                     }
                 }
                 WindowEvent::RedrawRequested => {
+                    if let Some(timing) = &mut self.profile.perf.redraw {
+                        timing.skip("closing_save");
+                    }
                     if let Err(error) = self.render_closing_save() {
                         self.error = Some(error.into());
                         self.exit_on_error(event_loop);
@@ -11823,10 +11826,21 @@ impl Game<'_> {
                     }
                 }
                 WindowEvent::RedrawRequested => {
+                    if let Some(timing) = &mut self.profile.perf.redraw {
+                        timing.skip(if self.export.is_some() {
+                            "export"
+                        } else {
+                            "frame_error"
+                        });
+                    }
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
                     self.observe_fullscreen();
                     self.sync_ime();
                     let now = Instant::now();
+                    let pointer =
+                        self.profile.perf.redraw.as_ref().map(|_| {
+                            (self.os_pointer_visible(), self.captured, self.pad_in_menu())
+                        });
                     horizon_threads::work::tick_start();
                     // The simulation delta: every pass advances `previous`, so ticking,
                     // camera and animations see the whole wall time even when a pass
@@ -11929,10 +11943,21 @@ impl Game<'_> {
                         self.shader_overlay_frame = false;
                         self.export.is_some() && self.export_draw()
                     } else if self.skips_render(framerate_limit.value) {
+                        if let Some(timing) = &mut self.profile.perf.redraw {
+                            timing.skip("mod_frame_limit");
+                        }
                         self.slowdown.mod_skipped();
                         false
                     } else {
-                        self.render_and_flip(elapsed)?
+                        let drawn = self.render_and_flip(elapsed)?;
+                        if !drawn && let Some(timing) = &mut self.profile.perf.redraw {
+                            timing.skip(match &self.renderer {
+                                None => "no_renderer",
+                                Some(r) if r.device_lost() => "device_lost",
+                                Some(r) => r.not_drawn().map_or("no_draw", |why| why.as_str()),
+                            });
+                        }
+                        drawn
                     };
                     // Even when the world pass was skipped, finish the player's
                     // edits before the next update hands them to the workers.
@@ -11958,6 +11983,18 @@ impl Game<'_> {
                         self.last_presented.on_skipped(refused);
                         None
                     };
+                    if rendered
+                        && let Some((visible, grabbed, menu)) = pointer
+                        && let Some(timing) = &mut self.profile.perf.redraw
+                    {
+                        timing.presented(
+                            now,
+                            visible,
+                            grabbed,
+                            menu,
+                            !exporting && presented_elapsed.is_some(),
+                        );
+                    }
                     // The frame's spans, taken every frame they are recorded so they never
                     // pile up: the slow-frame line's.
                     let frame_spans = if horizon_client::spans::recording_here() {
