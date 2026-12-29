@@ -207,6 +207,7 @@ impl Game<'_> {
                 self.advance_piston_collision(push.0, &index);
             }
             self.hurt_cactus_pricked_vehicles(pricked);
+            self.process_level_events()?;
         }
         self.sync_moving_pistons();
         Ok(())
@@ -413,8 +414,10 @@ impl Game<'_> {
     /// (`entityInside`). So a plate a push carried an entity onto powers its
     /// neighbours before the piston pushes the next entity; the tick's
     /// entity-inside pass would only see it after the pistons. A push moves
-    /// along one axis, so its two boxes cover the blocks it crossed.
-    fn piston_block_triggers(&mut self, start: Aabb, end: Aabb) {
+    /// along one axis, so its two boxes cover the blocks it crossed. A falling
+    /// block breaks the frogspawn there.
+    fn piston_block_triggers(&mut self, target: MoveWho, start: Aabb, end: Aabb) {
+        let falling = matches!(target, MoveWho::Entity(EntityHandle::Falling(_)));
         let eps = 1.0e-5;
         let (a, b) = (start.min_position(), end.min_position());
         let lo = Vec3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z));
@@ -422,23 +425,32 @@ impl Game<'_> {
         let hi = Vec3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z));
         let behaviours = self.res.behaviours();
         let mut sensing = Vec::new();
+        let mut broken = Vec::new();
         for x in (lo.x + eps).floor() as i32..=(hi.x - eps).floor() as i32 {
             for y in (lo.y + eps).floor() as i32..=(hi.y - eps).floor() as i32 {
                 for z in (lo.z + eps).floor() as i32..=(hi.z - eps).floor() as i32 {
-                    if behaviours.senses_entities(self.world.block(x, y, z)) {
+                    let state = self.world.block(x, y, z);
+                    if behaviours.senses_entities(state) {
                         sensing.push(BlockPos::new(x, y, z));
+                    } else if falling && behaviours.breaks_for_falling_block(state) {
+                        broken.push(BlockPos::new(x, y, z));
                     }
                 }
             }
         }
-        if sensing.is_empty() {
-            return;
+        if !sensing.is_empty() {
+            self.with_level(|b, level, ticks| {
+                for pos in sensing {
+                    b.entity_inside(level, ticks, pos);
+                }
+            });
         }
-        self.with_level(|b, level, ticks| {
-            for pos in sensing {
-                b.entity_inside(level, ticks, pos);
-            }
-        });
+        if let MoveWho::Entity(EntityHandle::Falling(i)) = target
+            && !broken.is_empty()
+        {
+            let f = self.falling[i].clone();
+            self.falling_block_breaks(&f, broken);
+        }
     }
 
     /// `Entity.collide`'s `getEntityCollisions` for a body a piston or a
@@ -1284,7 +1296,7 @@ impl Game<'_> {
                 self.apply_push(&mut gate, target, movement);
             }
             let after = before.move_by(movement);
-            self.piston_block_triggers(before, after);
+            self.piston_block_triggers(target, before, after);
             self.piston_cactus_contact(target, before, after, pricked);
             return;
         }
@@ -1303,7 +1315,7 @@ impl Game<'_> {
                 let at = self.creatures.projectiles[i].position;
                 self.projectile_piston_block_effects(i, at);
             }
-            self.piston_block_triggers(before, before);
+            self.piston_block_triggers(target, before, before);
             self.piston_cactus_contact(target, before, before, pricked);
             self.release_after_block_move(target);
             return;
@@ -1415,7 +1427,7 @@ impl Game<'_> {
         } else {
             before
         };
-        self.piston_block_triggers(before, after);
+        self.piston_block_triggers(target, before, after);
         self.piston_cactus_contact(target, before, after, pricked);
     }
 
@@ -2814,6 +2826,41 @@ mod h255_mob_piston_ground_tests {
             };
             assert_eq!(pushed(false), Vec3::new(0.0, -0.12740000247955321, 0.0));
             assert_eq!(pushed(true), Vec3::new(0.0, -0.5, 0.0));
+        });
+    }
+    /// `moveEntityByPiston` applies the block effects itself: frogspawn breaks in the push of a
+    /// falling block that takes it out of the cell, before its own tick, and not in a push of TNT.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piston_pushes_a_falling_block_through_frogspawn() {
+        with_game(|game| {
+            let mut spawn_is_left = |entity: &str| {
+                assert!(game.run_command("setblock 5 202 4 minecraft:frogspawn"));
+                assert!(game.run_command(&format!("summon minecraft:{entity}")));
+                let handle = game
+                    .entity_handles()
+                    .into_iter()
+                    .find(|h| matches!(h, EntityHandle::Falling(_) | EntityHandle::Tnt(_)))
+                    .expect("the pushed entity");
+                let (bounds, at) = with_entity!(game, handle, e => (e.bounds(), e.position()));
+                game.move_pushed(
+                    MoveWho::Entity(handle),
+                    bounds,
+                    [at.x, at.z],
+                    0.0,
+                    false,
+                    Vec3::new(0.51, 0.0, 0.0),
+                    Direction::East,
+                    &mut Vec::new(),
+                );
+                let left = game.world.block(5, 202, 4);
+                game.falling.clear();
+                game.tnts.clear();
+                &*game.res.facts().get(left).name == "minecraft:frogspawn"
+            };
+            let sand = "falling_block 6.4 202 4.5 {BlockState:\"minecraft:sand\",Time:1}";
+            assert!(!spawn_is_left(sand));
+            assert!(spawn_is_left("tnt 6.4 202 4.5"));
         });
     }
     #[test]

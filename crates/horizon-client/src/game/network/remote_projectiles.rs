@@ -905,6 +905,10 @@ impl Game<'_> {
             falling,
             horizon_client::join_seq::RestoreOrder::SurvivorsFirst,
         );
+        // The frogspawn they broke.
+        if !self.level_events.is_empty() {
+            let _ = self.process_level_events();
+        }
         // Projectiles tick on the client too and fly on between the tracker's
         // updates (10 to 20 ticks apart); a block stops them there, and only
         // the server decides what they hit.

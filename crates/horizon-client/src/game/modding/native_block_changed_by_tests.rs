@@ -605,7 +605,8 @@ fn a_bulk_edit_reports_the_instance_it_removed_without_making_another() {
     });
 }
 
-/// A falling block's landing is the falling block's change: its entity, not `Unknown`.
+/// A falling block's landing is the falling block's change: its entity, not `Unknown`. So is the
+/// frogspawn that it breaks.
 #[test]
 #[ignore = "daily"]
 fn a_falling_blocks_landing_names_the_falling_block() {
@@ -632,6 +633,19 @@ fn a_falling_blocks_landing_names_the_falling_block() {
             let join = game.falling[0].join;
             let block = game.falling.extract(join).unwrap();
             let id = block.id;
+            assert!(game.run_command("setblock 7 65 0 frogspawn"));
+            game.falling_block_breaks(
+                &block,
+                vec![horizon_core::position::BlockPos::new(7, 65, 0)],
+            );
+            let broken = causes(&heard, [7, 65, 0]);
+            assert!(
+                matches!(
+                    broken.as_slice(),
+                    [_, BlockChangeCause::Entity { kind, .. }] if kind == "minecraft:falling_block"
+                ),
+                "{broken:?}"
+            );
             game.finish_falling_block(block, [7, 64, 0]);
             game.falling.retire_extracted(id, join);
             let causes = causes(&heard, [7, 64, 0]);

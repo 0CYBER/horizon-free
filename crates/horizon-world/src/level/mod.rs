@@ -2305,6 +2305,20 @@ impl Behaviours {
     ) {
         self.sim(level, ticks).boat_inside(pos);
     }
+    /// Whether a falling block breaks a block of `state` it is inside
+    /// ([`Self::falling_block_inside`]): frogspawn.
+    pub fn breaks_for_falling_block(&self, state: BlockStateId) -> bool {
+        self.data(state).is(classes::Class::Frogspawn)
+    }
+    /// `FrogspawnBlock.entityInside` for a falling block whose box is inside `pos`.
+    pub fn falling_block_inside<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+    ) {
+        self.sim(level, ticks).falling_block_inside(pos);
+    }
     /// `DaylightDetectorBlock.tickEntity` of the daylight detector at `pos`:
     /// its signal follows the sky every 20 game ticks. The detector's ticker
     /// exists only where the dimension has sky light.

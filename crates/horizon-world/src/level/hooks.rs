@@ -674,6 +674,15 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
     }
 
+    /// `FrogspawnBlock.entityInside` for a falling block: the spawn at `pos` is
+    /// destroyed without drops (`Level.destroyBlock(pos, false)`), on a client too.
+    pub(crate) fn falling_block_inside(&mut self, pos: BlockPos) {
+        let state = self.state(pos);
+        if self.b.breaks_for_falling_block(state) && !self.level.template_suppressed(state) {
+            self.destroy_block(pos, false, super::flags::UPDATE_LIMIT);
+        }
+    }
+
     // ---- misc helpers ----
 
     /// `BaseFireBlock.onPlace`: a fire inside an empty obsidian frame (in the

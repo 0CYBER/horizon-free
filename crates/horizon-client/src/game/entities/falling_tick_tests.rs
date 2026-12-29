@@ -112,6 +112,60 @@ fn a_block_that_fell_through_water_falls_on_without_a_fall() {
     });
 }
 
+/// `FrogspawnBlock.entityInside` runs before the landing: a fast block breaks the spawn it passes in
+/// one tick and the one in the cell it lands in, where it is then placed.
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_breaks_the_frogspawn_on_its_way() {
+    with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = game.pack.assets.registry;
+        let state = |name: &str| registry.default_state(name).unwrap();
+        for (y, name) in [(64, "stone"), (65, "frogspawn"), (68, "frogspawn")] {
+            let state = state(&format!("minecraft:{name}"));
+            game.world.set(0, y, 0, state).unwrap();
+        }
+        sand_at(game, 71);
+        game.falling
+            .update(0, |f| (f.velocity.y, f.drop_item) = (-10.0, true));
+        game.tick_one_falling(0, &[]).unwrap();
+        assert!(game.falling.is_empty(), "it landed in one tick");
+        assert_eq!(game.world.block(0, 68, 0), state("minecraft:air"));
+        assert_eq!(game.world.block(0, 65, 0), state("minecraft:sand"));
+        assert!(game.dropped.is_empty(), "nothing drops");
+    });
+}
+
+/// `FrogspawnBlock.entityInside` asks for no server level: a guest's own falling block breaks the
+/// spawn before the server says so, and the break is played in that tick.
+#[test]
+#[ignore = "daily"]
+fn a_guests_falling_block_breaks_the_frogspawn_itself() {
+    with_game(|game| {
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.options.dedicated = None;
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "Guest").unwrap();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = game.pack.assets.registry;
+        let spawn = registry.default_state("minecraft:frogspawn").unwrap();
+        let air = registry.default_state("minecraft:air").unwrap();
+        game.world.set(0, 68, 0, spawn).unwrap();
+        sand_at(game, 71);
+        game.falling.update(0, |f| f.velocity.y = -3.0);
+        game.audio.heard.clear();
+        game.tick_remote_projectiles(|_, at| at);
+        assert_eq!(game.falling.len(), 1);
+        assert_eq!(game.world.block(0, 68, 0), air);
+        let heard = game.audio.heard.get("minecraft:block.frogspawn.break");
+        assert_eq!(heard, Some(&1), "the break is played once");
+    });
+}
+
 fn sand_at(game: &mut crate::game::Game<'_>, id: u32) {
     let sand = game
         .pack
