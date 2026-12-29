@@ -102,11 +102,11 @@ fn entity_light(normal: vec3<f32>, nether: bool) -> f32 {
     return min(1.0, (max(0.0, dot(l0, normal)) + max(0.0, dot(l1, normal))) * 0.6 + 0.4);
 }
 // The OverlayTexture texel entity.vsh fetches (constants from overlay.rs):
-// the hurt red for overlays 1 and 8, the white row at column 15 for the
+// the hurt red alone or with item or armour glint, the white row at column 15 for the
 // primed TNT flash (5) and at column overlay - 16 for 16..=31 (a creeper's
 // swelling). Alpha 1 changes nothing.
 fn overlay_texel(overlay: u32) -> vec4<f32> {
-    if overlay == 1u || overlay == 8u {
+    if overlay == 1u || overlay == 8u || overlay == HURT_ARMOR_GLINT {
         // PvP & HUD's hit colour (pvp.rs `Hit::texel`) rides in colored_count.y; 0 is vanilla's.
         let hit = globals.colored_count.y;
         return select(HURT_OVERLAY, unpack4x8unorm(hit), hit != 0u);
@@ -456,7 +456,7 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
         let faded_alpha = color.a;
         color = glint_over(color, textureSample(glint_tex, glint_sampler, glint_uv));
         color.a = faded_alpha;
-    } else if overlay == 36u {
+    } else if overlay == 36u || overlay == HURT_ARMOR_GLINT {
         // Enchanted armour (mobs::render::ARMOR_GLINT): enchanted_glint_armor at the scrolling model UV.
         color = glint_over(
             color,

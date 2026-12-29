@@ -876,6 +876,32 @@ pub trait BlockEntityDrawContext {
     ) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_kept_model")
     }
+    /// Like [`model_part`](Self::model_part), with vanilla's red hurt overlay on this draw
+    /// only. Pass [`LivingRenderState::has_red_overlay`](crate::LivingRenderState::has_red_overlay)
+    /// each frame to flash while hurt or dying. The overlay mixes over the tinted, shaded
+    /// texture before the lightmap and glint, leaving cutouts clear. `false` draws normally.
+    fn model_part_with_hurt_overlay(
+        &mut self,
+        part: &ModelPart,
+        sprite: &str,
+        tint: u32,
+        hurt: bool,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_model_part_with_hurt_overlay")
+    }
+    /// Like [`kept_model`](Self::kept_model), with the same per-draw red overlay as
+    /// [`model_part_with_hurt_overlay`](Self::model_part_with_hurt_overlay). The kept tree
+    /// and subsequent draws are unchanged.
+    fn kept_model_with_hurt_overlay(
+        &mut self,
+        model: KeptModel,
+        parts: &[PartOverride],
+        sprite: &str,
+        tint: u32,
+        hurt: bool,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_kept_model_with_hurt_overlay")
+    }
     /// Draws `stack` as a still fluid filling `bounds` (`[x0, y0, z0, x1, y1, z1]` in blocks
     /// under `draw`'s pose), as a tank's contents: `minecraft:water`, `minecraft:lava`, or any
     /// fluid with a declared look (`data/<mod>/horizon/fluid/<name>.json`). Components on `stack`

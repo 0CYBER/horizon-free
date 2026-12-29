@@ -84,6 +84,28 @@ tip-over aren't applied for it: the pose stack starts at the feet, not turned, s
 parts ([entity layers](entity-layers.md)), `render_living_post`, and the frame's later passes (name
 tag, leash, flames, shadow), in the order the type's own model has ([model drawing](model-drawing.md)).
 
+### Flashing red when hurt
+
+Read `has_red_overlay` in each `submit` to follow vanilla's hurt and death timing. Pass it to
+the draw for the body, whether you send a `ModelPart` tree or draw a
+[kept model](model-drawing.md#models-the-game-keeps) by handle.
+
+```rust,ignore
+// In EntityRenderer::submit, after posing the model.
+let hurt = entity.living.is_some_and(|living| living.has_red_overlay);
+let sprite = "example:entity/guard";
+if let Some(model) = self.kept {
+    draw.kept_model_with_hurt_overlay(model, &[], sprite, 0xFFFFFF, hurt);
+} else {
+    draw.model_part_with_hurt_overlay(&self.body, sprite, 0xFFFFFF, hurt);
+}
+```
+
+The shader mixes red over the shaded, tinted texture before applying the lightmap and glint.
+Even black pixels flash red and transparent holes stay clear. The choice lasts for one draw.
+Pass `false` or use `model_part` or `kept_model` to draw normally, for example on a separate
+armour layer. Native and Wasm renderers use the same calls.
+
 ## Register it
 
 ```rust,ignore

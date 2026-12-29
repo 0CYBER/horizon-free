@@ -1,3 +1,4 @@
 # A client mod's kept model drawn by handle (keep_model, kept_model): prepared resources.
 # PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::native_kept_models_daily_tests::a_kept_model_draws_as_its_tree_before_and_after_a_reload lib daily resources
+horizon-client game::native_kept_models_daily_tests::hurt_overlay_blends_over_shaded_model_pixels_for_one_draw_only lib daily resources # Software Vulkan required.

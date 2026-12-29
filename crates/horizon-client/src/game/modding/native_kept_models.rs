@@ -37,6 +37,7 @@ impl Game<'_> {
         parts: &[PartOverride],
         sprite: &str,
         tint: u32,
+        hurt: bool,
     ) -> bool {
         let Some(tree) = self.kept_models.tree(model.handle) else {
             return false;
@@ -49,7 +50,7 @@ impl Game<'_> {
         };
         let start = draw.vertices_mut().len();
         draw_kept_tree(draw, tree, &overrides, rect, tint);
-        draw.glint_from(start);
+        draw.model_overlay_from(start, hurt);
         true
     }
 }

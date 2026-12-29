@@ -206,6 +206,17 @@ pub fn cloud_inputs() -> horizon_shaders::GbuffersInputs {
     }
 }
 
+/// A draw has one entityColor uniform. Ignore HDR and material flags, and
+/// group overlays that produce the same colour (including both hurt glints).
+fn color_key(layer: u32) -> u32 {
+    match layer & 0xffff {
+        1 | 8 | crate::overlay::HURT_ARMOR_GLINT => 1,
+        5 => crate::overlay::WHITE + 15,
+        code @ 16..32 => code,
+        _ => 0,
+    }
+}
+
 /// `entityColor` for a run whose first quad carries overlay code `overlay`: the hurt red or a
 /// white flash, its alpha how much of that colour shows over the entity (vanilla mixes the
 /// overlay texel's colour in by one minus the texel's alpha).
@@ -215,10 +226,9 @@ pub fn entity_color(overlay: u32) -> [f32; 4] {
         let a = f32::from(crate::overlay::white_alpha(u)) / 255.0;
         [1.0, 1.0, 1.0, 1.0 - a]
     };
-    match overlay {
-        1 | 8 => [r, g, b, 1.0 - a],
-        5 => white(15),
-        16..32 => white(overlay - crate::overlay::WHITE),
+    match color_key(overlay) {
+        1 => [r, g, b, 1.0 - a],
+        code @ 16..32 => white(code - crate::overlay::WHITE),
         _ => [0.0; 4],
     }
 }
@@ -921,8 +931,7 @@ fn text_offset(layer: u32) -> bool {
         || layer & 0xffff == super::WORLD_TEXT_POLYGON_OFFSET_OVERLAY
 }
 
-/// Split only where an available variant changes a quad's program. Keep contiguous runs,
-/// their vertex order and the original single draw when no material variant is usable.
+/// Keep contiguous quads together while their program and per-draw uniforms agree.
 fn material_runs<'a>(
     vertices: &'a [Vertex],
     spans: &'a [EntitySpan],
@@ -930,7 +939,7 @@ fn material_runs<'a>(
 ) -> impl Iterator<Item = (EntitySpan, Range<usize>, Option<usize>)> + 'a {
     runs(vertices.len(), spans).flat_map(move |(span, range)| {
         let split = match program_of(&span) {
-            Some(ENTITY) => drawn[TRANSLUCENT],
+            Some(ENTITY) => drawn[ENTITY] || drawn[TRANSLUCENT],
             Some(BLOCK) => drawn[BLOCK_TRANSLUCENT] || drawn[BLOCK],
             Some(PARTICLE) => drawn[PARTICLE_TRANSLUCENT],
             _ => false,
@@ -947,6 +956,7 @@ fn material_runs<'a>(
                     .skip(1)
                     .find(|&i| {
                         material_program(&span, vertices[i].layer, drawn) != program
+                            || color_key(vertices[i].layer) != color_key(vertices[start].layer)
                             || (program == Some(BLOCK)
                                 && text_offset(vertices[i].layer)
                                     != text_offset(vertices[start].layer))

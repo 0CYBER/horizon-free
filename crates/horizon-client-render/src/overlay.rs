@@ -9,6 +9,8 @@
 pub const WHITE: u32 = 16;
 /// The hurt red (rows 0 to 7) as RGBA bytes: 0xB2FF0000.
 pub const HURT_TEXEL: [u8; 4] = [255, 0, 0, 0xB2];
+/// Hurt red with the scrolling armour glint. Overlay 8 uses the item glint instead.
+pub const HURT_ARMOR_GLINT: u32 = 51;
 
 /// The white row's alpha at column u: `(int) ((1 - u / 15 * 0.75) * 255)`
 /// in float precision.
@@ -53,6 +55,7 @@ pub fn wgsl_constants() -> String {
     format!(
         "// OverlayTexture (overlay.rs): the hurt texel and the white row's alpha by column.\n\
          const HURT_OVERLAY = vec4({r}, {g}, {b}, {a});\n\
+         const HURT_ARMOR_GLINT = {HURT_ARMOR_GLINT}u;\n\
          const WHITE_OVERLAY_ALPHA = array<f32, 16>({});\n",
         white.join(", ")
     )

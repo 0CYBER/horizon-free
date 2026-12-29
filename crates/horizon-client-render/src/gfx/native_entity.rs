@@ -419,7 +419,7 @@ const GLINT: &str = "    if o == 7u || o == 8u || o == 33u {
         color = horizon_vanilla_glint_over(color, textureSample(horizon_vanilla_glint_tex,
             horizon_vanilla_glint_sampler, in.glint_uv));
         color.a = faded_alpha;
-    } else if o == 36u {
+    } else if o == 36u || o == horizon_vanilla_HURT_ARMOR_GLINT {
         color = horizon_vanilla_glint_over(color, textureSample(horizon_vanilla_glint_armor_tex,
             horizon_vanilla_glint_sampler, horizon_vanilla_armor_glint_uv(in.glint_uv)));
     }

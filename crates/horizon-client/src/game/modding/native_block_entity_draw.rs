@@ -883,12 +883,22 @@ impl BlockEntityDraw {
     /// (`native_draw_set_glint`): `ARMOR_GLINT` at their own texture coordinates, as
     /// `armorCutoutNoCullGlint` draws over a model on its atlas.
     pub(super) fn glint_from(&mut self, start: usize) {
-        if !self.glint {
-            return;
-        }
+        self.model_overlay_from(start, false);
+    }
+    /// Only the faces just submitted get this draw's overlay. Both effects share the low
+    /// 16 bits, so a glinting model needs the hurt variant of the armour glint.
+    pub(super) fn model_overlay_from(&mut self, start: usize, hurt: bool) {
+        let overlay = match (hurt, self.glint) {
+            (false, false) => return,
+            (true, false) => horizon_client::overlay::living(0.0, true),
+            (false, true) => horizon_client::mobs::render::ARMOR_GLINT,
+            (true, true) => horizon_client::overlay::HURT_ARMOR_GLINT,
+        };
         for v in self.vertices.iter_mut().skip(start) {
-            v.layer = (v.layer & !0xFFFF) | horizon_client::mobs::render::ARMOR_GLINT;
-            v.glint_uv = v.uv;
+            v.layer = (v.layer & !0xFFFF) | overlay;
+            if self.glint {
+                v.glint_uv = v.uv;
+            }
         }
     }
     /// The vertices from `start` on are lit as text is when shading is off
@@ -2010,13 +2020,14 @@ impl Game<'_> {
         part: &ModelPart,
         sprite: &str,
         tint: u32,
+        hurt: bool,
     ) -> bool {
         let Some(rect) = self.gui.atlas.sprites.get(sprite).copied() else {
             return false;
         };
         let start = draw.vertices.len();
         draw_model_part(draw, part, rect, tint);
-        draw.glint_from(start);
+        draw.model_overlay_from(start, hurt);
         draw.unlit_from(start);
         true
     }
@@ -3784,7 +3795,8 @@ mod tests {
                 .bake_layer("golem_mod:golem#main")
                 .expect("the mod's layer bakes");
             let mut d = draw();
-            assert!(game.native_draw_model_part(&mut d, &part, "entity/zombie/zombie", 0xFF_FFFF));
+            let mut ctx = GameBlockEntityDrawContext::new(game, &mut d);
+            assert!(ctx.model_part(&part, "entity/zombie/zombie", 0xFF_FFFF));
             d.into_vertices().iter().map(|v| v.pos).collect::<Vec<_>>()
         };
         let face = [

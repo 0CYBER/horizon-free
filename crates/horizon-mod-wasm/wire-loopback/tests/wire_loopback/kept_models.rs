@@ -35,9 +35,12 @@ impl DrawClientHost for Client {
     }
 }
 
-/// A draw that keeps each kept-model call and draws only handle 7.
+/// The model submissions that reached the host. Only handle 7 is available.
 #[derive(Default)]
-struct Draw(Vec<(KeptModel, Vec<PartOverride>, String, u32)>);
+struct Draw {
+    kept: Vec<(KeptModel, Vec<PartOverride>, String, u32, bool)>,
+    parts: Vec<(ModelPart, String, u32, bool)>,
+}
 impl BlockEntityDrawContext for Draw {
     fn model_part(&mut self, part: &ModelPart, _: &str, _: u32) -> bool {
         !part.is_empty() || part.children().next().is_some()
@@ -49,7 +52,28 @@ impl BlockEntityDrawContext for Draw {
         sprite: &str,
         tint: u32,
     ) -> bool {
-        self.0.push((model, parts.to_vec(), sprite.into(), tint));
+        self.kept_model_with_hurt_overlay(model, parts, sprite, tint, false)
+    }
+    fn model_part_with_hurt_overlay(
+        &mut self,
+        part: &ModelPart,
+        sprite: &str,
+        tint: u32,
+        hurt: bool,
+    ) -> bool {
+        self.parts.push((part.clone(), sprite.into(), tint, hurt));
+        self.model_part(part, sprite, tint)
+    }
+    fn kept_model_with_hurt_overlay(
+        &mut self,
+        model: KeptModel,
+        parts: &[PartOverride],
+        sprite: &str,
+        tint: u32,
+        hurt: bool,
+    ) -> bool {
+        self.kept
+            .push((model, parts.to_vec(), sprite.into(), tint, hurt));
         model.handle == 7
     }
 }
@@ -112,6 +136,10 @@ fn a_wasm_mods_kept_model_crosses_once_and_draws_by_handle_with_its_overrides() 
         "entity/villager/villager",
         0xFF8080
     ));
+    for hurt in [true, false] {
+        assert!(guest::Guest.model_part_with_hurt_overlay(&tree, "body", 0x103050, hurt));
+        assert!(guest::Guest.kept_model_with_hurt_overlay(model, &[arm], "coat", 0x608090, hurt));
+    }
     let other = KeptModel::new(8, 3);
     assert!(!BlockEntityDrawContext::kept_model(
         &mut guest::Guest,
@@ -120,18 +148,30 @@ fn a_wasm_mods_kept_model_crosses_once_and_draws_by_handle_with_its_overrides() 
         "x",
         0
     ));
+    assert!(!guest::Guest.kept_model_with_hurt_overlay(other, &[], "x", 0, true));
     guest::set_transport(None);
+    assert_eq!(
+        draw.parts,
+        [
+            (tree.clone(), "body".into(), 0x103050, true),
+            (tree.clone(), "body".into(), 0x103050, false),
+        ]
+    );
     assert_eq!(*client.kept.borrow(), [(id, tree)]);
     assert_eq!(
-        draw.0,
+        draw.kept,
         [
             (
                 model,
                 vec![arm],
                 "entity/villager/villager".into(),
-                0xFF8080
+                0xFF8080,
+                false
             ),
-            (other, vec![], "x".into(), 0),
+            (model, vec![arm], "coat".into(), 0x608090, true),
+            (model, vec![arm], "coat".into(), 0x608090, false),
+            (other, vec![], "x".into(), 0, false),
+            (other, vec![], "x".into(), 0, true),
         ]
     );
 }

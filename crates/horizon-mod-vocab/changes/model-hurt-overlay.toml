@@ -1,0 +1,3 @@
+ids = ["method:BlockEntityDrawContext::model_part_with_hurt_overlay", "method:BlockEntityDrawContext::kept_model_with_hurt_overlay"]
+why = "Custom entity renderers can use vanilla's red hurt flash even on dark textures (#30984)."
+migrate = "Optional. Pass LivingRenderState.has_red_overlay as the last argument to either new draw method. Existing model_part and kept_model calls are unchanged."
