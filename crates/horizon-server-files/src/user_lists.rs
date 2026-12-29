@@ -601,14 +601,30 @@ impl<E: Entry> UserList<E> {
     }
 
     /// A running server already has a list to enforce. Keep it, including its order,
-    /// if loading fails even partway through the entries. Initial loads use vanilla's
-    /// handling of partial lists in `load`.
+    /// if loading fails even partway through the entries. A blank document or an
+    /// entry that cannot be read is a failed load here, not a replacement: both are
+    /// how an incomplete hand edit looks, and the next change would save the partial
+    /// result over the file. An explicit `[]` still clears the list. Initial loads
+    /// use vanilla's handling of partial lists in `load`.
     pub fn reload(&mut self) -> Result<(), String> {
         let previous = self.map.snapshot();
-        self.load().inspect_err(|_| self.map = previous)
+        let result = self
+            .load_detailed_strict(true)
+            .map_err(|error| match error {
+                LoadError::Read(e) => format!("{}: {e}", self.file.display()),
+                LoadError::Parse(e) => e,
+            });
+        if result.is_err() {
+            self.map = previous;
+        }
+        result
     }
 
     pub(crate) fn load_detailed(&mut self) -> Result<(), LoadError> {
+        self.load_detailed_strict(false)
+    }
+
+    fn load_detailed_strict(&mut self, strict: bool) -> Result<(), LoadError> {
         match read_saved(&self.file, |bytes| Self::whole(&read_utf8(bytes))) {
             Ok((text, copy)) => {
                 if let Some(copy) = copy {
@@ -618,7 +634,8 @@ impl<E: Entry> UserList<E> {
                         copy.display()
                     );
                 }
-                self.load_str(&text).map_err(LoadError::Parse)
+                self.load_str_strict(&text, strict)
+                    .map_err(LoadError::Parse)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(LoadError::Read(e)),
@@ -633,9 +650,20 @@ impl<E: Entry> UserList<E> {
     /// StoredUserList.load clears the map before Gson reads the entire array document.
     /// Trailing data therefore fails before even the first entry can be added.
     pub fn load_str(&mut self, text: &str) -> Result<(), String> {
+        self.load_str_strict(text, false)
+    }
+
+    /// With `strict`, a blank document and an entry that cannot be read are errors
+    /// instead of an empty or partial list (see `reload`); the error says neither
+    /// the entry nor the file's contents.
+    fn load_str_strict(&mut self, text: &str, strict: bool) -> Result<(), String> {
         self.map = JavaHashMap::default();
         if text.trim().is_empty() {
-            return Ok(());
+            return if strict {
+                Err("The list file is blank".into())
+            } else {
+                Ok(())
+            };
         }
         let Json::Array(items) = json::parse(text, true)? else {
             return Err("Expected a JSON array".into());
@@ -644,8 +672,14 @@ impl<E: Entry> UserList<E> {
             if !matches!(item, Json::Object(_)) {
                 return Err("Expected entry to be an object".into());
             }
-            if let Some(e) = E::from_json(&item) {
-                self.map.put(JKey(E::key(e.user())), e);
+            match E::from_json(&item) {
+                Some(e) => {
+                    self.map.put(JKey(E::key(e.user())), e);
+                }
+                None if strict => {
+                    return Err("An entry in the list file could not be read".into());
+                }
+                None => {}
             }
         }
         Ok(())
@@ -1455,6 +1489,44 @@ mod tests {
         assert!(missing.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A live reload is not vanilla's startup load: a blank file or one with an entry
+    /// that cannot be read is an incomplete edit, not a replacement, so the live list
+    /// stays. `[]` still clears it, and a complete file still replaces it.
+    #[test]
+    fn a_reload_keeps_the_live_list_for_a_blank_or_partly_invalid_file() {
+        let dir = crate::durable::scratch_dir("lists-reload-invalid");
+        let file = dir.join("whitelist.json");
+        let alice = r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Alice"}]"#;
+        std::fs::write(&file, alice).unwrap();
+        let mut white = WhiteList::new(&file);
+        white.load().unwrap();
+        assert_eq!(white.entries().len(), 1);
+
+        let other = r#"{"uuid":"853c80ef-3c37-49fd-aa49-938b674adae6","name":"Other"}"#;
+        for bad in [
+            "",
+            "  \n ",
+            "[{}]",
+            r#"[{"name":"Other","uuid":"mistyped"}]"#,
+            &format!("[{other},{{}}]"),
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(white.reload().is_err(), "{bad:?}");
+            assert_eq!(white.entries().len(), 1, "{bad:?}");
+            assert_eq!(white.entries()[0].user.name, "Alice", "{bad:?}");
+        }
+
+        std::fs::write(&file, "[]").unwrap();
+        white.reload().unwrap();
+        assert!(white.is_empty());
+
+        std::fs::write(&file, format!("[{other}]")).unwrap();
+        white.reload().unwrap();
+        assert_eq!(white.entries().len(), 1);
+        assert_eq!(white.entries()[0].user.name, "Other");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
