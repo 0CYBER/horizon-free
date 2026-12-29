@@ -47,7 +47,7 @@ jobs:
           # provide the Windows 8+ CoIncrementMTAUsage behavior with a persistent MTA thread.
           ("LIBRARY combase" + [Environment]::NewLine + "EXPORTS" + [Environment]::NewLine + "    CoTaskMemFree=ole32.CoTaskMemFree" + [Environment]::NewLine + "    CoIncrementMTAUsage") | Set-Content -Encoding ascii combase.def
           $cl = Join-Path (Split-Path $link) cl.exe
-          & $cl /nologo /O2 /MT /W4 /c /Fo:dist\combase.obj tools\windows7\combase.c
+          & $cl /nologo /O2 /MT /W4 /c /Fodist\combase.obj tools\windows7\combase.c
           if ($LASTEXITCODE) { throw 'combase.c compilation failed' }
           & $link /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib
           if ($LASTEXITCODE) { throw 'combase.dll link failed' }
