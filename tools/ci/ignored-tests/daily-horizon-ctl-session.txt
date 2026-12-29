@@ -1,0 +1,1 @@
+horizon-ctl session::tests::isolated_quit_waits_for_exit_without_a_socket_reply bin:horizon-ctl daily child-process

@@ -309,12 +309,7 @@ impl Session {
             }
             words.push("--no-pause".into());
         }
-        match self.run(&words).and_then(|reply| {
-            if self.isolated && name == "quit" {
-                self.finish_isolated(true)?;
-            }
-            Ok(reply)
-        }) {
+        match self.run(&words) {
             Ok(reply) => (vec![text(&reply)], false),
             Err(f) => (vec![text(&f.reply)], true),
         }

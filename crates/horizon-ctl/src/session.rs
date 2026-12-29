@@ -854,9 +854,8 @@ impl Session {
         }))
     }
 
-    /// With CLI the driver sends quit through a separate connection. With MCP
-    /// wait for the actual exit even after quit replies, so a retained world can
-    /// be reopened immediately. EOF drops only this owner's pipe.
+    /// CLI drivers send quit over a separate connection. MCP closes its own
+    /// pipe on quit or EOF. Wait for exit before allowing a retained world to reopen.
     pub(super) fn finish_isolated(&mut self, stop: bool) -> Result<(), Failure> {
         let Some(mut game) = self.owned.take() else {
             return Ok(());
@@ -964,6 +963,55 @@ mod tests {
         hello["capabilities"]["window"] = json!(false);
         hello["mods"][0]["version"] = json!("1.3");
         assert!(opts.check(&hello).is_err());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn isolated_quit_waits_for_exit_without_a_socket_reply() {
+        const CHILD: &str = "HORIZON_CTL_QUIT_TEST_CHILD";
+        if let Ok(code) = std::env::var(CHILD) {
+            // Model a game that can finish its save but cannot reply on the socket.
+            std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
+            std::process::exit(code.parse().unwrap());
+        }
+
+        for code in [0, 23] {
+            let dir = tempfile::tempdir().unwrap();
+            let instance = Instance::open(dir.path(), &options(dir.path())).unwrap();
+            let closed = instance.root.join("closed");
+            let mut cmd = instance.command(&std::env::current_exe().unwrap());
+            cmd.args([
+                "--include-ignored",
+                "--exact",
+                "session::tests::isolated_quit_waits_for_exit_without_a_socket_reply",
+            ])
+            .env(CHILD, code.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+
+            let mut ctl = Session::new(dir.path().join("gone.json"), None);
+            ctl.home = dir.path().to_owned();
+            ctl.isolated = true;
+            ctl.owned = Some(Game {
+                process: Process::start(cmd).unwrap(),
+                endpoint: Endpoint(None),
+                log: instance.root.join("client.log"),
+                instance,
+                evidence: Evidence::new(true, true, false, 0),
+            });
+            let result = ctl.run(&["quit".into()]);
+            if code == 0 {
+                assert_eq!(result.unwrap()["ok"], true);
+                assert!(closed.is_file());
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.reply["stage"], "shutdown");
+                assert_eq!(error.reply["session_ended"], true);
+                assert!(!closed.exists());
+            }
+            assert!(ctl.owned.is_none());
+            assert!(ctl.run(&["quit".into()]).is_err());
+        }
     }
 
     #[test]

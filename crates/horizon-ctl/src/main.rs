@@ -490,6 +490,13 @@ impl Session {
                 Ok(json!({ "ok": true }))
             }
             "session" if self.isolated => self.start_isolated(&words[1..]),
+            "quit" if self.isolated => {
+                // Closing the owner pipe queues the normal closing save. Waiting for
+                // one last socket reply can race the game's exit on Windows.
+                self.check_child()?;
+                self.finish_isolated(true)?;
+                Ok(json!({ "ok": true }))
+            }
             "launch" if self.isolated || session::endpoint_id(&self.socket).is_some() => {
                 Err(Failure::usage("use the isolated launch tool"))
             }
