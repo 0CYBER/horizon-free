@@ -10,6 +10,7 @@ use super::kind;
 use crate::BlockMatch;
 use crate::cem::json::Json;
 use crate::ctm::connect::{D, DL, DR, L, R, U, UL, UR};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,13 +82,20 @@ fn names<'a>(json: &'a Json, one: &str, many: &str) -> Result<Vec<&'a str>, Stri
         .collect()
 }
 
+/// The most distinct values one property of a predicate may name; no block has near as many.
+const MAX_VALUES: usize = 256;
+
 /// `block`/`blocks`, each with `properties` (a value or an array of values per property) when
 /// `states` is set.
 fn blocks(json: &Json, states: bool) -> Result<Vec<BlockMatch>, String> {
-    let mut properties = Vec::new();
+    // A pack can repeat a key or a block without end, and resolving walks every one of them
+    // for every candidate state: each is kept once.
+    let mut properties: Vec<(String, Vec<String>)> = Vec::new();
+    let mut indexes = HashMap::new();
     if states && let Some(map) = json.get("properties") {
         for (key, values) in map.as_object().ok_or("`properties` is not an object")? {
-            let values = one_or_many(values)
+            let mut seen = HashSet::new();
+            let mut values = one_or_many(values)
                 .iter()
                 .map(|v| match v {
                     Json::Str(s) => Ok(s.clone()),
@@ -95,16 +103,30 @@ fn blocks(json: &Json, states: bool) -> Result<Vec<BlockMatch>, String> {
                     Json::Num(n) => Ok(n.to_string()),
                     _ => Err(format!("property `{key}` has a value that isn't one")),
                 })
-                .collect::<Result<_, String>>()?;
-            properties.push((key.clone(), values));
+                .collect::<Result<Vec<_>, String>>()?;
+            values.retain(|v| seen.insert(v.clone()));
+            if values.len() > MAX_VALUES {
+                return Err(format!("property `{key}` has too many values"));
+            }
+            match indexes.entry(key.as_str()) {
+                Entry::Vacant(slot) => {
+                    slot.insert(properties.len());
+                    properties.push((key.clone(), values));
+                }
+                // A repeated key must hold too, so only the values both name are left.
+                Entry::Occupied(slot) => properties[*slot.get()].1.retain(|v| seen.contains(v)),
+            }
         }
     }
     // One list for all the blocks: a copy each would take blocks times properties of memory.
     let states: Arc<[_]> = properties.into();
+    let mut seen = HashSet::new();
     Ok(names(json, "block", "blocks")?
         .into_iter()
-        .map(|name| BlockMatch {
-            id: crate::matchers::namespaced(name),
+        .map(crate::matchers::namespaced)
+        .filter(|id| seen.insert(id.clone()))
+        .map(|id| BlockMatch {
+            id,
             states: states.clone(),
         })
         .collect())
@@ -281,6 +303,26 @@ mod tests {
                 .iter()
                 .all(|b| Arc::ptr_eq(&b.states, &blocks[0].states))
         );
+    }
+
+    #[test]
+    fn a_repeated_block_or_property_is_kept_once() {
+        let p = parse(
+            r#"{"type": "match_state", "blocks": ["oak_log", "minecraft:oak_log"], "properties": {"axis": ["x", "x", "y"], "axis": ["z", "x"]}}"#,
+        );
+        assert_eq!(
+            p,
+            Connection::Neighbour(vec![BlockMatch {
+                id: "minecraft:oak_log".into(),
+                states: [("axis".into(), vec!["x".into()])].into(),
+            }])
+        );
+        let values: Vec<String> = (0..=MAX_VALUES).map(|i| i.to_string()).collect();
+        let too_many = format!(
+            r#"{{"type": "match_state", "block": "stone", "properties": {{"p": [{}]}}}}"#,
+            values.join(",")
+        );
+        assert!(Connection::parse(&Json::parse(&too_many).unwrap()).is_err());
     }
 
     #[test]
