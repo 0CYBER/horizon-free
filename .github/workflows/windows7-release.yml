@@ -247,6 +247,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed: $LASTEXITCODE" }
 
           Copy-Item "packaging\windows7\README-FIRST-RUN.txt" "dist\README-FIRST-RUN.txt" -Force
+          Remove-Item "dist\combase.obj","dist\combase-exports.txt","dist\*.imports.txt" -Force -ErrorAction SilentlyContinue
           $lines = @()
           Get-ChildItem dist -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -306,7 +307,11 @@ jobs:
             "dist\README-FIRST-RUN.txt",
             "dist\SHA256SUMS.txt",
             "dist\horizon-facts-26.4.1.zip",
-            "dist\26.4.1-official.json"
+            "dist\26.4.1-official.json",
+            "dist\horizon-client.exe",
+            "dist\horizon-prepare.exe",
+            "dist\combase.dll",
+            "dist\research-lock.json"
           )
           & gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title $title --notes-file $notesPath --verify-tag --latest
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release publishing failed: $LASTEXITCODE" }
