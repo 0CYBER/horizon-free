@@ -49,7 +49,7 @@ struct Node<K, V> {
 }
 
 /// A tree bin node's red-black links.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Links {
     parent: u32,
     left: u32,
@@ -66,7 +66,7 @@ impl Links {
     };
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Bucket {
     /// The first node of the bin's list.
     head: u32,
@@ -209,6 +209,26 @@ impl<K: JavaKey, V> JavaHashMap<K, V> {
             ..Self::default()
         }
     }
+    /// Can an exact snapshot still be shared after a storage edit?
+    /// Equal current traversal alone misses a resize or tree rotation
+    /// that changes the position of the next insert or removal.
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.initial_capacity == other.initial_capacity
+            && self.threshold == other.threshold
+            && self.buckets == other.buckets
+            && self.links == other.links
+            && self.nodes.len() == other.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&other.nodes)
+                .all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => a.key == b.key && a.next == b.next,
+                    (None, None) => true,
+                    _ => false,
+                })
+    }
+
     pub fn get(&self, key: &K) -> Option<&V> {
         let (_, i) = self.find(key)?;
         Some(&self.node(i).value)
@@ -374,8 +394,8 @@ impl<K: JavaKey, V> JavaHashMap<K, V> {
         };
         (found != NIL).then_some((b, found))
     }
-    /// The node of the key equal to `key` in the subtree at `p`. Trees are ordered by hash
-    /// first, so a different hash rules out one side; nodes with the same hash can be on both.
+    /// `HashMap.TreeNode.find`: for matching hashes use the same comparable order
+    /// as insertion. The identity tie-break cannot locate an equal but distinct key.
     fn tree_find(&self, mut p: u32, hash: i32, key: &K) -> u32 {
         while p != NIL {
             let node = self.node(p);
@@ -384,13 +404,17 @@ impl<K: JavaKey, V> JavaHashMap<K, V> {
                 Ordering::Greater => links.left,
                 Ordering::Less => links.right,
                 Ordering::Equal if node.key == *key => return p,
-                Ordering::Equal => {
-                    let found = self.tree_find(links.right, hash, key);
-                    if found != NIL {
-                        return found;
+                Ordering::Equal => match key.comparable_compare(&node.key) {
+                    Some(Ordering::Less) => links.left,
+                    Some(Ordering::Greater) => links.right,
+                    _ => {
+                        let found = self.tree_find(links.right, hash, key);
+                        if found != NIL {
+                            return found;
+                        }
+                        links.left
                     }
-                    links.left
-                }
+                },
             };
         }
         NIL

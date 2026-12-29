@@ -12,7 +12,7 @@ use std::{
 use horizon_core::nbt::Limits;
 use horizon_world::{compression::Compression, region::ChunkRecord};
 
-use super::Record;
+use super::{Folder, Record};
 
 /// Minimum chunk count where multithreading amortizes synchronization overhead.
 /// Matches the original `CHUNKS_PER_HELPER` threshold on main.
@@ -276,6 +276,22 @@ pub fn compress_records_with_pool(
     timestamp: u32,
     pool: &CompressionPool,
 ) -> Vec<io::Result<Option<ChunkRecord>>> {
+    compress_with_pool(records, timestamp, pool, Folder::Region)
+}
+
+pub(super) fn compress_entity_records(
+    records: &[((i32, i32), &Record)],
+    timestamp: u32,
+) -> Vec<io::Result<Option<ChunkRecord>>> {
+    compress_with_pool(records, timestamp, pool(), Folder::Entities)
+}
+
+fn compress_with_pool(
+    records: &[((i32, i32), &Record)],
+    timestamp: u32,
+    pool: &CompressionPool,
+    folder: Folder,
+) -> Vec<io::Result<Option<ChunkRecord>>> {
     let count = records.len();
     if count == 0 {
         return Vec::new();
@@ -284,7 +300,7 @@ pub fn compress_records_with_pool(
     let compress = move |record: &Record| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             record.ensure_saveable()?;
-            record.with_bytes(Limits::saved(), |bytes| {
+            record.with_bytes(Limits::saved(), folder, |bytes| {
                 ChunkRecord::from_bytes(bytes, compression, timestamp)
             })
         }))

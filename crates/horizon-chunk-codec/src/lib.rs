@@ -166,12 +166,25 @@ pub(crate) fn parse_nbt(bytes: &[u8]) -> io::Result<NamedTag> {
 /// Write vanilla NBT, for a proto chunk or a record from entities or POI.
 pub fn encode_tag(tag: &NamedTag, codec: Codec) -> io::Result<Vec<u8>> {
     let bytes = nbt::write_named(tag, nbt_limits()).map_err(|err| invalid(err.to_string()))?;
+    frame_nbt(codec, &bytes)
+}
+
+/// A vanilla entity-region tag in the same frame as [`encode_tag`].
+#[cfg(feature = "chunk")]
+pub fn encode_entity_tag(tag: &NamedTag, codec: Codec) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    horizon_client_lib::entity_nbt::write_entity_chunk_into(tag, nbt_limits(), &mut bytes)
+        .map_err(|err| invalid(err.to_string()))?;
+    frame_nbt(codec, &bytes)
+}
+
+fn frame_nbt(codec: Codec, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let format = match codec {
         Codec::None => NBT_NONE,
         Codec::Lz4 => NBT_LZ4,
         Codec::Zstd { .. } => NBT_ZSTD,
     };
-    codec.frame(format, &bytes)
+    codec.frame(format, bytes)
 }
 
 /// Read a full record's tag without a delta. See [`read_tag_with_delta`].

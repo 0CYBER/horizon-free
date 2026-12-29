@@ -2,7 +2,7 @@
 //! `{root:match}`, with get, set, insert and remove on a tag tree, and the
 //! partial NBT comparison (`NbtUtils.compareNbt`) selectors and conditions use.
 pub use horizon_core::nbt::compare_nbt;
-use horizon_core::nbt::{Compound, JavaString, Tag, parse_snbt};
+use horizon_core::nbt::{Compound, JavaString, SavedStep, SavedTag, Tag, parse_saved_snbt};
 
 /// An error carrying the translation key and its arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,15 +23,15 @@ enum Node {
     /// `name`
     Child(String),
     /// `name{pattern}`
-    MatchChild(String, Tag),
+    MatchChild(String, SavedTag),
     /// `[]`
     AllElements,
     /// `[n]`
     Index(i32),
     /// `[{pattern}]`
-    MatchElement(Tag),
+    MatchElement(SavedTag),
     /// `{pattern}` at the start.
-    MatchRoot(Tag),
+    MatchRoot(SavedTag),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct NbtPath {
@@ -157,6 +157,53 @@ fn with_elements<R>(tag: &mut Tag, f: impl FnOnce(&mut Vec<Tag>, ElementKind) ->
     }
 }
 
+/// The targets actually visited by one saved-data edit. A write can
+/// invalidate a filter, even a filter that just created its own parent.
+pub struct SavedWrites {
+    /// The original storage after creating missing parents, before the
+    /// terminal operation. A new pattern can already contain other fields.
+    pub before: SavedTag,
+    path: Vec<SavedStep>,
+    used: bool,
+    /// Each installed value and whether it consumed the first copy.
+    pub assignments: Vec<(Vec<SavedStep>, bool)>,
+    /// Merge and insertion targets as they were just before the edit.
+    pub targets: Vec<Vec<SavedStep>>,
+}
+
+impl SavedWrites {
+    pub fn new(before: SavedTag) -> Self {
+        Self {
+            before,
+            path: Vec::new(),
+            used: false,
+            assignments: Vec::new(),
+            targets: Vec::new(),
+        }
+    }
+
+    fn enter(&mut self, node: &Node, index: Option<usize>, child: &Tag, created: bool) {
+        self.path.extend(NbtPath::selected_step(node, index));
+        if created {
+            let initial = match node {
+                Node::MatchChild(_, pattern) | Node::MatchElement(pattern) => pattern.copied(),
+                _ => SavedTag::from_value(horizon_core::nbt::clone_tag(child)),
+            };
+            self.before.create_at(&self.path, initial);
+        }
+    }
+
+    fn supply(&mut self, node: &Node, index: Option<usize>, installed: bool) {
+        // NbtPath.set reuses the first copy once, then copies that copy.
+        // Even a comparison that decides not to replace consumes a copy.
+        if installed {
+            self.assignments
+                .push((NbtPath::selected(&self.path, node, index), !self.used));
+        }
+        self.used = true;
+    }
+}
+
 impl NbtPath {
     /// `NbtPathArgument.parse` from the start of `text`; returns the path and
     /// the bytes consumed (it stops at a space).
@@ -230,26 +277,28 @@ impl NbtPath {
 
     // ---- reading --------------------------------------------------------
 
-    fn step<'a>(node: &Node, parent: &'a Tag, out: &mut Vec<&'a Tag>) {
+    fn step<'a>(node: &Node, parent: &'a Tag, mut emit: impl FnMut(&'a Tag, Option<usize>)) {
         match node {
             Node::Child(name) => {
                 if let Tag::Compound(c) = parent
                     && let Some(t) = get_child(c, name)
                 {
-                    out.push(t);
+                    emit(t, None);
                 }
             }
             Node::MatchChild(name, pattern) => {
                 if let Tag::Compound(c) = parent
                     && let Some(t) = get_child(c, name)
-                    && compare_nbt(pattern, Some(t))
+                    && compare_nbt(pattern.value(), Some(t))
                 {
-                    out.push(t);
+                    emit(t, None);
                 }
             }
             Node::AllElements => {
                 if let Tag::List(l) = parent {
-                    out.extend(l.iter());
+                    for (i, value) in l.iter().enumerate() {
+                        emit(value, Some(i));
+                    }
                 }
             }
             Node::Index(i) => {
@@ -261,22 +310,61 @@ impl NbtPath {
                         i64::from(*i)
                     };
                     if (0..n).contains(&idx) {
-                        out.push(&l[idx as usize]);
+                        emit(&l[idx as usize], Some(idx as usize));
                     }
                 }
             }
             Node::MatchElement(pattern) => {
                 if let Tag::List(l) = parent {
-                    out.extend(l.iter().filter(|t| compare_nbt(pattern, Some(t))));
+                    for (i, value) in l.iter().enumerate() {
+                        if compare_nbt(pattern.value(), Some(value)) {
+                            emit(value, Some(i));
+                        }
+                    }
                 }
             }
             Node::MatchRoot(pattern) => {
-                if matches!(parent, Tag::Compound(_)) && compare_nbt(pattern, Some(parent)) {
-                    out.push(parent);
+                if matches!(parent, Tag::Compound(_)) && compare_nbt(pattern.value(), Some(parent))
+                {
+                    emit(parent, None);
                 }
             }
         }
     }
+    /// The concrete fields and list indices traversed by a saved-data
+    /// selection. Numeric array elements carry no compound order.
+    pub fn saved_paths(&self, root: &Tag) -> Vec<Vec<SavedStep>> {
+        Self::positions(&self.nodes, root)
+    }
+
+    fn selected_step(node: &Node, index: Option<usize>) -> Option<SavedStep> {
+        match (index, node) {
+            (Some(i), _) => Some(SavedStep::Index(i)),
+            (_, Node::Child(name) | Node::MatchChild(name, _)) => Some(SavedStep::Field(key(name))),
+            _ => None,
+        }
+    }
+
+    fn selected(path: &[SavedStep], node: &Node, index: Option<usize>) -> Vec<SavedStep> {
+        let mut selected = path.to_vec();
+        selected.extend(Self::selected_step(node, index));
+        selected
+    }
+
+    fn positions(nodes: &[Node], root: &Tag) -> Vec<Vec<SavedStep>> {
+        let mut current = vec![(root, Vec::new())];
+        for node in nodes {
+            let mut next = Vec::new();
+            for (parent, path) in current {
+                Self::step(node, parent, |value, index| {
+                    next.push((value, Self::selected(&path, node, index)));
+                });
+            }
+            current = next;
+        }
+        current.into_iter().map(|(_, path)| path).collect()
+    }
+
     /// Array tags read as lists of their elements.
     fn read_steps(&self, root: &Tag) -> Result<Vec<Tag>, PathError> {
         let mut current: Vec<Tag> = vec![root.clone()];
@@ -296,9 +384,7 @@ impl NbtPath {
                 } else {
                     parent
                 };
-                let mut out = Vec::new();
-                Self::step(node, p, &mut out);
-                next.extend(out.into_iter().cloned());
+                Self::step(node, p, |value, _| next.push(value.clone()));
             }
             if next.is_empty() {
                 return Err(self.not_found(i));
@@ -323,9 +409,18 @@ impl NbtPath {
         &self,
         root: &mut Tag,
         create: bool,
-        f: &mut dyn FnMut(&mut Tag),
+        writes: Option<&mut SavedWrites>,
+        f: &mut dyn FnMut(&mut Tag, Option<&mut SavedWrites>),
     ) -> Result<(), PathError> {
-        self.descend(0, self.nodes.len().saturating_sub(1), root, create, None, f)
+        self.descend(
+            0,
+            self.nodes.len().saturating_sub(1),
+            root,
+            create,
+            None,
+            writes,
+            f,
+        )
     }
     /// Walk `nodes[from..to]` from `tag`, calling `f` on every tag reached.
     fn descend(
@@ -335,10 +430,11 @@ impl NbtPath {
         tag: &mut Tag,
         create: bool,
         last_value: Option<&dyn Fn() -> Tag>,
-        f: &mut dyn FnMut(&mut Tag),
+        mut writes: Option<&mut SavedWrites>,
+        f: &mut dyn FnMut(&mut Tag, Option<&mut SavedWrites>),
     ) -> Result<(), PathError> {
         if from >= to {
-            f(tag);
+            f(tag, writes);
             return Ok(());
         }
         let node = &self.nodes[from];
@@ -354,12 +450,29 @@ impl NbtPath {
         };
         let mut found = false;
         let mut error = None;
-        let mut visit = |child: &mut Tag| {
+        let mut visit = |child: &mut Tag, index: Option<usize>, created: bool| {
             found = true;
-            if error.is_none()
-                && let Err(e) = self.descend(from + 1, to, child, create, last_value, f)
+            if error.is_some() {
+                return;
+            }
+            if let Some(record) = writes.as_deref_mut() {
+                record.enter(node, index, child, created);
+            }
+            error = self
+                .descend(
+                    from + 1,
+                    to,
+                    child,
+                    create,
+                    last_value,
+                    writes.as_deref_mut(),
+                    f,
+                )
+                .err();
+            if let Some(record) = writes.as_deref_mut()
+                && !matches!(node, Node::MatchRoot(_))
             {
-                error = Some(e);
+                record.path.pop();
             }
         };
         step_mut(
@@ -386,10 +499,40 @@ impl NbtPath {
         new_value: &dyn Fn() -> Tag,
         f: &mut dyn FnMut(&mut Tag),
     ) -> Result<(), PathError> {
-        self.descend(0, self.nodes.len(), root, true, Some(new_value), f)
+        self.get_or_create_tracked(root, new_value, None, f)
+    }
+    pub fn get_or_create_tracked(
+        &self,
+        root: &mut Tag,
+        new_value: &dyn Fn() -> Tag,
+        writes: Option<&mut SavedWrites>,
+        f: &mut dyn FnMut(&mut Tag),
+    ) -> Result<(), PathError> {
+        self.descend(
+            0,
+            self.nodes.len(),
+            root,
+            true,
+            Some(new_value),
+            writes,
+            &mut |tag, writes| {
+                if let Some(record) = writes {
+                    record.targets.push(record.path.clone());
+                }
+                f(tag);
+            },
+        )
     }
     /// `set`: returns how many tags changed.
     pub fn set(&self, root: &mut Tag, value: &Tag) -> Result<usize, PathError> {
+        self.set_tracked(root, value, None)
+    }
+    pub fn set_tracked(
+        &self,
+        root: &mut Tag,
+        value: &Tag,
+        writes: Option<&mut SavedWrites>,
+    ) -> Result<usize, PathError> {
         if too_deep(value, self.nodes.len()) {
             return Err(PathError::new("arguments.nbtpath.too_deep", vec![], 0));
         }
@@ -397,8 +540,16 @@ impl NbtPath {
             return Ok(0);
         };
         let mut changed = 0;
-        self.visit_parents(root, true, &mut |parent| {
-            changed += set_tag(last, parent, value);
+        self.visit_parents(root, true, writes, &mut |parent, mut record| {
+            changed += set_tag(last, parent, value, |index, installed| {
+                if let Some(record) = record.as_deref_mut() {
+                    record.supply(
+                        last,
+                        index,
+                        installed && matches!(value, Tag::Compound(_) | Tag::List(_)),
+                    );
+                }
+            });
         })?;
         Ok(changed)
     }
@@ -408,7 +559,7 @@ impl NbtPath {
             return 0;
         };
         let mut removed = 0;
-        let _ = self.visit_parents(root, false, &mut |parent| {
+        let _ = self.visit_parents(root, false, None, &mut |parent, _| {
             removed += remove_tag(last, parent);
         });
         removed
@@ -419,6 +570,15 @@ impl NbtPath {
         index: i32,
         root: &mut Tag,
         values: &[Tag],
+    ) -> Result<usize, CollectionError> {
+        self.insert_tracked(index, root, values, None)
+    }
+    pub fn insert_tracked(
+        &self,
+        index: i32,
+        root: &mut Tag,
+        values: &[Tag],
+        writes: Option<&mut SavedWrites>,
     ) -> Result<usize, CollectionError> {
         for v in values {
             if too_deep(v, self.nodes.len()) {
@@ -431,7 +591,7 @@ impl NbtPath {
         }
         let mut modified = 0;
         let mut error: Option<CollectionError> = None;
-        self.get_or_create(root, &|| Tag::List(Vec::new()), &mut |target| {
+        self.get_or_create_tracked(root, &|| Tag::List(Vec::new()), writes, &mut |target| {
             if error.is_some() {
                 return;
             }
@@ -502,18 +662,19 @@ fn step_mut(
     node: &Node,
     parent: &mut Tag,
     create: Option<&dyn Fn() -> Tag>,
-    out: &mut dyn FnMut(&mut Tag),
+    out: &mut dyn FnMut(&mut Tag, Option<usize>, bool),
 ) {
     match node {
         Node::Child(name) => {
             if let Tag::Compound(c) = parent {
                 let k = key(name);
-                if !c.contains_key(&k) {
+                let created = !c.contains_key(&k);
+                if created {
                     let Some(make) = create else { return };
                     c.insert(k.clone(), make());
                 }
                 if let Some(t) = c.get_mut(&k) {
-                    out(t);
+                    out(t, None, created);
                 }
             }
         }
@@ -524,14 +685,14 @@ fn step_mut(
                     if create.is_none() {
                         return;
                     }
-                    c.insert(k.clone(), pattern.clone());
+                    c.insert(k.clone(), pattern.value().clone());
                     if let Some(t) = c.get_mut(&k) {
-                        out(t);
+                        out(t, None, true);
                     }
                 } else if let Some(t) = c.get_mut(&k)
-                    && compare_nbt(pattern, Some(t))
+                    && compare_nbt(pattern.value(), Some(t))
                 {
-                    out(t);
+                    out(t, None, false);
                 }
             }
         }
@@ -543,12 +704,12 @@ fn step_mut(
                         let value = make();
                         if kind.accepts(&value) {
                             list.push(value);
-                            out(&mut list[0]);
+                            out(&mut list[0], Some(0), true);
                         }
                     }
                 } else {
-                    for t in list.iter_mut() {
-                        out(t);
+                    for (i, t) in list.iter_mut().enumerate() {
+                        out(t, Some(i), false);
                     }
                 }
             });
@@ -562,40 +723,45 @@ fn step_mut(
                     i64::from(*i)
                 };
                 if (0..n).contains(&idx) {
-                    out(&mut list[idx as usize]);
+                    out(&mut list[idx as usize], Some(idx as usize), false);
                 }
             });
         }
         Node::MatchElement(pattern) => {
             if let Tag::List(list) = parent {
                 let mut any = false;
-                for t in list.iter_mut() {
-                    if compare_nbt(pattern, Some(t)) {
+                for (i, t) in list.iter_mut().enumerate() {
+                    if compare_nbt(pattern.value(), Some(t)) {
                         any = true;
-                        out(t);
+                        out(t, Some(i), false);
                     }
                 }
                 if !any && create.is_some() {
-                    list.push(pattern.clone());
-                    if let Some(t) = list.last_mut() {
-                        out(t);
-                    }
+                    let i = list.len();
+                    list.push(pattern.value().clone());
+                    out(&mut list[i], Some(i), true);
                 }
             }
         }
         Node::MatchRoot(pattern) => {
-            if matches!(parent, Tag::Compound(_)) && compare_nbt(pattern, Some(parent)) {
-                out(parent);
+            if matches!(parent, Tag::Compound(_)) && compare_nbt(pattern.value(), Some(parent)) {
+                out(parent, None, false);
             }
         }
     }
 }
 /// Element setters follow `NbtPathArgument.AllElementsNode.setTag` and
 /// `NbtPathArgument.IndexedElementNode.setTag`; object nodes replace their children.
-fn set_tag(node: &Node, parent: &mut Tag, value: &Tag) -> usize {
+fn set_tag(
+    node: &Node,
+    parent: &mut Tag,
+    value: &Tag,
+    mut supply: impl FnMut(Option<usize>, bool),
+) -> usize {
     match node {
         Node::Child(name) => {
             if let Tag::Compound(c) = parent {
+                supply(None, true);
                 let prev = c.insert(key(name), value.clone());
                 return usize::from(prev.as_ref() != Some(value));
             }
@@ -604,9 +770,13 @@ fn set_tag(node: &Node, parent: &mut Tag, value: &Tag) -> usize {
         Node::MatchChild(name, pattern) => {
             if let Tag::Compound(c) = parent {
                 let k = key(name);
-                if compare_nbt(pattern, c.get(&k)) && c.get(&k) != Some(value) {
-                    c.insert(k, value.clone());
-                    return 1;
+                if compare_nbt(pattern.value(), c.get(&k)) {
+                    let changed = c.get(&k) != Some(value);
+                    supply(None, changed);
+                    if changed {
+                        c.insert(k, value.clone());
+                        return 1;
+                    }
                 }
             }
             0
@@ -614,6 +784,7 @@ fn set_tag(node: &Node, parent: &mut Tag, value: &Tag) -> usize {
         Node::AllElements => with_elements(parent, |list, kind| {
             let len = list.len();
             if len == 0 {
+                supply(Some(0), kind.accepts(value));
                 if kind.accepts(value) {
                     list.push(value.clone());
                 }
@@ -622,12 +793,16 @@ fn set_tag(node: &Node, parent: &mut Tag, value: &Tag) -> usize {
             }
             // Compare the original tags, before numeric conversion.
             let changed = list.iter().filter(|t| *t != value).count();
+            supply(Some(0), changed != 0 && kind.accepts(value));
             if changed == 0 {
                 return 0;
             }
             list.clear();
             if !kind.accepts(value) {
                 return 0;
+            }
+            for i in 1..len {
+                supply(Some(i), true);
             }
             list.resize(len, value.clone());
             changed
@@ -640,25 +815,33 @@ fn set_tag(node: &Node, parent: &mut Tag, value: &Tag) -> usize {
             } else {
                 i64::from(*i)
             };
-            if (0..n).contains(&idx) && list[idx as usize] != *value && kind.accepts(value) {
-                list[idx as usize] = value.clone();
-                1
-            } else {
-                0
+            if !(0..n).contains(&idx) {
+                return 0;
             }
+            let i = idx as usize;
+            let changed = list[i] != *value && kind.accepts(value);
+            supply(Some(i), changed);
+            if changed {
+                list[i] = value.clone();
+            }
+            usize::from(changed)
         })
         .unwrap_or(0),
         Node::MatchElement(pattern) => {
             let Tag::List(list) = parent else { return 0 };
             if list.is_empty() {
+                supply(Some(0), true);
                 list.push(value.clone());
                 return 1;
             }
             let mut changed = 0;
-            for t in list.iter_mut() {
-                if compare_nbt(pattern, Some(t)) && t != value {
-                    *t = value.clone();
-                    changed += 1;
+            for (i, t) in list.iter_mut().enumerate() {
+                if compare_nbt(pattern.value(), Some(t)) {
+                    supply(Some(i), t != value);
+                    if t != value {
+                        *t = value.clone();
+                        changed += 1;
+                    }
                 }
             }
             changed
@@ -676,7 +859,7 @@ fn remove_tag(node: &Node, parent: &mut Tag) -> usize {
         Node::MatchChild(name, pattern) => match parent {
             Tag::Compound(c) => {
                 let k = key(name);
-                if compare_nbt(pattern, c.get(&k)) {
+                if compare_nbt(pattern.value(), c.get(&k)) {
                     usize::from(c.remove(&k).is_some())
                 } else {
                     0
@@ -708,7 +891,7 @@ fn remove_tag(node: &Node, parent: &mut Tag) -> usize {
         Node::MatchElement(pattern) => match parent {
             Tag::List(l) => {
                 let before = l.len();
-                l.retain(|t| !compare_nbt(pattern, Some(t)));
+                l.retain(|t| !compare_nbt(pattern.value(), Some(t)));
                 before - l.len()
             }
             _ => 0,
@@ -833,7 +1016,7 @@ fn read_quoted(text: &str, i: usize) -> Result<(String, usize), PathError> {
         text.len(),
     ))
 }
-fn parse_compound(text: &str, i: usize) -> Result<(Tag, usize), PathError> {
+fn parse_compound(text: &str, i: usize) -> Result<(SavedTag, usize), PathError> {
     // Find the balanced end of the braces, then parse the SNBT inside.
     let b = text.as_bytes();
     let mut depth = 0;
@@ -850,8 +1033,9 @@ fn parse_compound(text: &str, i: usize) -> Result<(Tag, usize), PathError> {
             None if c == b'}' || c == b']' => {
                 depth -= 1;
                 if depth == 0 {
-                    let (tag, _) = parse_snbt(&text[i..=j])
-                        .map_err(|e| PathError::new("argument.nbt.invalid", vec![e], i))?;
+                    let (tag, _) = parse_saved_snbt(&text[i..=j]).map_err(|e| {
+                        PathError::new("argument.nbt.invalid", vec![e.to_string()], i)
+                    })?;
                     return Ok((tag, j + 1));
                 }
             }
@@ -920,7 +1104,7 @@ mod tests {
     }
 
     fn tag(s: &str) -> Tag {
-        parse_snbt(s).unwrap().0
+        horizon_core::nbt::parse_snbt(s).unwrap().0
     }
     fn path(s: &str) -> NbtPath {
         NbtPath::parse(s).unwrap_or_else(|e| panic!("{s}: {e:?}"))

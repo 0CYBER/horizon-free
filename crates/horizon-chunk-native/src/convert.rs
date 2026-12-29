@@ -1044,10 +1044,21 @@ impl<'a> Output<'a> {
                 let mut writer = RegionWriter::create(folder.path(root, region))?;
                 for &pos in positions {
                     let tag = load(pos)?.export(context);
-                    writer.write(
-                        pos,
-                        &ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved())?,
-                    )?;
+                    let record = if folder == Folder::Entities {
+                        let mut bytes = Vec::new();
+                        horizon_client_lib::entity_nbt::write_entity_chunk_into(
+                            &tag,
+                            Limits::saved(),
+                            &mut bytes,
+                        )
+                        .map_err(|err| {
+                            io::Error::new(io::ErrorKind::InvalidData, err.to_string())
+                        })?;
+                        ChunkRecord::from_bytes(&bytes, Compression::Zlib, 0)?
+                    } else {
+                        ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved())?
+                    };
+                    writer.write(pos, &record)?;
                     progress(1);
                 }
                 writer.finish()?;

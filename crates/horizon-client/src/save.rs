@@ -3213,7 +3213,11 @@ fn write_region_batch(
     let timestamp = (cache.lock().ok())
         .and_then(|cache| cache.second)
         .unwrap_or(timestamp);
-    let compressed = compress_records(records, timestamp);
+    let compressed = if folder == "entities" {
+        compression_pool::compress_entity_records(records, timestamp)
+    } else {
+        compress_records(records, timestamp)
+    };
     let mut by_region: BTreeMap<(i32, i32), Vec<(ChunkPos, Option<ChunkRecord>)>> = BTreeMap::new();
     // Files one of whose records does not encode.
     let mut spoiled = HashSet::new();
@@ -5754,19 +5758,40 @@ pub fn try_read_dat_with_bytes(path: &Path) -> std::result::Result<(Vec<u8>, Tag
     Ok((bytes, tag))
 }
 
+fn dat_payload(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    match Compression::Gzip.decode(bytes, Limits::saved().max_bytes) {
+        Ok(raw) => std::borrow::Cow::Owned(raw),
+        Err(_) => std::borrow::Cow::Borrowed(bytes),
+    }
+}
+
 fn decode_dat_bytes(bytes: &[u8]) -> std::result::Result<Tag, DatIssue> {
-    let inflated;
-    let raw: &[u8] = match Compression::Gzip.decode(bytes, Limits::saved().max_bytes) {
-        Ok(raw) => {
-            inflated = raw;
-            &inflated
-        }
-        Err(_) => bytes,
-    };
-    crate::recipe_book::read_saved(raw)
+    crate::recipe_book::read_saved(&dat_payload(bytes))
         .map(|(named, _)| named.tag)
         .map_err(|e| DatIssue::Unreadable(e.to_string()))
 }
+
+/// Command storage is ordinary named NBT, including the same saved-data
+/// upgrade policy. Record duplicates and UTF-16 names during the first read.
+pub(crate) fn read_storage_dat(path: &Path) -> Option<nbt::SavedTag> {
+    let limits = Limits::saved();
+    let bytes = read_dat_bytes(path, limits.max_stored_bytes()).ok()?;
+    let (tag, _) = nbt::read_saved_tag(&dat_payload(&bytes), limits).ok()?;
+    if number(tag.value().get("DataVersion")).unwrap_or(1343) >= i64::from(WORLD_DATA_VERSION) {
+        return Some(tag);
+    }
+    let mut upgraded = nbt::clone_tag(tag.value());
+    upgrade_saved_dat(path, &mut upgraded);
+    Some(tag.edited(upgraded))
+}
+
+pub(crate) fn write_storage_dat(path: &Path, tag: &nbt::SavedTag) -> Result<()> {
+    let mut bytes = Vec::new();
+    tag.write(Limits::saved(), &mut bytes)
+        .map_err(|e| e.to_string())?;
+    write_dat_bytes(path, &bytes, false)
+}
+
 /// `PlayerDataStorage.load`: a player file (`players/data/<uuid>.dat`), brought to the current
 /// version by `DataFixTypes.PLAYER.updateToCurrentVersion` as it is read. A world 26.3 has opened
 /// keeps the file of a player who hasn't joined since an older version in that version's format;
@@ -5795,12 +5820,15 @@ pub fn upgrade_player_tag(tag: &mut Tag) {
 /// doesn't fix (Horizon's own) read as they are.
 pub fn read_saved_dat(path: &Path) -> Option<Tag> {
     let mut tag = read_dat(path)?;
+    upgrade_saved_dat(path, &mut tag);
+    Some(tag)
+}
+fn upgrade_saved_dat(path: &Path, tag: &mut Tag) {
     if let Some(ty) = saved_data_type_of(path) {
-        upgrade_tag(&mut tag, 1343, "saved data", |t| {
+        upgrade_tag(tag, 1343, "saved data", |t| {
             horizon_world::datafix::update_saved_data(ty, t)
         });
     }
-    Some(tag)
 }
 /// The saved data type of `path`, from its name below a `data` folder in it.
 /// Every `data` folder is tried, so a namespace itself named `data`

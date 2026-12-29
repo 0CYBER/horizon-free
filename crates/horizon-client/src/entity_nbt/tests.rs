@@ -1,3 +1,5 @@
+mod record_order;
+
 use crate::mobs::Species;
 
 /// `ItemEntity.readAdditionalSaveData` reads `Age` and `PickupDelay` with

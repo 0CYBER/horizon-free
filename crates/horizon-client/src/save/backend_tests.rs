@@ -1722,7 +1722,11 @@ fn a_records_bytes_are_its_tag() {
         let record = Record::Chunk(Arc::new(chunk), Arc::new(encoding), None);
         let tag = record.tag().unwrap();
         let limits = Limits::saved();
-        let bytes = |limits| record.with_bytes(limits, |bytes| Ok(bytes.to_vec()));
+        let bytes = |limits| {
+            record.with_bytes(limits, crate::save::Folder::Region, |bytes| {
+                Ok(bytes.to_vec())
+            })
+        };
         let written = bytes(limits).unwrap().unwrap();
         assert_eq!(nbt::read_named(&written, limits).unwrap().0, *tag);
         let whole = nbt::write_named(&tag, limits).unwrap();

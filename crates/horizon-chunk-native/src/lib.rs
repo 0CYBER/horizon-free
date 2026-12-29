@@ -8,7 +8,7 @@ mod structure_frontier;
 
 use horizon_chunk_codec::{
     ChunkCodec, Codec, DeltaCodec, DurableLoad, PreparedSave, SavePlan, SaveRecord, TableResolver,
-    encode_tag, is_native_record, read_tag, read_tag_with_delta,
+    encode_entity_tag, encode_tag, is_native_record, read_tag, read_tag_with_delta,
 };
 use horizon_chunk_store::{
     KIND_CHUNK, KIND_ENTITIES, KIND_PART, KIND_POI, Key, RecordStore, Write,
@@ -108,6 +108,7 @@ struct WorldHealth {
 enum Planned<'a> {
     Chunk(SavePlan<'a>),
     Tag(&'a NamedTag),
+    Entities(&'a NamedTag),
     Delete,
 }
 
@@ -122,6 +123,7 @@ impl Planned<'_> {
         Ok(match self {
             Self::Chunk(plan) => Staged::Chunk(plan.encode()?),
             Self::Tag(tag) => Staged::Tag(encode_tag(tag, Codec::default())?),
+            Self::Entities(tag) => Staged::Tag(encode_entity_tag(tag, Codec::default())?),
             Self::Delete => Staged::Delete,
         })
     }
@@ -261,6 +263,7 @@ impl NativeBackend {
                             }
                             Planned::Chunk(tracker.plan(chunk, *blending, context)?)
                         }
+                        BackendRecord::Tag(tag) if kind == KIND_ENTITIES => Planned::Entities(tag),
                         BackendRecord::Tag(tag) => {
                             if kind == KIND_CHUNK {
                                 check_tag_position(tag, position.0, position.1).map_err(|err| {

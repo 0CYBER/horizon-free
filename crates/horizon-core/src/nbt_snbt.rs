@@ -1,5 +1,5 @@
 //! `SnbtGrammar`/`TagParser` over NbtOps, shared by commands and persistent codecs.
-use super::{Compound, JavaString, Tag};
+use super::{Compound, JavaString, ReadOrder, SavedOrder, SavedTag, Tag};
 use std::borrow::Cow;
 
 /// A grammar failure, with an input-relative cursor and its completion suppliers.
@@ -77,7 +77,14 @@ impl Input<'_> {
 
 /// `TagParser.parseAsArgument`: one value, preserving a byte cursor for UTF-8.
 pub fn parse_snbt_argument(text: &str) -> Result<(Tag, usize), SnbtError> {
-    Parser::new(Input::Utf8(text)).parse()
+    Parser::new(Input::Utf8(text)).parse(&mut ())
+}
+
+/// The same command argument, retaining insertion order for command storage.
+pub fn parse_saved_snbt(text: &str) -> Result<(SavedTag, usize), SnbtError> {
+    let mut order = SavedOrder::default();
+    let (value, used) = Parser::new(Input::Utf8(text)).parse(&mut order)?;
+    Ok((SavedTag { value, order }, used))
 }
 
 /// Read one complete SNBT value (`TagParser.parseFully`), including scalar and array roots.
@@ -85,7 +92,7 @@ pub fn parse_snbt_argument(text: &str) -> Result<(Tag, usize), SnbtError> {
 /// its first non-whitespace byte. The parser accepts up to 512 nested containers or calls.
 pub fn parse_snbt_fully(text: &str) -> Result<Tag, SnbtError> {
     let mut parser = Parser::new(Input::Utf8(text));
-    let (tag, _) = parser.parse()?;
+    let (tag, _) = parser.parse(&mut ())?;
     parser.skip();
     if parser.peek().is_some() {
         return Err(parser.error("argument.nbt.trailing"));
@@ -95,7 +102,7 @@ pub fn parse_snbt_fully(text: &str) -> Result<Tag, SnbtError> {
 
 /// One value in a Java string; its cursor counts UTF-16 code units.
 pub fn parse_snbt_utf16(text: &[u16]) -> Result<(Tag, usize), SnbtError> {
-    Parser::new(Input::Utf16(text)).parse()
+    Parser::new(Input::Utf16(text)).parse(&mut ())
 }
 
 /// One value and its byte count, with a printable error for non-command callers.
@@ -107,7 +114,7 @@ pub fn parse_snbt(text: &str) -> Result<(Tag, usize), String> {
 pub fn snbt_suggestions(text: &str) -> (usize, Vec<String>) {
     let mut parser = Parser::new(Input::Utf8(text));
     parser.collect_suggestions = true;
-    match parser.value() {
+    match parser.value(&mut ()) {
         Ok(_) if parser.cursor > parser.suggestion_cursor => {
             parser.suggestions.clear();
             parser.suggestion_cursor = parser.cursor;
@@ -164,8 +171,8 @@ impl<'a> Parser<'a> {
             suggestions: Vec::new(),
         }
     }
-    fn parse(&mut self) -> Result<(Tag, usize), SnbtError> {
-        let value = self.value().map_err(|error| {
+    fn parse<O: ReadOrder>(&mut self, order: &mut O) -> Result<(Tag, usize), SnbtError> {
+        let value = self.value(order).map_err(|error| {
             // Grammar.parseForCommands uses the first error at the furthest cursor,
             // including failures from alternatives or optional terms that backtracked.
             // The nesting refusal is not a grammar error: it aborts the parse as is.
@@ -350,45 +357,59 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-    fn value(&mut self) -> Result<Tag, SnbtError> {
+    fn value<O: ReadOrder>(&mut self, order: &mut O) -> Result<Tag, SnbtError> {
         // 512 recursive calls can exceed a mod's stack before the depth check.
         // A completed value can in turn finish any number of its parents.
+        // One history per unfinished parent. For plain tags O is (), so
+        // this stack never allocates. Only siblings reuse a parent's table.
+        let mut histories = Vec::<O>::new();
         'read: loop {
             let Some(mut value) = self.start_value()? else {
+                histories.push(O::default());
                 continue;
             };
+            let mut child = O::default();
             while let Some(parent) = self.parents.pop() {
+                let mut history = histories.pop().expect("history for each parent");
                 value = match parent {
                     Parent::Compound(mut entries, key) => {
                         if key.0.is_empty() {
                             return Err(self.error("snbt.parser.empty_key"));
                         }
+                        history.field_read(&key, child);
                         entries.insert(key, value);
                         if !self.finished(b'}')? {
                             let key = self.entry_key()?;
                             self.parents.push(Parent::Compound(entries, key));
+                            histories.push(history);
                             continue 'read;
                         }
                         Tag::Compound(entries)
                     }
                     Parent::List(mut elements) => {
+                        history.element_read(elements.len(), child);
                         elements.push(value);
                         if !self.finished(b']')? {
                             self.parents.push(Parent::List(elements));
+                            histories.push(history);
                             continue 'read;
                         }
                         Tag::List(elements)
                     }
                     Parent::Call(name, mut args) => {
+                        // Builtins produce scalars or arrays, discarding argument histories.
                         args.push(value);
                         if !self.finished(b')')? {
                             self.parents.push(Parent::Call(name, args));
+                            histories.push(history);
                             continue 'read;
                         }
                         self.builtin(&name, &args)?
                     }
                 };
+                child = history;
             }
+            *order = child;
             return Ok(value);
         }
     }

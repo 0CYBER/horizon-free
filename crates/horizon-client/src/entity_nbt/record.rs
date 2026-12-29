@@ -1,0 +1,300 @@
+//! `EntityStorage.storeEntities` creates a fresh output for each entity.
+//! The live writers have already decided which values survive. Replay their
+//! field order on borrowed entries, including after loading an old compound.
+use super::{Compound, JavaString, Tag, get_map, with_key_scratch};
+use horizon_core::{
+    java_hash_map::{JavaHashMap, JavaKey},
+    nbt::{self, Limits, NamedTag, WriteOrder},
+    random::java_string_hash,
+};
+use std::cmp::Ordering;
+
+/// Java String compares the original UTF-16 units, including unpaired surrogates.
+#[derive(PartialEq, Eq)]
+struct Key<'a>(&'a JavaString);
+
+impl JavaKey for Key<'_> {
+    fn java_hash(&self) -> i32 {
+        let JavaString(units) = self.0;
+        java_string_hash(units.iter().copied())
+    }
+
+    fn comparable_compare(&self, other: &Self) -> Option<Ordering> {
+        Some(self.0.cmp(other.0))
+    }
+
+    fn tie_break(&self, other: &Self) -> Ordering {
+        self.0.cmp(other.0)
+    }
+}
+
+struct Output<'a> {
+    values: &'a Compound,
+    record: JavaHashMap<Key<'a>, &'a Tag>,
+}
+
+impl Output<'_> {
+    fn fields(&mut self, names: &str) {
+        let values = self.values;
+        for name in names.split_ascii_whitespace() {
+            if let Some((key, value)) = with_key_scratch(name, |k| values.get_key_value(k)) {
+                self.record.put(Key(key), value);
+            }
+        }
+    }
+
+    /// `Entity.saveAsPassenger` and `Entity.saveWithoutId`.
+    fn entity(&mut self) {
+        let id = match get_map(self.values, "id") {
+            Some(Tag::String(id)) => id.to_string_lossy(),
+            _ => String::new(),
+        };
+        self.fields("id Pos Motion Rotation fall_distance Fire Air OnGround Invulnerable PortalCooldown invulnerable_time UUID CustomName CustomNameVisible Silent NoGravity Glowing TicksFrozen HasVisualFire Tags data");
+        self.additional(id.strip_prefix("minecraft:").unwrap_or(&id));
+        self.fields("Passengers");
+    }
+
+    /// `LivingEntity.addAdditionalSaveData`.
+    fn living(&mut self) {
+        self.fields("Health HurtTime DeathTime AbsorptionAmount current_impulse_context_reset_grace_time current_explosion_impact_pos attributes active_effects FallFlying sleeping_pos Brain last_hurt_by_player last_hurt_by_player_memory_time last_hurt_by_mob ticks_since_last_hurt_by_mob equipment locator_bar_icon");
+    }
+
+    /// `Mob.addAdditionalSaveData`, then the animal or monster subclass.
+    fn mob(&mut self, id: &str) {
+        self.living();
+        self.fields("CanPickUpLoot PersistenceRequired drop_chances leash home_radius home_pos LeftHanded DeathLootTable DeathLootTableSeed NoAI");
+        // AgeableMob, Animal, TamableAnimal. Some subclasses share field
+        // names but write them at a different point (notably Fox.Sitting).
+        if id == "tadpole" {
+            // AbstractFish writes this before Tadpole's Age and AgeLocked.
+            self.fields("FromBucket");
+        }
+        self.fields("Age ForcedAge AgeLocked InLove LoveCause");
+        match id {
+            "wolf" | "cat" | "parrot" | "nautilus" | "zombie_nautilus" => {
+                self.fields("Owner Sitting")
+            }
+            "horse" | "donkey" | "mule" | "llama" | "trader_llama" | "skeleton_horse"
+            | "zombie_horse" | "camel" | "camel_husk" => {
+                self.fields("EatingHaystack Bred Temper Tame Owner ChestedHorse Items");
+            }
+            "zombie" | "zombie_villager" | "drowned" | "husk" | "frostbite"
+            | "zombified_piglin" => {
+                self.fields("IsBaby CanBreakDoors DrownedConversionTime InWaterTime FrostbiteConversionTime FreezingTime");
+            }
+            "pillager" | "vindicator" | "ravager" | "evoker" | "illusioner" | "witch" => {
+                self.fields("patrol_target PatrolLeader Patrolling Wave CanJoinRaid RaidId");
+            }
+            "villager" | "wandering_trader" => self.fields("Offers Inventory"),
+            "piglin" | "piglin_brute" | "hoglin" => {
+                self.fields("IsImmuneToZombification TimeInOverworld");
+            }
+            "cod" | "salmon" | "tropical_fish" | "pufferfish" => self.fields("FromBucket"),
+            _ => {}
+        }
+        self.fields(match id {
+            "cow" | "frog" => "variant sound_variant",
+            "pig" => "variant sound_variant item_based_steering",
+            "strider" => "item_based_steering",
+            "zombie_nautilus" => "variant",
+            "mooshroom" => "variant sound_variant Type stew_effects",
+            "chicken" => "IsChickenJockey EggLayTime variant sound_variant",
+            "sheep" => "Sheared Color",
+            "rabbit" => "RabbitType MoreCarrotTicks",
+            "cat" => "variant sound_variant CollarColor",
+            "wolf" => "CollarColor variant anger_end_time angry_at sound_variant",
+            "ocelot" => "Trusting",
+            "fox" => "Trusted Sleeping Type Sitting Crouching",
+            "panda" => "MainGene HiddenGene",
+            "goat" => "IsScreamingGoat HasLeftHorn HasRightHorn",
+            "horse" | "parrot" | "tropical_fish" => "Variant",
+            "llama" => "Variant Strength",
+            "trader_llama" => "Variant Strength DespawnDelay",
+            "skeleton_horse" => "SkeletonTrap SkeletonTrapTime",
+            "camel" | "camel_husk" => "LastPoseTick",
+            "bat" => "BatFlags",
+            "turtle" => "home_pos has_egg",
+            "armadillo" => "state scute_time",
+            "bee" => "hive_pos flower_pos HasNectar HasStung TicksSincePollination CannotEnterHiveTicks CropsGrownSincePollination anger_end_time angry_at",
+            "axolotl" => "Variant FromBucket",
+            "dolphin" => "GotFish Moistness",
+            "salmon" => "type",
+            "pufferfish" => "PuffState",
+            "allay" => "Inventory listener DuplicationCooldown",
+            "villager" => "VillagerData VillagerDataFinalized FoodLevel Gossips Xp LastRestock LastGossipDecay RestocksToday",
+            "wandering_trader" => "DespawnDelay wander_target",
+            "zombie_villager" => "VillagerData VillagerDataFinalized Offers Gossips ConversionTime ConversionPlayer Xp",
+            "piglin" => "IsBaby CannotHunt Inventory",
+            "hoglin" => "CannotBeHunted",
+            "zoglin" => "IsBaby",
+            "skeleton" => "StrayConversionTime FreezingTime",
+            "bogged" => "sheared",
+            "creeper" => "powered Fuse ExplosionRadius ignited",
+            "slime" | "magma_cube" => "Size wasOnGround",
+            "sulfur_cube" => "Size wasOnGround pickup_timer from_bucket fuse",
+            "endermite" => "Lifetime",
+            "glow_squid" => "DarkTicksRemaining",
+            "ghast" => "ExplosionPower",
+            "happy_ghast" => "still_timeout",
+            "iron_golem" => "PlayerCreated anger_end_time angry_at",
+            "snow_golem" => "Pumpkin",
+            "copper_golem" => "next_weather_age weather_state",
+            "enderman" => "carriedBlockState anger_end_time angry_at",
+            "zombified_piglin" | "polar_bear" => "anger_end_time angry_at",
+            "pillager" => "Inventory",
+            "vindicator" => "Johnny",
+            "ravager" => "AttackTick StunTick RoarTick",
+            "evoker" | "illusioner" => "SpellTicks",
+            "vex" => "bound_pos life_ticks owner",
+            "phantom" => "anchor_pos size",
+            "shulker" => "AttachFace Peek Color",
+            "warden" => "anger listener",
+            "wither" => "Invul",
+            "ender_dragon" => "DragonPhase DragonDeathTime sitting_damage_received",
+            _ => "",
+        });
+    }
+
+    /// `Entity.addAdditionalSaveData`: the class, not the incoming key set,
+    /// determines which fields this writer owns.
+    fn additional(&mut self, id: &str) {
+        match id {
+            "armor_stand" => {
+                self.living();
+                self.fields("Invisible Small ShowArms DisabledSlots NoBasePlate Marker Pose");
+            }
+            "mannequin" => {
+                self.living();
+                self.fields("profile hidden_layers main_hand pose immovable description hide_description");
+            }
+            "item" => self.fields("Health Age PickupDelay Thrower Owner Item"),
+            "experience_orb" => self.fields("Health Age Value Count"),
+            "item_frame" | "glow_item_frame" => {
+                self.fields("block_pos Item ItemRotation ItemDropChance Facing Invisible Fixed");
+            }
+            "painting" => self.fields("facing block_pos variant"),
+            "cushion" => self.fields("block_pos color"),
+            "tnt" => self.fields("fuse block_state explosion_power owner"),
+            "evoker_fangs" => self.fields("Warmup Owner"),
+            "falling_block" => self.fields("BlockState Time DropItem HurtEntities FallHurtAmount FallHurtMax TileEntityData CancelDrop"),
+            "ominous_item_spawner" => self.fields("item spawn_item_after_ticks"),
+            "end_crystal" => self.fields("beam_target ShowBottom"),
+            "area_effect_cloud" => self.fields("Age Duration WaitTime ReapplicationDelay DurationOnUse RadiusOnUse RadiusPerTick Radius custom_particle Owner potion_contents potion_duration_scale"),
+            "interaction" => self.fields("width height attack interaction response"),
+            "item_display" | "text_display" | "block_display" => {
+                self.fields("transformation billboard interpolation_duration teleport_duration view_range shadow_radius shadow_strength width height glow_color_override brightness");
+                self.fields(match id {
+                    "item_display" => "item item_display",
+                    "text_display" => "text line_width background text_opacity shadow see_through default_background alignment",
+                    _ => "block_state",
+                });
+            }
+            id if id.ends_with("_boat") || id.ends_with("_raft") => {
+                self.fields("leash LootTable LootTableSeed Items");
+            }
+            id if id == "minecart" || id.ends_with("_minecart") => {
+                self.fields("DisplayState DisplayOffset FlippedRotation HasTicked");
+                self.fields(match id {
+                    "tnt_minecart" => "fuse explosion_power explosion_speed_factor",
+                    "chest_minecart" | "hopper_minecart" => "LootTable LootTableSeed Items Enabled",
+                    "furnace_minecart" => "PushX PushZ Fuel",
+                    "command_block_minecart" => "Command SuccessCount TrackOutput LastOutput UpdateLastExecution LastExecution",
+                    "spawner_minecart" => "Delay MinSpawnDelay MaxSpawnDelay SpawnCount MaxNearbyEntities RequiredPlayerRange SpawnRange SpawnData SpawnPotentials",
+                    _ => "",
+                });
+            }
+            "arrow" | "spectral_arrow" | "trident" | "firework_rocket" | "shulker_bullet"
+            | "llama_spit" | "fireball" | "small_fireball" | "dragon_fireball" | "wither_skull"
+            | "wind_charge" | "breeze_wind_charge" | "snowball" | "ice_ball" | "egg" | "ender_pearl"
+            | "experience_bottle" | "splash_potion" | "lingering_potion" | "fishing_bobber" => {
+                self.fields("Owner LeftOwner HasBeenShot can_break");
+                self.fields(match id {
+                    "arrow" | "spectral_arrow" | "trident" => "life inBlockState shake inGround pickup damage crit PierceLevel SoundEvent item weapon Duration DealtDamage",
+                    "firework_rocket" => "Life LifeTime FireworksItem ShotAtAngle",
+                    "shulker_bullet" => "Target Dir Steps TXD TYD TZD",
+                    _ => "acceleration_power Item ExplosionPower dangerous",
+                });
+            }
+            "marker" | "leash_knot" => {}
+            "eye_of_ender" => self.fields("Item"),
+            _ => self.mob(id),
+        }
+    }
+}
+
+enum Order {
+    Chunk,
+    Entity,
+    Attribute,
+    Fields(&'static str),
+    List(&'static Order),
+}
+
+impl WriteOrder for Order {
+    fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
+        let mut out = Output {
+            values,
+            record: JavaHashMap::default(),
+        };
+        match self {
+            Self::Chunk => out.fields("DataVersion Entities Position"),
+            Self::Entity => out.entity(),
+            Self::Attribute => out.fields("id base modifiers"),
+            Self::Fields(names) => out.fields(names),
+            // A malformed list field containing a compound instead.
+            Self::List(_) => return values.iter().collect(),
+        }
+        // Keep unknown, modded and Horizon-only fields. A put for a field
+        // already encountered does not move it within the Java map.
+        if out.record.len() != values.len() {
+            for (name, value) in values {
+                out.record.put(Key(name), value);
+            }
+        }
+        out.record
+            .entries()
+            .map(|(key, &value)| (key.0, value))
+            .collect()
+    }
+
+    fn field(&self, name: &JavaString) -> Option<&dyn WriteOrder> {
+        let is = |s: &str| name.0.len() == s.len() && name.0.iter().copied().eq(s.encode_utf16());
+        match self {
+            Self::Chunk if is("Entities") => Some(&Self::List(&Self::Entity)),
+            Self::Entity if is("Passengers") => Some(&Self::List(&Self::Entity)),
+            // AttributeInstance.Packed and AttributeModifier codecs.
+            Self::Entity if is("attributes") => Some(&Self::List(&Self::Attribute)),
+            Self::Attribute if is("modifiers") => {
+                Some(&Self::List(&Self::Fields("id amount operation")))
+            }
+            // ItemBasedSteering.save, VillagerData, VibrationSystem.Data and
+            // Transformation. Translation and right_rotation share a bucket.
+            Self::Entity if is("item_based_steering") => {
+                Some(&Self::Fields("boosting boost_time boost_time_total"))
+            }
+            Self::Entity if is("VillagerData") => Some(&Self::Fields("type profession level")),
+            Self::Entity if is("listener") => Some(&Self::Fields("event selector event_delay")),
+            Self::Entity if is("transformation") => Some(&Self::Fields(
+                "translation left_rotation scale right_rotation",
+            )),
+            _ => None,
+        }
+    }
+
+    fn element(&self, _: usize) -> Option<&dyn WriteOrder> {
+        match self {
+            Self::List(item) => Some(*item),
+            _ => None,
+        }
+    }
+}
+
+/// Encode an entity-region record. Restrict this traversal to the entity
+/// folder so that arbitrary NBT with similar-looking keys is unaffected.
+pub fn write_entity_chunk_into(
+    root: &NamedTag,
+    limits: Limits,
+    out: &mut Vec<u8>,
+) -> Result<(), nbt::Error> {
+    nbt::write_named_ordered_into(root, limits, out, &Order::Chunk)
+}

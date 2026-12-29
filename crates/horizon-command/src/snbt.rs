@@ -1,12 +1,20 @@
 //! Command errors, completions and packrat integration for the shared SNBT parser.
 use super::packrat::{Reason, State, Sugg};
 use super::{CmdResult, CommandError, Reader, SuggestionsBuilder};
-use horizon_core::nbt::{Compound, Tag, parse_snbt_argument, snbt_suggestions};
+use horizon_core::nbt::{
+    Compound, SavedTag, SnbtError, Tag, parse_saved_snbt, parse_snbt_argument, snbt_suggestions,
+};
 
 /// `TagParser.parseAsArgument`, adapting the canonical parser's relative cursor.
 pub fn parse_tag_argument(reader: &mut Reader) -> CmdResult<Tag> {
+    read_argument(reader, parse_snbt_argument)
+}
+fn read_argument<T>(
+    reader: &mut Reader,
+    parse: impl FnOnce(&str) -> Result<(T, usize), SnbtError>,
+) -> CmdResult<T> {
     let start = reader.cursor;
-    match parse_snbt_argument(reader.remaining()) {
+    match parse(reader.remaining()) {
         Ok((tag, used)) => {
             reader.cursor += used;
             Ok(tag)
@@ -35,8 +43,18 @@ pub fn parse_compound_argument(reader: &mut Reader) -> CmdResult<Compound> {
 }
 /// `TagParser.parseFully`.
 pub fn parse_fully(text: &str) -> CmdResult<Tag> {
+    parse_full(text, parse_snbt_argument)
+}
+/// The same argument and error contract for a storage command.
+pub fn parse_saved_fully(text: &str) -> CmdResult<SavedTag> {
+    parse_full(text, parse_saved_snbt)
+}
+fn parse_full<T>(
+    text: &str,
+    parse: impl FnOnce(&str) -> Result<(T, usize), SnbtError>,
+) -> CmdResult<T> {
     let mut reader = Reader::new(text);
-    let tag = parse_tag_argument(&mut reader)?;
+    let tag = read_argument(&mut reader, parse)?;
     reader.skip_whitespace();
     if reader.can_read() {
         return Err(CommandError::tr_at("argument.nbt.trailing", &[], &reader));

@@ -1,7 +1,7 @@
 //! `CommandStorage`: named compounds for `/data ... storage <id>`, kept per
 //! namespace in `data/<namespace>/command_storage.dat`.
-use crate::save;
-use horizon_core::nbt::{Compound, Tag};
+use crate::{nbt_path::NbtPath, save};
+use horizon_core::nbt::{Compound, JavaString, SavedOrder, SavedTag, Tag};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -10,7 +10,7 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommandStorage {
     /// namespace -> path -> contents.
-    namespaces: BTreeMap<String, BTreeMap<String, Tag>>,
+    namespaces: BTreeMap<String, SavedTag>,
     dirty: bool,
 }
 /// One change to the command storage ([`CommandStorage::diff`]).
@@ -25,6 +25,26 @@ pub enum StorageOp {
     /// What is stored under `id` is `contents` now (an empty compound: nothing).
     Whole { id: String, contents: Tag },
 }
+/// The accompanying order changes of a region's storage edits. A change to
+/// traversal can be observable even when no field changed its value.
+#[derive(Clone, Debug, Default)]
+pub struct StorageOrders(Vec<(String, SavedOrder, SavedOrder)>);
+
+impl StorageOrders {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn apply(&self, storage: &mut CommandStorage) {
+        for (ns, before, after) in &self.0 {
+            if let Some(contents) = storage.namespaces.get_mut(ns) {
+                contents.apply_order_change(before, after);
+                storage.dirty = true;
+            }
+        }
+    }
+}
+
 fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
 }
@@ -42,17 +62,17 @@ impl CommandStorage {
         };
         for dir in dirs.flatten() {
             let namespace = dir.file_name().to_string_lossy().into_owned();
-            let Some(data) =
-                save::read_saved_dat(&file(root, &namespace)).and_then(|t| t.get("data").cloned())
+            let Some(contents) = save::read_storage_dat(&file(root, &namespace))
+                .and_then(|mut root| root.remove(&"data".into()))
+                .and_then(|mut data| data.remove(&"contents".into()))
             else {
                 continue;
             };
-            if let Some(Tag::Compound(contents)) = data.get("contents") {
-                let map = contents
-                    .iter()
-                    .map(|(k, v)| (k.to_string_lossy(), v.clone()))
-                    .collect();
-                s.namespaces.insert(namespace, map);
+            if matches!(contents.value(), Tag::Compound(_)) {
+                // CommandStorage.Container decodes each CompoundTag.CODEC
+                // through RegistryOps, then uses new HashMap<>(storage).
+                s.namespaces
+                    .insert(namespace, contents.copy_children().shallow_copy());
             }
         }
         s
@@ -63,42 +83,70 @@ impl CommandStorage {
         }
         self.dirty = false;
         for (namespace, map) in &self.namespaces {
-            let contents: Compound = map
-                .iter()
-                .map(|(k, v)| (k.as_str().into(), v.clone()))
-                .collect();
-            if let Err(e) = save::write_dat(
-                &file(root, namespace),
-                Tag::compound([
-                    (
-                        "data",
-                        Tag::compound([("contents", Tag::Compound(contents))]),
-                    ),
-                    ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
-                ]),
-            ) {
+            // The unbounded map encoder builds fresh contents. Each value
+            // also goes through CompoundTag.copy and RegistryOps conversion.
+            let contents = map.copied().copy_children();
+            let saved = SavedTag::compound([
+                ("data", SavedTag::compound([("contents", contents)])),
+                (
+                    "DataVersion",
+                    SavedTag::from_value(Tag::Int(horizon_world::WORLD_DATA_VERSION)),
+                ),
+            ]);
+            if let Err(e) = save::write_storage_dat(&file(root, namespace), &saved) {
                 log::warn!("command storage {namespace} was not written: {e}");
+                self.dirty = true;
             }
         }
     }
     /// `get`: an empty compound when unset.
     pub fn get(&self, id: &str) -> Tag {
+        self.get_saved(id).into_value()
+    }
+    pub fn get_saved(&self, id: &str) -> SavedTag {
         let (ns, path) = split_id(id);
         self.namespaces
             .get(ns)
-            .and_then(|m| m.get(path))
-            .cloned()
-            .unwrap_or_else(|| Tag::Compound(Compound::new()))
+            .and_then(|m| m.get(&path.into()))
+            .unwrap_or_default()
+    }
+    /// The styled command result at this storage path, in the selected table's order.
+    pub fn pretty(
+        &self,
+        id: &str,
+        selection: Option<&NbtPath>,
+        value: &Tag,
+    ) -> Option<crate::text::Text> {
+        Some(crate::snbt::pretty_saved(value, self.order(id, selection)?))
+    }
+
+    fn order(&self, id: &str, selection: Option<&NbtPath>) -> Option<&SavedOrder> {
+        let (ns, path) = split_id(id);
+        let map = self.namespaces.get(ns)?;
+        let order = map.order().child(&path.into());
+        match selection {
+            None => Some(order),
+            Some(selection) => {
+                let paths = selection.saved_paths(map.value().get(path)?);
+                let [path] = paths.as_slice() else {
+                    return None;
+                };
+                Some(order.at(path))
+            }
+        }
     }
     /// `set`: empty contents remove the entry.
     pub fn set(&mut self, id: &str, contents: Tag) {
+        let next = self.get_saved(id).edited(contents);
+        self.set_saved(id, next);
+    }
+    pub fn set_saved(&mut self, id: &str, contents: SavedTag) {
         let (ns, path) = split_id(id);
-        let empty = matches!(&contents, Tag::Compound(c) if c.is_empty());
         let map = self.namespaces.entry(ns.to_owned()).or_default();
-        if empty {
-            map.remove(path);
+        if matches!(contents.value(), Tag::Compound(c) if c.is_empty()) {
+            map.remove(&path.into());
         } else {
-            map.insert(path.to_owned(), contents);
+            map.put(path.into(), contents);
         }
         self.dirty = true;
     }
@@ -109,9 +157,46 @@ impl CommandStorage {
     /// marked for saving.
     pub fn set_unsaved(&mut self, id: &str, contents: Tag) {
         let (ns, path) = split_id(id);
-        if let Some(stored) = self.namespaces.get_mut(ns).and_then(|m| m.get_mut(path)) {
-            *stored = contents;
+        let name = JavaString::from(path);
+        if let Some(namespace) = self.namespaces.get_mut(ns)
+            && let Some(previous) = namespace.get(&name)
+        {
+            namespace.put(name, previous.edited(contents));
         }
+    }
+    pub fn set_unmarked(&mut self, id: &str, contents: SavedTag) {
+        let (ns, path) = split_id(id);
+        if let Some(namespace) = self.namespaces.get_mut(ns)
+            && namespace.value().get(path).is_some()
+        {
+            namespace.put(path.into(), contents);
+        }
+    }
+    fn paths(&self, ns: &str) -> Option<&Compound> {
+        match self.namespaces.get(ns)?.value() {
+            Tag::Compound(fields) => Some(fields),
+            _ => None,
+        }
+    }
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        self.same_contents(other)
+            && self
+                .namespaces
+                .iter()
+                .all(|(ns, tag)| tag.order().same_history(other.namespaces[ns].order()))
+    }
+    pub fn order_changes(&self, now: &Self) -> StorageOrders {
+        let mut batch = StorageOrders::default();
+        for (ns, tag) in &now.namespaces {
+            let before = self
+                .namespaces
+                .get(ns)
+                .map_or_else(SavedOrder::default, |map| map.order().clone());
+            if !before.same_history(tag.order()) {
+                batch.0.push((ns.clone(), before, tag.order().clone()));
+            }
+        }
+        batch
     }
     /// Whether the stored compounds are the same (whatever waits to be saved).
     pub fn same_contents(&self, other: &Self) -> bool {
@@ -132,15 +217,19 @@ impl CommandStorage {
             .collect();
         for ns in spaces {
             let (was, is) = (
-                self.namespaces.get(ns).unwrap_or(&empty),
-                now.namespaces.get(ns).unwrap_or(&empty),
+                self.paths(ns).unwrap_or(&empty),
+                now.paths(ns).unwrap_or(&empty),
             );
-            let paths: std::collections::BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+            let paths: std::collections::BTreeSet<&JavaString> =
+                was.keys().chain(is.keys()).collect();
             for path in paths {
                 let (a, b) = (was.get(path), is.get(path));
                 if a == b {
                     continue;
                 }
+                // An opaque path is unreachable by a resource identifier.
+                // Keep it on disk without aliasing it to a valid UTF-8 path.
+                let Ok(path) = path.to_string() else { continue };
                 let id = format!("{ns}:{path}");
                 // Nothing stored is an empty compound: a storage made or emptied is a change of each key too.
                 let nothing = Tag::Compound(Compound::new());
@@ -192,7 +281,14 @@ impl CommandStorage {
     pub fn keys(&self) -> Vec<String> {
         self.namespaces
             .iter()
-            .flat_map(|(ns, m)| m.keys().map(move |k| format!("{ns}:{k}")))
+            .flat_map(|(ns, m)| {
+                let Tag::Compound(fields) = m.value() else {
+                    unreachable!()
+                };
+                fields
+                    .keys()
+                    .filter_map(move |k| Some(format!("{ns}:{}", k.to_string().ok()?)))
+            })
             .collect()
     }
 }
@@ -220,6 +316,165 @@ mod tests {
         s.set("x", Tag::Compound(Compound::new()));
         assert_eq!(s.keys(), vec!["my:pack/y"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regional_order_only_edits_keep_concurrent_changes_to_other_paths() {
+        let saved = |text| horizon_core::nbt::parse_saved_snbt(text).unwrap().0;
+        let mut initial = CommandStorage::default();
+        initial.set_saved("x", saved("{q:1,a:2,n:[{q:3,a:4}]}"));
+        let mut region = initial.clone();
+        region.set_saved("x", saved("{a:2,q:1,n:[{a:4,q:3}]}"));
+        assert!(initial.same_contents(&region));
+        assert!(initial.diff(&region).is_empty());
+        assert!(!initial.same_snapshot(&region));
+        let patch = initial.order_changes(&region);
+        let mut global = initial.clone();
+        global.set_saved("other", saved("{q:5,a:6}"));
+        let mut concurrent = global.get_saved("x");
+        concurrent.put("b".into(), saved("{q:7,a:8}"));
+        global.set_saved("x", concurrent);
+        patch.apply(&mut global);
+        let pretty = |storage: &CommandStorage, id: &str| {
+            storage.pretty(id, None, &storage.get(id)).unwrap().plain()
+        };
+        assert_eq!(
+            pretty(&global, "x"),
+            "{a: 2, q: 1, b: {q: 7, a: 8}, n: [{a: 4, q: 3}]}"
+        );
+        assert_eq!(pretty(&global, "other"), "{q: 5, a: 6}");
+        assert_eq!(pretty(&initial, "x"), "{q: 1, a: 2, n: [{q: 3, a: 4}]}");
+    }
+
+    #[test]
+    fn regional_resize_is_visible_at_the_next_insertion() {
+        let saved = |text| horizon_core::nbt::parse_saved_snbt(text).unwrap().0;
+        let mut base = CommandStorage::default();
+        base.set_saved("x", saved("{q:1}"));
+        let mut region = base.clone();
+        let mut grown = saved("{q:1,a:2,z:3,aa:4,x:5,p:6,v:7,m:8,n:9,c:10,e:11,f:12,j:13}");
+        for key in ["a", "z", "aa", "x", "p", "v", "m", "n", "c", "e", "f", "j"] {
+            grown.remove(&key.into());
+        }
+        region.set_saved("x", grown);
+        assert!(base.diff(&region).is_empty());
+        base.order_changes(&region).apply(&mut base);
+        base.set("x", parse_snbt("{q:1,a:2}").unwrap().0);
+        // Only the larger table separates q from a.
+        assert_eq!(
+            base.pretty("x", None, &base.get("x")).unwrap().plain(),
+            "{a: 2, q: 1}"
+        );
+    }
+
+    #[test]
+    fn command_storage_disk_bytes_and_reopens_match_registry_codec_copies() {
+        use horizon_core::nbt::Limits;
+        use horizon_world::compression::Compression;
+        // Sixteen different strings with one String.hashCode. In 26.4.1
+        // CommandStorage.Container.CODEC under RegistryOps, NbtIo.write
+        // and the subsequent decode visit different tree bin sequences.
+        let key = |i: i32| {
+            (0..4)
+                .map(|bit| if i & (1 << bit) == 0 { "Aa" } else { "BB" })
+                .collect::<String>()
+        };
+        let tag = SavedTag::compound((0..16).map(|i| {
+            (
+                JavaString::from(key(i).as_str()),
+                SavedTag::from_value(Tag::Int(i)),
+            )
+        }));
+        let mut region = CommandStorage::default();
+        for path in ["q", "a", "b"] {
+            region.set_saved(path, tag.clone());
+        }
+        let mut storage = CommandStorage::default();
+        let delta = storage.order_changes(&region);
+        for op in storage.diff(&region) {
+            storage.apply(&op);
+        }
+        delta.apply(&mut storage);
+        assert!(storage.same_snapshot(&region));
+        let dir = tempfile::tempdir().unwrap();
+        let first = [1, 0, 8, 2, 6, 14, 10, 3, 11, 7, 15, 13, 4, 12, 5, 9];
+        let reopened = [12, 6, 1, 0, 8, 2, 4, 14, 10, 3, 11, 7, 15, 13, 5, 9];
+        let payload = |order: [i32; 16]| {
+            let mut out = Vec::new();
+            for index in order {
+                out.extend([3, 0, 8]);
+                out.extend(key(index).bytes());
+                out.extend(index.to_be_bytes());
+            }
+            out.push(0);
+            out
+        };
+        for order in [first, reopened] {
+            storage.save(dir.path());
+            let saved = std::fs::read(file(dir.path(), "minecraft")).unwrap();
+            let raw = Compression::Gzip
+                .decode(&saved, Limits::saved().max_bytes)
+                .unwrap();
+            let mut expected = b"\x0a\0\0\x0a\0\x04data\x0a\0\x08contents".to_vec();
+            for path in b"qab" {
+                expected.extend([10, 0, 1, *path]);
+                expected.extend(payload(order));
+            }
+            expected.extend(b"\0\0\x03\0\x0bDataVersion");
+            expected.extend(horizon_world::WORLD_DATA_VERSION.to_be_bytes());
+            expected.push(0);
+            assert_eq!(raw, expected);
+            storage = CommandStorage::load(dir.path());
+            let value = storage.get_saved("q");
+            let mut bytes = Vec::new();
+            value.write(Limits::saved(), &mut bytes).unwrap();
+            assert_eq!(&bytes[3..], payload(reopened));
+            storage.set_saved("q", value);
+        }
+    }
+
+    #[test]
+    fn plain_path_edits_retain_siblings_and_opaque_keys_across_a_gzip_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut storage = CommandStorage::default();
+        let value =
+            horizon_core::nbt::parse_saved_snbt(r#"{q:1,a:2,x:[{q:3,a:4,"\uD800":5,"\uFFFD":6}]}"#)
+                .unwrap()
+                .0;
+        storage.set_saved("test:x", value);
+        let mut edited = storage.get("test:x");
+        *edited.get_mut("q").unwrap() = Tag::Int(7);
+        storage.set("test:x", edited.clone());
+        storage.save(dir.path());
+        let mut reopened = CommandStorage::load(dir.path());
+        assert_eq!(reopened.get("test:x"), edited);
+        assert!(
+            reopened
+                .pretty("test:x", None, &edited)
+                .unwrap()
+                .plain()
+                .starts_with("{q: 7, a: 2, ")
+        );
+        let Tag::Compound(fields) = &mut edited else {
+            panic!()
+        };
+        fields.remove(&"q".into());
+        reopened.set("test:x", edited);
+        let mut edited = reopened.get("test:x");
+        let Tag::Compound(fields) = &mut edited else {
+            panic!()
+        };
+        fields.insert("q".into(), Tag::Int(7));
+        reopened.set("test:x", edited.clone());
+        reopened.save(dir.path());
+        let last = CommandStorage::load(dir.path());
+        assert_eq!(last.get("test:x"), edited);
+        assert!(
+            last.pretty("test:x", None, &edited)
+                .unwrap()
+                .plain()
+                .starts_with("{a: 2, q: 7, ")
+        );
     }
 
     #[test]

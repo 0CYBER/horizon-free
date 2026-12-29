@@ -244,6 +244,29 @@ fn repeated_saves_keep_revised_block_entity_nbt() {
 }
 
 #[test]
+fn only_entity_frames_write_entity_fields_in_java_order() {
+    let tag = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([(
+            "Entities",
+            Tag::List(vec![Tag::compound([
+                ("id", Tag::String("minecraft:pig".into())),
+                ("Rotation", Tag::List(vec![])),
+            ])]),
+        )]),
+    };
+    let frame = encode_entity_tag(&tag, Codec::None).unwrap();
+    let expected = b"\x0a\0\0\x09\0\x08Entities\x0a\0\0\0\x01\
+        \x08\0\x02id\0\x0dminecraft:pig\
+        \x09\0\x08Rotation\0\0\0\0\0\0\0";
+    assert_eq!(&checked_frame(&frame).unwrap()[1..], expected);
+    let generic = encode_tag(&tag, Codec::None).unwrap();
+    assert_ne!(frame, generic);
+    assert_eq!(read_tag(&frame).unwrap(), tag);
+    assert_eq!(read_tag(&generic).unwrap(), tag);
+}
+
+#[test]
 fn proto_nbt_round_trips() {
     let ctx = context();
     let tag = save::encode_proto(

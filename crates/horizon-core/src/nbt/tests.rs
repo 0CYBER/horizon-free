@@ -542,6 +542,57 @@ fn append_writers_enforce_fresh_limits_and_roll_back_partial_writes() {
 }
 
 #[test]
+fn ordered_writes_keep_mixed_list_wrappers_and_roll_back_at_limits() {
+    struct Reverse;
+    impl WriteOrder for Reverse {
+        fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
+            values.iter().rev().collect()
+        }
+        fn field(&self, _: &JavaString) -> Option<&dyn WriteOrder> {
+            None
+        }
+        fn element(&self, _: usize) -> Option<&dyn WriteOrder> {
+            Some(self)
+        }
+    }
+
+    let root = NamedTag {
+        name: "".into(),
+        tag: Tag::List(vec![
+            Tag::Byte(1),
+            Tag::compound([("a", Tag::Byte(1)), ("b", Tag::Byte(2))]),
+        ]),
+    };
+    let expected = b"\x09\0\0\x0a\0\0\0\x02\x01\0\0\x01\0\x01\0\x01b\x02\x01\0\x01a\x01\0";
+    let limits = Limits {
+        max_bytes: expected.len(),
+        max_nodes: 6,
+        max_depth: 2,
+    };
+    let mut out = vec![42];
+    for limited in [
+        Limits {
+            max_bytes: expected.len() - 1,
+            ..limits
+        },
+        Limits {
+            max_nodes: 5,
+            ..limits
+        },
+        Limits {
+            max_depth: 1,
+            ..limits
+        },
+    ] {
+        assert!(write_named_ordered_into(&root, limited, &mut out, &Reverse).is_err());
+        assert_eq!(out, [42]);
+    }
+    write_named_ordered_into(&root, limits, &mut out, &Reverse).unwrap();
+    assert_eq!(&out[1..], expected);
+    assert_eq!(read_named(&out[1..], limits).unwrap().0, root);
+}
+
+#[test]
 fn snbt_parses_typed_values() {
     let text = "{a:1b,b:[I;1,2],c:'x y',d:[{e:2.5f}],f:true,g:id}";
     let (tag, used) = parse_snbt(&format!("{text}rest")).unwrap();

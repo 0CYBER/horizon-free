@@ -1,6 +1,6 @@
 use super::super::data::DataRef;
 use crate::game::Game;
-use horizon_client::{nbt_path::NbtPath, text::Text};
+use horizon_client::{command_storage::CommandStorage, nbt_path::NbtPath, text::Text};
 use horizon_core::nbt::Tag;
 use horizon_gameplay::commands::{
     data::DataHost,
@@ -30,6 +30,12 @@ impl CommandHost for DataTarget<'_, '_> {
 }
 
 impl DataHost for DataTarget<'_, '_> {
+    fn storage_target(&mut self) -> Option<(&mut CommandStorage, &str)> {
+        let DataRef::Storage(id) = &self.target else {
+            return None;
+        };
+        Some((&mut self.game.score.storage, id))
+    }
     fn data_of(&mut self) -> R<Tag> {
         Game::data_of(self.game, &self.target)
     }

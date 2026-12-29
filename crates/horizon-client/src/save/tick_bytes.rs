@@ -1,7 +1,7 @@
 //! A chunk record's NBT bytes with its scheduled ticks written straight to them: a freshly generated
 //! chunk has some hundred, and a compound for each took longer to build, write and free than the
 //! rest of the record's tree.
-use super::{Lists, NamedTag, Record, SavedTick, fluid_name, string};
+use super::{Folder, Lists, NamedTag, Record, SavedTick, fluid_name, string};
 use horizon_core::nbt::{self, Limits};
 use horizon_world::region::RETAINED_DECODE_BYTES;
 use std::{cell::Cell, io};
@@ -19,12 +19,13 @@ impl Record {
     pub(super) fn with_bytes<T>(
         &self,
         limits: Limits,
+        folder: Folder,
         then: impl FnOnce(&[u8]) -> io::Result<T>,
     ) -> io::Result<Option<T>> {
         let [mut ticks, mut bytes] = BUFFERS.take();
         ticks.clear();
         bytes.clear();
-        let written = self.write_bytes(limits, &mut ticks, &mut bytes)?;
+        let written = self.write_bytes(limits, folder, &mut ticks, &mut bytes)?;
         let result = written.then(|| then(&bytes)).transpose();
         BUFFERS.set([ticks, bytes].map(|buffer| {
             if buffer.capacity() > RETAINED_DECODE_BYTES {
@@ -39,6 +40,7 @@ impl Record {
     fn write_bytes(
         &self,
         limits: Limits,
+        folder: Folder,
         ticks: &mut Vec<u8>,
         bytes: &mut Vec<u8>,
     ) -> io::Result<bool> {
@@ -63,7 +65,12 @@ impl Record {
             max_nodes: limits.max_nodes.saturating_sub(nodes),
             ..limits
         };
-        nbt::write_named_into(&tag, limits, bytes).map_err(invalid)?;
+        if folder == Folder::Entities {
+            crate::entity_nbt::write_entity_chunk_into(&tag, limits, bytes)
+        } else {
+            nbt::write_named_into(&tag, limits, bytes)
+        }
+        .map_err(invalid)?;
         if !ticks.is_empty() {
             let end = bytes.pop();
             debug_assert_eq!(end, Some(0), "the root compound's end");
