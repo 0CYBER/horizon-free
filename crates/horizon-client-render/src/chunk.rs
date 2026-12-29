@@ -1190,6 +1190,7 @@ pub struct Chunk {
     /// The entity record read with this column. A speculative read belongs
     /// only to its result until the streamer accepts it.
     pub entity_read: EntityRead,
+    entity_data: horizon_client_core::entity_data::EntityData,
     /// Entities read from a save (vanilla entity NBT), spawned on arrival.
     pub entities: Vec<horizon_core::nbt::Tag>,
     /// Structure starts reaching into this chunk (`structures.References`):
@@ -1208,6 +1209,12 @@ pub struct Chunk {
     pub dynamic_pending: bool,
 }
 impl Chunk {
+    pub fn set_entity_data(&mut self, data: horizon_client_core::entity_data::EntityData) {
+        self.entity_data = data;
+    }
+    pub fn take_entity_data(&mut self) -> horizon_client_core::entity_data::EntityData {
+        std::mem::take(&mut self.entity_data)
+    }
     /// Sets the block entities of a save snapshot with the store revision of
     /// each (`BlockEntities::revision`), in the same order. A revision says
     /// the copy is the one the store had then; `None` says nothing. Take
@@ -1321,6 +1328,7 @@ impl Chunk {
             generated: false,
             generated_entities: 0,
             entity_read: EntityRead::Ready,
+            entity_data: Default::default(),
             block_entities: Vec::new(),
             block_entity_revisions: Vec::new(),
             block_names: Vec::new(),

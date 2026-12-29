@@ -25,6 +25,7 @@ struct Pretty {
     depth: usize,
     piston: Option<PistonPart>,
     order: Option<SavedOrder>,
+    entity_data: Option<SavedOrder>,
 }
 fn is_numeric(t: &Tag) -> bool {
     matches!(
@@ -191,6 +192,7 @@ impl Pretty {
                 None => self
                     .order
                     .as_ref()
+                    .filter(|o| !o.is_empty())
                     .map_or_else(|| java_hash_order(c), |o| o.entries(c)),
             };
             for (i, (k, v)) in entries.into_iter().enumerate() {
@@ -212,7 +214,11 @@ impl Pretty {
                     (Some(PistonPart::State), "properties") => Some(PistonPart::Properties),
                     _ => None,
                 };
-                let order = self.order.as_ref().map(|o| o.child(k).clone());
+                let order = if self.depth == 0 && key == "data" && self.entity_data.is_some() {
+                    self.entity_data.clone()
+                } else {
+                    self.order.as_ref().map(|o| o.child(k).clone())
+                };
                 self.sub_with(v, true, child, order);
                 if i + 1 < n {
                     self.lit(",", None);
@@ -569,12 +575,22 @@ pub fn pretty(tag: &Tag) -> Text {
     pretty_indented(tag, "")
 }
 pub fn pretty_indented(tag: &Tag, indentation: &str) -> Text {
-    pretty_with(tag, indentation, None)
+    pretty_with(tag, indentation, None, None)
 }
 pub fn pretty_saved(tag: &Tag, order: &SavedOrder) -> Text {
-    pretty_with(tag, "", Some(order.clone()))
+    pretty_with(tag, "", Some(order.clone()), None)
 }
-fn pretty_with(tag: &Tag, indentation: &str, order: Option<SavedOrder>) -> Text {
+/// Only the opaque `data` subtree has a recorded table. The other fields
+/// retain Entity.saveWithoutId and the individual entity writers' order.
+pub fn pretty_entity(tag: &Tag, data: &SavedOrder) -> Text {
+    pretty_with(tag, "", None, Some(data.clone()))
+}
+fn pretty_with(
+    tag: &Tag,
+    indentation: &str,
+    order: Option<SavedOrder>,
+    entity_data: Option<SavedOrder>,
+) -> Text {
     let mut p = Pretty {
         indentation: indentation.to_owned(),
         result: Text::empty(),
@@ -582,6 +598,7 @@ fn pretty_with(tag: &Tag, indentation: &str, order: Option<SavedOrder>) -> Text 
         depth: 0,
         piston: None,
         order,
+        entity_data,
     };
     p.visit(tag);
     p.result
@@ -595,6 +612,7 @@ pub fn pretty_piston(tag: &Tag, part: PistonPart) -> Text {
         depth: 0,
         piston: Some(part),
         order: None,
+        entity_data: None,
     };
     p.visit(tag);
     p.result
@@ -607,6 +625,22 @@ mod tests {
 
     fn rt(s: &str) -> String {
         to_snbt(&parse_snbt(s).unwrap().0)
+    }
+    #[test]
+    fn only_the_entity_payload_uses_its_recorded_collision_order() {
+        let custom = horizon_core::nbt::parse_saved_snbt("{q:1,a:2}").unwrap().0;
+        let entity =
+            parse_snbt("{DeathTime:0s,Pos:[1d,2d,3d],Brain:{},Motion:[0d,0d,0d],data:{a:2,q:1}}")
+                .unwrap()
+                .0;
+        let rendered = pretty_entity(&entity, custom.order()).plain();
+        assert!(rendered.contains("data: {q: 1, a: 2}"));
+        assert!(rendered.find("Pos:").unwrap() < rendered.find("DeathTime:").unwrap());
+        assert!(rendered.find("Motion:").unwrap() < rendered.find("Brain:").unwrap());
+        assert_eq!(
+            pretty_saved(&entity, &SavedOrder::default()).plain(),
+            pretty(&entity).plain()
+        );
     }
     #[test]
     fn live_piston_writer_order_does_not_change_default_pretty() {

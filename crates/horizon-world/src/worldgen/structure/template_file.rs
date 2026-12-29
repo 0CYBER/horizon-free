@@ -58,6 +58,15 @@ impl TemplateFile {
         Self::checked(nbt::write_named(tag, Limits::templates()).map_err(invalid)?)
     }
 
+    /// Retain the supplied traversal when saving a captured template. The
+    /// file must pass the same size and expansion checks as any other save.
+    pub fn save_ordered(tag: &NamedTag, order: &dyn nbt::WriteOrder) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        nbt::write_named_ordered_into(tag, Limits::templates(), &mut bytes, order)
+            .map_err(invalid)?;
+        Self::checked(bytes)
+    }
+
     /// The bytes to store.
     pub fn stored(&self) -> io::Result<Vec<u8>> {
         Compression::Gzip.encode(&self.0)
@@ -68,6 +77,17 @@ impl TemplateFile {
         let (mut named, _) = nbt::read_named(&self.0, Limits::templates()).map_err(invalid)?;
         datafix::update_structure(&mut named.tag);
         Ok(named.tag)
+    }
+
+    /// Only the entity list needs history for the copies made when placing
+    /// a cached template. The block and palette trees can be very large.
+    pub fn tag_with_entity_order(&self) -> io::Result<(Tag, nbt::SavedOrder)> {
+        let field = nbt::JavaString::from("entities");
+        let (mut named, order, _) =
+            nbt::read_named_with_field_order(&self.0, Limits::templates(), &field.0)
+                .map_err(invalid)?;
+        datafix::update_structure(&mut named.tag);
+        Ok((named.tag, order.child(&field).clone()))
     }
 
     /// Its template, upgraded to this version, without building the tag.

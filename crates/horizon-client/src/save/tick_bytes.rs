@@ -66,7 +66,12 @@ impl Record {
             ..limits
         };
         if folder == Folder::Entities {
-            crate::entity_nbt::write_entity_chunk_into(&tag, limits, bytes)
+            crate::entity_nbt::write_entity_chunk_with_data(
+                &tag,
+                &self.entity_data(),
+                limits,
+                bytes,
+            )
         } else {
             nbt::write_named_into(&tag, limits, bytes)
         }

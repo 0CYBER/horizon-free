@@ -51,7 +51,9 @@ enum Stage {
     /// tick, streaming update or light result runs while a closing save is pending, so that set
     /// holds for the whole stage.
     Chunks(VecDeque<(i32, i32)>, FxHashSet<(i32, i32)>),
-    Entities(VecDeque<(i32, i32)>),
+    // No simulation between batches. Keep the same payload histories for
+    // all chunks in the frozen level, including across frame boundaries.
+    Entities(VecDeque<(i32, i32)>, Box<save::EntitySnapshot>),
     Writes {
         retry_attachments: bool,
     },
@@ -507,13 +509,16 @@ impl Game<'_> {
                     }
                     if keys.is_empty() {
                         self.spawn_loaded_entities();
+                        self.sweep_removals_before_save();
                         self.unique_entity_uuids();
-                        save.stage = Stage::Entities(self.world.chunks.keys().copied().collect());
+                        save.stage = Stage::Entities(
+                            self.world.chunks.keys().copied().collect(),
+                            Box::new(self.persist.entity_snapshot()),
+                        );
                     }
                     Ok(false)
                 }
-                Stage::Entities(keys) => {
-                    self.sweep_removals_before_save();
+                Stage::Entities(keys, snapshot) => {
                     let started = Instant::now();
                     for _ in 0..SNAPSHOTS_PER_FRAME {
                         let Some(&key) = keys.front() else { break };
@@ -521,7 +526,14 @@ impl Game<'_> {
                             c.entity_read != horizon_client::chunk::EntityRead::Unreadable
                         }) {
                             let chunks = self.entity_chunks(&HashSet::from([key]), false);
-                            self.save.save_entities_later(chunks)?;
+                            self.save.save_entity_snapshot(
+                                chunks,
+                                Default::default(),
+                                false,
+                                None,
+                                None,
+                                snapshot,
+                            )?;
                         }
                         keys.pop_front();
                         if started.elapsed() >= SNAPSHOT_BUDGET {
@@ -674,7 +686,7 @@ impl Game<'_> {
         );
         let progress = match save.stage {
             Stage::Chunks(..) => Some(0.25),
-            Stage::Entities(_) => Some(0.5),
+            Stage::Entities(..) => Some(0.5),
             Stage::Writes { .. } => Some(0.9),
             _ => None,
         };
@@ -693,7 +705,7 @@ impl Game<'_> {
             let stage = match save.stage {
                 Stage::Generation => ClosingSaveStage::Generation,
                 Stage::Chunks(..) => ClosingSaveStage::Chunks,
-                Stage::Entities(_) => ClosingSaveStage::Entities,
+                Stage::Entities(..) => ClosingSaveStage::Entities,
                 Stage::Writes { .. } => ClosingSaveStage::Writes,
                 Stage::Server => ClosingSaveStage::Server,
                 Stage::Quit => unreachable!("quit without a saving screen"),

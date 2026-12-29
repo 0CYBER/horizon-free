@@ -292,6 +292,8 @@ pub struct EntityMemory {
     pub(super) uuids: EntityUuids,
     /// The compound each mob or item entity was loaded with.
     pub(super) raw: HashMap<u32, Tag>,
+    /// The output of CustomData.CODEC, keyed like the actor's loaded compound.
+    pub(super) custom: HashMap<u32, Arc<horizon_core::nbt::SavedTag>>,
     /// Full rejected passenger objects, not resident entities or frozen NBT copies.
     /// Kept with the level while any live object graph still refers to them.
     pub(super) off_level: HashMap<u32, OffLevel>,
@@ -325,6 +327,8 @@ pub struct EntityMemory {
     /// Entities of types Horizon does not simulate, kept per chunk and
     /// written back unchanged.
     pub(super) unknown: HashMap<(i32, i32), Vec<Tag>>,
+    /// The matching raw custom payloads, only in chunks that have such records.
+    pub(super) unknown_custom: HashMap<ChunkKey, horizon_client::entity_nbt::EntityData>,
     /// The compound of orbs, arrows, falling blocks, tridents, crystals and the
     /// dragon as they were loaded, found again by type and position (one that
     /// has moved since loading is saved afresh); their UUIDs are in `uuids`.
@@ -367,6 +371,9 @@ impl EntityMemory {
         }
         if let Some(raw) = self.raw.remove(&id) {
             destination.raw.insert(id, raw);
+        }
+        if let Some(data) = self.custom.remove(&id) {
+            destination.custom.insert(id, data);
         }
         if let Some(forced) = self.forced_meta.remove(&id) {
             destination.forced_meta.insert(id, forced);
@@ -460,6 +467,22 @@ impl EntityMemory {
     }
 }
 impl EntityMemory {
+    pub(super) fn entity_snapshot(&self) -> horizon_client::save::EntitySnapshot {
+        let mut snapshot = horizon_client::save::EntitySnapshot::new(self.custom_snapshot());
+        for (&key, data) in &self.unknown_custom {
+            snapshot.keep(key, data.clone());
+        }
+        snapshot
+    }
+    pub(super) fn custom_snapshot(&self) -> horizon_client::entity_nbt::EntityData {
+        let mut data = horizon_client::entity_nbt::EntityData::default();
+        for (id, value) in &self.custom {
+            if let Some(uuid) = self.uuid_of(*id) {
+                data.insert(Some(uuid), value.clone());
+            }
+        }
+        data
+    }
     /// The UUID entity `id` was loaded or saved with: what a save writes for a
     /// field naming that entity (`entity_nbt::mob_to_nbt`'s `uuid_of`). `None`
     /// for one that has none yet, so no reference is written rather than a
@@ -2152,6 +2175,7 @@ impl Game<'_> {
         self.forget_entity_initialization(mod_api::Holder::Entity(id));
         self.entity_attachments.remove(&id);
         self.persist.raw.remove(&id);
+        self.persist.custom.remove(&id);
         self.persist.no_physics.remove(&id);
         self.persist.unsaved.remove(&id);
         self.last_hurt_by_player.remove(&id);
@@ -2186,6 +2210,11 @@ impl Game<'_> {
         }
         if let Some(item @ Tag::Compound(_)) = tag.get("Item") {
             map.insert("Item".into(), item.clone());
+        }
+        if let Some(data @ Tag::Compound(fields)) = tag.get("data")
+            && !fields.is_empty()
+        {
+            map.insert("data".into(), data.clone());
         }
         // Entity.saveWithoutId's optional fields Horizon models nowhere for
         // these entities, kept as loaded (written only when set).
@@ -2491,7 +2520,7 @@ impl Game<'_> {
         keys: &HashSet<(i32, i32)>,
         remove: bool,
     ) -> Vec<((i32, i32), Vec<Tag>)> {
-        self.entity_chunks_inner(keys, remove, remove).0
+        self.entity_chunks_inner(keys, remove, remove, None).0
     }
 
     /// The entities of this game that stand in the chunks `keys`, whoever has those, as they are written.
@@ -2518,7 +2547,7 @@ impl Game<'_> {
         Vec<((i32, i32), Vec<Tag>)>,
         horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
     ) {
-        self.entity_chunks_inner(keys, remove, true)
+        self.entity_chunks_inner(keys, remove, true, None)
     }
 
     fn entity_chunks_inner(
@@ -2526,6 +2555,7 @@ impl Game<'_> {
         keys: &HashSet<(i32, i32)>,
         remove: bool,
         collect_written_ids: bool,
+        snapshot: Option<&mut horizon_client::save::EntitySnapshot>,
     ) -> (
         Vec<((i32, i32), Vec<Tag>)>,
         horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
@@ -2547,6 +2577,14 @@ impl Game<'_> {
             game.entity_chunks_inner_indexed(keys, remove, collect_written_ids)
         });
         if let Some((tree_ids, riders)) = unload {
+            // Encoding may assign UUIDs. Capture those owners before the
+            // unload sweep forgets both their UUID and their custom data.
+            if let Some(snapshot) = snapshot {
+                *snapshot = self.persist.entity_snapshot();
+            }
+            self.persist
+                .unknown_custom
+                .retain(|key, _| !keys.contains(key));
             self.unload_removed_entities(keys, &riders);
             self.discard_passenger_entities(&tree_ids);
         }
@@ -2934,6 +2972,7 @@ impl Game<'_> {
                 let entities = (self.entity_chunks(&keys, false), Default::default());
                 (Vec::new(), keys, HashSet::new(), census, entities)
             };
+        let mut snapshot = self.persist.entity_snapshot();
         let mut limbo_read_failures: Vec<(i32, i32)> = Vec::new();
         let mut originals = HashMap::new();
         if !merge_keys.is_empty() {
@@ -2947,7 +2986,7 @@ impl Game<'_> {
                 &mut chunks,
                 &merge_keys,
                 &held_keys,
-                |(x, z)| self.save.try_load_entities(x, z),
+                |(x, z)| self.save.try_load_entity_data(x, z, &mut snapshot),
                 |_| false,
                 &mut originals,
             );
@@ -3007,15 +3046,9 @@ impl Game<'_> {
         self.prune_entity_memory();
         Self::leave_out_unread(&mut census, &mut keys, &chunks);
         let fence = self.regions.abandoned.as_deref();
-        if !originals.is_empty() {
-            let columns = (!wait && census.is_some()).then_some(&keys);
-            self.save
-                .save_merged_entities(chunks, originals, wait, columns, fence)?;
-        } else if !wait && census.is_some() {
-            self.save.save_entities_for_census(chunks, &keys, fence)?;
-        } else {
-            self.save.save_entities_fenced(chunks, wait, fence)?;
-        }
+        let columns = (!wait && census.is_some()).then_some(&keys);
+        self.save
+            .save_entity_snapshot(chunks, originals, wait, columns, fence, &snapshot)?;
         self.note_entities_stored(&keys);
         if let Some(census) = census {
             self.publish_provenance_census(horizon_core::provenance::Pass::Save, &census);
@@ -3157,6 +3190,7 @@ impl Game<'_> {
         self.prune_entity_initializations(&alive);
         self.persist.uuids.retain(|id, _| alive.contains(id));
         self.persist.raw.retain(|id, _| alive.contains(id));
+        self.persist.custom.retain(|id, _| alive.contains(id));
         self.persist
             .passenger_slots
             .retain(|id, _| alive.contains(id));
@@ -3230,7 +3264,8 @@ impl Game<'_> {
         self.name_item_holders(&keys);
         let census = self.collect_entity_provenance(&keys);
         let mut written = census.clone();
-        let mut chunks = self.entity_chunks(&keys, true);
+        let mut snapshot = horizon_client::save::EntitySnapshot::default();
+        let (mut chunks, _) = self.entity_chunks_inner(&keys, true, true, Some(&mut snapshot));
         let counts: Vec<_> = chunks
             .iter()
             .map(|(key, entities)| (*key, entities.len()))
@@ -3240,11 +3275,14 @@ impl Game<'_> {
         self.note_entities_stored(&keys);
         Self::select_unload(unloaded, &mut keys, &mut chunks, &mut written);
         let fence = self.regions.abandoned.as_deref();
-        let saved = if census.is_some() {
-            self.save.save_entities_for_census(chunks, &keys, fence)
-        } else {
-            self.save.save_entities_fenced(chunks, false, fence)
-        };
+        let saved = self.save.save_entity_snapshot(
+            chunks,
+            HashMap::new(),
+            false,
+            census.as_ref().map(|_| &keys),
+            fence,
+            &snapshot,
+        );
         if let Err(e) = &saved
             && !e.is::<horizon_client::save::StorageFailed>()
         {

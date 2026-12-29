@@ -1,0 +1,1 @@
+horizon-client game::structure_blocks::tests::template_entity_capture_keeps_uuids_and_places_only_the_root lib daily resources

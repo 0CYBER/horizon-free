@@ -426,3 +426,183 @@ fn a_data_merge_drops_a_tnt_motion_component_past_ten() {
         assert_eq!(tnt.velocity, Vec3::new(0.0, -0.5, 3.0));
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn custom_entity_data_keeps_independent_collision_order_through_commands() {
+    with_command_game("entity-custom-order", |game| {
+        let id = "00000160-0000-0000-0000-000000000001";
+        assert!(game.run_command(
+            "summon armor_stand 4.5 200 4.5 {UUID:[I;352,0,0,1],NoGravity:1b,data:{q:3,a:4,q:5}}"
+        ));
+        let read =
+            |game: &mut Game<'_>| say(game, &format!("data get entity {id} data"))[0].plain();
+        assert!(read(game).ends_with("{q: 5, a: 4}"));
+        assert!(game.run_command(&format!(
+            "data modify storage test:copy shape set from entity {id} data"
+        )));
+        assert!(game.run_command(&format!("data remove entity {id} data.q")));
+        assert!(game.run_command(&format!("data modify entity {id} data.q set value 5")));
+        assert!(read(game).ends_with("{a: 4, q: 5}"));
+        assert!(
+            say(game, "data get storage test:copy shape")[0]
+                .plain()
+                .ends_with("{q: 5, a: 4}")
+        );
+        assert!(game.run_command(&format!(
+            "data modify entity {id} data.copy set from storage test:copy shape"
+        )));
+        assert!(
+            say(game, &format!("data get entity {id} data.copy"))[0]
+                .plain()
+                .ends_with("{q: 5, a: 4}")
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn copied_entity_data_survives_storage_reopen_and_a_second_entity_save() {
+    use horizon_client::{
+        command_storage::CommandStorage,
+        save::{LevelShape, SaveDir},
+    };
+    use horizon_core::{nbt::Limits, position::ChunkPos};
+    use horizon_world::region::RegionFile;
+
+    fn key(i: i32) -> String {
+        (0..4)
+            .map(|bit| if i & (1 << bit) == 0 { "Aa" } else { "BB" })
+            .collect()
+    }
+
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        with_command_game("entity-storage-copy", |game| {
+            let source = "00000160-0000-0000-0000-000000000001";
+            let target = "00000160-0000-0000-0000-000000000002";
+            let literal = (0..16)
+                .map(|i| format!("{}:{i}", key(i)))
+                .collect::<Vec<_>>()
+                .join(",");
+            assert!(game.run_command(&format!(
+                "summon armor_stand 4.5 200 4.5 {{UUID:[I;352,0,0,1],data:{{{literal}}}}}"
+            )));
+            // 26.4.1 EntityDataAccessor.getData and NbtPath.set, then the
+            // CommandStorage container codec and a second EntityDataAccessor.
+            // All keys collide. The first copy changes the tree's traversal.
+            let live = [12, 6, 1, 0, 8, 2, 4, 14, 10, 3, 11, 7, 15, 13, 5, 9];
+            let copied = [12, 6, 1, 0, 8, 2, 4, 14, 10, 3, 13, 5, 9, 11, 7, 15];
+            let check = |game: &mut Game<'_>, command: &str, order: [i32; 16]| {
+                let expected = order.map(|i| format!("{}: {i}", key(i))).join(", ");
+                let actual = say(game, command)[0].plain();
+                assert!(actual.ends_with(&format!("{{{expected}}}")), "{actual}");
+            };
+            check(game, &format!("data get entity {source} data"), live);
+            assert!(game.run_command(&format!(
+                "data modify storage test:bridge x{{p:0}}.p set from entity {source} data"
+            )));
+            check(game, "data get storage test:bridge x.p", copied);
+            game.score.storage.save(&game.world_root);
+            game.score.storage = CommandStorage::load(&game.world_root);
+            check(game, "data get storage test:bridge x.p", copied);
+            assert!(game.run_command("summon armor_stand 8.5 200 4.5 {UUID:[I;352,0,0,2]}"));
+            assert!(game.run_command(&format!(
+                "data modify entity {target} data{{p:0}}.p set from storage test:bridge x.p"
+            )));
+            check(game, &format!("data get entity {target} data.p"), copied);
+            check(game, &format!("data get entity {source} data"), live);
+
+            let chunks = game.entity_chunks(&HashSet::from([(0, 0)]), false);
+            SaveDir::new(game.world_root.clone(), LevelShape::OVERWORLD)
+                .save_entity_snapshot(
+                    chunks,
+                    Default::default(),
+                    true,
+                    None,
+                    None,
+                    &game.persist.entity_snapshot(),
+                )
+                .unwrap();
+            let record = RegionFile::open(game.world_root.join("entities/r.0.0.mca"))
+                .unwrap()
+                .read(ChunkPos::new(0, 0))
+                .unwrap()
+                .unwrap();
+            let raw = record
+                .compression
+                .decode(&record.compressed, Limits::saved().max_bytes)
+                .unwrap();
+            let mut expected = b"\x0a\0\x04data\x0a\0\x01p".to_vec();
+            for i in copied {
+                expected.extend([3, 0, 8]);
+                expected.extend(key(i).bytes());
+                expected.extend(i.to_be_bytes());
+            }
+            expected.extend([0, 0]);
+            assert!(raw.windows(expected.len()).any(|bytes| bytes == expected));
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn skipped_and_pruned_riders_keep_their_own_custom_history() {
+    with_command_game("rider-data", |game| {
+        let (source, _) = horizon_core::nbt::parse_saved_snbt(
+            "{id:'minecraft:armor_stand',Pos:[4.5d,200d,4.5d],Passengers:[{id:'minecraft:player',data:{q:1,a:2}},{id:'minecraft:pig',data:{a:2,q:1}}]}",
+        ).unwrap();
+        let mut data = entity_nbt::EntityData::default();
+        data.capture_tree(source.value(), source.order());
+        game.world.loaded_entities.push((
+            (0, 0),
+            vec![horizon_client::world::PendingEntity::with_data(
+                source.into_value(),
+                data,
+            )],
+        ));
+        game.spawn_loaded_entities();
+        assert_eq!(game.mobs.len(), 1);
+        let pig = game.mobs[0].id;
+        let check = |game: &Game<'_>, id| {
+            let custom = &game.persist.custom[&id];
+            assert_eq!(
+                snbt::pretty_saved(custom.value(), custom.order()).plain(),
+                "{a: 2, q: 1}"
+            );
+        };
+        check(game, pig);
+
+        game.ui.difficulty = 0;
+        assert!(game.run_command(
+            "summon pig 8.5 200 4.5 {Passengers:[{id:'minecraft:zombie',data:{q:1,a:2}},{id:'minecraft:armor_stand',data:{a:2,q:1}}]}"
+        ));
+        assert_eq!(game.mobs.len(), 2);
+        assert_eq!(game.armor_stands.len(), 2);
+        check(game, game.armor_stands[1].id);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn entity_owned_sources_keep_custom_history_on_load_and_edit() {
+    with_command_game("owned-data", |game| {
+        assert!(game.run_command(
+            "summon falling_block 4.5 200 4.5 {UUID:[I;352,0,0,1],NoGravity:1b,BlockState:'minecraft:gravel',data:{q:3,a:4}}"
+        ));
+        assert!(game.run_command(
+            "summon ominous_item_spawner 6.5 200 4.5 {UUID:[I;352,0,0,2],spawn_item_after_ticks:200L,data:{q:3,a:4}}"
+        ));
+        let falling = "00000160-0000-0000-0000-000000000001";
+        let spawner = "00000160-0000-0000-0000-000000000002";
+        let read = |game: &mut Game<'_>, id: &str| {
+            say(game, &format!("data get entity {id} data"))[0].plain()
+        };
+        for id in [falling, spawner] {
+            assert!(read(game, id).ends_with("{q: 3, a: 4}"));
+        }
+        assert!(game.run_command(&format!(
+            "data modify entity {falling} data set value {{q:1,a:2}}"
+        )));
+        assert!(read(game, falling).ends_with("{q: 1, a: 2}"));
+    });
+}

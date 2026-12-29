@@ -11,7 +11,9 @@ use horizon_client::{
     snbt,
     text::Text,
 };
-use horizon_core::nbt::{Compound, JavaString, Tag, parse_snbt};
+#[cfg(test)]
+use horizon_core::nbt::parse_snbt;
+use horizon_core::nbt::{Compound, JavaString, SavedStep, SavedTag, Tag};
 
 /// A `DataAccessor`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1626,6 +1628,44 @@ impl Game<'_> {
             },
         }
     }
+    pub(super) fn saved_data_of(&mut self, r: &DataRef) -> R<SavedTag> {
+        if let DataRef::Storage(id) = r {
+            return Ok(self.score.storage.get_saved(id));
+        }
+        let mut value = SavedTag::from_value(self.data_of(r)?);
+        if let DataRef::Entity(t) = r
+            && let Some(id) = super::targets::non_player_entity_id(*t)
+            && let Some(data) = self.persist.custom.get(&(id as u32))
+        {
+            value.inherit(&[SavedStep::Field("data".into())], data);
+        }
+        Ok(value)
+    }
+
+    pub(super) fn set_saved_data_of(&mut self, r: &DataRef, value: SavedTag) -> R<()> {
+        if let DataRef::Storage(id) = r {
+            self.score.storage.set_saved(id, value);
+            return Ok(());
+        }
+        let data = value.get(&"data".into());
+        self.set_data_of(r, value.into_value())?;
+        if let DataRef::Entity(t) = r
+            && let Some(id) = super::targets::non_player_entity_id(*t)
+        {
+            let id = id as u32;
+            self.persist.custom.remove(&id);
+            if let Some(data) = data
+                && matches!(data.value(),Tag::Compound(fields) if !fields.is_empty())
+                && self.custom_data_source(id).and_then(|tag| tag.get("data")) == Some(data.value())
+            {
+                self.persist
+                    .custom
+                    .insert(id, std::sync::Arc::new(data.through_codec()));
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::game) fn data_of(&mut self, r: &DataRef) -> R<Tag> {
         match r {
             // EntityDataAccessor.getData: Entity.saveWithoutId.
@@ -1878,6 +1918,23 @@ impl Game<'_> {
             && let Some(pretty) = self.score.storage.pretty(id, path, data)
         {
             pretty
+        } else if let DataRef::Entity(t) = r
+            && let Some(id) = super::targets::non_player_entity_id(*t)
+            && let Some(custom) = self.persist.custom.get(&(id as u32))
+            && let Some(raw) = self.custom_data_source(id as u32)
+            && raw.get("data") == Some(custom.value())
+        {
+            if root {
+                snbt::pretty_entity(data, custom.order())
+            } else if let Some(path) = path
+                && let [selected] = path.saved_paths(raw).as_slice()
+                && let [SavedStep::Field(key), tail @ ..] = selected.as_slice()
+                && key.0 == entity_nbt::CUSTOM_DATA_NAME
+            {
+                snbt::pretty_saved(data, custom.order().at(tail))
+            } else {
+                snbt::pretty(data)
+            }
         } else {
             piston.map_or_else(|| snbt::pretty(data), |p| snbt::pretty_piston(data, p))
         };
@@ -1987,6 +2044,13 @@ impl Game<'_> {
     /// Spawn an entity from its compound (`EntityType.loadEntityRecursive`);
     /// returns what was created.
     pub(in crate::game) fn spawn_entity_from_nbt(&mut self, tag: Tag) -> Option<Target> {
+        self.spawn_ordered_entity(tag, entity_nbt::EntityData::default())
+    }
+    pub(in crate::game) fn spawn_ordered_entity(
+        &mut self,
+        tag: Tag,
+        data: entity_nbt::EntityData,
+    ) -> Option<Target> {
         let key = {
             let p = entity_nbt::position(&tag)?;
             ((p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4)
@@ -1999,7 +2063,10 @@ impl Game<'_> {
         let before = self.next_entity;
         let mut tag = tag;
         crate::game::persist::mark_fresh(&mut tag);
-        self.world.queue_entity_nbt(key, vec![tag]);
+        self.world.loaded_entities.push((
+            key,
+            vec![horizon_client::world::PendingEntity::with_data(tag, data)],
+        ));
         self.spawn_loaded_entities();
         waiting.append(&mut self.world.loaded_entities);
         self.world.loaded_entities = waiting;
@@ -2059,7 +2126,12 @@ impl Game<'_> {
         pos: [f64; 3],
         nbt: &str,
     ) -> R<Option<Target>> {
-        let (mut tag, _) = parse_snbt(nbt).map_err(|e| err("argument.nbt.invalid", &[&e]))?;
+        let (source, _) = horizon_core::nbt::parse_saved_snbt(nbt)
+            .map_err(|e| err("argument.nbt.invalid", &[&e.to_string()]))?;
+        // SummonCommand.createEntity copies the supplied tag before Entity.load.
+        let mut data = entity_nbt::EntityData::default();
+        let order = source.order().clone();
+        let mut tag = source.into_value();
         if !matches!(tag, Tag::Compound(_)) {
             return Err(err("argument.nbt.expected.compound", &[]));
         }
@@ -2078,7 +2150,9 @@ impl Game<'_> {
         }
         place_summoned(&mut tag, pos);
         if self.ui.difficulty == 0 {
-            self.prune_peaceful_passengers(&mut tag);
+            self.prune_peaceful_passengers(&mut tag, &order, &mut data);
+        } else {
+            data.capture_tree(&tag, &order);
         }
         // ServerLevel.tryAddFreshEntityWithPassengers: UUIDs already in the level refuse the tree.
         if self.summon_tree_uuids(&tag).into_iter().any(|u| {
@@ -2091,7 +2165,7 @@ impl Game<'_> {
         }
         let from = self.mobs.len();
         let canceled = self.persist.joins_canceled;
-        let target = self.spawn_entity_from_nbt(tag);
+        let target = self.spawn_ordered_entity(tag, data.copy_payloads());
         self.native_mobs_joined(from, false);
         // A mod kept the entity out: tryAddFreshEntityWithPassengers is false.
         if self.persist.joins_canceled != canceled

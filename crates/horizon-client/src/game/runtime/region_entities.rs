@@ -141,6 +141,7 @@ struct Memory {
     attachments: Vec<(u32, horizon_mod_runtime::attachments::Attachments)>,
     uuids: Vec<(u32, [i32; 4])>,
     raw: Vec<(u32, horizon_core::nbt::Tag)>,
+    custom: Vec<(u32, std::sync::Arc<horizon_core::nbt::SavedTag>)>,
     passenger_slots: Vec<(u32, Vec<super::persist::PassengerSlot>)>,
     unsaved: Vec<u32>,
     no_physics: Vec<(u32, bool)>,
@@ -1460,6 +1461,9 @@ impl Game<'_> {
             if let Some(t) = self.persist.raw.remove(&id) {
                 m.raw.push((id, t));
             }
+            if let Some(t) = self.persist.custom.remove(&id) {
+                m.custom.push((id, t));
+            }
             if let Some(s) = self.persist.passenger_slots.remove(&id) {
                 m.passenger_slots.push((id, s));
             }
@@ -1602,6 +1606,7 @@ impl Game<'_> {
             attachments,
             uuids,
             raw,
+            custom,
             passenger_slots,
             unsaved,
             no_physics,
@@ -1638,6 +1643,7 @@ impl Game<'_> {
             self.persist.uuids.insert(id, u);
         }
         self.persist.raw.extend(raw);
+        self.persist.custom.extend(custom);
         self.persist.passenger_slots.extend(passenger_slots);
         self.persist.stored_items.crossed(&mut stored_items);
         self.persist.unsaved.extend(unsaved);

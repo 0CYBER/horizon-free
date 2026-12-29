@@ -1,7 +1,7 @@
 //! `CommandStorage`: named compounds for `/data ... storage <id>`, kept per
 //! namespace in `data/<namespace>/command_storage.dat`.
 use crate::{nbt_path::NbtPath, save};
-use horizon_core::nbt::{Compound, JavaString, SavedOrder, SavedTag, Tag};
+use horizon_core::nbt::{Compound, JavaString, SavedOrder, SavedOrderChange, SavedTag, Tag};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -12,6 +12,9 @@ pub struct CommandStorage {
     /// namespace -> path -> contents.
     namespaces: BTreeMap<String, SavedTag>,
     dirty: bool,
+    // A snapshot can already be dirty. Count successful sets so the next
+    // region edit can still distinguish a marked write from a failed command.
+    save_revision: u64,
 }
 /// One change to the command storage ([`CommandStorage::diff`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -28,19 +31,34 @@ pub enum StorageOp {
 /// The accompanying order changes of a region's storage edits. A change to
 /// traversal can be observable even when no field changed its value.
 #[derive(Clone, Debug, Default)]
-pub struct StorageOrders(Vec<(String, SavedOrder, SavedOrder)>);
+pub struct StorageOrders {
+    changes: Vec<(String, SavedOrderChange)>,
+    save_revision: Option<u64>,
+}
 
 impl StorageOrders {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.changes.is_empty() && self.save_revision.is_none()
     }
 
     pub fn apply(&self, storage: &mut CommandStorage) {
-        for (ns, before, after) in &self.0 {
+        self.apply_with_values(storage, &[]);
+    }
+
+    /// Replay values and traversal together. Only the originating set can
+    /// request a save, even when a value diff contains several changed keys.
+    pub fn apply_with_values(&self, storage: &mut CommandStorage, values: &[StorageOp]) {
+        for op in values {
+            storage.apply_value(op);
+        }
+        for (ns, change) in &self.changes {
             if let Some(contents) = storage.namespaces.get_mut(ns) {
-                contents.apply_order_change(before, after);
-                storage.dirty = true;
+                contents.apply_order_change(change);
             }
+        }
+        if let Some(revision) = self.save_revision {
+            storage.dirty = true;
+            storage.save_revision = revision;
         }
     }
 }
@@ -141,6 +159,14 @@ impl CommandStorage {
         self.set_saved(id, next);
     }
     pub fn set_saved(&mut self, id: &str, contents: SavedTag) {
+        self.replace(id, contents);
+        self.mark_for_save();
+    }
+    fn mark_for_save(&mut self) {
+        self.dirty = true;
+        self.save_revision = self.save_revision.wrapping_add(1);
+    }
+    fn replace(&mut self, id: &str, contents: SavedTag) {
         let (ns, path) = split_id(id);
         let map = self.namespaces.entry(ns.to_owned()).or_default();
         if matches!(contents.value(), Tag::Compound(c) if c.is_empty()) {
@@ -148,7 +174,6 @@ impl CommandStorage {
         } else {
             map.put(path.into(), contents);
         }
-        self.dirty = true;
     }
     /// What an in-place edit of `get`'s compound leaves behind when no
     /// `set` follows: a command that changed the stored compound and then
@@ -179,21 +204,25 @@ impl CommandStorage {
         }
     }
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        self.same_contents(other)
+        self.save_revision == other.save_revision
+            && self.same_contents(other)
             && self
                 .namespaces
                 .iter()
                 .all(|(ns, tag)| tag.order().same_history(other.namespaces[ns].order()))
     }
     pub fn order_changes(&self, now: &Self) -> StorageOrders {
-        let mut batch = StorageOrders::default();
+        let mut batch = StorageOrders {
+            changes: Vec::new(),
+            save_revision: (now.save_revision != self.save_revision).then_some(now.save_revision),
+        };
         for (ns, tag) in &now.namespaces {
             let before = self
                 .namespaces
                 .get(ns)
                 .map_or_else(SavedOrder::default, |map| map.order().clone());
-            if !before.same_history(tag.order()) {
-                batch.0.push((ns.clone(), before, tag.order().clone()));
+            if let Some(change) = tag.order_change(&before) {
+                batch.changes.push((ns.clone(), change));
             }
         }
         batch
@@ -258,8 +287,12 @@ impl CommandStorage {
     }
     /// Takes in one change another copy made ([`CommandStorage::diff`]); the storage is saved with its next save.
     pub fn apply(&mut self, op: &StorageOp) {
-        match op {
-            StorageOp::Whole { id, contents } => self.set(id, contents.clone()),
+        self.apply_value(op);
+        self.mark_for_save();
+    }
+    fn apply_value(&mut self, op: &StorageOp) {
+        let (id, value) = match op {
+            StorageOp::Whole { id, contents } => (id, contents.clone()),
             StorageOp::Key { id, key, value } => {
                 let mut c = match self.get(id) {
                     Tag::Compound(c) => c,
@@ -273,9 +306,10 @@ impl CommandStorage {
                         c.remove(key);
                     }
                 }
-                self.set(id, Tag::Compound(c));
+                (id, Tag::Compound(c))
             }
-        }
+        };
+        self.replace(id, self.get_saved(id).edited(value));
     }
     /// Every stored id (`keys`).
     pub fn keys(&self) -> Vec<String> {
@@ -344,6 +378,40 @@ mod tests {
         );
         assert_eq!(pretty(&global, "other"), "{q: 5, a: 6}");
         assert_eq!(pretty(&initial, "x"), "{q: 1, a: 2, n: [{q: 3, a: 4}]}");
+    }
+
+    #[test]
+    fn regional_order_only_edits_save_only_after_a_successful_set() {
+        let saved = |text| horizon_core::nbt::parse_saved_snbt(text).unwrap().0;
+        let dir = tempfile::tempdir().unwrap();
+        let mut global = CommandStorage::default();
+        global.set_saved("x", saved("{n:[{q:1,a:2}]}"));
+        // Simulate a region that received the snapshot before the global save.
+        let base = global.clone();
+        global.save(dir.path());
+        let mut failed = base.clone();
+        failed.set_unmarked("x", saved("{n:[{a:2,q:1}]}"));
+        assert!(base.diff(&failed).is_empty());
+        base.order_changes(&failed).apply(&mut global);
+        let pretty = |s: &CommandStorage| s.pretty("x", None, &s.get("x")).unwrap().plain();
+        assert_eq!(pretty(&global), "{n: [{a: 2, q: 1}]}");
+        assert!(!global.dirty);
+        global.save(dir.path());
+        assert_eq!(
+            pretty(&CommandStorage::load(dir.path())),
+            "{n: [{q: 1, a: 2}]}"
+        );
+
+        let mut success = base.clone();
+        success.set_saved("x", saved("{n:[{a:2,q:1}]}"));
+        assert!(base.diff(&success).is_empty());
+        base.order_changes(&success).apply(&mut global);
+        assert!(global.dirty);
+        global.save(dir.path());
+        assert_eq!(
+            pretty(&CommandStorage::load(dir.path())),
+            "{n: [{a: 2, q: 1}]}"
+        );
     }
 
     #[test]

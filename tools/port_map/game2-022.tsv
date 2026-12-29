@@ -78,7 +78,7 @@ StructureTemplate.getSize	port	crates/horizon-world/src/worldgen/structure/templ
 StructureTemplate.fillFromWorld	port	crates/horizon-client/src/game/administration/structure_blocks.rs::Game::template_from_world	every block but structure voids (air too when asked) with its block entity's data, then the entities, for a box at the origin
 StructureTemplate.addToLists	inline	crates/horizon-world/src/worldgen/structure/template.rs::StructureTemplate::from_nbt	block classes sorted inside from_nbt
 StructureTemplate.buildInfoList	inline	crates/horizon-world/src/worldgen/structure/template.rs::StructureTemplate::from_nbt	full, other, block-entity order inside from_nbt
-StructureTemplate.fillEntityList	port	crates/horizon-client/src/game/administration/structure_blocks.rs::Game::template_entities	the entities inside the box at positions relative to its minimum corner, the UUID dropped
+StructureTemplate.fillEntityList	port	crates/horizon-client/src/game/administration/structure_blocks.rs::Game::template_entities	copies of the saved entity compounds, retaining UUIDs until placement and empty outputs for riders
 StructureTemplate.createEntityIgnoreException	inline	crates/horizon-world/src/worldgen/structure/processor.rs::place_entities	entity NBT goes straight to add_entity; no exception catch here
 StructureTemplate.loadPalette	port	crates/horizon-world/src/worldgen/structure/template.rs::StructureTemplate::from_nbt
 StructureTemplate.newIntegerList	skip:java		NBT list builder for template save only

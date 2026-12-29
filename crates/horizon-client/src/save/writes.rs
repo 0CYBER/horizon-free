@@ -133,7 +133,7 @@ impl Outstanding {
         if let Some((at, newer)) = pending.get_mut(&key)
             && *at > sequence
         {
-            if let Record::Limbo(_, old) = record {
+            if let Record::Limbo(_, old, _) = record {
                 *newer = newer.clone().inherit_originals(old);
             }
         } else {
@@ -337,7 +337,8 @@ impl SaveDir {
                 // A second stop can have read the pending snapshot, which lacks the
                 // entity still owed to another file. Keep its original until settled.
                 if folder == Folder::Entities
-                    && let Some((_, Record::Limbo(_, prior))) = pending.get(&(folder, key.0, key.1))
+                    && let Some((_, Record::Limbo(_, prior, _))) =
+                        pending.get(&(folder, key.0, key.1))
                 {
                     record = record.inherit_originals(prior);
                 }
@@ -372,7 +373,9 @@ impl SaveDir {
                         Record::Chunk(..) | Record::Tag(_) => {
                             columns.entry(region).or_default()[word] |= mask;
                         }
-                        Record::Poi(..) | Record::Limbo(..) => unreachable!(),
+                        Record::Poi(..) | Record::Entities(..) | Record::Limbo(..) => {
+                            unreachable!()
+                        }
                     }
                 }
                 let seq = self.sequence.fetch_add(1, Ordering::Relaxed);

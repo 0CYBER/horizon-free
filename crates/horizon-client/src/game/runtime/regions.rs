@@ -607,6 +607,7 @@ impl Spares {
         }
         game.persist.uuids.clear();
         game.persist.raw.clear();
+        game.persist.custom.clear();
         game.persist.stored_items = Default::default();
         game.persist.passenger_slots.clear();
         game.entity_attachments.clear();
@@ -645,6 +646,7 @@ impl Spares {
         game.regions.entities_before_save = None;
         game.server_trips.clear();
         game.persist.unknown.clear();
+        game.persist.unknown_custom.clear();
         game.persist.anon.clear();
         game.persist.unsaved.clear();
         game.persist.no_physics.clear();
@@ -1713,6 +1715,9 @@ impl Game<'_> {
             if let Some(t) = self.persist.raw.remove(&id) {
                 w.persist.raw.insert(id, t);
             }
+            if let Some(t) = self.persist.custom.remove(&id) {
+                w.persist.custom.insert(id, t);
+            }
             if let Some(slots) = self.persist.passenger_slots.remove(&id) {
                 w.persist.passenger_slots.insert(id, slots);
             }
@@ -1758,6 +1763,13 @@ impl Game<'_> {
         for &chunk_key in w.world.chunks.keys() {
             if let Some(tags) = self.persist.unknown.remove(&chunk_key) {
                 w.persist.unknown.entry(chunk_key).or_default().extend(tags);
+                if let Some(data) = self.persist.unknown_custom.remove(&chunk_key) {
+                    w.persist
+                        .unknown_custom
+                        .entry(chunk_key)
+                        .or_default()
+                        .extend(&data);
+                }
             }
         }
         let anon_keys: Vec<_> = self
@@ -1946,11 +1958,19 @@ impl Game<'_> {
         self.persist.uuids.append(&mut w.persist.uuids);
         (self.persist.stored_items).absorb(&mut w.persist.stored_items);
         self.persist.raw.extend(w.persist.raw.drain());
+        self.persist.custom.extend(w.persist.custom.drain());
         self.persist
             .passenger_slots
             .extend(w.persist.passenger_slots.drain());
         for (key, tags) in w.persist.unknown.drain() {
             self.persist.unknown.entry(key).or_default().extend(tags);
+            if let Some(data) = w.persist.unknown_custom.remove(&key) {
+                self.persist
+                    .unknown_custom
+                    .entry(key)
+                    .or_default()
+                    .extend(&data);
+            }
         }
         self.persist.anon.extend(w.persist.anon.drain());
         self.persist.unsaved.extend(w.persist.unsaved.drain());
@@ -6979,6 +6999,61 @@ pub(super) mod tests {
             });
             game.bind_lan_residents();
             test(game, spares);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn custom_entity_data_moves_with_lent_parceled_and_returned_actors() {
+        use horizon_core::nbt::{Limits, NamedTag, Tag};
+        fn check(game: &mut Game<'_>, chunk: (i32, i32)) {
+            let trees = game.entity_trees_standing_in(&[chunk].into_iter().collect());
+            let record = NamedTag {
+                name: "".into(),
+                tag: Tag::compound([(
+                    "Entities",
+                    Tag::List(trees.into_iter().flat_map(|(_, tags)| tags).collect()),
+                )]),
+            };
+            let mut raw = Vec::new();
+            horizon_client::entity_nbt::write_entity_chunk_with_data(
+                &record,
+                &game.persist.custom_snapshot(),
+                Limits::default(),
+                &mut raw,
+            )
+            .unwrap();
+            // The equal-bucket pair saved in its original insertion order.
+            let expected = b"\x0a\0\x04data\x03\0\x01q\0\0\0\x05\x03\0\x01a\0\0\0\x04\0";
+            assert!(raw.windows(expected.len()).any(|bytes| bytes == expected));
+        }
+
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, spare, _shared, spares| {
+                spares.give(spare);
+                a.summon_with_nbt(
+                    "minecraft:armor_stand",
+                    [4805.5, 65.0, 4.5],
+                    "{UUID:[I;352,0,0,1],NoGravity:1b,data:{q:3,a:4,q:5}}",
+                )
+                .unwrap();
+                check(a, (300, 0));
+                let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+                check(&mut b, (300, 0));
+
+                b.armor_stands[0].position.x = 4.5;
+                b.hand_off_strays(None);
+                a.run_region_tasks();
+                check(a, (0, 0));
+                a.armor_stands[0].position.x = 4805.5;
+                a.hand_off_strays(None);
+                b.run_region_tasks();
+                check(&mut b, (300, 0));
+
+                let chunks = chunks_of(&b);
+                a.take_region_back(&mut b, &chunks);
+                check(a, (300, 0));
+            });
         });
     }
 

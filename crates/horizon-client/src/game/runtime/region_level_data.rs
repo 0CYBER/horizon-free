@@ -73,6 +73,7 @@ pub(super) struct FightMove {
 struct DragonMemory {
     uuid: Option<[i32; 4]>,
     raw: Option<horizon_core::nbt::Tag>,
+    custom: Option<std::sync::Arc<horizon_core::nbt::SavedTag>>,
     attached: Option<horizon_mod_runtime::attachments::Attachments>,
     live: Option<String>,
 }
@@ -324,6 +325,7 @@ impl Game<'_> {
                     DragonMemory {
                         uuid: self.persist.uuids.remove(&id),
                         raw: self.persist.raw.remove(&id),
+                        custom: self.persist.custom.remove(&id),
                         attached: self.entity_attachments.remove(&id),
                         live,
                     },
@@ -348,6 +350,9 @@ impl Game<'_> {
             }
             if let Some(t) = m.raw {
                 self.persist.raw.insert(id, t);
+            }
+            if let Some(t) = m.custom {
+                self.persist.custom.insert(id, t);
             }
             if let Some(a) = m.attached {
                 self.entity_attachments.insert(id, a);

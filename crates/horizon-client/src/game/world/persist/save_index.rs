@@ -161,6 +161,16 @@ impl SaveIndex {
         self.slot_vehicles.get(&rider).map_or(&[], Vec::as_slice)
     }
 
+    /// Candidates for a template's separate rider entries. A mounted mob
+    /// may also occupy a passenger slot, and only live actors are eligible.
+    pub(in crate::game) fn rider_ids(&self) -> impl Iterator<Item = u32> {
+        self.riders_by_mount
+            .values()
+            .flatten()
+            .map(|&(_, id, _)| id)
+            .chain(self.slot_vehicles.keys().copied())
+    }
+
     /// Whether `id` is a general entity row whose save policy is not `GeneralSavePolicy::Save`.
     pub(in crate::game) fn is_no_save_general(&self, id: u32) -> bool {
         self.no_save_general.contains(&id)

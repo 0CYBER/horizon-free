@@ -6,7 +6,7 @@ use horizon_client::text::Text;
 use horizon_core::position::BlockPos;
 use std::sync::OnceLock;
 use {
-    horizon_core::nbt::Tag,
+    horizon_core::nbt::{SavedOrder, Tag},
     horizon_world::worldgen::structure::{
         Mirror, Rotation, StateTransforms,
         template_file::{TemplateFile, log_refusal},
@@ -21,9 +21,9 @@ fn read_template_data(
     id: &str,
     saved: &std::path::Path,
     resource: impl FnOnce() -> Option<horizon_assets::resource_source::Resource>,
-) -> Option<Tag> {
+) -> Option<(Tag, SavedOrder)> {
     let read = |file: std::io::Result<TemplateFile>| {
-        file.and_then(|file| file.tag())
+        file.and_then(|file| file.tag_with_entity_order())
             .inspect_err(|e| log_refusal(id, e))
             .ok()
     };
@@ -47,7 +47,7 @@ impl Game<'_> {
     }
     /// `StructureTemplateManager.tryLoad`: saved world first, then the
     /// selected resource manager (`ResourceManagerTemplateSource.load`).
-    pub(in crate::game) fn read_template_tag(&self, id: &str) -> Option<Tag> {
+    pub(in crate::game) fn read_template_tag(&self, id: &str) -> Option<(Tag, SavedOrder)> {
         use horizon_assets::resource_source::stays_inside;
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
         if !stays_inside(ns) || !stays_inside(path) {
@@ -377,6 +377,7 @@ mod source_tests {
         let marker = |resource| {
             read_template_data("example:probe", &saved, || resource)
                 .unwrap()
+                .0
                 .get("marker")
                 .cloned()
                 .unwrap()
@@ -445,7 +446,7 @@ mod source_tests {
         let saved = scratch.0.join("saved.nbt");
         std::fs::write(&saved, bytes).unwrap();
 
-        let loaded =
+        let (loaded, _) =
             read_template_data("example:probe", &saved, || None).expect("upgraded template");
         assert_eq!(
             loaded.get("DataVersion"),

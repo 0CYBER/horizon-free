@@ -159,6 +159,7 @@ impl Game<'_> {
 /// Not Clone: a transfer cannot install the same runtime state twice.
 #[derive(Debug)]
 pub(super) struct TransferredEntityState {
+    custom: Option<std::sync::Arc<horizon_core::nbt::SavedTag>>,
     attachments: Option<horizon_mod_runtime::attachments::Attachments>,
     initialized: bool,
     /// Kept out of the saves by `entity_set_saved`: the arrival is too.
@@ -214,6 +215,7 @@ impl Game<'_> {
         let died = self.died.remove(&id);
         let unsaved = self.persist.unsaved.remove(&id);
         TransferredEntityState {
+            custom: self.persist.custom.remove(&id),
             attachments,
             unsaved,
             accepted_hit,
@@ -235,6 +237,9 @@ impl Game<'_> {
         state: TransferredEntityState,
     ) {
         self.journal_arrival(id);
+        if let Some(data) = state.custom {
+            self.persist.custom.insert(id, data);
+        }
         if let Some(source) = state.journaled {
             self.journal_travel(source, id);
         }

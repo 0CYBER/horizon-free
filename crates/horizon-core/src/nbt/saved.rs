@@ -24,15 +24,75 @@ impl JavaKey for JavaString {
 /// The ordinary readers use the zero-sized implementation. Recording readers
 /// see duplicate keys before the value map overwrites them.
 pub(super) trait ReadOrder: Default {
+    fn child_order(&self, _name: Option<&JavaString>) -> Self {
+        Self::default()
+    }
     fn field_read(&mut self, _name: &JavaString, _child: Self) {}
     fn element_read(&mut self, _index: usize, _child: Self) {}
     fn unwrap_list_element(&mut self) {}
 }
 impl ReadOrder for () {}
 
+/// Keep only the ancestors of matching fields and the entire order below
+/// each match. Unrelated compounds don't need a second map.
+#[derive(Default)]
+struct MatchedOrder<'a> {
+    field: &'a [u16],
+    recording: bool,
+    order: SavedOrder,
+}
+
+impl ReadOrder for MatchedOrder<'_> {
+    fn child_order(&self, name: Option<&JavaString>) -> Self {
+        Self {
+            field: self.field,
+            recording: self.recording || name.is_some_and(|key| key.0 == self.field),
+            order: SavedOrder::default(),
+        }
+    }
+    fn field_read(&mut self, name: &JavaString, child: Self) {
+        if self.recording || child.order.0.is_some() {
+            self.order.field_read(name, child.order);
+        } else if self.order.0.is_some() {
+            // A later duplicate can replace a subtree with a scalar.
+            self.order.fields_mut().remove(name);
+        }
+    }
+    fn element_read(&mut self, index: usize, child: Self) {
+        self.order.element_read(index, child.order);
+    }
+    fn unwrap_list_element(&mut self) {
+        self.order.unwrap_list_element();
+    }
+}
+
+/// Read a named record and retain Java traversal below occurrences of
+/// `field`. The enclosing order is sparse and used only to find a payload.
+pub fn read_named_with_field_order(
+    bytes: &[u8],
+    limits: Limits,
+    field: &[u16],
+) -> Result<(super::NamedTag, SavedOrder, usize), Error> {
+    let mut matched = MatchedOrder {
+        field,
+        ..Default::default()
+    };
+    let (root, used) = super::read_named_recorded(bytes, limits, &mut matched)?;
+    Ok((root, matched.order, used))
+}
+
 #[derive(Clone, Default)]
 pub struct SavedOrder(Option<Arc<Node>>);
 static EMPTY_ORDER: SavedOrder = SavedOrder(None);
+
+/// An order delta sent independently of the value delta. The sparse value
+/// tree records only changed lists and explicit empty-compound replacements.
+#[derive(Clone, Debug)]
+pub struct SavedOrderChange {
+    before: SavedOrder,
+    after: SavedOrder,
+    targets: Option<Arc<Tag>>,
+}
 
 impl fmt::Debug for SavedOrder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -81,6 +141,17 @@ impl ReadOrder for SavedOrder {
 }
 
 impl SavedOrder {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+    /// Keep a detached subtree from the matching position of its value tree.
+    pub fn capture(&self, value: &Tag) -> SavedTag {
+        SavedTag {
+            value: clone_tag(value),
+            order: self.clone(),
+        }
+    }
+
     fn fields_mut(&mut self) -> &mut JavaHashMap<JavaString, Self> {
         let node = self
             .0
@@ -162,6 +233,31 @@ impl SavedOrder {
         order
     }
 
+    /// CompoundTag.copy on a freshly constructed record. Reinsert fields in
+    /// the order the source would write them, including inside list elements.
+    /// Only the history changes, so the caller can keep the original values.
+    pub fn copied_from(value: &Tag, source: &dyn WriteOrder) -> Self {
+        let child = |value: &Tag, order: Option<&dyn WriteOrder>| match order {
+            Some(order) => Self::copied_from(value, order),
+            None => Self::from_value(value),
+        };
+        let mut copy = Self::default();
+        match value {
+            Tag::Compound(fields) => {
+                for (key, value) in source.entries(fields) {
+                    copy.field_read(key, child(value, source.field(key)));
+                }
+            }
+            Tag::List(items) => {
+                for (i, value) in items.iter().enumerate() {
+                    copy.element_read(i, child(value, source.element(i)));
+                }
+            }
+            _ => {}
+        }
+        copy
+    }
+
     /// CompoundTag.copy and ListTag.copy. The values themselves do not change.
     fn copied(&self) -> Self {
         let mut copy = Self::default();
@@ -226,19 +322,83 @@ impl SavedOrder {
         }
     }
 
+    /// Compound fields have stable names. Lists need the values the sender
+    /// actually edited, and a fresh empty map needs an explicit reset marker.
+    fn change_targets(&self, before: &Self, value: &Tag) -> Option<Tag> {
+        if self.same_history(before) {
+            return None;
+        }
+        match value {
+            Tag::List(_) => Some(clone_tag(value)),
+            Tag::Compound(fields) if fields.is_empty() => Some(Tag::Compound(Compound::new())),
+            Tag::Compound(fields) => {
+                let targets: Compound = fields
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        self.child(key)
+                            .change_targets(before.child(key), value)
+                            .map(|child| (key.clone(), child))
+                    })
+                    .collect();
+                (!targets.is_empty()).then_some(Tag::Compound(targets))
+            }
+            _ => None,
+        }
+    }
+
     /// Replay the same structural edit over a region's own field changes.
     /// The value delta has already applied additions and removals. Keep any
     /// concurrent fields and child tables not touched by this edit.
-    fn rebase(&self, value: &Tag, before: &Self, after: &Self) -> Self {
+    fn rebase(&self, value: &Tag, before: &Self, after: &Self, target: Option<&Tag>) -> Self {
         if before.same_history(after) {
             return self.clone();
         }
         if let Tag::List(items) = value {
+            let Some(Tag::List(expected)) = target else {
+                return self.clone();
+            };
+            // Only reuse positions when the lists still agree. After a
+            // concurrent splice, follow unique surviving values. With
+            // ambiguous duplicates keep the current owner's history.
+            let shifted = (items != expected).then(|| {
+                use std::collections::{HashMap, HashSet};
+                let mut positions = HashMap::new();
+                for (i, entry) in expected.iter().enumerate() {
+                    positions
+                        .entry(entry)
+                        .and_modify(|p| *p = None)
+                        .or_insert(Some(i));
+                }
+                let mut seen = HashSet::new();
+                for entry in items {
+                    if !seen.insert(entry) {
+                        positions.remove(entry);
+                    }
+                }
+                positions
+            });
             let mut result = Self::default();
             for (i, item) in items.iter().enumerate() {
-                result.element_read(i, self.item(i).rebase(item, before.item(i), after.item(i)));
+                let source = match &shifted {
+                    None => Some(i),
+                    Some(positions) => positions.get(item).copied().flatten(),
+                };
+                let order = match source {
+                    Some(j) => {
+                        self.item(i)
+                            .rebase(item, before.item(j), after.item(j), Some(&expected[j]))
+                    }
+                    None => self.item(i).clone(),
+                };
+                result.element_read(i, order);
             }
             return result;
+        }
+        if after.is_empty()
+            && matches!(target, Some(Tag::Compound(fields)) if fields.is_empty())
+            && matches!(value, Tag::Compound(fields) if fields.is_empty())
+        {
+            return Self::default();
         }
         let (Tag::Compound(values), Some(Node::Fields(incoming))) = (value, after.0.as_deref())
         else {
@@ -262,9 +422,13 @@ impl SavedOrder {
             next
         };
         for (key, child) in values {
+            let target = match target {
+                Some(Tag::Compound(fields)) => fields.get(key),
+                _ => None,
+            };
             let merged = self
                 .child(key)
-                .rebase(child, before.child(key), after.child(key));
+                .rebase(child, before.child(key), after.child(key), target);
             if !result.child(key).same_history(&merged) {
                 result.field_read(key, merged);
             }
@@ -527,6 +691,12 @@ impl SavedTag {
             order: self.order.copied(),
         }
     }
+    /// RegistryOps reads a CompoundTag through NbtOps once. Encoding
+    /// copies the value and converts it back through RegistryOps.
+    pub fn through_codec(mut self) -> Self {
+        self.order = self.order.copied().copied().copied();
+        self
+    }
     /// Rebuild the tables inside each value, leaving this table untouched.
     pub fn copy_children(mut self) -> Self {
         if let Tag::Compound(map) = &self.value {
@@ -537,8 +707,22 @@ impl SavedTag {
         }
         self
     }
-    pub fn apply_order_change(&mut self, before: &SavedOrder, after: &SavedOrder) {
-        self.order = self.order.rebase(&self.value, before, after);
+    /// Capture the affected list values once. Region replays share the patch.
+    pub fn order_change(&self, before: &SavedOrder) -> Option<SavedOrderChange> {
+        (!before.same_history(&self.order)).then(|| SavedOrderChange {
+            before: before.clone(),
+            after: self.order.clone(),
+            targets: self.order.change_targets(before, &self.value).map(Arc::new),
+        })
+    }
+
+    pub fn apply_order_change(&mut self, change: &SavedOrderChange) {
+        self.order = self.order.rebase(
+            &self.value,
+            &change.before,
+            &change.after,
+            change.targets.as_deref(),
+        );
     }
     /// new HashMap<>(source) on the outer table only.
     pub fn shallow_copy(mut self) -> Self {

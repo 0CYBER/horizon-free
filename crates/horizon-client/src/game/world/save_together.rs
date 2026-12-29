@@ -279,10 +279,14 @@ impl Game<'_> {
             done: Some(Box::new(move |result| drop(tell.send(result)))),
         };
         // Refused, nothing has changed: the next save finds the same.
-        if (self
+        if self
             .save
-            .save_together(job, self.regions.abandoned.as_deref()))
-        .is_ok()
+            .save_together_with_data(
+                job,
+                self.regions.abandoned.as_deref(),
+                self.persist.custom_snapshot(),
+            )
+            .is_ok()
         {
             let stored = &mut self.persist.stored_items;
             stored.entities.extend(now);

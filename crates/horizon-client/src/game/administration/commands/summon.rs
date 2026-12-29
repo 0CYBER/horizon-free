@@ -91,19 +91,31 @@ impl Game<'_> {
 
     /// Recursively drops the riders whose entity type is disallowed in Peaceful,
     /// along with their subtrees, matching vanilla's checked `loadEntityRecursive`.
-    pub(super) fn prune_peaceful_passengers(&self, tag: &mut horizon_core::nbt::Tag) {
+    pub(super) fn prune_peaceful_passengers(
+        &self,
+        tag: &mut horizon_core::nbt::Tag,
+        order: &horizon_core::nbt::SavedOrder,
+        data: &mut horizon_client::entity_nbt::EntityData,
+    ) {
         use horizon_core::nbt::Tag;
-        for key in horizon_client::entity_nbt::rider_keys(tag) {
+        data.capture_owner(tag, order);
+        for &key in horizon_client::entity_nbt::rider_keys(tag) {
             let Some(Tag::List(passengers)) = tag.get_mut(key) else {
                 continue;
             };
+            // Index the source list before retain_mut moves a survivor over
+            // a rejected sibling with a possibly equal custom compound.
+            let list = order.child(&key.into());
+            let mut index = 0;
             passengers.retain_mut(|passenger| {
+                let child = list.item(index);
+                index += 1;
                 let allowed = match passenger.get("id") {
                     Some(Tag::String(id)) => self.entity_allowed_in_peaceful(&id.to_string_lossy()),
                     _ => true,
                 };
                 if allowed {
-                    self.prune_peaceful_passengers(passenger);
+                    self.prune_peaceful_passengers(passenger, child, data);
                 }
                 allowed
             });

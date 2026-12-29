@@ -52,10 +52,8 @@ impl ScoreOps {
     }
 
     fn apply_storage(&self, storage: &mut CommandStorage) {
-        for op in &self.storage {
-            storage.apply(op);
-        }
-        self.storage_orders.apply(storage);
+        self.storage_orders
+            .apply_with_values(storage, &self.storage);
     }
 
     fn apply(&self, board: &mut Scoreboard, storage: &mut CommandStorage, bars: &mut BossBars) {

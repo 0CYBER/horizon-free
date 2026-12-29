@@ -1,7 +1,7 @@
 use super::super::data::DataRef;
 use crate::game::Game;
 use horizon_client::{command_storage::CommandStorage, nbt_path::NbtPath, text::Text};
-use horizon_core::nbt::Tag;
+use horizon_core::nbt::{SavedTag, Tag};
 use horizon_gameplay::commands::{
     data::DataHost,
     host::{CommandHost, R},
@@ -35,6 +35,19 @@ impl DataHost for DataTarget<'_, '_> {
             return None;
         };
         Some((&mut self.game.score.storage, id))
+    }
+    fn tracks_order(&mut self) -> bool {
+        matches!(&self.target, DataRef::Storage(_) | DataRef::Entity(_))
+    }
+    fn saved_data_of(&mut self) -> R<SavedTag> {
+        Game::saved_data_of(self.game, &self.target)
+    }
+    fn set_saved_data_of(&mut self, data: SavedTag) -> R<()> {
+        Game::set_saved_data_of(self.game, &self.target, data)
+    }
+    fn saved_source_data(&mut self, ctx: &horizon_client::command::Context) -> R<SavedTag> {
+        let source = Game::data_ref(self.game, ctx, 1)?;
+        Game::saved_data_of(self.game, &source)
     }
     fn data_of(&mut self) -> R<Tag> {
         Game::data_of(self.game, &self.target)

@@ -1,1 +1,7 @@
 horizon-client game::commands::data::saved_tag_tests::command_storage_reports_live_collision_order_after_path_edits lib daily resources
+horizon-client game::commands::data::saved_tag_tests::custom_entity_data_keeps_independent_collision_order_through_commands lib daily resources
+horizon-client game::commands::data::saved_tag_tests::copied_entity_data_survives_storage_reopen_and_a_second_entity_save lib daily resources
+horizon-client game::regions::tests::custom_entity_data_moves_with_lent_parceled_and_returned_actors lib daily resources
+horizon-client game::persist::tests::custom_entity_data_survives_eviction_with_lazy_uuids_and_unloaded_trees lib daily resources
+horizon-client game::commands::data::saved_tag_tests::skipped_and_pruned_riders_keep_their_own_custom_history lib daily resources
+horizon-client game::commands::data::saved_tag_tests::entity_owned_sources_keep_custom_history_on_load_and_edit lib daily resources

@@ -411,6 +411,11 @@ def diff(a, b, path, out):
     if type(a) is not type(b):
         out.append((path, a, b))
     elif isinstance(a, dict):
+        # The NBT reader retains disk order. Compare custom maps in the
+        # default round trip even when other entity fields (e.g. Age) vary.
+        if (re.match(r'^entity\.(Passengers\[\d+\]\.)*data(?:[.\[]|$)', path)
+                and a.keys() == b.keys() and list(a) != list(b)):
+            out.append((f'{path}.order', list(a), list(b)))
         for k in sorted(set(a) | set(b)):
             if k not in a:
                 out.append((f'{path}.{k}', None, b[k]))

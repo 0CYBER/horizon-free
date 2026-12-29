@@ -97,3 +97,71 @@ fn nested_collision_chains_keep_their_order_at_the_depth_limit() {
     assert_eq!(used, bytes.len());
     assert_eq!(encoded(&tag), bytes);
 }
+
+#[test]
+fn selective_order_follows_mixed_wrappers_and_drops_replaced_subtrees() {
+    // The second element needs an extra empty-key wrapper on disk.
+    let bytes = b"\x0a\0\0\x0a\0\x01x\x0a\0\x04data\x01\0\x01q\x01\0\0\
+        \x01\0\x01x\x02\x09\0\x01l\x0a\0\0\0\x02\x01\0\0\x01\0\
+        \x0a\0\0\x0a\0\x04data\x01\0\x01q\x01\x01\0\x01a\x02\0\0\0\0";
+    let key = JavaString::from("data");
+    let (loaded, order, used) =
+        read_named_with_field_order(bytes, Limits::saved(), &key.0).unwrap();
+    assert_eq!(used, bytes.len());
+    assert_eq!(loaded.tag.get("x"), Some(&Tag::Byte(2)));
+    assert!(order.child(&"x".into()).is_empty());
+    let Some(Tag::List(list)) = loaded.tag.get("l") else {
+        panic!()
+    };
+    let selected = order
+        .child(&"l".into())
+        .item(1)
+        .child(&key)
+        .capture(list[1].get("data").unwrap());
+    assert_eq!(
+        encoded(&selected),
+        b"\x0a\0\0\x01\0\x01q\x01\x01\0\x01a\x02\0"
+    );
+    let limits = Limits {
+        max_bytes: bytes.len() - 1,
+        ..Limits::saved()
+    };
+    assert!(read_named_with_field_order(bytes, limits, &key.0).is_err());
+}
+
+#[test]
+fn list_order_edits_follow_survivors_and_ignore_removed_elements() {
+    let saved = |text| parse_saved_snbt(text).unwrap().0;
+    let original = saved("{n:[{q:1,a:2},{q:3,a:4}]}");
+    let shifted = saved("{n:[{q:3,a:4}]}");
+    for (incoming, expected) in [
+        ("{n:[{a:2,q:1},{q:3,a:4}]}", "{n:[{q:3,a:4}]}"),
+        ("{n:[{q:1,a:2},{a:4,q:3}]}", "{n:[{a:4,q:3}]}"),
+    ] {
+        let patch = saved(incoming).order_change(original.order()).unwrap();
+        let mut current = shifted.clone();
+        current.apply_order_change(&patch);
+        assert_eq!(encoded(&current), encoded(&saved(expected)));
+    }
+    let twins = saved("{n:[{q:3,a:4},{q:3,a:4}]}");
+    let patch = saved("{n:[{a:4,q:3},{q:3,a:4}]}")
+        .order_change(twins.order())
+        .unwrap();
+    let mut current = shifted.clone();
+    current.apply_order_change(&patch);
+    assert_eq!(encoded(&current), encoded(&shifted));
+}
+
+#[test]
+fn explicit_empty_compound_replacement_restarts_the_table() {
+    let saved = |text| parse_saved_snbt(text).unwrap().0;
+    let base = saved("{n:{q:1,a:2,z:3,aa:4,x:5,p:6,v:7,m:8,n:9,c:10,e:11,f:12,j:13}}");
+    let empty = saved("{n:{}}");
+    let patch = empty.order_change(base.order()).unwrap();
+    let mut global = base.edited(empty.into_value());
+    global.apply_order_change(&patch);
+    let mut n = global.get(&"n".into()).unwrap();
+    n.put("q".into(), SavedTag::from_value(Tag::Int(1)));
+    n.put("a".into(), SavedTag::from_value(Tag::Int(2)));
+    assert_eq!(encoded(&n), encoded(&saved("{q:1,a:2}")));
+}

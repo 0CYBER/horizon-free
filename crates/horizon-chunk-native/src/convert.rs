@@ -311,7 +311,7 @@ pub(super) fn stage_dimension(
                     let payload = reader.read(position, context, &upgrader, dimension_id, true)?;
                     match (folder, &payload) {
                         (Folder::Chunk, Payload::Full(_)) => report.native_chunks += 1,
-                        (Folder::Chunk, Payload::Nbt(_)) => report.nbt_chunks += 1,
+                        (Folder::Chunk, Payload::Nbt(..)) => report.nbt_chunks += 1,
                         (Folder::Entities, _) => report.entities += 1,
                         (Folder::Poi, _) => report.poi += 1,
                     }
@@ -712,9 +712,11 @@ struct Reader<'a> {
     input: Input<'a>,
 }
 
+use horizon_client_lib::entity_nbt::EntityData;
+
 enum Payload {
     Full(Box<Chunk>),
-    Nbt(NamedTag),
+    Nbt(NamedTag, EntityData),
 }
 
 impl Payload {
@@ -731,7 +733,7 @@ impl Payload {
                 context.tables,
                 context.shape,
             ),
-            Self::Nbt(tag) => tag,
+            Self::Nbt(tag, _) => tag,
         }
     }
 
@@ -747,7 +749,7 @@ impl Payload {
                 },
                 None,
             ),
-            Self::Nbt(tag) => BackendRecord::Tag(tag),
+            Self::Nbt(tag, _) => BackendRecord::Tag(tag),
         }
     }
 }
@@ -773,7 +775,20 @@ impl Reader<'_> {
         dimension_id: &str,
         source: bool,
     ) -> Result<Payload> {
+        let mut data = EntityData::default();
         let mut tag = match &mut self.input {
+            Input::Native(backend) if self.folder == Folder::Entities => backend
+                .read_entities(pos.x, pos.z, &mut data)?
+                .ok_or("missing native entity record")?,
+            Input::Anvil(file) if self.folder == Folder::Entities => {
+                let record = file.read(pos)?.ok_or("unreadable Anvil entity record")?;
+                let (root, order) = record.nbt_with_field_order(
+                    Limits::saved(),
+                    horizon_client_lib::entity_nbt::CUSTOM_DATA_NAME,
+                )?;
+                data = EntityData::capture(&root.tag, &order);
+                root
+            }
             Input::Native(backend) if self.folder == Folder::Chunk => {
                 backend.check_failure()?;
                 let (base, delta) = backend.pair(pos.x, pos.z)?.ok_or("missing native base")?;
@@ -819,7 +834,7 @@ impl Reader<'_> {
             if self.folder == Folder::Chunk {
                 validate_chunk_position(&tag, pos)?;
             }
-            return Ok(Payload::Nbt(tag));
+            return Ok(Payload::Nbt(tag, data));
         }
         if matches!(tag.tag.get("DataVersion"), Some(Tag::Int(version)) if *version > DATA_VERSION)
         {
@@ -852,7 +867,7 @@ impl Reader<'_> {
                 gateways.apply((pos.x, pos.z), &mut tag)?;
             }
             if !save::validate_saved_chunk_header(&tag)?.is_level_chunk() {
-                return Ok(Payload::Nbt(tag));
+                return Ok(Payload::Nbt(tag, data));
             }
             let chunk = save::decode_saved_full_strict(&tag, context)?;
             if (chunk.x, chunk.z) != (pos.x, pos.z) {
@@ -860,7 +875,7 @@ impl Reader<'_> {
             }
             return Ok(Payload::Full(Box::new(chunk)));
         }
-        Ok(Payload::Nbt(tag))
+        Ok(Payload::Nbt(tag, data))
     }
 }
 
@@ -1036,18 +1051,42 @@ impl<'a> Output<'a> {
                         .zip(&payloads)
                         .map(|(pos, payload)| ((pos.x, pos.z), payload.backend_record(context)))
                         .collect();
-                    backend.write(folder.name(), &records)?;
+                    if folder == Folder::Entities {
+                        let data = batch
+                            .iter()
+                            .zip(&payloads)
+                            .filter_map(|(pos, payload)| {
+                                let Payload::Nbt(_, data) = payload else {
+                                    return None;
+                                };
+                                (!data.is_empty()).then(|| ((pos.x, pos.z), data.clone()))
+                            })
+                            .collect();
+                        let mut errors = Vec::new();
+                        backend.write_entity_batch(&records, &data, &mut |(x, z), error| {
+                            errors.push(format!("entities record {x},{z}: {error}"));
+                        })?;
+                        if !errors.is_empty() {
+                            return Err(errors.join("; ").into());
+                        }
+                    } else {
+                        backend.write(folder.name(), &records)?;
+                    }
                     progress(batch.len());
                 }
             }
             Self::Anvil(root) => {
                 let mut writer = RegionWriter::create(folder.path(root, region))?;
                 for &pos in positions {
-                    let tag = load(pos)?.export(context);
+                    let payload = load(pos)?;
                     let record = if folder == Folder::Entities {
+                        let Payload::Nbt(tag, data) = payload else {
+                            unreachable!()
+                        };
                         let mut bytes = Vec::new();
-                        horizon_client_lib::entity_nbt::write_entity_chunk_into(
+                        horizon_client_lib::entity_nbt::write_entity_chunk_with_data(
                             &tag,
+                            &data,
                             Limits::saved(),
                             &mut bytes,
                         )
@@ -1056,6 +1095,7 @@ impl<'a> Output<'a> {
                         })?;
                         ChunkRecord::from_bytes(&bytes, Compression::Zlib, 0)?
                     } else {
+                        let tag = payload.export(context);
                         ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved())?
                     };
                     writer.write(pos, &record)?;

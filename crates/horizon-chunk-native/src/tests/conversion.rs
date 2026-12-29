@@ -2246,3 +2246,62 @@ fn legacy_byte_array_biome_ids_at_or_above_128_are_accepted() {
     let biomes = Tag::ByteArray(vec![129u8; 256]);
     crate::convert::check_legacy_biomes(&biomes, 1343, "minecraft:overworld").unwrap();
 }
+
+#[test]
+fn custom_entity_data_survives_native_and_anvil_conversion_in_both_directions() {
+    use horizon_client_lib::entity_nbt::EntityData;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let payload = horizon_core::nbt::parse_saved_snbt(r#"{q:1,"\uD800":5,a:2,q:3,"\uFFFD":6}"#)
+        .unwrap()
+        .0;
+    let entity = tag([
+        ("DataVersion", Tag::Int(DATA_VERSION)),
+        ("Position", Tag::IntArray(vec![ENTITY.0, ENTITY.1])),
+        (
+            "Entities",
+            Tag::List(vec![Tag::compound([
+                ("id", Tag::String("minecraft:pig".into())),
+                ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+                ("data", payload.value().clone()),
+            ])]),
+        ),
+    ]);
+    let mut data = EntityData::default();
+    data.insert(Some([1, 2, 3, 4]), Arc::new(payload));
+    let backend = open_native_store(&root.join(STORE_DIR)).unwrap();
+    backend
+        .write_entity_batch(
+            &[(ENTITY, BackendRecord::Tag(&entity))],
+            &[(ENTITY, data)].into(),
+            &mut |_, err| panic!("{err}"),
+        )
+        .unwrap();
+    drop(backend);
+    let export = |root: &Path| {
+        run(root, Format::Anvil);
+        let chunk = RegionFile::open(root.join(ENTITY_FILE))
+            .unwrap()
+            .read(ChunkPos::new(ENTITY.0, ENTITY.1))
+            .unwrap()
+            .unwrap();
+        let bytes = chunk
+            .compression
+            .decode(&chunk.compressed, Limits::saved().max_bytes)
+            .unwrap();
+        let expected = b"\x0a\0\x04data\x03\0\x03\xed\xa0\x80\0\0\0\x05\
+            \x03\0\x01q\0\0\0\x03\x03\0\x01a\0\0\0\x02\
+            \x03\0\x03\xef\xbf\xbd\0\0\0\x06\0";
+        assert!(bytes.windows(expected.len()).any(|w| w == expected));
+    };
+    export(root);
+
+    // Reimport just the resulting region in a fresh world. Its export
+    // must not reuse the backup created by the original export.
+    let second = tempfile::tempdir().unwrap();
+    let next = second.path();
+    fs::create_dir(next.join("entities")).unwrap();
+    fs::copy(root.join(ENTITY_FILE), next.join(ENTITY_FILE)).unwrap();
+    run(next, Format::Native);
+    export(next);
+}

@@ -178,6 +178,41 @@ pub fn encode_entity_tag(tag: &NamedTag, codec: Codec) -> io::Result<Vec<u8>> {
     frame_nbt(codec, &bytes)
 }
 
+#[cfg(feature = "chunk")]
+pub fn encode_entity_tag_with_data(
+    tag: &NamedTag,
+    data: &horizon_client_lib::entity_nbt::EntityData,
+    codec: Codec,
+) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    horizon_client_lib::entity_nbt::write_entity_chunk_with_data(
+        tag,
+        data,
+        nbt_limits(),
+        &mut bytes,
+    )
+    .map_err(|err| invalid(err.to_string()))?;
+    frame_nbt(codec, &bytes)
+}
+
+#[cfg(feature = "chunk")]
+pub fn read_entity_tag(
+    record: &[u8],
+    data: &mut horizon_client_lib::entity_nbt::EntityData,
+) -> io::Result<NamedTag> {
+    use horizon_client_lib::entity_nbt::{CUSTOM_DATA_NAME, EntityData};
+    read_nbt_with(record, |bytes| {
+        let (tag, order, used) =
+            nbt::read_named_with_field_order(bytes, nbt_limits(), CUSTOM_DATA_NAME)
+                .map_err(|err| invalid(err.to_string()))?;
+        if used != bytes.len() {
+            return Err(invalid("trailing bytes after record NBT"));
+        }
+        *data = EntityData::capture(&tag.tag, &order);
+        Ok(tag)
+    })
+}
+
 fn frame_nbt(codec: Codec, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let format = match codec {
         Codec::None => NBT_NONE,
@@ -233,10 +268,17 @@ pub fn read_tag_for_position(
 }
 
 fn read_nbt_record(record: &[u8]) -> io::Result<NamedTag> {
+    read_nbt_with(record, parse_nbt)
+}
+
+fn read_nbt_with(
+    record: &[u8],
+    decode: impl FnOnce(&[u8]) -> io::Result<NamedTag>,
+) -> io::Result<NamedTag> {
     match checked_frame(record)?.split_first() {
-        Some((&NBT_NONE, bytes)) => parse_nbt(bytes),
-        Some((&NBT_LZ4, bytes)) => parse_nbt(&inflate_lz4(bytes)?),
-        Some((&NBT_ZSTD, bytes)) => parse_nbt(&inflate_zstd(bytes)?),
+        Some((&NBT_NONE, bytes)) => decode(bytes),
+        Some((&NBT_LZ4, bytes)) => decode(&inflate_lz4(bytes)?),
+        Some((&NBT_ZSTD, bytes)) => decode(&inflate_zstd(bytes)?),
         _ => Err(invalid("unknown NBT chunk format")),
     }
 }

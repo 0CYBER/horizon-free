@@ -1722,3 +1722,63 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
         assert_eq!(single_hash, digest(&batched), "batch saved bytes hash");
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn custom_entity_data_survives_eviction_with_lazy_uuids_and_unloaded_trees() {
+    use horizon_client::{chunk::Chunk, entity_nbt::EntityData, world::PendingEntity};
+    use horizon_core::{
+        nbt::{Limits, parse_saved_snbt},
+        position::ChunkPos,
+    };
+    use horizon_world::region::RegionFile;
+
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world_root = game.save.root.clone();
+            game.world.chunks.clear();
+            let key = (1, 0);
+            game.world
+                .chunks
+                .insert(key, Arc::new(Chunk::empty(key.0, key.1)));
+            // The orb gets its UUID at save. The pig defaults to an unloaded
+            // chunk, so its original record stays with the source chunk.
+            let (source, _) = parse_saved_snbt(
+                "{Entities:[{id:'minecraft:experience_orb',Pos:[20.5d,64d,4.5d],data:{q:3,a:4}},{id:'minecraft:pig',data:{q:5,a:6}}]}"
+            ).unwrap();
+            let data = EntityData::capture(source.value(), source.order());
+            let Some(Tag::List(entities)) = source.value().get("Entities") else {
+                unreachable!()
+            };
+            let mut cursor = 0;
+            let pending = entities
+                .iter()
+                .map(|tree| {
+                    PendingEntity::with_data(tree.clone(), data.for_pending(tree, &mut cursor))
+                })
+                .collect();
+            game.world.loaded_entities.push((key, pending));
+            game.spawn_loaded_entities();
+            assert_eq!(game.orbs.len(), 1);
+            let chunk = game.world.chunks.remove(&key).unwrap();
+            game.unload_entities(&[chunk]);
+            game.save.flush().unwrap();
+
+            let record = RegionFile::open(game.save.root.join("entities/r.0.0.mca"))
+                .unwrap()
+                .read(ChunkPos::new(1, 0))
+                .unwrap()
+                .unwrap();
+            let raw = record
+                .compression
+                .decode(&record.compressed, Limits::saved().max_bytes)
+                .unwrap();
+            for expected in [
+                b"\x0a\0\x04data\x03\0\x01q\0\0\0\x03\x03\0\x01a\0\0\0\x04\0",
+                b"\x0a\0\x04data\x03\0\x01q\0\0\0\x05\x03\0\x01a\0\0\0\x06\0",
+            ] {
+                assert!(raw.windows(expected.len()).any(|bytes| bytes == expected));
+            }
+        });
+    });
+}

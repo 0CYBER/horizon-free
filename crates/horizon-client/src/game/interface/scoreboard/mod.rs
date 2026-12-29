@@ -253,7 +253,7 @@ impl Game<'_> {
             self.sync_hub_teams();
         }
         if let Some(s) = storage
-            && !self.score.storage.same_contents(s)
+            && !self.score.storage.same_snapshot(s)
         {
             self.score.storage.clone_from(s);
         }

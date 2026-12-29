@@ -117,11 +117,22 @@ impl ChunkRecord {
             })
         })
     }
-    fn decoded(
+    /// Like `nbt`, retaining Java table order below the named field.
+    pub fn nbt_with_field_order(
         &self,
         limits: Limits,
-        read: impl FnOnce(&[u8]) -> Result<NamedTag, nbt::Error>,
-    ) -> io::Result<NamedTag> {
+        field: &[u16],
+    ) -> io::Result<(NamedTag, nbt::SavedOrder)> {
+        self.decoded(limits, |bytes| {
+            nbt::read_named_with_field_order(bytes, limits, field)
+                .map(|(root, order, _)| (root, order))
+        })
+    }
+    fn decoded<T>(
+        &self,
+        limits: Limits,
+        read: impl FnOnce(&[u8]) -> Result<T, nbt::Error>,
+    ) -> io::Result<T> {
         NBT_DECODE_BUFFER.with_borrow_mut(|bytes| {
             bytes.clear();
             let decoded = self

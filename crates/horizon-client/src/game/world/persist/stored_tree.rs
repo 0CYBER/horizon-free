@@ -125,13 +125,20 @@ fn rest_of(mut tree: Tag, elsewhere: &Uuids, got_off: &mut Vec<Tag>) -> Option<T
 impl Game<'_> {
     /// Whoever is not in the level yet of `tag`, the saved tree of a mod's entity, as [`without`] leaves them. `None`
     /// when nobody of the tree is in the level, or its type is not registered: then it loads as it is.
-    pub(super) fn rest_of_general_tree(&self, tag: &Tag) -> Option<Vec<Tag>> {
+    pub(super) fn rest_of_general_tree(
+        &self,
+        tag: &Tag,
+        data: &mut entity_nbt::EntityData,
+    ) -> Option<Vec<Tag>> {
         let kind = entity_nbt::kind(tag)?;
         crate::game::general::general_type_catalog().slot(&kind)?;
         let mut live = Uuids::default();
         collect_tag_uuids(tag, &mut live);
         live.retain(|&uuid| self.uuid_admission_refused(Some(uuid)));
-        (!live.is_empty()).then(|| without(vec![tag.clone()], &live))
+        (!live.is_empty()).then(|| {
+            data.reorder_anonymous([std::slice::from_ref(tag)], |[trees]| without(trees, &live));
+            without(vec![tag.clone()], &live)
+        })
     }
 }
 

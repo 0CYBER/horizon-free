@@ -9,6 +9,9 @@ use horizon_core::{
 };
 use std::cmp::Ordering;
 
+mod template;
+pub use template::TemplateOrder;
+
 /// Java String compares the original UTF-16 units, including unpaired surrogates.
 #[derive(PartialEq, Eq)]
 struct Key<'a>(&'a JavaString);
@@ -297,4 +300,89 @@ pub fn write_entity_chunk_into(
     out: &mut Vec<u8>,
 ) -> Result<(), nbt::Error> {
     nbt::write_named_ordered_into(root, limits, out, &Order::Chunk)
+}
+
+/// A sparse overlay on the modeled fields. Passengers are resolved on
+/// the final tree, after filtering, transfers and late UUID repairs.
+struct CustomOrder<'a> {
+    base: &'static Order,
+    data: Option<&'a nbt::SavedOrder>,
+    children: std::collections::HashMap<usize, Self>,
+}
+
+impl<'a> CustomOrder<'a> {
+    fn new(
+        tree: &Tag,
+        base: &'static Order,
+        custom: &'a super::EntityData,
+        cursor: &mut usize,
+        remaining: usize,
+    ) -> Self {
+        let mut order = Self {
+            base,
+            data: None,
+            children: Default::default(),
+        };
+        if remaining == 0 {
+            return order;
+        }
+        let field = if matches!(base, Order::Chunk) {
+            "Entities"
+        } else {
+            order.data = custom
+                .matching(super::uuid(tree), tree.get("data"), cursor)
+                .map(|tag| tag.order());
+            "Passengers"
+        };
+        if let Some(Tag::List(children)) = tree.get(field) {
+            for (index, item) in children.iter().enumerate() {
+                let child = Self::new(item, &Order::Entity, custom, cursor, remaining - 1);
+                if child.data.is_some() || !child.children.is_empty() {
+                    order.children.insert(index, child);
+                }
+            }
+        }
+        order
+    }
+}
+
+impl WriteOrder for CustomOrder<'_> {
+    fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
+        self.base.entries(values)
+    }
+    fn field(&self, name: &JavaString) -> Option<&dyn WriteOrder> {
+        if name.0 == super::CUSTOM_DATA_NAME
+            && let Some(data) = self.data
+        {
+            return Some(data);
+        }
+        let children = if matches!(self.base, Order::Chunk) {
+            "Entities"
+        } else {
+            "Passengers"
+        };
+        if !self.children.is_empty() && name.0.iter().copied().eq(children.encode_utf16()) {
+            return Some(self);
+        }
+        self.base.field(name)
+    }
+    fn element(&self, index: usize) -> Option<&dyn WriteOrder> {
+        match self.children.get(&index) {
+            Some(child) => Some(child),
+            None => Some(&Order::Entity),
+        }
+    }
+}
+
+pub fn write_entity_chunk_with_data(
+    root: &NamedTag,
+    custom: &super::EntityData,
+    limits: Limits,
+    out: &mut Vec<u8>,
+) -> Result<(), nbt::Error> {
+    if custom.is_empty() {
+        return write_entity_chunk_into(root, limits, out);
+    }
+    let order = CustomOrder::new(&root.tag, &Order::Chunk, custom, &mut 0, limits.max_depth);
+    nbt::write_named_ordered_into(root, limits, out, &order)
 }

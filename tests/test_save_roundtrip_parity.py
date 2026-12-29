@@ -70,6 +70,20 @@ class SaveRoundtripPathsTests(unittest.TestCase):
                 self.assertEqual(roundtrip.summarize(report), 2)
 
 
+class SaveRoundtripCustomDataTests(unittest.TestCase):
+    def test_equal_custom_payloads_keep_their_order_across_passengers_and_lists(self):
+        first = {'q': 1, 'a': 2}
+        second = {'a': 2, 'q': 1}
+        vanilla = {'data': {'nested': [first]}, 'Passengers': [{'data': second}], 'other': first}
+        horizon = {'data': {'nested': [second]}, 'Passengers': [{'data': first}], 'other': second}
+        report = []
+        roundtrip.diff(vanilla, horizon, 'entity', report)
+        self.assertCountEqual(report, [
+            ('entity.data.nested[0].order', ['q', 'a'], ['a', 'q']),
+            ('entity.Passengers[0].data.order', ['a', 'q'], ['q', 'a']),
+        ])
+
+
 class SaveRoundtripTimersTests(unittest.TestCase):
     def test_elapsed_despawn_timers_do_not_hide_other_saved_state_changes(self):
         report = [

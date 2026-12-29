@@ -1,4 +1,5 @@
 //! Pending entity NBT and the runtime context that must not be stored inside it.
+use horizon_client_core::entity_data::EntityData;
 use horizon_core::nbt::Tag;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,7 @@ pub enum EntityLoadReason {
 pub struct PendingEntity {
     tag: Tag,
     reason: EntityLoadReason,
+    data: EntityData,
 }
 
 impl From<Tag> for PendingEntity {
@@ -19,15 +21,27 @@ impl From<Tag> for PendingEntity {
         Self {
             tag,
             reason: EntityLoadReason::Ordinary,
+            data: EntityData::default(),
         }
     }
 }
 
 impl PendingEntity {
+    pub fn with_data(tag: Tag, data: EntityData) -> Self {
+        Self {
+            tag,
+            data,
+            reason: EntityLoadReason::Ordinary,
+        }
+    }
+    pub fn into_ordered_parts(self) -> (Tag, EntityLoadReason, EntityData) {
+        (self.tag, self.reason, self.data)
+    }
     pub(crate) fn generated(tag: Tag) -> Self {
         Self {
             tag,
             reason: EntityLoadReason::Generated,
+            data: EntityData::default(),
         }
     }
 
@@ -36,6 +50,7 @@ impl PendingEntity {
         Self {
             tag,
             reason: EntityLoadReason::TeleportedTnt,
+            data: EntityData::default(),
         }
     }
 
