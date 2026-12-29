@@ -208,18 +208,19 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $(Split-Path -Leaf $archive)" | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'SHA256SUMS.txt') -Encoding ascii
 
-          @"
-          Horizon facts for Minecraft $env:HORIZON_VERSION
-
-          This archive contains only computed Horizon tables. It does not contain Minecraft
-          client/server JARs, textures, sounds, or other Minecraft assets.
-
-          On your Windows 7 PC, use your own Minecraft files with:
-          horizon-prepare.exe assemble --facts "PATH_TO\horizon-facts-$env:HORIZON_VERSION.zip" --client-jar "PATH_TO\versions\$env:HORIZON_VERSION\$env:HORIZON_VERSION.jar" --asset-index "PATH_TO\assets\indexes\36.json" --assets-dir "PATH_TO\assets" --output "PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
-
-          Then run:
-          horizon-prepare.exe --check --root "PATH_TO\Horizon" --output "PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
-          "@ | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'ASSEMBLE-WINDOWS7.txt') -Encoding utf8
+          $guide = @(
+            "Horizon facts for Minecraft $env:HORIZON_VERSION"
+            ""
+            "This archive contains only computed Horizon tables. It does not contain Minecraft"
+            "client/server JARs, textures, sounds, or other Minecraft assets."
+            ""
+            "On your Windows 7 PC, assemble using your own Minecraft files:"
+            "horizon-prepare.exe assemble --facts PATH_TO\horizon-facts-$env:HORIZON_VERSION.zip --client-jar PATH_TO\versions\$env:HORIZON_VERSION\$env:HORIZON_VERSION.jar --asset-index PATH_TO\assets\indexes\36.json --assets-dir PATH_TO\assets --output PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
+            ""
+            "Then verify with:"
+            "horizon-prepare.exe --check --root PATH_TO\Horizon --output PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
+          )
+          $guide | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'ASSEMBLE-WINDOWS7.txt') -Encoding utf8
 
       - name: Upload the facts archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
