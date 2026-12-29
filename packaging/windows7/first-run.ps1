@@ -41,11 +41,13 @@ try {
         }
     }
 
-    $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($versionJson))
-    if ($manifest.id -ne '26.4.1') {
+    Add-Type -AssemblyName System.Web.Extensions
+    $json = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $manifest = $json.DeserializeObject([IO.File]::ReadAllText($versionJson))
+    if ($manifest['id'] -ne '26.4.1') {
         throw 'The bundled Mojang version manifest is not for Minecraft 26.4.1.'
     }
-    $indexId = [string]$manifest.assetIndex.id
+    $indexId = [string]$manifest['assetIndex']['id']
     if ([string]::IsNullOrWhiteSpace($indexId)) {
         throw 'The bundled Minecraft manifest does not name an asset index.'
     }
