@@ -156,6 +156,286 @@ class MemorySwarmBenchTests(unittest.TestCase):
                     'decode[shape=global16].checksum': 'b',
                 })
 
+    def test_numbered_sample_identity_evidence(self):
+        # chunk_encoding_bench prints seven numbered samples for each
+        # workload; hash sets alone cannot prove every sample matches.
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        cases = (
+            ("complete", "win"), ("reordered", "win"),
+            ("missing_sample", "incomplete"), ("missing_hash", "incomplete"),
+            ("missing_hash_every_run", "incomplete"), ("blank_hash", "incomplete"),
+            ("duplicate", "incomplete"), ("duplicate_conflicting", "incomplete"),
+            ("missing_sample_id", "incomplete"), ("boolean_id", "incomplete"),
+            ("string_id", "incomplete"), ("null_id", "incomplete"),
+            ("container_id", "incomplete"),
+            ("swapped", "mismatch"), ("changed", "mismatch"),
+            ("changed_with_missing", "mismatch"),
+        )
+        for case, verdict in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(Path(tmp), pairs=4)
+                for path in (root / "runs").glob("*.stdout"):
+                    baseline = path.stem.endswith("-base")
+                    rows = [
+                        {"phase": "columns", "players": 100, "side": 1,
+                         "filled": False, "cold": cold, "sample": sample,
+                         "cpu_us": 60 + 10 * sample - (0 if baseline else 10),
+                         "hash": ("c" if cold else "a") if sample % 2 else ("d" if cold else "b")}
+                        for cold in (False, True) for sample in range(1, 8)
+                    ]
+                    if case == "missing_hash_every_run":
+                        del rows[6]["hash"]
+                    if not baseline:
+                        if case == "missing_sample":
+                            del rows[6]
+                        elif case == "missing_hash":
+                            del rows[6]["hash"]
+                        elif case == "blank_hash":
+                            rows[6]["hash"] = " "
+                        elif case == "duplicate":
+                            rows.append(dict(rows[0]))
+                        elif case == "duplicate_conflicting":
+                            duplicate = dict(rows[0], hash=rows[1]["hash"])
+                            rows.append(duplicate)
+                        elif case == "missing_sample_id":
+                            del rows[6]["sample"]
+                        elif case in ("boolean_id", "string_id", "null_id", "container_id"):
+                            rows[6]["sample"] = {"boolean_id": True, "string_id": "7",
+                                                  "null_id": None, "container_id": [7]}[case]
+                        elif case == "swapped":
+                            rows[0]["hash"], rows[1]["hash"] = rows[1]["hash"], rows[0]["hash"]
+                        elif case in ("changed", "changed_with_missing"):
+                            rows[0]["hash"] = "different"
+                            if case == "changed_with_missing":
+                                del rows[6]["hash"]
+                        if case == "reordered":
+                            rows.reverse()
+                    # Unnumbered summary rows and metric medians are unaffected.
+                    rows.append({"phase": "summary", "elapsed": 100})
+                    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                for require in (False, True):
+                    with self.subTest(require_win=require):
+                        result = subprocess.run(
+                            [sys.executable, cli, root, *(["--require-win"] if require else [])],
+                            capture_output=True, text=True, timeout=15,
+                        )
+                        expected = 0 if verdict == "win" or (verdict == "incomplete" and not require) else 2
+                        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                        if verdict == "win":
+                            self.assertIn("VERDICT: WIN", result.stdout)
+                            self.assertRegex(result.stdout,
+                                             r"columns\[players=100,side=1,filled=false,cold=false\]\.cpu_us\s+100\s+90")
+                            self.assertRegex(result.stdout,
+                                             r"columns\[players=100,side=1,filled=false,cold=true\]\.cpu_us\s+100\s+90")
+                        elif verdict == "incomplete":
+                            self.assertIn("VERDICT: no signal", result.stdout)
+                            self.assertNotIn("VERDICT: WIN", result.stdout)
+                        else:
+                            self.assertIn("VERDICT: FAIL (hash mismatch)", result.stdout)
+                            self.assertNotIn("VERDICT: WIN", result.stdout)
+
+    def test_duplicate_numbered_sample_preserves_only_agreed_hash_evidence(self):
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        for case, verdict in (("matching", "incomplete"), ("agreed_mismatch", "mismatch"),
+                              ("conflicting", "incomplete"), ("missing_field", "incomplete"),
+                              ("blank_field", "incomplete"), ("partial_agreement", "mismatch")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(Path(tmp), pairs=4)
+                for path in (root / "runs").glob("*.stdout"):
+                    baseline = path.stem.endswith("-base")
+                    row = {"phase": "decode", "shape": "asis", "sample": 1,
+                           "cpu_us": 100 if baseline else 90, "hash": "a", "checksum": "x"}
+                    rows = [row]
+                    if not baseline:
+                        if case in ("agreed_mismatch", "missing_field", "blank_field"):
+                            row["hash"] = "b"
+                        if case == "partial_agreement":
+                            row["checksum"] = "y"
+                        second = dict(row)
+                        if case in ("conflicting", "partial_agreement"):
+                            second["hash"] = "b"
+                        elif case == "missing_field":
+                            del second["hash"]
+                        elif case == "blank_field":
+                            second["hash"] = ""
+                        # Later agreeing rows cannot resurrect an already ambiguous field.
+                        rows.extend((second, dict(row)))
+                    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+                for require in (False, True):
+                    with self.subTest(require_win=require):
+                        result = subprocess.run(
+                            [sys.executable, cli, root, *(["--require-win"] if require else [])],
+                            capture_output=True, text=True, timeout=15,
+                        )
+                        expected = 0 if verdict == "incomplete" and not require else 2
+                        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                        if verdict == "mismatch":
+                            self.assertIn("VERDICT: FAIL (hash mismatch)", result.stdout)
+                            self.assertIn("numbered sample 1", result.stdout)
+                            if case == "partial_agreement":
+                                self.assertIn("decode[shape=asis].checksum: ['x', 'y']", result.stdout)
+                                self.assertNotIn("decode[shape=asis].hash:", result.stdout)
+                        else:
+                            self.assertIn("VERDICT: no signal", result.stdout)
+                        self.assertNotIn("VERDICT: WIN", result.stdout)
+
+    def test_key_value_numbered_sample_tokens_preserve_integer_identity(self):
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        for token, complete in (("1", True), ("0", True), ("01", True),
+                                ("1.0", False), ("1e0", False), ("1garbage", False),
+                                ("true", False), ("", False), ("-1", False)):
+            with self.subTest(token=token), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(
+                    Path(tmp), pairs=4,
+                    line=lambda side: f"sample={token} alloc_bytes={100 if side == 'base' else 90} "
+                                      "checksum=9007199254740993\n",
+                )
+                result = subprocess.run([sys.executable, cli, root, "--require-win"],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0 if complete else 2, result.stdout + result.stderr)
+                if complete:
+                    self.assertIn("VERDICT: WIN on 1 metric(s): alloc_bytes", result.stdout)
+                    row = bench.parse_stdout(f"sample={token} alloc_bytes=100 checksum=9007199254740993")[0]
+                    self.assertIs(type(row["sample"]), int)
+                    self.assertIs(type(row["alloc_bytes"]), float)
+                    self.assertEqual(row["checksum"], "9007199254740993")
+                else:
+                    self.assertIn("incomplete numbered sample identity evidence", result.stdout)
+                    self.assertNotIn("VERDICT: WIN", result.stdout)
+
+    def test_numbered_rows_in_json_arrays_and_key_value_stdout_keep_sample_identity(self):
+        # The same repeated workload can be printed as JSON records in an
+        # array or as key=value records, one per line.
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        cases = (
+            ("complete", "win"), ("reordered", "win"),
+            ("missing_first", "incomplete"), ("missing_hash", "incomplete"),
+            ("blank_hash", "incomplete"), ("duplicate", "incomplete"),
+            ("missing_sample_id", "incomplete"), ("invalid_sample_id", "incomplete"),
+            ("swapped_ids", "mismatch"), ("changed_first", "mismatch"),
+            ("changed_with_invalid_id", "mismatch"),
+        )
+        for fmt in ("json-array", "key-value"):
+            for case, verdict in cases:
+                with self.subTest(format=fmt, case=case), tempfile.TemporaryDirectory() as tmp:
+                    root = self.write_results(Path(tmp), pairs=4)
+                    for path in (root / "runs").glob("*.stdout"):
+                        baseline = path.stem.endswith("-base")
+                        rows = [
+                            {"sample": 1, "alloc_bytes": 80 if baseline else 70,
+                             "checksum": "9007199254740993"},
+                            {"sample": 2, "alloc_bytes": 120 if baseline else 110,
+                             "checksum": "9007199254740992"},
+                        ]
+                        if not baseline:
+                            if case == "reordered":
+                                rows.reverse()
+                            elif case == "missing_first":
+                                del rows[0]
+                            elif case == "missing_hash":
+                                del rows[0]["checksum"]
+                            elif case == "blank_hash":
+                                rows[0]["checksum"] = ""
+                            elif case == "duplicate":
+                                rows.append(dict(rows[0]))
+                            elif case == "missing_sample_id":
+                                del rows[0]["sample"]
+                            elif case == "invalid_sample_id":
+                                rows[0]["sample"] = "1garbage"
+                            elif case == "swapped_ids":
+                                rows[0]["sample"], rows[1]["sample"] = 2, 1
+                            elif case in ("changed_first", "changed_with_invalid_id"):
+                                rows[0]["checksum"] = "9007199254740994"
+                                if case == "changed_with_invalid_id":
+                                    rows[1]["sample"] = "2garbage"
+                        if fmt == "json-array":
+                            # An ordinary, separate workload in a mixed array
+                            # remains ordinary evidence, not a missing sample.
+                            rows.append({"phase": "summary", "elapsed": 100, "hash": "summary"})
+                            text = json.dumps(rows, indent=2)
+                        else:
+                            text = "".join(" ".join(f"{key}={value}" for key, value in row.items())
+                                           + "\n" for row in rows)
+                        path.write_text(text, encoding="utf-8")
+                    for require in (False, True):
+                        with self.subTest(require_win=require):
+                            result = subprocess.run(
+                                [sys.executable, cli, root, *(["--require-win"] if require else [])],
+                                capture_output=True, text=True, timeout=15,
+                            )
+                            expected = 0 if verdict == "win" or (verdict == "incomplete" and not require) else 2
+                            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                            if verdict == "win":
+                                self.assertIn("VERDICT: WIN", result.stdout)
+                                self.assertRegex(result.stdout, r"(?m)^alloc_bytes\s+100\s+90\b")
+                            elif verdict == "incomplete":
+                                self.assertIn("VERDICT: no signal", result.stdout)
+                                self.assertNotIn("VERDICT: WIN", result.stdout)
+                                if case == "missing_sample_id":
+                                    # A row missing the ID is still a metric sample.
+                                    self.assertRegex(result.stdout, r"(?m)^alloc_bytes\s+100\s+90\b")
+                            else:
+                                self.assertIn("VERDICT: FAIL (hash mismatch)", result.stdout)
+                                self.assertNotIn("VERDICT: WIN", result.stdout)
+
+    def test_numbered_json_array_non_object_elements_do_not_supply_sample_evidence(self):
+        # A stray numeric array element is not a named workload metric, and
+        # a mixed non-record element cannot complete numbered row evidence.
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        for changed in (False, True):
+            with self.subTest(changed_hash=changed), tempfile.TemporaryDirectory() as tmp:
+                root = self.write_results(Path(tmp), pairs=4, line=lambda side: json.dumps([
+                    {"sample": 1, "alloc_bytes": 100,
+                     "checksum": "b" if changed and side == "branch" else "a"},
+                    100 if side == "base" else 90,
+                ]))
+                for run in bench.load_runs(root):
+                    self.assertNotIn("", run["metrics"])
+                for require in (False, True):
+                    result = subprocess.run(
+                        [sys.executable, cli, root, *(["--require-win"] if require else [])],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(result.returncode, 2 if changed or require else 0,
+                                     result.stdout + result.stderr)
+                    self.assertIn("VERDICT: FAIL (hash mismatch)" if changed else "VERDICT: no signal",
+                                  result.stdout)
+                    self.assertNotIn("VERDICT: WIN", result.stdout)
+
+    def test_unnumbered_json_arrays_and_multiline_key_value_keep_legacy_metrics(self):
+        legacy_array = [
+            {"alloc_bytes": 100, "checksum": "a"},
+            {"alloc_bytes": 200, "checksum": "b"},
+        ]
+        rows = bench.parse_stdout(json.dumps(legacy_array))
+        self.assertEqual(rows, [legacy_array])
+        self.assertEqual(bench.flatten(rows[0]), (
+            {".0.alloc_bytes": 100, ".1.alloc_bytes": 200},
+            {".0.checksum": "a", ".1.checksum": "b"},
+        ))
+        self.assertEqual(self.verdict(line=lambda side: json.dumps([
+            {"alloc_bytes": 100 if side == "base" else 90, "checksum": "a"},
+            {"alloc_bytes": 200 if side == "base" else 180, "checksum": "b"},
+        ])), (0, "VERDICT: WIN on 2 metric(s): .0.alloc_bytes, .1.alloc_bytes"))
+        # Legacy unnumbered key=value output can span lines and still
+        # coalesce into one row (including last-value metric semantics).
+        self.assertEqual(bench.parse_stdout(
+            "alloc_bytes=999\nalloc_bytes=100\nchecksum=9007199254740993\n"
+        ), [{"alloc_bytes": 100.0, "checksum": "9007199254740993"}])
+        self.assertEqual(self.verdict(line=lambda side:
+            "alloc_bytes=999\nalloc_bytes=" + ("100" if side == "base" else "90")
+            + "\nchecksum=9007199254740993\n"
+        ), (0, "VERDICT: WIN on 1 metric(s): alloc_bytes"))
+        # A single explicit sample can also have its fields on separate
+        # lines; with no repeated fields this is still the legacy one row.
+        self.assertEqual(bench.parse_stdout(
+            "sample=1\nalloc_bytes=100\nchecksum=9007199254740993\n"
+        ), [{"sample": 1, "alloc_bytes": 100.0, "checksum": "9007199254740993"}])
+        self.assertEqual(self.verdict(line=lambda side:
+            "sample=1\nalloc_bytes=" + ("100" if side == "base" else "90")
+            + "\nchecksum=9007199254740993\n"
+        ), (0, "VERDICT: WIN on 1 metric(s): alloc_bytes"))
+
     def test_compare_no_win_with_fewer_than_four_pairs(self):
         # Every pair agrees and the hash matches, but 1 pair is a smoke
         # test, never a win.
