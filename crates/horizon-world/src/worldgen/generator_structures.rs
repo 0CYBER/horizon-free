@@ -426,6 +426,10 @@ impl StartCache {
     fn shard(&self, key: (i32, i32)) -> &RwLock<StartShard> {
         &self.shards[shard_of(key, START_SHARDS)]
     }
+    fn contains(&self, key: (i32, i32)) -> bool {
+        let read = self.shard(key).read().unwrap();
+        read.new.contains_key(&key) || read.old.contains_key(&key)
+    }
     fn get(&self, key: (i32, i32)) -> Option<Starts> {
         let shard = self.shard(key);
         {
@@ -1434,34 +1438,59 @@ impl StructureState {
                 let mut found_in_ring = false;
                 for &(si, spacing) in &spaced_sets {
                     let set = &self.registry.sets[si];
-                    'ring: for dx in -r..=r {
-                        let x_edge = dx == -r || dx == r;
-                        for dz in -r..=r {
-                            if !(x_edge || dz == -r || dz == r) {
-                                continue;
-                            }
-                            let (sx, sz) = (cx + spacing * dx, cz + spacing * dz);
-                            for (c, eff_seed) in self.registry.spread_candidates(set, seed, sx, sz)
-                            {
-                                if !self.registry.candidate_allows_start(
-                                    set,
-                                    seed,
-                                    c.x,
-                                    c.z,
-                                    spread_rings,
-                                    true,
-                                ) {
-                                    continue;
+                    let mut candidates = (-r..=r)
+                        .flat_map(|dx| {
+                            (-r..=r)
+                                .filter(move |&dz| dx.abs() == r || dz.abs() == r)
+                                .flat_map(move |dz| {
+                                    self.registry.spread_candidates(
+                                        set,
+                                        seed,
+                                        cx + spacing * dx,
+                                        cz + spacing * dz,
+                                    )
+                                })
+                        })
+                        .filter(|(c, _)| {
+                            self.registry.candidate_allows_start(
+                                set,
+                                seed,
+                                c.x,
+                                c.z,
+                                spread_rings,
+                                true,
+                            )
+                        });
+                    // Only the independent storage reads run ahead, within
+                    // this ring. Starts, skip checks and ties stay in order.
+                    let batch = if !alias.is_some() && self.registry.can_batch_spread(set) {
+                        64
+                    } else {
+                        1
+                    };
+                    let mut next = Vec::with_capacity(batch);
+                    let mut cold = Vec::with_capacity(batch);
+                    'ring: loop {
+                        next.extend(candidates.by_ref().take(batch));
+                        if next.is_empty() {
+                            break;
+                        }
+                        if next.len() > 1 {
+                            cold.clear();
+                            cold.extend(next.iter().filter_map(|&(c, _)| {
+                                (!self.starts.contains((c.x, c.z))).then_some(c)
+                            }));
+                            context.prefetch_old_chunks(&mut cold);
+                        }
+                        for (c, eff_seed) in next.drain(..) {
+                            if let Some(name) = found_at(self, context, c, eff_seed) {
+                                let p = set.locate_pos(c);
+                                let d = dist(p);
+                                if best.as_ref().is_none_or(|(b, ..)| d < *b) {
+                                    best = Some((d, name, p));
                                 }
-                                if let Some(name) = found_at(self, context, c, eff_seed) {
-                                    let p = set.locate_pos(c);
-                                    let d = dist(p);
-                                    if best.as_ref().is_none_or(|(b, ..)| d < *b) {
-                                        best = Some((d, name, p));
-                                    }
-                                    found_in_ring = true;
-                                    break 'ring;
-                                }
+                                found_in_ring = true;
+                                break 'ring;
                             }
                         }
                     }

@@ -4042,6 +4042,48 @@ fn record_entities(record: &Tag) -> Option<Vec<Tag>> {
     Some(list)
 }
 
+/// Keep sparse searches separate from the dense bitmaps that blending
+/// already paid to scan. A rewrite invalidates just its own bit in either.
+#[derive(Default)]
+struct OldChunks {
+    single: HashMap<(i32, i32), bool>,
+    scans: HashMap<(i32, i32), OldScan>,
+}
+
+struct OldScan {
+    bits: Arc<OnceLock<[u64; 16]>>,
+    stale: [u64; 16],
+}
+
+impl OldScan {
+    fn bit(x: i32, z: i32) -> (usize, u64) {
+        let i = ((x & 31) + (z & 31) * 32) as usize;
+        (i / 64, 1 << (i % 64))
+    }
+    fn forget(&mut self, x: i32, z: i32) {
+        let (word, bit) = Self::bit(x, z);
+        self.stale[word] |= bit;
+    }
+}
+
+impl OldChunks {
+    fn get(&self, x: i32, z: i32) -> Option<bool> {
+        if let Some(&old) = self.single.get(&(x, z)) {
+            return Some(old);
+        }
+        let scan = self.scans.get(&(x >> 5, z >> 5))?;
+        let bits = scan.bits.get()?;
+        let (word, bit) = OldScan::bit(x, z);
+        (scan.stale[word] & bit == 0).then_some(bits[word] & bit != 0)
+    }
+    fn forget(&mut self, (x, z): (i32, i32)) {
+        self.single.remove(&(x, z));
+        if let Some(scan) = self.scans.get_mut(&(x >> 5, z >> 5)) {
+            scan.forget(x, z);
+        }
+    }
+}
+
 /// One dimension folder (`dimensions/minecraft/<name>`). Region files are
 /// read lazily by worker threads.
 pub struct SaveDir {
@@ -4052,6 +4094,9 @@ pub struct SaveDir {
     entity_regions: Arc<RegionCache>,
     poi_regions: Arc<RegionCache>,
     pending: Arc<PendingWrites>,
+    /// Point queries from structure searches. A terrain write forgets its answer
+    /// when the new snapshot becomes visible, even before the writer starts.
+    old_chunks: Mutex<OldChunks>,
     /// Regions generate overlapping borders. Remember finished columns even
     /// after their writes drain, one bit per column in a 32 by 32 region.
     finished_columns: Mutex<HashMap<(i32, i32), [u64; 16]>>,
@@ -4365,6 +4410,7 @@ impl SaveDir {
             entity_regions: Default::default(),
             poi_regions: Default::default(),
             pending: Default::default(),
+            old_chunks: Default::default(),
             finished_columns: Default::default(),
             sequence: AtomicU64::new(0),
             writer: Mutex::new(None),
@@ -4757,6 +4803,33 @@ impl SaveDir {
         }
         Ok(out)
     }
+    /// Share a blender scan with point lookups. Register it before reading:
+    /// pending writes can already be ahead of the header, and later writes
+    /// mark the bit stale even if the scan has yet to publish its result.
+    pub(crate) fn share_old_scan(&self, rx: i32, rz: i32, bits: Arc<OnceLock<[u64; 16]>>) {
+        let Ok(pending) = self.pending.lock() else {
+            return;
+        };
+        let mut scan = OldScan {
+            bits,
+            stale: [0; 16],
+        };
+        if !pending.is_empty() {
+            for z in 0..32 {
+                for x in 0..32 {
+                    let (x, z) = ((rx << 5) + x, (rz << 5) + z);
+                    if pending.contains_key(&(Folder::Region, x, z)) {
+                        scan.forget(x, z);
+                    }
+                }
+            }
+        }
+        let mut cache = self.old_chunks.lock().unwrap();
+        if cache.scans.len() >= 1024 {
+            cache.scans.clear();
+        }
+        cache.scans.insert((rx, rz), scan);
+    }
     /// The chunks of a region file that an older version generated, as
     /// `IOWorker.createOldDataForRegion` finds them (bit `x + z * 32`): saved
     /// before DataVersion 4997, or with `blending_data`.
@@ -4791,8 +4864,115 @@ impl SaveDir {
     /// Whether the saved chunk at `x, z` is old ([`Self::old_chunk_bits`]'s test), from its
     /// record alone: false for a chunk not saved.
     pub fn is_old_chunk(&self, x: i32, z: i32) -> bool {
-        self.read_record_raw("region", x, z)
-            .is_some_and(|root| record_is_old(&root))
+        self.old_chunk_probe(x, z, false).unwrap_or(false)
+    }
+
+    /// Keep a distant search out of the gameplay file cache. A speculative read
+    /// must neither report failures nor read a native backend out of order.
+    /// On a race or error the search itself takes the usual locked path.
+    fn old_chunk_probe(&self, x: i32, z: i32, prefetch: bool) -> Option<bool> {
+        let key = (x, z);
+        let sequence = {
+            let cache = self.old_chunks.lock().ok()?;
+            if let Some(old) = cache.get(x, z) {
+                return Some(old);
+            }
+            self.sequence.load(Ordering::Relaxed)
+        };
+        if self
+            .pending
+            .lock()
+            .ok()?
+            .contains_key(&(Folder::Region, x, z))
+        {
+            if prefetch {
+                return None;
+            }
+            return self
+                .try_read_record_raw("region", x, z)
+                .ok()
+                .map(|root| root.is_some_and(|root| record_is_old(&root)));
+        }
+        let old = match self.anvil_old_chunk(x, z) {
+            Some(old) => old,
+            None if prefetch => return None,
+            None => self
+                .try_read_record_raw("region", x, z)
+                .ok()?
+                .is_some_and(|root| record_is_old(&root)),
+        };
+        // A newly registered write also invalidates a read still in flight.
+        let mut cache = self.old_chunks.lock().ok()?;
+        if self.sequence.load(Ordering::Relaxed) == sequence {
+            // Enough for three full radius-50 searches. Clearing bools
+            // instead of retaining the single-query bitmap of every region
+            // keeps sparse exploration bounded.
+            if cache.single.len() >= 32768 {
+                cache.single.clear();
+            }
+            cache.single.insert(key, old);
+        }
+        Some(old)
+    }
+
+    fn anvil_old_chunk(&self, x: i32, z: i32) -> Option<bool> {
+        if self.backend.is_some() {
+            return None;
+        }
+        let region = (x >> 5, z >> 5);
+        // As in far_region_record, a write can move a record and reuse its
+        // sectors. Check its stamp on both sides of the independent read.
+        let stamp = |files: &RegionFiles| files.written.get(&region).copied().unwrap_or(0);
+        let (before, cached) = {
+            let files = self.regions.lock().ok()?;
+            (
+                stamp(&files),
+                files.regions.get(&region).map(|r| r.0.clone()),
+            )
+        };
+        let pos = ChunkPos::new(x, z);
+        let record = match cached {
+            Some(None) => None,
+            Some(Some(file)) => file.try_lock().ok()?.read(pos).ok()?,
+            None => {
+                if before & 1 != 0 {
+                    return None;
+                }
+                let path = self.region_path("region", region.0, region.1);
+                let record = match RegionFile::open(path) {
+                    Ok(mut file) => file.read(pos).ok()?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(_) => return None,
+                };
+                if stamp(&*self.regions.lock().ok()?) != before {
+                    return None;
+                }
+                record
+            }
+        };
+        let old = match record {
+            None => false,
+            Some(record) => record_is_old(
+                &record
+                    .nbt_entries(Limits::saved(), &["DataVersion", "blending_data"])
+                    .ok()?,
+            ),
+        };
+        Some(old)
+    }
+
+    pub(crate) fn prefetch_old_chunks(&self, chunks: &mut [ChunkPos]) {
+        if self.backend.is_none() && chunks.len() >= 8 {
+            crate::parallel::par_chunks_mut_on(
+                chunks,
+                1,
+                crate::parallel::helper_lanes().min(8),
+                |part| {
+                    let c = part[0];
+                    self.old_chunk_probe(c.x, c.z, true);
+                },
+            );
+        }
     }
     /// A saved chunk brought to the current version, for the readers of its
     /// fields that `load` does not decode (`blending_data`).

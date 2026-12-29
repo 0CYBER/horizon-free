@@ -2138,6 +2138,11 @@ where
             .get()
             .is_some_and(|world| world.is_old_chunk(chunk.x, chunk.z))
     }
+    fn prefetch_old_chunks(&self, chunks: &mut [ChunkPos]) {
+        if let Some(world) = self.pipeline.old_world.get() {
+            world.prefetch_old_chunks(chunks);
+        }
+    }
     fn saved_starts(&self, chunk: ChunkPos) -> Vec<super::blending::SavedStart> {
         self.pipeline
             .old_world

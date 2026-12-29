@@ -411,6 +411,9 @@ pub trait OldWorld: Send + Sync {
     fn is_old_chunk(&self, x: i32, z: i32) -> bool {
         self.is_old_chunk_around(ChunkPos::new(x, z), 0)
     }
+    /// Optional read-ahead for a batch of structure candidates. Only storage
+    /// metadata may be fetched. The search still decides in placement order.
+    fn prefetch_old_chunks(&self, _chunks: &mut [ChunkPos]) {}
     /// The blending data of the old chunk at `x, z`, its border columns
     /// calculated, or None for a chunk that is not old.
     fn blending(&self, x: i32, z: i32) -> Option<Arc<BlendingData>>;

@@ -377,6 +377,9 @@ impl SaveDir {
                 }
                 let seq = self.sequence.fetch_add(1, Ordering::Relaxed);
                 pending.insert((folder, key.0, key.1), (seq, record.clone()));
+                if folder == Folder::Region {
+                    self.old_chunks.lock().unwrap().forget(key);
+                }
                 if let Some(snapshot) = poi.get(batch.len()) {
                     pending.insert((Folder::Poi, key.0, key.1), (seq, snapshot.clone()));
                 }
