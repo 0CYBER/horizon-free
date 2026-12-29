@@ -1,0 +1,57 @@
+name: Windows 7 build
+
+on:
+  push:
+    branches: [Dev]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      TARGET: x86_64-win7-windows-msvc
+      YY_VERSION: 1.1.8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      # YY-Thunks supplies fallbacks for functions that Windows 7 does not have.
+      - name: Get YY-Thunks
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/YY-Thunks/$env:YY_VERSION" -OutFile "$env:RUNNER_TEMP\yy.zip"
+          Expand-Archive "$env:RUNNER_TEMP\yy.zip" "$env:RUNNER_TEMP\yy"
+          $obj = Get-ChildItem "$env:RUNNER_TEMP\yy" -Recurse -Filter YY_Thunks_for_Win7.obj | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1
+          if (-not $obj) { throw 'YY_Thunks_for_Win7.obj (x64) not found' }
+          "RUSTFLAGS=-C target-feature=+crt-static -C link-arg=$($obj.FullName)" >> $env:GITHUB_ENV
+
+      # No controller support, and the system allocator instead of mimalloc.
+      - name: Build game
+        run: cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-game --no-default-features --features audio,horizon-extras,system-allocator
+
+      - name: Build resource preparer
+        run: cargo +nightly build --release --locked -Z build-std --target $env:TARGET -p horizon-prepare
+
+      - name: Collect files and check imported functions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "target/$env:TARGET/release/horizon-client.exe","target/$env:TARGET/release/horizon-prepare.exe","research-lock.json" dist
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $link = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe" | Select-Object -First 1
+          $dumpbin = Join-Path (Split-Path $link) dumpbin.exe
+          # Windows 7 has no combase.dll; forward this function to ole32.dll.
+          "LIBRARY combase`nEXPORTS`n    CoTaskMemFree=ole32.CoTaskMemFree" | Set-Content combase.def
+          & $link /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll
+          if ($LASTEXITCODE) { throw 'combase.dll failed' }
+          & $dumpbin /imports dist\horizon-client.exe | Set-Content dist/imports.txt
+          $newer = 'CpuSet|GetCurrentThreadStackLimits|CoIncrementMTAUsage|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
+          Select-String -Path dist/imports.txt -Pattern $newer | ForEach-Object { Write-Output "::warning::Not on Windows 7: $($_.Line.Trim())" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-win7-x64
+          path: dist/
