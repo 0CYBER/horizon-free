@@ -78,7 +78,6 @@ status = "now"
 area = "performance"
 ongoing = true
 focus = true
-owner = "ludovic111"
 issue = "#3909"
 plain = """Making Horizon faster than vanilla on every computer, with smooth camera movement even at 32 chunks, \
 by spreading the work better over the processor's cores."""
@@ -99,7 +98,6 @@ title = "Modpacks' world generation, natively"
 status = "now"
 area = "modpacks"
 ongoing = true
-owner = "ThatCakeIsAPie"
 issue = "#3913"
 announce = true
 focus = true
@@ -120,7 +118,6 @@ status = "now"
 ongoing = true
 area = "gameplay"
 focus = true
-owner = "ludovic111"
 issue = "#3914"
 plain = """Single player now runs a small server in the background, as vanilla does. We are fixing what still \
 behaves differently there; every fix also works for LAN and server players."""
@@ -139,7 +136,6 @@ title = "Minecraft Java instances in the launcher"
 status = "now"
 area = "launcher"
 ongoing = true
-owner = "ludovic111"
 issue = "#3915"
 plain = """Play the real Java game from the Horizon launcher too: vanilla and modded instances, any version, mods from Modrinth filtered to what fits, and your instances imported from other launchers."""
 dev = """For an account that owns the game: any version downloaded with the Java it needs (#3406), Java instances, the version list and the CLI (#3395), the start command read from the version JSON (#3419). \
@@ -154,7 +150,6 @@ title = "A leaner codebase that builds faster"
 status = "now"
 ongoing = true
 area = "project"
-owner = "ludovic111"
 issue = "#3916"
 plain = """Cleaning up Horizon's code: removing what nothing uses and making it quicker to build, so fixes and new \
 features land faster."""
@@ -170,7 +165,6 @@ status = "now"
 area = "project"
 focus = true
 ongoing = true
-owner = "kacpherek"
 issue = "#3912"
 plain = """Every method of the Java game is tracked with where Horizon does it, and the differences players can see \
 are being closed, list by list: mobs, blocks, items, screens, rendering, servers."""
@@ -187,7 +181,6 @@ status = "now"
 area = "mods"
 focus = true
 ongoing = true
-owner = "levzzz5154"
 issue = "#3911"
 plain = """Mods for Horizon, as one line of work led by the modding team: native mods the launcher builds into your \
 game, mods on servers, mod screens and settings, tools for mod makers, the registry and machines."""
@@ -206,7 +199,6 @@ title = "Servers that hold 20 TPS with 50 to 100 players"
 status = "now"
 area = "performance"
 ongoing = true
-owner = "ludovic111"
 issue = "#3910"
 plain = """Servers that keep 20 ticks per second with 50 to 100 players. In the latest benchmark Horizon holds it \
 with up to 100 bots."""
@@ -535,7 +527,6 @@ id = "launcher-redesign"
 title = "A new launcher design"
 status = "next"
 area = "launcher"
-owner = "ludovic111"
 plain = """A redesigned launcher: every button where you expect it, the fewest clicks to play, add an instance or add mods, smooth animations, and instant startup."""
 dev = """Based on the site concept by the Team (Bricolage Grotesque, a night sky and an animated pixel sunset). Screens and flows are designed first, then small PRs; tokens in crates/horizon-theme and rules in docs/design-system.md, the game's vanilla look unchanged. Measured before and after: startup, frame time and idle CPU/GPU, reduced motion honoured. Mods screens separate Horizon native mods from Java mods; a running instance can be stopped from the launcher. Recent launcher work adds accessible control names and roles (#23908, #24813) and further layout and navigation fixes (#26878, #27012); linked pull requests are merged and wait for a release."""
 links = ["#3635", "#3636", "#3637", "#23908", "#24813", "#26878", "#27012", "docs/design-system.md", "crates/horizon-theme"]
@@ -545,7 +536,6 @@ id = "splitscreen"
 title = "Splitscreen"
 status = "next"
 area = "gameplay"
-owner = "martipops"
 plain = """Play with a friend on the same screen, each with a controller."""
 dev = """Issue #2054, built by martipops as a series: up to 16 local players on the server thread's multiplayer \
 (#3541), each controller driving its own player (#3794), joining with a controller (#3801), players in windows of \
@@ -1097,13 +1087,12 @@ id = "agents-app"
 title = "Pipeline protection and a GitHub App for agents"
 status = "later"
 area = "project"
-plain = """Safer releases: changes to the release machinery need the owner's review, and AI agents use a smaller \
-identity of their own instead of a personal account."""
-dev = """`.github/CODEOWNERS` lists the workflows, the release and signing tools, the update-checking code and the \
-installers (#1015); the branch protection that makes it count waits for the `horizon-agent` GitHub App, \
-which reads and writes code, pull requests and issues but can't change settings, workflows, secrets or \
-members, and whose tokens last an hour. It needs the owner to create the App and switch the protection on \
-(docs/security.md)."""
+plain = """The council reviews changes to the release pipeline. A dedicated GitHub App would let coding agents \
+work with fewer permissions."""
+dev = """`.github/CODEOWNERS` lists the workflows, release and signing tools, update checks and installers \
+for council review (#1015). An organisation owner can install the proposed `horizon-agent` GitHub App \
+(docs/security.md). Its tokens last an hour and allow changes to code, pull requests and issues, \
+while settings, workflows, secrets and membership stay outside its scope."""
 links = ["docs/security.md"]
 
 [[item]]

@@ -123,7 +123,6 @@
    ],
    "focus": true,
    "ongoing": true,
-   "owner": "ludovic111",
    "issue": "#3909"
   },
   {
@@ -149,7 +148,6 @@
    "focus": true,
    "ongoing": true,
    "announce": true,
-   "owner": "ThatCakeIsAPie",
    "issue": "#3913"
   },
   {
@@ -173,7 +171,6 @@
    ],
    "focus": true,
    "ongoing": true,
-   "owner": "ludovic111",
    "issue": "#3914"
   },
   {
@@ -198,7 +195,6 @@
     "#28197"
    ],
    "ongoing": true,
-   "owner": "ludovic111",
    "issue": "#3915"
   },
   {
@@ -221,7 +217,6 @@
     "docs/architecture.md"
    ],
    "ongoing": true,
-   "owner": "ludovic111",
    "issue": "#3916"
   },
   {
@@ -249,7 +244,6 @@
    ],
    "focus": true,
    "ongoing": true,
-   "owner": "kacpherek",
    "issue": "#3912"
   },
   {
@@ -286,7 +280,6 @@
    ],
    "focus": true,
    "ongoing": true,
-   "owner": "levzzz5154",
    "issue": "#3911"
   },
   {
@@ -321,7 +314,6 @@
     "docs/performance/server-benchmarks.md"
    ],
    "ongoing": true,
-   "owner": "ludovic111",
    "issue": "#3910"
   },
   {
@@ -723,8 +715,7 @@
     "#27012",
     "docs/design-system.md",
     "crates/horizon-theme"
-   ],
-   "owner": "ludovic111"
+   ]
   },
   {
    "id": "splitscreen",
@@ -741,8 +732,7 @@
     "#3801",
     "#3825",
     "#3826"
-   ],
-   "owner": "martipops"
+   ]
   },
   {
    "id": "ai-companion",
@@ -1294,8 +1284,8 @@
    "title": "Pipeline protection and a GitHub App for agents",
    "status": "later",
    "area": "project",
-   "plain": "Safer releases: changes to the release machinery need the owner's review, and AI agents use a smaller identity of their own instead of a personal account.",
-   "dev": "`.github/CODEOWNERS` lists the workflows, the release and signing tools, the update-checking code and the installers (#1015); the branch protection that makes it count waits for the `horizon-agent` GitHub App, which reads and writes code, pull requests and issues but can't change settings, workflows, secrets or members, and whose tokens last an hour. It needs the owner to create the App and switch the protection on (docs/security.md).",
+   "plain": "The council reviews changes to the release pipeline. A dedicated GitHub App would let coding agents work with fewer permissions.",
+   "dev": "`.github/CODEOWNERS` lists the workflows, release and signing tools, update checks and installers for council review (#1015). An organisation owner can install the proposed `horizon-agent` GitHub App (docs/security.md). Its tokens last an hour and allow changes to code, pull requests and issues, while settings, workflows, secrets and membership stay outside its scope.",
    "links": [
     "docs/security.md"
    ]

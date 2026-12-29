@@ -15,7 +15,6 @@ status = "now"                   # now | next | later | help-wanted | shipped
 area = "servers"                 # one of the [[area]] ids, listed in the order of priority
 focus = true                     # optional: one of the 3 to 5 Now items in the overview
 ongoing = true                   # optional: a workstream that goes on after its pull requests merge
-owner = "levzzz5154"             # Now items: the GitHub login who leads it (a person, or the account an agent works as)
 issue = "#3911"                  # Now items: the tracking issue that holds the checklist
 plain = """Servers that show dialogs ... will work in Horizon."""   # players' words, at most 240 characters
 dev = """26.3's dialog packets and model (#1720), ..."""             # crates, approach, what is left
@@ -25,9 +24,8 @@ post = "..."                     # optional: the announcement when it ships, if 
 announce = true                  # optional: when it ships, Kira also posts it on X (`post`, else `plain`)
 ```
 
-- **Short lists** (issue #3859): **Now holds at most 8 items, each with an `owner` and a tracking `issue`**; Next
-  at most 12; everything else is Later or an issue. The owner decides the order of the work inside the item and
-  keeps its tracking issue current (agents help). A Now item without anyone on it moves to Next or Later.
+- **Short lists** (issue #3859). Now holds at most 8 items, each with a tracking `issue`. Next holds at
+  most 12. Keep progress and assignments on the tracking issue. An optional `owner` is a GitHub login.
 - **No dates, ever**: Now, Next, Later. The check rejects month names, years, quarters and "next week".
   "Coming soon" is the only phrase for something waiting on someone else (Microsoft sign-in).
 - **Only what is decided.** Ideas stay in issues and in the suggestion queue until they are.

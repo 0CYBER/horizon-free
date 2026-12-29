@@ -135,13 +135,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.problems(announce=True), [])
         self.assertTrue(any("announce is true or false" in p for p in self.problems(announce="yes")))
 
-    def test_now_items_have_an_owner_and_a_tracking_issue(self):
+    def test_now_items_require_tracking_issues_and_allow_optional_owners(self):
         data = tomllib.loads(SAMPLE)
         del data["item"][0]["owner"]
+        self.assertEqual(roadmap.validate(data), [])
+        self.assertNotIn("owner", json.loads(roadmap.site_data(data))["items"][0])
+        self.assertIn("Tracking: [#20](https://github.com/horizon-rust/horizon/issues/20)", roadmap.render(data))
+        del data["item"][0]["issue"]
         data["item"][1]["issue"] = "3859"
         data["item"][2]["owner"] = "@not a login"
         problems = roadmap.validate(data)
-        self.assertIn("item fast: a Now item needs an owner and a tracking issue", problems)
+        self.assertIn("item fast: a Now item needs a tracking issue", problems)
         self.assertTrue(any(p.startswith("item faster: issue is the tracking issue") for p in problems))
         self.assertTrue(any(p.startswith("item fastest: owner is one GitHub login") for p in problems))
         data = tomllib.loads(SAMPLE)

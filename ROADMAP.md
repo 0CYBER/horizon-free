@@ -30,7 +30,7 @@ Horizon is Minecraft: Java Edition 26.4.1 rewritten from scratch in Rust, aiming
 
 Making Horizon faster than vanilla on every computer, with smooth camera movement even at 32 chunks, by spreading the work better over the processor's cores.
 
-Owner: [ludovic111](https://github.com/ludovic111) · Tracking: [#3909](https://github.com/horizon-rust/horizon/issues/3909)
+Tracking: [#3909](https://github.com/horizon-rust/horizon/issues/3909)
 
 <details><summary>Technical</summary>
 
@@ -42,7 +42,7 @@ The original frame-pacing tracker ([#3909](https://github.com/horizon-rust/horiz
 
 Servers that keep 20 ticks per second with 50 to 100 players. In the latest benchmark Horizon holds it with up to 100 bots.
 
-Owner: [ludovic111](https://github.com/ludovic111) · Tracking: [#3910](https://github.com/horizon-rust/horizon/issues/3910)
+Tracking: [#3910](https://github.com/horizon-rust/horizon/issues/3910)
 
 <details><summary>Technical</summary>
 
@@ -58,7 +58,7 @@ More: [#3847](https://github.com/horizon-rust/horizon/issues/3847) · [#2608](ht
 
 Making the world-generation mods of popular modpacks (new structures, YUNG's dungeons and mineshafts, packs built on Lithostitched) generate their worlds in Horizon, natively and fast.
 
-Owner: [ThatCakeIsAPie](https://github.com/ThatCakeIsAPie) · Tracking: [#3913](https://github.com/horizon-rust/horizon/issues/3913)
+Tracking: [#3913](https://github.com/horizon-rust/horizon/issues/3913)
 
 <details><summary>Technical</summary>
 
@@ -72,7 +72,7 @@ Owner: [ThatCakeIsAPie](https://github.com/ThatCakeIsAPie) · Tracking: [#3913](
 
 Mods for Horizon, as one line of work led by the modding team: native mods the launcher builds into your game, mods on servers, mod screens and settings, tools for mod makers, the registry and machines.
 
-Owner: [levzzz5154](https://github.com/levzzz5154) · Tracking: [#3911](https://github.com/horizon-rust/horizon/issues/3911)
+Tracking: [#3911](https://github.com/horizon-rust/horizon/issues/3911)
 
 <details><summary>Technical</summary>
 
@@ -86,7 +86,7 @@ One item for all modding work ([#3911](https://github.com/horizon-rust/horizon/i
 
 Single player now runs a small server in the background, as vanilla does. We are fixing what still behaves differently there; every fix also works for LAN and server players.
 
-Owner: [ludovic111](https://github.com/ludovic111) · Tracking: [#3914](https://github.com/horizon-rust/horizon/issues/3914)
+Tracking: [#3914](https://github.com/horizon-rust/horizon/issues/3914)
 
 <details><summary>Technical</summary>
 
@@ -100,7 +100,7 @@ Since [#1514](https://github.com/horizon-rust/horizon/issues/1514) single player
 
 Play the real Java game from the Horizon launcher too: vanilla and modded instances, any version, mods from Modrinth filtered to what fits, and your instances imported from other launchers.
 
-Owner: [ludovic111](https://github.com/ludovic111) · Tracking: [#3915](https://github.com/horizon-rust/horizon/issues/3915)
+Tracking: [#3915](https://github.com/horizon-rust/horizon/issues/3915)
 
 <details><summary>Technical</summary>
 
@@ -116,7 +116,7 @@ More: [#3506](https://github.com/horizon-rust/horizon/issues/3506)
 
 Cleaning up Horizon's code: removing what nothing uses and making it quicker to build, so fixes and new features land faster.
 
-Owner: [ludovic111](https://github.com/ludovic111) · Tracking: [#3916](https://github.com/horizon-rust/horizon/issues/3916)
+Tracking: [#3916](https://github.com/horizon-rust/horizon/issues/3916)
 
 <details><summary>Technical</summary>
 
@@ -128,7 +128,7 @@ A review of the whole tree: dead code and stubs removed ([#1432](https://github.
 
 Every method of the Java game is tracked with where Horizon does it, and the differences players can see are being closed, list by list: mobs, blocks, items, screens, rendering, servers.
 
-Owner: [kacpherek](https://github.com/kacpherek) · Tracking: [#3912](https://github.com/horizon-rust/horizon/issues/3912)
+Tracking: [#3912](https://github.com/horizon-rust/horizon/issues/3912)
 
 <details><summary>Technical</summary>
 
@@ -244,8 +244,6 @@ Single player has one way to run, the server thread, so every fix works everywhe
 
 Play with a friend on the same screen, each with a controller.
 
-Owner: [martipops](https://github.com/martipops)
-
 <details><summary>Technical</summary>
 
 Issue [#2054](https://github.com/horizon-rust/horizon/issues/2054), built by martipops as a series: up to 16 local players on the server thread's multiplayer ([#3541](https://github.com/horizon-rust/horizon/issues/3541)), each controller driving its own player ([#3794](https://github.com/horizon-rust/horizon/issues/3794)), joining with a controller ([#3801](https://github.com/horizon-rust/horizon/issues/3801)), players in windows of their own ([#3825](https://github.com/horizon-rust/horizon/issues/3825)) and the profile page ([#3826](https://github.com/horizon-rust/horizon/issues/3826)).
@@ -273,8 +271,6 @@ More: [#1561](https://github.com/horizon-rust/horizon/issues/1561) · [#9045](ht
 #### A new launcher design
 
 A redesigned launcher: every button where you expect it, the fewest clicks to play, add an instance or add mods, smooth animations, and instant startup.
-
-Owner: [ludovic111](https://github.com/ludovic111)
 
 <details><summary>Technical</summary>
 
@@ -840,11 +836,11 @@ Kira already posts the roadmap items marked `announce = true` when they ship, an
 
 #### Pipeline protection and a GitHub App for agents
 
-Safer releases: changes to the release machinery need the owner's review, and AI agents use a smaller identity of their own instead of a personal account.
+The council reviews changes to the release pipeline. A dedicated GitHub App would let coding agents work with fewer permissions.
 
 <details><summary>Technical</summary>
 
-`.github/CODEOWNERS` lists the workflows, the release and signing tools, the update-checking code and the installers ([#1015](https://github.com/horizon-rust/horizon/issues/1015)); the branch protection that makes it count waits for the `horizon-agent` GitHub App, which reads and writes code, pull requests and issues but can't change settings, workflows, secrets or members, and whose tokens last an hour. It needs the owner to create the App and switch the protection on ([docs/security.md](docs/security.md)).
+`.github/CODEOWNERS` lists the workflows, release and signing tools, update checks and installers for council review ([#1015](https://github.com/horizon-rust/horizon/issues/1015)). An organisation owner can install the proposed `horizon-agent` GitHub App ([docs/security.md](docs/security.md)). Its tokens last an hour and allow changes to code, pull requests and issues, while settings, workflows, secrets and membership stay outside its scope.
 
 </details>
 

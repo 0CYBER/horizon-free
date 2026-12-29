@@ -47,7 +47,7 @@ STATUSES = {
 PLAIN_MAX = 240  # one post's worth, so a shipped item can be announced as written
 TITLE_MAX = 70
 FOCUS_RANGE = (3, 5)
-# A short list says what matters (issue #3859): Now items each have an owner and a tracking issue.
+# A short list says what matters (issue #3859): Each Now item links to its tracking issue.
 STATUS_MAX = {"now": 8, "next": 12}
 STALE_DAYS = 14  # a Now item needs an open pull request, or one merged this recently
 LABEL_PREFIX = "roadmap:"
@@ -158,8 +158,8 @@ def validate(data, root=ROOT):
             problems.append(f"{where}: owner is one GitHub login (a person, or the account an agent works as)")
         if issue is not None and not (isinstance(issue, str) and ISSUE.match(issue)):
             problems.append(f"{where}: issue is the tracking issue, \"#N\"")
-        if status == "now" and not (owner and issue):
-            problems.append(f"{where}: a Now item needs an owner and a tracking issue")
+        if status == "now" and not issue:
+            problems.append(f"{where}: a Now item needs a tracking issue")
         if status == "shipped" and (owner or issue):
             problems.append(f"{where}: shipped items have no owner or tracking issue")
         links = item.get("links", [])
