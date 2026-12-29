@@ -62,6 +62,7 @@ jobs:
           REPO: ${{ github.repository }}
           CLOSED: ${{ needs.sweep.outputs.closed }}
         run: |
+          set -eo pipefail
           # Cancel only runs belonging to each auto-closed PR and created at or before close, so a same-branch PR
           # targeting another base or a replacement PR opened after close is never touched.
           jq -c '.[]' <<<"$CLOSED" | while read -r item; do
@@ -71,9 +72,9 @@ jobs:
             head_sha=$(jq -r .head <<<"$item")
             closed_at=$(jq -r .closed_at <<<"$item")
             for status in queued in_progress waiting pending requested; do
-              gh api -X GET "repos/$REPO/actions/runs" -f branch="$branch" -f event=pull_request -f status="$status" \
-                -f per_page=100 \
-                --jq --arg repo "$head_repo" --arg sha "$head_sha" --arg closed "$closed_at" --argjson num "$num" '
+              gh api --paginate -X GET "repos/$REPO/actions/runs" -f branch="$branch" -f event=pull_request -f status="$status" \
+                -f per_page=100 |
+                jq -r --arg repo "$head_repo" --arg sha "$head_sha" --arg closed "$closed_at" --argjson num "$num" '
                   .workflow_runs[]
                   | select(.head_repository.full_name == $repo)
                   | select(.created_at <= $closed)
