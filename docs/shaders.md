@@ -610,6 +610,7 @@ description = "Shadows and the light of blocks."   # the tooltip of the button o
 items = ["shadow_softness", "block_light"]
 ```
 
+A pack can declare up to 256 pages with up to 64 items each, counting links and empty slots.
 Every page has to be reached from the first and every option has to be on a page, or the check refuses the pack.
 
 Each `[[options]]` entry is a WGSL `override` of the same name, set when the game builds the pipeline: no text

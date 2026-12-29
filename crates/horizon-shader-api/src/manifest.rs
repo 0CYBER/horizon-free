@@ -226,8 +226,9 @@ pub const MAX_POST_PASSES: usize = 40;
 /// Options a pack may declare: a port of a full Iris ray-traced pack (camera and lens presets,
 /// colour grading, cloud styles) offers about 810; the pages still bound what one screen lists.
 pub const MAX_OPTIONS: usize = 1024;
-/// Settings pages a pack may declare, and the items one page may hold.
-pub const MAX_PAGES: usize = 32;
+/// Large packs group their options into over 160 small settings pages.
+pub const MAX_PAGES: usize = 256;
+/// Items one settings page may hold, including links and empty slots.
 pub const MAX_PAGE_ITEMS: usize = 64;
 /// The most GPU time a pack may declare for itself, in milliseconds.
 pub const MAX_GPU_MS: f32 = 16.0;

@@ -744,6 +744,33 @@ fn reads_settings_pages_and_refuses_broken_links() {
 }
 
 #[test]
+fn settings_page_and_item_limits_are_independent() {
+    use std::fmt::Write;
+
+    // A chain reaches the last page with only one link per intermediate page.
+    let mut text = sample_text();
+    for i in 0..255 {
+        writeln!(
+            text,
+            "\n[[pages]]\nid = \"p{i}\"\nname = \"Page {i}\"\nitems = [\"page:p{}\"]",
+            i + 1
+        )
+        .unwrap();
+    }
+    text.push_str("\n[[pages]]\nid = \"p255\"\nname = \"Last\"\nitems = [");
+    let options = r#""saturation", "tonemap", "samples", "vignette", "reflections"]"#;
+    text.push_str(&"\"\", ".repeat(59));
+    let full = format!("{text}{options}");
+    let m = Manifest::parse(&full).unwrap();
+    assert_eq!(m.pages.len(), 256);
+    assert_eq!(m.pages[254].items, [PageItem::Page(255)]);
+    assert_eq!(m.pages[255].items.len(), 64);
+    assert!(refused(&format!("{text}\"\", {options}")).contains("65 items"));
+    let extra = "\n[[pages]]\nid = \"p256\"\nname = \"Extra\"\nitems = [\"saturation\"]";
+    assert!(refused(&format!("{full}{extra}")).contains("257 pages; a pack may declare 256"));
+}
+
+#[test]
 fn a_weather_stage_is_a_stage_of_its_own() {
     let m = Manifest::parse(
         "schema = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"0.2\"\n\
