@@ -1483,8 +1483,11 @@ impl Game<'_> {
             // Overworld's.
             let clock = self.level_clock_name(target);
             p.world.day_time = self.switch_clock(&clock);
-            // The guests of the level are sent its clock at once, a held time too.
-            self.sync_hub_clocks();
+            // Keep the early refresh for level-open hooks. A parked level needs only
+            // the refresh after the swap below.
+            if opened {
+                self.sync_hub_clocks();
+            }
             p.world.end_clock = self.world.end_clock;
             p.world.weather = self.world.weather;
             // The game rules and the difficulty are the server's, not a
