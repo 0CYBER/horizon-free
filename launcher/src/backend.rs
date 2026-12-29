@@ -10398,7 +10398,14 @@ pub fn {f}("
         let script = dir.join("horizon-launcher");
         let holds = dir.join("holds");
         let body = "#!/bin/sh\necho 'horizon-launcher 0.2.109-mirror.4'\nsleep $(cat \"${0%/*}/holds\") &\nexit 0\n";
-        fs::write(&script, body).unwrap();
+        // A parallel fork can inherit our writable descriptor until exec and
+        // leave the new script busy. Open it only in the writer child.
+        assert!(std::process::Command::new("sh")
+            .args(["-c", r#"printf %s "$1" > "$2""#, "write-probe", body])
+            .arg(&script)
+            .status()
+            .unwrap()
+            .success());
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         // Started once without a limit: macOS checks a new script before its first start, which
         // takes half a second, or many when other new programs start too.
