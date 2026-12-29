@@ -1967,6 +1967,7 @@ impl Game<'_> {
             );
             let packed = (u32::from(l >> 4) * 16) | ((u32::from(l & 15) * 16) << 8);
             self.mark_motion(out.len(), Self::MOTION_OBJECT | u64::from(b.id));
+            let outline = self.drawn_outline(b.id, false, || b.entity_type());
             if !self.mod_entity_pre(camera, out, || {
                 sprite.clear();
                 b.write_entity_type(sprite);
@@ -1975,6 +1976,7 @@ impl Game<'_> {
                     .aged(b.tick_count as f32)
                     .lit(packed)
                     .culled(culling)
+                    .outlined(outline)
             }) {
                 return;
             }
@@ -2059,6 +2061,12 @@ impl Game<'_> {
                 0,
                 out,
             );
+            // Only the hull and paddles: the water mask after them has no outline.
+            if let Some(rgb) = outline
+                && !culling.rays_only()
+            {
+                self.mark_outline(&out[entity_start..], rgb);
+            }
             // BoatRenderer.submitTypeAdditions: the water patch hides the water
             // inside the hull unless the boat is under water (RaftRenderer has none).
             if let Some(patch) = self.boat_models.water_patch.as_ref()

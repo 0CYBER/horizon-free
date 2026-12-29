@@ -73,7 +73,7 @@ pub(super) struct ThrownPotion {
     /// Its entity id once a server's clients track it (0 until then).
     pub(super) id: u32,
     /// The spawn type is independent of the displayed DATA_ITEM_STACK.
-    kind: &'static str,
+    pub(super) kind: &'static str,
     stack: ItemStack,
     /// The position before the last tick, for drawing between ticks.
     pub(super) previous: Vec3,

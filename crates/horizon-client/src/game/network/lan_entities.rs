@@ -596,6 +596,9 @@ impl Game<'_> {
                 0.0,
                 false,
             );
+            if crate::game::glowing::tagged_glowing(o.raw.as_deref()) {
+                e.meta.push((0, serializer::BYTE, Value::Byte(0x40)));
+            }
             e.meta.push((
                 8,
                 serializer::ITEM_STACK,
@@ -829,12 +832,32 @@ impl Game<'_> {
     pub(super) fn lan_entity_uuids(&mut self, states: &mut States) {
         // A bare state is never paired: its UUID is never read.
         states.resolve_uuids(|id| ints_uuid(self.uuid_for(id)));
+        self.lan_entity_glow(states);
         if self.persist.forced_meta.is_empty() {
             return;
         }
         for e in states.as_mut_slice().iter_mut().filter(|e| !e.bare) {
             if let Some(bits) = self.persist.forced_meta.get(&(e.id as u32)) {
                 e.forced_meta = *bits;
+            }
+        }
+    }
+
+    /// `Entity.load` reads `Glowing` for every entity: shared flag 6 for the ones that are
+    /// not mobs, whose own state (`Mob::is_currently_glowing`) already sends it.
+    fn lan_entity_glow(&self, states: &mut States) {
+        for e in states.as_mut_slice().iter_mut().filter(|e| !e.bare) {
+            let id = e.id as u32;
+            // Mobs and whatever else already sends it are done before the search of the mobs.
+            let flagged = e.meta.iter().any(|(index, _, value)| {
+                *index == 0 && matches!(value, Value::Byte(flags) if flags & 0x40 != 0)
+            });
+            if flagged || !self.tracked_entity_glowing(id) || self.mobs.iter().any(|m| m.id == id) {
+                continue;
+            }
+            match e.meta.iter_mut().find(|(index, _, _)| *index == 0) {
+                Some((_, _, Value::Byte(flags))) => *flags |= 0x40,
+                _ => e.meta.insert(0, (0, serializer::BYTE, Value::Byte(0x40))),
             }
         }
     }
@@ -947,6 +970,11 @@ impl Game<'_> {
                 f.on_ground,
             );
             e.velocity = at(f.velocity);
+            // A falling block keeps its saved compound itself, so `lan_entity_glow` can't
+            // read its tag by id.
+            if crate::game::glowing::tagged_glowing(f.saved.as_deref().map(|(_, t)| t)) {
+                e.meta.push((0, serializer::BYTE, Value::Byte(0x40)));
+            }
             // getAddEntityPacket: the block state; DATA_START_POS.
             e.data = f.state.0 as i32;
             if f.no_gravity {

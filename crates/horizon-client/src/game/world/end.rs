@@ -1749,6 +1749,7 @@ impl Game<'_> {
                 return;
             }
             self.mark_object_motion(out.len(), crystal.id);
+            let outline = self.drawn_outline(crystal.id, false, || "minecraft:end_crystal");
             if !self.mod_entity_pre(camera, out, || {
                 super::native_thing_draw::Thing::new(
                     crystal.id,
@@ -1759,6 +1760,7 @@ impl Game<'_> {
                 )
                 .turned(None, crystal.rotation)
                 .aged(crystal.time as f32)
+                .outlined(outline)
             }) {
                 return;
             }
@@ -1792,6 +1794,10 @@ impl Game<'_> {
                 v.layer |= u32::from(horizon_client::mesher::BRIGHT) << 16;
             }
             self.lit_entity(start..out.len());
+            // Before the beam, which has no outline.
+            if let Some(rgb) = outline {
+                self.mark_outline(&out[start..], rgb);
+            }
             if let Some(target) = crystal.beam {
                 // The beam from the target's centre up to the bobbing crystal.
                 let from = glam::DVec3::new(

@@ -9,7 +9,9 @@ pub trait Hooks {
     /// entity glow in that colour, None to take its outline away. It changes
     /// only what this client draws: the entity's `Glowing` flag, what the
     /// server and other players see, stays. Asked each frame for every mob,
-    /// player (yourself in third person), dropped item, projectile and armor stand drawn.
+    /// player (yourself in third person) and other entity drawn, except text
+    /// displays, which never ask. The Ender Dragon, evoker fangs, eyes of ender,
+    /// fishing bobbers and leash knots draw no outline.
     /// API @API:entity_outline@.
     #[hook(
         side = "client",
