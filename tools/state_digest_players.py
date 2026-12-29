@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """State-digest scene with players: BINARY RESOURCES TEMPLATE OUT BOTS [--integrated] [--nether] [--detail] [--ticks N] [--no-digest], or --compare OUT_A OUT_B; template from `state_digest_scene.py --generate`, gate in HORIZON_SCENE_GATE."""
 import json
+import math
 import os
 import re
 import shutil
@@ -81,12 +82,39 @@ class Bots:
                 process.kill()
 
 
+# Console command feedback may carry the log prefix and the dedicated
+# server's System chat prefix. Pos is a list of three SNBT doubles.
+_LOG_PREFIX = re.compile(r'^\[[^\]\r\n]+\](?: \[[^\]\r\n]+\])?: ')
+_DOUBLE = r'([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)d'
+_POSITION = re.compile(r'\[\s*' + r',\s*'.join([_DOUBLE] * 3) + r'\s*\]')
+
+
 def settle(server, names, targets):
     """Frozen ticks run until each player stands where the scene put it, so the stepped ticks see steady moves."""
+    expected = {name: tuple(round(value, 1) for value in target)
+                for name, target in zip(names, targets, strict=True)}
     for _ in range(SETTLE_ATTEMPTS):
         lines = server.run([f'data get entity {n} Pos' for n in names])
         text = '\n'.join(lines)
-        if all(any(f'{t:.1f}' in text for t in want) for want in targets):
+        confirmed = {}
+        for line in lines:
+            message = _LOG_PREFIX.sub('', line, count=1).removeprefix('System chat: ')
+            name, marker, value = message.partition(' has the following entity data: ')
+            if not marker or name not in expected:
+                continue
+            # One reply per requested player, in this poll. Duplicate or
+            # malformed replies cannot establish that the player is settled.
+            if name in confirmed:
+                confirmed[name] = False
+                continue
+            match = _POSITION.fullmatch(value)
+            if match:
+                x, y, z = map(float, match.groups())
+                confirmed[name] = (all(math.isfinite(coord) for coord in (x, y, z))
+                                   and (round(x, 1), round(z, 1)) == expected[name])
+            else:
+                confirmed[name] = False
+        if all(confirmed.get(name) for name in expected):
             return
         time.sleep(0.05)
     raise SystemExit(f'players did not settle:\n{text}')
