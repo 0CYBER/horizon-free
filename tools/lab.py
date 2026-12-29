@@ -151,6 +151,12 @@ def digest(path, algorithm):
 _PORT_LOCKS = []  # open lock files, held until this process exits
 
 
+@atexit.register
+def _close_port_locks():
+    for handle in _PORT_LOCKS:
+        handle.close()
+
+
 def free_port():
     """A free local TCP port, for a server a harness starts.
 

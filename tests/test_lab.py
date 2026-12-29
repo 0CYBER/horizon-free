@@ -441,9 +441,10 @@ class FreePortTests(unittest.TestCase):
                           "    getsockname = lambda s: ('', s.p)\n"
                           "lab.tempfile.gettempdir = lambda: sys.argv[1]\nlab.socket.socket = S\n"
                           "print(lab.free_port())\n")
-                other = subprocess.run([sys.executable, "-c", script, directory], cwd=lab.ROOT, text=True,
-                                       capture_output=True)
+                other = subprocess.run([sys.executable, "-W", "always::ResourceWarning", "-c", script, directory],
+                                       cwd=lab.ROOT, text=True, capture_output=True, check=True)
                 self.assertEqual(other.stdout.strip(), "50003", other.stderr)
+                self.assertNotIn("ResourceWarning", other.stderr)
             finally:
                 for handle in held:
                     handle.close()
