@@ -736,6 +736,19 @@ impl Game<'_> {
         ));
     }
 
+    /// MouseHandler.onMove with the pointer grabbed, applied once per frame.
+    pub(super) fn play_mouse_motion(&mut self, event_loop: &dyn EventLoopCtl, x: f64, y: f64) {
+        if x != 0.0 || y != 0.0 {
+            self.pad_yield_to_desktop(event_loop);
+        }
+        self.note_input(
+            input_trace::InputOrigin::User,
+            input_trace::TraceKind::Motion { x, y },
+        );
+        self.mouse.on_move(0.0, 0.0, x, y, true, true);
+        self.last_input = Instant::now();
+    }
+
     #[cfg(target_os = "android")]
     pub(super) fn reset_android_frame_timing(&mut self) {
         self.previous = Instant::now();
@@ -959,16 +972,7 @@ impl ApplicationHandler for Game<'_> {
             if self.replay.playing() {
                 return;
             }
-            if x != 0.0 || y != 0.0 {
-                self.pad_yield_input(event_loop);
-            }
-            // MouseHandler.onMove with the pointer grabbed; applied once per frame.
-            self.note_input(
-                input_trace::InputOrigin::User,
-                input_trace::TraceKind::Motion { x, y },
-            );
-            self.mouse.on_move(0.0, 0.0, x, y, true, true);
-            self.last_input = Instant::now();
+            self.play_mouse_motion(event_loop, x, y);
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

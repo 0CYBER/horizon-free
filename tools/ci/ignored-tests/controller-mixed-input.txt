@@ -1,0 +1,2 @@
+# Mouse aiming with held controller inputs on a Game with prepared resources.
+horizon-client game::pad::parity_tests::mixed_input_keeps_the_stick_and_jump_while_aiming_only_in_play lib daily resources

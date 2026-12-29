@@ -432,7 +432,7 @@ impl Game<'_> {
             if matches!(event, WindowEvent::CursorMoved { .. }) {
                 self.pad_gives_pointer();
             }
-            self.pad_yield_input(event_loop);
+            self.pad_yield_to_desktop(event_loop);
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {

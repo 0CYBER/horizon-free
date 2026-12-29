@@ -781,6 +781,14 @@ impl Game<'_> {
         self.pad_cancel_menu(event_loop);
     }
 
+    /// Steam Input can send a stick as a pad axis and gyro as mouse motion in the
+    /// same frame. Only share controls in play. Menus still have one pointer.
+    pub(super) fn pad_yield_to_desktop(&mut self, event_loop: &dyn EventLoopCtl) {
+        if !self.settings.controller.mixed_input || self.pad_in_menu() {
+            self.pad_yield_input(event_loop);
+        }
+    }
+
     pub(super) fn pad_yield_input(&mut self, event_loop: &dyn EventLoopCtl) {
         self.pad_keyboard_yields();
         if self.pad.in_use {

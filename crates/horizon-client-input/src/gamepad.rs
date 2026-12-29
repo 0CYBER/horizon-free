@@ -807,6 +807,8 @@ pub struct PadSettings {
     pub vibration: bool,
     /// The pad keeps driving the game while its window has no focus.
     pub play_in_background: bool,
+    /// Keep a held controller input while the keyboard or mouse is used in play.
+    pub mixed_input: bool,
     /// A DualSense's triggers push back (Horizon's; docs/controllers.md).
     pub adaptive_triggers: bool,
     /// An Xbox One pad's impulse triggers buzz with the handles (docs/controllers.md).
@@ -876,6 +878,7 @@ impl Default for PadSettings {
             enabled: true,
             vibration: true,
             play_in_background: false,
+            mixed_input: false,
             adaptive_triggers: true,
             impulse_triggers: true,
             block_vibration: true,
@@ -952,6 +955,7 @@ impl PadSettings {
                 "enabled" => s.enabled = flag(s.enabled),
                 "vibration" => s.vibration = flag(s.vibration),
                 "playInBackground" => s.play_in_background = flag(s.play_in_background),
+                "mixedInput" => s.mixed_input = flag(s.mixed_input),
                 "adaptiveTriggers" => s.adaptive_triggers = flag(s.adaptive_triggers),
                 "impulseTriggers" => s.impulse_triggers = flag(s.impulse_triggers),
                 "blockVibration" => s.block_vibration = flag(s.block_vibration),
@@ -1118,8 +1122,9 @@ impl PadSettings {
             ));
         }
         text.push_str(&format!(
-            "playInBackground:{}\n",
-            bool_text(self.play_in_background)
+            "playInBackground:{}\nmixedInput:{}\n",
+            bool_text(self.play_in_background),
+            bool_text(self.mixed_input)
         ));
         text.push_str(&format!(
             "radialMode:{}\nradialStick:{}\n",

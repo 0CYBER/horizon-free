@@ -5,6 +5,11 @@ Series) and Nintendo Switch Pro controllers, and on the Steam Deck with its
 built-in controls. Keyboard and mouse keep working exactly as before: with no
 controller connected, or with controllers turned off, nothing changes.
 
+For a Steam Input layout that sends gyro or trackpad aiming as mouse movement,
+turn on **Mixed Input** under **Controller → General**. You can then hold a
+stick or button while using the mouse or keyboard in play. This is off by
+default. In menus, the mouse and keyboard still take control from the pad.
+
 ## What vanilla has
 
 Nothing. Minecraft Java 26.3 never calls GLFW's gamepad or joystick API, has

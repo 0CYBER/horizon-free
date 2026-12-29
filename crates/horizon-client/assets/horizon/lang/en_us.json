@@ -34,6 +34,8 @@
   "horizon.options.block_vibration": "Haptic Feedback from Bedrock",
   "horizon.options.impulse_triggers": "Impulse Triggers",
   "horizon.options.play_in_background": "Play in Background",
+  "horizon.options.mixed_input": "Mixed Input",
+  "horizon.options.mixed_input.tooltip": "Use a controller with a mouse or keyboard during play. Works with gyro aim.",
   "horizon.options.adaptive_triggers": "Adaptive Triggers",
   "horizon.options.gameplay_guide": "Gameplay Guide",
   "horizon.options.gameplay_guide.basic": "Basic",

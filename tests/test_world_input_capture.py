@@ -785,6 +785,8 @@ use std::time::Instant;
 #[path = "MOUSE_PATH"] mod mouse;
 use mouse::{MouseLook, LookOptions, Rotation};
 struct ActiveEventLoop;
+trait EventLoopCtl {}
+impl EventLoopCtl for ActiveEventLoop {}
 struct DeviceId;
 enum DeviceEvent { MouseMotion { delta: (f64, f64) }, Other }
 #[derive(PartialEq)] enum Screen { Playing, Paused, Mod }
@@ -814,7 +816,7 @@ impl Game {
     // The input trace records the motion; it does not change the turn.
     fn note_input(&mut self, _: input_trace::InputOrigin, _: input_trace::TraceKind) {}
     // Handing input back from the controller does not change the turn either.
-    fn pad_yield_input(&mut self, _: &ActiveEventLoop) {}
+    fn pad_yield_to_desktop(&mut self, _: &dyn EventLoopCtl) {}
     // `game/pad/capture.rs`: the radial menu owns the pad while it is open.
     fn pad_radial_captures(&self) -> bool { self.pad.radial.is_open() }
     // The device-event scale: one without an X11 confined grab, which this stub has none of.
@@ -877,7 +879,8 @@ fn main() {
 }
 '''
         fixture = fixture.replace("MOUSE_PATH", (ROOT / "crates/horizon-client-input/src/mouse.rs").as_posix())
-        fixture = fixture.replace("METHOD", method(source, "device_event"))
+        fixture = fixture.replace("METHOD", method(source, "device_event") + "\n" +
+                                  method(source, "play_mouse_motion"))
         self.run_fixture(fixture, "native-mouse")
 
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
