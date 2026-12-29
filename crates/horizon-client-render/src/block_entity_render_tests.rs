@@ -431,6 +431,165 @@ fn static_cache_qualifies_local_positions_by_section_and_drops_old_entries() {
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
 }
 
+struct HideOne {
+    states: Arc<[u8]>,
+    hidden: [i32; 3],
+    seen: RefCell<Vec<[i32; 3]>>,
+}
+
+impl super::Submission for HideOne {
+    fn states(&self) -> &Arc<[u8]> {
+        &self.states
+    }
+
+    fn draws_crack(&self, pos: [i32; 3]) -> bool {
+        pos != self.hidden && self.seen.borrow().contains(&pos)
+    }
+
+    fn submit(
+        &self,
+        pos: [i32; 3],
+        _: u32,
+        out: &mut Vec<Vertex>,
+        stock: &dyn Fn(&mut Vec<Vertex>),
+    ) {
+        self.seen.borrow_mut().push(pos);
+        if pos != self.hidden {
+            stock(out);
+        }
+    }
+}
+
+#[test]
+fn watched_chests_draw_once_per_visible_position_and_leave_other_states_cached() {
+    let renderer = chest_renderer_with(vec![
+        classified_chest("minecraft:chest", "north", "single"),
+        classified_chest("minecraft:trapped_chest", "north", "single"),
+    ]);
+    let world = World::new(BlockStateId(99), 1);
+    let sprites = sprite_atlas(&["entity/chest/normal", "entity/chest/trapped"]);
+    let defaults = SceneDefaults::default();
+    let mut scene = defaults.scene(&world, &sprites);
+    let blocks = [([1, 64, 1], 0), ([3, 64, 1], 0), ([5, 64, 1], 1)];
+    let watch = HideOne {
+        states: Arc::from([1, 0]),
+        hidden: blocks[0].0,
+        seen: RefCell::default(),
+    };
+    let frame = |scene: &Scene, visible: &[([i32; 3], u32)]| {
+        let mut dynamic = Vec::new();
+        let (sections, _, _) = renderer.render_with_gpu_cache_options(
+            scene,
+            visible.iter(),
+            blocks.iter(),
+            CacheOptions {
+                chests: true,
+                ..Default::default()
+            },
+            1,
+            |_| {
+                Some(StaticSectionRevision {
+                    mesh: 1,
+                    block_entities: 1,
+                })
+            },
+            &mut dynamic,
+        );
+        assert_eq!(sections.len(), 1);
+        let section = &sections[0];
+        let offset = DVec3::from(section.origin.map(f64::from)) - scene.camera;
+        let cached = section
+            .vertices
+            .iter()
+            .map(|v| Vertex {
+                pos: (Vec3::from(v.pos) + offset.as_vec3()).to_array(),
+                ..*v
+            })
+            .collect::<Vec<_>>();
+        (dynamic, cached)
+    };
+
+    let (dynamic, cached) = frame(&scene, &blocks);
+    assert!(dynamic.is_empty());
+    assert!(!cached.is_empty());
+    assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks));
+
+    // The warmup may see all three but only the trapped chest belongs to the section.
+    scene.submission = Some(&watch);
+    let camera = scene.camera;
+    // The section straddles the 64-block view distance.
+    scene.camera = DVec3::new(68., 64.5, 1.5);
+    let (dynamic, cached) = frame(&scene, &[]);
+    assert!(dynamic.is_empty());
+    assert!(watch.seen.borrow().is_empty());
+    assert!(!cached.is_empty());
+    assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks[2..]));
+
+    scene.camera = camera;
+    let (dynamic, cached) = frame(&scene, &blocks);
+    assert_eq!(watch.seen.take(), [blocks[0].0, blocks[1].0]);
+    assert_same_vertices(&dynamic, &render_direct(&renderer, &scene, &blocks[1..2]));
+    assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks[2..]));
+
+    scene.dynamic_visible = Some(&|_, _, _, _| false);
+    assert!(frame(&scene, &blocks).0.is_empty());
+    assert!(watch.seen.borrow().is_empty());
+}
+
+#[test]
+fn a_head_selected_after_a_reload_leaves_the_instance_buffer() {
+    let head = |segment| Kind::Skull {
+        kind: SkullType::Skeleton,
+        wall: None,
+        segment,
+        powered: false,
+    };
+    let renderer = renderer_with_shapes(
+        HashMap::from([("skeleton_skull", part(0.0))]),
+        vec![head(0), head(1)],
+        HashMap::new(),
+    );
+    let sprites = sprites("entity/skeleton/skeleton");
+    let world = World::new(BlockStateId(99), 1);
+    let defaults = SceneDefaults::default();
+    let mut scene = defaults.scene(&world, &sprites);
+    let blocks = [([1, 64, 2], 0), ([2, 64, 2], 1)];
+    let watch = HideOne {
+        states: Arc::from([0, 1]),
+        hidden: blocks[1].0,
+        seen: RefCell::default(),
+    };
+    let kept = |scene: &Scene| {
+        let world = SkullWorld {
+            data_revision: 1,
+            live: &|_, _| true,
+            profile: &|_| None,
+            profiles_every_frame: false,
+        };
+        let candidates = visible_section(
+            &blocks,
+            StaticSectionRevision {
+                mesh: 1,
+                block_entities: 1,
+            },
+        );
+        let (rest, frame) = renderer.still_skulls(scene, &world, candidates);
+        (rest[0].to_vec(), frame)
+    };
+    let (_, before) = kept(&scene);
+    assert_eq!(before.sections[0].instances.len(), 2);
+
+    scene.submission = Some(&watch);
+    let (rest, after) = kept(&scene);
+    assert_eq!(rest, [blocks[1]]);
+    assert_eq!(after.sections[0].instances.len(), 1);
+    assert_eq!(after.sections[0].instances[0].block, blocks[0].0);
+    let mut out = Vec::new();
+    renderer.render(&scene, rest.iter(), &mut out);
+    assert!(out.is_empty());
+    assert_eq!(watch.seen.take(), [blocks[1].0]);
+}
+
 #[test]
 fn gpu_static_cache_uses_section_local_chests_and_keeps_visibility_separate() {
     let renderer = chest_renderer();

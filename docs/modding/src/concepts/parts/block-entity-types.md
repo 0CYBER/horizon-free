@@ -38,6 +38,10 @@ attach the Part to its block instead: `let hopper = r.block_key("minecraft:hoppe
 r.block_entity_part_on_block(hopper, Watch);` reaches the block-scoped hooks, such as
 `block_entity_tick_post`, once per tick of that block's block entity.
 
+The same registration reaches the client render hooks for vanilla blocks.
+See [Before and after a vanilla block entity draws](../../how-to/client/model-drawing.md#before-and-after-a-vanilla-block-entity-draws)
+for a chest example and which parts of the model a mod can hide or replace.
+
 ## Part state
 
 A Part that keeps a value on each block entity of its type (a machine's progress, the last

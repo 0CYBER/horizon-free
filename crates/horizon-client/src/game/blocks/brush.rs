@@ -379,21 +379,29 @@ impl Game<'_> {
                 5 => (glam::Vec3::new(0.73 + offset, 0.0, 0.5), [1, 0, 0], true),
                 _ => continue,
             };
-            let item = self.resolve_item(item, DisplayContext::Fixed, None, 0);
-            if item.is_empty() {
-                continue;
-            }
-            let pose = glam::Mat4::from_translation(
-                (at - camera).as_vec3() + glam::Vec3::new(0.0, 0.5, 0.0) + translation,
-            ) * glam::Mat4::from_rotation_y(
-                (86.0_f32 + if east_west { 90.0 } else { 0.0 }).to_radians(),
-            ) * glam::Mat4::from_scale(glam::Vec3::splat(0.5));
-            let light = self.world.light(
-                key.0 + adjacent[0],
-                key.1 + adjacent[1],
-                key.2 + adjacent[2],
+            self.draw_block_entity_at(
+                [key.0, key.1, key.2],
+                camera,
+                self.frame_world_partial_tick() as f32,
+                out,
+                |out| {
+                    let item = self.resolve_item(item, DisplayContext::Fixed, None, 0);
+                    if item.is_empty() {
+                        return;
+                    }
+                    let pose = glam::Mat4::from_translation(
+                        (at - camera).as_vec3() + glam::Vec3::new(0.0, 0.5, 0.0) + translation,
+                    ) * glam::Mat4::from_rotation_y(
+                        (86.0_f32 + if east_west { 90.0 } else { 0.0 }).to_radians(),
+                    ) * glam::Mat4::from_scale(glam::Vec3::splat(0.5));
+                    let light = self.world.light(
+                        key.0 + adjacent[0],
+                        key.1 + adjacent[1],
+                        key.2 + adjacent[2],
+                    );
+                    self.submit_item_world(&item, pose, vertex_light(light), out);
+                },
             );
-            self.submit_item_world(&item, pose, vertex_light(light), out);
         }
     }
 

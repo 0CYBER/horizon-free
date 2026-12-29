@@ -740,6 +740,43 @@ impl Game<'_> {
         // from another view (its shadow pass), so it gets every beam.
         let frustum =
             frustum.filter(|_| self.pack_ids.is_none() && self.native_shaders.picked.is_empty());
+        let mut test_beams: Vec<_> = world
+            .block_entities
+            .boxes()
+            .filter_map(|(k, e)| Some((*k, self.test_instance_beam(e)?)))
+            .collect();
+        let mut beacons = world
+            .block_entities
+            .listed(horizon_client::block_entities::Listed::Beacon)
+            .filter_map(|(k, e)| Some((k, beam(e)?)));
+        if self.lod.is_none() {
+            self.far_beacons.clear();
+        } else {
+            // The beam stays after its chunk unloads; once the chunk is back,
+            // its block entity decides whether the beam is still there.
+            self.far_beacons.retain(|&pos, _| {
+                let (x, _, z) = pos;
+                !world.chunks.contains_key(&(x >> 4, z >> 4))
+                    || world
+                        .block_entities
+                        .get(&pos)
+                        .is_some_and(|e| beam(e).is_some() || is_test_instance_beam(e))
+            });
+            for (k, sections) in beacons.by_ref() {
+                match self.far_beacons.get_mut(k) {
+                    Some(kept) if kept.as_slice() == sections => {}
+                    Some(kept) => {
+                        kept.clear();
+                        kept.extend_from_slice(sections);
+                    }
+                    None => {
+                        self.far_beacons.insert(*k, sections.to_vec());
+                    }
+                }
+            }
+            self.far_beacons.extend(test_beams.drain(..));
+        }
+        let draws = self.world_block_draws(camera, alpha as f32, &[]);
         // With OIT the glow belongs to a separate pass. Otherwise both parts are ordinary
         // entity quads and can share one draw at the same point in the stream.
         let mut instanced = !self.settings.improved_transparency && self.instances_blocks();
@@ -765,48 +802,51 @@ impl Game<'_> {
                     return;
                 }
             }
-            let start = out.len();
-            // Keep the flags and earlier beams if this beam needs a larger
-            // instance buffer than the device can provide.
-            if instanced {
-                instanced = self.renderer.as_ref().is_some_and(|r| {
-                    r.reserve_block_instances(
-                        &mut self.block_instances.borrow_mut(),
-                        sections.len(),
+            let mut stock = |out: &mut Vec<Vertex>| {
+                let start = out.len();
+                // Keep the flags and earlier beams if this beam needs a larger
+                // instance buffer than the device can provide.
+                if instanced {
+                    instanced = self.renderer.as_ref().is_some_and(|r| {
+                        r.reserve_block_instances(
+                            &mut self.block_instances.borrow_mut(),
+                            sections.len(),
+                        )
+                    });
+                }
+                if instanced
+                    && self.block_instances.borrow_mut().beacon(
+                        &mut self.prepared_model_draws.borrow_mut(),
+                        start as u32,
+                        origin,
+                        sections,
+                        time,
+                        scale,
+                        s,
                     )
-                });
-            }
-            if instanced
-                && self.block_instances.borrow_mut().beacon(
-                    &mut self.prepared_model_draws.borrow_mut(),
-                    start as u32,
-                    origin,
-                    sections,
-                    time,
-                    scale,
-                    s,
-                )
+                {
+                    return;
+                }
+                horizon_client::block_entity_render::beacon_beam(
+                    origin, sections, time, scale, s, out,
+                );
+                // HDR output: the beam shines (entity.wgsl hdr_entity_mark).
+                for v in &mut out[start..] {
+                    v.layer |= u32::from(horizon_client::mesher::BRIGHT) << 16;
+                }
+            };
+            // Far terrain may retain a beam after its owner unloads. A test
+            // instance's diagnostic beam is not a beacon renderer either.
+            if let Some(draws) = &draws
+                && world.block_entities.get(k).and_then(beam).is_some()
             {
-                return;
-            }
-            horizon_client::block_entity_render::beacon_beam(origin, sections, time, scale, s, out);
-            // HDR output: the beam shines (entity.wgsl hdr_entity_mark).
-            for v in &mut out[start..] {
-                v.layer |= u32::from(horizon_client::mesher::BRIGHT) << 16;
+                draws.draw([k.0, k.1, k.2], world.block(k.0, k.1, k.2), out, stock);
+            } else {
+                stock(out);
             }
         };
-        let test_beams: Vec<_> = world
-            .block_entities
-            .boxes()
-            .filter_map(|(k, e)| Some((*k, self.test_instance_beam(e)?)))
-            .collect();
-        let beacons = world
-            .block_entities
-            .listed(horizon_client::block_entities::Listed::Beacon)
-            .filter_map(|(k, e)| Some((k, beam(e)?)));
         if self.lod.is_none() {
             // Every beam's chunk is loaded: nothing to keep between frames.
-            self.far_beacons.clear();
             for (k, sections) in beacons {
                 draw(k, sections);
             }
@@ -814,31 +854,6 @@ impl Game<'_> {
                 draw(&k, &sections);
             }
             return;
-        }
-        // The beam stays after its chunk unloads; once the chunk is back,
-        // its block entity decides whether the beam is still there.
-        self.far_beacons.retain(|&pos, _| {
-            let (x, _, z) = pos;
-            !world.chunks.contains_key(&(x >> 4, z >> 4))
-                || world
-                    .block_entities
-                    .get(&pos)
-                    .is_some_and(|e| beam(e).is_some() || is_test_instance_beam(e))
-        });
-        for (k, sections) in beacons {
-            match self.far_beacons.get_mut(k) {
-                Some(kept) if kept.as_slice() == sections => {}
-                Some(kept) => {
-                    kept.clear();
-                    kept.extend_from_slice(sections);
-                }
-                None => {
-                    self.far_beacons.insert(*k, sections.to_vec());
-                }
-            }
-        }
-        for (k, sections) in test_beams {
-            self.far_beacons.insert(k, sections);
         }
         for (k, sections) in &self.far_beacons {
             draw(k, sections);

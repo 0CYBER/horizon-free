@@ -264,25 +264,27 @@ impl Game<'_> {
             if at.distance_squared(camera) >= 64.0 * 64.0 {
                 continue;
             }
-            let state = self.resolve_item(stack, DisplayContext::Ground, None, 0);
-            if state.is_empty() {
-                continue;
-            }
-            let pose =
-                glam::Mat4::from_translation(
-                    (at - camera).as_vec3() + glam::Vec3::new(0.5, 0.4, 0.5),
-                ) * glam::Mat4::from_rotation_y(vault.display_spin(alpha as f32).to_radians());
-            let light = self.world.light(key.0, key.1, key.2);
-            let seed =
-                i64::from(self.pack.item_renderer.item_id(&stack.item)) + i64::from(stack.damage);
-            for copy in item_render::cluster_poses(
-                &state,
-                pose,
-                item_render::rendered_amount(stack.count),
-                seed,
-            ) {
-                self.submit_item_world(&state, copy, vertex_light(light), out);
-            }
+            self.draw_block_entity_at([key.0, key.1, key.2], camera, alpha as f32, out, |out| {
+                let state = self.resolve_item(stack, DisplayContext::Ground, None, 0);
+                if state.is_empty() {
+                    return;
+                }
+                let pose =
+                    glam::Mat4::from_translation(
+                        (at - camera).as_vec3() + glam::Vec3::new(0.5, 0.4, 0.5),
+                    ) * glam::Mat4::from_rotation_y(vault.display_spin(alpha as f32).to_radians());
+                let light = self.world.light(key.0, key.1, key.2);
+                let seed = i64::from(self.pack.item_renderer.item_id(&stack.item))
+                    + i64::from(stack.damage);
+                for copy in item_render::cluster_poses(
+                    &state,
+                    pose,
+                    item_render::rendered_amount(stack.count),
+                    seed,
+                ) {
+                    self.submit_item_world(&state, copy, vertex_light(light), out);
+                }
+            });
         }
     }
 }

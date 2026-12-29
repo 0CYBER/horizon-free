@@ -383,6 +383,7 @@ fn scene_block_entity_context<'a>(
         ),
         font: Some(&game.gui.atlas.font),
         dynamic_visible: None,
+        submission: None,
         simple_from: 0,
     }
 }

@@ -680,6 +680,7 @@ impl Game<'_> {
         self.live_scenes.get_mut().clear();
         self.scene_world_cache.get_mut().clear();
         self.mod_view_distances.take();
+        self.mod_block_draws.take();
         // The atlas's sprites moved: the particle engine re-reads every rect
         // and the packs' sprite sets, or every particle draws a stale region.
         self.particles.reload(

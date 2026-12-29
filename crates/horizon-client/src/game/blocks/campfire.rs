@@ -206,42 +206,50 @@ impl Game<'_> {
             if at.distance_squared(camera) >= 64.0 * 64.0 {
                 continue;
             }
-            // Direction.get2DDataValue: south 0, west 1, north 2, east 3.
-            let state = self.world.block(key.0, key.1, key.2);
-            let facing = match self
-                .pack
-                .assets
-                .registry
-                .state(state)
-                .and_then(|s| s.properties.get("facing"))
-                .map(String::as_str)
-            {
-                Some("west") => 1,
-                Some("north") => 2,
-                Some("east") => 3,
-                _ => 0,
-            };
-            let light = vertex_light(self.world.light(key.0, key.1, key.2));
-            let packed = BlockPos::new(key.0, key.1, key.2).pack();
-            for (i, stack) in c.items.iter().enumerate() {
-                let Some(stack) = stack else {
-                    continue;
-                };
-                let seed = (packed as i32).wrapping_add(i as i32);
-                let item = self.resolve_item(stack, DisplayContext::Fixed, None, seed);
-                if item.is_empty() {
-                    continue;
-                }
-                // Direction.toYRot: 90° per 2D step from south.
-                let yaw = -(((i + facing) % 4) as f32 * 90.0);
-                let pose = glam::Mat4::from_translation(
-                    (at - camera).as_vec3() + glam::Vec3::new(0.5, 0.449_218_75, 0.5),
-                ) * glam::Mat4::from_rotation_y(yaw.to_radians())
-                    * glam::Mat4::from_rotation_x(90f32.to_radians())
-                    * glam::Mat4::from_translation(glam::Vec3::new(-0.3125, -0.3125, 0.0))
-                    * glam::Mat4::from_scale(glam::Vec3::splat(0.375));
-                self.submit_item_world(&item, pose, light, out);
-            }
+            self.draw_block_entity_at(
+                [key.0, key.1, key.2],
+                camera,
+                self.frame_world_partial_tick() as f32,
+                out,
+                |out| {
+                    // Direction.get2DDataValue: south 0, west 1, north 2, east 3.
+                    let state = self.world.block(key.0, key.1, key.2);
+                    let facing = match self
+                        .pack
+                        .assets
+                        .registry
+                        .state(state)
+                        .and_then(|s| s.properties.get("facing"))
+                        .map(String::as_str)
+                    {
+                        Some("west") => 1,
+                        Some("north") => 2,
+                        Some("east") => 3,
+                        _ => 0,
+                    };
+                    let light = vertex_light(self.world.light(key.0, key.1, key.2));
+                    let packed = BlockPos::new(key.0, key.1, key.2).pack();
+                    for (i, stack) in c.items.iter().enumerate() {
+                        let Some(stack) = stack else {
+                            continue;
+                        };
+                        let seed = (packed as i32).wrapping_add(i as i32);
+                        let item = self.resolve_item(stack, DisplayContext::Fixed, None, seed);
+                        if item.is_empty() {
+                            continue;
+                        }
+                        // Direction.toYRot: 90° per 2D step from south.
+                        let yaw = -(((i + facing) % 4) as f32 * 90.0);
+                        let pose = glam::Mat4::from_translation(
+                            (at - camera).as_vec3() + glam::Vec3::new(0.5, 0.449_218_75, 0.5),
+                        ) * glam::Mat4::from_rotation_y(yaw.to_radians())
+                            * glam::Mat4::from_rotation_x(90f32.to_radians())
+                            * glam::Mat4::from_translation(glam::Vec3::new(-0.3125, -0.3125, 0.0))
+                            * glam::Mat4::from_scale(glam::Vec3::splat(0.375));
+                        self.submit_item_world(&item, pose, light, out);
+                    }
+                },
+            );
         }
     }
 

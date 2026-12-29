@@ -2740,6 +2740,7 @@ impl Game<'_> {
             ),
             font: Some(&self.gui.atlas.font),
             dynamic_visible: None,
+            submission: None,
             simple_from: 0,
         };
         self.res

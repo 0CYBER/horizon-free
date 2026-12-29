@@ -1,0 +1,4 @@
+# A registered client part can hide or replace a vanilla block entity renderer.
+horizon-client game::native_block_entity_render_tests::a_canceled_chest_leaves_no_floating_breaking_overlay lib daily game-boot
+horizon-client game::native_block_entity_render_tests::canceling_a_sign_hides_only_its_text lib daily game-boot
+horizon-client game::native_block_entity_render_tests::shelf_replacement_keeps_pre_geometry_and_scopes_the_pose lib daily game-boot

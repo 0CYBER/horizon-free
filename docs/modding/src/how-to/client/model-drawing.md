@@ -280,6 +280,79 @@ if draw.block_entity(state, &entity) {
   drew (a vanilla block entity among them), and for a call from inside such a draw: a block
   entity that draws itself stops there.
 
+## Before and after a vanilla block entity draws
+
+A client mod can hide or replace a single chest and draw extra geometry on the others.
+In `Hooks::register`, attach a `BlockEntityPart` to each block you want to draw.
+A part on `minecraft:chest` covers both halves of a double chest, each at its own position.
+Register separately for `minecraft:trapped_chest` or for each sign or banner block you need.
+
+```rust,ignore
+use mod_api::{
+    BlockEntityPart, BlockPart, ClientHost, Flow, Hooks, Registrar, RegistrationContext,
+    RenderBlockEntityPostEvent, RenderBlockEntityPreEvent,
+};
+
+#[derive(Default)]
+struct Chests;
+struct Chest;
+
+#[mod_api::horizon_mod]
+impl Hooks for Chests {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        let chest = r.block_key("minecraft:chest");
+        r.block_entity_part_on_block(chest, Chest);
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for Chest {}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for Chest {
+    fn render_block_entity_pre(
+        &self, _: &dyn ClientHost, event: &mut RenderBlockEntityPreEvent<'_>,
+    ) -> Flow {
+        if event.pos == [3, 64, 1] {
+            // Draw a replacement with event.draw here, or leave this chest invisible.
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+
+    fn render_block_entity_post(
+        &self, _: &dyn ClientHost, event: &mut RenderBlockEntityPostEvent<'_>,
+    ) {
+        // A small marker above the lid, facing south.
+        event.draw.quad(
+            "block/white_concrete",
+            [[0.4, 1.2, 0.5], [0.4, 1.0, 0.5], [0.6, 1.0, 0.5], [0.6, 1.2, 0.5]],
+            [0., 0., 16., 16.],
+            0x00ffff,
+        );
+    }
+}
+```
+
+Both events have the block name, `pos`, the current `BlockState` and an optional `BlockEntityRef`
+for reading the live record. The renderer can draw from a state alone, including a ghost block.
+Each phase starts with a fresh pose at the lower north-west corner, in blocks, with that position's
+light. A canceled pre draw keeps its geometry and skips the stock draw and the post event for that
+frame. It leaves the world's data and interactions alone.
+
+The hooks follow the world renderer after its visibility checks. They cover a chest's whole model,
+a banner's pole, cloth and patterns, and the text on a sign. They also cover separate draws such
+as items on shelves or campfires, a vault's display item, a spawner's mob and a loaded beacon's
+beam. The sign board and a bed in 26.4.1 are terrain models. To hide a state's terrain, set
+`event.hidden = true` in `block_render_visibility` on a `BlockPart` and call
+`refresh_render_visibility` when the answer changes. To hide its block entity too, return
+`Flow::Cancel` from `RenderBlockEntityPre` without drawing a replacement.
+
+Selected models are submitted every frame they draw. Their stock geometry stays out of the
+section and still-head caches so a mod can change its answer each frame. `draw.keep()` has
+no effect here. Cache warmups, inventory previews, nested draws, unloaded distant beams and
+debug overlays do not fire these hooks. Use `block_entity_submit` for your own block entities.
+
 ## Before and after a living entity draws
 
 Each mob and player in view gets the render hook pair once a frame, NeoForge's

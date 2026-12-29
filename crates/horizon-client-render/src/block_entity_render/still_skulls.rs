@@ -120,6 +120,8 @@ pub(super) struct StillSkulls {
     /// Atlas, light directions and models the meshes were made with, and whether heads with a
     /// profile were left out.
     built_for: Option<(u64, bool, usize, bool)>,
+    /// The routing table that kept watched heads and lecterns in the frame stream.
+    watched: Option<Arc<[u8]>>,
     data_revision: u64,
     frame: u64,
     /// A mesh did not fit since the last frame.
@@ -176,7 +178,14 @@ impl BlockEntityRenderer {
             Arc::as_ptr(&shapes) as usize,
             world.profiles_every_frame,
         );
-        if kept.built_for != Some(built_for) {
+        let watched = scene.submission.map(|s| s.states());
+        let same_routes = match (kept.watched.as_ref(), watched) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if kept.built_for != Some(built_for) || !same_routes {
+            kept.watched = watched.cloned();
             kept.built_for = Some(built_for);
             kept.sections.clear();
             kept.drop_meshes();
@@ -354,6 +363,9 @@ impl BlockEntityRenderer {
         state: u32,
         looks: &mut FxHashMap<u64, SkinLook>,
     ) -> Option<(u32, u32, Option<(u64, SkinLook)>)> {
+        if scene.submission_for(state).is_some() {
+            return None;
+        }
         let kind = self.kind(state);
         match kind {
             // A dragon or piglin head moves while powered, and then stays where it stopped.

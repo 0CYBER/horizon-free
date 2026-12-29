@@ -1588,6 +1588,8 @@ struct Game<'a> {
     hud_layers_drawn: horizon_client::gui_layers::LayerBounds,
     /// The mod block entities' view distances, asked of the parts once (`native_block_entity_draw`).
     mod_view_distances: std::cell::OnceCell<native_block_entity_draw::ViewDistances>,
+    /// Per-state pre/post subscriptions for vanilla block entity renderers.
+    mod_block_draws: std::cell::OnceCell<Option<Arc<[u8]>>>,
     /// `item_level` for one frame, game time, day time and dimension.
     item_level_cache: std::cell::RefCell<
         Option<(
@@ -6302,6 +6304,7 @@ impl Game<'_> {
                 !self.block_entity_occluded(bounds)
             };
             let anim = |p: [i32; 3], kind| self.block_anim_for(p, kind, alpha as f32);
+            let draws = self.world_block_draws(camera, alpha as f32, &cracks);
             let scene = BlockEntityScene {
                 camera,
                 spyglass_outline: self.camera_type.is_first_person() && self.scoping(),
@@ -6329,6 +6332,9 @@ impl Game<'_> {
                 ),
                 font: Some(&self.gui.atlas.font),
                 dynamic_visible: Some(&dynamic_visible),
+                submission: draws
+                    .as_ref()
+                    .map(|draw| draw as &dyn horizon_client::block_entity_render::Submission),
                 simple_from: self.settings.horizon.simple_distant_decorations,
             };
             let block_entity_cache = CacheOptions {
@@ -7196,6 +7202,7 @@ impl Game<'_> {
         self.item_activation.reset();
         self.kept_block_entities.get_mut().clear();
         self.mod_view_distances.take();
+        self.mod_block_draws.take();
         self.bosses = Default::default();
         // The window's streaming keeps the world's generator (and the shared
         // worldgen bundle) alive; the empty generator lets them go (#19332).
@@ -12634,6 +12641,7 @@ impl<'a> Game<'a> {
             hud_pass: Default::default(),
             hud_layers_drawn: Default::default(),
             mod_view_distances: Default::default(),
+            mod_block_draws: Default::default(),
             item_level_cache: Default::default(),
             world_frames: 0,
             shader_overlay_frame: false,

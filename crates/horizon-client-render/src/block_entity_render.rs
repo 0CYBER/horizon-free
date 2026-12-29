@@ -1313,6 +1313,27 @@ pub struct TextRun<'a> {
     pub tier: u8,
 }
 
+/// The game can wrap a live block entity's draw. Selected states must stay
+/// in the frame stream, even if the stock model would normally be instanced.
+pub trait Submission {
+    /// One byte per state. Any nonzero value selects the state. The same
+    /// allocation lives through all frames using the same routing table.
+    fn states(&self) -> &Arc<[u8]>;
+
+    /// Whether a breaking overlay still has its stock model under it.
+    fn draws_crack(&self, pos: [i32; 3]) -> bool;
+
+    /// Draw instead of, or around, this renderer. The callback draws just
+    /// the stock geometry at its place in the frame's vertex stream.
+    fn submit(
+        &self,
+        pos: [i32; 3],
+        state: u32,
+        out: &mut Vec<Vertex>,
+        stock: &dyn Fn(&mut Vec<Vertex>),
+    );
+}
+
 /// Inputs from the game for one frame of block-entity rendering.
 pub struct Scene<'a> {
     pub camera: DVec3,
@@ -1365,9 +1386,21 @@ pub struct Scene<'a> {
     /// Per-block visibility for dynamic, animated, or uncached models. Bounds
     /// are world-space and conservatively include model animation extents.
     pub dynamic_visible: Option<&'a dyn Fn([i32; 3], u32, DVec3, DVec3) -> bool>,
+    /// Live world only, never item, GUI or detached block draws.
+    pub submission: Option<&'a dyn Submission>,
     /// Simple Distant Decorations: blocks past which signs draw no text and banners do
     /// not wave; 0 is off.
     pub simple_from: u32,
+}
+
+impl Scene<'_> {
+    fn submission_for(&self, state: u32) -> Option<&dyn Submission> {
+        self.submission.filter(|s| {
+            s.states()
+                .get(state as usize)
+                .is_some_and(|&mask| mask != 0)
+        })
+    }
 }
 
 /// Empty by default (a dedicated server): no state has a block entity model.
@@ -2703,22 +2736,40 @@ impl BlockEntityRenderer {
                         .is_far(pos, distance_sq, scene.simple_from);
                 // A far banner is all in its section's buffer, pole, flag and patterns.
                 let still = far && matches!(kind, Kind::Banner { .. });
-                if distance_sq > distance * distance || (far && !still) {
-                    // A sign's kept text and a still banner's flag are part of their
-                    // section's buffer: take them out.
-                    if decoration
+                let out_of_range = distance_sq > distance * distance || (far && !still);
+                let submission = scene.submission_for(state);
+                if out_of_range || submission.is_some() {
+                    // A watched cell must leave its section buffer even on a warmup
+                    // or past the draw distance. For ordinary distant decorations,
+                    // only sign text and a still banner's flag need removing.
+                    if (submission.is_some() || decoration)
                         && let Some(cache) = cache.as_deref_mut()
                         && let Ok(index) = active_entries.binary_search_by_key(
                             &static_local_index(pos, section_min_y),
                             |(index, _)| *index,
                         )
-                        && (matches!(kind, Kind::Sign { .. })
+                        && (submission.is_some()
+                            || matches!(kind, Kind::Sign { .. })
                             || active_entries[index].1.key.pose[1] != 0)
                     {
                         active_entries.remove(index);
                         cache.len -= 1;
                         cache.mark_section_dirty(section);
                         active_section_has_geometry = true;
+                    }
+                    if !cache_only
+                        && !out_of_range
+                        && let Some(submission) = submission
+                        && self.is_dynamic_visible(scene, shapes, pos, state, kind, None)
+                    {
+                        submission.submit(pos, state, out, &|out| {
+                            let base = Mat4::from_translation(camera_relative(pos, scene.camera));
+                            let packed = scene.world.light(pos[0], pos[1], pos[2]);
+                            self.render_one(
+                                shapes_ref, scene, pos, kind, base, packed, lights, false, true,
+                                out,
+                            );
+                        });
                     }
                     break 'draw;
                 }
@@ -3413,6 +3464,12 @@ impl BlockEntityRenderer {
         stage: crate::breaking::CrackSprite,
         out: &mut Vec<Vertex>,
     ) {
+        if scene
+            .submission_for(state)
+            .is_some_and(|draw| !draw.draws_crack(pos))
+        {
+            return;
+        }
         if !matches!(
             self.kind(state),
             Kind::Banner { .. }
@@ -4680,6 +4737,7 @@ impl SceneDefaults {
             glyphs: (0, 0),
             font: None,
             dynamic_visible: None,
+            submission: None,
             simple_from: 0,
         }
     }

@@ -403,6 +403,7 @@ pub fn main() -> Result<()> {
             glyphs: (atlas.font.epoch(), horizon_client::lang::generation()),
             font: Some(&atlas.font),
             dynamic_visible: None,
+            submission: None,
             simple_from: 0,
         };
         let mut verts = Vec::new();

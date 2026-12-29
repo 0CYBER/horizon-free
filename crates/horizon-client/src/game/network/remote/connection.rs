@@ -968,6 +968,7 @@ impl Game<'_> {
         // Kept mod block entity geometry belongs to the world leaving.
         self.kept_block_entities.get_mut().clear();
         self.mod_view_distances.take();
+        self.mod_block_draws.take();
         self.clear_narrator();
         // updateLevelInEngines(null): every sound stops and the music manager
         // lets go of its track. Leaving a server comes straight here, not

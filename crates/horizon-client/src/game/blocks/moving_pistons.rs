@@ -36,26 +36,34 @@ impl Game<'_> {
             // Its own motion run, by the cell it moves to (fixed while it moves), for a shader
             // pack's `at_velocity`; a finished one keeps that key until the chunk mesh takes over.
             self.mark_motion(out.len(), super::motion_at(Self::MOTION_MOVING_BLOCK, p));
-            let step = piston.movement_direction().normal();
-            let at = horizon_core::position::BlockPos::new(p[0], p[1], p[2]);
-            // `createMovingBlock`'s block position (seed, tint and light): the
-            // cell the block moves from. A finished one stands in for the
-            // chunk mesh's block at `p`, so it is drawn as that block.
-            let from = if placed {
-                at
-            } else {
-                horizon_core::position::BlockPos::new(
-                    p[0] - step[0],
-                    p[1] - step[1],
-                    p[2] - step[2],
-                )
+            let draw = |out: &mut Vec<Vertex>| {
+                let step = piston.movement_direction().normal();
+                let at = horizon_core::position::BlockPos::new(p[0], p[1], p[2]);
+                // `createMovingBlock`'s block position (seed, tint and light): the
+                // cell the block moves from. A finished one stands in for the
+                // chunk mesh's block at `p`, so it is drawn as that block.
+                let from = if placed {
+                    at
+                } else {
+                    horizon_core::position::BlockPos::new(
+                        p[0] - step[0],
+                        p[1] - step[1],
+                        p[2] - step[2],
+                    )
+                };
+                let offset = piston.interpolated_offset(partial);
+                let corner = glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+                let moved = corner + glam::Vec3::from_array(offset).as_dvec3();
+                self.moving_block_vertices(block, from, moved - camera, out);
+                if let Some(base) = base {
+                    self.moving_block_vertices(base, at, corner - camera, out);
+                }
             };
-            let offset = piston.interpolated_offset(partial);
-            let corner = glam::DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-            let moved = corner + glam::Vec3::from_array(offset).as_dvec3();
-            self.moving_block_vertices(block, from, moved - camera, out);
-            if let Some(base) = base {
-                self.moving_block_vertices(base, at, corner - camera, out);
+            // Finished pistons are a temporary replacement for the next chunk mesh.
+            if placed {
+                draw(out);
+            } else {
+                self.draw_block_entity_at(p, camera, partial, out, draw);
             }
         }
         // `minecraft:moving_piston` is a block entity.

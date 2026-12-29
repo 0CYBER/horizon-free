@@ -1,0 +1,3 @@
+ids = ["hook:render_block_entity_pre", "hook:render_block_entity_post", "type:RenderBlockEntityPreEvent", "type:RenderBlockEntityPostEvent"]
+why = "A client can add to, hide or replace the world drawing of an individual vanilla block entity, such as the text on one sign, without changing the block state or other signs."
+migrate = "Additive. Attach a BlockEntityPart with block_entity_part_on_block for each block of interest. Return Flow::Cancel in render_block_entity_pre to skip the default draw and render_block_entity_post. Geometry the pre hook submitted stays visible."
