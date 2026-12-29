@@ -2404,13 +2404,14 @@ impl Game<'_> {
                     add(id, 256 + slot as u16, item);
                 }
             }
-            for (slot, item) in extra.inventory.iter_mut().enumerate() {
+            let held = |(_, item): &(usize, &mut ItemStack)| item.count > 0;
+            for (slot, item) in extra.inventory.iter_mut().enumerate().filter(held) {
                 add(id, 512 + slot as u16, item);
             }
             if species == crate::mobs::Species::Villager
                 && let Some(ext) = extra.villager.as_mut()
             {
-                for (slot, item) in ext.inventory.iter_mut().enumerate() {
+                for (slot, item) in ext.inventory.iter_mut().enumerate().filter(held) {
                     add(id, 512 + slot as u16, item);
                 }
             }

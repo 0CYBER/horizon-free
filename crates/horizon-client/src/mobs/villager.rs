@@ -364,7 +364,7 @@ pub struct Ext {
     pub last_gossip_decay: i64,
     /// `foodLevel`: eaten but not yet digested, in food points.
     pub food_level: i32,
-    /// The eight-slot inventory (`InventoryCarrier`).
+    /// The eight-slot inventory (`InventoryCarrier`), kept as [`put_container_slot`] leaves it.
     pub inventory: Vec<ItemStack>,
     /// `LAST_SLEPT` memory.
     pub last_slept: Option<i64>,
@@ -597,6 +597,56 @@ pub fn is_farmer(m: &Mob) -> bool {
 /// `SimpleContainer(8)`: stacks the villager carries.
 const INVENTORY_SLOTS: usize = 8;
 
+/// How many slots a mob has from slot id 300 on: the `SimpleContainer` that
+/// `AbstractVillager.getSlot`, `Piglin.getSlot` and `Pillager.getSlot` reach.
+/// None for any other mob.
+pub fn inventory_size(species: crate::mobs::Species) -> usize {
+    use crate::mobs::Species;
+    match species {
+        Species::Villager | Species::WanderingTrader | Species::Piglin => INVENTORY_SLOTS,
+        Species::Pillager => 5,
+        _ => 0,
+    }
+}
+
+/// The stack in slot `slot` of the inventory `inventory_size` counts, if any.
+pub fn inventory_item(m: &Mob, slot: usize) -> Option<&ItemStack> {
+    let inventory = if m.species() == crate::mobs::Species::Villager {
+        &ext(m)?.inventory
+    } else {
+        &m.extra.inventory
+    };
+    inventory.get(slot).filter(|stack| stack.count > 0)
+}
+
+/// `SimpleContainer.setItem` on that inventory; false for a slot the mob does not have. The
+/// caller limits the stack's size.
+pub fn set_inventory_item(m: &mut Mob, slot: usize, stack: Option<ItemStack>) -> bool {
+    if slot >= inventory_size(m.species()) {
+        return false;
+    }
+    let inventory = if m.species() == crate::mobs::Species::Villager {
+        &mut ext_mut(m).inventory
+    } else {
+        &mut m.extra.inventory
+    };
+    put_container_slot(inventory, slot, stack);
+    true
+}
+
+/// Fills or empties one slot of a container held as its stacks in slot order. The stacks after
+/// it stay in their slots: an empty slot between them is an empty stack, and none is kept at the end.
+pub fn put_container_slot(inventory: &mut Vec<ItemStack>, slot: usize, stack: Option<ItemStack>) {
+    let empty = || ItemStack::new("minecraft:air", 0);
+    if inventory.len() <= slot {
+        inventory.resize_with(slot + 1, empty);
+    }
+    inventory[slot] = stack.unwrap_or_else(empty);
+    while inventory.last().is_some_and(|stack| stack.count == 0) {
+        inventory.pop();
+    }
+}
+
 /// A villager's or piglin's eight carried slots read again from its saved
 /// `tag`, each stack taken in against the world's item `prototypes` before it
 /// merges; other mobs are left as they are. A villager keeps them in its
@@ -619,11 +669,11 @@ pub(crate) fn reload_container(
     }
 }
 
-/// `SimpleContainer.addItem` on a container of `slots` slots held as its
-/// occupied stacks in slot order: fill the stacks of the same item and
-/// components below `max_stack`, then free slots; the part that did not fit
-/// is returned.
-pub(crate) fn add_to_container(
+/// `SimpleContainer.addItem` on a container of `slots` slots held as
+/// [`put_container_slot`] leaves it: fill the stacks of the same item and
+/// components below `max_stack`, then the free slots from the first one on;
+/// the part that did not fit is returned.
+pub fn add_to_container(
     inventory: &mut Vec<ItemStack>,
     mut stack: ItemStack,
     max_stack: u32,
@@ -636,15 +686,42 @@ pub(crate) fn add_to_container(
             stack.count -= n;
         }
     }
-    while stack.count > 0 && inventory.len() < slots {
+    for slot in 0..slots {
+        if stack.count == 0 {
+            break;
+        }
+        if inventory.get(slot).is_some_and(|s| s.count > 0) {
+            continue;
+        }
         let n = stack.count.min(max_stack);
-        inventory.push(ItemStack {
+        let part = ItemStack {
             count: n,
             ..stack.clone()
-        });
+        };
+        put_container_slot(inventory, slot, Some(part));
         stack.count -= n;
     }
     (stack.count > 0).then_some(stack)
+}
+
+/// `SimpleContainer.canAddItem` on the same container: an empty slot, or a stack of the same
+/// item and components below `max_stack`.
+pub fn container_can_add(
+    inventory: &[ItemStack],
+    stack: &ItemStack,
+    max_stack: u32,
+    slots: usize,
+) -> bool {
+    inventory.len() < slots
+        || inventory
+            .iter()
+            .any(|s| s.count == 0 || s.same_item_same_components(stack) && s.count < max_stack)
+}
+
+/// `SimpleContainer.storeAsItemList`: its stacks without the empty slots.
+pub(crate) fn carried_nbt(inventory: &[ItemStack]) -> horizon_core::nbt::Tag {
+    let stacks = inventory.iter().filter(|stack| stack.count > 0);
+    horizon_core::nbt::Tag::List(stacks.map(crate::save::item_to_nbt).collect())
 }
 
 /// `SimpleContainer.fromItemList`: clear, then `addItem` each saved stack
@@ -709,8 +786,7 @@ impl Ext {
                         self.inventory[slot].count -= 1;
                     }
                     if self.inventory[slot].count == 0 {
-                        self.inventory.remove(slot);
-                        continue;
+                        put_container_slot(&mut self.inventory, slot, None);
                     }
                 }
                 slot += 1;
@@ -720,11 +796,7 @@ impl Ext {
     }
     /// Whether the stack fits (`SimpleContainer.canAddItem`).
     pub fn can_add(&self, stack: &ItemStack, max_stack: u32) -> bool {
-        self.inventory.len() < INVENTORY_SLOTS
-            || self
-                .inventory
-                .iter()
-                .any(|s| s.same_item_same_components(stack) && s.count < max_stack)
+        container_can_add(&self.inventory, stack, max_stack, INVENTORY_SLOTS)
     }
     /// `SimpleContainer.addItem`: merge into stacks, then free slots; the
     /// part that did not fit is returned.
@@ -742,8 +814,7 @@ impl Ext {
                 s.count -= n;
                 count -= n;
                 if s.count == 0 {
-                    self.inventory.remove(slot);
-                    continue;
+                    put_container_slot(&mut self.inventory, slot, None);
                 }
             }
             slot += 1;
@@ -778,7 +849,7 @@ impl Ext {
             let taken = ItemStack { count, ..s.clone() };
             self.inventory[i].count -= count;
             if self.inventory[i].count == 0 {
-                self.inventory.remove(i);
+                put_container_slot(&mut self.inventory, i, None);
             }
             return Some(taken);
         }
@@ -1155,10 +1226,7 @@ pub fn write_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
     );
     map.insert("Gossips".into(), e.gossips.to_nbt());
     map.insert("LastGossipDecay".into(), Tag::Long(e.last_gossip_decay));
-    map.insert(
-        "Inventory".into(),
-        Tag::List(e.inventory.iter().map(crate::save::item_to_nbt).collect()),
-    );
+    map.insert("Inventory".into(), carried_nbt(&e.inventory));
 }
 /// The memories of `Brain.memories` the villager keeps besides positions.
 pub fn write_memories(m: &Mob, memories: &mut Vec<(&'static str, horizon_core::nbt::Tag)>) {

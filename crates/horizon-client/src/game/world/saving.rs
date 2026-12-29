@@ -356,6 +356,8 @@ impl Game<'_> {
             });
         } else {
             self.close_container();
+            // The inventory's 2x2 that waited behind a crafting table.
+            self.return_menu_items();
             self.award_custom_stat("leave_game", 1);
             self.lan_close(false);
             self.free_player_beds()?;

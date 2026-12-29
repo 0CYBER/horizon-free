@@ -3694,7 +3694,7 @@ fn harvest_tick(
         {
             e.inventory[slot].count -= 1;
             if e.inventory[slot].count == 0 {
-                e.inventory.remove(slot);
+                super::villager::put_container_slot(&mut e.inventory, slot, None);
             }
             cx.events.push(MobEvent::SetBlock {
                 pos: p,

@@ -683,8 +683,9 @@ fn eating_fills_the_food_level_then_digests() {
     // Hungry below 12: three breads fill it exactly, then 12 digest away.
     e.eat_and_digest(items);
     assert_eq!(e.food_level, 0);
-    assert_eq!(e.inventory.len(), 1);
-    assert_eq!(e.inventory[0].count, 5);
+    // The carrots stay in their own slot.
+    assert_eq!(e.inventory[0].count, 0);
+    assert_eq!(e.inventory[1].count, 5);
     // Five carrots are not enough to be full again, and are all eaten.
     e.eat_and_digest(items);
     assert_eq!(e.food_level, 5 - 12);
@@ -717,6 +718,36 @@ fn the_inventory_has_eight_stacking_slots() {
     assert!(!e.can_add(&stack("minecraft:stick", 1), 64));
     let left = e.add_item(stack("minecraft:bread", 40), 64).unwrap();
     assert_eq!(left.count, 40 - 28);
+}
+/// `SimpleContainer.setItem` and `addItem`: a slot that empties leaves the others where they are, the
+/// next stack takes the first empty one, and `storeAsItemList` leaves the empty ones out.
+#[test]
+fn an_emptied_slot_keeps_the_later_stacks_in_place() {
+    let counts = |inventory: &[ItemStack]| inventory.iter().map(|s| s.count).collect::<Vec<_>>();
+    let mut carried: Vec<_> = (1..=8)
+        .map(|n| stack(&format!("minecraft:item_{n}"), n))
+        .collect();
+    let stick = stack("minecraft:stick", 2);
+    assert!(!container_can_add(&carried, &stick, 64, 8));
+    put_container_slot(&mut carried, 2, None);
+    assert_eq!(counts(&carried), [1, 2, 0, 4, 5, 6, 7, 8]);
+    let horizon_core::nbt::Tag::List(saved) = carried_nbt(&carried) else {
+        panic!("a list of stacks");
+    };
+    assert_eq!(saved.len(), 7);
+    assert!(container_can_add(&carried, &stick, 64, 8));
+    assert!(add_to_container(&mut carried, stick, 64, 8).is_none());
+    assert_eq!(
+        (&*carried[2].item, carried[2].count),
+        ("minecraft:stick", 2)
+    );
+    // The empty slots at the end are not kept, and a later slot can be filled first.
+    for slot in 1..8 {
+        put_container_slot(&mut carried, slot, None);
+    }
+    assert_eq!(counts(&carried), [1]);
+    put_container_slot(&mut carried, 3, Some(stack("minecraft:bread", 9)));
+    assert_eq!(counts(&carried), [1, 0, 0, 9]);
 }
 #[test]
 fn half_stacks_are_thrown() {

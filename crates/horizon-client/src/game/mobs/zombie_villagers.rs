@@ -417,12 +417,7 @@ pub(super) fn convert_to_villager(
                 5 => 3,
                 _ => 0,
             };
-            let inventory = &mut villager::ext_mut(to).inventory;
-            if index < inventory.len() {
-                inventory[index] = stack;
-            } else {
-                inventory.push(stack);
-            }
+            villager::set_inventory_item(to, index, Some(stack));
         } else if drops::drop_chance(from, name) > 1.0 {
             drops_out.push(stack);
         }

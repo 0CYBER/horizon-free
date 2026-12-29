@@ -244,7 +244,9 @@ impl Game<'_> {
             if remaining <= 0 {
                 break;
             }
-            let stack = villager::ext_mut(&mut self.mobs[mob]).inventory[slot].clone();
+            let Some(stack) = villager::inventory_item(&self.mobs[mob], slot).cloned() else {
+                continue;
+            };
             if !maps.villager_compostable(&stack.item) {
                 continue;
             }
@@ -289,7 +291,7 @@ impl Game<'_> {
         let inventory = &mut villager::ext_mut(&mut self.mobs[mob]).inventory;
         inventory[slot].count -= 1;
         if inventory[slot].count == 0 {
-            inventory.remove(slot);
+            villager::put_container_slot(inventory, slot, None);
         }
     }
     /// `ComposterBlock.handleFill` (level event 1500) on the client: the

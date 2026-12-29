@@ -199,8 +199,10 @@ impl Game<'_> {
         true
     }
     fn show_mount_menu(&mut self) {
-        if self.remote.is_none() && self.lan_acting.is_none() {
-            self.carried = None;
+        // `ServerPlayer.openHorseInventory` closes the open menu first: a crafting table gives its
+        // stacks back. Without one, a stack a command put on the cursor stays there.
+        if self.craft_size == 3 && self.remote.is_none() && self.lan_acting.is_none() {
+            self.leave_grid();
         }
         self.station = None;
         self.container = None;

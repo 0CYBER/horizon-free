@@ -302,6 +302,8 @@ impl Game<'_> {
             return Ok(());
         }
         self.close_container();
+        // The inventory's 2x2 that waited behind a crafting table.
+        self.return_menu_items();
         if self.remote.is_none() {
             self.award_custom_stat("leave_game", 1);
         }

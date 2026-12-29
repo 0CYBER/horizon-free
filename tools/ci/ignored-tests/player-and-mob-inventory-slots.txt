@@ -1,0 +1,5 @@
+# /item reaches the player's cursor and 2x2 grid and a mob's own inventory, using prepared resources.
+horizon-client game::commands::items::carried_slot_tests::a_guests_cursor_and_grid_take_what_a_command_gives lib daily resources
+horizon-client game::commands::items::carried_slot_tests::a_mobs_inventory_slots_keep_their_places lib daily resources
+horizon-client game::commands::items::carried_slot_tests::a_mounts_menu_loses_neither_the_cursor_nor_a_grid lib daily resources
+horizon-client game::commands::items::carried_slot_tests::the_2x2_waits_behind_an_open_crafting_table lib daily resources

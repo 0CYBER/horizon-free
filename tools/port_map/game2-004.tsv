@@ -27,7 +27,7 @@ Piglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_t
 AbstractPiglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	check the dimension's piglins_zombify flag after updating activity
 AbstractPiglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	spawns the zombified piglin with nausea and removes the old one
 Piglin.readAdditionalSaveData	port	crates/horizon-client/src/mobs/piglin.rs::read_brain	baby and inventory are read in entity_nbt::mob_from_nbt; read_brain restores CannotHunt, the anger UUID and remaining anger and hunt TTLs
-Piglin.getSlot	missing		item commands stop at the open container: a piglin's own inventory slots (300 and up) are not addressable
+Piglin.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the eight slots villager::inventory_size gives it
 Piglin.defineSynchedData	skip:java		synched-data registration; Horizon keeps baby, crossbow and dancing state in Mob fields
 Piglin.createAttributes	skip:data		attribute defaults (health 16, speed 0.35, attack 5) live in data tables
 Piglin.checkPiglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	not spawning on a nether wart block

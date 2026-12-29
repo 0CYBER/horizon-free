@@ -13,6 +13,7 @@ use horizon_client::{
             set_slot_enchantments, stored_drop_chance,
         },
         piglin::{ADMIRE, eat, has_eaten_recently},
+        villager,
     },
 };
 use horizon_core::{geometry::Vec3, random::RandomSource};
@@ -88,11 +89,9 @@ pub fn piglin_can_replace<L: PiglinLevel + ?Sized>(
 }
 /// `SimpleContainer.canAddItem` on the piglin's eight slots.
 pub fn piglin_can_add<L: PiglinLevel + ?Sized>(l: &L, m: &Mob, stack: &ItemStack) -> bool {
-    m.extra.inventory.len() < 8
-        || m.extra
-            .inventory
-            .iter()
-            .any(|s| s.same_item_same_components(stack) && s.count < l.piglin_max_stack(&s.item))
+    let max = l.piglin_max_stack(&stack.item);
+    let slots = villager::inventory_size(Species::Piglin);
+    villager::container_can_add(&m.extra.inventory, stack, max, slots)
 }
 pub fn piglin_max_stack<L: PiglinLevel + ?Sized>(l: &L, item: &str) -> u32 {
     l.world_items().get(item).map_or(64, |i| i.max_stack)
@@ -166,28 +165,14 @@ pub fn piglin_equip<L: PiglinLevel + ?Sized>(l: &mut L, index: usize, stack: &It
 }
 /// `PiglinAi.putInInventory`: what does not fit is thrown at a random
 /// spot nearby.
-pub fn piglin_stash<L: PiglinLevel + ?Sized>(l: &mut L, index: usize, mut stack: ItemStack) {
+pub fn piglin_stash<L: PiglinLevel + ?Sized>(l: &mut L, index: usize, stack: ItemStack) {
     let max = l.piglin_max_stack(&stack.item);
     let p = l.parts();
     let m = &mut p.mobs[index];
-    for s in &mut m.extra.inventory {
-        if stack.count > 0 && s.same_item_same_components(&stack) && s.count < max {
-            let n = (max - s.count).min(stack.count);
-            s.count += n;
-            stack.count -= n;
-        }
-    }
-    while stack.count > 0 && m.extra.inventory.len() < 8 {
-        let n = stack.count.min(max);
-        m.extra.inventory.push(ItemStack {
-            count: n,
-            ..stack.clone()
-        });
-        stack.count -= n;
-    }
-    if stack.count == 0 {
+    let slots = villager::inventory_size(Species::Piglin);
+    let Some(stack) = villager::add_to_container(&mut m.extra.inventory, stack, max, slots) else {
         return;
-    }
+    };
     let r = &mut p.world.random;
     let to = [
         m.position.x + f64::from(r.next_float() * 8.0 - 4.0),

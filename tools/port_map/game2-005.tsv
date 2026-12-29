@@ -21,7 +21,7 @@ InventoryCarrier.pickUpItem	port	crates/horizon-gameplay/src/villagers.rs::villa
 AbstractVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	villager arm: type, then the baby group
 AbstractVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Offers; Villager inventory via villager::write_nbt, WanderingTrader inventory via extra.inventory, including empty
 AbstractVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Offers, Xp and LastRestock via read_villager; Villager inventory via villager::read_nbt, WanderingTrader inventory via the eight-slot carrier read; aggregation gap retained
-AbstractVillager.getSlot	missing		minor: commands cannot address a villager inventory slot (container.N); mob slot names cover weapon, armour and saddle only
+AbstractVillager.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the eight slots villager::inventory_size gives it
 AbstractVillager.addOffersFromItemListings	port	crates/horizon-client/src/merchant.rs::Trades::offers_from_set	the allow_duplicates path: a picked trade stays in the pool
 AbstractVillager.addOffersFromItemListingsWithoutDuplicates	port	crates/horizon-client/src/merchant.rs::Trades::offers_from_set	the no-duplicates path: a picked trade leaves the pool
 AbstractVillager.getRopeHoldPosition	skip:ui		lead rope drawing point only; the lead is drawn by leash_geometry in game.rs
@@ -114,7 +114,7 @@ Player.hasEnoughFoodToDoExhaustiveManoeuvres	inline	crates/horizon-client/src/sp
 Player.mayUseItemAt	port	crates/horizon-client/src/game/interface/game_mode.rs::Game::may_use_item_at	may_build, or the stack's can_place_on matches the block opposite the face; use_hand inlines the same test as may_use_on and can_place_on_in_adventure
 Player.isSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
 Player.decorateDisplayNameComponent	port	crates/horizon-client/src/game/administration/commands/mod.rs::player_display_name	click suggests /tell, hover shows the player entity, plus the insertion
-Player.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	gap: minor: numeric slots 499 (carried item) and 500-503 (crafting grid) are not addressed
+Player.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	id 499 is the cursor (Slot::Cursor) and 500-503 the inventory menu's 2x2 (Slot::Crafting), also under the horse names
 Player.extractParrotVariant	port	crates/horizon-client/src/game/mobs/shoulders.rs::shoulder_variants	the saved Variant of the shoulder parrot, clamped by Parrot.Variant.byId
 Player.convertParrotVariant	skip:java		Optional and OptionalInt conversion of the synched parrot variant; Horizon stores the id directly
 Player.getItemSwapScale	port	crates/horizon-client/src/attack_strength.rs::AttackStrength::swap_scale

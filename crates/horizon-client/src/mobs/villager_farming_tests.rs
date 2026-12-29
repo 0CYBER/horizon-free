@@ -289,6 +289,7 @@ fn farming_uses_the_first_tagged_block_item_and_consumes_one_seed() {
             assert_eq!(
                 inventory
                     .iter()
+                    .filter(|s| s.count > 0)
                     .map(|s| (&*s.item, s.count))
                     .collect::<Vec<_>>(),
                 vec![

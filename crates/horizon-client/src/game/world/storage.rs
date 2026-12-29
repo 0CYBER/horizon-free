@@ -99,8 +99,7 @@ impl Game<'_> {
                 return;
             }
             if &*name == "minecraft:crafting_table" {
-                self.craft_size = 3;
-                self.craft_table = Some(pos);
+                self.use_table_grid(pos);
             } else if &*name == "minecraft:lectern" {
                 // The book screen sets its own screen and capture.
                 self.open_lectern(pos, false);
