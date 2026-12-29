@@ -15,7 +15,10 @@ drawn, first frame in a world, the view filled).
 Every run gets fresh scratch folders (HORIZON_HOME, launcher and XDG dirs, the
 working directory where saves go); `--warm` keeps one scratch for all runs and
 starts once first, so the runs measured are later starts. `--keep FILE` writes
-the trace wrapped as a JSON array: Perfetto (ui.perfetto.dev) opens it.
+the last completed run's trace as a JSON array: Perfetto (ui.perfetto.dev) opens it.
+Runs that never reach the requested mark are excluded from the statistics, and
+their scratch folders are kept for diagnosis. A failed warm-up or no completed
+run exits 1; a partial set of completed runs is reported with a warning.
 """
 import argparse
 import json
@@ -137,31 +140,42 @@ def run_once(args, home, label):
         cmd += ["--server", args.server, "--render-distance", str(args.render_distance)]
     cmd += args.extra
     want = UNTIL[args.until]
-    log = open(home / f"game-{label}.log", "w")
-    proc = subprocess.Popen(cmd, cwd=home, env=env, stdout=log, stderr=subprocess.STDOUT)
-    deadline = time.monotonic() + args.timeout
-    marks = {}
+    log_path = home / f"game-{label}.log"
     rss = []
-    while time.monotonic() < deadline and proc.poll() is None:
-        _, marks = summarize(read_trace(trace))
-        if (sample := rss_mb(proc.pid)) is not None:
-            rss.append(sample)
-        if want in marks:
-            time.sleep(args.linger)
-            break
-        time.sleep(0.05)
-    if proc.poll() is None:
-        proc.send_signal(signal.SIGTERM)
+    completed = False
+    with log_path.open("w") as log:
+        proc = subprocess.Popen(cmd, cwd=home, env=env, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + args.timeout
         try:
-            proc.wait(15)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-    log.close()
+            while time.monotonic() < deadline:
+                # Read even if the child has exited, but only accept a mark
+                # observed before the deadline and before asking it to stop.
+                exited = proc.poll() is not None
+                _, marks = summarize(read_trace(trace))
+                if time.monotonic() >= deadline:
+                    break
+                if not exited and (sample := rss_mb(proc.pid)) is not None:
+                    rss.append(sample)
+                if want in marks:
+                    completed = True
+                    if not exited:
+                        time.sleep(args.linger)
+                    break
+                if exited:
+                    break
+                time.sleep(0.05)
+        finally:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    proc.wait(15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+    if not completed:
+        print(f"{label}: no {want} within {args.timeout} s (log: {log_path})", file=sys.stderr)
+        return None
     steps, marks = summarize(read_trace(trace))
-    if want not in marks:
-        print(f"{label}: no {want} within {args.timeout} s (log: {home / f'game-{label}.log'})",
-              file=sys.stderr)
     return steps, marks, trace, rss
 
 
@@ -190,8 +204,8 @@ def main():
     ap.add_argument("--timeout", type=float, default=180)
     ap.add_argument("--linger", type=float, default=0.3, help="seconds to keep running after the mark")
     ap.add_argument("--floor", type=float, default=5, help="hide steps shorter than this (ms)")
-    ap.add_argument("--keep", help="write the last run's trace here as a JSON array (Perfetto)")
-    ap.add_argument("--json", action="store_true", help="print the marks of every run as JSON")
+    ap.add_argument("--keep", help="write the last completed run's trace here as a JSON array (Perfetto)")
+    ap.add_argument("--json", action="store_true", help="print the marks of every completed run as JSON")
     ap.add_argument("--stats", action="store_true", help="print median/p95/total duration for every named startup step")
     ap.add_argument("extra", nargs="*", help="more game arguments (after --)")
     args = ap.parse_args()
@@ -200,13 +214,18 @@ def main():
     args.bin, args.resources = (str(pathlib.Path(p).resolve()) for p in (args.bin, args.resources))
 
     shared = pathlib.Path(tempfile.mkdtemp(prefix="horizon-startup-")) if args.warm else None
-    if shared:
-        run_once(args, shared, "warmup")
+    if shared and run_once(args, shared, "warmup") is None:
+        return 1
     results = []
     step_runs = []
+    had_failure = False
     for i in range(args.runs):
         home = shared or pathlib.Path(tempfile.mkdtemp(prefix="horizon-startup-"))
-        steps, marks, trace, rss = run_once(args, home, f"run{i + 1}")
+        got = run_once(args, home, f"run{i + 1}")
+        if got is None:
+            had_failure = True
+            continue
+        steps, marks, trace, rss = got
         step_runs.append(steps)
         results.append(marks)
         print(f"== run {i + 1} ({'later start' if shared else 'first start'}, {home})")
@@ -217,8 +236,11 @@ def main():
             pathlib.Path(args.keep).write_text(json.dumps(read_trace(trace)))
         if not shared:
             shutil.rmtree(home, ignore_errors=True)
-    if shared:
+    if shared and not had_failure:
         shutil.rmtree(shared, ignore_errors=True)
+    if len(results) != args.runs:
+        print(f"warning: completed {len(results)} of {args.runs} runs; reporting only completed samples",
+              file=sys.stderr)
     names = sorted({n for m in results for n in m}, key=lambda n: statistics.median(
         [m[n] for m in results if n in m]))
     print("== medians (ms since start)")
@@ -232,7 +254,8 @@ def main():
             print(f"{name:<40} {stats['n']:3} {stats['median_ms']:8.1f} {stats['p95_ms']:8.1f} {stats['total_ms']:8.1f}")
     if args.json:
         print(json.dumps(results))
+    return 0 if results else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
