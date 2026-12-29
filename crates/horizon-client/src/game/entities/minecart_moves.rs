@@ -3,9 +3,21 @@
 use super::Game;
 use super::minecarts::{CartKind, Minecart, RiderFall};
 use horizon_client::collisions::SceneCollisions;
-use horizon_core::geometry::Vec3;
+use horizon_client::entities::body_blocks::{BodyOnBlocks, BounceRules};
+use horizon_client::entity_rules::EntityRules;
+use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::entity_move::MovementRecord;
 impl Game<'_> {
+    /// A boat or a minecart at `position`, for what the block under it does to its speed.
+    pub(super) fn on_blocks(&self, position: Vec3, support: Option<BlockPos>) -> BodyOnBlocks<'_> {
+        BodyOnBlocks {
+            world: &self.world,
+            facts: self.res.facts(),
+            blocks: self.world_movement(),
+            position,
+            support,
+        }
+    }
     /// `AbstractMinecart.move`: the experimental movement rides on
     /// `NewMinecartBehavior.pushAndPickupEntities` after the move, and
     /// when that picks a rider up without pushing anything the remainder
@@ -175,16 +187,17 @@ impl Game<'_> {
             // collision. TNT carts use horizontalCollision to detonate.
             c.horizontal_collision =
                 (moved.x - delta.x).abs() >= 1.0e-5 || (moved.z - delta.z).abs() >= 1.0e-5;
-            if (moved.x - delta.x).abs() >= 1.0e-5 {
-                c.velocity.x = 0.0;
-            }
-            if (moved.z - delta.z).abs() >= 1.0e-5 {
-                c.velocity.z = 0.0;
-            }
             vertical = moved.y != delta.y;
-            if vertical {
-                c.velocity.y = 0.0;
-            }
+            let rules = BounceRules {
+                gravity: c.get_gravity(),
+                // AbstractMinecart.getAirDrag
+                air_drag: 0.95,
+                bounciness: 0.0,
+                living: false,
+            };
+            c.velocity = self
+                .on_blocks(c.position, c.support.supporting_block)
+                .restitute(rules, c.velocity, delta, moved);
         }
         Some((c.horizontal_collision, vertical))
     }

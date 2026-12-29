@@ -150,7 +150,7 @@ impl Game<'_> {
             .filter(|(i, _)| run[*i])
             .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let disks = location_disks(enchantments, worn, on_ground, riding);
-        let level = soul_speed_level(enchantments, wearer, run);
+        let level = soul_speed_level(enchantments, &wearer.stacks, run);
         for (effect, level) in disks {
             self.replace_disk(&effect, level, at, Who::Mob(wearer.id));
         }
@@ -163,16 +163,9 @@ impl Game<'_> {
         let wanted = !riding && !flying && (wearer.on_soul || (active && !on_ground));
         if wanted && !active {
             let modifiers = soul_speed_modifiers(&self.stations().enchantments, level);
-            let sum = |attribute: &str| {
-                modifiers
-                    .iter()
-                    .filter(|(a, _, _, op)| a == attribute && op == "add_value")
-                    .map(|(_, _, amount, _)| amount)
-                    .sum()
-            };
             state.soul_speed = level;
-            state.speed = sum("minecraft:movement_speed");
-            state.efficiency = sum("minecraft:movement_efficiency");
+            state.speed = added(&modifiers, "minecraft:movement_speed");
+            state.efficiency = added(&modifiers, "minecraft:movement_efficiency");
         } else if !wanted && active {
             self.stop_mob_soul_speed(state);
         }
@@ -192,6 +185,46 @@ impl Game<'_> {
         }
     }
 
+    /// Soul Speed's part of a stand's `runLocationChangedEffects`, for the slots in `run`: while
+    /// it is active, it adds to the stand's `movement_efficiency`, so soul sand does not slow it.
+    /// A `changed` slot first stops the effects of what it held. Nothing else of the enchantment
+    /// reaches a stand yet.
+    pub(super) fn stand_soul_speed(&mut self, index: usize, changed: [bool; 8], run: [bool; 8]) {
+        let a = &self.armor_stands[index];
+        let enchantments = &self.stations().enchantments;
+        let mut active = a.soul_speed.filter(|_| !changed[FEET]);
+        let level = soul_speed_level(enchantments, a.equipment.iter(), run);
+        if level > 0 {
+            let on = horizon_client::motion::block_support_at(
+                &self.world,
+                self.world_movement(),
+                a.position,
+                a.support.supporting_block,
+                horizon_world::movement_support::MOVEMENT_SUPPORT_OFFSET,
+            );
+            let facts = self.res.facts();
+            let name = &facts.get(self.world.block(on.x, on.y, on.z)).name;
+            let on_soul = world_items!(self)
+                .block_tags
+                .get("minecraft:soul_speed_blocks")
+                .is_some_and(|blocks| blocks.contains(&**name));
+            let wanted = a.vehicle.is_none()
+                && !a.fall_flying
+                && (on_soul || (active.is_some() && !a.on_ground));
+            active = wanted.then(|| {
+                active.unwrap_or_else(|| {
+                    added(
+                        &soul_speed_modifiers(enchantments, level),
+                        "minecraft:movement_efficiency",
+                    )
+                })
+            });
+        }
+        if active != a.soul_speed {
+            self.armor_stands[index].soul_speed = active;
+        }
+    }
+
     /// `EnchantmentAttributeEffect.onDeactivated`: Soul Speed's modifiers come off.
     fn stop_mob_soul_speed(&mut self, state: &mut LocationEffects) {
         state.soul_speed = 0;
@@ -203,7 +236,7 @@ impl Game<'_> {
     /// particle every fifth tick the mob walks on a soul speed block, and sometimes a
     /// sound. The sound's 35% chance draws from the level random every tick.
     fn mob_tick_effects(&mut self, wearer: &Wearer, index: usize) {
-        let level = soul_speed_level(&self.stations().enchantments, wearer, [true; 8]);
+        let level = soul_speed_level(&self.stations().enchantments, &wearer.stacks, [true; 8]);
         if level == 0 {
             return;
         }
@@ -261,18 +294,26 @@ fn worn_stacks(m: &horizon_client::mobs::Mob) -> [Option<ItemStack>; 8] {
     })
 }
 
+/// What Soul Speed's `add_value` modifiers add to `attribute`.
+fn added(modifiers: &[(String, String, f64, String)], attribute: &str) -> f64 {
+    (modifiers.iter())
+        .filter(|(a, _, _, op)| a == attribute && op == "add_value")
+        .map(|(_, _, amount, _)| amount)
+        .sum()
+}
+
 /// Soul Speed's level on the pieces in `run` that it works in (`Enchantment.matchingSlot`).
-fn soul_speed_level(
+fn soul_speed_level<'a>(
     enchantments: &horizon_client::enchant::Enchantments,
-    wearer: &Wearer,
+    stacks: impl IntoIterator<Item = &'a Option<ItemStack>>,
     run: [bool; 8],
 ) -> u32 {
     let Some(def) = enchantments.get(SOUL_SPEED) else {
         return 0;
     };
-    (0..8)
-        .filter(|&i| run[i] && slot_matches(&def.slots, SLOT_NAMES[i]))
-        .filter_map(|i| wearer.stacks[i].as_ref())
+    (stacks.into_iter().zip(SLOT_NAMES).zip(run))
+        .filter(|((_, slot), run)| *run && slot_matches(&def.slots, slot))
+        .filter_map(|((stack, _), _)| stack.as_ref())
         .map(|stack| stack.enchantment_level(SOUL_SPEED))
         .max()
         .unwrap_or(0)

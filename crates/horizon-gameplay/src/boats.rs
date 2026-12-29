@@ -103,7 +103,7 @@ pub struct Boat {
     /// and loaded (`fall_distance`).
     pub fall_distance: f64,
     /// `AbstractBoat.lastYd`: the vertical velocity `checkFallDamage` saw,
-    /// before the move's collisions zeroed it; `getWaterLevelAbove` scans with it.
+    /// after the move's collisions; `getWaterLevelAbove` scans with it.
     pub last_yd: f64,
     /// `Entity.stuckSpeedMultiplier`: set where the boat sits in powder snow
     /// (`PowderSnowBlock.entityInside`) or a cobweb (`WebBlock.entityInside`),

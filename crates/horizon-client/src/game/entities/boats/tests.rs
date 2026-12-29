@@ -5,13 +5,13 @@ fn boat() -> Boat {
     Boat::new(1, Arc::from("oak"), Vec3::ZERO, 0.0)
 }
 
-/// `AbstractBoat.getWaterLevelAbove` scans up to `ceil(maxY - lastYd)`,
-/// with the velocity `checkFallDamage` saved before the move's collisions
-/// zeroed it: a boat whose fall clips on the pool floor still finds the
-/// water's surface, not the air a row higher.
+/// `AbstractBoat.getWaterLevelAbove` scans up to `ceil(maxY - lastYd)`, with
+/// the velocity `checkFallDamage` saved from `applyEffectsFromBlocks`, after
+/// the move's collisions zeroed it: a boat whose fall clips on the pool floor
+/// scans its own row alone, and that is all water, so it answers `maxY + 1`.
 #[test]
 #[ignore = "daily"]
-fn a_boat_landing_on_a_pool_floor_scans_up_to_the_water_surface() {
+fn a_boat_landing_on_a_pool_floor_scans_only_its_own_row() {
     crate::game::native_entity_refs::tests::with_game(|game| {
         game.world.chunks.insert(
             (0, 0),
@@ -33,8 +33,7 @@ fn a_boat_landing_on_a_pool_floor_scans_up_to_the_water_surface() {
         let b = game.tick_boat(b, false);
         assert_eq!(b.position.y, 200.0, "the fall clips on the floor");
         assert_eq!(b.velocity.y, 0.0, "and the collision zeroes it");
-        // The source at y=201 has air above: 201 + 8/9.
-        assert_eq!(game.water_level_above(&b), 201.0 + 8.0 / 9.0);
+        assert_eq!(game.water_level_above(&b), 202.0);
     });
 }
 

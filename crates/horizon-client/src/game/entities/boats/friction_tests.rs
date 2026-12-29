@@ -72,7 +72,8 @@ fn ice_beside_bottom_slabs_keeps_vanilla_boat_speed() {
         boat.input = [false, false, true, false];
         let boat = game.tick_boat(boat, true);
         assert_eq!(boat.position, Vec3::new(10.5, 64.5, 5.3125));
-        assert_eq!(boat.velocity, Vec3::ZERO);
+        // `Entity.restituteMovementAfterCollisions`: the blocked speed times -0.0.
+        assert_eq!(boat.velocity, Vec3::new(0.0, 0.0, -0.0));
     });
 }
 

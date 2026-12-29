@@ -5,12 +5,16 @@ use super::*;
 
 impl Game<'_> {
     /// `applyEffectsFromBlocks` for a cart: a bubble column lifts or drags it
-    /// and resets the fall distance.
+    /// and resets the fall distance. First of all it steps on the block under it, so slime
+    /// drags it once for each call.
     pub(in crate::game) fn cart_block_effects(
         &self,
         c: &mut Minecart,
         movement: Option<(Vec3, Option<Vec3>)>,
     ) {
+        c.velocity = self
+            .on_blocks(c.position, c.support.supporting_block)
+            .slime_step(c.on_ground, c.velocity);
         if c.push_by_bubble_column(
             &self.world,
             self.pack.assets.registry,

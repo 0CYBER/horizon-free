@@ -2410,6 +2410,13 @@ impl Game<'_> {
                 );
             }
         }
+        // A newly worn stack runs none while it is broken.
+        let stand = &self.armor_stands[index];
+        let run: [bool; 8] = std::array::from_fn(|i| {
+            let broken = || (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s));
+            moved || landed || (changed[i] && !broken())
+        });
+        self.stand_soul_speed(index, changed, run);
         let stand = &self.armor_stands[index];
         let at = [stand.position.x, stand.position.y, stand.position.z];
         let who = Who::Mob(stand.id);
@@ -2418,10 +2425,7 @@ impl Game<'_> {
             .iter()
             .zip(horizon_client::entities::ArmorStand::SLOTS)
             .enumerate()
-            .filter(|(i, _)| moved || landed || changed[*i])
-            .filter(|(_, (stack, _))| {
-                moved || landed || !stack.as_ref().is_some_and(|stack| self.stack_broken(stack))
-            })
+            .filter(|(i, _)| run[*i])
             .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let disks = location_disks(
             &self.stations().enchantments,
