@@ -33,6 +33,7 @@ class RecordingsWorkflowTests(unittest.TestCase):
             ("resources", "A key pair for this run, its private half sealed"): {PASSPHRASE},
             ("play", "Unseal the resources"): {PASSPHRASE},
             ("publish", "Into the release of horizon-recordings"): {"secrets.RECORDINGS_TOKEN"},
+            ("publish", "The pull request that names them"): {"secrets.RECORDINGS_TOKEN"},
         })
         for job, body in self.workflow["jobs"].items():
             self.assertNotRegex(yaml.safe_dump({key: value for key, value in body.items() if key != "steps"}), SECRET, job)

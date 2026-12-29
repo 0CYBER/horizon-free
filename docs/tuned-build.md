@@ -107,8 +107,8 @@ take the entry out.
 
 `recordings.yml` makes new ones on main each Monday, or by hand (`gh workflow run recordings.yml`): it uploads both and opens
 the pull request that changes `recordings.json`. To make them for a commit off main, push it to a `dry-run/recordings-*`
-branch: they are then artifacts of that run only. It uses the secret `RECORDINGS_TOKEN`, a token that can write to the
-contents of horizon-recordings and nothing else.
+branch: they are then artifacts of that run only. It uses the secret `RECORDINGS_TOKEN`, a
+fine-grained token for horizon-recordings and horizon that can write contents and pull requests.
 
 To store one by hand, on each of the two systems:
 

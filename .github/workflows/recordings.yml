@@ -385,9 +385,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write       # the branch of the pull request
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -397,7 +394,7 @@ jobs:
           pattern: recording-*
           merge-multiple: true
           path: ${{ runner.temp }}/packed
-      # A token that can write to horizon-recordings and nothing else.
+      # A token that can write to horizon-recordings and to this repository.
       - name: Into the release of horizon-recordings
         env:
           GH_TOKEN: ${{ secrets.RECORDINGS_TOKEN }}
@@ -413,10 +410,10 @@ jobs:
               echo "::error::the release has another ${file##*/}"; exit 1
             fi
           done
-      # Opened with github.token, its checks start once a person closes and reopens it, as for Crowdin's.
+      # Not github.token: it may not open pull requests here, and one of its own would start no checks.
       - name: The pull request that names them
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RECORDINGS_TOKEN }}
         run: |
           set -euo pipefail
           jq -S -s add tools/ci/recordings.json "$RUNNER_TEMP"/packed/*.json > "$RUNNER_TEMP/recordings.json"
