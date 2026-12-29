@@ -3578,6 +3578,12 @@ fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 impl Renderer {
+    /// The resolved swapchain route, or `None` when it cannot be queried.
+    pub fn swapchain_route(&self) -> Option<&'static str> {
+        self.surface.as_ref()?;
+        device::swapchain_route(&self.instance, self.info.backend)
+    }
+
     /// Uploads one generation of prepared geometry. A failed upload leaves the previous
     /// generation in place.
     pub fn install_prepared_models(
@@ -14504,7 +14510,7 @@ impl Renderer {
             self.pre_present();
             if first_frame {
                 startup_step(format_args!("presenting the first frame"));
-                device::log_presenting(&self.info, self.config.present_mode);
+                device::log_presenting(&self.instance, &self.info, self.config.present_mode);
             }
             self.queue.present(surface_frame);
             if self.hdr.is_some()

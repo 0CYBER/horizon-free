@@ -263,6 +263,20 @@ pub fn instance_raw_handle(instance: &wgpu::Instance) -> Option<u64> {
     Some(hal.shared_instance().raw_instance().handle().as_raw())
 }
 
+/// Returns the swapchain kind resolved for a Vulkan instance, or `None` for another backend.
+#[cfg(not(target_vendor = "apple"))]
+pub fn instance_swapchain_kind(instance: &wgpu::Instance) -> Option<wgpu::VulkanSwapchainKind> {
+    use wgpu::hal::api::Vulkan;
+    // Safety: read-only access to the `wgpu_hal::vulkan::Instance` owned by `instance`.
+    let hal = unsafe { instance.as_hal::<Vulkan>() }?;
+    Some(hal.swapchain_kind())
+}
+
+#[cfg(target_vendor = "apple")]
+pub fn instance_swapchain_kind(_instance: &wgpu::Instance) -> Option<wgpu::VulkanSwapchainKind> {
+    None
+}
+
 #[cfg(target_vendor = "apple")]
 pub fn instance_raw_handle(_instance: &wgpu::Instance) -> Option<u64> {
     None

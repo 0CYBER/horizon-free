@@ -277,6 +277,11 @@ impl super::Instance {
         &self.shared
     }
 
+    /// The swapchain kind resolved for surfaces created by this instance.
+    pub fn swapchain_kind(&self) -> wgt::VulkanSwapchainKind {
+        self.shared.swapchain_kind
+    }
+
     fn enumerate_instance_extension_properties(
         entry: &ash::Entry,
         layer_name: Option<&CStr>,

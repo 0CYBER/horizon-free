@@ -216,26 +216,35 @@ fn api_choice(setting: GraphicsApi, env: Option<GraphicsApi>, wgpu_backend: bool
         None => format!("Graphics API: {}", setting.label()),
     }
 }
-/// The swapchain's route to the window: Vulkan's own or DXGI, which wgpu-hal warns about and
-/// leaves for Vulkan's where it can't have it.
-fn swapchain_route(backend: wgpu::Backend) -> &'static str {
+/// The resolved swapchain route to the window.
+pub(super) fn swapchain_route(
+    instance: &wgpu::Instance,
+    backend: wgpu::Backend,
+) -> Option<&'static str> {
+    let kind = if backend == wgpu::Backend::Vulkan {
+        horizon_hdr::vulkan_interop::instance_swapchain_kind(instance)?
+    } else {
+        wgpu::VulkanSwapchainKind::Native
+    };
+    Some(swapchain_route_for(backend, kind))
+}
+fn swapchain_route_for(backend: wgpu::Backend, kind: wgpu::VulkanSwapchainKind) -> &'static str {
     match backend {
         wgpu::Backend::Dx12 => "DXGI",
-        wgpu::Backend::Vulkan => {
-            let opt_in = std::env::var("HORIZON_VULKAN_DXGI_SWAPCHAIN").as_deref() == Ok("1");
-            match vulkan_swapchain_kind(wgpu::Backends::VULKAN, opt_in).with_env() {
-                wgpu::VulkanSwapchainKind::Native => "native",
-                _ => "DXGI",
-            }
-        }
+        wgpu::Backend::Vulkan if kind != wgpu::VulkanSwapchainKind::Native => "DXGI",
         _ => "native",
     }
 }
 /// One line for a bug report, at a device's first frame: what draws the window and who chose
 /// it, with the driver and how frames reach the screen.
-pub(super) fn log_presenting(info: &wgpu::AdapterInfo, mode: wgpu::PresentMode) {
+pub(super) fn log_presenting(
+    instance: &wgpu::Instance,
+    info: &wgpu::AdapterInfo,
+    mode: wgpu::PresentMode,
+) {
     let choice = CHOICE.lock().unwrap_or_else(|e| e.into_inner());
-    let line = presenting_line(info, &choice, swapchain_route(info.backend), mode);
+    let route = swapchain_route(instance, info.backend).unwrap_or("unknown");
+    let line = presenting_line(info, &choice, route, mode);
     log::info!("Horizon renderer: {line}");
 }
 fn presenting_line(
@@ -1119,8 +1128,27 @@ pub fn gpu_diag_json() -> String {
 mod tests {
     use super::{
         AdapterChoice, AdapterFailure, api_choice, gives_way, gpu_diag_json, pick_adapter,
-        presenting_line, skip_vulkan_for_old_nvidia,
+        presenting_line, skip_vulkan_for_old_nvidia, swapchain_route_for,
     };
+
+    #[test]
+    fn swapchain_route_uses_the_resolved_kind() {
+        assert_eq!(
+            swapchain_route_for(
+                wgpu::Backend::Vulkan,
+                wgpu::VulkanSwapchainKind::DxgiFromHwnd
+            ),
+            "DXGI"
+        );
+        assert_eq!(
+            swapchain_route_for(wgpu::Backend::Vulkan, wgpu::VulkanSwapchainKind::Native),
+            "native"
+        );
+        assert_eq!(
+            swapchain_route_for(wgpu::Backend::Dx12, wgpu::VulkanSwapchainKind::Native),
+            "DXGI"
+        );
+    }
 
     #[test]
     fn the_first_frame_line_names_the_backend_and_who_chose_it() {

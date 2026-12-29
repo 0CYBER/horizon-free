@@ -541,12 +541,12 @@ impl Game<'_> {
                 d.fact(Group::SystemSpecs, "Window", window);
             }
             if cfg!(windows) {
-                let dxgi = info.backend == wgpu::Backend::Dx12;
-                d.fact(
-                    Group::SystemSpecs,
-                    "DXGI",
-                    Fact::default().value(if dxgi { "On" } else { "Off" }),
-                );
+                let dxgi = match r.swapchain_route() {
+                    Some("DXGI") => "On",
+                    Some(_) => "Off",
+                    None => "Unknown",
+                };
+                d.fact(Group::SystemSpecs, "DXGI", Fact::default().value(dxgi));
             }
             // Horizon's own: Dynamic Resolution's scale, which moves on its own.
             if self.settings.horizon.dynamic_resolution {
