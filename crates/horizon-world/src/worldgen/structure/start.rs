@@ -392,10 +392,13 @@ pub struct StructureRegistry {
 fn warn_unprovided(what: &str, name: &str, kind: &str, ty: &str) {
     static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let line = format!("{what} {name} won't generate: nothing provides its {kind} {ty}");
-    let mut warned = WARNED.lock().unwrap();
-    if !warned.contains(&line) {
+    // Record the warning and release the lock before a logger can re-enter or panic.
+    let first = WARNED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(line.clone());
+    if first {
         log::warn!("Horizon: {line}");
-        warned.insert(line);
     }
 }
 impl StructureRegistry {
@@ -2431,6 +2434,23 @@ mod tests {
                  nothing provides its placement type t:nowhere",
             ]
         );
+    }
+
+    #[test]
+    fn registry_builds_resume_after_a_logger_panics() {
+        let build = |name| registry(&[(name, json!({"type": "t:missing", "biomes": []}))], &[]);
+        crate::test_log::capture();
+        // Hold the capture buffer borrowed so the logger panics when it tries to append.
+        let first =
+            std::panic::catch_unwind(|| crate::test_log::with_records(|_| build("t:interrupted")));
+        assert!(first.is_err());
+
+        build("t:interrupted");
+        build("t:later");
+        crate::test_log::with_records(|records| {
+            assert_eq!(records.len(), 1);
+            assert!(records[0].1.contains("t:later"));
+        });
     }
 
     fn try_registry(placement: Value) -> Result<StructureRegistry, DecodeError> {
