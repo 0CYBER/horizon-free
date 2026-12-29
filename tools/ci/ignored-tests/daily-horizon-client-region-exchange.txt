@@ -1,0 +1,5 @@
+horizon-client game::levels::exchange::tests::identical_chests_and_both_tick_queues_move_once_between_parked_levels lib daily resources
+horizon-client game::levels::exchange::tests::passenger_groups_move_together_with_stable_identity_and_items_travel_back lib daily resources
+horizon-client game::levels::exchange::tests::refused_exchanges_preserve_occupied_and_unavailable_regions lib daily resources
+horizon-client game::levels::exchange::tests::items_needing_a_third_record_wait_and_persist_only_at_the_destination lib daily resources
+horizon-client game::levels::exchange::tests::a_transferred_pig_cannot_resume_a_deferred_search_in_its_new_level lib daily resources

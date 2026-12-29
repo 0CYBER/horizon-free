@@ -22,48 +22,47 @@ impl BlockEntities {
     /// drops. False when there is none, or it is out for its own tick.
     /// Both are kept by stored position ([`Self::stored`]), where the moving piston's ticker is.
     pub fn carry(&mut self, from: Pos, to: Pos) -> bool {
-        let (from, to) = (self.stored(from), self.stored(to));
-        if !self.map.contains_key(&from) {
+        let Some(payload) = self.take_for_transfer(from) else {
             return false;
-        }
+        };
+        self.hold_carried(to, payload);
+        true
+    }
+    /// Detach one holder without spilling its contents. A piston and an
+    /// exchange between loaded levels use the same ownership transition.
+    pub fn take_for_transfer(&mut self, from: Pos) -> Option<Carried> {
+        let from = self.stored(from);
+        self.map.get(&from)?;
         let attachments = self.attachments.remove(&from);
         if attachments.is_some()
             && let Some(observer) = &self.attachment_observer
         {
             observer.unload(identity(from, &self.generations));
         }
-        let Some(entity) = self.remove(&from) else {
-            return false;
-        };
-        self.carried.insert(
-            to,
-            Carried {
-                entity,
-                position_data: Default::default(),
-                attachments,
-            },
-        );
-        true
+        Some(Carried {
+            entity: self.remove(&from)?,
+            position_data: Default::default(),
+            attachments,
+        })
     }
     /// Installs the block entity carried to `at` there as a new holder: a new
     /// ticker slot at the end of the list, and its attachments bound again.
     /// False when none was carried there.
     pub fn land(&mut self, at: Pos) -> bool {
         let at = self.stored(at);
-        let Some(Carried {
-            entity,
-            attachments,
-            ..
-        }) = self.carried.remove(&at)
-        else {
+        let Some(payload) = self.carried.remove(&at) else {
             return false;
         };
+        self.install_transfer(at, payload);
+        true
+    }
+    /// Install a detached holder with fresh position identity and ticker.
+    pub fn install_transfer(&mut self, at: Pos, payload: Carried) {
         self.remove(&at);
-        self.insert(at, entity);
-        if let Some(attachments) = attachments {
+        self.insert(at, payload.entity);
+        if let Some(attachments) = payload.attachments {
             self.restore_attachments(at, attachments);
         }
-        true
     }
     /// The block entity carried to `at`, for its moving piston's save.
     pub fn carried(&self, at: &Pos) -> Option<&Carried> {

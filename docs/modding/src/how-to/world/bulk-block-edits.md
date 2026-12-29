@@ -16,6 +16,64 @@ NBT is not representable. At most 65,536 filters are allowed. Unloaded chunks an
 out-of-height portions of runs are skipped. Edits preserve strict block-entity behavior,
 notify no neighbors and send whole changed chunks.
 
+## Exchange two loaded regions
+
+A server mod can exchange two equal boxes in **different** levels from `server_tick`
+or a global `scheduled_task` from `host.schedule_task`. Both calls below work when either or both levels are parked.
+They never open a level, request a chunk or activate a parked level.
+
+```rust
+use mod_api::{LevelRef, RegionExchangeError, ServerHost};
+
+fn deposit(
+    host: &mut dyn ServerHost,
+    here: LevelRef,
+    storage: LevelRef,
+) -> Result<(), RegionExchangeError> {
+    let source = [10, 70, 10];
+    let slot = [32, 32, 32];
+    let size = [4, 6, 4];
+    // This mod requires a vacant slot. The exchange itself allows travellers
+    // on either side and checks both boxes again before moving anything.
+    if storage.region_occupied(host, slot, size)? {
+        return Err(RegionExchangeError::Occupied);
+    }
+    here.exchange_region(host, source, storage, slot, size)
+}
+```
+
+Each origin is included and `origin + size` is excluded. The query checks physical
+overlap, including spectators and unsupported occupants. Only `Ok(false)` means empty.
+The answer reserves nothing. An exchange checks both levels in the same server call,
+outside any mod transaction. `Err` leaves both regions as they were. A missing column,
+unresolved entity load or unregistered tick queue can be retried after it loads.
+Wait for a later tick on `Busy`. Reacquire stale handles with `host.level`.
+
+The move includes the block states, supported block entities and their inventories,
+pending block and fluid ticks, and eligible entities in both directions. Each tick
+keeps its deadline on the shared game clock, its priority and its order among the
+moved ticks. Suppressed ticks remain deferred. The exchange issues no neighbour
+updates, placements or drops. It preserves live entity IDs and passenger links.
+Block entities have new holder identities at their destinations. Look them up again.
+
+- Each box can contain at most 32,768 blocks, span 64 chunk columns and move 1,024
+  block entities and 128 entities. The server also bounds work inspecting nearby
+  entities, saved data and pending ticks. A crowded level can return `BudgetExceeded`
+  even for a small box.
+- Eligible travellers include loose items, ordinary boats without chests and healthy
+  pigs, cows, sheep and chickens. Every passenger and vehicle must fit completely.
+  Players, leads, open containers, moving pistons and unsupported occupants prevent
+  the move. A mod listening for dimension travel also prevents moving entities,
+  since a veto callback can change the very group under inspection. Inventory blocks such as chests must have a live holder and both halves
+  of a double chest must be included. Unsupported block entities refuse the exchange.
+- Levels with aliased chunks, parallel region ownership or active inventory provenance
+  tracking cannot exchange regions. A pending save, level closure or an in-flight
+  tick pass can also prevent the move.
+
+Success changes the live server and marks both regions for saving. The server saves
+levels separately. Keep a recovery journal if you need to survive a crash between
+writes to different files.
+
 ## Read column palettes
 
 `ColumnBlocks.palette` also contains complete `BlockState` values. States of the

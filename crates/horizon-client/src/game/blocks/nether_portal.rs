@@ -515,6 +515,12 @@ fn portal_rect_fits_i32(pos: BlockPos) -> bool {
         && pos.z.checked_sub(21).is_some()
 }
 
+impl Portals {
+    pub(super) fn exchange_pending(&self) -> bool {
+        !self.arrivals.is_empty() || !self.carrying.is_empty() || !self.boat_end_contacts.is_empty()
+    }
+}
+
 impl Game<'_> {
     /// Open level `dim` (in place or parked), without opening or reading from save.
     pub(super) fn portal_side(&self, dim: Dim) -> Option<PortalSide<'_>> {

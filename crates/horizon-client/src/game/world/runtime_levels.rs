@@ -88,6 +88,20 @@ impl Default for RuntimeTable {
 }
 
 impl RuntimeTable {
+    /// A queued close, delete or rebuild must not inherit one side of an exchange.
+    pub(in crate::game) fn changing(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.state != State::Open)
+            || self.queue.iter().any(|request| match request {
+                Request::Open(level)
+                | Request::Unload(level)
+                | Request::Delete(_, level)
+                | Request::UnloadWorld(_, level) => level == id,
+                Request::Reset(..) => Dim::is_vanilla(id),
+            })
+    }
+
     /// Forget every level, at the end of a world open. The cap and the generations stay.
     pub(in crate::game) fn clear(&mut self) {
         self.entries.clear();

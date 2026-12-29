@@ -23,6 +23,19 @@ pub trait LevelsHost {
 #[horizon_mod_api_macros::host_area]
 pub trait LevelsBackend {
     /// Side: server.
+    /// Whether a resident entity or player intersects the box from `origin` (inclusive)
+    /// to `origin + size` (exclusive) in this level, in place or parked. Includes spectators.
+    /// Call from `server_tick` or a global `scheduled_task`. Loads nothing. An incomplete view
+    /// returns an error, never a false empty answer. Uses the same bounds and work limits
+    /// as [`LevelRef::exchange_region`]. The answer reserves nothing.
+    #[access(WorldOnly)]
+    fn level_region_occupied(
+        &self,
+        level: LevelRef,
+        origin: [i32; 3],
+        size: [i32; 3],
+    ) -> Result<bool, RegionExchangeError>;
+    /// Side: server.
     /// Whether any watered-area ticket covers this block. Minimum bounds are inclusive and
     /// maximum bounds exclusive on all three axes. Reads active and parked levels, loads no
     /// chunks, and calls no mod predicates. False on clients or for a stale/unavailable level.
@@ -1168,6 +1181,29 @@ pub trait LevelsBackend {
 #[doc(hidden)]
 #[horizon_mod_api_macros::host_area]
 pub trait LevelsBackendMut {
+    /// Side: server.
+    /// Exchange two boxes of `size` blocks, from `origin` here and `destination` in
+    /// another loaded level. Each origin is the lowest included corner. Call directly
+    /// from `server_tick` or a global `scheduled_task`, outside a transaction. Either level may
+    /// be parked. Both boxes must be resident and fit in 32,768 blocks and 64 columns
+    /// of chunks each. A busy or oversized scan refuses the entire exchange.
+    ///
+    /// Moves block states, supported block entities with their inventories, pending
+    /// block and fluid ticks with their deadlines, priorities and relative order, and
+    /// supported occupants with their relative positions and passenger links.
+    /// Players, split groups, open containers and unsupported state refuse the exchange.
+    /// No drops, placement callbacks or neighbour updates. Each error leaves both
+    /// regions unchanged. Success changes live server state immediately. Disk saves
+    /// still write levels separately, so a crash between saves needs external recovery.
+    #[access(WorldOnly)]
+    fn level_exchange_region(
+        &mut self,
+        level: LevelRef,
+        origin: [i32; 3],
+        other: LevelRef,
+        destination: [i32; 3],
+        size: [i32; 3],
+    ) -> Result<(), RegionExchangeError>;
     /// Side: server.
     /// Mark the half-open box `min <= pos < max` as watered (`FarmlandWaterManager.addAABBTicket`).
     /// For 5x1x5 farmland starting at [0, 64, 0], use min [0, 64, 0], max [5, 65, 5].

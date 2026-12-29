@@ -445,6 +445,12 @@ pub struct LevelTicks {
     pass_peak: usize,
 }
 impl LevelTicks {
+    /// Whether a pass owns ticks outside the chunk queues. A move of
+    /// queued work must wait until the pass finishes or stops.
+    pub fn is_collecting(&self) -> bool {
+        self.collecting
+    }
+
     pub fn add_chunk(&mut self, pos: ChunkPos, ticks: ChunkTicks) -> Result<(), TickError> {
         let key = pos.pack();
         if self.chunks.contains_key(&key) {

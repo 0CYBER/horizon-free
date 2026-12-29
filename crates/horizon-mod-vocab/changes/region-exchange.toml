@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::region_occupied", "handle:LevelRef::exchange_region", "type:RegionExchangeError"]
+why = "Server mods can inspect occupants in loaded levels, including parked levels, and exchange two bounded regions with their supported occupants, block entities and pending block and fluid ticks."
+migrate = "Additive. Call from server_tick or a global scheduled_task and handle refusals before consuming resources. A successful exchange changes live state. Normal world saves still write levels separately."

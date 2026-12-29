@@ -118,6 +118,16 @@ impl Navigation {
     pub fn stop(&mut self) {
         self.path = None;
     }
+    /// Discard level-local pathfinding work while keeping the mob's navigation
+    /// settings. Ordinary `stop` keeps the last search for `recomputePath`.
+    pub fn reset_for_level_change(&mut self) {
+        self.stop();
+        self.delayed_recompute = false;
+        self.target_pos = None;
+        self.climb_to = None;
+        self.time_last_recompute = 0;
+        self.reset_stuck_timeout();
+    }
     /// A mob whose AI step a mod paused (`mobs::ai_pause`) keeps its path,
     /// and `doStuckDetection`'s timeout clock does not count the pause: on
     /// resume it adds one tick, not the paused game time.

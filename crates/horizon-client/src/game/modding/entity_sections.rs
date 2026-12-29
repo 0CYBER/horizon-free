@@ -103,6 +103,19 @@ pub(super) struct EntitySections {
 }
 
 impl EntitySections {
+    pub(super) fn transferred(
+        &mut self,
+        epoch: WorldEpoch,
+        level: DimensionKey,
+        id: u32,
+        at: [f64; 3],
+    ) {
+        if mod_api::__private::listened(mod_api::HookId::EntityEnteringSection) {
+            self.forget(id);
+            self.placed(Scope { epoch, level }, id, at);
+        }
+    }
+
     /// The table for `scope`'s world: another world's entries are dropped.
     fn table(&mut self, scope: Scope) -> &mut HashMap<u32, (DimensionKey, [i32; 3])> {
         if self.epoch != Some(scope.epoch) {

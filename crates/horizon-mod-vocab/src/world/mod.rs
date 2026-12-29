@@ -36,6 +36,7 @@ pub(crate) mod placement_modifier_type;
 pub(crate) mod profiling;
 pub(crate) mod random;
 pub(crate) mod regen_refusal;
+pub(crate) mod region_exchange;
 pub(crate) mod structure_refusal;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
