@@ -1,0 +1,1 @@
+horizon-client game::damage_resistant_tests::one_kept_fire_answer_serves_only_stacks_that_resist_as_their_item_does lib daily resources

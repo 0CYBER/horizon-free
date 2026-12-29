@@ -275,3 +275,35 @@ fn damage_command_uses_effective_item_resistance() {
         }
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn one_kept_fire_answer_serves_only_stacks_that_resist_as_their_item_does() {
+    with_game(|game| {
+        let noted = |id: &str| {
+            let mut stack = stack(id);
+            stack.data_mut().set_other(
+                "minecraft:custom_data",
+                Some(horizon_core::nbt::Tag::Compound(Default::default())),
+            );
+            stack
+        };
+        let resistant = stack(r##"stone[damage_resistant={types:"#minecraft:is_fire"}]"##);
+        // One cache over the run, as a tick's pass over the items has.
+        let mut cache = None;
+        for (stack, hurt) in [
+            (noted("stone"), true),
+            (resistant, false),
+            (noted("stone"), true),
+            (noted("netherite_sword"), false),
+            (stack("netherite_sword[!damage_resistant]"), true),
+            (stack("netherite_sword"), false),
+        ] {
+            assert_eq!(
+                game.item_hurt_by_in_fire(&stack, &mut cache),
+                hurt,
+                "{stack:?}"
+            );
+        }
+    });
+}
