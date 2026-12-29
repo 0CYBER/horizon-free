@@ -188,8 +188,9 @@ What a mod can run in a mob's turn: the hooks of its tick, `native_living_change
 `native_living_death_message`, `native_living_incoming_damage`, `native_living_damage_pre` and
 `native_living_knockback`; the hooks of its move, `native_trample` (farmland it falls on),
 `native_block_step_on` (a content mod's block it touches), and the block parts it asks there,
-`native_fall_on`, `native_bounce_on` and `native_entity_inside` (the block it lands on, the one it
-bounces off, and the ones its sweep crosses); the physics of that move,
+`native_fall_on`, `native_bounce_on`, `native_step_on` and `native_entity_inside` (the block it
+lands on, the one it bounces off, the one underfoot, and the ones its sweep crosses).
+Movement also uses
 `native_friction`, `native_block_speed_factor`, `native_block_jump_factor`, `native_is_ladder`,
 `native_makes_open_trapdoor_above_climbable`, `native_living_speed`, `native_living_jump_power`,
 `native_living_flying_speed`, `native_fluid_flow` and `native_sound_type` (the surface under it,

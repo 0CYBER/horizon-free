@@ -142,6 +142,34 @@ its original landed state. That guard runs once, so a first write can change the
 without suppressing the next write. SetBlock notifies neighbors and clients; DestroyBlock
 preserves the requested resource-drop flag.
 
+## Stepping on a block
+
+`BlockPart::step_on(&self, event: &mut StepOnEvent<'_>)` runs for the block supporting a
+grounded player, mob or dropped item, before `entity_inside`. A block merely crossed by the
+body does not receive a step. `event.entity` is the stepping entity’s `EntityRef`, scoped to
+the current world. Read its motion and posture directly from the original `event.body`
+snapshot while the simulation owns the entity. No host is borrowed. `event.client_side`
+is true during client prediction and server replay of the same movement.
+
+```rust,ignore
+fn step_on(&self, event: &mut mod_api::StepOnEvent<'_>) {
+    event.velocity[0] *= 0.5;
+    event.velocity[2] *= 0.5;
+    *event.stuck = [0.5, 0.25, 0.5];
+    event.damage = 1.0;
+}
+```
+
+Register on both sides and make the same movement edits on each. Parts see accepted
+velocity and stuck edits in registration order. Stuck scales the next move. Use all zeros
+to clear it. A step does not reset fall distance or change the completed landing. Damage
+starts at zero for each part. Only the server applies it, as one generic hit for the sum
+of accepted requests. A negative multiplier or damage, non-finite result, refused reply
+or panic discards that part's edits without undoing earlier edits or skipping later parts.
+
+The separate `Hooks::block_step_on` notification still runs only on the server, only for
+mod blocks, whether or not a part is attached.
+
 ## Swept entity reads
 
 In `BlockPart::entity_inside`, call `host.swept_entity()` to get the entity currently crossing

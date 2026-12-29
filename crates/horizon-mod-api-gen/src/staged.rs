@@ -44,6 +44,7 @@ const MOB_TURN: &[&str] = &[
     // it lands on, the one it bounces off, and the ones its sweep crosses.
     "trample",
     "block_step_on",
+    "step_on",
     "fall_on",
     "bounce_on",
     "entity_inside",

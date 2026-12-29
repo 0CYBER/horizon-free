@@ -109,19 +109,15 @@ type MobScan = fn(&mut Mob, &MobWorld, &mut DamageLevel<'_>, &mut Vec<MobEvent>)
 
 /// The contact scans of one mob tick, in `LivingEntity.tick`'s order (fire is
 /// read twice: in `baseTick` and again after a move).
-const MOB_SCANS: [(&str, MobScan); 7] = [
+const MOB_SCANS: [(&str, MobScan); 6] = [
     ("fire x2", |m, w, _, _| {
         u64::from(fire(w, m.bounds()) > 0.0) + u64::from(fire(w, m.bounds()) > 0.0)
-    }),
-    ("bubble", |m, w, _, events| {
-        m.apply_effects_from_blocks(w, events);
-        0
     }),
     ("lava", |m, w, _, _| {
         u64::from(touches_lava(m, w, near(w, m.bounds())))
     }),
     ("cauldron", |m, w, _, _| cauldron(w, m.bounds()) as u64),
-    ("walk", |m, w, level, events| {
+    ("bubble + walk", |m, w, level, events| {
         effects_from_blocks(m, w, level, events);
         0
     }),

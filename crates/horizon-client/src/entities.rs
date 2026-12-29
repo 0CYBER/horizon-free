@@ -852,31 +852,27 @@ impl ItemEntity {
                 self.velocity.y *= -0.5;
             }
         }
-        if !no_physics {
-            // Entity.applyEffectsFromBlocks: stepOn, then checkInsideBlocks.
-            // The block sweep itself runs at the batch that ticks the item
-            // (Game::sweep_item_inside), where the level host for a part's
-            // contact is: the item's own tick sees the world read-only.
-            if self.on_ground {
-                let p = body_on_pos(
-                    world,
-                    facts,
-                    blocks,
-                    self.position,
-                    self.support.supporting_block,
-                    0.2,
-                );
-                let state = world.block(p.x, p.y, p.z);
-                crate::block_contact::step_on(
-                    &facts.get(state).name,
-                    crate::block_contact::Contact {
-                        entity: self.id as i32,
-                        kind: "minecraft:item",
-                        state,
-                        position: p,
-                    },
-                );
-            }
+        // Keep the original mod-block notification at settle, after vertical
+        // contact can consume the stack. Step parts ran before the inside walk.
+        if !no_physics && self.on_ground {
+            let position = body_on_pos(
+                world,
+                facts,
+                blocks,
+                self.position,
+                self.support.supporting_block,
+                0.2,
+            );
+            let state = world.block(position.x, position.y, position.z);
+            crate::block_contact::step_on(
+                &facts.get(state).name,
+                crate::block_contact::Contact {
+                    entity: self.id as i32,
+                    kind: "minecraft:item",
+                    state,
+                    position,
+                },
+            );
         }
         if self.velocity.subtract(step.old_velocity).length_squared() > 0.01 {
             self.needs_sync = true;

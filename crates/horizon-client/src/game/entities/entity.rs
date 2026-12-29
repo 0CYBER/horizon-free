@@ -639,6 +639,18 @@ fn shot_alive(shot: &Projectile) -> bool {
     shot.arrow.as_ref().is_none_or(|a| !a.removed)
 }
 
+fn item_contact_body(item: &ItemEntity) -> mod_api::SweptEntity {
+    mod_api::SweptEntity::new(
+        item.position,
+        item.previous,
+        item.velocity,
+        false,
+        false,
+        item.fall_distance,
+        false,
+    )
+}
+
 /// The item's view of the shared inside walk: its box, its life, the batch's
 /// blocks, and the part's contact, fired mid-walk over a lent level. An item
 /// has no per-block vanilla arms of its own in the walk: its fire, lava and
@@ -709,17 +721,7 @@ impl horizon_client::block_contact::InsideWalk for ItemInside<'_, '_> {
             },
             precise,
             effects,
-            || {
-                mod_api::SweptEntity::new(
-                    item.position,
-                    item.previous,
-                    item.velocity,
-                    false,
-                    false,
-                    item.fall_distance,
-                    false,
-                )
-            },
+            || item_contact_body(item),
         );
         Ok(())
     }
@@ -1130,6 +1132,65 @@ impl Game<'_> {
         horizon_client::block_contact::inside_written(contact.state, contact.position, writes);
     }
 
+    /// `Block.stepOn` before `checkInsideBlocks`. The batch has lifted the item's
+    /// row, so use the moving body directly, just as the inside walk does.
+    /// Returns true if the step destroyed the item.
+    fn item_step_parts(&mut self, item: &mut ItemEntity, client: bool) -> bool {
+        use horizon_client::block_contact::{Contact, in_client_level, step_parts};
+        let position = horizon_client::entities::body_on_pos(
+            &self.world,
+            self.res.facts(),
+            Some(self.world_movement()),
+            item.position,
+            item.support.supporting_block,
+            0.2,
+        );
+        let state = self.world.block(position.x, position.y, position.z);
+        let contact = Contact {
+            entity: item.id as i32,
+            kind: "minecraft:item",
+            state,
+            position,
+        };
+        let parts = || {
+            step_parts(&self.loop_context, contact, || {
+                (item_contact_body(item), item.stuck)
+            })
+        };
+        let step = if client {
+            in_client_level(self.dim.id(), parts)
+        } else {
+            parts()
+        };
+        let Some(step) = step else { return false };
+        item.velocity = step.velocity;
+        item.stuck = step.stuck;
+        if step.damage > 0.0 {
+            use horizon_client::health::{HurtSource, Hurting};
+            let source = HurtSource {
+                damage_type: "minecraft:generic",
+                causing: 0,
+                direct: 0,
+                position: None,
+            };
+            let vanilla = self.saved_refuses_damage(item.id, source.damage_type, false);
+            if crate::game::entity::damage_level_of!(self).invulnerability_check(
+                Hurting::Entity(contact.entity, contact.kind, source),
+                vanilla,
+            ) || self.stack_can_be_hurt_by(&item.stack, source.damage_type) == Some(false)
+            {
+                return false;
+            }
+            // ItemEntity.hurtServer subtracts in float, then truncates. The
+            // owning batch spills a destroyed stack before removing the row.
+            item.health = (item.health as f32 - step.damage) as i32;
+            item.needs_sync = true;
+            self.item_damage_event(item.position, None);
+            return item.health <= 0;
+        }
+        false
+    }
+
     pub(super) fn tick_item_with_block_contacts(
         &mut self,
         item: &mut ItemEntity,
@@ -1152,10 +1213,7 @@ impl Game<'_> {
         if !client && let Some((on, distance)) = step.landed() {
             self.item_fall_on(item.id, on, distance);
         }
-        if !client {
-            // `Entity.applyEffectsFromBlocks`' checkInsideBlocks, at the batch.
-            self.sweep_item_inside(item);
-        }
+        // A landing can consume the stack without loot before a step can damage it.
         if let Some(pos) = step.vertical_contact {
             let state = self.world.block(pos.x, pos.y, pos.z);
             let position = item.position;
@@ -1185,6 +1243,18 @@ impl Game<'_> {
             if discarded || item.stack.count == 0 {
                 return (false, true, landed, step.original_movement(), Vec::new());
             }
+        }
+        if !no_physics
+            && item.on_ground
+            && item.health > 0
+            && mod_api::__private::has_scoped_hook(mod_api::HookId::StepOn)
+            && self.item_step_parts(item, client)
+        {
+            return (false, true, landed, step.original_movement(), Vec::new());
+        }
+        if !client {
+            // `Entity.applyEffectsFromBlocks`' checkInsideBlocks, at the batch.
+            self.sweep_item_inside(item);
         }
         let mut bubble_surfaces = Vec::new();
         let alive =

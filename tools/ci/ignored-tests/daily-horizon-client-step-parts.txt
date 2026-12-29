@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::step_on_tests::step_parts_predict_and_commit_before_inside lib daily resources

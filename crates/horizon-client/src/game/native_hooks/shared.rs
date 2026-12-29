@@ -2266,6 +2266,32 @@ pub(super) const BLOCK_CONTACT_HOOKS: horizon_client::block_contact::Hooks =
                 [c.position.x, c.position.y, c.position.z],
             );
         },
+        step_listens: |state| {
+            crate::game::api_values::block_state::block_listens(mod_api::HookId::StepOn, state)
+        },
+        step_parts: |dimension, client_side, contact, epoch, body, stuck| {
+            use horizon_core::geometry::Vec3;
+            let mut velocity = body.velocity;
+            let mut stuck = [stuck.x, stuck.y, stuck.z];
+            let mut damage = 0.0;
+            Game::native_step_on(fire::StepOnCall {
+                dimension,
+                client_side,
+                entity: EntityRef::new(epoch, contact.entity as u32),
+                kind: contact.kind,
+                state: contact.state,
+                pos: contact.position,
+                body,
+                velocity: &mut velocity,
+                stuck: &mut stuck,
+                damage: &mut damage,
+            });
+            horizon_client::block_contact::StepEffects {
+                velocity: Vec3::new(velocity[0], velocity[1], velocity[2]),
+                stuck: Vec3::new(stuck[0], stuck[1], stuck[2]),
+                damage,
+            }
+        },
         any_inside: || mod_api::__private::has_scoped_hook(mod_api::HookId::EntityInside),
         inside_listens: |state| {
             crate::game::api_values::block_state::block_listens(

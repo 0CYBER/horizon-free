@@ -730,6 +730,18 @@ pub struct PlayerMotion {
     pub inside_quiet: Option<Box<crate::block_contact::QuietBox>>,
 }
 impl PlayerMotion {
+    fn contact_body(&self) -> mod_api::SweptEntity {
+        mod_api::SweptEntity::new(
+            self.position,
+            self.old_position,
+            self.velocity,
+            self.pose == crate::pose::Pose::Crouching,
+            self.shift_key_down,
+            self.fall_distance,
+            true,
+        )
+    }
+
     /// `ServerGamePacketListenerImpl.handleMovePlayer`: the movement the client
     /// sent is the server copy's own delta movement. A glide's wall hit reads it
     /// as the speed the glide had (`LivingEntity.handleFallFlyingCollisions`'s
@@ -1617,6 +1629,7 @@ impl MotionWorld<'_, '_, '_> {
                         return Ok(false);
                     };
                     if !floor_def.name.starts_with("minecraft:")
+                        || crate::block_contact::step_listens(floor_state)
                         || matches!(
                             floor_def.name.as_str(),
                             "minecraft:magma_block"
@@ -2195,6 +2208,15 @@ impl MotionWorld<'_, '_, '_> {
     /// (`stepOn`). Pressure plates, tripwires and rails are the world tick's
     /// scan.
     pub fn apply_effects_from_blocks(&mut self) -> Result<()> {
+        // A server replay predicts the client's movement. Its step and the
+        // inside walk that follows must never produce a second server contact.
+        if self.player.replaying
+            && let Some(level) = crate::block_contact::current_level()
+        {
+            return crate::block_contact::in_client_level(level, || {
+                self.effects_from_blocks(BlockPass::Client)
+            });
+        }
         self.effects_from_blocks(BlockPass::Client)
     }
     /// The part of `applyEffectsFromBlocks` a server's player must see before
@@ -2376,17 +2398,29 @@ impl MotionWorld<'_, '_, '_> {
         // MagmaBlock's hot floor hurts unless it steps carefully (sneaks).
         if self.player.ground.on_ground && pass != BlockPass::ServerStuck {
             let on = self.legacy_on_position()?;
-            let under = self.assets.registry.state(self.block(on));
+            let state = self.block(on);
+            let under = self.assets.registry.state(state);
             if let Some(block) = under {
-                crate::block_contact::step_on(
-                    &block.name,
-                    crate::block_contact::Contact {
-                        entity: self.player.entity_id,
-                        kind: "minecraft:player",
-                        state: self.block(on),
-                        position: on,
-                    },
-                );
+                let contact = crate::block_contact::Contact {
+                    entity: self.player.entity_id,
+                    kind: "minecraft:player",
+                    state,
+                    position: on,
+                };
+                crate::block_contact::step_on(&block.name, contact);
+                if let Some(step) =
+                    crate::block_contact::step_parts(self.loop_context, contact, || {
+                        (self.player.contact_body(), self.player.stuck_multiplier)
+                    })
+                {
+                    self.player.velocity = step.velocity;
+                    // Unlike makeStuckInBlock this affects only the next move:
+                    // a step cannot change the landing or its impulse context.
+                    self.player.stuck_multiplier = step.stuck;
+                    if step.damage > 0.0 {
+                        self.environment_hurt("minecraft:generic", step.damage)?;
+                    }
+                }
             }
             let magma = under.is_some_and(|s| s.name == "minecraft:magma_block");
             let slime = under.is_some_and(|s| s.name == "minecraft:slime_block");
@@ -2395,7 +2429,6 @@ impl MotionWorld<'_, '_, '_> {
             }
             // TurtleEggBlock.stepOn: a step that is not careful may break an egg.
             if !self.player.shift_key_down {
-                let state = self.block(on);
                 self.resources
                     .landing
                     .step_on(
@@ -2721,15 +2754,7 @@ impl MotionWorld<'_, '_, '_> {
                 position: p,
             },
             precise,
-            &mod_api::SweptEntity::new(
-                self.player.position,
-                self.player.old_position,
-                self.player.velocity,
-                self.player.pose == crate::pose::Pose::Crouching,
-                self.player.shift_key_down,
-                self.player.fall_distance,
-                true,
-            ),
+            &self.player.contact_body(),
             &mut staged,
             &mut writes,
         );

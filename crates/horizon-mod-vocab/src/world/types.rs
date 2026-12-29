@@ -1592,7 +1592,7 @@ impl TriState {
 
 pub use super::level_host::LevelHost;
 
-/// An entity's read-only motion and posture during a block's `entity_inside` callback.
+/// An entity's read-only motion and posture during a block's `step_on` or `entity_inside`.
 /// These are the entity's own values, not the endpoints of a block-intersection segment.
 #[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 #[non_exhaustive]

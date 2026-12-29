@@ -1,0 +1,3 @@
+ids = ["hook:step_on", "method:BlockPart::step_on", "type:StepOnEvent"]
+why = "BlockPart::step_on runs on a grounded body's support state before inside effects. The event carries an EntityRef and a snapshot of the stepping body. Both sides apply accepted velocity and stuck edits in part order without resetting the fall. The server alone deals the combined contact damage. A panic or invalid reply loses only that part's edits."
+migrate = "Additive. Attach a step_on part on both sides to predict movement. Hooks::block_step_on remains the server-only notification for mod blocks."

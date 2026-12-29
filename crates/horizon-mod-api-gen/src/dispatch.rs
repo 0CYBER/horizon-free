@@ -954,6 +954,34 @@ pub(super) fn emit<'a>(
                     "if let Some({replacement}) = {callee}.{name}({invoke}) {{ *{o} = Some({replacement}); {exit}; }}",
                     o = out.unwrap()
                 ),
+                // Each stepper gets an independent candidate, including the read-only
+                // contact fields. Never expose a previous part's damage to a later one.
+                Contract::Collect if name == "step_on" => format!(
+                    r#"
+                    let mut velocity = *{event}.velocity;
+                    let mut stuck = *{event}.stuck;
+                    let mut candidate = StepOnEvent {{
+                        velocity: &mut velocity, stuck: &mut stuck, damage: 0.0, ..{event}
+                    }};
+                    let answer = super::content::crash::catch_in_recovery_scope(|| {{
+                        super::contain_listener_refusal(|| {{
+                            {callee}.step_on(&mut candidate);
+                            true
+                        }})
+                    }});
+                    let total = {event}.damage + candidate.damage;
+                    if matches!(answer, Ok(true)) && candidate.damage >= 0.0 && total.is_finite()
+                        && candidate.velocity.iter().all(|v| v.is_finite())
+                        && candidate.stuck.iter().all(|v| v.is_finite() && *v >= 0.0)
+                    {{
+                        *{event}.velocity = *candidate.velocity;
+                        *{event}.stuck = *candidate.stuck;
+                        {event}.damage = total;
+                    }} else {{
+                        log::warn!("refused step_on outputs from {{}}", super::content::crash::current_native_mod().unwrap_or("unknown"));
+                    }}
+                    "#
+                ),
                 Contract::Collect if answered => format!(
                     "{callee}.{name}({invoke}); {o}.extend({event}.{o}.drain(..).map(|answer| Answered {{ answer, mod_id }}));",
                     o = out.unwrap()

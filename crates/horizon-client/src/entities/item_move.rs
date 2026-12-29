@@ -136,9 +136,9 @@ impl ItemEntity {
                 // scales this move once and stops it.
                 if self.stuck.length_squared() > 1.0e-7 {
                     wanted = wanted.multiply(self.stuck);
-                    self.stuck = Vec3::ZERO;
                     self.velocity = Vec3::ZERO;
                 }
+                self.stuck = Vec3::ZERO;
                 // `Entity.collide`: the entities that `canBeCollidedWith` the item stop it
                 // too (a boat, a shulker, a happy ghast held still; not a minecart), and
                 // so does the world border (`Entity.collectAllColliders`).
@@ -299,14 +299,15 @@ impl ItemEntity {
                     horizon_world::entity_move::scale_by_block_speed(self.velocity, factor);
             }
             self.apply_honey_slide(world, facts);
-            self.stuck = match self.stuck_multiplier(world, facts) {
-                // Entity.makeStuckInBlock resets the fall.
-                Some(stuck) => {
-                    self.fall_distance = 0.0;
-                    stuck
-                }
-                None => Vec3::ZERO,
-            };
+            // Entity.move already consumed the previous multiplier. A later
+            // makeStuckInBlock overrides stepOn, but empty air must not clear it.
+            if let Some(stuck) = self.stuck_multiplier(world, facts) {
+                self.fall_distance = 0.0;
+                self.stuck = stuck;
+            } else if no_physics {
+                // A move out of an obstruction ran no step parts.
+                self.stuck = Vec3::ZERO;
+            }
         }
     }
 }

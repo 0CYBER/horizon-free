@@ -77,6 +77,7 @@ use mod_api::CreativeTabEdit;
 use mod_api::ExportState;
 use mod_api::GameMode;
 use mod_api::GameTests;
+use mod_api::SweptEntity;
 pub use mod_api::game::{PhantomSpawnResult, Shake, SleepProblem};
 use mod_api::{
     self, Answered, BlockPlacement, BlockTintSources, CameraDrawContext, CauldronFluidContents,

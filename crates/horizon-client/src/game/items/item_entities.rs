@@ -548,6 +548,20 @@ impl Game<'_> {
             for splash in entered {
                 self.apply_item_splash(splash);
             }
+            if discarded && item.health <= 0 {
+                // Step damage destroyed the moving item before its inside walk.
+                removed[i] = true;
+                if provenance && !fake_item {
+                    gone.push((Destroy::Damage, item.id, item.stack.clone()));
+                }
+                cells.remove(i, item.previous);
+                let at = item.position;
+                if let Some(spilled) = item.hurt(0) {
+                    destroyed.extend(spilled.into_iter().map(|stack| (stack, at)));
+                }
+                finish_each_item!();
+                continue;
+            }
             // `Entity.baseTick`'s burning, heard where the tick started.
             let item_id = item.id;
             // The saved refusals, filled only for a damage actually attempted

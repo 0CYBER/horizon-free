@@ -1089,6 +1089,16 @@ impl Mob {
     /// by that tick's drag, and the server shows the surface of one it is at the
     /// top of.
     pub fn apply_effects_from_blocks(&mut self, w: &MobWorld, events: &mut Vec<MobEvent>) {
+        self.apply_bubbles_on_path(w, events, self.previous, self.position);
+    }
+    /// A step can teleport the mob. Its inside effects still use the recorded move.
+    pub(super) fn apply_bubbles_on_path(
+        &mut self,
+        w: &MobWorld,
+        events: &mut Vec<MobEvent>,
+        from: Vec3,
+        to: Vec3,
+    ) {
         // Entity.isAffectedByBlocks: a mob with noPhysics (a mod's setter) takes none.
         if self.no_physics {
             return;
@@ -1097,7 +1107,7 @@ impl Mob {
         // Entity.applyEffectsFromBlocks walks the recorded move, so a mob
         // leaving a column sideways this tick still gets its last lift. The
         // final box alone misses columns the start of the move touched.
-        let swept = self.bounds_at(self.previous).union_bounds(self.bounds());
+        let swept = self.bounds_at(from).union_bounds(self.bounds_at(to));
         if crate::motion::bubble_column_push_over(
             w.world,
             w.registry,
