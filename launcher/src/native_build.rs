@@ -38,7 +38,7 @@ impl Launcher {
             return false;
         };
         if self.native_step.is_some()
-            || self.client.is_some()
+            || self.running_instances().contains(&instance.id.as_str())
             || self.starting_client.is_some()
             || held_update::unchanged(&instance).is_err()
         {

@@ -1,4 +1,6 @@
 {
+  "A game is running or starting. Update once it is closed.": "A game is running or starting. Update once it is closed.",
+  "A running game uses the same folder. Close it before you play this instance.": "A running game uses the same folder. Close it before you play this instance.",
   "Could not download the older game code. Try again or update without this mod.": "Could not download the older game code. Try again or update without this mod.",
   "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.": "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.",
   "Go back to {build}": "Go back to {build}",

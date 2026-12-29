@@ -1,4 +1,6 @@
 {
+  "A game is running or starting. Update once it is closed.": "游戏正在运行或启动中。请在其关闭后再更新。",
+  "A running game uses the same folder. Close it before you play this instance.": "正在运行的游戏使用同一个文件夹。请先关闭它，再启动此实例。",
   "Could not download the older game code. Try again or update without this mod.": "无法下载旧版游戏代码。请重试，或在不使用此模组的情况下更新。",
   "This update needs to try native mods. Update from the launcher window so you can recover if startup fails.": "此次更新需要试用原生模组。请在启动器窗口中更新，以便在启动失败时恢复。",
   "Go back to {build}": "回到 {build}",

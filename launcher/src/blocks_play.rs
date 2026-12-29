@@ -519,7 +519,7 @@ impl Launcher {
     fn api_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         use backend::api_fallback::{self, Notice};
         let t = self.theme;
-        if self.client.is_some() || self.starting_client.is_some() {
+        if self.game_running() || self.starting_client.is_some() {
             return None;
         }
         let instance = self.selected_instance();
@@ -697,6 +697,7 @@ impl Launcher {
                 ),
             );
         }
+        let logs = crash.home.join("logs");
         if let Some(report) = crash.report.clone() {
             let open = report.clone();
             let home = crash.home;
@@ -736,8 +737,8 @@ impl Launcher {
         actions = actions.child(
             button("crash-logs", "Open logs folder", Kind::Secondary, &t)
                 .bg(t.plate)
-                .on_click(|_, _, cx| {
-                    let dir = backend::logs_dir();
+                .on_click(move |_, _, cx| {
+                    let dir = logs.clone();
                     let _ = std::fs::create_dir_all(&dir);
                     crate::glass_toast::open(cx, &dir);
                 }),

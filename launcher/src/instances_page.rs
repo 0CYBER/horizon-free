@@ -158,6 +158,9 @@ impl Launcher {
             .and_then(|i| i.held_back(&self.installed, self.settings.selected.as_deref()))
             .map(|(_, to)| to);
         if to.as_deref() == Some(tag) {
+            if self.held_waits_for_game(id) {
+                return Err(tr("A game is running or starting. Update once it is closed.").into());
+            }
             self.ask_held(id.to_owned());
             return Ok(());
         }
@@ -1100,7 +1103,7 @@ impl Launcher {
             "Delete…"
         };
         let delete = button("instance-delete", label, Kind::Ghost, &t);
-        if self.client.is_some() || self.starting_client.is_some() {
+        if self.game_running() || self.starting_client.is_some() {
             return Some(disabled(delete));
         }
         let id = instance.id.clone();
@@ -1167,7 +1170,7 @@ impl Launcher {
     }
 
     pub(super) fn delete_instance(&mut self, id: &str) {
-        if self.client.is_some() || self.starting_client.is_some() {
+        if self.game_running() || self.starting_client.is_some() {
             return;
         }
         let name = self

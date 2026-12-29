@@ -215,7 +215,7 @@ impl Launcher {
                 return;
             }
         };
-        if !self.can_start(&tag) {
+        if self.game_running() || !self.can_start(&tag) {
             return;
         }
         self.starting_pack = Some(work);
@@ -539,7 +539,7 @@ impl Launcher {
                     .child(caps(tr(label)).text_color(t.muted)),
             );
         }
-        // Prepared, nothing preparing or running (`play_pack` checks the same).
+        // Prepared and nothing preparing; no game running either (`play_pack` checks the same).
         let can_play = self.can_start_selected();
         let mut buttons = div().flex().flex_wrap().items_center().gap(px(8.));
         let play_label = if p.mods.is_empty() {
@@ -551,7 +551,7 @@ impl Launcher {
             )
         };
         let mut play = button("pack-play", play_label, Kind::Primary, &t);
-        if !p.can_play() || !can_play || self.pack_busy {
+        if !p.can_play() || !can_play || self.game_running() || self.pack_busy {
             play = disabled(play);
         } else {
             let work = p.work.clone();

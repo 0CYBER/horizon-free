@@ -53,6 +53,10 @@ pub enum Msg {
     DiskUse(Arc<[String]>, Vec<(String, u64)>, u64),
     Line(Job, String),
     Exit(Job, Result<(), crate::refusals::ExitError>),
+    /// Every `Line` of a game that went behind another one came before this.
+    BehindLinesEnd,
+    /// A game running behind another one ended: its process id.
+    BehindExit(u32, Result<(), crate::refusals::ExitError>),
     /// Boxed: two releases, the largest message by far.
     Updates(Result<Box<Updates>, String>),
     LauncherProgress(f32),

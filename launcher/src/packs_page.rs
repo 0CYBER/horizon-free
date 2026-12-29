@@ -175,7 +175,7 @@ impl Launcher {
             Some(Err(e)) => section = section.child(notice(e.clone(), &t)),
             None => {}
         }
-        if self.client.is_some() {
+        if self.game_running() {
             section = section.child(quiet_note(
                 tr("The game is running: change packs in its own menus, or here once it is closed."),
                 &t,
@@ -253,7 +253,7 @@ impl Launcher {
                 t.muted,
             )),
         };
-        let running = self.client.is_some();
+        let running = self.game_running();
         let mut actions = div().flex().items_center().gap(px(6.));
         let key = (pack.kind, pack.file.clone());
         if self.game_packs.confirm_remove.as_ref() == Some(&key) {

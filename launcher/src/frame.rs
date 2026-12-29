@@ -216,7 +216,7 @@ impl Launcher {
     /// A sidebar row's state line and its dot (the mockup's `statusOf`), from what the launcher
     /// knows of the instance.
     fn row_state(&self, i: &Instance) -> (Tone, String) {
-        let running = running_ids(self.client.is_some(), self.client_run.as_ref());
+        let running = self.running_instances();
         let phase = row_phase(&i.id, &running, self.starting_instance.as_deref());
         if phase == Some(RowPhase::Running) {
             return (Tone::Live, tr("Running").into());
@@ -1450,7 +1450,7 @@ impl Launcher {
             );
         // Horizon's own instance can be removed once another instance exists; none while a game runs.
         let can_delete = (instance.kind != InstanceKind::Default || self.instances.list.len() > 1)
-            && self.client.is_none()
+            && !self.game_running()
             && self.starting_client.is_none();
         let gone = instance.id.clone();
         let delete = ui::menu_row("row-menu-delete", "delete-02", delete_label, true, &t);

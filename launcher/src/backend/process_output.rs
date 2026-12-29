@@ -1,4 +1,4 @@
-use super::{Job, Msg, RuntimeGuard};
+use super::{Job, Msg, RuntimeGuard, Told};
 use crate::refusals::ExitError;
 use std::io::{self, BufRead, BufReader, Read};
 use std::process::Child;
@@ -359,6 +359,8 @@ pub(crate) struct MonitorConfig {
     pub(crate) reaper: Arc<Reaper>,
     pub(crate) reader_drain_grace: Duration,
     pub(crate) kill_reap_grace: Duration,
+    /// Shared with the window's `Running`.
+    pub(crate) told: Arc<Mutex<Told>>,
 }
 
 impl MonitorConfig {
@@ -376,6 +378,7 @@ impl MonitorConfig {
             reaper: global_reaper(),
             reader_drain_grace: READER_DRAIN_GRACE,
             kill_reap_grace: KILL_REAP_GRACE,
+            told: Arc::default(),
         }
     }
 }
@@ -396,6 +399,7 @@ pub(crate) fn monitor_process(
         reaper,
         reader_drain_grace,
         kill_reap_grace,
+        told,
     } = config;
     let (reader_tx, reader_rx) = mpsc::channel();
     let mut pending_readers = streams.len();
@@ -403,7 +407,7 @@ pub(crate) fn monitor_process(
     // under the lock and sends `Msg::Exit`, no reader may send further lines, so a late
     // line from a drained/blocked reader can never land after `Exit` and be mistaken
     // for the next run's output.
-    let published = Arc::new(Mutex::new(false));
+    let published = told;
     for stream in streams {
         let tx = tx.clone();
         let reader_tx = reader_tx.clone();
@@ -415,7 +419,7 @@ pub(crate) fn monitor_process(
                 match read_capped_line(&mut reader, MAX_LINE_BYTES, &mut buf) {
                     Ok(Some(line)) => {
                         let published = published.lock().unwrap_or_else(|e| e.into_inner());
-                        if !*published {
+                        if *published == Told::All {
                             let _ = tx.send(Msg::Line(job, line));
                         }
                     }
@@ -531,8 +535,13 @@ pub(crate) fn monitor_process(
         };
         drop(runtime);
         let mut published = published.lock().unwrap_or_else(|e| e.into_inner());
-        *published = true;
-        let _ = tx.send(Msg::Exit(job, result));
+        let end = match std::mem::replace(&mut *published, Told::Ended) {
+            Told::Behind => {
+                Msg::BehindExit(child.lock().unwrap_or_else(|e| e.into_inner()).id(), result)
+            }
+            _ => Msg::Exit(job, result),
+        };
+        let _ = tx.send(end);
     });
 }
 
@@ -692,6 +701,7 @@ mod tests {
                 reaper,
                 reader_drain_grace: Duration::from_millis(100),
                 kill_reap_grace: Duration::from_secs(2),
+                told: Arc::default(),
             },
         );
 
@@ -797,6 +807,7 @@ mod tests {
                 reaper,
                 reader_drain_grace: Duration::from_millis(80),
                 kill_reap_grace: Duration::from_secs(1),
+                told: Arc::default(),
             },
         );
 
@@ -867,6 +878,7 @@ mod tests {
                 // drain deadline publishes the exit.
                 reader_drain_grace: Duration::from_secs(2),
                 kill_reap_grace: Duration::from_secs(1),
+                told: Arc::default(),
             },
         );
 

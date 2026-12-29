@@ -207,6 +207,8 @@ impl Launcher {
                             self.client_error = account::with_unsaved(self.client_error.take());
                         }
                     }
+                    // No game started: the registry update it stopped runs now.
+                    self.update_registry_after_exit();
                 }
                 Msg::PlayStep(step) => {
                     if let Some(line) = self.play_step.said(self.starting_client.is_some(), step) {
@@ -268,14 +270,12 @@ impl Launcher {
                         // A start that does not happen leaves no session file behind.
                         Err(e) => {
                             self.client_error = Some(e);
-                            account::discard_unread_sessions();
+                            self.discard_unread_sessions();
                         }
                     }
                     self.client_error = account::with_unsaved(self.client_error.take());
                     // No game started: the registry update it stopped runs now.
-                    if self.client.is_none() && std::mem::take(&mut self.registry_after_exit) {
-                        self.mods_auto_update();
-                    }
+                    self.update_registry_after_exit();
                     // The account that played on its saved ownership answer is asked again now,
                     // the game running: a no blocks the next Play, never this one. No game
                     // started, nothing to ask yet (the next Play still has the saved answer).
@@ -661,6 +661,8 @@ impl Launcher {
                 }
                 // Old versions log their session; it never reaches the window.
                 Msg::Line(_, line) if line.contains("Session ID is") => {}
+                // Of a game now behind: the log is already the next one's.
+                Msg::Line(Job::Client, _) if self.behind_lines > 0 => {}
                 Msg::Line(job, line) => {
                     if job == Job::Client && line.starts_with(perf::GAME_FIRST_FRAME) {
                         if let Some(pressed) = self.play_pressed.take() {
@@ -682,6 +684,8 @@ impl Launcher {
                         );
                     }
                 }
+                Msg::BehindLinesEnd => self.behind_lines = self.behind_lines.saturating_sub(1),
+                Msg::BehindExit(game, result) => self.game_behind_ended(game, result.err(), cx),
                 Msg::Exit(job, result) => {
                     // A preparation (or a build) ended: the disk may have changed under the pages.
                     backend::forget_prepared();
@@ -773,33 +777,16 @@ impl Launcher {
                             });
                             let native_crash = status.is_some_and(backend::native_crash_exit);
                             // Any session file the game didn't read (it crashed first).
-                            account::discard_unread_sessions();
+                            self.discard_unread_sessions();
                             let before_frame = self.play_spawned.take().is_some();
                             // The registry update this start stopped, now that no game reads
                             // the mods folders.
-                            if std::mem::take(&mut self.registry_after_exit) {
-                                self.mods_auto_update();
-                            }
+                            self.update_registry_after_exit();
                             self.come_back(cx);
-                            // The game saved: last played, sizes and pictures changed.
-                            self.worlds.stale();
-                            self.multiplayer.stale();
-                            self.screenshots.stale();
-                            self.game_packs.stale();
                             let vars = std::mem::take(&mut self.client_vars);
                             let run_instance = self.client_run.as_ref().map(|(id, _)| id.clone());
-                            if let Some((id, started)) = self.client_run.take() {
-                                if let Err(e) = instances::record_play(&id, started.elapsed()) {
-                                    eprintln!("Play time not saved: {e}");
-                                }
-                                if let Some(i) = instances::list().into_iter().find(|i| i.id == id)
-                                {
-                                    horizon_launcher::launch::run_after_exit(
-                                        &i.launch, &i.home, &vars,
-                                    );
-                                }
-                                self.reload_instances();
-                            }
+                            let run = self.client_run.take();
+                            self.run_ended(run, &vars);
                             // The run's own game folder: an instance's or a pack's keeps its reports.
                             let home = self.client_home.clone().unwrap_or_else(backend::game_home);
                             let since = self.client_started.take();

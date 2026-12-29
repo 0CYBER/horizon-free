@@ -1,4 +1,5 @@
 {
+  "A game is running or starting. Update once it is closed.": "Un jeu est en cours ou se lance. Faites la mise à jour une fois qu’il est fermé.",
   "\"I'm playing\" ping": "Ping « En jeu »",
   ", {count} listed by their Modrinth download": ", {count} référencés par leur téléchargement Modrinth",
   ".mrpack (Modrinth), .zip (CurseForge), or a Prism, MultiMC or CurseForge instance. Horizon ports what it can on this computer, from your own downloads, and plays the pack as its own profile. Nothing is uploaded or shared.": ".mrpack (Modrinth), .zip (CurseForge), ou une instance Prism, MultiMC ou CurseForge. Horizon porte ce qu'il peut sur cet ordinateur, à partir de vos propres téléchargements, et joue le pack comme son propre profil. Rien n'est téléchargé ni partagé.",
@@ -37,6 +38,7 @@
   "A program and its arguments; the game's command line goes after them.": "Un programme et ses arguments ; la ligne de commande du jeu suit après eux.",
   "A rule of the world. Applies at once.": "Une règle du monde. S'applique immédiatement.",
   "A rule of the world: start the server to change it.": "Une règle du monde : démarrez le serveur pour la changer.",
+  "A running game uses the same folder. Close it before you play this instance.": "Un jeu en cours utilise le même dossier. Fermez-le avant de lancer cette instance.",
   "A shell command, run in the instance's folder once the game has exited.": "Une commande shell, exécutée dans le dossier de l'instance une fois le jeu fermé.",
   "A shell command, run in the instance's folder. The game starts only if it succeeds.": "Une commande shell, exécutée dans le dossier de l'instance. Le jeu ne démarre que si elle réussit.",
   "A whitelist of the names below": "Une liste blanche des noms ci-dessous",

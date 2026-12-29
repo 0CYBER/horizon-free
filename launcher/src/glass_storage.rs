@@ -258,7 +258,7 @@ impl Launcher {
             None,
             Some(limit.into_any_element()),
         ));
-        if self.client.is_some() {
+        if self.game_running() {
             card = card.child(tr("A game is running. Files it may use are kept."));
         }
         if self.storage_pending {

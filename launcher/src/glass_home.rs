@@ -645,7 +645,7 @@ impl Launcher {
                     } else if stop_pre_launch {
                         this.stop_pre_launch();
                     } else {
-                        this.stop_client();
+                        this.stop_selected();
                     }
                     cx.notify();
                 }))
@@ -720,7 +720,7 @@ impl Launcher {
                     .rounded(px(radius::LARGE))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.stop_client();
+                        this.stop_selected();
                         cx.notify();
                     })),
                 glyph,

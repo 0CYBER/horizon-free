@@ -5716,6 +5716,19 @@ pub enum Job {
 pub struct Running {
     pub child: Arc<Mutex<Child>>,
     pub stdin: Option<ChildStdin>,
+    pub told: Arc<Mutex<Told>>,
+}
+
+/// What of a process's output and end the window is told.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Told {
+    /// Its lines, then its `Msg::Exit`.
+    #[default]
+    All,
+    /// Only its `Msg::BehindExit`: it runs behind another game.
+    Behind,
+    /// Nothing more: its end was sent.
+    Ended,
 }
 
 pub use crate::run_leases::control::startup_cleanup;
@@ -10818,6 +10831,7 @@ pub fn {f}("
             running: Running {
                 child: Arc::new(Mutex::new(child)),
                 stdin: None,
+                told: Arc::default(),
             },
             log: Arc::new(Mutex::new(std::collections::VecDeque::from([
                 "one".to_owned()

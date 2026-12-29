@@ -287,8 +287,7 @@ impl Launcher {
             && self
                 .selected_instance()
                 .is_some_and(|i| self.native_for.as_deref() == Some(i.id.as_str()));
-        let active_work = self.client.is_some()
-            || self.starting_client.is_some()
+        let active_work = self.selected_game_busy()
             || self.preparing
             || self.pending_build_import.is_some()
             || busy_install
