@@ -9122,6 +9122,11 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
         for s in &mut chunk.sections {
             Arc::make_mut(s).compact();
         }
+        // Columns with saved light skip the lighting pass that normally shares
+        // uniform sections. Do this after compaction so it won't copy them again.
+        if chunk.light_loaded {
+            crate::chunk::share_uniform(&mut chunk.sections);
+        }
         self.save.read_chunk_entities(&mut chunk);
         Some(chunk)
     }
