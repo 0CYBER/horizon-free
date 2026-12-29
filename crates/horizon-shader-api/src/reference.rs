@@ -812,7 +812,7 @@ pub fn markdown() -> String {
         }
         if kind == StageKind::Post {
             out += "A `[[post]]` entry with `output = \"<name>\"` writes a target of the pack's own, at its `scale` of the\n\
-                    world's size (1, 0.5 or 0.25), instead of the next pass's `previous`; the prelude of every pass declares\n\
+                    world's size (1 through 1/128 in powers of two), instead of the next pass's `previous`; the prelude of every pass declares\n\
                     `var <name>: texture_2d<f32>` (group 3 from binding 32), which holds last frame's until written again (a\n\
                     pass reads a blank one in place of the target it writes).\n\n";
             out += "With `post_opaque = true` at the manifest root, raster and compute `[[post]]` passes may also read:\n\n";
@@ -876,7 +876,7 @@ pub fn markdown() -> String {
          ## Limits\n\n\
          - {MAX_POST_PASSES} post passes, {MAX_OPTIONS} options, `budget.gpu_ms` up to {MAX_GPU_MS}.\n\
          - Post targets: {MAX_POST_TARGETS} `output`s, and {POST_TARGET_BUDGET} render-size `rgba16float` textures of memory with the\n  \
-         R-relative kept textures: an `output` takes its `scale`² (1, 0.25 or 0.0625), an R-relative kept texture its two\n  \
+         R-relative kept textures: an `output` takes its `scale`², an R-relative kept texture its two\n  \
          versions at their size, `2 × scale² × bytes a texel / 8` (`rgba16float` at scale 0.5 takes 0.5, `r32uint` at\n  \
          scale 1 takes 1, `rgba32float` at scale 1 takes 4).\n\
          - The device: each pass binds the earlier `output`s beside the frame's textures, so a device's sampled textures a\n  \

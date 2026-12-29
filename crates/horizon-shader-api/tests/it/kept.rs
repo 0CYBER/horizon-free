@@ -408,6 +408,37 @@ fn outputs(scales: &[Option<f32>]) -> String {
         .collect()
 }
 
+#[test]
+fn small_bloom_outputs_keep_their_share_of_the_budget() {
+    let scales = [0.125, 0.0625, 0.03125, 0.015625, 0.0078125];
+    let m = parse(&outputs(&scales.map(Some))).unwrap();
+    assert_eq!(
+        m.post_targets(),
+        [
+            ("o0", 0.125),
+            ("o1", 0.0625),
+            ("o2", 0.03125),
+            ("o3", 0.015625),
+            ("o4", 0.0078125)
+        ]
+    );
+    refused(&outputs(&[Some(0.00390625)]), "scale 0.00390625");
+    refused(
+        &resource("bloom_history", "format = \"rgba16float\"\nscale = 0.125"),
+        "scale 0.125",
+    );
+    // Two full-size history versions plus four full targets fill the budget exactly.
+    let history = resource("bloom_history", "format = \"rgba16float\"\nscale = 1.0");
+    parse(&format!("{history}{}", outputs(&[None; 4]))).unwrap();
+    refused(
+        &format!(
+            "{history}{}",
+            outputs(&[None, None, None, None, Some(0.0078125)])
+        ),
+        "post targets take 6.00006103515625 render-size rgba16float textures",
+    );
+}
+
 /// A ray-traced GI pack's two histories leave room for a bloom pyramid and a full-size target:
 /// 2 + 2 + 1/4 + 1/16 + 1 of 6.
 #[test]

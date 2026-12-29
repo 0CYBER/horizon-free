@@ -811,9 +811,8 @@ pub struct Stage {
     /// other than 0), if any; while it is 0 the moon is Minecraft's.
     #[serde(default)]
     pub moon_period_option: Option<String>,
-    /// A post pass, or the sky stage: its target's size against the world's, 1, 0.5 or 0.25 (1
-    /// when absent); below 1 a post pass writes an `output`, and the sky is drawn that small and
-    /// stretched over the world.
+    /// Size relative to the world, 1 by default. A smaller post pass writes a named
+    /// output. Sky uses the shared scales only and stretches over the world.
     #[serde(default)]
     pub scale: Option<f32>,
     /// A post pass only: the pack target it writes in place of the chain of passes. The
@@ -842,8 +841,10 @@ pub struct Stage {
     pub option: Option<String>,
 }
 
-/// The scales a post pass may draw at.
+/// The scales shared by sky, kept textures and post passes.
 pub const POST_SCALES: [f32; 3] = [1.0, 0.5, 0.25];
+/// Transient post outputs can continue a bloom pyramid down to 1/128.
+const OUTPUT_SCALES: [f32; 8] = [1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125];
 /// The scales the water mirror (`[reflection] scale`) may draw at.
 pub const REFLECTION_SCALES: [f32; 2] = [1.0, 0.5];
 /// The tilts `[sky] sun_path_rotation` may take, in degrees.
@@ -1085,7 +1086,7 @@ pub(crate) fn target_name(name: &str) -> bool {
         && !name.starts_with("horizon_")
 }
 
-/// `[[post]] scale` and `output`: scales from `POST_SCALES`, below 1 only with an output,
+/// `[[post]] scale` and `output`: scales from `OUTPUT_SCALES`, below 1 only with an output,
 /// the last pass drawing the picture itself, outputs named as WGSL names no other resource
 /// takes (under `[ray_tracing]`, `ray_tracing`, nor its functions'; under `[motion]`, nor the
 /// guide's `scene_motion` and `motion_at`), each at one scale, `MAX_POST_TARGETS` at most, and
@@ -1105,9 +1106,9 @@ fn check_post_targets(
     let mut targets: Vec<(&str, f32)> = Vec::new();
     for (i, p) in post.iter().enumerate() {
         let scale = p.scale.unwrap_or(1.0);
-        if !POST_SCALES.contains(&scale) {
+        if !OUTPUT_SCALES.contains(&scale) {
             return Err(format!(
-                "{}: scale {scale} is not one of {POST_SCALES:?}",
+                "{}: scale {scale} is not one of {OUTPUT_SCALES:?}",
                 p.file
             ));
         }
@@ -1166,31 +1167,32 @@ fn check_post_targets(
             targets.len()
         ));
     }
-    // In sixteenths of a render-size `rgba16float` texture, exact: a scale's square is 16, 4 or 1
-    // of them, and a kept texture's two versions take that times its 4, 8 or 16 bytes a texel
-    // over 4, at least 1.
-    let sixteenths = |scale: f32| {
-        [16, 4, 1][POST_SCALES
+    // Count 1/128 × 1/128 tiles so even the smallest output has a nonzero cost.
+    // The scales above are exact powers of two. Kept textures have two versions.
+    const FULL: u32 = 128 * 128;
+    let tiles = |scale: f32| {
+        let level = OUTPUT_SCALES
             .iter()
             .position(|&s| s == scale)
-            .expect("a checked scale")]
+            .expect("a checked scale");
+        FULL >> (2 * level)
     };
-    let mut costs: Vec<(&str, u32)> = targets.iter().map(|&(n, s)| (n, sixteenths(s))).collect();
+    let mut costs: Vec<(&str, u32)> = targets.iter().map(|&(n, s)| (n, tiles(s))).collect();
     costs.extend(kept_targets.into_iter().map(|(n, format, scale)| {
         let bytes = u32::try_from(format.bytes()).expect("a texel's few bytes");
-        (n, sixteenths(scale) * bytes / 4)
+        (n, tiles(scale) * bytes / 4)
     }));
     let used: u32 = costs.iter().map(|c| c.1).sum();
-    if used > 16 * POST_TARGET_BUDGET {
+    if used > FULL * POST_TARGET_BUDGET {
         costs.sort_by_key(|c| std::cmp::Reverse(c.1));
         let largest: Vec<String> = (costs.iter().take(3))
-            .map(|&(n, c)| format!("{n} {}", f64::from(c) / 16.0))
+            .map(|&(n, c)| format!("{n} {}", f64::from(c) / f64::from(FULL)))
             .collect();
         return Err(format!(
             "post targets take {} render-size rgba16float textures (an `output` its scale², an \
              R-relative [[resource]] texture 2 × scale² × bytes a texel / 8); a pack may use \
              {POST_TARGET_BUDGET}; largest: {}",
-            f64::from(used) / 16.0,
+            f64::from(used) / f64::from(FULL),
             largest.join(", ")
         ));
     }

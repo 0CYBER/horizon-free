@@ -469,7 +469,7 @@ Helpers:
 - `fn shadow_distort(xy: vec2<f32>) -> vec2<f32>`: the map's distortion of a point at shadow clip `xy`.
 
 A `[[post]]` entry with `output = "<name>"` writes a target of the pack's own, at its `scale` of the
-world's size (1, 0.5 or 0.25), instead of the next pass's `previous`; the prelude of every pass declares
+world's size (1 through 1/128 in powers of two), instead of the next pass's `previous`; the prelude of every pass declares
 `var <name>: texture_2d<f32>` (group 3 from binding 32), which holds last frame's until written again (a
 pass reads a blank one in place of the target it writes).
 
@@ -1116,7 +1116,7 @@ Each `[[options]]` entry sets the WGSL `override` of the same name when the pipe
 
 - 40 post passes, 1024 options, `budget.gpu_ms` up to 16.
 - Post targets: 16 `output`s, and 6 render-size `rgba16float` textures of memory with the
-  R-relative kept textures: an `output` takes its `scale`² (1, 0.25 or 0.0625), an R-relative kept texture its two
+  R-relative kept textures: an `output` takes its `scale`², an R-relative kept texture its two
   versions at their size, `2 × scale² × bytes a texel / 8` (`rgba16float` at scale 0.5 takes 0.5, `r32uint` at
   scale 1 takes 1, `rgba32float` at scale 1 takes 4).
 - The device: each pass binds the earlier `output`s beside the frame's textures, so a device's sampled textures a
