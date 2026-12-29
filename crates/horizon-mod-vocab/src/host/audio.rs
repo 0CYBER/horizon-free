@@ -26,14 +26,16 @@ pub trait AudioClientHost {
     #[access(ClientSetup)]
     fn microphone_permission(&self) -> MicrophonePermission;
     /// Side: client.
-    /// Ask the player for microphone access and return the resulting state.
+    /// Request microphone access. The client has no capture backend yet, so it
+    /// shows no prompt and leaves declared callers at [`MicrophonePermission::NotAsked`].
     /// Mod-triggered: call from a settings or voice screen, not every frame.
     #[access(ClientSetup)]
     fn request_microphone_permission(&self) -> MicrophonePermission;
     /// Side: client.
     /// Opens a mono PCM microphone capture stream at `spec.rate`. Frames are polled
     /// from the returned [`MicrophoneRef`]; capture runs only while the stream is
-    /// open and permission stays granted, and revocation closes it.
+    /// open and permission stays granted, and revocation closes it. Until capture
+    /// is supported, valid specs return [`CaptureRefusal::Unavailable`].
     #[access(ClientSetup)]
     fn open_microphone_capture(
         &self,

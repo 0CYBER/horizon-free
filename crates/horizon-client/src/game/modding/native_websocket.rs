@@ -9,7 +9,7 @@ use mod_api::{
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{
     Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError, channel,
     sync_channel,
@@ -128,7 +128,6 @@ impl Drop for Socket {
 /// The connections of the running client world: dropped whenever a world opens or closes, so events never reach
 /// the next world; the connection threads wake on the closed channels and exit.
 pub(super) struct WebSocketQueue {
-    next_id: u64,
     sockets: HashMap<u64, Socket>,
     send: Sender<WsEvent>,
     receive: Receiver<WsEvent>,
@@ -148,7 +147,6 @@ impl WebSocketQueue {
     fn with(active: Arc<ActiveLimit>) -> Self {
         let (send, receive) = channel();
         Self {
-            next_id: 0,
             sockets: HashMap::new(),
             send,
             receive,
@@ -180,7 +178,12 @@ impl WebSocketQueue {
         token: u64,
     ) -> Result<WebSocketTicket, WebSocketRefusal> {
         let slot = self.active.take(owner).ok_or(WebSocketRefusal::TooMany)?;
-        let ticket = WebSocketTicket(self.next_id + 1);
+        // A mod can keep a ticket across world changes and even replacement of Game.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| WebSocketRefusal::TooMany)?;
+        let ticket = WebSocketTicket(id);
         let (commands, command_rx) = sync_channel(OUTGOING_QUEUE);
         let send = self.send.clone();
         let budget = Arc::clone(&self.budget);
@@ -213,7 +216,6 @@ impl WebSocketQueue {
                 _slot: slot,
             },
         );
-        self.next_id += 1;
         Ok(ticket)
     }
 
@@ -282,14 +284,19 @@ impl WebSocketQueue {
         if self.given >= EVENTS_PER_TICK {
             return None;
         }
-        let mut event = self.ready.pop_front()?;
+        // A retired worker may still have events in either queue after a quick re-enable.
+        let mut event = loop {
+            let event = self.ready.pop_front()?;
+            if self
+                .sockets
+                .get(&event.ticket.0)
+                .is_some_and(|s| s.owner == event.owner)
+            {
+                break event;
+            }
+        };
         self.given += 1;
-        if matches!(
-            event.event,
-            WebSocketEvent::Closed { .. } | WebSocketEvent::Failed
-        ) && let Some(socket) = self.sockets.get(&event.ticket.0)
-            && socket.owner == event.owner
-        {
+        if terminal(&event.event) {
             self.sockets.remove(&event.ticket.0);
         }
         event._permit = None;
@@ -305,6 +312,12 @@ impl SharedWebSocketQueue {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn retire_disabled(&self, disabled: &std::collections::BTreeSet<String>) {
+        self.lock()
+            .sockets
+            .retain(|_, socket| !disabled.contains(socket.owner));
     }
 
     pub(super) fn clear(&self) {
@@ -887,6 +900,66 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn connected(
+        queue: &SharedWebSocketQueue,
+        owner: &'static str,
+    ) -> (WebSocketTicket, WebSocket<TcpStream>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let allowed = Allowed {
+            url: format!("ws://127.0.0.1:{port}/"),
+            host: Target::Address("127.0.0.1".parse().unwrap()),
+            port,
+            local: true,
+        };
+        let ticket = queue.lock().open_allowed(owner, allowed, 0).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let peer = accept(stream).unwrap();
+        wait(&mut queue.lock(), |e| {
+            e.ticket == ticket && matches!(e.event, WebSocketEvent::Open)
+        });
+        (ticket, peer)
+    }
+
+    #[test]
+    fn old_world_tickets_cannot_close_a_new_connection() {
+        let queue = SharedWebSocketQueue::default();
+        let (old, _first) = connected(&queue, "travel");
+        queue.clear();
+        let (new, _second) = connected(&queue, "travel");
+        assert_eq!(queue.close("travel", old), Err(WebSocketError::NotFound));
+        queue.close("travel", new).unwrap();
+    }
+
+    #[test]
+    fn disabling_a_mod_closes_its_socket_and_discards_late_events() {
+        let queue = SharedWebSocketQueue::default();
+        let (old, mut peer) = connected(&queue, "music");
+        let (other, _other_peer) = connected(&queue, "chat");
+        queue.retire_disabled(&["music".to_owned()].into());
+        let (_new, _new_peer) = connected(&queue, "music");
+        {
+            let q = queue.lock();
+            assert!(emit(
+                &q.budget,
+                &q.send,
+                "music",
+                old,
+                0,
+                WebSocketEvent::Failed
+            ));
+        }
+        queue.take_arrived();
+        assert!(queue.pop_ready().is_none());
+        assert_eq!(queue.close("music", old), Err(WebSocketError::NotFound));
+        queue.close("chat", other).unwrap();
+        let end = peer.read();
+        assert!(matches!(end, Ok(Message::Close(_))) || end.is_err_and(|e| !would_block(&e)));
     }
 
     #[test]

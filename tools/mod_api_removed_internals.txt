@@ -1095,3 +1095,5 @@ horizon_client::game::transactions::entities::EntityJournal::bolts  kind=field  
 horizon_client::game::transactions::entities::EntityJournal::mark  kind=field  #30542
 horizon_client::game::transactions::entities::EntityJournal::potions  kind=field  #30542
 horizon_client::game::transactions::entities::Game<'_>::discard_joined_since  kind=method  #30542
+# WebSocket numbers count on across worlds in one counter, no longer in each queue.
+horizon_client::game::native_websocket::WebSocketQueue::next_id  kind=field  #31468

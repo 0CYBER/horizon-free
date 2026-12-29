@@ -2179,6 +2179,7 @@ impl Game<'_> {
             .retire_disabled(&disabled);
         self.audio.stop_disabled_mod_streams(&disabled);
         self.close_udp_sockets_of_disabled(&disabled);
+        self.native_lifecycle.websocket.retire_disabled(&disabled);
         self.mods.apply_code_switches(&disabled);
     }
 }

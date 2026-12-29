@@ -397,28 +397,23 @@ impl Game<'_> {
         self.audio
             .open_mod_audio_stream(owner, spec, initial_entity_pos)
     }
-    /// For a client mod: microphone permission state. No platform capture backend
-    /// yet, so this reads Denied, matching the request result, and capture
-    /// refuses until the Android RECORD_AUDIO flow and desktop device capture land.
     pub(super) fn microphone_permission(&self) -> mod_api::MicrophonePermission {
-        mod_api::MicrophonePermission::Denied
+        if self.native_window() && self.native_grant(|native| native.microphone).is_some() {
+            mod_api::MicrophonePermission::NotAsked
+        } else {
+            mod_api::MicrophonePermission::Denied
+        }
     }
-    /// For a client mod: request microphone permission. Refused as Denied until
-    /// the platform permission flow lands; never prompts silently.
+
     pub(super) fn request_microphone_permission(&self) -> mod_api::MicrophonePermission {
-        mod_api::MicrophonePermission::Denied
+        self.microphone_permission()
     }
-    /// For a client mod: open microphone capture. Refuses until a capture
-    /// backend exists; the API surface and refusal are the contract mods build on.
+
     pub(super) fn open_microphone_capture(
         &self,
         spec: &mod_api::CaptureSpec,
     ) -> Result<mod_api::MicrophoneRef, mod_api::CaptureRefusal> {
-        spec.validate()
-            .map_err(mod_api::CaptureRefusal::InvalidSpec)?;
-        Err(mod_api::CaptureRefusal::PermissionDenied(
-            mod_api::MicrophonePermission::Denied,
-        ))
+        open_capture(spec)
     }
     /// For a client mod: the output device the options ask for (`Options.soundDevice`), empty
     /// for the system's default. The sound plays on the default when that one can't be opened.
@@ -431,6 +426,14 @@ impl Game<'_> {
     }
 }
 
+fn open_capture(
+    spec: &mod_api::CaptureSpec,
+) -> Result<mod_api::MicrophoneRef, mod_api::CaptureRefusal> {
+    spec.validate()
+        .map_err(mod_api::CaptureRefusal::InvalidSpec)?;
+    Err(mod_api::CaptureRefusal::Unavailable)
+}
+
 #[cfg(test)]
 mod tests {
     use horizon_core::identifier::Identifier;
@@ -440,6 +443,19 @@ mod tests {
     };
     use mod_platform::testing::with_mods;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn microphone_capture_validates_before_reporting_unavailable() {
+        use mod_api::{CaptureRefusal, CaptureSpec, SpecFault};
+        assert_eq!(
+            super::open_capture(&CaptureSpec::new(0)).err(),
+            Some(CaptureRefusal::InvalidSpec(SpecFault::BadRate))
+        );
+        assert_eq!(
+            super::open_capture(&CaptureSpec::new(48_000)).err(),
+            Some(CaptureRefusal::Unavailable)
+        );
+    }
 
     /// From a screen hook's read-only host: starts two sounds, stops one and fades the other,
     /// keeping their handles.
