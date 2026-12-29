@@ -269,6 +269,16 @@ impl GoalCx<'_, '_> {
         .map(|v| [v.x, v.y, v.z])
     }
 
+    fn r_entity_creeper_swelling(&self, entity: EntityRef, partial: f32) -> Option<f32> {
+        let mob: &Mob = match self.resolve(entity)? {
+            Resolved::Own => self.m,
+            Resolved::Live(mob) => mob,
+            _ => return None,
+        };
+        (mob.species() == mobs::Species::Creeper)
+            .then(|| horizon_client::mobs::render::creeper_swelling(mob, partial))
+    }
+
     fn r_entity_rotation(&self, entity: EntityRef) -> Option<[f32; 2]> {
         match self.resolve(entity)? {
             // `getYRot` and `getXRot`: the snapshot carries no pitch and a

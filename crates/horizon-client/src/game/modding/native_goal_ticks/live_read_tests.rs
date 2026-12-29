@@ -554,3 +554,34 @@ fn scoped_host_crouch_and_anger_follow_the_types_that_answer_for_themselves() {
         assert_eq!(reads(panda), (false, true));
     });
 }
+
+/// A goal reads how far its own creeper and another one have swollen, as the game does.
+#[test]
+#[ignore = "daily"]
+fn scoped_host_reads_creeper_swelling() {
+    with_game(|game| {
+        let kind = game.res.mob_types()["minecraft:creeper"].clone();
+        let zombie_kind = game.res.mob_types()["minecraft:zombie"].clone();
+        let mut actor = Mob::new(9001, kind.clone(), Vec3::ZERO, 0.0);
+        let mut other = Mob::new(9002, kind, Vec3::ZERO, 0.0);
+        let zombie = Mob::new(9003, zombie_kind, Vec3::ZERO, 0.0);
+        (other.max_swell, other.previous_swell, other.swell) = (30, 13, 15);
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        for (live, expected) in [(&other, Some(0.5)), (&zombie, None)] {
+            let found = OneMob(live);
+            let mut world = game.mob_world_base(&[]);
+            world.goal_host = Some(game);
+            world.live_mobs = Some(&found);
+            let context = GoalCx {
+                m: &mut actor,
+                w: &world,
+                host: game,
+                blows: None,
+            };
+            let own = context.mob_handle().entity();
+            assert_eq!(own.creeper_swelling(&context, 1.0), Some(0.0));
+            let entity = EntityRef::new(epoch, live.id);
+            assert_eq!(entity.creeper_swelling(&context, 0.5), expected);
+        }
+    });
+}

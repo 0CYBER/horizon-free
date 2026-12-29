@@ -343,6 +343,13 @@ pub trait EntitiesBackend {
     /// 379.
     #[access(WorldOnly)]
     fn entity_on_ground(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: both.
+    /// How far the creeper `entity` has swollen toward its blast (`Creeper.getSwelling`),
+    /// `partial` of the way from its last tick to this one: 0 while calm, 1 two ticks before
+    /// the end of its fuse, and a little over 1 in those two ticks, as in vanilla. None for a
+    /// stale handle or any other entity. API @API:creeper_swelling@.
+    #[access(WorldOnly)]
+    fn entity_creeper_swelling(&self, entity: EntityRef, partial: f32) -> Option<f32>;
     /// Side: server.
     /// Whether the living entity collided horizontally on its last move
     /// (`Entity.horizontalCollision`): a mob's last move, or a server player's
