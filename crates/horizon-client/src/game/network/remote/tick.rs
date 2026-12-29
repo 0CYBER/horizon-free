@@ -290,13 +290,14 @@ impl Game<'_> {
             self.input_move_rest();
             (None, false, None)
         };
+        let jump = self.jump_for_tick(playing);
         let held = |action| playing && self.keys.held(action);
         let mut keys = Keys {
             forward: held(Action::Forward),
             backward: held(Action::Back),
             left: held(Action::Left),
             right: held(Action::Right),
-            jump: held(Action::Jump),
+            jump,
             shift: held(Action::Sneak),
             sprint: held(Action::Sprint),
             sprint_suppressed: false,

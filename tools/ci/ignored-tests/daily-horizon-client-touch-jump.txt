@@ -1,0 +1,2 @@
+# Touch Jump between movement ticks on a Game with prepared resources.
+horizon-client game::pad::parity_tests::a_touch_jump_reaches_one_movement_tick_even_if_the_finger_lifted lib daily resources

@@ -422,6 +422,10 @@ impl Game<'_> {
         let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
         let abandoning_menu =
             leaving_mod_screen && screen != Screen::Inventory && self.mod_screen_menu().is_some();
+        // An overlay can close from its own opened hook, before the next touch poll.
+        if self.screen == Screen::Playing && screen != Screen::Playing {
+            self.touch_cancel_jump();
+        }
         self.screen = screen;
         if leaving_mod_screen {
             self.native_mod_screen = None;

@@ -39,6 +39,8 @@ pub(super) struct PlayTouch {
     active: bool,
     /// The built-in buttons dispatched at the last poll, for their edges.
     buttons: PadState,
+    /// A touch press can be followed by a release poll before movement ticks.
+    jump_pending: bool,
     /// Touch owners per dispatched action: a built-in button and a custom
     /// button can hold the same action, and it releases only when the last
     /// of them lets go.
@@ -99,6 +101,17 @@ impl Game<'_> {
     /// either way.
     pub(super) fn touch_yield(&mut self) {
         self.touch_play.active = false;
+        self.touch_cancel_jump();
+    }
+
+    pub(super) fn touch_cancel_jump(&mut self) {
+        self.touch_play.jump_pending = false;
+    }
+
+    /// Consume the press even when Jump is still held or a screen took the tick.
+    pub(super) fn jump_for_tick(&mut self, playing: bool) -> bool {
+        let tapped = std::mem::take(&mut self.touch_play.jump_pending);
+        playing && (tapped || self.keys.held(Action::Jump))
     }
 
     /// Refresh the controls from the merged settings feed: player buttons
@@ -282,10 +295,12 @@ impl Game<'_> {
             }
         };
         if fire {
-            self.mapped_key(key, down, false, key, Source::Touch)
-        } else {
-            Ok(())
+            self.mapped_key(key, down, false, key, Source::Touch)?;
+            if down && Action::Jump.key() == Some(key) && self.keys.held_by(&key, Source::Touch) {
+                self.touch_play.jump_pending = true;
+            }
         }
+        Ok(())
     }
 
     /// A mouse mapping from touch, as `touch_mapped_key`. `extras`
@@ -367,6 +382,7 @@ impl Game<'_> {
         self.touch_play.controls.clear();
         self.touch_drain();
         self.touch_dispatch_buttons(&PadState::default());
+        self.touch_cancel_jump();
     }
 
     /// The live facts the controls draw and hit-test by.

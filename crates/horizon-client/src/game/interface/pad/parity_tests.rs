@@ -107,6 +107,43 @@ fn a_keyboard_release_keeps_the_sneak_the_pad_went_on_to_hold() {
 
 #[test]
 #[ignore = "daily"]
+fn a_touch_jump_reaches_one_movement_tick_even_if_the_finger_lifted() {
+    playing(|game| {
+        let jump = |game: &mut Game, down| {
+            game.pad_action_from("key.jump", down, Source::Touch)
+                .unwrap();
+        };
+        jump(game, true);
+        jump(game, false);
+        assert!(game.jump_for_tick(true));
+        assert!(!game.jump_for_tick(true));
+
+        jump(game, true);
+        assert!(game.jump_for_tick(true));
+        assert!(game.jump_for_tick(true));
+        jump(game, false);
+        assert!(!game.jump_for_tick(true));
+
+        jump(game, true);
+        jump(game, false);
+        assert!(!game.jump_for_tick(false));
+        assert!(!game.jump_for_tick(true));
+
+        jump(game, true);
+        jump(game, false);
+        game.set_screen(Screen::Paused);
+        game.set_screen(Screen::Playing);
+        assert!(!game.jump_for_tick(true));
+
+        jump(game, true);
+        jump(game, false);
+        game.touch_yield();
+        assert!(!game.jump_for_tick(true));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_touch_sneak_tap_lets_go_with_the_pads_toggle_sneak_on() {
     playing(|game| {
         // Toggle Sneak is the controller's setting: a touch tap holds
