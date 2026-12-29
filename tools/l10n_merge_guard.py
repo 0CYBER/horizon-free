@@ -26,8 +26,8 @@ mark is how a withdrawn approval arrives.
 
 `--paths-only` is the required check's half: the paths, not the approvals. Without it a language with
 unproofread strings would never merge; with it the branch stays what it claims to be. `--root` names the
-checkout to read, for the case that matters most: the required check runs *main's* copy of this file
-against a branch that may have rewritten it, so the file it executes is not the one beside it. `--head`
+checkout to read when it is not the one this file sits in. The required check runs *main's* present copy
+of this file, from a checkout of main, against a branch that may have rewritten it. `--head`
 names the revision to judge when it is not the checkout's. `--patch` reads the paths out of a patch
 instead, the way the job that pushes checks what it received from the job that downloaded it.
 
