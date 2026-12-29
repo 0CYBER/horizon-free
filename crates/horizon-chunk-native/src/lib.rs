@@ -541,6 +541,20 @@ impl Backend for NativeBackend {
         self.write_records(folder, &HashMap::new(), records, reject)
     }
 
+    fn saved_chunk_modified(&self, x: i32, z: i32) -> Option<i64> {
+        let _read = self.positions.read((x, z));
+        let modified = self
+            .read(
+                || format!("stat chunk {x},{z}"),
+                || Ok(self.store.record_modified(Key::chunk(x, z))?),
+            )
+            .ok()??;
+        let since_epoch = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        Some(since_epoch.as_secs() as i64)
+    }
+
     fn region_chunks(&self, rx: i32, rz: i32) -> Result<Vec<Position>> {
         self.read(
             || format!("list region {rx},{rz}"),

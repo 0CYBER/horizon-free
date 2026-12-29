@@ -77,7 +77,7 @@ impl Game<'_> {
             .map(|save| &**save)
     }
 
-    /// `level_saved_chunk_modified`: the region header's timestamp of the saved chunk.
+    /// `level_saved_chunk_modified`: the storage backend's timestamp of the saved chunk.
     pub(super) fn level_saved_chunk_modified(&self, level: LevelRef, pos: [i32; 2]) -> Option<i64> {
         if !chunk_in_world(pos) {
             return None;

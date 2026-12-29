@@ -54,6 +54,10 @@ pub trait VFile: Send + Sync {
         }
         self.write_at(buf, offset)
     }
+    /// Last modification time when the filesystem exposes it.
+    fn modified(&self) -> Option<std::time::SystemTime> {
+        None
+    }
     fn len(&self) -> io::Result<u64>;
     fn is_empty(&self) -> io::Result<bool> {
         Ok(self.len()? == 0)
@@ -561,6 +565,12 @@ impl VFile for RealFile {
                 .fetch_add(padding as u64, Ordering::Relaxed);
         }
         Ok(())
+    }
+    // Windows can defer the last-write timestamp until all write handles close.
+    // Keep the conservative default while a region is open there.
+    #[cfg(not(windows))]
+    fn modified(&self) -> Option<std::time::SystemTime> {
+        self.file.metadata().ok()?.modified().ok()
     }
     fn len(&self) -> io::Result<u64> {
         Ok(self.file.metadata()?.len())

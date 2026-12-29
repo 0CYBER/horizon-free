@@ -142,6 +142,19 @@ struct Entry {
     slot: Slot,
 }
 
+fn live_read(
+    entries: &mut HashMap<u64, Entry>,
+    level: LevelRef,
+    read: u64,
+    now: Instant,
+) -> Option<&Entry> {
+    if now.duration_since(entries.get(&read)?.at) >= READ_LIFETIME {
+        entries.remove(&read);
+        return None;
+    }
+    entries.get(&read).filter(|e| e.level == level)
+}
+
 struct Job {
     id: u64,
     save: Arc<SaveDir>,
@@ -278,8 +291,8 @@ impl Game<'_> {
         if !self.saved_chunks_allowed(level) {
             return None;
         }
-        let entries = reads().entries.lock().ok()?;
-        let entry = entries.get(&read).filter(|e| e.level == level)?;
+        let mut entries = reads().entries.lock().ok()?;
+        let entry = live_read(&mut entries, level, read, Instant::now())?;
         Some(match &entry.slot {
             Slot::Running => SavedChunkState::Pending,
             Slot::Done(Some(_)) => SavedChunkState::Ready,
@@ -298,9 +311,9 @@ impl Game<'_> {
         }
         let entry = {
             let mut entries = reads().entries.lock().ok()?;
-            match entries.get(&read) {
-                Some(e) if e.level == level && matches!(e.slot, Slot::Done(_)) => {}
-                _ => return None,
+            let entry = live_read(&mut entries, level, read, Instant::now())?;
+            if matches!(entry.slot, Slot::Running) {
+                return None;
             }
             entries.remove(&read)?
         };
@@ -356,6 +369,27 @@ mod tests {
     use horizon_client::chunk::Chunk;
     use mod_api::SavedChunkState;
     use std::sync::Arc;
+
+    #[test]
+    fn a_finished_read_expires_on_lookup_without_another_request() {
+        use super::{Entry, READ_LIFETIME, Slot, live_read};
+        use mod_api::{DimensionKey, LevelRef, WorldEpoch};
+        use std::{collections::HashMap, time::Instant};
+
+        let level = LevelRef::new(WorldEpoch::new(1), DimensionKey::OVERWORLD);
+        let at = Instant::now();
+        let mut entries = HashMap::from([(
+            1,
+            Entry {
+                level,
+                at,
+                slot: Slot::Done(Some(Box::new(Chunk::empty(0, 0)))),
+            },
+        )]);
+        assert!(live_read(&mut entries, level, 1, at).is_some());
+        assert!(live_read(&mut entries, level, 1, at + READ_LIFETIME).is_none());
+        assert!(entries.is_empty());
+    }
 
     /// Nibble order: even blocks in the low nibble, as the saved layers store them.
     #[test]

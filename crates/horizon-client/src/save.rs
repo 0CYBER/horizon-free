@@ -3697,6 +3697,10 @@ pub trait Backend: Send + Sync {
     }
     /// A saved record was read but could not be interpreted by SaveDir.
     fn fail_read(&self, _folder: &str, _x: i32, _z: i32, _error: &dyn std::fmt::Display) {}
+    /// Last write in Unix seconds, possibly rounded up to a later region write.
+    fn saved_chunk_modified(&self, _x: i32, _z: i32) -> Option<i64> {
+        None
+    }
     /// The saved chunk in native or complete NBT form, or `None` if absent.
     fn load_chunk(
         &self,
@@ -6064,8 +6068,8 @@ impl SaveDir {
         Ok(())
     }
     /// When the saved chunk `x, z` was last written to its region file, in seconds since the Unix
-    /// epoch, from the region header. A write waiting for the writer reads as now, an erase waiting
-    /// for it as no chunk; `None` for a chunk the file does not hold.
+    /// epoch. Native storage uses the containing region's time. A pending write reads as now.
+    /// A pending erase or a chunk the file does not hold reads as `None`.
     pub fn saved_chunk_modified(&self, x: i32, z: i32) -> Option<i64> {
         let pending = self
             .pending
@@ -6080,6 +6084,9 @@ impl SaveDir {
             }
             Some(false) => return None,
             None => {}
+        }
+        if let Some(backend) = &self.backend {
+            return backend.saved_chunk_modified(x, z);
         }
         let key = (x >> 5, z >> 5);
         let path = self.region_path("region", key.0, key.1);

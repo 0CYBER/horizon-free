@@ -341,6 +341,15 @@ fn native_world_savedir_round_trip_and_simultaneous_open() {
             .save_later(&[Arc::clone(&expected)], context.registry, &biomes)
             .unwrap();
         first.flush().unwrap();
+        assert_eq!(other.saved_chunk_modified(second.x, second.z), None);
+        let modified = fs::metadata(root.join(STORE_DIR).join("r.-1.0.sr"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let stamp = other.saved_chunk_modified(expected.x, expected.z).unwrap();
+        assert!(stamp >= modified.as_secs() as i64);
         load(&other, &expected);
         other
             .save_later(&[Arc::clone(&second)], context.registry, &biomes)
@@ -359,6 +368,7 @@ fn native_world_savedir_round_trip_and_simultaneous_open() {
     let reopened = SaveDir::for_world(&world, dimension, SHAPE).unwrap();
     load(&reopened, &expected);
     load(&reopened, &second);
+    assert!(reopened.saved_chunk_modified(second.x, second.z).is_some());
     assert_eq!(fs::read(world.join("level.dat")).unwrap(), guard);
     assert!(!world.join("level.dat_old").exists());
     drop(reopened);

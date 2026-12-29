@@ -798,13 +798,29 @@ impl SectorStore {
 
     /// Check the index without reading or validating the record payload.
     pub fn contains_key(&self, key: Key) -> io::Result<bool> {
+        Ok(self.region_containing(key)?.is_some())
+    }
+
+    fn region_containing(&self, key: Key) -> io::Result<Option<Arc<Region>>> {
         let Some(region) = self.region(key.region(), false)? else {
-            return Ok(false);
+            return Ok(None);
         };
         region.check()?;
-        Ok(region
+        let present = region
             .table(key.kind)
-            .is_some_and(|table| table.load(key.slot()).0 != 0))
+            .is_some_and(|table| table.load(key.slot()).0 != 0);
+        Ok(present.then_some(region))
+    }
+
+    /// The region may have changed since this record was written. If the file
+    /// has no timestamp, conservatively report a present record as current.
+    pub fn record_modified(&self, key: Key) -> io::Result<Option<std::time::SystemTime>> {
+        Ok(self.region_containing(key)?.map(|region| {
+            region
+                .file
+                .modified()
+                .unwrap_or_else(std::time::SystemTime::now)
+        }))
     }
 
     /// Bytes occupied on disk by `key`'s record extent (rounded up to the region's
