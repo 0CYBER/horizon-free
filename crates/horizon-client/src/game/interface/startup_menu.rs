@@ -700,6 +700,11 @@ impl Loading {
     }
 
     fn menu_option_events(&mut self, events: Vec<Event>) {
+        // After cancelling an entry, the player can change the graphics or packs.
+        // Keep drawing, but build from the new selection at handoff.
+        if self.menu.pending.is_none() && !events.is_empty() {
+            self.world_renderer_time = None;
+        }
         for event in events {
             match event {
                 // No world debug list exists before Game construction.
@@ -1645,6 +1650,7 @@ impl Loading {
             }
         }
         self.loaded = None;
+        self.world_renderer_time = None;
         self.delivered = false;
         if let Some(handle) = self.handle.take() {
             handle.join().map_err(|payload| {
@@ -1993,6 +1999,7 @@ mod tests {
         Loading {
             window: None,
             renderer: None,
+            world_renderer_time: None,
             boot: horizon_client::hud::HudAtlas::boot(),
             gui: None,
             settings: Settings::default(),

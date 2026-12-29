@@ -420,6 +420,7 @@ pub(super) fn run_loading(
     let loading = Loading {
         window: None,
         renderer: None,
+        world_renderer_time: None,
         boot: horizon_client::hud::HudAtlas::boot(),
         gui: None,
         settings,
