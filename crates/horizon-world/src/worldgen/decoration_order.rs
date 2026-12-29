@@ -58,7 +58,7 @@ struct Ranked {
 
 /// Where a player is, and the chunk their tickets are at: a teleport leaves those behind until the
 /// client confirms it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct PlayerChunks {
     pub at: (i32, i32),
     pub tickets: (i32, i32),
@@ -75,6 +75,8 @@ impl From<(i32, i32)> for PlayerChunks {
 struct PlayerTickets {
     /// The chunks of each player last ([`DecorationOrder::move_players`]).
     players: FxHashMap<u32, PlayerChunks>,
+    /// `players` when moves were counted last.
+    counted_players: FxHashMap<u32, PlayerChunks>,
     /// The chunks with a player's tickets when moves were counted last, sorted, each once.
     counted: Vec<(i32, i32)>,
     /// The batch that brought tickets to each of `counted`.
@@ -89,13 +91,21 @@ struct PlayerTickets {
 }
 
 impl PlayerTickets {
-    fn place(&mut self, players: impl Iterator<Item = (u32, Option<impl Into<PlayerChunks>>)>) {
+    /// Whether one of `players` is somewhere else than when moves were counted last.
+    fn place(
+        &mut self,
+        players: impl Iterator<Item = (u32, Option<impl Into<PlayerChunks>>)>,
+    ) -> bool {
+        let mut moved = false;
         for (player, chunks) in players {
+            let chunks = chunks.map(Into::into);
+            moved |= self.counted_players.get(&player) != chunks.as_ref();
             match chunks {
-                Some(chunks) => self.players.insert(player, chunks.into()),
+                Some(chunks) => self.players.insert(player, chunks),
                 None => self.players.remove(&player),
             };
         }
+        moved
     }
 
     fn slots(&self) -> u64 {
@@ -197,14 +207,15 @@ impl DecorationOrder {
     }
 
     /// Where the players of a part of the level with a thread of its own are now (None: not in the
-    /// level), given at each of its ticks. The next [`Self::count_moves`] counts it.
+    /// level), given at each of its ticks. The next [`Self::count_moves`] counts it, unless nobody
+    /// moved since the last: what is ranked then is for the moves counted already.
     pub fn move_players(
         &mut self,
         here: impl Iterator<Item = (u32, Option<impl Into<PlayerChunks>>)>,
     ) {
         let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
-        tickets.place(here);
-        self.batch = tickets.batches + 1;
+        let moved = tickets.place(here);
+        self.batch = tickets.batches + u64::from(moved);
     }
 
     /// Counts the whole level's moves since the last call, once a server tick: a long jump, or
@@ -218,6 +229,12 @@ impl DecorationOrder {
         let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
         tickets.players.retain(|&player, _| !gone(player));
         tickets.place(here);
+        let PlayerTickets {
+            players,
+            counted_players,
+            ..
+        } = &mut *tickets;
+        counted_players.clone_from(players);
         tickets.batches += 1;
         self.batch = tickets.batches;
         let now = tickets.chunks(|player| player.tickets);
@@ -909,6 +926,30 @@ mod tests {
                 (16_384, [false; 2])
             );
         }
+    }
+
+    #[test]
+    fn who_stands_still_keeps_their_order_when_the_next_moves_grow_the_map() {
+        let alias = LevelAlias::NONE;
+        let still = (1, Some((0, 0)));
+        let mut order = DecorationOrder::default();
+        order.count_moves([still].into_iter(), |_| false);
+        // Seen again after the count, as in a view pass, and only then ranked.
+        order.move_players([still].into_iter());
+        order.reassign((0, 0), 10, &alias, |_, _| false);
+        assert!(order.settled(&alias), "nothing is left to count");
+        let far = [still, (2, Some((1000, 0))), (3, Some((0, 1000)))];
+        order.count_moves(far.into_iter(), |_| false);
+        assert_eq!(order.ticket_slots(), 16384);
+        assert!(
+            !order.outgrown(&alias),
+            "ranked with the map of its own move"
+        );
+
+        // Who did move is ranked for the count to come.
+        order.move_players([(1, Some((40, 0)))].into_iter());
+        order.reassign((40, 0), 10, &alias, |_, _| false);
+        assert!(!order.settled(&alias));
     }
 
     #[test]

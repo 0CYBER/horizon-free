@@ -54,7 +54,7 @@ impl Game<'_> {
         for dim in viewed {
             let _span = horizon_client::spans::guard("view_pass");
             self.enter_level(dim)?;
-            self.update_dedicated_streaming();
+            self.update_viewed_streaming();
             self.lan_update_streaming();
             self.update_world();
             // ServerChunkCache.tick runs the loading tracker while frozen too, but only

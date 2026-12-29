@@ -3692,7 +3692,7 @@ impl Game<'_> {
         // One who disconnects in a region stays `away`, and only the shared roster drops them.
         let left = |conn| !host.hub.lan.shared.roster_has(conn);
         let gone = |conn| !host.hub.away.contains(&conn) || left(conn) || elsewhere(conn);
-        let here = host.loading_players(self.spectators_generate_chunks());
+        let here = host.loading_players(self.dim.id(), self.spectators_generate_chunks());
         if self.regions.link.is_some() {
             self.streaming.move_players(here);
         } else {
@@ -3700,7 +3700,7 @@ impl Game<'_> {
         }
     }
 
-    fn spectators_generate_chunks(&self) -> bool {
+    pub(super) fn spectators_generate_chunks(&self) -> bool {
         self.ui
             .rules
             .bool_at(horizon_client::gamerules::vanilla::SPECTATORS_GENERATE_CHUNKS)
@@ -3731,6 +3731,22 @@ impl Game<'_> {
     /// ticket), an integrated one the spawn chunk's.
     pub(super) fn update_dedicated_streaming(&mut self) {
         self.move_ticket_players();
+        self.update_streaming_area();
+    }
+
+    /// [`Self::update_dedicated_streaming`] for a view pass, which comes after the level's turn:
+    /// `players_left_levels` has counted its players. Who came since waits for the next turn.
+    pub(super) fn update_viewed_streaming(&mut self) {
+        if self.level_has_players(self.dim)
+            && let Some(host) = self.lan.as_ref()
+        {
+            let here = host.loading_players(self.dim.id(), self.spectators_generate_chunks());
+            self.streaming.move_players(here);
+        }
+        self.update_streaming_area();
+    }
+
+    fn update_streaming_area(&mut self) {
         let guest = self.loading_guest_chunk();
         self.streaming.radius = streaming_radius(
             self.is_dedicated_server(),
@@ -5545,6 +5561,51 @@ mod tests {
             }
             assert_eq!(tick(game), 8192, "sent back in the Overworld's turn");
             assert!(game.level_has_players(Dim::Nether));
+            assert_eq!(tick(game), 8192);
+        });
+    }
+
+    /// Two players apart in a level leave it, come back together in an earlier level's turn, and are
+    /// gone again before it is ticked. Its own turn saw them together: then one area goes, not two.
+    #[test]
+    #[ignore = "daily"]
+    fn a_visit_between_a_levels_ticks_counts_at_its_turn() {
+        use crate::game::{Dim, server_travel::LevelTeleport};
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let place = |game: &mut crate::game::Game<'_>, conn, dimension: &str, x| {
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(conn, |guest| {
+                    guest.position[0] = x;
+                    guest.dimension = dimension.into();
+                })
+                .unwrap();
+            };
+            let tick = |game: &mut crate::game::Game<'_>| {
+                game.tick_server(false).unwrap();
+                game.enter_level(Dim::Nether).unwrap();
+                game.streaming.ticket_slots()
+            };
+            for (conn, x) in [(12, 8.0), (13, 648.0)] {
+                place(game, conn, "minecraft:the_nether", x);
+                assert_eq!(tick(game), 8192);
+            }
+            for conn in [12, 13] {
+                place(game, conn, "minecraft:overworld", 8.0);
+                game.level_teleports.push(LevelTeleport {
+                    conn,
+                    dim: Dim::Nether,
+                    from: None,
+                    at: [8.0, 70.0, 8.0],
+                    rotation: None,
+                    vehicle: None,
+                    hurt: None,
+                });
+            }
+            assert_eq!(tick(game), 8192);
+            assert!(game.level_has_players(Dim::Nether), "back for a visit");
+            for conn in [12, 13] {
+                place(game, conn, "minecraft:overworld", 8.0);
+            }
             assert_eq!(tick(game), 8192);
         });
     }

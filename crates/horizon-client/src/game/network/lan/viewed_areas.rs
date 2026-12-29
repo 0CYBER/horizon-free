@@ -18,14 +18,15 @@ impl LanHost {
         })
     }
 
-    /// Every guest by connection, with their chunks if they load the level in place
+    /// Every guest by connection, with their chunks if they load level `dimension`
     /// ([`Self::loading_chunks`], without a mod's view centre).
     pub(in crate::game) fn loading_players(
         &self,
+        dimension: &str,
         rule: bool,
     ) -> impl Iterator<Item = (u32, Option<PlayerChunks>)> {
         self.hub.guests.simulation_iter().map(move |g| {
-            let loads = self.hub.watches(g)
+            let loads = g.watches_level(dimension)
                 && (crate::game::game_mode::loads_chunks(rule, g.spectator())
                     || self.staff_vanished(g.uuid));
             let chunks = || PlayerChunks {

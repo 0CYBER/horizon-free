@@ -5,3 +5,4 @@ horizon-client game::dedicated::tests::a_player_who_disconnects_in_a_region_leav
 horizon-client game::dedicated::tests::a_teleport_moves_the_tickets_once_it_is_confirmed lib daily game-boot
 horizon-client game::dedicated::tests::players_back_before_a_levels_turn_do_not_grow_its_ticket_map lib daily game-boot
 horizon-client game::dedicated::tests::regions_share_their_levels_ticket_map lib daily game-boot
+horizon-client game::dedicated::tests::a_visit_between_a_levels_ticks_counts_at_its_turn lib daily game-boot
