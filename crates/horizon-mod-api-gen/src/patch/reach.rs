@@ -36,7 +36,7 @@ pub(super) fn extend(source: &mut Source, krate: &str, tree: &mut Tree) {
                 continue;
             };
             let mut paths = Vec::new();
-            for item in &items {
+            for item in items.iter() {
                 // A `cfg`-gated `use` is followed like any other: a module it reaches gets a mirror
                 // carrying the module's own `cfg` guard, and a module the source does not have
                 // resolves to nothing instead of adding a mirror.

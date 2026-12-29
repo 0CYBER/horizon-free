@@ -1483,7 +1483,6 @@
   "Could not complete game launch: {error}": "Не вдалося завершити запуск гри: {error}",
   "Could not create a Windows-compatible build folder. Choose a destination with a writable parent folder whose full path contains only ASCII characters and no spaces.": "Не вдалося створити сумісну з Windows папку для збирання. Виберіть місце, батьківська папка якого доступна для запису, а її повний шлях містить лише символи ASCII без пробілів.",
   "Could not hash native mod inputs": "Не вдалося обчислити хеш вхідних даних нативних модів",
-  "Could not hash patch inputs": "Не вдалося обчислити хеш вхідних даних патчів",
   "Could not fetch original jars for {name}: {error}": "Не вдалося отримати оригінальні jar-файли для {name}: {error}",
   "Could not inspect native mod {mod}'s DLL exports: {error}": "Не вдалося перевірити експортовані символи DLL нативного мода {mod}: {error}",
   "Could not keep the mod tools: {why}": "Не вдалося зберегти інструменти модів: {why}",

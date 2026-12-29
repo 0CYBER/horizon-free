@@ -10,6 +10,7 @@
 use quote::{ToTokens, format_ident, quote};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use syn::visit::Visit;
 use syn::{ImplItem, Item};
 
@@ -125,7 +126,8 @@ const PLACE_MACROS: &[&str] = &[
 
 /// One source module: its items, from its file or its inline `mod` block.
 pub(crate) struct Module {
-    pub(crate) items: Vec<Item>,
+    /// Shared: a path is followed by reading its modules' items while more modules are parsed.
+    pub(crate) items: Rc<Vec<Item>>,
 }
 
 /// The game crate's modules by path, parsed lazily from the pinned source.
@@ -331,6 +333,7 @@ impl Source {
                     })
                     .ok_or_else(|| format!("no module {path}"))?
             };
+            let items = Rc::new(items);
             self.parsed.insert(path.to_owned(), Module { items });
         }
         Ok(&self.parsed[path])
@@ -355,7 +358,7 @@ impl Source {
         };
         let items = module.items.clone();
         let mut out = module_macros(&items);
-        for item in &items {
+        for item in items.iter() {
             if let Item::Mod(child) = item
                 && child.attrs.iter().any(|a| a.path().is_ident("macro_use"))
             {
@@ -542,7 +545,7 @@ pub(crate) fn find(source: &mut Source, target: &str) -> Result<Found, (&'static
         .items
         .clone();
     let mut found = Vec::new();
-    for item in &items {
+    for item in items.iter() {
         match item {
             Item::Fn(function) if owner.is_empty() && function.sig.ident == name => {
                 found.push(Found {
@@ -1714,7 +1717,7 @@ fn mirror_rooted(
                         .items,
                 );
             }
-            items
+            Rc::new(items)
         }
         None => source.module(path)?.items.clone(),
     };
@@ -2465,7 +2468,8 @@ mod tests {
                 Module {
                     items: syn::parse_file("fn private_helper() {} pub fn public_helper() {}")
                         .unwrap()
-                        .items,
+                        .items
+                        .into(),
                 },
             )]),
             ..Default::default()
@@ -2493,7 +2497,7 @@ mod tests {
         source.parsed.insert(
             "horizon_client::game".to_owned(),
             Module {
-                items: syn::parse_file("fn game_helper() {}").unwrap().items,
+                items: syn::parse_file("fn game_helper() {}").unwrap().items.into(),
             },
         );
         assert!(
@@ -2520,7 +2524,8 @@ mod tests {
                 Module {
                     items: syn::parse_file("pub mod render {} pub fn render() {}")
                         .unwrap()
-                        .items,
+                        .items
+                        .into(),
                 },
             )]),
             ..Default::default()
@@ -2613,7 +2618,7 @@ mod tests {
                     ),
                 ]
                 .map(|(path, text)| {
-                    let items = syn::parse_file(text).unwrap().items;
+                    let items = syn::parse_file(text).unwrap().items.into();
                     (path.to_owned(), Module { items })
                 }),
             ),

@@ -1611,7 +1611,6 @@
   "Could not complete game launch: {error}": "无法完成游戏启动：{error}",
   "Could not create a Windows-compatible build folder. Choose a destination with a writable parent folder whose full path contains only ASCII characters and no spaces.": "无法创建与 Windows 兼容的构建文件夹。请选择一个目标位置：其父文件夹必须可写，且完整路径只能包含 ASCII 字符且不能有空格。",
   "Could not hash native mod inputs": "无法计算原生模组输入的哈希",
-  "Could not hash patch inputs": "无法计算补丁输入的哈希",
   "Could not inspect native mod {mod}'s DLL exports: {error}": "无法检查原生模组 {mod} 的 DLL 导出：{error}",
   "Could not keep the mod tools: {why}": "无法保留模组工具：{why}",
   "Could not read instance settings: {error}": "无法读取实例设置：{error}",

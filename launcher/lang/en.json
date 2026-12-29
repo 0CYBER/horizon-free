@@ -335,7 +335,6 @@
   "Could not copy the build: {error}": "Could not copy the build: {error}",
   "Could not create a Windows-compatible build folder. Choose a destination with a writable parent folder whose full path contains only ASCII characters and no spaces.": "Could not create a Windows-compatible build folder. Choose a destination with a writable parent folder whose full path contains only ASCII characters and no spaces.",
   "Could not hash native mod inputs": "Could not hash native mod inputs",
-  "Could not hash patch inputs": "Could not hash patch inputs",
   "Could not import the build: {error}": "Could not import the build: {error}",
   "Could not fetch original jars for {name}: {error}": "Could not fetch original jars for {name}: {error}",
   "Could not inspect native mod {mod}'s DLL exports: {error}": "Could not inspect native mod {mod}'s DLL exports: {error}",

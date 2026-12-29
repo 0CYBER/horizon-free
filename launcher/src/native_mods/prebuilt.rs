@@ -1185,6 +1185,19 @@ struct Link {
 }
 
 impl Compiled {
+    /// A library whose recorded inputs are `build`, for tests of what links it.
+    #[cfg(test)]
+    pub(super) fn built_from(build: &str) -> Self {
+        Self {
+            path: PathBuf::new(),
+            link: Link {
+                identity: String::new(),
+                sha256: String::new(),
+                build: build.to_owned(),
+            },
+        }
+    }
+
     pub(super) fn hash_link(&self, hash: &mut Sha256) {
         hash.update(&self.link.build);
         hash.update(&self.link.sha256);

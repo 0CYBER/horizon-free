@@ -9,7 +9,7 @@ use super::{api, prebuilt::Identity, Bundle, Step};
 use crate::i18n::trf;
 use crate::rust_toolchain::Toolchain;
 use horizon_platform::mod_build::api_gen;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -170,20 +170,35 @@ pub(super) fn build(
         return Ok(None);
     };
     // The patched crates, against the prebuilt game and the mods.
+    let mut sources = Vec::new();
+    for bundle in &prepared.bundles {
+        let files = super::package::checked_files(bundle)?;
+        let names: Vec<Names> = files
+            .iter()
+            .map(|(name, bytes)| Names::read_file(name, bytes))
+            .collect();
+        sources.push((crates[bundle.manifest.id.as_str()].as_str(), names));
+    }
     let mut compiled = Vec::new();
     for name in &prepared.names {
         let rlib = out.join(format!("lib{name}.rlib"));
-        let mut hash = sha2::Sha256::new();
-        use sha2::Digest;
-        hash.update(sdk.commit());
-        for bundle in &prepared.bundles {
-            hash.update(
-                super::source_digest(bundle)
-                    .ok_or(crate::i18n::tr("Could not hash patch inputs"))?,
-            );
-            rlibs[bundle.manifest.id.as_str()].hash_link(&mut hash);
-        }
-        let fingerprint = format!("{:x}", hash.finalize());
+        let source = prepared.dir.join(name).join("src/lib.rs");
+        let text = fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+        // Only the mods this crate can refer to are its inputs, and only they are linked to it: a
+        // change in another mod leaves the compiled crate as it is.
+        let linked = named_mods(&text, &sources);
+        let ids: Vec<&str> = prepared
+            .bundles
+            .iter()
+            .map(|bundle| bundle.manifest.id.as_str())
+            .filter(|id| linked.contains(crates[id].as_str()))
+            .collect();
+        let fingerprint = fingerprint(
+            sdk.commit(),
+            sdk.game_features(),
+            &text,
+            ids.iter().map(|id| (crates[id].as_str(), &rlibs[id])),
+        );
         let saved = rlib.with_extension("fingerprint");
         if rlib.is_file() && fs::read_to_string(&saved).ok().as_deref() == Some(&fingerprint) {
             compiled.push((name.clone(), rlib));
@@ -200,7 +215,7 @@ pub(super) fn build(
         ])
         .arg("-o")
         .arg(&rlib)
-        .arg(prepared.dir.join(name).join("src/lib.rs"));
+        .arg(&source);
         for feature in sdk.game_features() {
             cmd.arg("--cfg").arg(format!("feature=\"{feature}\""));
         }
@@ -210,8 +225,7 @@ pub(super) fn build(
         for (krate, library) in sdk_externs(game, sdk)? {
             externs.push(format!("--extern\n{krate}={}", library.display()));
         }
-        for bundle in &prepared.bundles {
-            let id = bundle.manifest.id.as_str();
+        for id in ids {
             externs.push(format!(
                 "--extern\n{}={}",
                 crates[id],
@@ -233,6 +247,135 @@ pub(super) fn build(
         rlibs: compiled,
         installs: prepared.installs,
     }))
+}
+
+/// The crates a Rust source can refer to: its identifiers, and its literals' text, which a macro
+/// could read as code. `None` when it may name any crate: it doesn't tokenize, or it says that it
+/// takes code from a file that isn't a `.rs` one, which may be outside the package.
+struct Names(Option<(HashSet<String>, Vec<String>)>);
+
+impl Names {
+    /// The names in a packaged file. One that isn't a `.rs` file can be Rust too, and a macro can
+    /// hide the `path` attribute that says so. Most aren't (a readme, a texture), so what looks
+    /// like an `include` in one doesn't count.
+    fn read_file(name: &str, bytes: &[u8]) -> Self {
+        let names = Self::read(&String::from_utf8_lossy(bytes));
+        if name.ends_with(".rs") {
+            return names;
+        }
+        let (idents, mut literals) = names.0.unwrap_or_default();
+        literals.extend(std::str::from_utf8(bytes).map(Self::normal));
+        Self(Some((idents, literals)))
+    }
+
+    /// The Kelvin sign is the one character rustc's normalization (NFC) turns into an ASCII
+    /// letter, and crate names are ASCII.
+    fn normal(text: &str) -> String {
+        text.replace('\u{212a}', "K")
+    }
+
+    fn read(source: &str) -> Self {
+        let (mut idents, mut literals) = Default::default();
+        let read = source
+            .parse()
+            .is_ok_and(|tokens| Self::collect(tokens, &mut idents, &mut literals));
+        Self(read.then_some((idents, literals)))
+    }
+
+    /// Whether all the code `tokens` stand for is in them or in `.rs` files.
+    fn collect(
+        tokens: proc_macro2::TokenStream,
+        idents: &mut HashSet<String>,
+        literals: &mut Vec<String>,
+    ) -> bool {
+        use proc_macro2::TokenTree;
+        // Whether the tokens before this one are `path =`, as in `#[path = "file"]`.
+        let (mut path, mut path_is) = (false, false);
+        for token in tokens {
+            let (after_path, after_path_is) = (path, path_is);
+            (path, path_is) = (false, false);
+            match token {
+                TokenTree::Group(group) => {
+                    if !Self::collect(group.stream(), idents, literals) {
+                        return false;
+                    }
+                }
+                TokenTree::Ident(ident) => {
+                    let ident = Self::normal(&ident.to_string());
+                    let ident = ident.trim_start_matches("r#");
+                    if ident == "include" {
+                        return false;
+                    }
+                    path = ident == "path";
+                    idents.insert(ident.to_owned());
+                }
+                TokenTree::Literal(literal) => {
+                    let text = literal.to_string();
+                    let value = syn::parse_str::<syn::LitStr>(&text).map(|literal| literal.value());
+                    if after_path_is && !value.as_ref().is_ok_and(|file| file.ends_with(".rs")) {
+                        return false;
+                    }
+                    literals.extend(value.map(|value| Self::normal(&value)));
+                    literals.push(Self::normal(&text));
+                }
+                TokenTree::Punct(punct) => {
+                    // `#[path = $file]`, in a macro.
+                    if after_path_is && punct.as_char() == '$' {
+                        return false;
+                    }
+                    path_is = after_path && punct.as_char() == '=';
+                }
+            }
+        }
+        true
+    }
+
+    fn has(&self, krate: &str) -> bool {
+        self.0.as_ref().is_none_or(|(idents, literals)| {
+            idents.contains(krate) || literals.iter().any(|text| text.contains(krate))
+        })
+    }
+}
+
+/// The crates of `mods` (each with its Rust sources' names) that a patch crate's source can refer
+/// to: those it names, and those their own sources name, as a macro one mod exports may expand to
+/// another mod's path.
+fn named_mods<'a>(source: &str, mods: &[(&'a str, Vec<Names>)]) -> HashSet<&'a str> {
+    let source = Names::read(source);
+    let mut named = HashSet::new();
+    let mut unread = vec![&source];
+    while let Some(names) = unread.pop() {
+        for (krate, sources) in mods {
+            if !named.contains(krate) && names.has(krate) {
+                named.insert(*krate);
+                unread.extend(sources);
+            }
+        }
+    }
+    named
+}
+
+/// What a compiled patch crate is made from: the game build and its features, the patched source
+/// (every mod's rows are applied in it), and the mod libraries linked to it. The toolchain and the
+/// compiler settings are in the output folder's own key (`prebuilt::kept_build`).
+fn fingerprint<'a>(
+    commit: &str,
+    features: &[String],
+    source: &str,
+    mods: impl Iterator<Item = (&'a str, &'a super::prebuilt::Compiled)>,
+) -> String {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    for text in [commit, &features.join(","), source] {
+        hash.update((text.len() as u64).to_le_bytes());
+        hash.update(text);
+    }
+    for (krate, library) in mods {
+        hash.update((krate.len() as u64).to_le_bytes());
+        hash.update(krate);
+        library.hash_link(&mut hash);
+    }
+    format!("{:x}", hash.finalize())
 }
 
 /// The SDK libraries a patch crate compiles against: the game crate and the facade crates.
@@ -859,5 +1002,86 @@ mod refusal_tests {
                 && err.contains(&current),
             "{err}"
         );
+    }
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::super::prebuilt::Compiled;
+
+    /// The fingerprint of a patch crate with `source`, beside mods `alpha` and `beta` whose
+    /// libraries were built from the given inputs.
+    fn kept(source: &str, alpha: &str, beta: &str) -> String {
+        let mods = [
+            ("fnr_alpha", Compiled::built_from(alpha)),
+            ("fnr_beta", Compiled::built_from(beta)),
+        ];
+        super::fingerprint(
+            "commit",
+            &[],
+            source,
+            mods.iter()
+                .filter(|(krate, _)| super::Names::read(source).has(krate))
+                .map(|(krate, library)| (*krate, library)),
+        )
+    }
+
+    #[test]
+    fn a_patch_crate_is_kept_until_its_source_or_a_mod_it_names_changes() {
+        let source = "fn tick() { fnr_alpha::note(1); }";
+        let first = kept(source, "a1", "b1");
+        assert_eq!(first, kept(source, "a1", "b2"), "beta isn't named");
+        assert_ne!(first, kept(source, "a2", "b1"), "alpha is linked");
+        let edited = "fn tick() { fnr_alpha::note(2); }";
+        assert_ne!(first, kept(edited, "a1", "b1"));
+    }
+
+    #[test]
+    fn a_mod_that_only_a_linked_mods_macro_names_is_linked() {
+        let beta = "macro_rules! call { () => { fnr_beta::value() } }";
+        let mods = [
+            ("fnr_alpha", vec![super::Names::read(beta)]),
+            ("fnr_beta", vec![super::Names::read("pub fn value() {}")]),
+            (
+                "fnr_gamma",
+                vec![super::Names::read("use fnr_alpha::call;")],
+            ),
+        ];
+        let through = super::named_mods("fn f() { fnr_alpha::call!() }", &mods);
+        assert_eq!(through, ["fnr_alpha", "fnr_beta"].into());
+        let direct = super::named_mods("fn f() { fnr_beta::value() }", &mods);
+        assert_eq!(direct, ["fnr_beta"].into());
+    }
+
+    #[test]
+    fn a_mod_named_in_any_form_is_linked() {
+        for source in [
+            "use fnr_alpha as a;",
+            "fn f() { g!({ [r#fnr_alpha::X] }) }",
+            r#"fn f() { g!("fnr_alpha::X") }"#,
+            r#"fn f() { g!("\x66nr_alpha::X") }"#,
+            "fn f( {",
+            "mod kept; include!(\"glue.toml\");",
+            "#[path = \"glue.toml\"] mod glue;",
+            "macro_rules! m { ($f:literal) => { #[path = $f] mod glue; } }",
+        ] {
+            assert!(super::Names::read(source).has("fnr_alpha"), "{source}");
+        }
+        // Rust reads the Kelvin sign as `K`.
+        assert!(super::Names::read("use fnr_\u{212a}::X;").has("fnr_K"));
+        let other = "#[path = \"b.rs\"] mod b; fn f() { fnr_alpha_two::x() } // fnr_alpha";
+        assert!(!super::Names::read(other).has("fnr_alpha"));
+    }
+
+    #[test]
+    fn a_mod_named_in_a_packaged_file_of_any_kind_is_linked() {
+        // As `#[$name = "glue.toml"] mod glue;` in a macro reads it.
+        let glue = "macro_rules! invoke { () => { fnr_alpha::value() } }";
+        let has = |name: &str, bytes: &[u8]| super::Names::read_file(name, bytes).has("fnr_alpha");
+        assert!(has("src/glue.toml", glue.as_bytes()));
+        assert!(has("src/glue", format!("#!/it's\n{glue}").as_bytes()));
+        // Files that aren't Rust don't link every mod.
+        assert!(!has("README.md", b"It doesn't include any other mod."));
+        assert!(!has("assets/icon.png", b"\x89PNG\r\n\x1a\n\xff\""));
     }
 }
