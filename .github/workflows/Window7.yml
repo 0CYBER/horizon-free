@@ -45,7 +45,7 @@ jobs:
           $dumpbin = Join-Path (Split-Path $link) dumpbin.exe
           # Windows 7 has no combase.dll. Forward CoTaskMemFree to ole32 and
           # provide the Windows 8+ CoIncrementMTAUsage behavior with a persistent MTA thread.
-          "LIBRARY combase\`nEXPORTS\`n    CoTaskMemFree=ole32.CoTaskMemFree\`n    CoIncrementMTAUsage" | Set-Content -Encoding ascii combase.def
+          ("LIBRARY combase" + [Environment]::NewLine + "EXPORTS" + [Environment]::NewLine + "    CoTaskMemFree=ole32.CoTaskMemFree" + [Environment]::NewLine + "    CoIncrementMTAUsage") | Set-Content -Encoding ascii combase.def
           $cl = Join-Path (Split-Path $link) cl.exe
           & $cl /nologo /O2 /MT /W4 /c /Fo:dist\combase.obj tools\windows7\combase.c
           if ($LASTEXITCODE) { throw 'combase.c compilation failed' }
