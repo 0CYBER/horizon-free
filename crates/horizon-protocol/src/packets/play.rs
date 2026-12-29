@@ -542,7 +542,8 @@ macro_rules! move_entity {
                 if !$pos {
                     w.bool(v.on_ground);
                 } else {
-                    let delta = v.delta.clone().unwrap_or(VecDelta::Linear([0; 3]));
+                    let zero = VecDelta::Linear([0; 3]);
+                    let delta = v.delta.as_ref().unwrap_or(&zero);
                     w.varint(i32::from(v.on_ground) | (delta.steps() as i32) << 1);
                     delta.write(w);
                 }

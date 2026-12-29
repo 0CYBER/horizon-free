@@ -1187,6 +1187,20 @@ fn stepped_moves_put_the_immediate_flag_before_the_delta_steps() {
 }
 
 #[test]
+fn missing_position_delta_writes_three_zero_shorts_before_rotation() {
+    let packet = Clientbound::MoveEntityPosRot(MoveEntityPosRot(MoveEntity {
+        id: 300,
+        delta: None,
+        rotation: Some((-3, 42)),
+        on_ground: true,
+    }));
+    assert_eq!(
+        packet.encode()[1..],
+        [0xac, 2, 1, 0, 0, 0, 0, 0, 0, 0xfd, 42]
+    );
+}
+
+#[test]
 fn move_entity_deltas_decode_like_vec_delta_codec() {
     let base = [10.0, 64.0, -3.5];
     assert_eq!(
