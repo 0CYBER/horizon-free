@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression for tools/redstone_diff.py::diff_frames (finding t01).
+"""Regression tests for machine selection and frame comparison in tools/redstone_diff.py.
 
 Pure Python: imports redstone_diff (argparse/json/random/etc. + lab), no game, Java,
 Cargo, network or vanilla data is started.
@@ -11,6 +11,24 @@ from tools import redstone_diff as rd
 
 def frame(tick, **blocks):
     return {'tick': tick, 'blocks': dict(blocks)}
+
+
+class MachineSelectionTest(unittest.TestCase):
+    def test_unknown_machine_is_not_an_empty_success(self):
+        with self.assertRaisesRegex(SystemExit, 'observer-lien'):
+            rd.build(24, 1, 40, ['observer-lien'])
+
+    def test_valid_machine_does_not_hide_unknown_names(self):
+        with self.assertRaises(SystemExit) as error:
+            rd.build(24, 1, 40, ['observer-line', 'soup-s2-0', 'torch-rign'])
+        message = str(error.exception)
+        self.assertIn('soup-s2-0', message)
+        self.assertIn('torch-rign', message)
+        self.assertNotIn('observer-line', message)
+
+    def test_selection_keeps_machine_order_and_seeded_soups(self):
+        machines = rd.build(24, 2, 40, ['soup-s2-0', 'observer-line', 'observer-line'])
+        self.assertEqual([m['name'] for _, m in machines], ['observer-line', 'soup-s2-0'])
 
 
 class DiffFramesTest(unittest.TestCase):
