@@ -939,10 +939,11 @@ fn bridge(
         for s in [&guest, &host] {
             if cfg!(windows) {
                 s.set_read_timeout(Some(idle.min(WAITING_TURN)))?;
-                s.set_write_timeout(Some(idle))?;
             } else {
                 s.set_read_timeout(Some(idle))?;
             }
+            // Both directions can be blocked in write_all, with no pending read to time out.
+            s.set_write_timeout(Some(idle))?;
             let _ = s.set_nodelay(true);
             let _ = horizon_friends::set_tcp_keepalive(s);
         }

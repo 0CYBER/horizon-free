@@ -161,11 +161,17 @@ fn a_bridge_gives_its_slot_back_when_either_end_closes() {
     settles_to_zero(&relay);
 }
 
-/// A guest that goes quiet and stops reading, with its socket open and the host still sending.
 #[test]
 #[ignore = "daily"]
 fn a_bridge_gives_its_slot_back_when_a_peer_stops_reading() {
-    let (relay, address, _) = Relay::spawn_local(Config {
+    // A silent guest can trigger a read timeout. If both ends keep sending without
+    // reading, both relay threads can be stuck in a write and only a write timeout helps.
+    stalled_bridge(false);
+    stalled_bridge(true);
+}
+
+fn stalled_bridge(guest_sends: bool) {
+    let (relay, address, server) = Relay::spawn_local(Config {
         max_bridges: 1,
         per_address: false,
         idle: Duration::from_millis(300),
@@ -191,13 +197,22 @@ fn a_bridge_gives_its_slot_back_when_a_peer_stops_reading() {
     .unwrap();
     assert!(matches!(answer(&mut guest), FromRelay::Bridged { .. }));
     assert!(matches!(answer(&mut attach), FromRelay::Bridged { .. }));
-    let sender = std::thread::spawn(move || {
+    let send = |mut peer: &TcpStream| {
+        peer.set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let chunk = vec![0; 256 * 1024];
-        while attach.write_all(&chunk).is_ok() {}
+        while peer.write_all(&chunk).is_ok() {}
+    };
+    // Keep both sockets open even if a test sender itself times out.
+    std::thread::scope(|scope| {
+        scope.spawn(|| send(&attach));
+        if guest_sends {
+            scope.spawn(|| send(&guest));
+        }
+        settles_to_zero(&relay);
     });
-    settles_to_zero(&relay);
-    sender.join().unwrap();
-    drop(guest);
+    relay.stop();
+    server.join().unwrap();
 }
 
 #[test]
