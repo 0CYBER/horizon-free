@@ -485,6 +485,8 @@ impl Game<'_> {
                                 base.world.revision,
                                 base.world.bottom_y(),
                             ) {
+                                #[cfg(feature = "state-digest")]
+                                self.trace_dispatch(m, m.extra.mount.is_some());
                                 ticked.insert(m.id);
                                 cursor += 1;
                                 continue;
@@ -795,6 +797,10 @@ impl Game<'_> {
                     } else {
                         m.ai.last_hurt_by_player == 1
                     };
+                    #[cfg(feature = "state-digest")]
+                    if !resuming {
+                        self.trace_dispatch(m, m.extra.mount.is_some());
+                    }
                     ticked.insert(m.id);
                     // `horizon-report`'s cost by mob type (tick_profile.rs).
                     let pos = mobs[i].position;
@@ -1486,13 +1492,28 @@ mod off_level_tests {
                 .off_level
                 .insert(72, crate::game::persist::OffLevel::Mob(parent));
             game.mobs.push(child);
+            #[cfg(feature = "state-digest")]
+            {
+                game.persist.uuids.insert(73, [0, 0, 0, 73]);
+                game.state_dispatch = Some(Default::default());
+            }
             game.tick_creature_entities().unwrap();
             let child = game.mob_object(73).unwrap();
             assert_eq!(child.age, 19);
             assert_eq!(child.fire_ticks, 20);
+            #[cfg(feature = "state-digest")]
+            assert!(game.state_dispatch.as_ref().unwrap().borrow().is_empty());
             game.mob_object_mut(73).unwrap().extra.mount = None;
             game.tick_creature_entities().unwrap();
             assert_eq!(game.mob_object(73).unwrap().age, 20);
+            #[cfg(feature = "state-digest")]
+            assert_eq!(
+                game.state_dispatch.take().unwrap().into_inner(),
+                [serde_json::json!({
+                    "type": "minecraft:pig", "uuid": "00000000-0000-0000-0000-000000000049",
+                    "passenger": false
+                })]
+            );
         });
     }
 }

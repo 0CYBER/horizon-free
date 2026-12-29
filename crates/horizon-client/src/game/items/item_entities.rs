@@ -75,6 +75,14 @@ pub(super) fn bob_offset(position: Vec3, drawn: f32, still: bool) -> f32 {
     drawn * std::f32::consts::PI * 2.0
 }
 
+/// `Entity.<init>` takes the orb's UUID from its own random before
+/// `ExperienceOrb` draws a launch direction or `Entity.load` restores a UUID.
+pub(super) fn orb_random() -> (horizon_core::random::LegacyRandom, [i32; 4]) {
+    let mut random = random_source::entity();
+    let uuid = horizon_client::save::insecure_uuid(&mut random);
+    (random, uuid)
+}
+
 /// `Player.aiStep` sees sections in traversal order and each section's orbs
 /// in the order they entered it.
 pub(super) fn touching_orbs(
@@ -477,6 +485,8 @@ impl Game<'_> {
                     continue;
                 }
             }
+            #[cfg(feature = "state-digest")]
+            self.trace_dispatch(&items[i], false);
             // `ItemEntity.tick` first discards an entity whose stack has gone
             // empty, before it moves, ages or merges.
             if items[i].stack.is_empty() {
@@ -1134,7 +1144,7 @@ impl Game<'_> {
             roughly.map(|v| v / len)
         };
         let at = self.unstuck_orb([0, 1, 2].map(|a| at[a] + unit[a] * 0.25));
-        let mut r = random_source::entity();
+        let (mut r, uuid) = orb_random();
         let yaw = r.next_float() * 360.0;
         let p = Vec3::new(at[0], at[1], at[2]);
         let mut velocity = Vec3::new(
@@ -1147,6 +1157,7 @@ impl Game<'_> {
             velocity = Vec3::new(-velocity.x, -velocity.y, -velocity.z);
         }
         self.next_entity += 1;
+        self.persist.uuids.insert(self.next_entity, uuid);
         self.orbs.push(ExperienceOrb {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,

@@ -133,7 +133,58 @@ fn one_column(bounds: Aabb) -> Option<BlockPos> {
     })
 }
 
+impl FallingBlock {
+    /// `Entity.<init>` makes the UUID from the block's own random even when
+    /// `Entity.load` or `Entity.recreateFromPacket` will replace that UUID.
+    pub(super) fn initial_random() -> (horizon_core::random::EntityRandom, [i32; 4]) {
+        let mut random =
+            horizon_core::random::EntityRandom::own(horizon_client::random_source::entity());
+        let uuid = horizon_client::save::insecure_uuid(&mut random);
+        (random, uuid)
+    }
+}
+
 impl Game<'_> {
+    /// `FallingBlockEntity.<init>`: both a block released by the level and
+    /// one thrown by a mod have a UUID before the first track or save.
+    pub(super) fn add_falling_block(
+        &mut self,
+        state: BlockStateId,
+        start_pos: BlockPos,
+        position: Vec3,
+        velocity: Vec3,
+        damage: horizon_client::falling_block::Damage,
+        drop_item: bool,
+    ) {
+        let id = self.take_entity_id();
+        let (random, uuid) = FallingBlock::initial_random();
+        self.persist.uuids.insert(id, uuid);
+        self.falling.push(Box::new(FallingBlock {
+            attachment_lifetime: Default::default(),
+            rotation: [0.0, 0.0],
+            join: Default::default(),
+            id,
+            random,
+            state,
+            start_pos,
+            position,
+            previous: position,
+            velocity,
+            age: 0,
+            no_gravity: false,
+            portal: Default::default(),
+            drop_item,
+            fall_distance: 0.0,
+            on_ground: false,
+            support: Default::default(),
+            stuck: Vec3::ZERO,
+            touched_water: false,
+            damage,
+            saved: None,
+            size_answer: None,
+        }));
+    }
+
     /// The cached model a falling `state` shows that started at
     /// `start_pos`, given to `with` along with which of the state's cached models it is (None
     /// past the cache's caps). Cache only model-dependent work, never an entity's seed, light or pose.

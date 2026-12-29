@@ -559,30 +559,8 @@ mod entity_size_tests {
         assert!((bb.x - f64::from(cart_v[0] * 2.0)).abs() < 1e-6);
         assert!((bb.y - f64::from(cart_v[1] * 2.0)).abs() < 1e-6);
 
-        let mut tnt = PrimedTnt {
-            attachment_lifetime: Default::default(),
-            rotation: [0.0, 0.0],
-            join: Default::default(),
-            id: 3,
-            position: at,
-            previous: at,
-            velocity: Vec3::ZERO,
-            fuse: 80,
-            on_ground: true,
-            fall_distance: 0.0,
-            stuck: Vec3::ZERO,
-            in_water: false,
-            owner: None,
-            guest: None,
-            primer: None,
-            no_gravity: false,
-            power: 4.0,
-            used_portal: false,
-            block_state: None,
-            ticks: 0,
-            support: Default::default(),
-            size_answer: None,
-        };
+        let (mut tnt, _) = PrimedTnt::new_with_uuid(3, at);
+        tnt.on_ground = true;
         let tnt_v = tnt.vanilla_dims();
         tnt.size_answer = doubled(tnt_v);
         let bb = tnt.bounds().size();

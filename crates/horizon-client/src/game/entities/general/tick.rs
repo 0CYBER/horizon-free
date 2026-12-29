@@ -144,6 +144,8 @@ impl Game<'_> {
                 if general_row_live(self, index, mount)
                     && mount.is_none_or(|v| self.stop_general_riding(id, v))
                 {
+                    #[cfg(feature = "state-digest")]
+                    self.trace_dispatch(&self.resident_entities.general.rows[index], false);
                     // `Entity.commonTick`'s setOldPosAndRot and tickCount: the row's
                     // previous position and rotation are its current ones and its
                     // tick counter advances.
@@ -237,6 +239,8 @@ impl Game<'_> {
                 }
                 continue;
             }
+            #[cfg(feature = "state-digest")]
+            self.trace_dispatch(&self.resident_entities.general.rows[index], true);
             // The bookkeeping runs even for a canceled rider: it still
             // follows its vehicle (the ruling).
             {

@@ -1,9 +1,78 @@
-//! Save visibility while a falling block's row is lent out (`tick_one_falling`,
-//! game/blocks/falling_blocks.rs).
+//! A falling block's saved identity and visibility during `tick_one_falling`.
 #[cfg(test)]
 mod tests {
     use crate::game::native_entity_refs::tests::{prepare_entity_ticking_neighborhood, with_game};
     use horizon_core::position::ChunkPos;
+
+    #[test]
+    #[ignore = "daily"]
+    fn falling_block_keeps_its_uuid_across_saves_tracking_and_reload() {
+        use horizon_client::{
+            entity_nbt,
+            lan::{NetConfig, entity::States, playerdata::uuid_ints},
+            random_source::repeat_seeds,
+        };
+        use horizon_core::position::BlockPos;
+        use horizon_world::level::LevelEvent;
+
+        // 26.4.1 Mth.createInsecureUUID on the first LegacyRandomSource
+        // from the initial seed uniquifier with no clock contribution.
+        const UUID: u128 = 0xe96869c4_48d34f4e_9f51a938_3a58c3da;
+        with_game(|game| {
+            crate::game::lan::host_test_lan(
+                game,
+                NetConfig {
+                    listen: false,
+                    announce: false,
+                    ..NetConfig::loopback(0, String::new(), 2)
+                },
+                2,
+                true,
+            );
+            let registry = game.pack.assets.registry;
+            let anvil = registry.default_state("minecraft:anvil").unwrap();
+            let chipped = registry.default_state("minecraft:chipped_anvil").unwrap();
+            game.level_events.push(LevelEvent::FallingBlock {
+                pos: BlockPos::new(4, 80, 4),
+                state: anvil,
+                hurt_per_distance: None,
+            });
+            repeat_seeds(0, || game.process_level_events().unwrap());
+            let keys = [(0, 0)].into_iter().collect();
+            let id = game.falling[0].id;
+            let (_, saved) = game.save_falling(0, &keys).unwrap();
+            let uuid = entity_nbt::uuid(&saved);
+            assert_eq!(uuid, Some(uuid_ints(UUID)));
+
+            let mut states = States::default();
+            game.lan_object_states(&mut states, false, 0);
+            game.lan_entity_uuids(&mut states);
+            let block = states
+                .as_slice()
+                .iter()
+                .find(|e| e.id == id as i32)
+                .unwrap();
+            assert_eq!(block.uuid, UUID);
+            assert_eq!(
+                entity_nbt::uuid(&game.save_falling(0, &keys).unwrap().1),
+                uuid
+            );
+
+            game.falling.remove(0);
+            game.forget_entity(id);
+            repeat_seeds(1, || game.load_falling(saved, uuid));
+            assert_eq!(
+                entity_nbt::uuid(&game.save_falling(0, &keys).unwrap().1),
+                uuid
+            );
+            // The restored UUID replaces one drawn from the new stream.
+            // With uniquifier 8682522807148014 the next roll is 0.1145344.
+            // The original stream's first roll (0.2531949) would miss.
+            let mut loaded = game.falling.remove(0);
+            game.falling_block_impact(&mut loaded, 5.0);
+            assert_eq!(loaded.state, chipped);
+        });
+    }
 
     struct Observer;
     #[mod_api::__subscriptions]

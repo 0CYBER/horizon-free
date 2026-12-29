@@ -1817,6 +1817,8 @@ impl Game<'_> {
                 result = Err(e);
                 break;
             }
+            #[cfg(feature = "state-digest")]
+            self.begin_state_dispatch(server);
             self.level_pass = Pass {
                 first: k == 0,
                 last: k + 1 == n,

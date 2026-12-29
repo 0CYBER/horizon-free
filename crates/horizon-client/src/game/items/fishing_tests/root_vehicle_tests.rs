@@ -217,30 +217,8 @@ fn a_flying_hook_skips_non_mob_passengers_of_the_anglers_root_vehicle() {
             game.carts.retain(|c| c.id != 80);
             // Primed TNT slot-linked under the angler's boat.
             let tnt_at = Vec3::new(1.6, 64.6, 0.5);
-            game.tnts.push(super::super::tnt::PrimedTnt {
-                attachment_lifetime: Default::default(),
-                rotation: [0.0, 0.0],
-                join: Default::default(),
-                id: 90,
-                position: tnt_at,
-                previous: tnt_at,
-                velocity: Vec3::ZERO,
-                ticks: 0,
-                fuse: 80,
-                on_ground: false,
-                support: Default::default(),
-                fall_distance: 0.0,
-                stuck: Vec3::ZERO,
-                in_water: false,
-                owner: None,
-                primer: None,
-                guest: None,
-                no_gravity: false,
-                power: 4.0,
-                used_portal: false,
-                block_state: None,
-                size_answer: None,
-            });
+            let (tnt, _) = super::super::tnt::PrimedTnt::new_with_uuid(90, tnt_at);
+            game.tnts.push(tnt);
             game.link_loaded_passenger(90, 50);
             cast(game);
             game.tick_fishing();

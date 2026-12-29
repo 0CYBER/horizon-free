@@ -110,30 +110,10 @@ mod tests {
             cart.previous = Vec3::new(10.0, 65.0, 0.0);
             game.carts.push(cart);
             let tnt_at = Vec3::new(20.0, 64.0, 0.0);
-            game.tnts.push(crate::game::tnt::PrimedTnt {
-                ticks: 0,
-                attachment_lifetime: Default::default(),
-                rotation: [0.0, 0.0],
-                id: 903,
-                position: tnt_at,
-                previous: tnt_at,
-                velocity: Vec3::ZERO,
-                fuse: 400,
-                on_ground: true,
-                support: Default::default(),
-                fall_distance: 0.0,
-                stuck: Vec3::ZERO,
-                in_water: false,
-                owner: None,
-                guest: None,
-                primer: None,
-                no_gravity: false,
-                power: 4.0,
-                used_portal: false,
-                block_state: None,
-                join: Default::default(),
-                size_answer: None,
-            });
+            let (mut tnt, _) = crate::game::tnt::PrimedTnt::new_with_uuid(903, tnt_at);
+            tnt.fuse = 400;
+            tnt.on_ground = true;
+            game.tnts.push(tnt);
             let sand = game
                 .pack
                 .assets
@@ -141,6 +121,7 @@ mod tests {
                 .default_state("minecraft:sand")
                 .unwrap();
             game.falling.push(Box::new(crate::game::FallingBlock {
+                random: crate::game::FallingBlock::initial_random().0,
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),

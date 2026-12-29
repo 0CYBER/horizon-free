@@ -191,6 +191,23 @@ impl ThrownTrident {
     }
     /// A trident a server sent (`handleAddEntity`): placed and moved by it.
     pub fn remote(id: u32, position: Vec3, yaw: f32, pitch: f32) -> Self {
+        Self::with_random(
+            id,
+            position,
+            yaw,
+            pitch,
+            horizon_client::projectiles::unique_random(position),
+        )
+    }
+
+    /// Keep a thrown projectile's stream after `Projectile.shoot` has sampled its spread.
+    pub fn with_random(
+        id: u32,
+        position: Vec3,
+        yaw: f32,
+        pitch: f32,
+        random: EntityRandom,
+    ) -> Self {
         Self {
             attachment_lifetime: Default::default(),
             join: Default::default(),
@@ -229,7 +246,7 @@ impl ThrownTrident {
             age: 0,
             owner: 0,
             guest: None,
-            random: horizon_client::projectiles::unique_random(position),
+            random,
             deflected_by: None,
             first_tick: true,
             canceled_impact_inside: false,

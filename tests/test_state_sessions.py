@@ -167,13 +167,13 @@ class MatrixVerdictTest(unittest.TestCase):
             steps=[{'commands': ['setblok 0 -60 4 minecraft:chest'], 'ticks': 1}]))
         server = FakeServer()
         with self.assertRaises(SystemExit) as caught:
-            state_sessions.apply_steps(server, bad, [], 'vanilla')
+            state_sessions.apply_steps(server, bad, 'vanilla')
         self.assertIn('setblok 0 -60 4 minecraft:chest', str(caught.exception))
         self.assertEqual(server.stepped, [])
         good = state_sessions.validate_session(session(
             steps=[{'commands': ['time set noon'], 'ticks': 2}]))
         server = FakeServer()
-        self.assertEqual(state_sessions.apply_steps(server, good, [], 'vanilla'), 0)
+        self.assertEqual(state_sessions.apply_steps(server, good, 'vanilla'), 0)
         self.assertEqual(server.stepped, [2])
 
     def test_shared_setup_failure_is_status_2_with_a_report(self):

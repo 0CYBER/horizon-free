@@ -1522,6 +1522,8 @@ impl Game<'_> {
         {
             return Ok(());
         }
+        #[cfg(feature = "state-digest")]
+        self.trace_dispatch(&self.armor_stands[i], riding);
         // Advance the phase only for a live, uncanceled stand tick. This
         // counter alone does not change the stand's network state.
         self.armor_stands

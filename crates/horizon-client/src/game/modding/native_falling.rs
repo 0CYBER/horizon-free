@@ -3,7 +3,7 @@
 //! and places itself (or drops as an item) as sand does. It acts where the
 //! world is simulated, in the level in place, which it names by its
 //! `dimension` (`minecraft:overworld`) as `native_set_block` does.
-use super::{FallingBlock, Game};
+use super::Game;
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::registry::BlockStateId;
 
@@ -77,30 +77,7 @@ impl Game<'_> {
             damage.max = 40;
         }
         let at = Vec3::new(pos[0], pos[1], pos[2]);
-        self.next_entity += 1;
-        self.falling.push(Box::new(FallingBlock {
-            attachment_lifetime: Default::default(),
-            rotation: [0.0, 0.0],
-            join: Default::default(),
-            id: self.next_entity,
-            state,
-            start_pos: cell,
-            position: at,
-            previous: at,
-            velocity,
-            age: 0,
-            no_gravity: false,
-            on_ground: false,
-            support: Default::default(),
-            drop_item: falling.drop_item,
-            fall_distance: 0.0,
-            stuck: Vec3::ZERO,
-            touched_water: false,
-            damage,
-            saved: None,
-            portal: Default::default(),
-            size_answer: None,
-        }));
+        self.add_falling_block(state, cell, at, velocity, damage, falling.drop_item);
         true
     }
 }
@@ -108,6 +85,7 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::FallingBlock;
 
     use horizon_mod_runtime::attachments::{
         AttachmentType, Attachments, HasAttachmentLifetime, Holder, index::AttachmentIndex,
@@ -295,6 +273,7 @@ mod tests {
                 .unwrap();
             let at = Vec3::new(0.5, 70.0, 0.5);
             game.falling.push(Box::new(FallingBlock {
+                random: FallingBlock::initial_random().0,
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),

@@ -2853,6 +2853,8 @@ impl Game<'_> {
                         Vec3::ZERO,
                         0,
                     );
+                    let (_, uuid) = crate::game::item_entities::orb_random();
+                    self.persist.uuids.insert(orb.id, uuid);
                     self.orbs.push(orb);
                     // tryAddFreshEntityWithPassengers refused: ERROR_DUPLICATE_UUID.
                     if !self.native_joins_flush(false, self.next_entity) {
@@ -2889,12 +2891,7 @@ impl Game<'_> {
                 k if super::minecarts::CartKind::from_id(&kind).is_some() => {
                     let cart_kind = super::minecarts::CartKind::from_id(&kind)
                         .unwrap_or(super::minecarts::CartKind::Rideable);
-                    self.next_entity += 1;
-                    let mut cart = super::minecarts::Minecart::new(
-                        self.next_entity,
-                        cart_kind,
-                        Vec3::new(pos[0], pos[1], pos[2]),
-                    );
+                    let mut cart = self.new_minecart(cart_kind, Vec3::new(pos[0], pos[1], pos[2]));
                     // SummonCommand.createEntity loads even an empty compound, so a
                     // spawner minecart's BaseSpawner.load runs: SpawnPotentials becomes
                     // WeightedList.of(new SpawnData()).

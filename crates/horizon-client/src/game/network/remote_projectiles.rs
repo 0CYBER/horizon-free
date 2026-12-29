@@ -429,32 +429,15 @@ impl Game<'_> {
         let (yaw, pitch) = rotation;
         match kind {
             "minecraft:evoker_fangs" => self.insert_fangs(id, position, yaw, 0, 0),
-            "minecraft:tnt" => self.tnts.push(super::tnt::PrimedTnt {
-                ticks: 0,
-                attachment_lifetime: Default::default(),
-                rotation: [0.0, 0.0],
-                join: Default::default(),
-                no_gravity: false,
-                id,
-                position: at,
-                previous: at,
-                velocity,
-                fuse: 80,
-                on_ground: false,
-                support: Default::default(),
-                fall_distance: 0.0,
-                stuck: Vec3::ZERO,
-                in_water: false,
-                owner: None,
-                guest: None,
-                primer: None,
-                power: 4.0,
-                used_portal: false,
-                block_state: None,
-                size_answer: None,
-            }),
+            "minecraft:tnt" => {
+                // AddEntity already installed the packet UUID.
+                let (mut tnt, _) = super::tnt::PrimedTnt::new_with_uuid(id, at);
+                tnt.velocity = velocity;
+                self.tnts.push(tnt);
+            }
             // FallingBlockEntity.recreateFromPacket: the block state is the data.
             "minecraft:falling_block" => self.falling.push(Box::new(FallingBlock {
+                random: FallingBlock::initial_random().0,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),

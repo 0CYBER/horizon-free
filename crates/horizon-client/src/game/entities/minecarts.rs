@@ -930,6 +930,9 @@ impl Game<'_> {
         slot: usize,
         index: &mut CartIndex,
     ) -> bool {
+        // A player-driven cart reaches this from the rider's turn and skips the cart batch.
+        #[cfg(feature = "state-digest")]
+        self.trace_dispatch(c, false);
         #[cfg(not(test))]
         let cache_enabled = true;
         #[cfg(test)]
@@ -2066,6 +2069,14 @@ impl Game<'_> {
         });
         (Vec3::new(c.position.x, top, c.position.z), fit)
     }
+    /// A newly placed, dispensed or summoned cart carries its constructor
+    /// UUID before its first configuration, tracking pass or save.
+    pub(super) fn new_minecart(&mut self, kind: CartKind, at: Vec3) -> Minecart {
+        let (cart, uuid) = Minecart::new_with_uuid(self.take_entity_id(), kind, at);
+        self.persist.uuids.insert(cart.id, uuid);
+        cart
+    }
+
     /// The cart type `AbstractMinecart.createMinecart` makes from a minecart item: the one
     /// its entity data names (`TypedEntityData.getType`), None for no type or one that is
     /// no `AbstractMinecart`.
@@ -2090,13 +2101,12 @@ impl Game<'_> {
             f64::from(hit.pos[1]) + 0.0625 + offset,
             f64::from(hit.pos[2]) + 0.5,
         );
-        self.next_entity += 1;
-        let cart = Minecart::new(self.next_entity, kind, at);
+        let cart = self.new_minecart(kind, at);
+        let id = cart.id;
         self.world
             .modified
             .insert((hit.pos[0] >> 4, hit.pos[2] >> 4));
         self.carts.push(cart);
-        let id = self.next_entity;
         self.apply_item_stack_config(super::commands::Target::Cart(id), kind.id(), stack, true);
         if self.serving.is_some() || self.options.dedicated.is_some() {
             let cart = self.carts.last().unwrap();

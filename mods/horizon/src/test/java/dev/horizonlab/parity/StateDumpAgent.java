@@ -2,6 +2,8 @@ package dev.horizonlab.parity;
 
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.MethodTransform;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
@@ -26,6 +28,7 @@ import java.security.ProtectionDomain;
 public final class StateDumpAgent {
     private static final String TARGET = "net/minecraft/server/level/ServerLevel";
     private static final String IMPL_NAME = "tick$stateDumpImpl";
+    static final boolean DISPATCH = Boolean.getBoolean("horizon.stateDump.dispatch");
 
     private static Method before;
     private static Method after;
@@ -110,6 +113,10 @@ public final class StateDumpAgent {
     private static byte[] rewrite(byte[] bytes, ClassDesc levelDesc, MethodTypeDesc hookType) {
         ClassFile files = ClassFile.of();
         boolean[] found = {false};
+        int[] hooks = new int[2];
+        var dumper = ClassDesc.of("dev.horizonlab.parity.StateDump");
+        var entity = ClassDesc.of("net.minecraft.world.entity.Entity");
+        var dispatchType = MethodTypeDesc.of(ConstantDescs.CD_void, entity);
         var supplier = ClassDesc.of("java.util.function.BooleanSupplier");
         var tickType = MethodTypeDesc.of(ConstantDescs.CD_void, supplier);
         byte[] rewritten = files.transformClass(files.parse(bytes), (builder, element) -> {
@@ -128,12 +135,32 @@ public final class StateDumpAgent {
                     code.aload(0).invokestatic(agent, "afterTick", hookType);
                     code.return_();
                 });
+            } else if (DISPATCH && element instanceof MethodModel method
+                    && (method.methodName().equalsString("tickNonPassenger")
+                        || method.methodName().equalsString("tickPassenger"))) {
+                // Method entry is too early: tickPassenger can reject a removed, dismounted or
+                // unlisted rider. Replace the call *inside* the gate, with the same stack effect
+                // and instruction width. The hook performs the original commonTick exactly once.
+                boolean rider = method.methodName().equalsString("tickPassenger");
+                builder.transformMethod(method, MethodTransform.transformingCode((code, el) -> {
+                    if (el instanceof InvokeInstruction call && call.owner().asSymbol().equals(entity)
+                            && call.name().equalsString("commonTick") && call.type().equalsString("()V")) {
+                        hooks[rider ? 1 : 0]++;
+                        code.invokestatic(dumper, rider ? "tickPassenger" : "tickRoot", dispatchType);
+                    } else {
+                        code.with(el);
+                    }
+                }));
             } else {
                 builder.with(element);
             }
         });
         if (!found[0]) {
             throw new IllegalStateException("ServerLevel has no tick(BooleanSupplier)V");
+        }
+        if (DISPATCH && (hooks[0] != 1 || hooks[1] != 1)) {
+            throw new IllegalStateException("Expected one Entity.commonTick per dispatch site, found "
+                + hooks[0] + " root, " + hooks[1] + " passenger");
         }
         return rewritten;
     }

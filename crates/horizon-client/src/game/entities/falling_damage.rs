@@ -299,12 +299,11 @@ impl Game<'_> {
                     }
                 }
             }
-            // `this.random.nextFloat()`: the falling block's own (unseeded)
-            // random, not the level's. The wear asks `BlockTags.ANVIL`
-            // (`FallingBlockEntity.java:274`), the damage source the class.
+            // Wear asks `BlockTags.ANVIL`, the damage source the class.
+            // Only a damaging anvil advances the block's own stream.
             if self.res.behaviours().is_anvil_tag(block.state)
                 && impact.wear_chance > 0.0
-                && horizon_client::random_source::entity().next_float() < impact.wear_chance
+                && block.random.next_float() < impact.wear_chance
                 && let Some(mut state) = self.pack.assets.registry.state(block.state).cloned()
             {
                 if falling_block::wear_anvil(&mut state) {
@@ -542,6 +541,38 @@ mod tests {
     use horizon_client::chunk::Chunk;
     use horizon_core::position::BlockPos;
 
+    #[test]
+    #[ignore = "daily"]
+    fn only_damaging_hits_advance_the_anvils_wear_rolls() {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let anvil = registry.default_state("minecraft:anvil").unwrap();
+            let chipped = registry.default_state("minecraft:chipped_anvil").unwrap();
+            horizon_client::random_source::repeat_seeds(1, || {
+                assert!(game.spawn_falling_block(
+                    game.dim.id(),
+                    anvil,
+                    [4.5, 80.0, 4.5],
+                    [0.0; 3],
+                    mod_api::Falling::default()
+                ));
+                let mut block = game.falling.remove(0);
+                // After Mth.createInsecureUUID the first two 26.4.1 nextFloat
+                // values are 0.1145344 and 0.0390506. A 2-block fall wears
+                // at 0.10, so the first damaging hit misses and the next hits.
+                game.falling_block_impact(&mut block, 1.0);
+                game.falling_block_impact(&mut block, 2.0);
+                assert_eq!(block.state, anvil);
+                game.falling_block_impact(&mut block, 2.0);
+                assert_eq!(block.state, chipped);
+            });
+        });
+    }
+
     /// `AnvilBlock.onLand` / `onBrokenAfterFall` and
     /// `SpeleothemBlock.onBrokenAfterFall`: a silent falling block sends no
     /// land (1031) or break (1029, 1045) level event; a loud one does.
@@ -580,6 +611,7 @@ mod tests {
                     ..Default::default()
                 };
                 FallingBlock {
+                    random: FallingBlock::initial_random().0,
                     on_ground: true,
                     support: Default::default(),
                     attachment_lifetime: Default::default(),
@@ -656,6 +688,7 @@ mod tests {
             game.world.set(0, 62, 0, water).unwrap();
             let at = Vec3::new(0.5, 70.0, 0.5);
             game.falling.push(Box::new(FallingBlock {
+                random: FallingBlock::initial_random().0,
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),
@@ -728,6 +761,7 @@ mod tests {
                 // 60.96, past the pool's top block.
                 let at = Vec3::new(0.5, 64.0, 0.5);
                 game.falling.push(Box::new(FallingBlock {
+                    random: FallingBlock::initial_random().0,
                     on_ground: false,
                     support: Default::default(),
                     attachment_lifetime: Default::default(),

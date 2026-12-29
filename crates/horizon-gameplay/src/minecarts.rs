@@ -619,7 +619,15 @@ impl Minecart {
         self.on_ground
     }
     pub fn new(id: u32, kind: CartKind, position: Vec3) -> Self {
-        Self {
+        Self::new_with_uuid(id, kind, position).0
+    }
+
+    /// `Entity.<init>` makes the UUID from the first two longs of the cart's
+    /// own random, before a saved UUID or spawn packet can replace it.
+    pub fn new_with_uuid(id: u32, kind: CartKind, position: Vec3) -> (Self, [i32; 4]) {
+        let mut random = EntityRandom::own(horizon_client::random_source::entity());
+        let uuid = horizon_client::save::insecure_uuid(&mut random);
+        let cart = Self {
             join: Default::default(),
             attachment_lifetime: Default::default(),
             id,
@@ -675,10 +683,11 @@ impl Minecart {
             synced_output: String::new(),
             custom_display: None,
             custom_offset: None,
-            random: EntityRandom::own(horizon_client::random_source::entity()),
+            random,
             near_carts: None,
             size_answer: None,
-        }
+        };
+        (cart, uuid)
     }
     /// Vanilla `[width, height, eye_height]` (`EntityType.MINECART`).
     pub fn vanilla_dims(&self) -> [f32; 3] {
@@ -881,10 +890,21 @@ impl Minecart {
         tag
     }
     pub fn from_nbt(tag: &horizon_core::nbt::Tag, id: u32, kind: CartKind) -> Option<Self> {
+        Self::from_nbt_with_uuid(tag, id, kind).map(|(cart, _)| cart)
+    }
+
+    /// Reconstruct the cart, returning its constructor UUID for the level
+    /// to keep when the tag supplies none. A live cart's `load` keeps its
+    /// stream where it was.
+    pub fn from_nbt_with_uuid(
+        tag: &horizon_core::nbt::Tag,
+        id: u32,
+        kind: CartKind,
+    ) -> Option<(Self, [i32; 4])> {
         let (position, _, _) = horizon_client::entity_nbt::boat_from_nbt(tag)?;
-        let mut c = Self::new(id, kind, position);
-        c.load(tag)?;
-        Some(c)
+        let (mut cart, uuid) = Self::new_with_uuid(id, kind, position);
+        cart.load(tag)?;
+        Some((cart, uuid))
     }
     /// `Entity.load` on this cart: the saved fields are read over the live
     /// ones, the rest (riders, lerp, hurt state) stays; its kind never changes.

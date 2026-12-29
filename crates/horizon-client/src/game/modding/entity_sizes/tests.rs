@@ -1079,30 +1079,9 @@ fn every_simulated_entity_family_takes_a_listeners_size() {
 
             // 7. Primed TNT
             let tnt_id = alloc();
-            game.tnts.push(PrimedTnt {
-                attachment_lifetime: Default::default(),
-                rotation: [0.0, 0.0],
-                join: Default::default(),
-                id: tnt_id,
-                position: at,
-                previous: at,
-                velocity: Vec3::ZERO,
-                fuse: 80,
-                on_ground: true,
-                fall_distance: 0.0,
-                stuck: Vec3::ZERO,
-                in_water: false,
-                owner: None,
-                guest: None,
-                primer: None,
-                no_gravity: false,
-                power: 4.0,
-                used_portal: false,
-                block_state: None,
-                ticks: 0,
-                support: Default::default(),
-                size_answer: None,
-            });
+            let (mut tnt, _) = PrimedTnt::new_with_uuid(tnt_id, at);
+            tnt.on_ground = true;
+            game.tnts.push(tnt);
             let tnt_vanilla = game.tnts.last().unwrap().vanilla_dims();
             game.native_tnt_sizes();
             assert_box_size(game, tnt_id, tnt_vanilla[0] * 2.0, tnt_vanilla[1] * 2.0);
@@ -1116,6 +1095,7 @@ fn every_simulated_entity_family_takes_a_listeners_size() {
                 .default_state("minecraft:sand")
                 .unwrap();
             game.falling.push(Box::new(crate::game::FallingBlock {
+                random: crate::game::FallingBlock::initial_random().0,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),

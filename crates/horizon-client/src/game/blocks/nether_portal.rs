@@ -3952,6 +3952,7 @@ mod tests {
             game.falling.clear();
             let at = Vec3::new(0.5, y, 0.5);
             game.falling.push(Box::new(crate::game::FallingBlock {
+                random: crate::game::FallingBlock::initial_random().0,
                 on_ground: false,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],

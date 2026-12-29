@@ -39,16 +39,6 @@ except ImportError:
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*')
 MAX_TICKS = 10_000  # per step; a session is a small deterministic scene, not a soak test
 
-# The frozen-world preamble every built-in session starts from (the scene's in state_dump.py):
-# no random ticks, no advancing time/weather, noon, the scene area forceloaded.
-PREAMBLE = [
-    'gamerule random_tick_speed 0',
-    'gamerule advance_time false',
-    'gamerule advance_weather false',
-    'time set noon',
-    'forceload add -16 -16 31 31',
-]
-
 
 def step(commands, ticks):
     return {'commands': list(commands), 'ticks': ticks}
@@ -68,7 +58,7 @@ BUILTIN_SESSIONS = [
         'description': 'falling sand and flowing water land, then more sand and a dropped '
                        'item appear mid-session',
         'steps': [
-            step(PREAMBLE + [
+            step(state_dump.PREAMBLE + [
                 'setblock 6 -58 4 minecraft:sand',
                 'setblock 8 -60 4 minecraft:water',
             ], 10),
@@ -84,7 +74,7 @@ BUILTIN_SESSIONS = [
         'description': 'entities summoned before the session, then an item summoned, a pig '
                        'teleported and a chicken killed between steps',
         'steps': [
-            step(PREAMBLE + [
+            step(state_dump.PREAMBLE + [
                 'summon minecraft:pig 0.5 -59 0.5 {UUID:[I;101,202,303,404],NoAI:1b,PersistenceRequired:1b}',
                 'summon minecraft:chicken 2.5 -59 0.5 {UUID:[I;505,606,707,808],NoAI:1b,PersistenceRequired:1b}',
                 'setblock 0 -60 4 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:5}]}',
@@ -216,17 +206,17 @@ def run_commands_checked(server, commands, label):
             raise SystemExit(f'{label}: session command rejected: {command!r}: {bad[0]}')
 
 
-def apply_steps(server, session, first_prefix, label):
+def apply_steps(server, session, label):
     """Run a session's steps on one frozen server: each step's commands run between ticks, a
     short settle lets the frozen tick dump the between-ticks state (state_dump.run_scene does
     the same after its setup), then the step's ticks are stepped through and confirmed reached.
     Returns the game time the first step started from (the diff's alignment base)."""
     base = server.game_time()
     current = base
-    for i, one in enumerate(session['steps']):
-        commands = (first_prefix if i == 0 else []) + one['commands']
-        if commands:
-            run_commands_checked(server, commands, label)
+    for one in session['steps']:
+        if one['commands']:
+            state_dump.run_setup(server, one['commands'],
+                                 run=lambda commands: run_commands_checked(server, commands, label))
             time.sleep(0.3)
         if one['ticks']:
             server.step(one['ticks'])
@@ -248,9 +238,8 @@ def run_session_on_vanilla(session, base_dir, agents, sync):
          'net.minecraft.server.Main', 'nogui'],
         directory, dict(os.environ))
     try:
-        server.wait_for('Done (')
-        server.freeze()
-        return dump, apply_steps(server, session, [], 'vanilla')
+        server.freeze_and_sync(vanilla=True)
+        return dump, apply_steps(server, session, 'vanilla')
     finally:
         server.stop()
 
@@ -268,11 +257,9 @@ def run_session_on_horizon(session, base_dir, binary, resources):
                        HORIZON_TEST_SEEDS='1', HORIZON_STATE_DUMP=str(dump), DISPLAY=':99')
     server = state_dump.Server([str(binary), '--resources', str(resources), '--dedicated', '--nogui'],
                                directory, env)
-    prefix = [f'digest-sync {state_dump.SYNC[0]} {state_dump.SYNC[1]} {state_dump.SYNC[2]}']
     try:
-        server.wait_for('Done (')
-        server.freeze()
-        return dump, apply_steps(server, session, prefix, 'horizon')
+        server.freeze_and_sync(vanilla=False)
+        return dump, apply_steps(server, session, 'horizon')
     finally:
         server.stop()
 

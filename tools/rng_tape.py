@@ -243,12 +243,7 @@ def check_tape(tape_path, dump_path, base_tick):
 # ---- running the scene: record on vanilla, replay on horizon (tools/state_dump.py's scene,
 # narrowed to draws: the dispenser fires from its redstone block, the chicken ticks) ----
 
-SETUP = [
-    'gamerule random_tick_speed 0',
-    'gamerule advance_time false',
-    'gamerule advance_weather false',
-    'time set noon',
-    'forceload add -16 -16 31 31',
+SETUP = state_dump.PREAMBLE + [
     'summon minecraft:pig 0.5 -59 0.5 {UUID:[I;101,202,303,404],NoAI:1b,PersistenceRequired:1b}',
     'summon minecraft:chicken 2.5 -59 0.5 {UUID:[I;505,606,707,808],NoAI:1b,PersistenceRequired:1b}',
     'summon minecraft:item 4.5 -57 0.5 {UUID:[I;909,111,222,333],Item:{id:"minecraft:diamond",count:3},Motion:[0.0d,0.0d,0.0d]}',
@@ -283,10 +278,9 @@ def run_scene(binary, resources, out, ticks, max_steps, strict):
          'net.minecraft.server.Main', 'nogui'],
         vanilla_dir, dict(os.environ))
     try:
-        vanilla.wait_for('Done (')
-        vanilla.freeze()
+        vanilla.freeze_and_sync(vanilla=True)
         vanilla_before = vanilla.game_time()
-        vanilla.run(SETUP)
+        state_dump.run_setup(vanilla, SETUP)
         time.sleep(0.3)
         vanilla.step(ticks)
         state_dump.wait_for_ticks(vanilla, vanilla_before, ticks, 'vanilla')
@@ -310,10 +304,9 @@ def run_scene(binary, resources, out, ticks, max_steps, strict):
     horizon = state_dump.Server([str(binary), '--resources', str(resources), '--dedicated', '--nogui'],
                                 horizon_dir, env)
     try:
-        horizon.wait_for('Done (')
-        horizon.freeze()
+        horizon.freeze_and_sync(vanilla=False)
         horizon_before = horizon.game_time()
-        horizon.run([f'digest-sync {state_dump.SYNC[0]} {state_dump.SYNC[1]} {state_dump.SYNC[2]}'] + SETUP)
+        state_dump.run_setup(horizon, SETUP)
         horizon.run_checked(['rng-tape-load'], 'rng-tape done', 'rng-tape-load was not accepted')
         horizon.step(ticks)
         state_dump.wait_for_ticks(horizon, horizon_before, ticks, 'horizon')

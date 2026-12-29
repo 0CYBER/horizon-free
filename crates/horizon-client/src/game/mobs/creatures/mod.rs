@@ -5721,6 +5721,10 @@ impl Game<'_> {
                 }
                 at = projectiles[i].position;
             }
+            #[cfg(feature = "state-digest")]
+            if answer.is_none() {
+                self.trace_dispatch(&projectiles[i], false);
+            }
             horizon_threads::work::set_chunk(
                 horizon_core::jmath::floor_i32(at.x) >> 4,
                 horizon_core::jmath::floor_i32(at.z) >> 4,

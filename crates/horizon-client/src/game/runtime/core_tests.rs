@@ -686,6 +686,7 @@ fn a_mod_screen_on_a_machine_menu_takes_the_stock_layout_out() {
 fn a_falling_block_keeps_its_model_offset() {
     let at = Vec3::new(3.5, 70.25, -1.5);
     let falling = FallingBlock {
+        random: FallingBlock::initial_random().0,
         on_ground: false,
         support: Default::default(),
         attachment_lifetime: Default::default(),

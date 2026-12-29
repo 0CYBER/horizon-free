@@ -1,0 +1,2 @@
+horizon-client game::orb_data_tests::awarded_orb_has_its_constructor_uuid_before_the_first_tick lib daily resources
+horizon-client game::orb_data_tests::orb_summon_and_reload_each_take_one_uuid_stream lib daily resources

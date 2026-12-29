@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from tools import state_dump
 
@@ -28,6 +30,21 @@ def tick(number, entities=None):
             'scheduled_ticks': {'block': [{'trigger_tick': number + 2, 'type': 'minecraft:sand',
                                            'pos': [6, -58, 4], 'priority': 0, 'sub_tick_order': 3}],
                                 'fluid': []}}
+
+
+def mounted_tick(number):
+    rider = entity()
+    cart = entity(uuid='00000000-0000-0000-0000-000000000002', kind='minecraft:minecart')
+    other = entity(uuid='00000000-0000-0000-0000-000000000003')
+    cart.update(id=8, health=None)
+    other.update(id=9)
+    row = tick(number, [rider, cart, other])
+    row['dispatch'] = [
+        {'uuid': cart['uuid'], 'type': cart['type'], 'passenger': False},
+        {'uuid': rider['uuid'], 'type': rider['type'], 'passenger': True},
+        {'uuid': other['uuid'], 'type': other['type'], 'passenger': False},
+    ]
+    return row
 
 
 def diffs(a_rows, b_rows, strict=False):
@@ -64,6 +81,128 @@ class StateDumpDiffTest(unittest.TestCase):
         self.assertIn('counters.next_entity', strict_paths)
         self.assertTrue(any(p.endswith('.id') for p in strict_paths))
 
+    def test_dispatch_cli_rebases_and_catches_swap_even_with_identical_terminal_state(self):
+        left = [mounted_tick(t) for t in (11, 12, 13)]
+        right = [mounted_tick(t) for t in (71, 72, 73)]
+        # Numeric IDs and the order of the post-tick walk are not dispatch order.
+        for row in right:
+            row['entities'].reverse()
+            for e in row['entities']:
+                e['id'] += 5000
+            row['counters']['next_entity'] += 5000
+
+        def compare():
+            return subprocess.run(
+                [sys.executable, state_dump.__file__, 'diff', self.write(left), self.write(right),
+                 '--dispatch', '--base-a', '10', '--base-b', '70', '--ticks', '3'],
+                capture_output=True, text=True, timeout=15)
+
+        same = compare()
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        events = right[1]['dispatch']
+        events[1], events[2] = events[2], events[1]
+        changed = compare()
+        self.assertEqual(changed.returncode, 1, changed.stdout + changed.stderr)
+        self.assertIn('first difference: dimension=minecraft:overworld tick=2 ', changed.stdout)
+        self.assertIn('field=dispatch[1]', changed.stdout)
+        self.assertIn('00000000-0000-0000-0000-000000000001', changed.stdout)
+        self.assertIn('00000000-0000-0000-0000-000000000003', changed.stdout)
+
+    def test_swapping_identical_type_and_role_still_names_the_two_uuids(self):
+        a = mounted_tick(4)
+        a['dispatch'][1]['passenger'] = False
+        b = copy.deepcopy(a)
+        b['dispatch'][1:] = reversed(b['dispatch'][1:])
+        # Byte-for-byte identical state. Even sorting by passenger status or comparing
+        # only type + passenger would miss this change between the two pig roots.
+        first = state_dump.diff_tick(a, b, False, dispatch=True)[0]
+        self.assertEqual(first, (('dispatch', 1), a['dispatch'][1], a['dispatch'][2]))
+
+    def test_frozen_repeat_preserves_dispatch_and_uses_latest_state(self):
+        running = mounted_tick(6)
+        frozen = {**mounted_tick(6), 'dispatch': None}
+        frozen['entities'][0]['health'] = 4
+        nether = {**mounted_tick(6), 'dimension': 'minecraft:the_nether', 'dispatch': []}
+        rows = state_dump.load_dump(self.write([running, nether, frozen, frozen]), 5)
+        actual = rows[('minecraft:overworld', 1)]
+        self.assertEqual(actual['dispatch'], running['dispatch'])
+        self.assertEqual(rows[('minecraft:the_nether', 1)]['dispatch'], [])
+        self.assertEqual(actual['entities'][0]['health'], 4)
+        later = {**mounted_tick(6), 'dispatch': []}
+        self.assertEqual(state_dump.load_dump(self.write([running, later]))[
+            ('minecraft:overworld', 6)]['dispatch'], [])
+
+    def test_dispatch_compares_roles_types_omissions_and_extra_turns(self):
+        row = mounted_tick(1)
+        cart, pig, other = row['dispatch']
+        for events, slot in [
+                ([cart, {**pig, 'passenger': False}, other], 1),
+                ([{**cart, 'type': 'minecraft:chest_minecart'}, pig, other], 0),
+                ([cart, pig], 2), ([cart, pig, other, other], 3)]:
+            with self.subTest(events=events):
+                diff = state_dump.diff_tick(row, {**row, 'dispatch': events}, False, dispatch=True)
+                self.assertEqual(diff[0][0], ('dispatch', slot))
+
+    def test_dispatch_also_checks_state_and_reports_later_order_drift(self):
+        a = [mounted_tick(1), mounted_tick(2)]
+        b = copy.deepcopy(a)
+        b[0]['entities'][0]['motion'][2] = 0.125
+        b[1]['dispatch'].reverse()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = state_dump.run_diff(self.write(a), self.write(b), [], False,
+                                         window=2, dispatch=True, fixture=True)
+        self.assertEqual(result, 1)
+        self.assertIn('first difference: dimension=minecraft:overworld tick=1 ', out.getvalue())
+        self.assertIn('entities[minecraft:pig/00000000-0000-0000-0000-000000000001].motion[2]', out.getvalue())
+        self.assertIn('first dispatch difference: dimension=minecraft:overworld tick=2 ', out.getvalue())
+        self.assertIn('field=dispatch[0]', out.getvalue())
+
+    def test_dispatch_rejects_uncaptured_passes_and_anonymous_or_unmounted_fixture(self):
+        anonymous = mounted_tick(1)
+        anonymous['dispatch'][0]['uuid'] = None
+        numeric = mounted_tick(1)
+        numeric['entities'][0]['uuid'] = 7
+        duplicate = mounted_tick(1)
+        duplicate['entities'][0]['uuid'] = duplicate['entities'][1]['uuid']
+        unmounted = mounted_tick(1)
+        unmounted['dispatch'][1]['passenger'] = False
+        for row, fixture in ((tick(1), False), (anonymous, False), (numeric, False), (duplicate, False),
+                             (unmounted, True), ({**mounted_tick(1), 'dispatch': None}, False),
+                             ({**mounted_tick(1), 'dispatch': []}, True)):
+            path = self.write([row])
+            errors = io.StringIO()
+            with self.subTest(row=row), contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                result = state_dump.run_diff(path, path, [], False, window=1, dispatch=True, fixture=fixture)
+                self.assertEqual(result, 2)
+                self.assertIn('minecraft:overworld tick=1', errors.getvalue())
+
+    def test_first_state_drift_follows_dispatch_even_with_an_earlier_order_difference(self):
+        a = [mounted_tick(1), mounted_tick(2)]
+        b = copy.deepcopy(a)
+        b[0]['dispatch'].reverse()
+        # The cart went first even though the rider is stored first. A missing
+        # state row must be reported in that same order as a changed one.
+        b[1]['entities'][0]['health'] = 4
+        del b[1]['entities'][1]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            result = state_dump.run_diff(self.write(a), self.write(b), [], False,
+                                         window=2, dispatch=True, fixture=True)
+        self.assertEqual(result, 1)
+        self.assertIn('first difference: dimension=minecraft:overworld tick=1 ', out.getvalue())
+        self.assertIn('first entity state difference: dimension=minecraft:overworld tick=2 ', out.getvalue())
+        self.assertIn('field=entities[minecraft:minecart/00000000-0000-0000-0000-000000000002]', out.getvalue())
+
+    def test_dispatch_rng_filter_does_not_change_ordinary_dump_comparison(self):
+        a, b = mounted_tick(1), mounted_tick(1)
+        b['level_random']['state'] = 100
+        b['entities'][0]['random']['state'] = 200
+        self.assertEqual(state_dump.diff_tick(a, b, False, dispatch=True), [])
+        paths = [state_dump.path_text(p) for p, _, _ in state_dump.diff_tick(a, b, False)]
+        self.assertIn('level_random.state', paths)
+        self.assertIn('entities[minecraft:pig/00000000-0000-0000-0000-000000000001].random.state', paths)
+        self.assertEqual(state_dump.diff_tick(a, b, True, dispatch=True), state_dump.diff_tick(a, b, False))
+
     def test_last_frozen_line_wins(self):
         frozen = tick(0)
         later = copy.deepcopy(frozen)
@@ -96,6 +235,21 @@ class StateDumpDiffTest(unittest.TestCase):
             {('minecraft:overworld', r['tick']): r for r in a},
             {('minecraft:overworld', r['tick']): r for r in b}, ['minecraft:overworld'], False)
         self.assertTrue(unbased)
+
+    def test_synced_setup_still_reports_later_level_and_entity_draws(self):
+        a = [tick(t) for t in (7, 8, 9)]
+        b = [tick(t) for t in (20, 21, 22)]
+        for row in a + b:
+            row['level_random']['state'] = 25303355100  # LegacyRandomSource seeded with 987654321
+        # A draw after setup, then an independent draw by the pig.
+        b[1]['level_random']['state'] = b[2]['level_random']['state'] = 86114374286263
+        b[2]['entities'][0]['random']['state'] = 29803012144720
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = state_dump.run_diff(self.write(a), self.write(b), [], False, 7, 20, window=2)
+        self.assertEqual(code, 1)
+        self.assertIn('first difference: dimension=minecraft:overworld tick=1 ', out.getvalue())
+        self.assertIn('field=level_random.state', out.getvalue())
+        self.assertIn('entities[minecraft:pig].random.state', out.getvalue())
 
     def test_uuid_matching_is_one_to_one(self):
         # B's extra pig (different uuid, same pos) must not steal A's pig by position:
@@ -283,6 +437,52 @@ class StateDumpDiffTest(unittest.TestCase):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'dump.jsonl'
         path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
         return path
+
+
+class FrozenSyncTest(unittest.TestCase):
+    def test_requires_confirmation_after_freeze_on_each_server(self):
+        marker = 'StateDumpAgent synced 424242 100000 987654321'
+
+        class Console(state_dump.Server):
+            """Replay the console replies up to process exit, without starting either game."""
+            def __init__(self, *batches):
+                self.lines = [marker, 'Done (0.1s)']  # A startup reset cannot satisfy this freeze.
+                self.log_path = 'server.log'
+                self.batches = iter(batches)
+                self.process = SimpleNamespace(poll=lambda: 0)
+                self.tick = 0
+
+            def run(self, commands):
+                if commands == ['time query gametime']:
+                    reply = f'The game time is {self.tick} tick(s)'
+                    self.tick += 1
+                    return [reply]
+                if self.tick == 0:
+                    return ['startup still in progress']
+                replies = next(self.batches)
+                self.lines.extend(replies)
+                return replies
+
+        frozen = 'The game is frozen'
+        with self.assertRaises(SystemExit):
+            Console([frozen]).freeze_and_sync(vanilla=True)
+        with self.assertRaisesRegex(SystemExit, 'seed sync failed'):
+            Console([frozen], ['digest-sync: unavailable']).freeze_and_sync(vanilla=False)
+        Console([frozen, marker]).freeze_and_sync(vanilla=True)
+        Console([frozen], ['digest-sync done']).freeze_and_sync(vanilla=False)
+
+    def test_setup_fails_if_only_the_forceload_ticket_was_acknowledged(self):
+        class Console:
+            log_path = 'server.log'
+
+            def run(self, commands, timeout=600):
+                if commands[0].startswith('execute if loaded '):
+                    return ['Test failed']
+                return ['Marked 9 chunks to be force loaded']
+
+        with mock.patch.object(state_dump.time, 'monotonic', side_effect=[0, 1, 31]):
+            with self.assertRaisesRegex(SystemExit, 'fixture chunk never loaded'):
+                state_dump.run_setup(Console(), state_dump.setup_commands())
 
 
 if __name__ == '__main__':

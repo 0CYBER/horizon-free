@@ -430,7 +430,7 @@ impl Game<'_> {
             age: 0,
             owner: 0,
             guest: self.lan_acting,
-            random: horizon_client::projectiles::unique_random(start),
+            random: projectile.random.0,
             deflected_by: None,
             first_tick: true,
             canceled_impact_inside: false,
@@ -459,7 +459,12 @@ impl Game<'_> {
     ) {
         // Only a whole stack takes its ID along: two stacks never share one.
         let one = Self::one_of(stack);
-        let mut t = ThrownTrident::remote(self.take_entity_id(), at, 0.0, 0.0);
+        let id = self.take_entity_id();
+        let mut shot = horizon_client::projectiles::Projectile::new(
+            horizon_client::projectiles::ProjectileKind::Trident { critical: false },
+            at,
+            None,
+        );
         // `AbstractArrow`'s positioned constructor, before ThrownTrident's own:
         // the trident is its own `firedFromWeapon`, so its Piercing
         // (`EnchantmentHelper.getPiercingCount`, `Math.max(0, count.intValue())`)
@@ -477,16 +482,18 @@ impl Game<'_> {
             0.0,
         );
         let pierce = (pierce as i32).max(0);
-        if pierce > 0 {
-            t.pierce_level = pierce as i8;
-        }
         // The constructor's `getLoyaltyFromItem` draws from the level's random.
-        t.loyalty = loyalty_from_item(
+        let loyalty = loyalty_from_item(
             &world_stations!(self).enchantments,
             &one,
             Some([at.x, at.y, at.z]),
             &mut self.world.random,
         );
+        shot.shoot_own(dir, power, uncertainty);
+        let mut t = ThrownTrident::with_random(id, at, shot.yaw, shot.pitch, shot.random.0);
+        t.velocity = shot.velocity;
+        t.pierce_level = pierce as i8;
+        t.loyalty = loyalty;
         // ThrownTrident's AbstractArrow constructor: the stack's CAN_BREAK
         // component becomes the break predicate.
         t.can_break = one
@@ -502,16 +509,6 @@ impl Game<'_> {
         } else {
             Pickup::Allowed
         };
-        let mut shot = horizon_client::projectiles::Projectile::new(
-            horizon_client::projectiles::ProjectileKind::Trident { critical: false },
-            at,
-            None,
-        );
-        shot.shoot_own(dir, power, uncertainty);
-        t.velocity = shot.velocity;
-        t.yaw = shot.yaw;
-        t.pitch = shot.pitch;
-        t.random = shot.random.0;
         if let Some(uuid) = shot.uuid {
             self.persist.uuids.insert(t.id, uuid);
         }
@@ -984,6 +981,8 @@ impl Game<'_> {
             {
                 continue;
             }
+            #[cfg(feature = "state-digest")]
+            self.trace_dispatch(&self.tridents[i], false);
             let mut t = self.tridents.remove(i);
             t.previous = t.position;
             t.age += 1;

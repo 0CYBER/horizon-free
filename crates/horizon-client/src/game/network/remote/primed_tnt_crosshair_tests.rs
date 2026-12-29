@@ -533,6 +533,7 @@ fn spawn_test_falling_block(
     at: Vec3,
 ) {
     game.falling.push(Box::new(crate::game::FallingBlock {
+        random: crate::game::FallingBlock::initial_random().0,
         on_ground: false,
         support: Default::default(),
         attachment_lifetime: Default::default(),

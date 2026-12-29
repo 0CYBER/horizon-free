@@ -409,10 +409,24 @@ fn parent_ticks_before_its_depth_first_rider_subtree() {
         let root = spawn_tree(game, [1, 2, 3, 4], [0.5, 64.0, 0.5], vec![rider, sibling]);
         let ids = row_ids(game);
         let (rider_id, grandchild_id, sibling_id) = (ids[1], ids[2], ids[3]);
+        #[cfg(feature = "state-digest")]
+        {
+            game.state_dispatch = Some(Default::default());
+        }
         tick(game);
         assert_eq!(
             *l.trace.lock().unwrap(),
             [root, rider_id, grandchild_id, sibling_id]
+        );
+        #[cfg(feature = "state-digest")]
+        assert_eq!(
+            serde_json::Value::Array(game.state_dispatch.take().unwrap().into_inner()),
+            serde_json::json!([
+                {"type":"mymod:robot","uuid":"00000001-0000-0002-0000-000300000004","passenger":false},
+                {"type":"mymod:robot","uuid":"00000009-0000-0009-0000-000900000009","passenger":true},
+                {"type":"mymod:robot","uuid":"00000008-0000-0008-0000-000800000008","passenger":true},
+                {"type":"mymod:robot","uuid":"00000007-0000-0007-0000-000700000007","passenger":true}
+            ])
         );
         for id in ids {
             assert_eq!(counter(game, id), 1);

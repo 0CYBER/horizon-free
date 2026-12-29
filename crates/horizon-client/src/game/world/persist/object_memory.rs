@@ -137,13 +137,15 @@ impl Game<'_> {
             self.next_entity += 1;
             orb.id = self.next_entity;
             let id = orb.id;
-            // Horizon splits a saved `count` into orbs: the first is the saved one.
+            let (_, fresh) = crate::game::item_entities::orb_random();
             if i == 0 {
                 if let Some(state) = transferred.take() {
                     self.adopt_transferred_entity_state(id, state);
                 }
-                self.remember_uuid(id, uuid, &tag);
+                self.remember_uuid(id, Some(uuid.unwrap_or(fresh)), &tag);
                 self.bind_saved_entity_attachments(id, &mut orb.attachment_lifetime);
+            } else {
+                self.persist.uuids.insert(id, fresh);
             }
             // An orb that came through a portal keeps its cooldown.
             self.restore_portal_cooldown(id, &tag);
@@ -273,18 +275,19 @@ impl Game<'_> {
         {
             let (no_gravity, drop_item) = entity_nbt::falling_block_flags(&tag);
             self.next_entity += 1;
-            // A summoned one has no UUID yet: `Entity` makes a random one.
+            let (random, fresh) = FallingBlock::initial_random();
+            let uuid = uuid.unwrap_or(fresh);
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(self.next_entity, state);
             }
-            self.remember_uuid(self.next_entity, uuid, &tag);
-            let uuid = self.uuid_for(self.next_entity);
+            self.remember_uuid(self.next_entity, Some(uuid), &tag);
             self.falling.push(Box::new(FallingBlock {
                 attachment_lifetime: Default::default(),
                 // Entity.load: the saved Rotation, as the save writes it back.
                 rotation: entity_nbt::loaded_rotation(&tag),
                 join: Default::default(),
                 id: self.next_entity,
+                random,
                 state,
                 // DATA_START_POS is not persisted by vanilla.
                 start_pos: horizon_core::position::BlockPos::default(),
@@ -324,6 +327,7 @@ impl Game<'_> {
         if let Some(n) = entity_nbt::trident_from_nbt(&tag) {
             let mut t =
                 crate::game::trident::ThrownTrident::from_nbt(n, &tag, self.pack.assets.registry);
+            let fresh = horizon_client::save::insecure_uuid(&mut t.random);
             t.read_loyalty(&world_stations!(self).enchantments, &mut self.world.random);
             t.id = self.take_entity_id();
             // One that came through a portal keeps its cooldown.
@@ -332,7 +336,7 @@ impl Game<'_> {
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);
             }
-            self.remember(id, uuid, tag);
+            self.remember(id, Some(uuid.unwrap_or(fresh)), tag);
         }
     }
 
@@ -347,6 +351,7 @@ impl Game<'_> {
         if let Some(r) = entity_nbt::firework_rocket_from_nbt(&tag, player_uuid) {
             let id = self.take_entity_id();
             let mut rocket = crate::game::fireworks::Rocket::from_nbt(r);
+            let fresh = horizon_client::save::insecure_uuid(&mut rocket.random);
             rocket.id = id;
             // One that came through a portal keeps its cooldown.
             self.restore_portal_cooldown(id, &tag);
@@ -354,7 +359,7 @@ impl Game<'_> {
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);
             }
-            self.remember(id, uuid, tag);
+            self.remember(id, Some(uuid.unwrap_or(fresh)), tag);
         }
     }
 
@@ -380,8 +385,8 @@ impl Game<'_> {
         let mut tag = tag;
         let riders = passenger_graph::take_passengers(&mut tag);
         if let Some(position) = entity_nbt::position(&tag) {
-            self.next_entity += 1;
-            let id = self.next_entity;
+            let id = self.take_entity_id();
+            let (tnt, fresh) = crate::game::tnt::PrimedTnt::new_with_uuid(id, position);
             // getShortOr uses NumericTag.shortValue: floor floating values
             // to int before short narrowing; integer tags narrow directly.
             let fuse = tnt_fuse(&tag);
@@ -402,32 +407,20 @@ impl Game<'_> {
                 entity_nbt::loaded_rotation(&tag)
             };
             self.tnts.push(crate::game::tnt::PrimedTnt {
-                ticks: 0,
                 used_portal,
-                attachment_lifetime: Default::default(),
                 rotation,
-                join: Default::default(),
                 no_gravity: entity_nbt::flag(&tag, "NoGravity"),
-                id,
-                position,
-                previous: position,
                 velocity: entity_nbt::loaded_motion(&tag),
                 fuse,
                 on_ground: entity_nbt::flag(&tag, "OnGround"),
-                support: Default::default(),
                 fall_distance: horizon_client::save::float(tag.get("fall_distance")).unwrap_or(0.0),
-                stuck: Vec3::ZERO,
-                in_water: false,
-                owner: None,
-                guest: None,
-                primer: None,
                 // PrimedTnt.readAdditionalSaveData: 4 by default,
                 // kept to 0..128.
                 power: entity_nbt::tnt_power(&tag),
                 block_state: tag
                     .get("block_state")
                     .and_then(|v| entity_nbt::state_from_nbt(self.pack.assets.registry, v)),
-                size_answer: None,
+                ..tnt
             });
             // `Entity.load`: the `PortalCooldown` of one that just came through,
             // which `handlePortal` counts down every tick.
@@ -435,7 +428,7 @@ impl Game<'_> {
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);
             }
-            self.remember(id, uuid, tag);
+            self.remember(id, Some(uuid.unwrap_or(fresh)), tag);
             if let Some(riders) = riders {
                 self.load_passengers(id, riders);
             }
@@ -464,6 +457,7 @@ impl Game<'_> {
             let (wood, chest) = crate::game::boats::any_boat_wood(k).unwrap_or(("oak", false));
             let mut b =
                 crate::game::boats::Boat::new(id, std::sync::Arc::from(wood), position, yaw);
+            let fresh = horizon_client::save::insecure_uuid(&mut b.random);
             b.no_gravity = entity_nbt::flag(&tag, "NoGravity");
             b.on_ground = entity_nbt::flag(&tag, "OnGround");
             b.fire_ticks = crate::game::boats::saved_fire(&tag);
@@ -491,7 +485,7 @@ impl Game<'_> {
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);
             }
-            self.remember(id, uuid, tag);
+            self.remember(id, Some(uuid.unwrap_or(fresh)), tag);
             if refused {
                 self.persist.off_level.insert(id, OffLevel::Boat(b));
             } else {
@@ -522,9 +516,9 @@ impl Game<'_> {
         let mut tag = tag;
         let riders = passenger_graph::take_passengers(&mut tag);
         let id = self.next_entity + 1;
-        if let Some(mut c) =
-            decode_disk_entity(|| crate::game::minecarts::Minecart::from_nbt(&tag, id, kind))
-        {
+        if let Some((mut c, fresh)) = decode_disk_entity(|| {
+            crate::game::minecarts::Minecart::from_nbt_with_uuid(&tag, id, kind)
+        }) {
             c.items
                 .iter_mut()
                 .flatten()
@@ -536,7 +530,7 @@ impl Game<'_> {
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);
             }
-            self.remember(id, uuid, tag);
+            self.remember(id, Some(uuid.unwrap_or(fresh)), tag);
             if refused {
                 self.persist.off_level.insert(id, OffLevel::Cart(c));
             } else {

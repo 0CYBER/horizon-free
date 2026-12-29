@@ -74,7 +74,7 @@ it then, per source:
 3. resyncs the source to the taped `to`, so the next tick starts on vanilla's stream.
 
 Segments for sources Horizon does not hold (absent, or a kind that keeps no own random, such as
-a falling block), Horizon sources with no taped segment, and ticking past the tape's last tick
+an armor stand), Horizon sources with no taped segment, and ticking past the tape's last tick
 are reported as unavailable (once per source, at its first such tick). The report (rewritten each tick) ends with `result=clean` only when
 there are no mismatches and nothing unavailable. Every mismatch is also logged to the console as
 `RNG-TAPE-MISMATCH ...`.

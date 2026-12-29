@@ -165,11 +165,24 @@ impl DigestParts for horizon_client::entities::ArmorStand {
     }
 }
 impl DigestParts for tnt::PrimedTnt {
+    fn own_random(&self) -> Option<&LegacyRandom> {
+        Some(&self.random)
+    }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
+    }
     fn extra(&self) -> i64 {
         i64::from(self.fuse)
     }
 }
-impl DigestParts for FallingBlock {}
+impl DigestParts for FallingBlock {
+    fn own_random(&self) -> Option<&LegacyRandom> {
+        Some(&self.random)
+    }
+    fn own_random_mut(&mut self) -> Option<&mut LegacyRandom> {
+        Some(&mut self.random)
+    }
+}
 impl DigestParts for horizon_client::entities::ExperienceOrb {
     fn health_bits(&self) -> Option<u64> {
         Some(self.health as u64)
@@ -198,6 +211,28 @@ impl DigestParts for trident::ThrownTrident {
 }
 
 impl Game<'_> {
+    pub(super) fn begin_state_dispatch(&mut self, server: bool) {
+        static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var("HORIZON_STATE_DUMP_DISPATCH").is_ok_and(|v| v == "1")
+                && dump_sink().is_some()
+        });
+        self.state_dispatch = (server && *ENABLED).then(Default::default);
+    }
+
+    /// Record the family's dispatch after its eligibility checks. The Java
+    /// agent instruments both root and passenger tick entry points for comparison.
+    /// The mob pass has lent out its list, so read the live row before rejoining it.
+    pub(super) fn trace_dispatch(&self, entity: &impl super::entity::Entity, passenger: bool) {
+        if let Some(dispatch) = &self.state_dispatch {
+            dispatch.borrow_mut().push(serde_json::json!({
+                // Some riders, including boats, carts and TNT, have only a saved passenger slot.
+                "passenger": passenger || self.vehicle_rides(entity.id()),
+                "type": entity.native_type(),
+                "uuid": self.persist.uuid_of(entity.id()).map(uuid_string),
+            }));
+        }
+    }
+
     /// The end of one level's tick: append its digest line.
     pub(super) fn state_digest_tick(&mut self, dim: Dim, running: Option<bool>, local_dim: Dim) {
         // The digest and the dump are independent sinks: either env var alone turns its half on.
@@ -503,7 +538,7 @@ impl Game<'_> {
                 ));
             }
             be_rows.sort_by_key(|(pos, _)| *pos);
-            let line = serde_json::json!({
+            let mut line = serde_json::json!({
                 "block_entities": be_rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
                 // `next_entity` holds the last assigned id (allocation increments then assigns);
                 // the dump's counter is the next value, as vanilla's `ENTITY_COUNTER + 1` is.
@@ -516,6 +551,15 @@ impl Game<'_> {
                 "tick": self.world.game_time,
                 "version": 1,
             });
+            if let Some(dispatch) = self.state_dispatch.take() {
+                let events = dispatch.into_inner();
+                // A frozen repeat must not erase the running pass at the same game time.
+                line["dispatch"] = if running == Some(true) || !events.is_empty() {
+                    serde_json::Value::Array(events)
+                } else {
+                    serde_json::Value::Null
+                };
+            }
             if let Some(sink) = dump_sink() {
                 let mut sink = sink.lock().unwrap();
                 let result = sink

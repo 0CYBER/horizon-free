@@ -198,11 +198,10 @@ impl Rocket {
             size_answer: None,
         }
     }
-    /// `Entity.load` over a live rocket (`/data merge`, `/data modify`): what
-    /// [`Self::from_nbt`] reads replaces its own; it keeps its id and what it
-    /// boosts.
-    pub fn load_nbt(&mut self, r: RocketNbt) {
-        let loaded = Self::from_nbt(r);
+    /// `Entity.load` over a live rocket (`/data merge`, `/data modify`) keeps
+    /// its identity, random and boost target. Apply the saved fields directly
+    /// so the edit does not take a seed from the next entity.
+    pub fn load_nbt(&mut self, loaded: RocketNbt) {
         self.rotation = loaded.rotation;
         self.has_been_shot = loaded.has_been_shot;
         self.can_break = loaded.can_break;
@@ -210,11 +209,13 @@ impl Rocket {
         self.fire_ticks = loaded.fire_ticks;
         self.position = loaded.position;
         self.previous = loaded.position;
-        self.velocity = loaded.velocity;
+        self.velocity = loaded.motion;
         self.life = loaded.life;
         self.lifetime = loaded.lifetime;
-        self.explosions = loaded.explosions;
-        self.item = loaded.item;
+        self.item = loaded
+            .item
+            .unwrap_or_else(|| ItemStack::new("minecraft:firework_rocket", 1));
+        self.explosions = fireworks_of(&self.item).1;
         self.angled = loaded.angled;
         self.left_owner = loaded.left_owner;
         self.on_ground = loaded.on_ground;

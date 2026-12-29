@@ -134,30 +134,7 @@ mod tests {
         ]))
         .unwrap();
 
-        let mut tnt = super::super::tnt::PrimedTnt {
-            size_answer: None,
-            ticks: 0,
-            attachment_lifetime: Default::default(),
-            rotation: [0.0, 0.0],
-            join: Default::default(),
-            id: 7,
-            position: Vec3::ZERO,
-            previous: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            fuse: 80,
-            on_ground: false,
-            support: Default::default(),
-            fall_distance: 0.0,
-            stuck: Vec3::ZERO,
-            in_water: false,
-            owner: None,
-            guest: None,
-            primer: None,
-            no_gravity: false,
-            power: 4.0,
-            used_portal: false,
-            block_state: None,
-        };
+        let (mut tnt, _) = super::super::tnt::PrimedTnt::new_with_uuid(7, Vec3::ZERO);
 
         // Fuse and custom block state apply.
         apply_tnt_data(&mut tnt, 8, &Value::Int(25), &registry);

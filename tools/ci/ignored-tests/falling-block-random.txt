@@ -1,0 +1,2 @@
+horizon-client game::falling_damage::tests::only_damaging_hits_advance_the_anvils_wear_rolls lib daily resources
+horizon-client game::falling_save::tests::falling_block_keeps_its_uuid_across_saves_tracking_and_reload lib daily resources

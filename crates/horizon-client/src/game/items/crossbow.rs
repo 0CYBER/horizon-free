@@ -510,9 +510,7 @@ impl Game<'_> {
                 let at = Vec3::new(eye[0], eye[1] - f64::from(0.15f32), eye[2]);
                 // Its first tick posts the shot (Projectile.tick).
                 self.launch_angled_rocket(at, ammo, Some(Who::Player), |own| {
-                    let mut shot = Projectile::new(ProjectileKind::Snowball, at, None);
-                    shot.shoot(own, dir, power, 1.0);
-                    shot.velocity
+                    Projectile::movement_to_shoot(own, dir, power, 1.0)
                 });
             }
             if !rocket {
