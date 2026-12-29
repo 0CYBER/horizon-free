@@ -1,0 +1,2 @@
+# Greedy meshing across shader pack changes on an offscreen renderer.
+horizon-client game::shader_pack_looks_tests::native_material_preserves_block_faces_across_pack_switches lib daily resources

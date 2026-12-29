@@ -153,6 +153,68 @@ fn upload(game: &mut super::Game<'_>, key: (i32, i32, i32)) {
     frame(game);
 }
 
+/// A material can read each block's own UVs. Switching either way must also retire
+/// the section already uploaded, even when the pack needs no separate quad looks.
+#[test]
+#[ignore = "daily"]
+fn native_material_preserves_block_faces_across_pack_switches() {
+    use horizon_client::mesher::packed;
+
+    let name =
+        "game::shader_pack_looks_tests::native_material_preserves_block_faces_across_pack_switches";
+    if run_fresh_cases(name, "HORIZON_TEST_GREEDY_MATERIAL", &["1"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let (_event_loop, key) = scene(game);
+        game.settings.horizon.greedy_meshing = true;
+        game.settings.smooth_lighting = false;
+        game.settings.biome_blend = 0;
+        game.apply_settings();
+        let brick = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:bricks")
+            .unwrap();
+        let y = game.world.bottom_y() + key.1 * 16 + 6;
+        for x in 4..12 {
+            for z in 4..12 {
+                game.world.set(x, y, z, brick).unwrap();
+            }
+        }
+        let top_faces = |game: &super::Game<'_>| {
+            // Exercise the compact mesher even on software adapters without flat draws.
+            // Upload only the renderer's actual layout in `upload`.
+            let previous = packed::packing();
+            packed::pack_quads(true);
+            let section = mesh(game, key.1);
+            packed::pack_quads(previous);
+            section
+                .solid
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|quad| quad.iter().all(|v| v.pos[1] == 7.0))
+                .count()
+        };
+        frame(game);
+        assert_eq!(top_faces(game), 1);
+        upload(game, key);
+        assert!(game.renderer.as_ref().unwrap().has_section(key));
+        install(game, false);
+        frame(game);
+        assert!(!game.renderer.as_ref().unwrap().has_section(key));
+        assert_eq!(top_faces(game), 64);
+        upload(game, key);
+        assert!(game.renderer.as_ref().unwrap().has_section(key));
+        game.renderer.as_mut().unwrap().drop_shader_packs();
+        frame(game);
+        assert!(!game.renderer.as_ref().unwrap().has_section(key));
+        assert_eq!(top_faces(game), 1);
+    });
+}
+
 /// The game takes up the looks a frame or two after the pack asks for them, and meshes again:
 /// the section is uploaded once it has.
 fn install_and_upload(game: &mut super::Game<'_>, key: (i32, i32, i32), shadow: bool) {
