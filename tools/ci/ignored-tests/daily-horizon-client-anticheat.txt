@@ -2,9 +2,13 @@
 # server with prepared resources and plays a guest's packets through the hub and the replay.
 horizon-client game::lan_actions::admin_feedback::tests::anticheat_spectate::a_moderator_kept_in_survival_is_not_teleported_to_the_case lib daily resources
 horizon-client game::lan_actions::tick::riptide_decided_tests::a_riptide_launch_the_client_made_starts_the_servers_spin lib daily resources
+horizon-client game::prediction_glide_tests::a_glide_the_replay_does_not_give_is_logged_only lib daily resources
+horizon-client game::prediction_glide_tests::an_honest_boosted_glide_is_not_flagged lib daily resources
+horizon-client game::prediction_glide_tests::an_honest_glide_is_not_flagged lib daily resources
+horizon-client game::prediction_glide_tests::one_push_in_a_glide_is_one_line lib daily resources
 horizon-client game::prediction_packets_tests::a_false_ground_claim_is_still_the_ground_checks lib daily resources
-horizon-client game::prediction_packets_tests::an_honest_client_heard_in_packets_is_never_flagged lib daily resources
 horizon-client game::prediction_packets_tests::a_riptide_launch_passes_and_one_never_charged_is_counted lib daily resources
+horizon-client game::prediction_packets_tests::an_honest_client_heard_in_packets_is_never_flagged lib daily resources
 horizon-client game::prediction_packets_tests::the_log_names_the_item_in_use lib daily resources
 horizon-client game::prediction_packets_tests::the_packet_bench_plays_a_walk_and_counts_an_air_jump lib daily resources
 horizon-client game::prediction_riptide_tests::a_burst_past_the_spin_is_judged_without_the_launch lib daily resources

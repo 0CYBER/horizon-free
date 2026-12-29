@@ -24,7 +24,7 @@ use horizon_client::{
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 use horizon_world::entity_move::MoverType;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, mpsc};
 
 pub(super) const CONN: u32 = 1;
@@ -270,6 +270,8 @@ pub(super) enum Act {
     Stocked(u8),
     /// The server's: this put in this hotbar slot.
     Put(u8, Held),
+    /// The server's: an elytra put on the player's chest, or taken off it.
+    Elytra(bool),
     /// The server's: the cells from one corner to the other set to a block (another player's
     /// bucket, a piston), before the tick. The client has them when the packets reach it.
     Fill([i32; 3], [i32; 3], &'static str),
@@ -289,6 +291,8 @@ pub(super) enum Held {
     Spear,
     /// Food whose stack has `use_effects` of its own: slowed to half, sprinting on.
     HalfSpeed,
+    /// A firework rocket: used in a glide, it boosts the glider.
+    Rocket,
 }
 
 impl Held {
@@ -357,6 +361,7 @@ pub(super) struct Bench {
     told_input: u8,
     told_sprint: bool,
     told_ground: bool,
+    told_glide: bool,
     told_at: Vec3,
     told_look: (f32, f32),
     reminder: u32,
@@ -373,6 +378,11 @@ pub(super) struct Bench {
     pub(super) rule: LaunchRule,
     /// `LocalPlayer.moveTowardsClosestSpace` as the test has it, from the client's own blocks.
     pub(super) push: Option<Push>,
+    /// The rockets the client has attached to itself, by id.
+    pub(super) rockets: BTreeSet<i32>,
+    /// Client ticks ended gliding, and with a rocket.
+    pub(super) glided: u32,
+    pub(super) boosted: u32,
     /// Counts for the report.
     pub(super) teleports: u32,
     pub(super) launches: u32,
@@ -465,6 +475,7 @@ impl Bench {
             told_input: 0,
             told_sprint: false,
             told_ground: false,
+            told_glide: false,
             told_at: start,
             told_look: (0.0, 0.0),
             reminder: 0,
@@ -477,6 +488,9 @@ impl Bench {
             wet: false,
             rule: (true, 10, 1.0),
             push: None,
+            rockets: BTreeSet::new(),
+            glided: 0,
+            boosted: 0,
             teleports: 0,
             launches: 0,
             excused: 0,
@@ -521,6 +535,7 @@ impl Bench {
         match held {
             Held::Food => ItemStack::new("minecraft:bread", 64),
             Held::Spear => ItemStack::new("minecraft:wooden_spear", 1),
+            Held::Rocket => ItemStack::new("minecraft:firework_rocket", 64),
             Held::HalfSpeed => {
                 let effects = "{can_sprint:1b,speed_multiplier:0.5f}";
                 let (effects, _) = horizon_core::nbt::parse_snbt(effects).unwrap();
@@ -593,6 +608,8 @@ impl Bench {
         let now = self.server_ticks as f64 * 50.0;
         anticheat.set_test_clock_ms(now);
         game.tick_lan(false);
+        // The level's rockets, which tick_lan leaves out.
+        game.tick_rockets();
         self.server_ticks += 1;
         let bodies: Vec<Vec<u8>> = self
             .rx
@@ -698,7 +715,21 @@ impl Bench {
                         p.values.iter().find(|v| v.0 == 0)
                     {
                         self.client.sprinting = flags & 0x08 != 0;
+                        // Its gliding bit: only the server ends a client's glide.
+                        self.client.fall_flying = flags < 0;
+                        self.told_glide = flags < 0;
                     }
+                }
+                // FireworkRocketEntity.DATA_ATTACHED_TO_TARGET: the glider's id plus 1.
+                C::SetEntityData(p)
+                    if p.values.iter().any(|v| {
+                        v.0 == 9
+                            && matches!(v.2, horizon_protocol::entity_data::Value::Id(id)
+                                if id == self.client.entity_id + 1)
+                    }) =>
+                {
+                    self.boats.remove(&p.id);
+                    self.rockets.insert(p.id);
                 }
                 // ClientPacketListener.handleUpdateAttributes: the movement speed has the modifiers
                 // sent, the sprint's too, whatever the client's own sprint did since.
@@ -737,7 +768,10 @@ impl Bench {
                         (copy.base, copy.steps) = (p.path.end(), 3);
                     }
                 }
-                C::RemoveEntities(p) => self.boats.retain(|id, _| !p.ids.contains(id)),
+                C::RemoveEntities(p) => {
+                    self.boats.retain(|id, _| !p.ids.contains(id));
+                    self.rockets.retain(|id| !p.ids.contains(id));
+                }
                 C::BlockUpdate(p) => self.heard_block(p.pos, p.state),
                 C::SectionBlocksUpdate(p) => {
                     for change in p.changes {
@@ -790,7 +824,7 @@ impl Bench {
                     Some(Held::Riptide(_)) => self.wet || !self.rule.0,
                     Some(Held::Worn(_)) => !self.rule.0,
                     Some(Held::Food | Held::Spear | Held::HalfSpeed) => true,
-                    None => false,
+                    Some(Held::Rocket) | None => false,
                 };
                 if starts {
                     (self.using, self.use_of) = (Some(0), held);
@@ -871,6 +905,16 @@ impl Bench {
                     .unwrap();
                 self.hotbar[usize::from(slot)] = Some(held);
             }
+            Some(Act::Elytra(on)) => {
+                let elytra = on.then(|| ItemStack::new("minecraft:elytra", 1));
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| g.armor[1] = elytra)
+                    .unwrap();
+                self.client.glider = on;
+            }
             Some(Act::Fill(from, to, name)) => {
                 let state = game.pack.assets.registry.default_state(name).unwrap();
                 // Sent to the players as the game sends its own changes.
@@ -898,10 +942,6 @@ impl Bench {
             .map(Held::slowed);
         self.client.item_use_speed = slowed.map(|(speed, _)| speed);
         self.client.item_use_slows_sprint = slowed.is_some_and(|(_, slows)| slows);
-        if input != self.told_input {
-            self.told_input = input;
-            Self::send(game, S::PlayerInput(play::PlayerInput { flags: input }));
-        }
         let before = self.client.position;
         if let Some(push) = self.push {
             self.client.nudge = push(&self.world, before);
@@ -926,6 +966,27 @@ impl Bench {
         }
         .controlled_simulation_tick(keys(input))
         .unwrap();
+        // LocalPlayer.aiStep tells the server of a glide it starts, before the tick's move.
+        if self.client.fall_flying && !self.told_glide {
+            let id = self.client.entity_id;
+            let action = 6;
+            Self::send(
+                game,
+                S::PlayerCommand(play::PlayerCommand {
+                    id,
+                    action,
+                    data: 0,
+                }),
+            );
+        }
+        self.told_glide = self.client.fall_flying;
+        // LocalPlayer.tick sends the keys after aiStep, so after the glide's start.
+        if input != self.told_input {
+            self.told_input = input;
+            Self::send(game, S::PlayerInput(play::PlayerInput { flags: input }));
+        }
+        self.glided += u32::from(self.client.fall_flying);
+        self.boosted += u32::from(!self.rockets.is_empty());
         for copy in self.boats.values_mut().filter(|copy| copy.steps > 0) {
             let to = Vec3::new(copy.base[0], copy.base[1], copy.base[2]);
             let step = to.subtract(copy.at).scale(1.0 / f64::from(copy.steps));
@@ -1008,6 +1069,20 @@ impl Bench {
             Self::send(game, packet);
         }
         Self::send(game, S::ClientTickEnd(Default::default()));
+        // FireworkRocketEntity.tick on the client, which runs after the player's: a glide is
+        // boosted towards the look.
+        let c = &mut self.client;
+        if c.fall_flying {
+            let look = horizon_world::view_direction::view_vector(pitch, yaw);
+            for _ in &self.rockets {
+                let m = c.velocity;
+                c.velocity = Vec3::new(
+                    m.x + look.x * 0.1 + (look.x * 1.5 - m.x) * 0.5,
+                    m.y + look.y * 0.1 + (look.y * 1.5 - m.y) * 0.5,
+                    m.z + look.z * 0.1 + (look.z * 1.5 - m.z) * 0.5,
+                );
+            }
+        }
         self.ticks += 1;
     }
 

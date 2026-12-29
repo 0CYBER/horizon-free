@@ -13,6 +13,7 @@ mod effect_meta_tests;
 mod far_tests;
 mod floating_kick_tests;
 mod glide_landing_tests;
+mod glide_log_tests;
 mod glide_motion_tests;
 mod gravity_floating_tests;
 mod ground_claim_tests;

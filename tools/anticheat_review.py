@@ -28,6 +28,9 @@ def observation(detail):
     return (state, "jump" in inputs), (excess, dy)
 
 
+HELD = re.compile(r" (\d+) more turns not logged, up to ([\d.]+) blocks off;")
+
+
 def incidents(paths, gap, counts, since, split, until):
     pending = {}
     seen = set()
@@ -39,6 +42,17 @@ def incidents(paths, gap, counts, since, split, until):
                     continue
                 stamp, name, detail = match.groups()
                 ping = "pings unanswered" in detail
+                if detail.startswith("gliding, would fail "):
+                    # Glides are only logged, and not ranked: they are counted apart.
+                    if split <= datetime.fromisoformat(stamp) < until and line not in seen:
+                        seen.add(line)
+                        counts["glide lines"] += 1
+                        held = HELD.search(detail)
+                        if held:
+                            counts["glide turns not logged"] += int(held[1])
+                            counts["glide worst not logged (blocks)"] = max(
+                                counts["glide worst not logged (blocks)"], float(held[2]))
+                    continue
                 if not ping and not detail.startswith("failed prediction "):
                     continue
                 time = datetime.fromisoformat(stamp)

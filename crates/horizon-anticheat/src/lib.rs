@@ -631,6 +631,16 @@ pub struct Verdict {
 /// Sliding observation window capacity per check.
 const WINDOW_SAMPLES: usize = 16;
 
+/// One check's log lines of a player's glide turns, not written more than once in a while.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GlideLog {
+    /// The server tick the last line was written.
+    pub at: Option<u64>,
+    /// The turns since that wrote none, and the farthest any of them landed off, in blocks.
+    pub held: u32,
+    pub worst: f64,
+}
+
 /// One player's bounded anticheat state. Clean players cost nothing and allocate nothing.
 #[derive(Clone, Debug)]
 pub struct Player {
@@ -680,6 +690,8 @@ pub struct Player {
     pub packets: packets::Packets,
     /// Blatant's shadow score.
     pub shadow: shadow::Shadow,
+    /// A glide's log lines: `blatant`'s, then `prediction`'s.
+    pub glides: [GlideLog; 2],
 }
 
 impl Default for Player {
@@ -699,6 +711,7 @@ impl Default for Player {
             attacks: combat::Attacks::default(),
             packets: packets::Packets::default(),
             shadow: shadow::Shadow::default(),
+            glides: Default::default(),
             history: HistoryRing::default(),
             target_history: combat::TargetHistory::default(),
             rotation: rotation::RotationTracker::default(),

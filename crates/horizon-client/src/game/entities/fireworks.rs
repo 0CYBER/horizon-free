@@ -384,7 +384,7 @@ impl Game<'_> {
             m.velocity
         };
     }
-    pub(super) fn tick_rockets(&mut self) {
+    pub(in crate::game) fn tick_rockets(&mut self) {
         self.native_rocket_sizes();
         let targets = if self.rockets.is_empty() {
             Vec::new()

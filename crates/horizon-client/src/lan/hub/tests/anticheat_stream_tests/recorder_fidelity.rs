@@ -112,7 +112,7 @@ fn turn(bench: &mut Bench, mod_boxes: &[Aabb]) -> Option<Over> {
         guests: &bench.hub.guests,
         disguised: &Default::default(),
     };
-    let (excused, seen) = excuse::judge(over.as_ref(), &live, false, recording);
+    let (judged, seen) = excuse::judge(over.as_ref(), &live, Default::default(), recording);
     if let Some(seen) = seen
         && let Some(r) = bench
             .hub
@@ -123,12 +123,15 @@ fn turn(bench: &mut Bench, mod_boxes: &[Aabb]) -> Option<Over> {
         r.excuse(conn, tick, &seen);
     }
     if let Some(over) = over {
-        if excused {
+        if judged != excuse::Judged::Counted {
             bench
                 .hub
                 .guests
                 .update(0, |g| g.replay.as_deref_mut().unwrap().excuse());
-        } else {
+        }
+        if judged == excuse::Judged::Glide {
+            bench.hub.anticheat_glide(conn, &over, LEVEL.get(), "none");
+        } else if judged == excuse::Judged::Counted {
             let replay = bench.hub.guests[0].replay.as_deref().unwrap();
             let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
             let _ =

@@ -4,8 +4,9 @@ use super::Game;
 use horizon_client::items::ItemStack;
 use horizon_client::lan::guest::Guest;
 use horizon_client::lan::lids::Near;
-use horizon_client::lan::prediction::excuse::{self, Live};
+use horizon_client::lan::prediction::excuse::{self, Firework, Judged, Live};
 use horizon_client::lan::prediction::launch::{Charge, Told};
+use horizon_client::lan::prediction::record::{Record, UNANSWERED};
 use horizon_client::lan::prediction::turn::Turn;
 use horizon_client::lan::recorder::{Level, Recorder, STOP_WAIT, play_turn};
 use horizon_client::motion::{MotionWorld, PlayerMotion};
@@ -112,6 +113,15 @@ impl Game<'_> {
         };
         if !host.hub.recording() {
             return;
+        }
+        // Every turn, clean ones and ones over budget too: a rocket the client hasn't heard of
+        // yet moves nothing off, and may be gone when the ticks it boosted are judged.
+        let attached = self
+            .rockets
+            .iter()
+            .any(|r| r.attached && r.guest == Some(conn));
+        if attached {
+            host.play.entry(conn).or_default().boosted = Some(host.hub.ticks);
         }
         if !host.hub.anticheat_has_budget() {
             host.hub.anticheat_note_budget_skip();
@@ -290,6 +300,22 @@ impl Game<'_> {
             .as_deref()
             .and_then(|ac| ac.recorder.as_deref())
             .is_some_and(Recorder::recording);
+        let play = host.play.entry(conn).or_default();
+        // What the client had answered at the turn before: the ticks judged now, late ones too,
+        // had seen at least that.
+        let answered = std::mem::replace(
+            &mut play.answered,
+            host.hub
+                .guest(conn)
+                .and_then(|g| g.record.as_deref())
+                .and_then(Record::seen),
+        );
+        let firework = Firework {
+            attached,
+            lately: play
+                .boosted
+                .is_some_and(|last| boost_unheard(last, tick, answered)),
+        };
         if over.is_none() && !recording {
             let _ = host.hub.update_guest(conn, drop_spent_launch);
             return;
@@ -299,10 +325,6 @@ impl Game<'_> {
         let Some(g) = guests.connection_index(conn).and_then(|i| guests.get(i)) else {
             return;
         };
-        let firework = self
-            .rockets
-            .iter()
-            .any(|r| r.attached && r.guest == Some(conn));
         let disguised = Arc::clone(&host.hub.was_disguised);
         let disguised = disguised.read().unwrap_or_else(PoisonError::into_inner);
         let live = Live {
@@ -312,7 +334,7 @@ impl Game<'_> {
             guests: &host.hub.guests,
             disguised: &disguised,
         };
-        let (excused, seen) = excuse::judge(over.as_ref(), &live, firework, recording);
+        let (judged, seen) = excuse::judge(over.as_ref(), &live, firework, recording);
         if let Some(seen) = seen
             && let Some(recorder) = host
                 .hub
@@ -328,22 +350,18 @@ impl Game<'_> {
             return;
         };
         host.hub.anticheat_record_replay_ticks(over.ticks.max(1));
-        if excused {
+        // A glide's turn too: what follows it is judged as if it had been excused.
+        if judged != Judged::Counted {
             let _ = host.hub.update_guest(conn, |g| {
                 if let Some(replay) = g.replay.as_deref_mut() {
                     replay.excuse();
                 }
             });
+        }
+        if judged == Judged::Excused {
             return;
         }
         let g = host.hub.guest(conn).expect("found above");
-        let replay = g.replay.as_deref().expect("played above");
-        let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
-        let border = self.border.geometry();
-        let safe = |at| g.safe_setback(&self.world, self.collision, border, at);
-        let agreed = safe(agreed);
-        let mut over = over;
-        over.gross_from = over.gross_from.map(safe);
         // What the log says of it: the item and the server's ticks of the use. Only a replay that went
         // over gets here, so the ticks of a clean one build no text.
         let using = match host.play.get(&conn).and_then(|play| play.using()) {
@@ -366,6 +384,17 @@ impl Game<'_> {
                 }),
         }
         .unwrap_or_else(|| "none".to_owned());
+        if judged == Judged::Glide {
+            host.hub.anticheat_glide(conn, &over, dim, &using);
+            return;
+        }
+        let replay = g.replay.as_deref().expect("played above");
+        let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
+        let border = self.border.geometry();
+        let safe = |at| g.safe_setback(&self.world, self.collision, border, at);
+        let agreed = safe(agreed);
+        let mut over = over;
+        over.gross_from = over.gross_from.map(safe);
         let events = host.hub.anticheat_prediction_with_thresholds(
             conn,
             &over,
@@ -655,6 +684,17 @@ fn drop_spent_launch(g: &mut Guest) {
     }
 }
 
+/// Ticks after its last attached firework in which a client may not have heard it ended, once it
+/// has answered a ping sent after.
+const BOOST_LAG: u64 = 5;
+
+/// Whether a client that answered the pings up to server tick `answered` may, at tick `now`, still
+/// fly with the firework last attached on tick `last`: it hasn't answered one from after its end,
+/// and is owed no longer than a slow client is ([`UNANSWERED`]).
+fn boost_unheard(last: u64, now: u64, answered: Option<u64>) -> bool {
+    now.saturating_sub(last) <= UNANSWERED && answered.is_none_or(|seen| seen <= last + BOOST_LAG)
+}
+
 #[cfg(test)]
 mod tests {
     use horizon_client::lan::entity::EntityState;
@@ -753,26 +793,43 @@ mod tests {
         g
     }
 
-    /// A glide that ended on the ground the server saw excuses the moves for `GLIDE_LANDING` ticks
-    /// after (a vanilla client glides on until the server's flag reaches it); one that ended in the
-    /// air doesn't, nor does the landing once the window has passed. (The Season 3 excuse counts a
-    /// whole glide as excused, by the server's flag.)
+    /// A glide alone excuses nothing: its turns are logged and no more, and so are the
+    /// `GLIDE_LANDING` ticks after one ended on the ground the server saw (a vanilla client glides
+    /// on until the server's flag reaches it). One that ended in the air counts at once, as does the
+    /// landing once the window has passed. A firework excuses, attached or (in a glide) lately, and
+    /// so does a riptide in a glide.
     #[test]
-    fn a_landed_glide_excuses_the_moves_for_a_while() {
-        use horizon_client::lan::prediction::Over;
-        use horizon_client::lan::prediction::excuse::{Live, judge};
+    fn a_glide_alone_is_logged_not_excused() {
+        use horizon_client::lan::prediction::excuse::{Firework, Judged, Live, judge};
+        use horizon_client::lan::prediction::launch::Told;
+        use horizon_client::lan::prediction::{Over, Played};
         use horizon_client::world::World;
         let world = World::new(horizon_world::registry::BlockStateId(0), 0);
         let mut g = guest(1, [0.5, 64.0, 0.5]);
         g.sent_chunks
             .extend((-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))));
+        // The replay glided, which alone makes no glide of a turn.
+        let glided = Played {
+            offset: 1.0,
+            candidate: 0,
+            ground: false,
+            off: [0.0, 1.0, 0.0],
+            moved: 1.0,
+            client: [0.0, 1.0, 0.0],
+            state: Played::GLIDING,
+            input: 0,
+            at: [0.5, 65.0, 0.5],
+            velocity: [0.0; 3],
+        };
         let over = Over {
             ticks: 1,
             worst: 1.0,
+            at_worst: Some(glided),
             moved: true,
+            gross: 1,
             ..Over::default()
         };
-        let excused = |g: &Guest| {
+        let judged = |g: &Guest, attached, lately| {
             let live = Live {
                 g,
                 world: &world,
@@ -780,18 +837,48 @@ mod tests {
                 guests: &[],
                 disguised: &Default::default(),
             };
-            judge(Some(&over), &live, false, false).0
+            let firework = Firework { attached, lately };
+            judge(Some(&over), &live, firework, false).0
         };
-        assert!(!excused(&g), "no glide");
+        let plain = |g: &Guest| judged(g, false, false);
+        assert_eq!(plain(&g), Judged::Counted, "no glide");
+        // With no gross tick, a replay that glided is a glide's turn whatever the server says.
+        let live = Live {
+            g: &g,
+            world: &world,
+            entities: &[],
+            guests: &[],
+            disguised: &Default::default(),
+        };
+        let slight = Over { gross: 0, ..over };
+        let judged_slight = judge(Some(&slight), &live, Default::default(), false).0;
+        assert_eq!(judged_slight, Judged::Glide, "the replay alone glided");
+        assert_eq!(judged(&g, true, false), Judged::Excused, "a firework");
+        assert_eq!(
+            judged(&g, false, true),
+            Judged::Counted,
+            "one lately, no glide"
+        );
         g.fall_flying = true;
+        assert_eq!(plain(&g), Judged::Glide);
+        assert_eq!(judged(&g, false, true), Judged::Excused, "one lately");
+        g.riptide_launch = Some(Told {
+            at: 0,
+            strength: 3.0,
+            lift: false,
+            from: [0.5, 64.0, 0.5],
+            look: None,
+        });
+        assert_eq!(plain(&g), Judged::Excused, "a riptide in a glide");
+        g.riptide_launch = None;
         g.end_glide();
-        assert!(!excused(&g), "ended in the air");
+        assert_eq!(plain(&g), Judged::Counted, "ended in the air");
         g.fall_flying = true;
         g.glide_support = true;
         g.end_glide();
-        assert!(excused(&g), "landed");
+        assert_eq!(plain(&g), Judged::Glide, "landed");
         g.glide_landing = 0;
-        assert!(!excused(&g), "a while after");
+        assert_eq!(plain(&g), Judged::Counted, "a while after");
     }
 
     /// Another player a block away excuses a guest's moves (it may push it), but not one in
@@ -949,7 +1036,7 @@ mod tests {
     #[test]
     fn a_riptide_spin_excuses_beside_what_it_bounces_off() {
         use horizon_client::lan::prediction::Over;
-        use horizon_client::lan::prediction::excuse::{Live, judge};
+        use horizon_client::lan::prediction::excuse::{Judged, Live, judge};
         use horizon_client::lan::prediction::launch::Told;
         use horizon_client::world::World;
         let world = World::new(horizon_world::registry::BlockStateId(0), 0);
@@ -976,7 +1063,7 @@ mod tests {
                 guests: &[],
                 disguised: &Default::default(),
             };
-            judge(Some(&over), &live, false, false).0
+            judge(Some(&over), &live, Default::default(), false).0 == Judged::Excused
         };
         assert!(!excused(&g, "minecraft:armor_stand"), "no spin");
         g.riptide_launch = Some(Told {
