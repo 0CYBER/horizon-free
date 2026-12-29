@@ -94,6 +94,11 @@ and each dimension's matching `chunks.*.backup` directory outside the world. The
 refuses to start if a backup path it needs is occupied and tells you which path to move. Do not
 move backups when resuming an interrupted conversion; re-run the same command to finish it.
 
+When an Anvil End still has `horizon-end-gateways.json`, conversion applies its legacy exits to
+the staged chunks just as loading the End would. An exit already in the chunk wins. After verification
+the original side file moves into `chunks.anvil.backup` alongside the original regions. A later Anvil
+export reads the saved exits from the chunks.
+
 The world converter expects only files inside `region`, `entities`, `poi` and native
 store directories, including those inside a conversion backup. It stops before switching
 formats if a nested folder could hide another dimension. Inspect the reported path

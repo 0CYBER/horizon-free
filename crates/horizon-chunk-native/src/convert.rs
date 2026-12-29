@@ -267,6 +267,22 @@ pub(super) fn stage_dimension(
         bytes_before: storage_bytes(root, into.other(), true)?,
         ..Report::default()
     };
+    let migrate_gateways = into == Format::Native && dimension_id == "minecraft:the_end";
+    let legacy = if migrate_gateways {
+        switch::gateway_file(root)?
+    } else {
+        None
+    };
+    let gateways = legacy
+        .as_deref()
+        .map(save::LegacyGatewayExits::parse)
+        .transpose()
+        .map_err(|error| {
+            format!(
+                "{}: {error}",
+                root.join(save::LegacyGatewayExits::FILE).display()
+            )
+        })?;
     let upgrader = RecordUpgrader::new(world, dimension_id);
     let source = Source::open(root, into.other(), context.shape)?;
     let stage = tempfile::Builder::new()
@@ -285,7 +301,7 @@ pub(super) fn stage_dimension(
         });
         let mut output = Output::open(stage, into, context.shape)?;
         for ((folder, region), positions) in &inventory {
-            let mut reader = source.reader(*folder, *region)?;
+            let mut reader = source.reader(*folder, *region, gateways.as_ref())?;
             output.write_region(
                 *folder,
                 *region,
@@ -327,8 +343,8 @@ pub(super) fn stage_dimension(
             total,
         });
         for ((folder, region), positions) in &inventory {
-            let mut original = source.reader(*folder, *region)?;
-            let mut staged = target.reader(*folder, *region)?;
+            let mut original = source.reader(*folder, *region, gateways.as_ref())?;
+            let mut staged = target.reader(*folder, *region, None)?;
             for &position in positions {
                 let expected = original.read(position, context, &upgrader, dimension_id, true)?;
                 let actual = staged.read(position, context, &upgrader, dimension_id, false)?;
@@ -368,6 +384,15 @@ pub(super) fn stage_dimension(
                     total,
                 });
             }
+        }
+        // A newly arrived file would also make the staged exits stale.
+        if migrate_gateways && switch::gateway_file(root)? != legacy {
+            return Err("legacy End gateway exits changed during conversion".into());
+        }
+        // A journal with this exact copy is the proof that the corresponding
+        // source file should move into the Anvil backup during the switch.
+        if let Some(bytes) = &legacy {
+            save::write_durable_io(&stage.join(save::LegacyGatewayExits::FILE), bytes)?;
         }
         Ok(())
     })?;
@@ -657,9 +682,15 @@ impl Source<'_> {
         Ok(inventory)
     }
 
-    fn reader(&self, folder: Folder, region: Region) -> io::Result<Reader<'_>> {
+    fn reader<'a>(
+        &'a self,
+        folder: Folder,
+        region: Region,
+        gateways: Option<&'a save::LegacyGatewayExits>,
+    ) -> io::Result<Reader<'a>> {
         Ok(Reader {
             folder,
+            gateways,
             input: match self {
                 Self::Native(backend) => Input::Native(backend),
                 Self::Anvil(root) => Input::Anvil(Box::new(RegionFile::open_strict(
@@ -677,6 +708,7 @@ enum Input<'a> {
 
 struct Reader<'a> {
     folder: Folder,
+    gateways: Option<&'a save::LegacyGatewayExits>,
     input: Input<'a>,
 }
 
@@ -816,6 +848,9 @@ impl Reader<'_> {
                 return Err("chunk data fix did not produce the current DataVersion".into());
             }
             validate_chunk_position(&tag, pos)?;
+            if let Some(gateways) = self.gateways {
+                gateways.apply((pos.x, pos.z), &mut tag)?;
+            }
             if !save::validate_saved_chunk_header(&tag)?.is_level_chunk() {
                 return Ok(Payload::Nbt(tag));
             }

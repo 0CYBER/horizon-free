@@ -1,5 +1,6 @@
 use super::{ANVIL_DIRS, Format, RegionFile, STORE_DIR};
 use horizon_chunk_store::vfs::{RealVfs, SyncMode, Vfs};
+use horizon_client_lib::save::LegacyGatewayExits;
 use std::{fs, io, path::Path};
 
 const RESERVATION: &str = "backup";
@@ -128,6 +129,13 @@ fn finish_with_cleanup_sync(
     for &folder in into.dirs() {
         move_dir(&journal, folder, root, folder, true, step)?;
     }
+    if into == Format::Native
+        && let Some(expected) = gateway_file(&journal)?
+    {
+        archive_gateways(root, &backup, &expected, step)?;
+        fs::remove_file(journal.join(LegacyGatewayExits::FILE))?;
+        step();
+    }
     RegionFile::forget_replaced_headers(root);
     fs::remove_dir(&journal)?;
     step();
@@ -135,6 +143,48 @@ fn finish_with_cleanup_sync(
         "conversion output and backup were installed, but syncing journal removal in {} failed: {error}",
         root.display()
     )))?;
+    step();
+    Ok(())
+}
+
+pub(super) fn gateway_file(root: &Path) -> io::Result<Option<Vec<u8>>> {
+    let path = root.join(LegacyGatewayExits::FILE);
+    match fs::symlink_metadata(&path) {
+        Ok(entry) if entry.is_file() => fs::read(path).map(Some),
+        Ok(_) => Err(io::Error::other(format!(
+            "{} is not a regular file",
+            path.display()
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A retry may find the side file on either side of the rename. Never move a
+/// different file or leave the active copy where a later export could replay it.
+fn archive_gateways(
+    root: &Path,
+    backup: &Path,
+    expected: &[u8],
+    step: &mut impl FnMut(),
+) -> io::Result<()> {
+    let name = LegacyGatewayExits::FILE;
+    match (gateway_file(root)?, gateway_file(backup)?) {
+        (Some(bytes), None) if bytes == expected => {
+            fs::rename(root.join(name), backup.join(name))?;
+            step();
+        }
+        (None, Some(bytes)) if bytes == expected => {}
+        _ => {
+            return Err(io::Error::other(format!(
+                "inconsistent conversion journal: {} changed during conversion",
+                root.join(name).display()
+            )));
+        }
+    }
+    sync_dir(backup)?;
+    step();
+    sync_dir(root)?;
     step();
     Ok(())
 }

@@ -102,6 +102,7 @@ mod compression_pool;
 #[cfg(test)]
 mod compression_tests;
 mod gateway;
+pub use gateway::LegacyGatewayExits;
 #[cfg(test)]
 mod loot_tests;
 

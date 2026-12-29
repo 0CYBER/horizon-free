@@ -21,49 +21,37 @@ fn is_gateway(root: &Tag, pos: BlockPos) -> Result<bool> {
     Ok(BlockState::from_nbt(palette.get(pos.section_index())?)?.name == "minecraft:end_gateway")
 }
 
-impl SaveDir {
-    /// Horizon-only legacy migration, before this store's chunk loaders start.
-    /// Chunk NBT is authoritative; preserve its exit and all unrelated tags.
-    /// Retire the JSON only after the region writer confirms every update.
-    pub fn migrate_end_gateway_exits(&self) -> Result<usize> {
-        // This migration edits section NBT. Backend chunks are migrated by the converter.
-        if self.backend.is_some() {
-            return Ok(0);
-        }
-        let path = self.root.join(LEGACY_FILE);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(e.into()),
-        };
-        let entries: Vec<([i32; 3], [i32; 3], bool)> = serde_json::from_slice(&bytes)?;
+type ChunkExits = BTreeMap<[i32; 3], ([i32; 3], bool)>;
+
+/// Legacy End gateway exits grouped by the chunk that can consume them. Opening
+/// the End in Anvil and staging it for native storage use the same migration.
+pub struct LegacyGatewayExits(BTreeMap<(i32, i32), ChunkExits>);
+
+impl LegacyGatewayExits {
+    pub const FILE: &'static str = LEGACY_FILE;
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let entries: Vec<([i32; 3], [i32; 3], bool)> = serde_json::from_slice(bytes)?;
+        let mut chunks = BTreeMap::<_, ChunkExits>::new();
         // The old in-memory map kept the last entry for a position.
-        let entries: BTreeMap<_, _> = entries.into_iter().map(|(p, e, x)| (p, (e, x))).collect();
-        let mut chunks = BTreeMap::new();
-        let mut changed = HashSet::new();
+        for (p, exit, exact) in entries {
+            chunks
+                .entry((p[0] >> 4, p[2] >> 4))
+                .or_default()
+                .insert(p, (exit, exact));
+        }
+        Ok(Self(chunks))
+    }
+
+    /// Apply only entries still pointing at gateways without an exit. The map
+    /// stays intact so verification can independently reread the source records.
+    pub fn apply(&self, key: (i32, i32), root: &mut NamedTag) -> Result<usize> {
+        let Some(entries) = self.0.get(&key) else {
+            return Ok(0);
+        };
         let mut migrated = 0;
-        for (p, (exit, exact)) in entries {
+        for (&p, &(exit, exact)) in entries {
             let pos = BlockPos::new(p[0], p[1], p[2]);
-            let key = (p[0] >> 4, p[2] >> 4);
-            let root = match chunks.entry(key) {
-                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    // Propagate damaged/unreadable regions; never discard their legacy exits.
-                    let Some(mut root) = read_region_record(
-                        &self.root,
-                        &self.regions,
-                        None,
-                        "region",
-                        key.0,
-                        key.1,
-                    )?
-                    else {
-                        continue;
-                    };
-                    self.upgrade_record(Folder::Region, &mut root)?;
-                    e.insert(root)
-                }
-            };
             if !is_gateway(&root.tag, pos)? {
                 continue;
             }
@@ -113,14 +101,44 @@ impl SaveDir {
             } else {
                 entity.remove(&"ExactTeleport".into());
             }
-            changed.insert(key);
             migrated += 1;
         }
-        let records = chunks
-            .into_iter()
-            .filter(|(k, _)| changed.contains(k))
-            .map(|(k, root)| (k, Some(root)))
-            .collect();
+        Ok(migrated)
+    }
+}
+
+impl SaveDir {
+    /// Horizon-only legacy migration, before this store's chunk loaders start.
+    /// Chunk NBT is authoritative; preserve its exit and all unrelated tags.
+    /// Retire the JSON only after the region writer confirms every update.
+    pub fn migrate_end_gateway_exits(&self) -> Result<usize> {
+        // This migration edits section NBT. Backend chunks are migrated by the converter.
+        if self.backend.is_some() {
+            return Ok(0);
+        }
+        let path = self.root.join(LEGACY_FILE);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let exits = LegacyGatewayExits::parse(&bytes)?;
+        let mut records = Vec::new();
+        let mut migrated = 0;
+        for &key in exits.0.keys() {
+            // Propagate damaged/unreadable regions; never discard their legacy exits.
+            let Some(mut root) =
+                read_region_record(&self.root, &self.regions, None, "region", key.0, key.1)?
+            else {
+                continue;
+            };
+            self.upgrade_record(Folder::Region, &mut root)?;
+            let count = exits.apply(key, &mut root)?;
+            if count > 0 {
+                records.push((key, Some(root)));
+                migrated += count;
+            }
+        }
         self.write_records("region", records, true)?;
         fs::remove_file(path)?;
         Ok(migrated)

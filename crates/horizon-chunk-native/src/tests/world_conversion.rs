@@ -888,6 +888,89 @@ fn process_abort_at_every_world_and_dimension_boundary_recovers_both_ways() {
 }
 
 #[test]
+fn legacy_end_gateway_staging_errors_keep_the_anvil_world_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    save::Level::default().write(world).unwrap();
+    let level = fs::read(world.join("level.dat")).unwrap();
+    let end = save::dimension_dir(world, "minecraft:the_end");
+    let [full, ..] = fixture_dimension(&end, LevelShape::END, 40);
+    let path = end.join("horizon-end-gateways.json");
+    fs::write(&path, b"[").unwrap();
+    fail_world(world, Format::Native, "horizon-end-gateways.json");
+    assert_eq!(fs::read(&path).unwrap(), b"[");
+    assert_eq!(read(&end, FULL_FILE, TARGET), full);
+    assert_eq!(fs::read(world.join("level.dat")).unwrap(), level);
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+    assert!(!end.join(STORE_DIR).exists());
+    assert!(!end.join("chunks.anvil.backup").exists());
+    fs::write(path, b"[]").unwrap();
+    assert_eq!(run_world(world, Format::Native).verified(), 4);
+}
+
+#[test]
+fn legacy_end_gateway_file_appearing_during_verification_stops_conversion() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    save::Level::default().write(world).unwrap();
+    let end = save::dimension_dir(world, "minecraft:the_end");
+    let [full, ..] = fixture_dimension(&end, LevelShape::END, 40);
+    let path = end.join("horizon-end-gateways.json");
+    let exits = b"[[[1,75,1],[100,80,100],true]]";
+    let (context, _) = world_context();
+    let result = convert_world(world, Format::Native, &context, Options::default(), |p| {
+        if p.progress.phase == Phase::Verify && p.progress.done == p.progress.total {
+            fs::write(&path, exits).unwrap();
+        }
+    });
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("gateway exits changed"), "{error}");
+    assert_eq!(fs::read(path).unwrap(), exits);
+    assert_eq!(read(&end, FULL_FILE, TARGET), full);
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+    assert!(!end.join(STORE_DIR).exists());
+}
+
+#[test]
+fn legacy_end_gateway_archive_resumes_after_the_side_file_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    save::Level::default().write(world).unwrap();
+    let end = save::dimension_dir(world, "minecraft:the_end");
+    fs::create_dir_all(end.join("region")).unwrap();
+    let file = "horizon-end-gateways.json";
+    let backup = end.join("chunks.anvil.backup").join(file);
+    fs::write(end.join(file), b"[]").unwrap();
+    let elsewhere = save::dimension_dir(world, "minecraft:overworld");
+    fs::create_dir_all(elsewhere.join("region")).unwrap();
+    fs::write(elsewhere.join(file), b"unrelated").unwrap();
+    let (context, _) = world_context();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = convert::convert_world_inner(
+            world,
+            Format::Native,
+            &context,
+            Options::default(),
+            |_| {},
+            || {},
+            || {
+                if backup.is_file() {
+                    panic!("simulated stop after archiving the old gateway file");
+                }
+            },
+        );
+    }));
+    assert!(interrupted.is_err());
+    assert!(backup.is_file() && world.join(save::CONVERT_JOURNAL).exists());
+    run_world(world, Format::Native);
+    assert!(save::is_native_world(world));
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+    assert_eq!(fs::read(backup).unwrap(), b"[]");
+    assert!(!end.join(file).exists());
+    assert_eq!(fs::read(elsewhere.join(file)).unwrap(), b"unrelated");
+}
+
+#[test]
 fn invalid_later_dimension_does_not_publish_world_conversion() {
     let dir = tempfile::tempdir().unwrap();
     let world = dir.path();
