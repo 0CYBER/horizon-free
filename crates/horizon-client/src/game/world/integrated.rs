@@ -1778,7 +1778,7 @@ impl Game<'_> {
     /// one) and announce the world. The socket is bound at once so a busy
     /// port fails here; the hub starts listening once it is at hand.
     pub(super) fn publish(&mut self, settings: LanSettings) -> std::result::Result<u16, String> {
-        if self.options.developer_single_player {
+        if self.options.developer_single_player || self.options.agent_session.is_some() {
             return Err(horizon_client::lang::get(
                 "horizon.developer_offline.single_player",
             ));

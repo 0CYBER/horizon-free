@@ -2728,6 +2728,9 @@ impl Game<'_> {
         &mut self,
         mut pending: horizon_client::gfx::PendingScreenshot,
     ) -> Option<std::result::Result<[u32; 2], String>> {
+        if self.options.agent_session.is_some() {
+            pending.no_replace = true;
+        }
         if !self.ui.screenshot_messages.contains(&pending.path) {
             if !pending.background {
                 return Some(pending.save().map_err(|e| e.to_string()));

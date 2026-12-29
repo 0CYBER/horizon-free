@@ -80,6 +80,7 @@ impl LaunchArguments {
     pub fn jar_side(&self) -> crate::manifest::Side {
         let headless = self.rest.iter().any(|argument| {
             matches!(argument, Argument::Switch(name) if name == "--headless")
+                || matches!(argument, Argument::Value(name, mode) if name == "--agent-session" && mode == "logic")
                 || matches!(argument, Argument::Convert(_))
         });
         if headless {
@@ -503,6 +504,11 @@ mod tests {
     fn dedicated_and_headless_runs_need_only_the_jars_a_server_needs() {
         use crate::manifest::Side;
         assert_eq!(parse(&["--creative"], None).jar_side(), Side::Client);
+        for (mode, side) in [("logic", Side::Server), ("rendered", Side::Client)] {
+            let launch = parse(&["--agent-session", mode], None);
+            assert_eq!(launch.jar_side(), side);
+            assert_eq!(launch.installation_side(), Side::Client);
+        }
         assert_eq!(
             parse(&["--headless", "--world", "w"], None).jar_side(),
             Side::Server

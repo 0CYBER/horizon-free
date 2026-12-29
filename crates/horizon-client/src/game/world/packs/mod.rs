@@ -594,8 +594,7 @@ impl Game<'_> {
             renderer.release_surface();
         }
         let renderer = match self
-            .window
-            .clone()
+            .render_target()
             .map(|window| {
                 build_renderer(
                     window,

@@ -17,6 +17,11 @@ pub mod scrub;
 /// program opens no console window: a GUI launcher or a game started without one would flash a
 /// terminal for every probe.
 pub fn command_output(program: &str, args: &[&str]) -> Option<String> {
+    // A background test can opt out of starting shell helpers (including
+    // PowerShell's COM windows). Callers already handle absent measurements.
+    if std::env::var_os("HORIZON_NO_COMMAND_PROBES").is_some() {
+        return None;
+    }
     let mut command = std::process::Command::new(program);
     command.args(args);
     #[cfg(windows)]

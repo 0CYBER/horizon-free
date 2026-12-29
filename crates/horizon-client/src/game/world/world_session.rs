@@ -134,6 +134,7 @@ impl Game<'_> {
         create: Option<&horizon_client::title::WorldOptions>,
         existing_only: bool,
     ) -> Result<()> {
+        self.require_session_packages()?;
         let saves = std::env::current_dir()?.join("saves");
         if refuses_missing_save(&saves, folder, existing_only) {
             if let Some(title) = self.title.as_mut()

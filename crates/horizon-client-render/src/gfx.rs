@@ -2191,7 +2191,8 @@ pub struct Renderer {
     reading: output::DisplayReading,
     /// The watch was just made: the settings' Auto values take what it reported.
     display_fresh: bool,
-    window: Arc<Window>,
+    /// Also present for a hidden winit window, absent for a windowless target.
+    window: Option<Arc<Window>>,
     pub device: wgpu::Device,
     /// The shader modules, layouts and pipelines kept for the next renderer on
     /// this device ([`reuse`]).
@@ -3653,9 +3654,22 @@ impl Renderer {
         self.prepared_ranges.clear();
     }
 
-    /// The window whose surface was configured, including a replacement at startup.
-    pub fn surface_window(&self) -> &Arc<Window> {
-        &self.window
+    /// The native window, including a replacement at startup, if one was supplied.
+    pub fn surface_window(&self) -> Option<&Arc<Window>> {
+        self.window.as_ref()
+    }
+
+    fn on_wayland(&self) -> bool {
+        self.window.as_deref().is_some_and(window_on_wayland)
+    }
+
+    fn pre_present(&self) {
+        // Only VSync (Fifo) waits for Wayland's frame callbacks.
+        if self.config.present_mode == wgpu::PresentMode::Fifo
+            && let Some(window) = &self.window
+        {
+            window.pre_present_notify();
+        }
     }
 
     pub async fn new<'a>(
@@ -3685,6 +3699,7 @@ impl Renderer {
     ) -> Result<Self> {
         shader_loop_proofs();
         let mut target = window.into();
+        let offscreen = offscreen || target.native().is_none();
         let Opened {
             instance,
             surface,
@@ -3701,9 +3716,7 @@ impl Renderer {
                 describe_adapter(&renderer.adapter);
                 check_layers(&renderer.adapter, layers)?;
                 Opened {
-                    surface: if offscreen {
-                        None
-                    } else {
+                    surface: if let Some(window) = target.native().filter(|_| !offscreen) {
                         let spare = renderer
                             .spare_surface
                             .lock()
@@ -3711,8 +3724,10 @@ impl Renderer {
                             .take();
                         Some(match spare {
                             Some(surface) => surface,
-                            None => renderer.instance.create_surface(target.current.clone())?,
+                            None => renderer.instance.create_surface(window.clone())?,
                         })
+                    } else {
+                        None
                     },
                     instance: renderer.instance.clone(),
                     adapter: renderer.adapter.clone(),
@@ -3735,15 +3750,16 @@ impl Renderer {
         };
         // An error below drops `surface`, on which this device may have work.
         let mut on_error = gpu_wait::FinishOnDrop(surface.is_some().then(|| device.clone()));
-        let window = target.current;
         // A device that is already lost, one `previous` handed over included, makes every
         // resource built below invalid, so building them is work nobody can use (#15464).
         // Report the loss, which the game answers with a renderer on a new device.
         if device_lost.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("the graphics device was lost".into());
         }
-        // Nothing is drawn until the renderer is built, so its shaders may take every core.
-        let _compiling = horizon_hdr::CompileOnAllCores::new(&device);
+        // Background sessions should leave Metal's shader compiler at its normal concurrency.
+        let _compiling = target
+            .native()
+            .map(|_| horizon_hdr::CompileOnAllCores::new(&device));
         // The shared atlas is laid out for this device's texture limit from
         // now on, noted before the adapter wait below wakes a load beside
         // this renderer, so that load reads it.
@@ -3760,7 +3776,15 @@ impl Renderer {
         let mut bound = BoundArrays::set(&BOUND_SPRITE_ARRAYS, bound_arrays);
         let info = adapter.get_info();
         surface_setup::log_sprite_split(&info, split, layers);
-        let size = window.inner_size();
+        let (window, size) = target.into_parts();
+        // No resize event can rescue an invalid windowless extent.
+        if window.is_none() && !drawable_size(size.width, size.height, max_side) {
+            return Err(format!(
+                "invalid windowless target {}x{} (each dimension must be 1..={max_side})",
+                size.width, size.height
+            )
+            .into());
+        }
         let configured = match (&surface, configured) {
             (Some(_), Some(configured)) => Some(configured),
             (Some(surface), None) => Some(set_up_surface(
@@ -3771,7 +3795,7 @@ impl Renderer {
                 surface.get_capabilities(&adapter),
                 size,
                 previous.map(|renderer| renderer.config.present_mode),
-                window_on_wayland(&window),
+                window.as_deref().is_some_and(window_on_wayland),
                 previous.is_none(),
             )?),
             (None, _) => None,
@@ -6866,7 +6890,7 @@ impl Renderer {
     /// native window. Only the swapchain and size-dependent targets need updating.
     #[cfg(target_os = "android")]
     pub fn resume_android_surface(&mut self) -> Result<Arc<Window>> {
-        let window = self.window.clone();
+        let window = self.window.clone().ok_or("no Android window to resume")?;
         if self.device_lost() {
             // The caller can recover the device once the window is active again.
             return Ok(window);
@@ -6913,14 +6937,16 @@ impl Renderer {
         self.surface = None;
         let surface = match spare {
             Some(surface) => surface,
-            None => self.instance.create_surface(self.window.clone())?,
+            None => self
+                .instance
+                .create_surface(self.window.clone().ok_or("missing surface window")?)?,
         };
         let configured = Self::configure(
             &self.device,
             &surface,
             &self.surface_config(),
             self.hdr.as_ref(),
-            window_on_wayland(&self.window),
+            self.on_wayland(),
             &self.device_lost,
         );
         if let Err(e) = &configured {
@@ -7390,7 +7416,7 @@ impl Renderer {
             surface,
             &self.surface_config(),
             self.hdr.as_ref(),
-            window_on_wayland(&self.window),
+            self.on_wayland(),
             &self.device_lost,
         );
         self.configure_failed = configured.is_err();
@@ -8424,7 +8450,7 @@ impl Renderer {
                 surface,
                 &self.surface_config(),
                 self.hdr.as_ref(),
-                window_on_wayland(&self.window),
+                self.on_wayland(),
                 &self.device_lost,
             )
             .is_err()
@@ -8529,9 +8555,8 @@ impl Renderer {
                 let frames = frame_gen.frames(
                     device,
                     &self.queue,
-                    self.surface.as_ref(),
+                    self.surface.as_ref().zip(self.window.as_ref()),
                     self.offscreen.as_ref(),
-                    &self.window,
                     &config,
                 );
                 if frames.as_ref().is_some_and(|f| !f.by_mod) {
@@ -14486,12 +14511,7 @@ impl Renderer {
         self.last_wait += self.queue.take_waited();
         let present = Instant::now();
         if let Some(surface_frame) = surface_frame {
-            // On Wayland this ties RedrawRequested to the compositor's frame
-            // callbacks, one per refresh. Only VSync (Fifo) waits for the
-            // display: with it off, vanilla's window draws uncapped.
-            if self.config.present_mode == wgpu::PresentMode::Fifo {
-                self.window.pre_present_notify();
-            }
+            self.pre_present();
             if first_frame {
                 startup_step(format_args!("presenting the first frame"));
                 device::log_presenting(&self.info, self.config.present_mode);

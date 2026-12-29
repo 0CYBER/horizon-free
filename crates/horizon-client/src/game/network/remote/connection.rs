@@ -131,6 +131,7 @@ impl Game<'_> {
         realm: bool,
         server_name: Option<&str>,
     ) -> Result<()> {
+        self.require_session_packages()?;
         if self.defer_world_entry(super::super::PendingWorldEntry::Server {
             address: address.to_owned(),
             server_name: server_name.map(str::to_owned),
@@ -362,30 +363,35 @@ impl Game<'_> {
         // player-certificate keys, and remote profiles' `textures`
         // properties against the profile-property keys.
         let services_keys = Arc::new(std::sync::Mutex::new(ServicesKeys::Pending));
-        let slot = services_keys.clone();
-        let _ = std::thread::Builder::new()
-            .name("Services keys".into())
-            .spawn(move || {
-                use horizon_server_files::profiles;
-                let keys = profiles::fetch_services_key_sets(&profiles::discovery_url());
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = match keys {
-                    // Settled when either set landed, so profile-property
-                    // keys can settle skins even with no certificate keys;
-                    // `canValidateProfileKeys()` still checks the
-                    // player-certificate set alone downstream.
-                    Ok(sets)
-                        if !sets.player_certificate.is_empty()
-                            || !sets.profile_property.is_empty() =>
-                    {
-                        ServicesKeys::Ready(sets)
-                    }
-                    Ok(_) => ServicesKeys::Missing,
-                    Err(why) => {
-                        log::error!("Horizon: {why}");
-                        ServicesKeys::Missing
-                    }
-                };
-            });
+        if self.options.agent_session.is_some() && !external_server {
+            // Private single-player sessions have no external peers to verify.
+            *services_keys.lock().unwrap() = ServicesKeys::Missing;
+        } else {
+            let slot = services_keys.clone();
+            let _ = std::thread::Builder::new()
+                .name("Services keys".into())
+                .spawn(move || {
+                    use horizon_server_files::profiles;
+                    let keys = profiles::fetch_services_key_sets(&profiles::discovery_url());
+                    *slot.lock().unwrap_or_else(|e| e.into_inner()) = match keys {
+                        // Settled when either set landed, so profile-property
+                        // keys can settle skins even with no certificate keys;
+                        // `canValidateProfileKeys()` still checks the
+                        // player-certificate set alone downstream.
+                        Ok(sets)
+                            if !sets.player_certificate.is_empty()
+                                || !sets.profile_property.is_empty() =>
+                        {
+                            ServicesKeys::Ready(sets)
+                        }
+                        Ok(_) => ServicesKeys::Missing,
+                        Err(why) => {
+                            log::error!("Horizon: {why}");
+                            ServicesKeys::Missing
+                        }
+                    };
+                });
+        }
         self.ui.registries.selector_tokens.clear();
         self.replay.connections += 1;
         self.remote = Some(Remote {

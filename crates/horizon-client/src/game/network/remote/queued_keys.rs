@@ -25,6 +25,7 @@ impl Game<'_> {
         for (key, agent_drop) in pending {
             match key {
                 KeyCode::KeyF if !self.spectator() => self.remote_swap_hands(),
+                KeyCode::KeyQ if agent_drop.is_some() && self.discard_cancelled_drop() => {}
                 KeyCode::KeyQ => {
                     // The stack the agent's drop is answered with is the one this tick drops
                     // from: a selection made since the press moves it, as for a player.

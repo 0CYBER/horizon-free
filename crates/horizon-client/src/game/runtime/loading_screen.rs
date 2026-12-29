@@ -24,9 +24,12 @@ pub(super) fn leave_fullscreen_after(
 }
 
 pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {
-    if game.options.headless {
-        // No display to open winit's loop on: the game's own loop.
-        game.run_headless();
+    if game.options.windowless() {
+        // Keep normal shutdown hooks and error reporting even on graphics initialization failure.
+        if let Err(err) = game.run_headless() {
+            game.error = Some(err.into());
+        }
+        game.shut_down();
         // narrator::start ran for it too (options.txt's narrator setting).
         narrator::stop();
         let result =
@@ -347,7 +350,7 @@ impl Loading {
         }
         match renderer {
             Ok(r) => {
-                self.window = Some(r.surface_window().clone());
+                self.window = r.surface_window().cloned();
                 self.renderer = Some(r);
             }
             Err(e) => {
@@ -446,7 +449,10 @@ impl Loading {
                 )
             },
         )?;
-        let window = renderer.surface_window().clone();
+        let window = renderer
+            .surface_window()
+            .cloned()
+            .ok_or("loading renderer lost its window")?;
         if window.id() != old_window.id() {
             self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
             // The old window's key releases don't arrive any more.

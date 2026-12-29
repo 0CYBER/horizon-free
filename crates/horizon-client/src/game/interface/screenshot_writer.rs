@@ -78,6 +78,13 @@ impl Game<'_> {
         {
             let _ = pending.reply.send(
                 match result {
+                    Ok([w, h]) if self.options.agent_session.is_some() => {
+                        // Control readback finishes in the draw that took it, before the
+                        // render counter advances. PNG writers for background shots are separate.
+                        serde_json::json!({"ok":true, "width":w, "height":h,
+                            "frame":self.frames+1, "widget_frame":horizon_client::widgets::generation(),
+                            "tick":self.ticks, "input_seq":self.input_trace.events()})
+                    }
                     Ok([w, h]) => {
                         serde_json::json!({ "ok": true, "width": w, "height": h })
                     }

@@ -10,6 +10,28 @@
 use std::path::PathBuf;
 use std::{io, path::Path};
 
+static DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A windowless client has no desktop to send files or links to. This is process-wide,
+/// including requests made by background workers, and cannot be undone by a settings change.
+pub fn enter_agent_session() {
+    DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn agent_session() -> bool {
+    DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn require_desktop() -> io::Result<()> {
+    if agent_session() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no desktop in an agent session",
+        ));
+    }
+    Ok(())
+}
+
 /// How a path is handed to the desktop.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Opener {
@@ -42,6 +64,7 @@ pub fn opener(path: &Path) -> io::Result<Opener> {
 
 /// Opens `path` without waiting for its handler.
 pub fn open_path(path: &Path) -> io::Result<()> {
+    require_desktop()?;
     match opener(path)? {
         // ShellExecuteExW with the default verb: `open` only takes its folder shortcut
         // (SHOpenFolderAndSelectItems) for a path that is a directory, never for a URI.
@@ -61,6 +84,7 @@ pub fn open_path(path: &Path) -> io::Result<()> {
 /// A value outside the allowlist — a `file:` or custom scheme, or a leading `-` that
 /// `xdg-open`/`open` would read as one of its own options — is refused here instead.
 pub fn open_uri(uri: &str) -> io::Result<()> {
+    require_desktop()?;
     if !valid_open_uri(uri) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

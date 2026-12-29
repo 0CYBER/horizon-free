@@ -153,7 +153,13 @@ impl ApplicationHandler for Missing {
                 false,
                 horizon_client::graphics::RayTracingMode::Auto,
             )?;
-            Ok((renderer.surface_window().clone(), renderer))
+            Ok((
+                renderer
+                    .surface_window()
+                    .cloned()
+                    .ok_or("missing startup window")?,
+                renderer,
+            ))
         });
         match made {
             Ok((window, renderer)) => {

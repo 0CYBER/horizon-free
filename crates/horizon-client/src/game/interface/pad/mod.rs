@@ -545,7 +545,9 @@ impl Game<'_> {
             // their keys and mouse: a read makes a newly touched pad the active one, which lets
             // go of the run's A held in a menu. A held button lets go as the run starts and is
             // held again after it.
-            _ if self.scripted_run() => None,
+            // An isolated session never opens a reader. Its injected pad still runs
+            // through the normal deadzones, bindings, menu navigation and hooks.
+            _ if self.options.agent_session.is_some() || self.scripted_run() => None,
             // Controllers off and touch in charge: no pad is read.
             _ if !self.settings.controller.enabled => None,
             Some(state) => Some(state),
@@ -646,7 +648,9 @@ impl Game<'_> {
         self.pad.state = state;
         self.pad_radial_frame();
         self.pad_drop_frame();
-        self.pad_output_frame();
+        if self.options.agent_session.is_none() {
+            self.pad_output_frame();
+        }
         let ticking = self.title.is_none() && self.screen == Screen::Playing && !self.pause;
         let mut due = Vec::new();
         for button in std::mem::take(&mut self.pad.late_releases) {
@@ -1265,7 +1269,9 @@ impl Game<'_> {
             return;
         };
         self.pad.last_rumble = Some((rumble.name(), pulse));
-        self.pad_vibrate(rumble, pulse);
+        if self.options.agent_session.is_none() {
+            self.pad_vibrate(rumble, pulse);
+        }
     }
 
     /// The pad this player played with is gone (disconnected): nothing drives until another is

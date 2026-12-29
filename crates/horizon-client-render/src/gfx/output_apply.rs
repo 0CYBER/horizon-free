@@ -378,7 +378,7 @@ impl Present for Applying<'_> {
                     surface,
                     &surface_config(&r.config, output.encoding),
                     hdr.filter(|_| output.encoding.is_some()),
-                    super::window_on_wayland(&r.window),
+                    r.on_wayland(),
                     &r.device_lost,
                 );
                 r.frame_gen.refused = configured.is_err();
@@ -442,7 +442,7 @@ impl Renderer {
                 surface,
                 &self.config,
                 None,
-                super::window_on_wayland(&self.window),
+                self.on_wayland(),
                 &self.device_lost,
             )
             .is_err();
@@ -581,9 +581,10 @@ impl Renderer {
             self.display_fresh = false;
             self.reading.stop_watching();
             self.follow_reference_80();
-        } else if self.display.is_none() {
-            let (watch, now) =
-                DisplayWatch::new(&self.window, self.surface.as_deref(), &self.adapter);
+        } else if self.display.is_none()
+            && let Some(window) = &self.window
+        {
+            let (watch, now) = DisplayWatch::new(window, self.surface.as_deref(), &self.adapter);
             self.display = Some(watch);
             self.start_display_reader();
             let offer = offer(self.surface.as_deref(), &self.adapter);

@@ -209,12 +209,11 @@ impl super::output::FrameRequest {
 /// offscreen). An adapter the surface offers no format on fails before its device opens.
 pub(super) async fn open_adapter(
     name: &str,
-    window: &Arc<Window>,
-    surface: Option<&wgpu::Surface<'static>>,
+    output: Option<(&wgpu::Surface<'static>, &Arc<Window>)>,
     adapter: &wgpu::Adapter,
     needs: DeviceNeeds,
 ) -> std::result::Result<Adapted, AdapterFailure> {
-    let caps = surface.map(|surface| surface.get_capabilities(adapter));
+    let caps = output.map(|(surface, _)| surface.get_capabilities(adapter));
     if caps.as_ref().is_some_and(|caps| caps.formats.is_empty()) {
         return Err(AdapterFailure::NoFormat);
     }
@@ -306,8 +305,8 @@ pub(super) async fn open_adapter(
     device.set_device_lost_callback(move |reason, message| {
         device_loss(&lost, &driver, reason, &message);
     });
-    let configured = match (surface, caps) {
-        (Some(surface), Some(caps)) => Some(
+    let configured = match (output, caps) {
+        (Some((surface, window)), Some(caps)) => Some(
             set_up_surface(
                 surface,
                 adapter,

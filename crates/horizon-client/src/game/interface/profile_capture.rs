@@ -467,6 +467,11 @@ impl Game<'_> {
         trigger: Trigger,
     ) -> Result<Option<serde_json::Value>> {
         let parsed = request::parse(words)?;
+        if self.options.agent_session.is_some()
+            && matches!(&parsed.request, Request::Open(_) | Request::Share(_))
+        {
+            return Err(unavailable().into());
+        }
         match parsed.request {
             Request::Start(options) => {
                 if parsed.side == Some(ProfileSide::Server) && self.integrated.is_none() {
@@ -901,7 +906,8 @@ impl Game<'_> {
         let full = horizon_client::logging::game_home().join(path);
         self.profile.last_capture = Some(full.clone());
         let secs = self.profile.stopped_after.take().unwrap_or_default();
-        let can_open_and_share = horizon_hooks::engine::captures().is_some();
+        let can_open_and_share =
+            self.options.agent_session.is_none() && horizon_hooks::engine::captures().is_some();
         self.notify(lines::saved(secs, &full, path, can_open_and_share));
         if summary_saved == Some(false) {
             self.notify(lines::summary_failed());
@@ -919,7 +925,7 @@ impl Game<'_> {
 
     /// `/profiler open|share [ID]`: runs the captures hook on a saved capture, off the game thread.
     fn profiler_job(&mut self, job: Job, id: Option<&str>) {
-        if horizon_hooks::engine::captures().is_none() {
+        if self.options.agent_session.is_some() || horizon_hooks::engine::captures().is_none() {
             return self.notify(lines::unavailable());
         }
         match self.capture_named(id) {

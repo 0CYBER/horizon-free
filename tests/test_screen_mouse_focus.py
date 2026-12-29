@@ -20,6 +20,8 @@ class ScreenMouseFocusTests(unittest.TestCase):
         focus = focus.replace("pub(in crate::game) fn", "fn")
         fixture = r"""
 #![allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum InputOrigin { User, Agent, Game }
 #[derive(Clone, Copy, PartialEq)]
 enum ElementState { Pressed, Released }
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +39,7 @@ struct Pad { menu: Menu }
 struct Game {
     pad: Pad, cursor: GuiPointer, modifiers: u8,
     cancel_screen: bool, cancel_container: bool, handled: bool,
+    cancel_origin: Option<InputOrigin>,
     widget_handles: bool, widget_presses: u8,
 }
 impl Game {
@@ -59,7 +62,11 @@ impl Game {
         self.widget_handles
     }
     FOCUS
-    fn press(&mut self) -> Option<native_hooks::ScreenMousePost> {
+    fn note_button_cancel(&mut self, origin: InputOrigin, hook: &str, button: i32, pressed: bool) {
+        assert_eq!((hook, button, pressed), ("screen_mouse_button_pre", 0, true));
+        assert!(self.cancel_origin.replace(origin).is_none());
+    }
+    fn press(&mut self, origin: InputOrigin) -> Option<native_hooks::ScreenMousePost> {
         let event = WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left };
         let mut mouse_post = None;
         let _: Result<(), ()> = (|| {
@@ -76,10 +83,11 @@ fn cancellation_leaves_focus_and_widgets_unchanged() {
     for (cancel_screen, cancel_container) in [(true, false), (false, true), (false, false)] {
         let mut game = Game {
             pad: Pad { menu: Menu { synthetic: false, origin: old } }, cursor: (5., 5.).into(),
-            modifiers: 0, cancel_screen, cancel_container, handled: false,
+            modifiers: 0, cancel_screen, cancel_container, handled: false, cancel_origin: None,
             widget_handles: cancel_screen || cancel_container, widget_presses: 0,
         };
-        let post = game.press();
+        let post = game.press(InputOrigin::Agent);
+        assert_eq!(game.cancel_origin, cancel_screen.then_some(InputOrigin::Agent));
         if cancel_screen || cancel_container {
             assert_eq!(game.pad.menu.origin, old);
             assert!(!game.handled);
@@ -99,9 +107,11 @@ fn a_drawn_widget_can_consume_a_physical_or_synthetic_press() {
         let mut game = Game {
             pad: Pad { menu: Menu { synthetic, origin: old } }, cursor: (5., 5.).into(),
             modifiers: 0, cancel_screen: synthetic, cancel_container: synthetic, handled: false,
-            widget_handles: true, widget_presses: 0,
+            widget_handles: true, widget_presses: 0, cancel_origin: None,
         };
-        assert!(game.press().is_none(), "the consumed press owes no mouse Post hook");
+        let origin = if synthetic { InputOrigin::Game } else { InputOrigin::User };
+        assert!(game.press(origin).is_none(), "the consumed press owes no mouse Post hook");
+        assert_eq!(game.cancel_origin, None);
         assert_eq!(game.widget_presses, 1);
         assert_eq!(game.pad.menu.origin, old);
         assert!(!game.handled);

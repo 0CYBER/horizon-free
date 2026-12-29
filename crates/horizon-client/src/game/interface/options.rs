@@ -583,6 +583,15 @@ impl Game<'_> {
     pub(super) fn handle_option_events(&mut self, events: Vec<Event>) -> Result<()> {
         for e in events {
             match e {
+                // A test uses the exact installed package set in its private home.
+                // Never hand off to an installer or a separate tuning process.
+                Event::InstallMod(_) | Event::DownloadPack(_) | Event::GraphicsBenchmark(_)
+                    if self.options.agent_session.is_some() =>
+                {
+                    log::warn!(
+                        "Horizon: installs, downloads and tuning are unavailable in an agent session"
+                    );
+                }
                 Event::ButtonClick => self.audio.play_button_click(),
                 Event::GraphicsBenchmark(action) => {
                     // The title remains interactive after resource loading hands it off to Game.
@@ -914,9 +923,21 @@ impl Game<'_> {
     }
     /// Fires `window_resize` once when the physical or GUI-scaled dimensions change.
     pub(super) fn notify_window_resize(&mut self) {
-        let Some(window) = &self.window else { return };
-        let now = self.resize_state_of(window.inner_size());
+        let size = if self.options.agent_rendered() {
+            let Some(renderer) = &self.renderer else {
+                return;
+            };
+            winit::dpi::PhysicalSize::new(renderer.config.width, renderer.config.height)
+        } else if let Some(window) = &self.window {
+            window.inner_size()
+        } else {
+            return;
+        };
+        let now = self.resize_state_of(size);
         if now.differs_from(&mut self.resize_state) {
+            if self.options.agent_rendered() {
+                self.ui_wait.clicked();
+            }
             if let Some(position) = self.cursor.physical {
                 // pad_follow_resize needs the old GUI point until the new layout is drawn.
                 // Its synthesized window position is no longer a valid drag origin.

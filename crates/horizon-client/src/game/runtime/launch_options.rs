@@ -10,6 +10,13 @@ pub(super) struct ConvertOptions {
     pub(super) server: bool,
 }
 
+/// Both session modes use virtual devices and never start a window system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AgentMode {
+    Rendered,
+    Logic,
+}
+
 #[derive(Clone)]
 pub(crate) struct Options {
     pub(super) resources: PathBuf,
@@ -60,6 +67,8 @@ pub(crate) struct Options {
     /// is (an SSH session, a server). It counts as `offscreen` for everything else (an
     /// automated run that never shows a window or grabs the pointer).
     pub(super) headless: bool,
+    pub(super) agent_session: Option<AgentMode>,
+    pub(super) agent_fps: u32,
     /// `--width` and `--height` (vanilla's own arguments): the window's
     /// starting size, 1280x720 by default.
     pub(super) window_size: [u32; 2],
@@ -100,6 +109,14 @@ pub(crate) struct Options {
 }
 
 impl Options {
+    pub(super) fn windowless(&self) -> bool {
+        self.headless || self.agent_session.is_some()
+    }
+
+    pub(super) fn agent_rendered(&self) -> bool {
+        self.agent_session == Some(AgentMode::Rendered)
+    }
+
     /// Whether this `Game` is the process's client start: not a dedicated server, and not
     /// a splitscreen guest, whose `run` is another local player joining the same process.
     pub(super) fn is_client_start(&self) -> bool {
@@ -133,7 +150,7 @@ impl Options {
         }
         // The launcher's account: online-mode servers need it. A bad file
         // only leaves the game offline.
-        let session = if o.developer_single_player {
+        let session = if o.developer_single_player || o.agent_session.is_some() {
             Ok(None)
         } else if o.session_stdin {
             let mut text = String::new();
@@ -161,7 +178,7 @@ impl Options {
         if let Some(name) = &o.player_name {
             horizon_client::telemetry::note_player(name);
         }
-        if !o.developer_single_player {
+        if !o.developer_single_player && o.agent_session.is_none() {
             split::launcher::read_now();
         }
         if let Some(dir) = o.game_dir.take() {
@@ -198,6 +215,8 @@ impl Options {
         )?)
     }
     pub(super) fn from_launch(launch: LaunchArguments) -> Result<Option<Self>> {
+        let explicit_socket = launch.rest.iter().any(|arg| matches!(arg, Argument::Value(name, path) if name == "--control-socket" && !path.is_empty()))
+            && !launch.rest.iter().any(|arg| matches!(arg, Argument::Switch(name) if name == "--control"));
         let installation_side = launch.installation_side();
         let jar_side = launch.jar_side();
         let LaunchArguments { context, rest } = launch;
@@ -237,6 +256,8 @@ impl Options {
             control: None,
             offscreen: false,
             headless: false,
+            agent_session: None,
+            agent_fps: 30,
             window_size: [1280, 720],
             spikes: std::env::var("HORIZON_SPIKES")
                 .ok()
@@ -270,7 +291,7 @@ impl Options {
                 Argument::Switch(arg) => match arg.as_str() {
                     "--help" | "-h" => {
                         println!(
-                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --no-experimental-warning  Open worlds with experimental settings without the unsupported-settings warning and its backup prompt\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
+                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --agent-session MODE    Supervisor only (rendered or logic, via horizon-ctl session or horizon-ctl mcp --isolated)\n  --agent-fps N           Rendered session frame cap (1..240, default 30)\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --no-experimental-warning  Open worlds with experimental settings without the unsupported-settings warning and its backup prompt\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
                             horizon_core::VANILLA_VERSION
                         );
                         return Ok(None);
@@ -347,6 +368,22 @@ impl Options {
                     let read = || -> Result<()> {
                         match arg.as_str() {
                             "--resources" => o.resources = value.into(),
+                            "--agent-session" => {
+                                if o.agent_session.is_some() {
+                                    return Err("only one agent session can be selected".into());
+                                }
+                                o.agent_session = Some(match value.as_str() {
+                                    "rendered" => AgentMode::Rendered,
+                                    "logic" => AgentMode::Logic,
+                                    _ => return Err("expected rendered or logic".into()),
+                                });
+                            }
+                            "--agent-fps" => {
+                                o.agent_fps = value.parse()?;
+                                if !(1..=240).contains(&o.agent_fps) {
+                                    return Err("frame rate must be 1..240".into());
+                                }
+                            }
                             "--render-distance" | "--radius" => {
                                 o.distance = value.parse()?;
                                 o.distance_override = Some(o.distance);
@@ -438,9 +475,41 @@ impl Options {
         if o.benchmark_profile && o.benchmark.is_none() {
             return Err("--profile needs --benchmark".into());
         }
+        if let Some(mode) = o.agent_session {
+            if !explicit_socket
+                || !o.is_client_start()
+                || o.offscreen
+                || o.fullscreen
+                || o.benchmark.is_some()
+                || o.session_stdin
+                || o.session_file.is_some()
+                || o.frames.is_some()
+                || o.prepare_caches
+                || o.convert.is_some()
+            {
+                return Err("--agent-session needs a private --control-socket and a client without conflicting launch flags".into());
+            }
+            if o.world
+                .as_deref()
+                .is_some_and(|world| !session_world(world))
+                || (o.world.is_some() && o.server.is_some())
+            {
+                return Err("select a single test world folder or a test server".into());
+            }
+            if o.window_size.iter().any(|v| *v > 8192) {
+                return Err("agent viewport dimensions must be at most 8192".into());
+            }
+            o.headless = mode == AgentMode::Logic;
+            o.offscreen = true;
+            o.no_pause = true;
+        }
         o.validate_developer_single_player()?;
         Ok(Some(o))
     }
+}
+
+pub(super) fn session_world(name: &str) -> bool {
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':'])
 }
 
 fn parse_convert_args(args: &[String], resources: &mut PathBuf) -> Result<Option<ConvertOptions>> {

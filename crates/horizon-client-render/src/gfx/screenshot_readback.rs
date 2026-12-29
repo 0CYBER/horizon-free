@@ -153,6 +153,75 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Exercise the same device search and texture readback as an agent, without game assets.
+    #[test]
+    fn windowless_frame_round_trip() {
+        use crate::gfx::{Renderer, RendererWindow, copy_frame, device, surface_setup};
+        use crate::graphics::{GraphicsApi, TerrainPipelineMode};
+
+        // This goes through the real startup watchdog. Only run on hosts that opt into GPU tests.
+        if !crate::gfx::test_gpu::require_adapter() {
+            eprintln!("skipped: set HORIZON_GPU_TESTS_REQUIRE_ADAPTER=1 to require a GPU");
+            return;
+        }
+        let _gpu = crate::gfx::test_gpu::lock();
+        let size = [3, 2]; // The second row starts after the copy's padding.
+        let mut target = RendererWindow::windowless(size);
+        let needs = surface_setup::DeviceNeeds {
+            layers: 1,
+            rays: false,
+            rays_forced: false,
+            mesh_pipeline: TerrainPipelineMode::Mdi,
+        };
+        let opened = pollster::block_on(device::open_device(
+            &mut target,
+            true,
+            GraphicsApi::Auto,
+            needs,
+        ))
+        .unwrap();
+        assert!(target.native().is_none());
+        assert!(opened.surface.is_none() && opened.configured.is_none());
+        let info = opened.adapter.get_info();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            width: size[0],
+            height: size[1],
+            present_mode: wgpu::PresentMode::Immediate,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::default(),
+        };
+        let texture = Renderer::offscreen_target(&opened.device, &config);
+        let view = texture.create_view(&Default::default());
+        let mut encoder = opened.device.create_command_encoder(&Default::default());
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::RED),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        }));
+        let buffer = copy_frame(&opened.device, &mut encoder, &texture, size);
+        let reader = Reader {
+            submission: opened.queue.submit([encoder.finish()]),
+            device: opened.device,
+            config,
+        };
+        assert_eq!(reader.read_frame(&buffer).unwrap(), [[255, 0, 0, 255]; 6]);
+        println!(
+            "windowless readback: {:?} {:?}",
+            info.backend, info.device_type
+        );
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_background_save_writes_the_png_off_the_render_thread() {

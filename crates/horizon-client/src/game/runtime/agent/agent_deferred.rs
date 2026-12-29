@@ -5,7 +5,11 @@ use crate::game::chat::{ChatDraft, ChatExit};
 use horizon_client::Result;
 use serde_json::{Value, json};
 use std::{
-    sync::mpsc::Sender,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
     time::{Duration, Instant},
 };
 use winit::keyboard::KeyCode;
@@ -13,9 +17,22 @@ use winit::keyboard::KeyCode;
 /// A client that takes this long to tick is stalled.
 const TICK_WAIT: Duration = Duration::from_secs(5);
 
+/// Only isolated clients tie deferred input to the requesting connection.
+struct PendingAction {
+    cancelled: Arc<AtomicBool>,
+    input_seq: u64,
+}
+
+impl PendingAction {
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
 /// A `drop` whose key press waits for the tick's `handleKeybinds`.
 pub(super) struct PendingDrop {
     reply: Sender<String>,
+    action: Option<PendingAction>,
     deadline: Instant,
 }
 
@@ -24,6 +41,7 @@ pub(super) struct PendingChat {
     text: String,
     value: Value,
     reply: Sender<String>,
+    action: Option<PendingAction>,
     /// A client mod has already turned the command down.
     mods_passed: bool,
     deadline: Instant,
@@ -38,11 +56,47 @@ fn answer(reply: &Sender<String>, value: &Value) {
 }
 
 impl Game<'_> {
+    fn pending_action(&self, cancelled: &Arc<AtomicBool>) -> Option<PendingAction> {
+        self.options.agent_session.map(|_| PendingAction {
+            cancelled: cancelled.clone(),
+            input_seq: self.input_trace.events(),
+        })
+    }
+
+    fn answer_action(
+        &self,
+        reply: &Sender<String>,
+        action: Option<PendingAction>,
+        mut value: Value,
+    ) {
+        if let Some(action) = action {
+            value["action"] = self.action_stamp();
+            value["action"]["input_seq"] = action.input_seq.into();
+        }
+        answer(reply, &value);
+    }
+
+    // The client tick consumes the key before advance_drop runs.
+    pub(in crate::game) fn discard_cancelled_drop(&mut self) -> bool {
+        if self
+            .agent
+            .drop
+            .as_ref()
+            .and_then(|drop| drop.action.as_ref())
+            .is_some_and(PendingAction::cancelled)
+        {
+            self.agent.drop = None;
+            return true;
+        }
+        false
+    }
+
     /// `drop [all]`: the Q key, with Control for the whole stack.
     pub(super) fn agent_drop(
         &mut self,
         all: bool,
         reply: &Sender<String>,
+        cancelled: &Arc<AtomicBool>,
     ) -> Result<Option<Value>> {
         if self.agent.drop.is_some() {
             return Err("a drop is already waiting for its tick".into());
@@ -65,6 +119,7 @@ impl Game<'_> {
         }
         self.agent.drop = Some(PendingDrop {
             reply: reply.clone(),
+            action: self.pending_action(cancelled),
             deadline: Instant::now() + TICK_WAIT,
         });
         Ok(None)
@@ -97,7 +152,7 @@ impl Game<'_> {
     /// The tick has acted on the agent's press.
     pub(in crate::game) fn agent_drop_done(&mut self, before: Option<Value>) {
         if let Some(drop) = self.agent.drop.take() {
-            answer(&drop.reply, &self.drop_reply(before));
+            self.answer_action(&drop.reply, drop.action, self.drop_reply(before));
         }
     }
 
@@ -106,7 +161,10 @@ impl Game<'_> {
         let Some(drop) = self.agent.drop.take() else {
             return;
         };
-        let why = if self.remote.is_none() {
+        let why = if drop.action.as_ref().is_some_and(PendingAction::cancelled) {
+            self.unqueue_drop();
+            return;
+        } else if self.remote.is_none() {
             "disconnected before the drop".to_string()
         } else if !self.drop_queued() {
             "the drop key was discarded; nothing was dropped".to_string()
@@ -133,6 +191,7 @@ impl Game<'_> {
         value: Value,
         mods_passed: bool,
         reply: &Sender<String>,
+        cancelled: &Arc<AtomicBool>,
     ) {
         // The chat box cuts a longer line, which would run a different command.
         if text.starts_with('/') && text.encode_utf16().count() > 256 {
@@ -144,6 +203,7 @@ impl Game<'_> {
             text,
             value,
             reply: reply.clone(),
+            action: self.pending_action(cancelled),
             mods_passed,
             deadline: Instant::now(),
             since: None,
@@ -163,6 +223,14 @@ impl Game<'_> {
         let Some(mut chat) = self.agent.chats.pop_front() else {
             return;
         };
+        if chat.action.as_ref().is_some_and(PendingAction::cancelled) {
+            self.abandon_chat(
+                chat,
+                &json!({ "error": "request cancelled", "cancelled": true }),
+            );
+            self.advance_chat();
+            return;
+        }
         if self.remote.is_none() {
             let value = json!({ "error": "disconnected before the message was sent" });
             self.abandon_chat(chat, &value);
@@ -236,7 +304,7 @@ impl Game<'_> {
         if let Some(draft) = chat.opened {
             self.ui.chat_draft = draft;
         }
-        answer(&chat.reply, &chat.value);
+        self.answer_action(&chat.reply, chat.action, chat.value);
         self.advance_chat();
     }
 

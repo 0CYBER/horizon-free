@@ -207,6 +207,11 @@ impl Game<'_> {
     }
     /// With the screen's settings, which the world has before anyone can join.
     fn friends_start_with(&mut self, setup: Option<Setup>) -> Result<()> {
+        if self.options.agent_session.is_some() {
+            return Err(
+                horizon_client::lang::get("horizon.developer_offline.single_player").into(),
+            );
+        }
         if self.friends.is_some() {
             return Ok(());
         }

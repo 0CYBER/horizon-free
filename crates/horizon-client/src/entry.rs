@@ -81,6 +81,20 @@ pub fn prepare() -> Startup {
     let Some(options) = options else {
         std::process::exit(0);
     };
+    if launch
+        .rest
+        .iter()
+        .any(|arg| matches!(arg, Argument::Value(name, _) if name == "--agent-session"))
+    {
+        horizon_client::desktop::enter_agent_session();
+        if !launch
+            .rest
+            .iter()
+            .any(|arg| matches!(arg, Argument::Value(name, _) if matches!(name.as_str(), "--server" | "--quickPlayMultiplayer")))
+        {
+            horizon_client::skins::disable_downloads();
+        }
+    }
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let capture = horizon_mod_package::holder::acquire(&launch);
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -219,7 +233,7 @@ pub fn start<G>(
     // reporting about the machine (its energy saver, or a CPU held below full speed;
     // `horizon_system::power`, docs/graphics.md). A dedicated server has no window and no page,
     // so it doesn't start the thread.
-    if side == "client" {
+    if side == "client" && !horizon_client::desktop::agent_session() {
         horizon_system::power::start();
     }
     // Mods' startup bars and lines (`RegistrationContext::progress`), before they register.

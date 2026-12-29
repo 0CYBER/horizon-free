@@ -39,6 +39,18 @@ pub struct HeldKeys {
 }
 
 impl HeldKeys {
+    // An in-flight move and an explicit key-down can overlap, even on the
+    // same key. Both count as agent input for movement and toggle handling.
+    const TASK: u8 = 32;
+
+    pub fn press_task(&mut self, key: KeyCode) {
+        *self.held.entry(key).or_default() |= Self::TASK;
+    }
+
+    pub fn release_task(&mut self, key: &KeyCode) {
+        self.release_bits(key, Self::TASK);
+    }
+
     /// Whether anything holds this mapping: every device, whatever the mapping is bound to.
     pub fn held(&self, action: Action) -> bool {
         action.key().is_some_and(|key| self.raw(&key))
@@ -57,10 +69,13 @@ impl HeldKeys {
     }
     /// `source` lets go of `key`. True when nothing holds it any more.
     pub fn release(&mut self, key: &KeyCode, source: Source) -> bool {
+        self.release_bits(key, source.bit())
+    }
+    fn release_bits(&mut self, key: &KeyCode, bits: u8) -> bool {
         let Some(sources) = self.held.get_mut(key) else {
             return true;
         };
-        *sources &= !source.bit();
+        *sources &= !bits;
         if *sources == 0 {
             self.held.remove(key);
             true
@@ -69,9 +84,15 @@ impl HeldKeys {
         }
     }
     pub fn held_by(&self, key: &KeyCode, source: Source) -> bool {
+        let bits = source.bit()
+            | if source == Source::Agent {
+                Self::TASK
+            } else {
+                0
+            };
         self.held
             .get(key)
-            .is_some_and(|sources| sources & source.bit() != 0)
+            .is_some_and(|sources| sources & bits != 0)
     }
     /// `source` lets go of everything: the keys nothing holds any more.
     pub fn release_source(&mut self, source: Source) -> Vec<KeyCode> {
@@ -153,6 +174,22 @@ mod tests {
         assert!(!keys.held_by(&KeyCode::Space, Source::Keyboard));
         assert!(keys.release(&KeyCode::Space, Source::Pad));
         assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn ending_a_move_preserves_explicit_holds_on_the_same_and_other_keys() {
+        let mut keys = HeldKeys::default();
+        keys.press_task(KeyCode::KeyW);
+        assert!(keys.held_by(&KeyCode::KeyW, Source::Agent));
+        keys.press(KeyCode::KeyD, Source::Agent);
+        keys.press(KeyCode::KeyW, Source::Agent);
+        keys.release_task(&KeyCode::KeyW);
+        keys.release_task(&KeyCode::KeyD);
+        assert!(keys.held(Action::Forward) && keys.raw(&KeyCode::KeyD));
+        keys.press_task(KeyCode::KeyW);
+        assert!(!keys.release(&KeyCode::KeyW, Source::Agent));
+        keys.release_task(&KeyCode::KeyW);
+        assert!(!keys.held(Action::Forward));
     }
 
     #[test]

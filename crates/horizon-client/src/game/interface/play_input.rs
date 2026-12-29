@@ -330,12 +330,19 @@ impl Game<'_> {
                 self.shader_pack_key_press(name);
             }
         }
+        // This path translates virtual keys as well. Keep ownership so that
+        // a stop, timeout or cancelled task releases every virtual mapping.
+        let source = if self.options.agent_session.is_some() {
+            Source::Agent
+        } else {
+            Source::Keyboard
+        };
         for mapped in self.settings.keys.translate_all(key) {
             match mapped {
                 Ok(k) => {
                     // One physical press can feed several mappings. An open
                     // container handles it once, like Screen.keyPressed.
-                    if self.dispatch_mapped_key(k, pressed, repeat, key, Source::Keyboard)? {
+                    if self.dispatch_mapped_key(k, pressed, repeat, key, source)? {
                         break;
                     }
                 }
@@ -355,7 +362,7 @@ impl Game<'_> {
                     ) {
                         if self.shared_default_acts(button, horizon_client::keybinds::key_name(key))
                         {
-                            self.apply_mouse_mapping(button, pressed, Source::Keyboard)?;
+                            self.apply_mouse_mapping(button, pressed, source)?;
                         }
                     } else if container_key_clones(button, action) {
                         self.inventory_pick_key();

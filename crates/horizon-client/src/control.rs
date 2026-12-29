@@ -29,6 +29,16 @@ use std::{
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener, UnixStream};
 
+/// Both ends check the same admission predicate. The game checks before
+/// world entry. The controller checks again after the client is ready.
+pub fn enabled_package(mods: &[serde_json::Value], wanted: &str) -> bool {
+    let (id, version) = wanted
+        .split_once('@')
+        .map_or((wanted, None), |(id, v)| (id, Some(v)));
+    mods.iter()
+        .any(|m| m["id"] == id && m["enabled"] == true && version.is_none_or(|v| m["version"] == v))
+}
+
 /// A connection to the control endpoint, over either transport.
 pub enum Stream {
     #[cfg(unix)]

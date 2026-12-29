@@ -24,9 +24,20 @@ impl<K: PartialEq> FrameAttempt<K> {
 }
 
 impl Game<'_> {
-    pub(super) fn renderer_for(
+    /// The window (including a hidden one) or the size of the agent's virtual framebuffer.
+    pub(super) fn render_target(&self) -> Option<horizon_client::gfx::RendererWindow<'static>> {
+        if self.options.agent_rendered() {
+            Some(horizon_client::gfx::RendererWindow::windowless(
+                self.options.window_size,
+            ))
+        } else {
+            self.window.clone().map(Into::into)
+        }
+    }
+
+    pub(super) fn renderer_for<'a>(
         &self,
-        window: Arc<Window>,
+        window: impl Into<horizon_client::gfx::RendererWindow<'a>>,
         pack: &PackResources,
         gui: &UiResources,
     ) -> Result<Renderer> {
@@ -135,7 +146,7 @@ impl Game<'_> {
     /// pipelines that come out the same and the world the old one holds (`Renderer::take_world`):
     /// only what draws in the frame is made again, and no section is meshed again.
     fn rebuild_renderer(&mut self) -> Result<()> {
-        let Some(window) = self.window.clone() else {
+        let Some(window) = self.render_target() else {
             return Ok(());
         };
         let started = std::time::Instant::now();
@@ -337,7 +348,10 @@ impl Game<'_> {
         horizon_client::ui_theme::reset_atlas();
     }
 
-    pub(super) fn new_renderer(&self, window: Arc<Window>) -> Result<Renderer> {
+    pub(super) fn new_renderer<'a>(
+        &self,
+        window: impl Into<horizon_client::gfx::RendererWindow<'a>>,
+    ) -> Result<Renderer> {
         self.renderer_for(window, &self.pack, &self.gui)
     }
 

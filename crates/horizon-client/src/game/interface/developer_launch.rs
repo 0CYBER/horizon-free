@@ -28,7 +28,9 @@ impl Game<'_> {
         net: NetConfig,
         config: HubConfig,
     ) -> Result<()> {
-        if self.options.developer_single_player && net.listen {
+        if (self.options.developer_single_player || self.options.agent_session.is_some())
+            && net.listen
+        {
             return Err(
                 horizon_client::lang::get("horizon.developer_offline.single_player").into(),
             );
@@ -53,7 +55,11 @@ impl Game<'_> {
         realm: bool,
         server_name: Option<&str>,
     ) -> Result<()> {
-        if local.is_none() && self.options.developer_single_player {
+        if local.is_none()
+            && (self.options.developer_single_player
+                || (self.options.agent_session.is_some()
+                    && self.options.server.as_deref() != Some(address)))
+        {
             return Err(
                 horizon_client::lang::get("horizon.developer_offline.single_player").into(),
             );

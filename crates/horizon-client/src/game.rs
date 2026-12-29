@@ -8260,10 +8260,6 @@ impl Game<'_> {
             return Err("the graphics device was lost again after recovery".into());
         }
         self.last_device_recovery = Some(now);
-        let window = self
-            .window
-            .clone()
-            .ok_or("no window for graphics recovery")?;
         log::warn!("Horizon: rebuilding the renderer after graphics device loss");
         // Drop the old surface and device before opening another on this window.
         let mut old = self
@@ -8298,7 +8294,8 @@ impl Game<'_> {
             Renderer::graphics_api,
             |api| {
                 build_renderer(
-                    window.clone(),
+                    self.render_target()
+                        .ok_or("no target for graphics recovery")?,
                     self.options.offscreen,
                     &self.pack,
                     &self.gui,
@@ -10472,7 +10469,16 @@ impl Game<'_> {
     /// shortcut, a special case) never reaches a controller. If a player could want it on one, give
     /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
     /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
-    fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
+    fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, event: WindowEvent) {
+        self.dispatch_window_event(event_loop, event, input_trace::InputOrigin::User);
+    }
+
+    fn dispatch_window_event(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        mut event: WindowEvent,
+        origin: input_trace::InputOrigin,
+    ) {
         let pressed = match &event {
             WindowEvent::KeyboardInput { event, .. } => {
                 event.state == ElementState::Pressed && !event.repeat
@@ -10954,6 +10960,12 @@ impl Game<'_> {
                     );
                 }
                 if canceled {
+                    self.note_button_cancel(
+                        origin,
+                        "screen_mouse_button_pre",
+                        button,
+                        *state == ElementState::Pressed,
+                    );
                     return Ok(());
                 }
                 mouse_post = Some(native_hooks::ScreenMousePost::Button {
@@ -11476,13 +11488,18 @@ impl Game<'_> {
                             if pressed {
                                 self.shader_pack_key_press(&input);
                             }
+                            let source = if origin == input_trace::InputOrigin::Agent {
+                                Source::Agent
+                            } else {
+                                Source::Keyboard
+                            };
                             for mapped in self.settings.keys.translate_mouse_all(button) {
                                 match mapped {
                                     Err(b)
                                         if !self.shared_default_acts(b, Some(input.as_str())) => {}
-                                    Err(b) => self.mouse_mapping(b, pressed, Source::Keyboard)?,
+                                    Err(b) => self.mouse_mapping(b, pressed, source)?,
                                     Ok(k) => {
-                                        self.mapped_key(k, pressed, false, k, Source::Keyboard)?;
+                                        self.mapped_key(k, pressed, false, k, source)?;
                                     }
                                 }
                             }
@@ -11785,93 +11802,11 @@ impl Game<'_> {
                             self.title_shortcut(shortcut);
                             return Ok(());
                         }
-                        // `TabNavigationBar.keyPressed` comes before the open
-                        // tab's own widgets: Ctrl plus a digit or Tab picks a
-                        // tab instead of reaching them.
-                        if let PhysicalKey::Code(key) = event.physical_key {
-                            let ctrl = self.has_control_down_with_quirk();
-                            let shift = self.has_shift_down();
-                            let tab = self
-                                .title
-                                .as_mut()
-                                .and_then(|t| t.tab_bar_key(key, ctrl, shift));
-                            if let Some(sound) = tab {
-                                if sound {
-                                    self.audio.play_button_click();
-                                }
-                                return Ok(());
-                            }
-                        }
-                        let (w, h) = self.gui_size();
-                        match event.physical_key {
-                            // `WorldListEntry.keyPressed`: Space joins too, with the button click sound.
-                            PhysicalKey::Code(
-                                code @ (KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space),
-                            ) if code != KeyCode::Space
-                                || self.title.as_mut().is_some_and(|t| {
-                                    !t.has_caret_field()
-                                        && (t.list_focused()
-                                            || t.focused_button.is_some()
-                                            || t.player_action_focused())
-                                }) =>
-                            {
-                                let (action, sound) = self
-                                    .title
-                                    .as_mut()
-                                    .map_or((Action::None, false), |t| t.confirm_key_size((w, h)));
-                                self.save_title_options();
-                                if sound {
-                                    self.audio.play_button_click();
-                                }
-                                self.title_action(event_loop, action)?;
-                            }
-                            PhysicalKey::Code(
-                                key @ (KeyCode::Backspace
-                                | KeyCode::Delete
-                                | KeyCode::ArrowLeft
-                                | KeyCode::ArrowRight
-                                | KeyCode::Home
-                                | KeyCode::End),
-                            ) if self.title.as_mut().is_some_and(|t| t.has_caret_field()) => {
-                                self.title_caret_key(key);
-                            }
-                            PhysicalKey::Code(
-                                key @ (KeyCode::ArrowLeft
-                                | KeyCode::ArrowRight
-                                | KeyCode::ArrowUp
-                                | KeyCode::ArrowDown),
-                            ) => {
-                                let shift = self.has_shift_down();
-                                if let Some(t) = self.title.as_mut() {
-                                    t.arrow_key(key, (w, h), shift);
-                                }
-                            }
-                            PhysicalKey::Code(key)
-                                if self
-                                    .title
-                                    .as_mut()
-                                    .is_some_and(|t| t.page_missing_mods(key, (w, h))) => {}
-                            PhysicalKey::Code(KeyCode::Backspace) => self.title_edit(None, true),
-                            PhysicalKey::Code(KeyCode::Tab) => {
-                                let shift = self.has_shift_down();
-                                if let Some(t) = self.title.as_mut() {
-                                    t.tab_dir(shift, (w, h));
-                                }
-                            }
-                            PhysicalKey::Code(KeyCode::Escape) => {
-                                if let Some(t) = self.title.as_mut() {
-                                    t.escape();
-                                    self.reopen_data_packs(event_loop)?;
-                                }
-                                self.save_title_options();
-                            }
-                            PhysicalKey::Code(KeyCode::F5) => {
-                                if let Some(t) = self.title.as_mut() {
-                                    t.refresh_servers();
-                                }
-                            }
-                            _ => self.title_edit(event.text.as_deref(), false),
-                        }
+                        self.dispatch_title_press(
+                            event_loop,
+                            event.physical_key,
+                            event.text.as_deref(),
+                        )?;
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -12222,6 +12157,102 @@ impl Game<'_> {
         }
     }
 
+    /// Title navigation after any edit shortcut, shared with the virtual keyboard.
+    fn dispatch_title_press(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+    ) -> Result<()> {
+        // `TabNavigationBar.keyPressed` comes before the open
+        // tab's own widgets: Ctrl plus a digit or Tab picks a
+        // tab instead of reaching them.
+        if let PhysicalKey::Code(key) = physical_key {
+            let ctrl = self.has_control_down_with_quirk();
+            let shift = self.has_shift_down();
+            let tab = self
+                .title
+                .as_mut()
+                .and_then(|t| t.tab_bar_key(key, ctrl, shift));
+            if let Some(sound) = tab {
+                if sound {
+                    self.audio.play_button_click();
+                }
+                return Ok(());
+            }
+        }
+        let (w, h) = self.gui_size();
+        match physical_key {
+            // `WorldListEntry.keyPressed`: Space joins too, with the button click sound.
+            PhysicalKey::Code(code @ (KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
+                if code != KeyCode::Space
+                    || self.title.as_mut().is_some_and(|t| {
+                        !t.has_caret_field()
+                            && (t.list_focused()
+                                || t.focused_button.is_some()
+                                || t.player_action_focused())
+                    }) =>
+            {
+                let (action, sound) = self
+                    .title
+                    .as_mut()
+                    .map_or((Action::None, false), |t| t.confirm_key_size((w, h)));
+                self.save_title_options();
+                if sound {
+                    self.audio.play_button_click();
+                }
+                self.title_action(event_loop, action)?;
+            }
+            PhysicalKey::Code(
+                key @ (KeyCode::Backspace
+                | KeyCode::Delete
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::Home
+                | KeyCode::End),
+            ) if self.title.as_mut().is_some_and(|t| t.has_caret_field()) => {
+                self.title_caret_key(key);
+            }
+            PhysicalKey::Code(
+                key @ (KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::ArrowUp
+                | KeyCode::ArrowDown),
+            ) => {
+                let shift = self.has_shift_down();
+                if let Some(t) = self.title.as_mut() {
+                    t.arrow_key(key, (w, h), shift);
+                }
+            }
+            PhysicalKey::Code(key)
+                if self
+                    .title
+                    .as_mut()
+                    .is_some_and(|t| t.page_missing_mods(key, (w, h))) => {}
+            PhysicalKey::Code(KeyCode::Backspace) => self.title_edit(None, true),
+            PhysicalKey::Code(KeyCode::Tab) => {
+                let shift = self.has_shift_down();
+                if let Some(t) = self.title.as_mut() {
+                    t.tab_dir(shift, (w, h));
+                }
+            }
+            PhysicalKey::Code(KeyCode::Escape) => {
+                if let Some(t) = self.title.as_mut() {
+                    t.escape();
+                    self.reopen_data_packs(event_loop)?;
+                }
+                self.save_title_options();
+            }
+            PhysicalKey::Code(KeyCode::F5) => {
+                if let Some(t) = self.title.as_mut() {
+                    t.refresh_servers();
+                }
+            }
+            _ => self.title_edit(text, false),
+        }
+        Ok(())
+    }
+
     /// Dispatch a window key left by the screen-specific handlers. Return true
     /// when the title needs the full event for text and edit shortcuts. A release
     /// over the title is consumed without reaching the mappings.
@@ -12247,6 +12278,12 @@ impl Game<'_> {
             return Ok(false);
         }
         if self.key_press_canceled(key, pressed, repeat) {
+            if self.options.agent_session.is_some() {
+                self.events.note(self.ticks, serde_json::json!({
+                    "event":"input-canceled", "hook":"key_mapping_pre",
+                    "key":horizon_client::keybinds::key_name(key), "input_seq":self.input_trace.events(), "frame":self.frames
+                }));
+            }
             return Ok(false);
         }
         self.native_panel_key_event(key, pressed, repeat);
@@ -12377,6 +12414,7 @@ impl<'a> Game<'a> {
         let inventory = vec![None; 36];
         let now = Instant::now();
         let (look, role) = (options.look, options.execution_role);
+        let isolated_desktop = options.agent_session.is_some();
         let slow_frame_ms = options
             .spikes
             .unwrap_or(horizon_client::client_perf::SLOW_FRAME_MS);
@@ -12569,7 +12607,11 @@ impl<'a> Game<'a> {
             pad: Default::default(),
             touch_play: Default::default(),
             touch_menu: Default::default(),
-            input_source: play_input::input_source(role),
+            input_source: if isolated_desktop {
+                None
+            } else {
+                play_input::input_source(role)
+            },
             frames: 0,
             framerate_limit_answer: None,
             glint_frame: Default::default(),
@@ -13030,7 +13072,7 @@ impl<'a> Game<'a> {
             focus_screen: 0,
             previous_mode: None,
             gamemode_switcher: None,
-            clipboard: Default::default(),
+            clipboard: horizon_client::clipboard::SystemClipboard::for_session(isolated_desktop),
             user_input: Default::default(),
             text_selection: Default::default(),
             saved_for_exit: false,
@@ -13392,7 +13434,7 @@ pub(crate) fn run_with(
         early_settings.save(&Game::options_path());
     }
     // Minecraft's constructor opens the narrator; a server has none.
-    if options.execution_role.is_client() {
+    if options.execution_role.is_client() && options.agent_session.is_none() {
         narrator::start(&early_settings);
     }
     // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
@@ -13453,7 +13495,7 @@ pub(crate) fn run_with(
     })?;
     let gui = loaded.gui.ok_or("missing menu bundle")?;
     options.resources = loaded.root.clone();
-    let audio = if !options.execution_role.is_client() || options.headless {
+    let audio = if !options.execution_role.is_client() || options.windowless() {
         Audio::silent(&loaded.pack.source)
     } else {
         Audio::with_device(

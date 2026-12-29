@@ -442,6 +442,9 @@ impl Game<'_> {
         if self.screen == Screen::Playing && screen != Screen::Playing {
             self.touch_cancel_jump();
         }
+        if self.options.agent_rendered() && self.screen != screen {
+            self.ui_wait.clicked();
+        }
         self.screen = screen;
         if leaving_mod_screen {
             self.native_mod_screen = None;

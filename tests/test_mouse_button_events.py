@@ -21,11 +21,13 @@ class MouseButtonEventsTests(unittest.TestCase):
         fixture = r"""
 use std::collections::HashSet;
 #[derive(Clone, Copy, PartialEq)] enum ElementState { Pressed, Released }
+#[derive(Clone, Copy, Debug, PartialEq)] enum InputOrigin { User, Agent, Game }
+mod input_trace { pub(super) use super::InputOrigin; }
 enum WindowEvent { MouseInput { state: ElementState, button: i32 }, Resized(()), Other }
 fn glfw_button(button: i32) -> i32 { button }
 fn glfw_modifiers(modifiers: u32) -> u32 { modifiers }
 struct Game { physical_buttons: HashSet<i32>, modifiers: u32, synthetic: bool, cancel: bool,
-              early: bool, calls: Vec<&'static str> }
+              early: bool, calls: Vec<&'static str>, routed: Option<InputOrigin> }
 impl Game {
     fn pad_synthetic_input(&self) -> bool { self.synthetic }
     fn pad_mod_screen_input(&self) -> bool { false }
@@ -46,33 +48,45 @@ impl Game {
     }
     fn settle_title_mode(&mut self) {}
     fn notify_window_resize(&mut self) {}
-    fn handle_window_event_inner(&mut self, _: (), _: WindowEvent) {
+    fn note_button_cancel(&mut self, origin: InputOrigin, hook: &str, button: i32, pressed: bool) {
+        assert_eq!((hook, button), ("mouse_button_pre", 2));
+        assert_eq!(self.physical_buttons.contains(&button), pressed);
+        assert!(self.routed.replace(origin).is_none());
+    }
+    fn handle_window_event_inner(&mut self, event_loop: (), event: WindowEvent) {
+        self.dispatch_window_event(event_loop, event, InputOrigin::User);
+    }
+    fn dispatch_window_event(&mut self, _: (), _: WindowEvent, origin: InputOrigin) {
+        assert!(self.routed.replace(origin).is_none());
         self.calls.push("handle");
         if self.early { return; }
         self.calls.push("finish");
     }
-    fn dispatch(&mut self, event: WindowEvent) {
+    fn dispatch(&mut self, event: WindowEvent, origin: InputOrigin) {
         let event_loop = ();
 DISPATCH
 }
 #[test]
 fn dispatch_order_and_bookkeeping() {
     for state in [ElementState::Pressed, ElementState::Released] {
-        for (cancel, synthetic, early, expected) in [
-            (false, false, false, vec!["pre", "mappings", "handle", "finish", "post"]),
-            (true, false, false, vec!["pre"]),
-            (false, false, true, vec!["pre", "mappings", "handle", "post"]),
-            (true, true, false, vec!["handle", "finish"])] {
+        for (cancel, origin, early, expected) in [
+            (false, InputOrigin::User, false, vec!["pre", "mappings", "handle", "finish", "post"]),
+            (false, InputOrigin::Agent, false, vec!["pre", "mappings", "handle", "finish", "post"]),
+            (true, InputOrigin::User, false, vec!["pre"]),
+            (true, InputOrigin::Agent, false, vec!["pre"]),
+            (false, InputOrigin::User, true, vec!["pre", "mappings", "handle", "post"]),
+            (true, InputOrigin::Game, false, vec!["handle", "finish"])] {
             let mut game = Game { physical_buttons: HashSet::from([2]), modifiers: 5,
-                synthetic, cancel, early, calls: vec![] };
-            game.dispatch(WindowEvent::MouseInput { state, button: 2 });
+                synthetic: origin == InputOrigin::Game, cancel, early, calls: vec![], routed: None };
+            game.dispatch(WindowEvent::MouseInput { state, button: 2 }, origin);
+            assert_eq!(game.routed, Some(origin));
             assert_eq!(game.calls, expected);
             assert_eq!(game.physical_buttons.contains(&2), state == ElementState::Pressed);
         }
     }
     let mut game = Game { physical_buttons: HashSet::new(), modifiers: 5, synthetic: false,
-        cancel: true, early: false, calls: vec![] };
-    game.dispatch(WindowEvent::Other);
+        cancel: true, early: false, calls: vec![], routed: None };
+    game.dispatch(WindowEvent::Other, InputOrigin::User);
     assert_eq!(game.calls, ["handle", "finish"]);
 }
 """.replace("DISPATCH", dispatch)

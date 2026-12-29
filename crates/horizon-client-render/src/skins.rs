@@ -58,6 +58,14 @@ pub fn verify_property(value: &str, signature: Option<&str>, keys: &[RsaPublicKe
     state
 }
 
+static OFFLINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For a local-only client, use local skins and the normal missing-profile
+/// fallback without contacting the profile or texture services.
+pub fn disable_downloads() {
+    OFFLINE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 static PROPERTY_KEYS: std::sync::OnceLock<Vec<RsaPublicKey>> = std::sync::OnceLock::new();
 static PROPERTY_KEYS_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
@@ -65,6 +73,9 @@ static PROPERTY_KEYS_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new
 /// like the connection's chat keys: empty while the fetch is still out or
 /// failed, so a signed property verifies as invalid until they land.
 pub fn profile_property_keys() -> &'static [RsaPublicKey] {
+    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+        return &[];
+    }
     PROPERTY_KEYS_STARTED.get_or_init(|| {
         let _ = std::thread::Builder::new()
             .name("Profile property keys".into())
@@ -140,7 +151,7 @@ pub const TEXTURE_URIS: [&str; 2] = [
 pub fn texture_uris() -> &'static [String] {
     static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     URIS.get_or_init(|| {
-        crate::auth::discovery_overridden()
+        (!OFFLINE.load(std::sync::atomic::Ordering::Relaxed) && crate::auth::discovery_overridden())
             .then(|| crate::auth::discovery().ok())
             .flatten()
             .and_then(|doc| discovery_texture_uris(&doc))
@@ -732,9 +743,12 @@ impl Resolver {
                 None => Resolve::Pending,
             };
         }
-        // `fetchByName` refuses an invalid name without a fetch. Answer without
-        // caching: distinct invalid names must not fill the cache between sweeps.
-        if matches!(key, NameOrId::Name(name) if !valid_player_name(name)) {
+        // A local-only client can reuse a resolved profile but must never
+        // start a request. Invalid names also get a negative answer without
+        // filling the cache or reserving a fetch slot.
+        if OFFLINE.load(Ordering::Relaxed)
+            || matches!(key, NameOrId::Name(name) if !valid_player_name(name))
+        {
             return Resolve::Done(None);
         }
         // At the cap, leave the key uncached and answer `Pending`: the caller polls, and a later
@@ -1265,6 +1279,9 @@ fn read_offline_skin(path: &std::path::Path, model: &str) -> Result<(Vec<u8>, bo
 /// `fetchProfile(id, true)`, so its `textures` property is signed), or empty
 /// without an answer. Blocks on the network.
 pub fn fetch_own_properties(id: u128) -> Vec<(String, String, Option<String>)> {
+    if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
     crate::auth::discovery()
         .ok()
         .and_then(|doc| resolve_profile(&NameOrId::Id(id), &doc))
@@ -1696,6 +1713,9 @@ impl Downloader {
     /// How the download of `url` stands, starting it the first time. A
     /// failure is permanent for `retry_after`, then tried again.
     pub fn state(&mut self, kind: Kind, url: &str) -> Download {
+        if OFFLINE.load(std::sync::atomic::Ordering::Relaxed) {
+            return Download::Failed;
+        }
         while let Ok((key, image)) = self.done.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
             let state = match image {

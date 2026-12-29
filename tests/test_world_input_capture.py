@@ -97,7 +97,7 @@ class WorldInputCaptureTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_capture_lifecycle(self):
         source = "".join((ROOT / "crates/horizon-client/src" / path).read_text(encoding="utf-8")
-                         for path in ("game.rs", "game/interface/pointer_capture.rs"))
+                         for path in ("game.rs", "game/interface/pointer_capture.rs", "game/interface/hud.rs"))
         pad_menu = (ROOT / "crates/horizon-client/src/game/interface/pad_menu.rs").read_text(encoding="utf-8")
         mouse = (ROOT / "crates/horizon-client-input/src/mouse.rs").read_text(encoding="utf-8")
         fixture = r'''
@@ -114,7 +114,10 @@ REFOCUS
 #[derive(Clone, Copy)]
 enum CursorGrabMode { Locked, Confined, None }
 use winit::dpi::PhysicalPosition;
+#[derive(Clone, Copy)]
 struct PhysicalSize<T> { width: T, height: T }
+#[derive(Clone, Copy)]
+struct ResizeState { size: PhysicalSize<u32> }
 impl From<PhysicalSize<u32>> for [u32; 2] {
     fn from(size: PhysicalSize<u32>) -> Self { [size.width, size.height] }
 }
@@ -167,7 +170,7 @@ struct Remote;
 struct Replay { driver: Option<()> }
 impl Replay { fn playing(&self) -> bool { self.driver.is_some() } }
 #[derive(Default)]
-struct Options { offscreen: bool }
+struct Options { offscreen: bool, agent_session: Option<()>, paced_by_split: bool }
 #[derive(Default)]
 struct ServerPacks { prompt: Option<()> }
 struct PadMenu { os_hidden: bool }
@@ -179,6 +182,7 @@ struct Game {
     remote: Option<Remote>, pad: Pad,
     replay: Replay,
     mining: bool, lan_acting: Option<u32>, renderer: Option<Renderer>, cursor: GuiPointer,
+    resize_state: Option<ResizeState>,
     cursor_icon: horizon_client::widgets::Cursor, hidden_cursor: Option<winit::window::CustomCursor>,
     server_packs: ServerPacks, command_prompt: Option<()>, options: Options, settings: Settings,
     unclaimed_window: bool, scripted: bool, focus_after_run: Option<bool>, applied_focus: Vec<bool>,
@@ -193,7 +197,7 @@ impl Default for Game {
             keyboard_mouse: true, split_window: false, view_at: [0, 0],
             mouse: Mouse::default(), captured: false, capture_mode: None, regrab_on_refocus: false, title: None,
             screen: Screen::Playing, remote: None, pad: Pad { menu: PadMenu { os_hidden: false } }, replay: Replay::default(),
-            mining: false, lan_acting: None,
+            mining: false, lan_acting: None, resize_state: None,
             renderer: None, cursor: GuiPointer::default(), cursor_icon: horizon_client::widgets::Cursor::Arrow,
             hidden_cursor: Some(winit::window::CustomCursor), server_packs: ServerPacks::default(),
             command_prompt: None, options: Options::default(), settings: Settings { allow_cursor_changes: true },
@@ -230,6 +234,28 @@ impl Game {
 METHODS
 }
 fn main() {
+    // A virtual grab works without a window, with or without a rendered viewport.
+    for rendered in [false, true] {
+        let mut game = Game::default();
+        game.window = None;
+        game.options.agent_session = Some(());
+        game.options.offscreen = true;
+        game.renderer = rendered.then_some(Renderer { config: Config { width: 1000, height: 600 } });
+        game.grab_vetoed = true;
+        game.capture(true);
+        assert!(!game.captured, "the mod grab hook can veto virtual capture");
+        game.grab_vetoed = false;
+        game.capture(true);
+        assert!(game.captured && game.capture_mode.is_none());
+        if rendered { assert_eq!(game.cursor.position, (250.0, 150.0)); }
+        game.cursor = (1.0, 1.0).into();
+        game.capture(false);
+        assert!(!game.captured);
+        assert_eq!(game.cursor.position, if rendered { (250.0, 150.0) } else { (1.0, 1.0) });
+        game.cursor = (1.0, 1.0).into();
+        game.capture(false);
+        assert_eq!(game.cursor.position, (1.0, 1.0));
+    }
     // A direct grab while the title screen is open leaves the native pointer alone.
     {
         let mut game = Game::default();
@@ -760,6 +786,7 @@ fn main() {
         refocus = hooks[start:hooks.index("\n}\n", start) + 2].replace("pub(in crate::game) fn", "pub fn", 1)
         fixture = fixture.replace("REFOCUS", refocus)
         fixture = fixture.replace("METHODS", capture + "\n" +
+                                  method(source, "pointer_metrics") + "\n" +
                                   method(source, "apply_native_cursor") + "\n" +
                                   method(source, "apply_cursor_icon") + "\n" +
                                   method(pad_menu, "pad_show_os_pointer") + "\n" +

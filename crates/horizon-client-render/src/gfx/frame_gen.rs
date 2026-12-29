@@ -396,14 +396,13 @@ impl FrameGen {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        surface: Option<&Arc<wgpu::Surface<'static>>>,
+        output: Option<(&Arc<wgpu::Surface<'static>>, &Arc<winit::window::Window>)>,
         offscreen: Option<&wgpu::Texture>,
-        window: &Arc<winit::window::Window>,
         config: &wgpu::SurfaceConfiguration,
     ) -> Option<Frames> {
         let by_mod = self.by_mod();
         let made = self.by_mod.max(1) as usize;
-        let frames = if let Some(surface) = surface {
+        let frames = if let Some((surface, window)) = output {
             let same = |p: &Presenter| p.config == *config && p.by_mod == by_mod;
             if !self.presenter.as_ref().is_some_and(same) {
                 self.stop_presenter();

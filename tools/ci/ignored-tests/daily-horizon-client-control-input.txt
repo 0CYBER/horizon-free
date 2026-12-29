@@ -4,3 +4,4 @@ horizon-client game::remote::interaction_event_tests::control_input_tests::contr
 horizon-client game::remote::interaction_event_tests::control_input_tests::control_drop_is_sent_by_the_tick_before_its_movement lib daily resources
 horizon-client game::remote::interaction_event_tests::control_input_tests::control_looks_keep_the_yaw_continuous_across_turns lib daily resources
 horizon-client game::remote::interaction_event_tests::control_input_tests::control_stop_takes_back_a_waiting_drop_and_chat lib daily resources
+horizon-client game::remote::interaction_event_tests::control_input_tests::isolated_control_disconnect_abandons_queued_input lib daily resources

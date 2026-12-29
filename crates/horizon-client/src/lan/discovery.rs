@@ -204,6 +204,7 @@ impl Scanner {
         let stop = Arc::new(AtomicBool::new(false));
         // Constructing multiplayer screens in unit tests must not open the LAN.
         if !cfg!(test)
+            && !crate::desktop::agent_session()
             && !super::test_loopback()
             && let Ok(socket) = bind_listener()
         {

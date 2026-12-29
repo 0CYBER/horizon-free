@@ -47,12 +47,15 @@ mod mod_api {
     pub enum HookId { ScreenKeyReleasedPre }
     pub mod __private { pub fn listened(_: super::HookId) -> bool { true } }
 }
-enum Source { Keyboard }
+#[derive(Clone, Copy)]
+enum Source { Keyboard, Agent }
+struct Options { agent_session: Option<()> }
 enum Played { KeyboardMouse }
 struct Bindings;
 impl Bindings { fn translate_all(&self, _: i32) -> Vec<std::result::Result<i32, i32>> { vec![Ok(10), Ok(11), Err(2)] } }
 struct Settings { keys: Bindings }
 struct Game { keys: HashSet<i32>, settings: Settings, screen: bool, title: Option<()>, modifiers: u32,
+    options: Options,
     open: bool, cancel: bool, calls: Cell<usize>, handled: usize, released: Vec<(bool, i32)> }
 impl Game {
     fn screen_over_playing(&self) -> bool { false }
@@ -61,12 +64,14 @@ impl Game {
         assert_eq!((*screen, name, modifiers), ("options", "key.keyboard.a", 5));
         self.calls.set(self.calls.get() + 1); *canceled = self.cancel;
     }
-    fn dispatch_mapped_key(&mut self, key: i32, pressed: bool, repeat: bool, raw: i32, _: Source) -> Result<bool> {
+    fn dispatch_mapped_key(&mut self, key: i32, pressed: bool, repeat: bool, raw: i32, source: Source) -> Result<bool> {
+        assert_eq!(matches!(source, Source::Agent), self.options.agent_session.is_some());
         assert!(!pressed && !repeat && raw == 1); self.released.push((false, key)); Ok(false)
     }
     fn shared_default_acts(&self, _: i32, _: Option<&str>) -> bool { true }
     fn pressed_in_play(&mut self, _: Played) {}
-    fn apply_mouse_mapping(&mut self, button: i32, pressed: bool, _: Source) -> Result<()> {
+    fn apply_mouse_mapping(&mut self, button: i32, pressed: bool, source: Source) -> Result<()> {
+        assert_eq!(matches!(source, Source::Agent), self.options.agent_session.is_some());
         assert!(!pressed); self.released.push((true, button)); Ok(())
     }
     fn inventory_pick_key(&mut self) { panic!("release cannot clone") }
@@ -80,6 +85,10 @@ impl Game {
 }
 #[test]
 fn release_and_screen_gates() {
+    check_releases(None);
+    check_releases(Some(()));
+}
+fn check_releases(agent_session: Option<()>) {
     for (open, cancel, state, key, expected_calls, handled) in [
         (true, true, ElementState::Released, PhysicalKey::Code(1), 1, 0),
         (true, false, ElementState::Released, PhysicalKey::Code(1), 1, 1),
@@ -88,6 +97,7 @@ fn release_and_screen_gates() {
         (true, true, ElementState::Released, PhysicalKey::Code(2), 0, 1),
         (true, true, ElementState::Released, PhysicalKey::Unidentified, 0, 1)] {
         let mut game = Game { keys: HashSet::from([1]), settings: Settings { keys: Bindings }, screen: false,
+            options: Options { agent_session },
             title: None, modifiers: 5, open, cancel, calls: Cell::new(0), handled: 0, released: vec![] };
         game.dispatch(WindowEvent::KeyboardInput { event: KeyEvent { state, physical_key: key } }).unwrap();
         assert_eq!((game.calls.get(), game.handled), (expected_calls, handled));

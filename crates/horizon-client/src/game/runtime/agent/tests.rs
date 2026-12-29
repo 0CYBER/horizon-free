@@ -6,6 +6,10 @@ fn click_at_names_left_right_and_middle() {
     assert_eq!(button(&["10", "20"]).unwrap(), MouseButton::Left);
     assert_eq!(button(&["10", "20", "right"]).unwrap(), MouseButton::Right);
     assert_eq!(
+        button(&["10", "20", "right", "--if-frame", "120"]).unwrap(),
+        MouseButton::Right
+    );
+    assert_eq!(
         button(&["10", "20", "middle"]).unwrap(),
         MouseButton::Middle
     );
@@ -72,9 +76,11 @@ fn death_or_world_close_interrupts_a_jump_even_at_the_deadline() {
         // Immediate respawn can leave no death screen for the next frame to see.
         let (reply, received) = std::sync::mpsc::channel();
         game.agent.task = Some(Task {
+            input_seq: 0,
             kind: jump(),
             name: "jump",
             reply,
+            cancelled: Arc::default(),
             deadline: Instant::now(),
         });
         game.agent_player_died();
@@ -113,6 +119,12 @@ fn block_box_limits_inclusive_volume_without_overflow() {
 
 #[test]
 fn parses_flags_and_values() {
+    assert!(
+        parse_args(&["--timeout", "NaN"])
+            .num("timeout", 0.0)
+            .is_err()
+    );
+    assert!(parse_args(&["inf"]).f64(0, "SECONDS").is_err());
     let a = parse_args(&["1", "2", "--near", "3", "--sprint", "--timeout=9", "-4"]);
     assert_eq!(a.pos, ["1", "2", "-4"]);
     assert_eq!(a.flags["near"], Some("3"));
