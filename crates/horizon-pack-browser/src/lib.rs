@@ -20,6 +20,13 @@ const AGENT: &str = concat!(
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(60);
 const PACK_TIMEOUT: Duration = Duration::from_secs(900);
 
+/// The most JSON one lookup reads. A search asks for [`LIMIT`] hits and a project is one
+/// object, but resolving a download can fall back to listing every version of a pack, so
+/// this leaves ample room for that while bounding what a broken or hostile endpoint can
+/// make the game hold in memory. (ureq's `into_string` caps silently at 10 MiB; the bound
+/// belongs here, where the payloads are known.)
+const MAX_JSON_BYTES: usize = 16 << 20;
+
 /// ureq checks HTTPS on every redirect. The request deadline covers the response body too.
 static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::AgentBuilder::new()
@@ -214,23 +221,27 @@ fn get_text(url: &str) -> Result<String, String> {
 /// The text at `url`, `None` when there is nothing there (404).
 fn get_found(url: &str) -> Result<Option<String>, String> {
     match CLIENT.get(url).call() {
-        Ok(response) => response.into_string().map(Some).map_err(|e| e.to_string()),
+        Ok(response) => read_text(response.into_reader(), url, MAX_JSON_BYTES).map(Some),
         Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
 }
 
 fn get_bytes(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> {
-    use std::io::Read;
     https_only(url)?;
     let response = CLIENT
         .get(url)
         .timeout(timeout)
         .call()
         .map_err(|e| e.to_string())?;
+    read_capped(response.into_reader(), url, max)
+}
+
+/// At most `max` bytes from `reader`; one byte more is an error, never a truncation.
+fn read_capped(reader: impl std::io::Read, url: &str, max: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     let mut body = Vec::new();
-    response
-        .into_reader()
+    reader
         .take(max as u64 + 1)
         .read_to_end(&mut body)
         .map_err(|e| e.to_string())?;
@@ -238,6 +249,12 @@ fn get_bytes(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String
         return Err(format!("{url} is larger than {max} bytes"));
     }
     Ok(body)
+}
+
+/// [`read_capped`] decoded as UTF-8, lossily as `into_string` did: a stray bad byte in a
+/// description must not fail the whole lookup (the JSON parser still judges the result).
+fn read_text(reader: impl std::io::Read, url: &str, max: usize) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&read_capped(reader, url, max)?).into_owned())
 }
 
 fn sha1_hex(bytes: &[u8]) -> String {
@@ -343,6 +360,17 @@ mod tests {
         assert_eq!(hits[1].downloads, 0);
         assert!(parse_search("not json").is_err());
         assert!(parse_search(r#"{"total":0}"#).is_err());
+    }
+
+    #[test]
+    fn json_text_is_capped_not_truncated() {
+        let url = "https://modrinth.example/v2/search";
+        assert_eq!(read_text(&b"{}"[..], url, 5).unwrap(), "{}");
+        assert_eq!(read_text(&b"12345"[..], url, 5).unwrap(), "12345");
+        let error = read_text(&b"123456"[..], url, 5).unwrap_err();
+        assert!(error.contains("larger than 5 bytes"), "{error}");
+        // Invalid UTF-8 is replaced, as `into_string` did, not an error.
+        assert_eq!(read_text(&b"a\xffb"[..], url, 5).unwrap(), "a\u{fffd}b");
     }
 
     #[test]
