@@ -528,58 +528,58 @@ fn a_guest_is_sent_the_take_packet_only_for_a_whole_pickup() {
     let probe = Probe::default();
     with_probe(&probe, || {
         crate::game::native_guest_turn_tests::with_guests(|game| {
-        let (tx, received) = std::sync::mpsc::channel();
-        game.lan
-            .as_mut()
-            .unwrap()
-            .hub
-            .update_guest(12, |guest| {
-                guest.sender = PlayerSender::new(tx, Default::default());
-            })
-            .unwrap();
-        let mut takes = |case: Case| {
-            arm(&probe, &case);
-            clear_ground(game);
+            let (tx, received) = std::sync::mpsc::channel();
             game.lan
                 .as_mut()
                 .unwrap()
                 .hub
                 .update_guest(12, |guest| {
-                    guest
-                        .inventory
-                        .fill(Some(ItemStack::new("minecraft:stone", 64)));
-                    guest.offhand = Some(ItemStack::new("minecraft:stone", 64));
-                    guest.inventory[0] = apples(case.room);
+                    guest.sender = PlayerSender::new(tx, Default::default());
                 })
                 .unwrap();
-            spawn(game, [3.0, 64.0, 5.0], &case);
-            while received.try_recv().is_ok() {}
-            let gi = game.guest_index(12).unwrap();
-            game.guest_pickups(gi);
-            std::iter::from_fn(|| received.try_recv().ok())
-                .flat_map(|out| match out {
-                    Out::Packet(body) => vec![body],
-                    Out::Packets(bodies) => bodies,
-                    Out::Disconnect(reason) => panic!("the guest was disconnected: {reason:?}"),
-                })
-                .filter_map(|body| {
-                    let mut reader = horizon_protocol::buf::Reader::new(&body);
-                    let id = reader.varint().unwrap();
-                    match C::decode(id, reader.rest()).unwrap() {
-                        C::TakeItemEntity(take) => Some(take.amount),
-                        _ => None,
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-        let partial = Case { room: 5, ..CASE };
-        assert_eq!(takes(partial), Vec::<i32>::new(), "5 of 8 fit");
-        assert_eq!(takes(CASE), [8], "all 8 fit");
-        let left = Case {
-            raise: Some(3),
-            ..CASE
-        };
-        assert_eq!(takes(left), [5], "all 8 fit and a mod leaves 3");
+            let mut takes = |case: Case| {
+                arm(&probe, &case);
+                clear_ground(game);
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |guest| {
+                        guest
+                            .inventory
+                            .fill(Some(ItemStack::new("minecraft:stone", 64)));
+                        guest.offhand = Some(ItemStack::new("minecraft:stone", 64));
+                        guest.inventory[0] = apples(case.room);
+                    })
+                    .unwrap();
+                spawn(game, [3.0, 64.0, 5.0], &case);
+                while received.try_recv().is_ok() {}
+                let gi = game.guest_index(12).unwrap();
+                game.guest_pickups(gi);
+                std::iter::from_fn(|| received.try_recv().ok())
+                    .flat_map(|out| match out {
+                        Out::Packet(body) => vec![body],
+                        Out::Packets(bodies) => bodies,
+                        Out::Disconnect(reason) => panic!("the guest was disconnected: {reason:?}"),
+                    })
+                    .filter_map(|body| {
+                        let mut reader = horizon_protocol::buf::Reader::new(&body);
+                        let id = reader.varint().unwrap();
+                        match C::decode(id, reader.rest()).unwrap() {
+                            C::TakeItemEntity(take) => Some(take.amount),
+                            _ => None,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let partial = Case { room: 5, ..CASE };
+            assert_eq!(takes(partial), Vec::<i32>::new(), "5 of 8 fit");
+            assert_eq!(takes(CASE), [8], "all 8 fit");
+            let left = Case {
+                raise: Some(3),
+                ..CASE
+            };
+            assert_eq!(takes(left), [5], "all 8 fit and a mod leaves 3");
         });
     });
 }

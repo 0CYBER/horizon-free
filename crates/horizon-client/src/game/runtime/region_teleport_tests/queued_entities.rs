@@ -270,7 +270,10 @@ fn a_cart_over_a_regions_border_is_stored_once() {
                     1 => assert_eq!(stored_carts(w, &all), BTreeMap::new()),
                     _ => assert_eq!(stored_carts(w, &[alphas]), once),
                 }
-                assert!(stored_carts(w, &all).len() <= 1 && stored_carts(w, &all).values().all(|&n| n == 1));
+                assert!(
+                    stored_carts(w, &all).len() <= 1
+                        && stored_carts(w, &all).values().all(|&n| n == 1)
+                );
                 disk.goes_on();
                 settled(w);
                 assert!(w.persist.stored_items.at_rest(&w.save) || stop < 2);
@@ -382,7 +385,8 @@ fn a_move_that_works_does_not_end_the_retry_of_one_that_failed() {
         let second = new_cart(w, y, B);
         w.save_entities(true).unwrap();
         let root = w.world_root.clone();
-        let fault: faults::Fault = Arc::new(|_, kind, region| kind == "entities" && region == (9, -1));
+        let fault: faults::Fault =
+            Arc::new(|_, kind, region| kind == "entities" && region == (9, -1));
         faults::set(&root, Some(fault));
         put_cart(w, first, (301, -1));
         w.save_moved_items(|_, _, _| true);

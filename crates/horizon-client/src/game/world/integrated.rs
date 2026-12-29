@@ -174,7 +174,11 @@ impl Flags {
             .lock()
             .ok()
             .and_then(|want| want.map(|(dim, feet, _)| (dim, feet)));
-        let lines = self.debug.lock().map(|debug| debug.clone()).unwrap_or_default();
+        let lines = self
+            .debug
+            .lock()
+            .map(|debug| debug.clone())
+            .unwrap_or_default();
         if lines.at == wanted {
             lines
         } else {
@@ -2165,7 +2169,6 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|flags| flags.debug.lock().is_ok_and(|d| d.heights.is_some()))
     }
-
 }
 
 #[cfg(test)]

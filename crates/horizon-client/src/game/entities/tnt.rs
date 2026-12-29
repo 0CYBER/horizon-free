@@ -425,11 +425,7 @@ impl Game<'_> {
     /// The attack a player-owned blast's hits land in: its causing player's,
     /// so a mob it kills is that player's kill.
     pub(super) fn blast_owner_attack(&self) -> horizon_client::health::Attack {
-        let id = self
-            .combat
-            .blast_owner
-            .as_ref()
-            .map_or(0, |(id, _)| *id);
+        let id = self.combat.blast_owner.as_ref().map_or(0, |(id, _)| *id);
         self.player_blast_attack(id, self.combat.blast_guest)
     }
     /// The attack of a blast the player `id` caused: the one on `guest`, else the host.

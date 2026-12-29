@@ -15,12 +15,15 @@ fn text_display_text(kind: &str, data: Option<&[(u8, i32, Value)]>) -> Option<En
     if kind != "minecraft:text_display" {
         return None;
     }
-    let sent = data.into_iter().flatten().find_map(|(index, _, value)| match value {
-        // Decoded as the renderer does: a string keeps its legacy `§` codes, which colour
-        // what follows them and are not drawn.
-        Value::Text(tag) if *index == DATA_TEXT => Some(name_text(tag).resolve_legacy()),
-        _ => None,
-    });
+    let sent = data
+        .into_iter()
+        .flatten()
+        .find_map(|(index, _, value)| match value {
+            // Decoded as the renderer does: a string keeps its legacy `§` codes, which colour
+            // what follows them and are not drawn.
+            Value::Text(tag) if *index == DATA_TEXT => Some(name_text(tag).resolve_legacy()),
+            _ => None,
+        });
     Some(sent.unwrap_or_else(EngineText::empty))
 }
 
@@ -76,7 +79,11 @@ mod tests {
 
     #[test]
     fn another_kind_of_entity_has_no_display_text() {
-        let data = [(23, 5, Value::Text(horizon_core::nbt::Tag::String("x".into())))];
+        let data = [(
+            23,
+            5,
+            Value::Text(horizon_core::nbt::Tag::String("x".into())),
+        )];
         assert!(text_display_text("minecraft:item_display", Some(&data)).is_none());
         assert!(text_display_text("minecraft:armor_stand", None).is_none());
     }

@@ -346,10 +346,7 @@ impl LayerTable {
     }
 
     fn is_empty(&self) -> bool {
-        self.mobs.is_empty()
-            && self.wide.is_empty()
-            && self.slim.is_empty()
-            && self.stand.is_none()
+        self.mobs.is_empty() && self.wide.is_empty() && self.slim.is_empty() && self.stand.is_none()
     }
 
     /// The plan of `mob`: its player model's for a player, else its type's.

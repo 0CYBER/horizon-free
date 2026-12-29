@@ -548,9 +548,11 @@ impl super::GameLevel<'_> {
             };
             // As for a block below: without the table nothing can roll, and the metadata stays.
             let table = (self.carts[i].loot.as_ref()).map(|pending| pending.table_id());
-            let Some(loot) = self.loot.as_ref().filter(|loot| {
-                table.is_some_and(|table| loot.has_table(&table))
-            }) else {
+            let Some(loot) = self
+                .loot
+                .as_ref()
+                .filter(|loot| table.is_some_and(|table| loot.has_table(&table)))
+            else {
                 return;
             };
             let Some(pending) = self.carts.update(i, |c| c.loot.take()) else {

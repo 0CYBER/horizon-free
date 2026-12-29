@@ -268,13 +268,21 @@ fn only_a_rider_still_on_its_mount_saves_the_mounts_position() {
         let saved = |game: &mut Game<'_>| {
             let mut tag = Tag::compound([(
                 "Pos",
-                Tag::List([8.5f64, 65.0, 10.5].map(|v| Tag::Double(v.to_bits())).into()),
+                Tag::List(
+                    [8.5f64, 65.0, 10.5]
+                        .map(|v| Tag::Double(v.to_bits()))
+                        .into(),
+                ),
             )]);
             game.put_saved_passenger_position(&mut tag, crate::game::commands::Target::Mob(60));
             tag.get("Pos").cloned().unwrap()
         };
         let pos = |v: [f64; 3]| Tag::List(v.map(|v| Tag::Double(v.to_bits())).into());
-        assert_eq!(saved(game), pos([12.5, 65.0, 14.5]), "killed, still mounted");
+        assert_eq!(
+            saved(game),
+            pos([12.5, 65.0, 14.5]),
+            "killed, still mounted"
+        );
         game.mobs[0].extra.mount = None;
         assert_eq!(saved(game), pos([8.5, 65.0, 10.5]), "off, slot left behind");
     });

@@ -404,8 +404,7 @@ mod motion_tests {
         let mut resources = None;
         let mut game = crate::game::native_machines::tests::server_game(&mut resources);
         let start = horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5);
-        game.player =
-            Some(horizon_client::motion::PlayerMotion::new(game.motion, start).unwrap());
+        game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, start).unwrap());
         game.previous_position = start;
         game.player.as_mut().unwrap().velocity = horizon_core::geometry::Vec3::new(0.1, 0.2, 0.3);
         let host = |g: &mut crate::game::Game<'_>, to: [f64; 3]| {
@@ -416,17 +415,18 @@ mod motion_tests {
         assert!(!host(&mut game, [20.5, 64.0, 0.5]));
         assert_eq!(game.player.as_ref().unwrap().position, start);
 
-        game.world
-            .chunks
-            .insert((1, 0), std::sync::Arc::new(horizon_client::chunk::Chunk::empty(1, 0)));
+        game.world.chunks.insert(
+            (1, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(1, 0)),
+        );
         assert!(host(&mut game, [20.5, 70.0, 0.5]));
         let to = horizon_core::geometry::Vec3::new(20.5, 70.0, 0.5);
         let p = game.player.as_ref().unwrap();
-        assert_eq!((p.position, p.old_position, game.previous_position), (to, to, to));
         assert_eq!(
-            (p.velocity.x, p.velocity.y, p.velocity.z),
-            (0.1, 0.2, 0.3)
+            (p.position, p.old_position, game.previous_position),
+            (to, to, to)
         );
+        assert_eq!((p.velocity.x, p.velocity.y, p.velocity.z), (0.1, 0.2, 0.3));
 
         // Not finite, or a hop past the distance limit: refused.
         assert!(!host(&mut game, [f64::NAN, 70.0, 0.5]));

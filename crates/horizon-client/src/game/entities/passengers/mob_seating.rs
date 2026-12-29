@@ -157,9 +157,7 @@ impl Game<'_> {
         index: &HashMap<u32, usize>,
         parent_moved: bool,
     ) {
-        if parent_moved
-            && let Some(vehicle) = self.mobs[i].extra.mount
-        {
+        if parent_moved && let Some(vehicle) = self.mobs[i].extra.mount {
             let aboard = self
                 .mobs
                 .iter()

@@ -28,10 +28,8 @@ pub fn game_rule_bool_slot(key: crate::BoolGameRuleKey) -> Option<u32> {
 // hidden: the game resolves load-owned keys to dense positions.
 #[doc(hidden)]
 pub fn game_rule_int_slot(key: crate::IntGameRuleKey) -> Option<u32> {
-    if !requested_keys().is_game_rule(
-        key.0,
-        horizon_mod_runtime::registry_keys::GameRuleKind::Int,
-    ) {
+    if !requested_keys().is_game_rule(key.0, horizon_mod_runtime::registry_keys::GameRuleKind::Int)
+    {
         return None;
     }
     installed()?.game_rule_slots.get(key.0 as usize).copied()

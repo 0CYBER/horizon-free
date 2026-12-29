@@ -49,7 +49,14 @@ fn a_banner_keeps_a_component_name() {
     );
     // The banner loot table's `copy_components`: `minecraft:custom_name`.
     let mut pending = Pending::default();
-    pending.record([1, 2, 3], &entity, "minecraft:white_banner", None, None, None);
+    pending.record(
+        [1, 2, 3],
+        &entity,
+        "minecraft:white_banner",
+        None,
+        None,
+        None,
+    );
     let mut dropped = ItemStack::new("minecraft:white_banner", 1);
     pending.attach(&Items::empty(), [1, 2, 3], &mut dropped);
     assert_eq!(

@@ -2009,8 +2009,7 @@ impl Game<'_> {
                     id: m.id.clone(),
                     title: format!("{} {}", m.name, m.version),
                     description: m.description.clone(),
-                    problem: refused
-                        .map(|why| lang::tr("horizon.mods.screen.not_loaded", &[&why])),
+                    problem: refused.map(|why| lang::tr("horizon.mods.screen.not_loaded", &[&why])),
                     dev: self.mods.dev.contains(path),
                     native: None,
                 }

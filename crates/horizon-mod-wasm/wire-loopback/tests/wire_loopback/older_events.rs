@@ -163,7 +163,9 @@ const FIRST_SDK: u32 = 2;
 
 /// [`told`], by a part of a mod of [`FIRST_SDK`]. `guest` gets what follows the part's index.
 fn told_part(guest: fn(&[u8]) -> Vec<u8>, call: impl FnOnce(&WasmHandler)) {
-    let index = guest::add_handler(vec![guest::view::<dyn mod_api::BlockPart>(Arc::new(Silent))]);
+    let index = guest::add_handler(vec![guest::view::<dyn mod_api::BlockPart>(Arc::new(
+        Silent,
+    ))]);
     let part = WasmHandler {
         index,
         module: WasmMod::default(),

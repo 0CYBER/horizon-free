@@ -62,7 +62,8 @@ fn env_flag(name: &str, default: bool) -> bool {
 fn advice(host: &Host) -> String {
     let state = host.state();
     let port = state.port.to_string();
-    let say = |key: &str, english: &str, arg: &str| lang::get_or(key, english).replacen("%s", arg, 1);
+    let say =
+        |key: &str, english: &str, arg: &str| lang::get_or(key, english).replacen("%s", arg, 1);
     let mut parts = Vec::new();
     match &state.verdict {
         // It has no code before the relay's, and no port to open.
@@ -272,11 +273,12 @@ impl Game<'_> {
             horizon_client::widgets::ScreenInfo::new("friends", friends_screen::TITLE)
         });
         // Only a head with room to be drawn asks for its skin.
-        let heads: Vec<_> = friends_screen::heads(&self.gui.atlas, (batch.width, batch.height), &view)
-            .into_iter()
-            .zip(self.friends_guests())
-            .map(|(at, (id, _))| (at, self.player_face_skin(id)))
-            .collect();
+        let heads: Vec<_> =
+            friends_screen::heads(&self.gui.atlas, (batch.width, batch.height), &view)
+                .into_iter()
+                .zip(self.friends_guests())
+                .map(|(at, (id, _))| (at, self.player_face_skin(id)))
+                .collect();
         friends_screen::draw(
             batch,
             &self.gui.atlas,

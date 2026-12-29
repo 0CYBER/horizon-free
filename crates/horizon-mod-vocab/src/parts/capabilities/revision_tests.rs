@@ -42,7 +42,10 @@ mod v3 {
 }
 
 /// fe2aeab5, before the item `ItemStorage` provider case.
-#[expect(dead_code, reason = "revision layout snapshot, read through layout() only")]
+#[expect(
+    dead_code,
+    reason = "revision layout snapshot, read through layout() only"
+)]
 mod v4 {
     use super::*;
     #[derive(horizon_mod_api_macros::Wire)]

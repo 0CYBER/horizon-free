@@ -421,26 +421,26 @@ impl Game<'_> {
                     }
                     let held = if fishing { self.tool_stack(ctx)? } else { None };
                     let items = world_items!(self);
-                    let drops = horizon_world::loot::with_native_loot_place(place, || {
-                        match items.loot_sequence(table) {
-                            Some(seq) => {
-                                let random = self.rand_sequences.get(&seq, self.level.seed);
-                                items.loot_table_for_command(
-                                    table,
-                                    false,
-                                    held.as_ref(),
-                                    random,
-                                    keep_empty,
-                                )
-                            }
-                            None => items.loot_table_for_command(
+                    let drops = horizon_world::loot::with_native_loot_place(place, || match items
+                        .loot_sequence(table)
+                    {
+                        Some(seq) => {
+                            let random = self.rand_sequences.get(&seq, self.level.seed);
+                            items.loot_table_for_command(
                                 table,
                                 false,
                                 held.as_ref(),
-                                &mut self.world.random,
+                                random,
                                 keep_empty,
-                            ),
+                            )
                         }
+                        None => items.loot_table_for_command(
+                            table,
+                            false,
+                            held.as_ref(),
+                            &mut self.world.random,
+                            keep_empty,
+                        ),
                     });
                     (drops, None)
                 }

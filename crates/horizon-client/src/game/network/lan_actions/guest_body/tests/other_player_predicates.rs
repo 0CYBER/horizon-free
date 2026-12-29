@@ -23,7 +23,10 @@ fn another_players_equipment_effects_and_slots_are_read() {
     let apples = json!({"minecraft:slots": {"hotbar.0": {"items": "minecraft:apple", "count": 3}}});
     let all = [helmet, shield, torch, speed, apples];
     for predicate in &all {
-        assert!(!holds(&g, predicate.clone()), "{predicate}: they have nothing yet");
+        assert!(
+            !holds(&g, predicate.clone()),
+            "{predicate}: they have nothing yet"
+        );
     }
     g.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
         guest.inventory[0] = Some(ItemStack::new("minecraft:apple", 3));

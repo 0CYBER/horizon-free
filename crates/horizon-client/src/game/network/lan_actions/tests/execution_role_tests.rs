@@ -304,16 +304,13 @@ fn dedicated_tick_samples_reach_region_subscribers_once() {
         guest_at(game, 12, ExecutionRole::DedicatedServer, false, 4);
         guest_at(game, 13, ExecutionRole::DedicatedServer, false, 0);
         let host = game.lan.as_mut().unwrap();
-        host.hub.request_debug_subscriptions(12, &[DEDICATED_SERVER_TICK_TIME]);
-        host.hub.request_debug_subscriptions(13, &[DEDICATED_SERVER_TICK_TIME]);
+        host.hub
+            .request_debug_subscriptions(12, &[DEDICATED_SERVER_TICK_TIME]);
+        host.hub
+            .request_debug_subscriptions(13, &[DEDICATED_SERVER_TICK_TIME]);
         host.hub.publish_roster();
         let mut region = host.hub.region_shell();
-        let i = host
-            .hub
-            .guests
-            .iter()
-            .position(|g| g.conn == 13)
-            .unwrap();
+        let i = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
         region.guests.push(host.hub.guests.remove(i));
         region.publish_roster();
 

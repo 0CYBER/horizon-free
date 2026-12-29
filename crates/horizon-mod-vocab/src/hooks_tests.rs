@@ -1286,18 +1286,27 @@ fn packet_selection_follows_cfg_gated_listeners() {
     }
 
     let sign_update = ClientPacket::new(Identifier::parse("minecraft:sign_update").unwrap(), None);
-    let movement =
-        ClientPacket::new(Identifier::parse("minecraft:move_player_rot").unwrap(), None);
-    testing::with_dispatch(vec![ModEntry::new("platform", Box::new(Platform))].into(), || {
-        #[cfg(windows)]
-        assert!(crate::runtime::serverbound_packet_body_listened(&movement));
-        #[cfg(windows)]
-        assert!(!crate::runtime::serverbound_packet_body_listened(&sign_update));
-        #[cfg(not(windows))]
-        assert!(crate::runtime::serverbound_packet_body_listened(&sign_update));
-        #[cfg(not(windows))]
-        assert!(!crate::runtime::serverbound_packet_body_listened(&movement));
-    });
+    let movement = ClientPacket::new(
+        Identifier::parse("minecraft:move_player_rot").unwrap(),
+        None,
+    );
+    testing::with_dispatch(
+        vec![ModEntry::new("platform", Box::new(Platform))].into(),
+        || {
+            #[cfg(windows)]
+            assert!(crate::runtime::serverbound_packet_body_listened(&movement));
+            #[cfg(windows)]
+            assert!(!crate::runtime::serverbound_packet_body_listened(
+                &sign_update
+            ));
+            #[cfg(not(windows))]
+            assert!(crate::runtime::serverbound_packet_body_listened(
+                &sign_update
+            ));
+            #[cfg(not(windows))]
+            assert!(!crate::runtime::serverbound_packet_body_listened(&movement));
+        },
+    );
 }
 
 #[test]
@@ -1326,18 +1335,27 @@ fn an_unfiltered_cfg_gated_listener_on_another_platform_hears_every_packet() {
     }
 
     let sign_update = ClientPacket::new(Identifier::parse("minecraft:sign_update").unwrap(), None);
-    let movement =
-        ClientPacket::new(Identifier::parse("minecraft:move_player_rot").unwrap(), None);
-    testing::with_dispatch(vec![ModEntry::new("platform", Box::new(Platform))].into(), || {
-        #[cfg(windows)]
-        assert!(crate::runtime::serverbound_packet_body_listened(&movement));
-        #[cfg(windows)]
-        assert!(!crate::runtime::serverbound_packet_body_listened(&sign_update));
-        #[cfg(not(windows))]
-        assert!(crate::runtime::serverbound_packet_body_listened(&sign_update));
-        #[cfg(not(windows))]
-        assert!(crate::runtime::serverbound_packet_body_listened(&movement));
-    });
+    let movement = ClientPacket::new(
+        Identifier::parse("minecraft:move_player_rot").unwrap(),
+        None,
+    );
+    testing::with_dispatch(
+        vec![ModEntry::new("platform", Box::new(Platform))].into(),
+        || {
+            #[cfg(windows)]
+            assert!(crate::runtime::serverbound_packet_body_listened(&movement));
+            #[cfg(windows)]
+            assert!(!crate::runtime::serverbound_packet_body_listened(
+                &sign_update
+            ));
+            #[cfg(not(windows))]
+            assert!(crate::runtime::serverbound_packet_body_listened(
+                &sign_update
+            ));
+            #[cfg(not(windows))]
+            assert!(crate::runtime::serverbound_packet_body_listened(&movement));
+        },
+    );
 }
 
 #[test]

@@ -304,13 +304,14 @@ impl Game<'_> {
             }
             // Whoever rode one that is in the level already rides `vehicle` itself.
             if let Some(rest) = self.rest_of_general_tree(&tag) {
-                log::warn!("loading the saved {kind} on a vehicle without those of it that are live");
+                log::warn!(
+                    "loading the saved {kind} on a vehicle without those of it that are live"
+                );
                 self.load_passengers(vehicle, Tag::List(rest));
                 continue;
             }
             let is_mob = self.res.mob_types().contains_key(&kind);
-            if !is_mob
-                && entity_nbt::uuid(&tag).is_some_and(|u| self.target_with_uuid(u).is_some())
+            if !is_mob && entity_nbt::uuid(&tag).is_some_and(|u| self.target_with_uuid(u).is_some())
             {
                 // Non-mob disk duplicates retain their saved slot, not a new resident.
                 self.persist

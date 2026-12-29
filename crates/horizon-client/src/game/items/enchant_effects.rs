@@ -1267,7 +1267,10 @@ impl Game<'_> {
         }
     }
 
-    pub(in crate::game) fn hit_place(&self, origin: Option<[f64; 3]>) -> horizon_world::loot::LootPlace {
+    pub(in crate::game) fn hit_place(
+        &self,
+        origin: Option<[f64; 3]>,
+    ) -> horizon_world::loot::LootPlace {
         horizon_world::loot::LootPlace {
             origin,
             level: Some(horizon_world::loot::LootLevel {

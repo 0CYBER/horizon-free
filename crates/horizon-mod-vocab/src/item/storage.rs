@@ -622,7 +622,9 @@ pub fn transfer_matching_with_host(
             }
             let next = from.page(host, at, &mut page)?;
             pages += 1;
-            if let Some(next) = next && next <= at {
+            if let Some(next) = next
+                && next <= at
+            {
                 warn_cursor(from.owner, "returned a page cursor that did not advance");
                 return Err(StorageError::Unavailable {
                     owner: from.owner(),
@@ -1034,7 +1036,13 @@ mod tests {
             *self.0.held.borrow_mut().entry(r.clone()).or_default() += went;
             went
         }
-        fn extract(&self, _: &mut dyn ServerHost, _: &Transaction, r: &ItemResource, n: u64) -> u64 {
+        fn extract(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            r: &ItemResource,
+            n: u64,
+        ) -> u64 {
             let came = n.min(self.0.held.borrow().get(r).copied().unwrap_or(0));
             *self.0.held.borrow_mut().entry(r.clone()).or_default() -= came;
             came
@@ -1059,8 +1067,7 @@ mod tests {
         held: &[(&ItemResource, u64)],
         room: u64,
         panic_after: u32,
-        script: impl Fn(u64, &mut StoragePage, &HashMap<ItemResource, u64>) -> Option<u64>
-            + 'static,
+        script: impl Fn(u64, &mut StoragePage, &HashMap<ItemResource, u64>) -> Option<u64> + 'static,
     ) -> (CursorStore, Capability<dyn ItemStorage>) {
         let store = CursorStore(std::rc::Rc::new(CursorData {
             held: RefCell::new(held.iter().map(|(r, n)| ((*r).clone(), *n)).collect()),
@@ -1097,19 +1104,15 @@ mod tests {
     fn transfer_matching_returns_at_max_before_a_repeated_cursor() {
         let (mut host, r) = host_with(&["minecraft:stone"]);
         let stone = r[0].clone();
-        let (from_store, from) = cursor_store(
-            &[(&r[0], 10)],
-            u64::MAX,
-            1,
-            move |at, page, held| {
+        let (from_store, from) =
+            cursor_store(&[(&r[0], 10)], u64::MAX, 1, move |at, page, held| {
                 if at == 0 {
                     page.push(stone.clone(), held.get(&stone).copied().unwrap_or(0));
                     Some(1)
                 } else {
                     Some(at)
                 }
-            },
-        );
+            });
         let (_, into) = bulk(u64::MAX, &[]);
         let host: &mut dyn ServerHost = &mut host;
         let moved =
@@ -1121,10 +1124,9 @@ mod tests {
     #[test]
     fn transfer_matching_ends_when_a_cursor_goes_backwards() {
         let (mut host, r) = host_with(&["minecraft:stone"]);
-        let (from_store, from) =
-            cursor_store(&[(&r[0], 10)], u64::MAX, 3, |at, _, _| {
-                Some(if at == 0 { 1 } else { 0 })
-            });
+        let (from_store, from) = cursor_store(&[(&r[0], 10)], u64::MAX, 3, |at, _, _| {
+            Some(if at == 0 { 1 } else { 0 })
+        });
         let (_, into) = bulk(u64::MAX, &[]);
         let host: &mut dyn ServerHost = &mut host;
         let moved = host
@@ -1141,12 +1143,9 @@ mod tests {
     #[test]
     fn transfer_matching_ends_past_the_page_cap() {
         let (mut host, _) = host_with(&["minecraft:stone"]);
-        let (from_store, from) = cursor_store(
-            &[],
-            u64::MAX,
-            MAX_TRANSFER_PAGES + 1,
-            |at, _, _| Some(at + 1),
-        );
+        let (from_store, from) = cursor_store(&[], u64::MAX, MAX_TRANSFER_PAGES + 1, |at, _, _| {
+            Some(at + 1)
+        });
         let (_, into) = bulk(u64::MAX, &[]);
         let host: &mut dyn ServerHost = &mut host;
         let moved = host
@@ -1163,8 +1162,7 @@ mod tests {
     #[test]
     fn transfer_matching_with_zero_max_lists_nothing() {
         let (mut host, r) = host_with(&["minecraft:stone"]);
-        let (from_store, from) =
-            cursor_store(&[(&r[0], 10)], u64::MAX, 0, |_, _, _| None);
+        let (from_store, from) = cursor_store(&[(&r[0], 10)], u64::MAX, 0, |_, _, _| None);
         let (_, into) = bulk(u64::MAX, &[]);
         let host: &mut dyn ServerHost = &mut host;
         let moved =
@@ -1177,25 +1175,20 @@ mod tests {
     fn transfer_matching_advances_pages_and_restarts_a_second_pass() {
         let (mut host, r) = host_with(&["minecraft:stone", "minecraft:dirt"]);
         let (stone, dirt) = (r[0].clone(), r[1].clone());
-        let (from_store, from) = cursor_store(
-            &[(&r[0], 10), (&r[1], 20)],
-            u64::MAX,
-            7,
-            {
-                let (stone, dirt) = (stone.clone(), dirt.clone());
-                move |at, page, held| match at {
-                    0 => {
-                        page.push(stone.clone(), held.get(&stone).copied().unwrap_or(0));
-                        Some(1)
-                    }
-                    1 => {
-                        page.push(dirt.clone(), held.get(&dirt).copied().unwrap_or(0));
-                        Some(2)
-                    }
-                    _ => None,
+        let (from_store, from) = cursor_store(&[(&r[0], 10), (&r[1], 20)], u64::MAX, 7, {
+            let (stone, dirt) = (stone.clone(), dirt.clone());
+            move |at, page, held| match at {
+                0 => {
+                    page.push(stone.clone(), held.get(&stone).copied().unwrap_or(0));
+                    Some(1)
                 }
-            },
-        );
+                1 => {
+                    page.push(dirt.clone(), held.get(&dirt).copied().unwrap_or(0));
+                    Some(2)
+                }
+                _ => None,
+            }
+        });
         let (into_store, into) = bulk(u64::MAX, &[]);
         let host: &mut dyn ServerHost = &mut host;
         let moved = host

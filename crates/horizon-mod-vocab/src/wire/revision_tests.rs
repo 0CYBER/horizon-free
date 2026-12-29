@@ -3,7 +3,9 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, horizon_mod_api_macros::Wire)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, horizon_mod_api_macros::Wire,
+)]
 #[wire(crate = crate::wire)]
 enum Case {
     #[wire(since = 1)]
@@ -385,9 +387,7 @@ fn maps_drop_whole_entries_with_a_newer_key_or_value() {
 fn each_container_keeps_its_current_bytes() {
     let two: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
     let one: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
-    let map_two: [u8; 20] = [
-        2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 1, 0, 0, 0, 20, 0, 0, 0,
-    ];
+    let map_two: [u8; 20] = [2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 1, 0, 0, 0, 20, 0, 0, 0];
     let map_one: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0];
 
     let list = [Case::Newer, Case::Old];
@@ -520,9 +520,7 @@ fn container_edges_keep_refusals_and_nest_trims() {
             .collect::<BTreeSet<_>>(),
         [Case::Old].into_iter().collect::<BTreeSet<_>>(),
     ];
-    let nested_bytes: [u8; 20] = [
-        2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-    ];
+    let nested_bytes: [u8; 20] = [2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
     assert_trimmed(&nested, nested.clone(), &nested_bytes);
     assert_eq!(
         read::<Vec<BTreeSet<Case>>>(&nested_bytes, 0).unwrap(),

@@ -266,10 +266,7 @@ fn text_encoded_bytes(text: &mod_api::Text, limit: usize) -> usize {
                     mod_api::text::TextContent::Keybind(s) => {
                         total = total.saturating_add(str_encoded_bytes(s))
                     }
-                    mod_api::text::TextContent::Selector {
-                        pattern,
-                        separator,
-                    } => {
+                    mod_api::text::TextContent::Selector { pattern, separator } => {
                         total = total.saturating_add(str_encoded_bytes(pattern));
                         if let Some(separator) = separator {
                             pending.push(Work::Text(separator));
@@ -1674,11 +1671,7 @@ impl Game<'_> {
                 let Some((sx, sy)) = slots.slot_pos(k) else {
                     continue;
                 };
-                let Some((_, stack)) = self
-                    .panel
-                    .recipes
-                    .as_ref()
-                    .and_then(|p| p.slot_now(i, k))
+                let Some((_, stack)) = self.panel.recipes.as_ref().and_then(|p| p.slot_now(i, k))
                 else {
                     continue;
                 };
@@ -2079,9 +2072,11 @@ impl Game<'_> {
             self.panel_event(owner, BrowserEvent::Back);
             return true;
         }
-        let slot_click = self.panel.recipes.as_ref().and_then(|pages| {
-            recipe_hover_click(pages.hover_at(layout, cursor)?, right)
-        });
+        let slot_click = self
+            .panel
+            .recipes
+            .as_ref()
+            .and_then(|pages| recipe_hover_click(pages.hover_at(layout, cursor)?, right));
         if let Some(event) = slot_click {
             self.panel_event(owner, event);
             return true;

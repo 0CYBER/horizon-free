@@ -201,9 +201,10 @@ impl Tests {
         }
         for (id, json) in files.entries("test_instance") {
             let def = if json["environment"].is_object() {
-                let env =
-                    super::test_environments::parse(&json["environment"], &mut resolver, 0)
-                        .ok_or_else(|| Refused::new("test_instance", id, "invalid inline environment"))?;
+                let env = super::test_environments::parse(&json["environment"], &mut resolver, 0)
+                    .ok_or_else(|| {
+                    Refused::new("test_instance", id, "invalid inline environment")
+                })?;
                 let mut inline = json.clone();
                 inline["environment"] = id.into();
                 parse_test_def(&inline).map(|mut def| {

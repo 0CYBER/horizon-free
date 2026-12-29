@@ -80,7 +80,9 @@ impl Game<'_> {
     /// `discoveredNamesToUUID`, and stays after the entry is removed.
     pub(super) fn social_add_player(&mut self, id: u128, name: &str) {
         // Names a server made up and took away again stay here, so their number has an end.
-        if self.social.discovered.len() < MOST_SOCIAL_NAMES || self.social.discovered.contains_key(name) {
+        if self.social.discovered.len() < MOST_SOCIAL_NAMES
+            || self.social.discovered.contains_key(name)
+        {
             self.social.discovered.insert(name.to_owned(), id);
         }
     }

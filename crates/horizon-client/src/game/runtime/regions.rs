@@ -28,11 +28,11 @@
 //! ticks, and takes home only the games that are between two ticks. A region whose tick panics or hangs is let go
 //! alone by the watchdog ([`Game::let_region_go`]).
 #[cfg(test)]
-#[path = "regions/portal_ticket_tests.rs"]
-mod portal_ticket_tests;
-#[cfg(test)]
 #[path = "regions/legacy_combat_tests.rs"]
 mod legacy_combat_tests;
+#[cfg(test)]
+#[path = "regions/portal_ticket_tests.rs"]
+mod portal_ticket_tests;
 #[path = "regions/transfer.rs"]
 mod transfer;
 
@@ -2687,7 +2687,9 @@ impl Game<'_> {
         let by = *(self.regions.last_writes_by).get_or_insert(now + LAST_WRITES);
         if !(self.save).wait_for_saves_together(by.saturating_duration_since(now)) {
             // Whoever reads what it queued gets it from the queue.
-            log::warn!("regions: region {uid}'s last writes are not on the disk yet: they are still queued");
+            log::warn!(
+                "regions: region {uid}'s last writes are not on the disk yet: they are still queued"
+            );
         }
         // The regions it split off before it failed are whole: they stay.
         for b in std::mem::take(&mut slot.born) {
@@ -6915,7 +6917,9 @@ pub(super) mod tests {
         view: i32,
         test: impl FnOnce(&mut Game<'_>, Arc<Spares>) + Send + 'static,
     ) {
-        crate::game::region_teleport_tests::on_server_stack(move || on_worker_region_view(dim, view, test));
+        crate::game::region_teleport_tests::on_server_stack(move || {
+            on_worker_region_view(dim, view, test)
+        });
     }
 
     /// [`with_worker_region`] on the thread it is called on, for a test that installs mods there first.
@@ -7151,9 +7155,10 @@ pub(super) mod tests {
             game.world.chunks.insert((8, 0), Arc::new(far));
             game.world.set(128, 64, 0, stone).unwrap();
             let packed = |game: &Game<'_>| {
-                game.world.chunks.get(&(8, 0)).is_some_and(|chunk| {
-                    chunk.sections.iter().any(|s| s.blocks.is_compressed())
-                })
+                game.world
+                    .chunks
+                    .get(&(8, 0))
+                    .is_some_and(|chunk| chunk.sections.iter().any(|s| s.blocks.is_compressed()))
             };
             assert!(!packed(game), "precondition: the far chunk starts unpacked");
             game.ticks = 0;
@@ -7172,7 +7177,8 @@ pub(super) mod tests {
     fn worker_region_does_not_emit_dedicated_tick_sample() {
         use horizon_protocol::packets::play::debug_subscription::DEDICATED_SERVER_TICK_TIME;
         with_worker_region(Dim::Overworld, |game, _| {
-            game.options.execution_role = crate::game::execution_role::ExecutionRole::DedicatedServer;
+            game.options.execution_role =
+                crate::game::execution_role::ExecutionRole::DedicatedServer;
             let hub = &mut game.lan.as_mut().unwrap().hub;
             hub.update_guest(12, |g| g.permission = 4).unwrap();
             hub.request_debug_subscriptions(12, &[DEDICATED_SERVER_TICK_TIME]);
@@ -7271,7 +7277,9 @@ pub(super) mod tests {
                 let generated = world.path().join("generated/minecraft/structures");
                 std::fs::create_dir_all(&generated).unwrap();
                 std::fs::copy(
-                    a.options.resources.join("data/minecraft/structure/empty.nbt"),
+                    a.options
+                        .resources
+                        .join("data/minecraft/structure/empty.nbt"),
                     generated.join("empty.nbt"),
                 )
                 .unwrap();
@@ -7355,7 +7363,9 @@ pub(super) mod tests {
                 let generated = world.path().join("generated/minecraft/structures");
                 std::fs::create_dir_all(&generated).unwrap();
                 std::fs::copy(
-                    a.options.resources.join("data/minecraft/structure/empty.nbt"),
+                    a.options
+                        .resources
+                        .join("data/minecraft/structure/empty.nbt"),
                     generated.join("empty.nbt"),
                 )
                 .unwrap();
@@ -7375,13 +7385,14 @@ pub(super) mod tests {
                 })
                 .unwrap();
                 assert!(
-                    born.game.run_guest_command(crate::game::lan_actions::GuestCommand {
-                        conn: 13,
-                        command: "test run minecraft:always_pass".into(),
-                        permission: 2,
-                        integrated: false,
-                        quiet: false,
-                    }),
+                    born.game
+                        .run_guest_command(crate::game::lan_actions::GuestCommand {
+                            conn: 13,
+                            command: "test run minecraft:always_pass".into(),
+                            permission: 2,
+                            integrated: false,
+                            quiet: false,
+                        }),
                     "the guest starts a game test in its region"
                 );
                 assert!(born.game.region_has_active_game_tests_for_test());
@@ -7426,9 +7437,10 @@ pub(super) mod tests {
                 // Spares::give also clears a stale runner and the tick-chart clock.
                 let mut dirty = spare_game(a);
                 dirty.install_region_game_test();
-                dirty
-                    .debug_charts
-                    .log_tick(std::time::Instant::now(), std::time::Duration::from_millis(1));
+                dirty.debug_charts.log_tick(
+                    std::time::Instant::now(),
+                    std::time::Duration::from_millis(1),
+                );
                 assert_eq!(dirty.debug_charts.tick_times.len(), 1);
                 spares.give(dirty);
                 let recycled = spares.take().unwrap();

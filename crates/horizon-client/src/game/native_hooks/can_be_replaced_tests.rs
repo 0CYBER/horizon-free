@@ -238,7 +238,14 @@ fn a_block_part_decides_whether_a_placed_stack_may_replace_its_block() {
         for x in 0..8 {
             game.world.set(x, 63, 6, netherrack).unwrap();
             let vines = ItemStack::new("minecraft:twisting_vines", 4);
-            place(game, &Hit { point: [f64::from(x) + 0.5, 64.0, 6.5], ..on_top([x, 63, 6]) }, vines);
+            place(
+                game,
+                &Hit {
+                    point: [f64::from(x) + 0.5, 64.0, 6.5],
+                    ..on_top([x, 63, 6])
+                },
+                vines,
+            );
             assert_eq!(kind(game, [x, 64, 6]), "minecraft:twisting_vines");
             assert_eq!(game.held().unwrap().count, 3);
         }

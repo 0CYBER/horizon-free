@@ -608,7 +608,12 @@ fn alt_cycling_uses_extended_world_preset_tag_from_selected_packs() {
         panic!("create")
     };
     assert!(!options.preset_order.iter().any(|id| id == "example:secret"));
-    assert!(options.alt_preset_order.iter().any(|id| id == "example:secret"));
+    assert!(
+        options
+            .alt_preset_order
+            .iter()
+            .any(|id| id == "example:secret")
+    );
     options.cycle_preset(-1);
     assert_eq!(options.preset_id(), "example:secret");
     assert!(options.dimensions().is_some());

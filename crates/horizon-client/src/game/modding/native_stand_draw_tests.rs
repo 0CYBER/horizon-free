@@ -75,8 +75,11 @@ impl Hooks for Mod {
         event: &mut RenderLivingPostEvent<'_>,
     ) {
         let mut gear = self.0.lock().unwrap();
-        gear.events
-            .push(format!("post {} {}", event.entity.id, event.parts.is_some()));
+        gear.events.push(format!(
+            "post {} {}",
+            event.entity.id,
+            event.parts.is_some()
+        ));
     }
 }
 

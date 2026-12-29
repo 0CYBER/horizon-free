@@ -156,10 +156,7 @@ fn indexed_pickup_keeps_bound_survivors_and_processes_shifted_tail() {
                     ids,
                     "the shifted row must not be skipped"
                 );
-                assert_eq!(
-                    *notifications.lock().unwrap(),
-                    ["stat", "criterion"]
-                );
+                assert_eq!(*notifications.lock().unwrap(), ["stat", "criterion"]);
                 assert_eq!(
                     *posts.lock().unwrap(),
                     [(1, None)],

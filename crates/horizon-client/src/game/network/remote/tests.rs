@@ -7981,7 +7981,12 @@ fn a_relative_teleport_after_a_client_position_write_counts_from_the_servers_pos
         // where the player was.
         let target = [start.x + 3.0, 70.0, start.z];
         game.world
-            .set(target[0].floor() as i32, 69, target[2].floor() as i32, stone)
+            .set(
+                target[0].floor() as i32,
+                69,
+                target[2].floor() as i32,
+                stone,
+            )
             .unwrap();
         {
             let p = game.player.as_mut().unwrap();
@@ -8091,7 +8096,11 @@ fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
                 event.menu.state_id(host),
                 count(3),
                 count(4),
-                event.menu.carried(host).flatten().map(|stack| stack.count()),
+                event
+                    .menu
+                    .carried(host)
+                    .flatten()
+                    .map(|stack| stack.count()),
             ));
         }
     }

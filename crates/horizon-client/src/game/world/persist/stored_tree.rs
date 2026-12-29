@@ -99,11 +99,7 @@ fn without(stored: Vec<Tag>, elsewhere: &Uuids) -> Vec<Tag> {
 }
 
 /// What is left of `tree` with its root, if that stays. The riders of those who do not are added to `got_off`.
-fn rest_of(
-    mut tree: Tag,
-    elsewhere: &Uuids,
-    got_off: &mut Vec<Tag>,
-) -> Option<Tag> {
+fn rest_of(mut tree: Tag, elsewhere: &Uuids, got_off: &mut Vec<Tag>) -> Option<Tag> {
     let kept = entity_nbt::uuid(&tree).is_none_or(|uuid| !elsewhere.contains(&uuid));
     for &key in entity_nbt::rider_keys(&tree) {
         if let Tag::Compound(c) = &mut tree

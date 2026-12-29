@@ -2533,8 +2533,10 @@ mod tests {
                 game.load_world(request).unwrap();
                 let ids = game.ui.registries.ids("minecraft:worldgen/feature");
                 assert!(ids.iter().any(|id| id == "minecraft:oak"), "{ids:?}");
-                for registry in ["minecraft:worldgen/feature", "minecraft:worldgen/placed_feature"]
-                {
+                for registry in [
+                    "minecraft:worldgen/feature",
+                    "minecraft:worldgen/placed_feature",
+                ] {
                     let ids = game.ui.registries.ids(registry);
                     assert_eq!(ids.iter().any(|id| id == "x:layer"), packed, "{registry}");
                     assert!(!ids.iter().any(|id| id == "x:bad"), "{registry}");
@@ -3441,7 +3443,12 @@ mod tests {
             );
             assert!(game.items().item_tags["test:sample"].contains("minecraft:stone"));
             assert!(game.stations().recipe_index.contains("test:sample"));
-            assert!(game.ui.registries.recipes.contains(&"test:sample".to_owned()));
+            assert!(
+                game.ui
+                    .registries
+                    .recipes
+                    .contains(&"test:sample".to_owned())
+            );
             // Changes on disk must not make the first tick reload any table.
             std::fs::write(&function, "scoreboard objectives add changed dummy\n").unwrap();
             std::fs::write(
@@ -3489,8 +3496,19 @@ mod tests {
                     .tags
                     .contains(&"test:feature_marker".to_owned())
             );
-            assert!(!game.ui.registries.recipes.contains(&"test:sample".to_owned()));
-            assert!(game.ui.registries.recipes.contains(&"test:reloaded".to_owned()));
+            assert!(
+                !game
+                    .ui
+                    .registries
+                    .recipes
+                    .contains(&"test:sample".to_owned())
+            );
+            assert!(
+                game.ui
+                    .registries
+                    .recipes
+                    .contains(&"test:reloaded".to_owned())
+            );
             (game.world_tables, game.health_resources, _) = game
                 .stage_world_tables(&stack, false, &game.options.resources.clone())
                 .unwrap();
@@ -4694,7 +4712,10 @@ mod required_tag_tests {
         assert!(region.share_from(&server));
         let files = Arc::clone(&region.files);
         assert!(Arc::ptr_eq(&files, &server.files));
-        assert_eq!(region.store.functions["test:fn"].lines[0], datapack::FunctionLine::Command("say old".into()));
+        assert_eq!(
+            region.store.functions["test:fn"].lines[0],
+            datapack::FunctionLine::Command("say old".into())
+        );
 
         region
             .predicate_tags
@@ -4709,9 +4730,15 @@ mod required_tag_tests {
 
         server.replace_store(store_with("say new", b"new"));
         assert!(region.share_from(&server));
-        assert_eq!(region.store.functions["test:fn"].lines[0], datapack::FunctionLine::Command("say new".into()));
+        assert_eq!(
+            region.store.functions["test:fn"].lines[0],
+            datapack::FunctionLine::Command("say new".into())
+        );
         assert!(Arc::ptr_eq(&region.files, &server.files));
-        assert_eq!(region.files["tags/test:item/changed"], vec![b"new".to_vec()]);
+        assert_eq!(
+            region.files["tags/test:item/changed"],
+            vec![b"new".to_vec()]
+        );
         assert!(region.predicate_tags.lock().unwrap().is_empty());
     }
 

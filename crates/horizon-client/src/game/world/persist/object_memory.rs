@@ -827,8 +827,7 @@ impl Game<'_> {
             0 => Vec::new(),
             _ => take(entity_nbt::MOB_PASSENGERS),
         };
-        if (riders.len() + mob_count, mobs.len())
-            != (tree.kept + tree.passengers.len(), mob_count)
+        if (riders.len() + mob_count, mobs.len()) != (tree.kept + tree.passengers.len(), mob_count)
         {
             log::warn!(
                 "Horizon: transferred vehicle topology does not match its captured object state"

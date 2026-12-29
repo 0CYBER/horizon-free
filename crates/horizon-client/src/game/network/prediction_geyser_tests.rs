@@ -232,7 +232,14 @@ fn a_geyser_throws_a_player_up_as_predicted() {
                     ..CALM
                 };
                 follows("still", still, 260);
-                follows("about", Scene { keys: about, ..still }, 320);
+                follows(
+                    "about",
+                    Scene {
+                        keys: about,
+                        ..still
+                    },
+                    320,
+                );
             }
         }
     }
@@ -264,7 +271,13 @@ fn an_erupting_geyser_is_predicted_as_it_starts_and_stops() {
 #[test]
 #[ignore = "daily"]
 fn geysers_side_by_side_and_a_velocity_over_one_are_predicted() {
-    let two = [Shaft { x: CELL, water: 1 }, Shaft { x: CELL + 1, water: 3 }];
+    let two = [
+        Shaft { x: CELL, water: 1 },
+        Shaft {
+            x: CELL + 1,
+            water: 3,
+        },
+    ];
     for order in ORDERS {
         for lag in [0, 3] {
             let scene = Scene { lag, order, ..CALM };

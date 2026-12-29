@@ -25,7 +25,11 @@ fn a_server_cannot_make_cooldown_groups_without_end() {
         assert!(!game.cooldowns.is_on_cooldown(&format!("g:{most}")));
         // One already there is still updated and removed, which makes room.
         cooldown(game, "g:1", 200);
-        assert!(game.cooldowns.remaining().any(|(g, t)| &**g == "g:1" && t == 200));
+        assert!(
+            game.cooldowns
+                .remaining()
+                .any(|(g, t)| &**g == "g:1" && t == 200)
+        );
         cooldown(game, "g:0", 0);
         cooldown(game, "g:new", 100);
         assert!(game.cooldowns.is_on_cooldown("g:new"));
@@ -143,7 +147,9 @@ fn a_server_cannot_grow_the_social_names_or_missing_maps_without_end() {
             assert!(game.map(id).is_none());
         }
         assert!(game.maps.missing.is_empty());
-        game.social.names = (0..16_384).map(|id| (100_000 + id, String::new())).collect();
+        game.social.names = (0..16_384)
+            .map(|id| (100_000 + id, String::new()))
+            .collect();
         // Added and listed, so the social screen shows them.
         players(game, 1 | 8, 1..3);
         game.social.hidden.insert(2);

@@ -132,10 +132,7 @@ mod tests {
         ];
         assert_eq!(
             unknown_selections(&selections),
-            [
-                ("a", "minecraft:sign_updat"),
-                ("b", "example:sign_update")
-            ]
+            [("a", "minecraft:sign_updat"), ("b", "example:sign_update")]
         );
     }
 

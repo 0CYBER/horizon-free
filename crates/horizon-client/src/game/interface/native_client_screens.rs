@@ -699,8 +699,16 @@ mod client_screen_tests {
             game.link_prompt = Some("https://example.com".into());
             assert!(!game.set_sign_editor_lines(lines.clone()), "covered");
             game.link_prompt = None;
-            let long = ["a".to_owned(), "i".repeat(385), String::new(), String::new()];
-            assert!(!game.set_sign_editor_lines(long), "a line past the packet's limit");
+            let long = [
+                "a".to_owned(),
+                "i".repeat(385),
+                String::new(),
+                String::new(),
+            ];
+            assert!(
+                !game.set_sign_editor_lines(long),
+                "a line past the packet's limit"
+            );
             assert!((&*game as &dyn mod_api::ClientHost).preview_loading_overlay(60_000));
             assert!(
                 !game.set_sign_editor_lines(lines.clone()),

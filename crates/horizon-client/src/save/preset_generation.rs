@@ -100,7 +100,10 @@ pub fn write_world_gen_settings_for_preset(
 fn persist_world_gen_settings(dir: &Path, settings: Tag) -> Result<()> {
     write_dat(
         &saved_data_path(dir, "world_gen_settings"),
-        Tag::compound([("data", settings), ("DataVersion", Tag::Int(WORLD_DATA_VERSION))]),
+        Tag::compound([
+            ("data", settings),
+            ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
+        ]),
     )
 }
 

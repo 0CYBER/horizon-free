@@ -963,7 +963,10 @@ impl Game<'_> {
             && let Some(features) = self.res.behaviours().live_features()
         {
             let registries = &mut self.ui.registries.by_registry;
-            for registry in ["minecraft:worldgen/feature", "minecraft:worldgen/placed_feature"] {
+            for registry in [
+                "minecraft:worldgen/feature",
+                "minecraft:worldgen/placed_feature",
+            ] {
                 if let Some(ids) = features.registry_ids(registry) {
                     registries.entry(registry.to_owned()).or_default().ids =
                         ids.iter().cloned().collect();

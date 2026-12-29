@@ -6,7 +6,9 @@ use horizon_protocol::{
     connection::Pipe,
     packets::play::{self, Clientbound as C},
 };
-use mod_api::{ClientHost, DrawnTextEvent, DrawnTextKind as Kind, Hooks, ModEntry, text::TextContent};
+use mod_api::{
+    ClientHost, DrawnTextEvent, DrawnTextKind as Kind, Hooks, ModEntry, text::TextContent,
+};
 use std::sync::{Arc, Mutex};
 use winit::keyboard::KeyCode;
 
@@ -32,10 +34,7 @@ fn plain(text: &mod_api::Text) -> String {
 #[mod_api::__subscriptions]
 impl Hooks for Hide {
     fn drawn_text(&self, _: &dyn ClientHost, event: &mut DrawnTextEvent<'_>) {
-        self.0
-            .lock()
-            .unwrap()
-            .push((event.kind, plain(event.text)));
+        self.0.lock().unwrap().push((event.kind, plain(event.text)));
         rename(event.text);
     }
 }

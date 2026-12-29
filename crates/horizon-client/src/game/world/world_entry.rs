@@ -1,9 +1,9 @@
 //! Entering a world without blocking the window: the deferred entry, world creation, the world
 //! resources' background load, and the world's own content tables.
 use super::*;
+use horizon_assets::resource_source::ResourceSource;
 use horizon_client::block_transform::Transformers;
 use horizon_client::lan::data::world::{Definitions, Refused};
-use horizon_assets::resource_source::ResourceSource;
 use horizon_client::mobs::{sulfur_cube, trial_spawner};
 
 /// A dimension type, its timelines by name, and the environment they make.
@@ -62,12 +62,10 @@ impl Game<'_> {
             files.entries("worldgen/block_state_provider"),
         )?;
         let spawners = trial_spawner::Configs::bind(files)?;
-        let sulfur = sulfur_cube::Archetypes::bind(
-            files,
-            items,
-            &self.res.motion().attributes,
-            &|name| horizon_client::mobs::NamedDamage::registered(damage, name),
-        )?;
+        let sulfur =
+            sulfur_cube::Archetypes::bind(files, items, &self.res.motion().attributes, &|name| {
+                horizon_client::mobs::NamedDamage::registered(damage, name)
+            })?;
         Ok((tests, transformers, spawners, sulfur))
     }
 

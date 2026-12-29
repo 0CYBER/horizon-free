@@ -2765,8 +2765,7 @@ mod tests {
             "the click ends at the horse's own food branch"
         );
         assert_eq!(
-            game.mobs[0].extra.in_love,
-            0,
+            game.mobs[0].extra.in_love, 0,
             "wheat does not put a whole horse in love"
         );
         assert_eq!(
@@ -2802,8 +2801,7 @@ mod tests {
             .unwrap()
         );
         assert_eq!(
-            game.mobs[0].extra.in_love,
-            600,
+            game.mobs[0].extra.in_love, 600,
             "Animal.mobInteract breeds it"
         );
         assert_eq!(

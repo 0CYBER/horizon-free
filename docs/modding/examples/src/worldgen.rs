@@ -89,7 +89,8 @@ pub mod density_function {
     struct Plates;
     impl DensityFunctionType for Plates {
         fn decode(&self, json: &str) -> Result<Arc<dyn DensityFunction>, String> {
-            let object: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+            let object: serde_json::Value =
+                serde_json::from_str(json).map_err(|e| e.to_string())?;
             match object["size"].as_i64() {
                 Some(size @ 1..=65536) => Ok(Arc::new(Plate { size: size as i32 })),
                 _ => Err("size must be 1 to 65536 blocks".into()),
@@ -110,7 +111,11 @@ pub mod density_function {
             let cell = (i64::from(x.div_euclid(self.size)) << 32)
                 ^ i64::from(z.div_euclid(self.size))
                 ^ seed;
-            if cell.wrapping_mul(6364136223846793005) < 0 { -1.0 } else { 1.0 }
+            if cell.wrapping_mul(6364136223846793005) < 0 {
+                -1.0
+            } else {
+                1.0
+            }
         }
     }
     #[derive(Default)]

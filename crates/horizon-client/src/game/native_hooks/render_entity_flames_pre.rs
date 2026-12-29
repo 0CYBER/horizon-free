@@ -144,7 +144,10 @@ mod tests {
                 heard.lock().unwrap().hide = "minecraft:player";
                 let [other_mobs, own_hidden, other_item, preview_hidden] = drawn(game);
                 assert_eq!([other_mobs, own_hidden, other_item], [mobs, 0, item]);
-                assert!(preview_hidden > 0 && preview_hidden < preview, "the model stays");
+                assert!(
+                    preview_hidden > 0 && preview_hidden < preview,
+                    "the model stays"
+                );
                 assert_eq!(game.player.as_ref().unwrap().fire_ticks, 40);
 
                 heard.lock().unwrap().hide = "minecraft:item";

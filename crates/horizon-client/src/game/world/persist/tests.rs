@@ -1509,16 +1509,22 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
                     set(&mut chunk, stone, (5, 64, 5));
                     set(&mut chunk, stone, (5, 65, 5));
                     let mut extras = ChunkExtras::default();
+                    extras.block_entities.push(raw(
+                        "minecraft:comparator",
+                        (14, 64, 15),
+                        "OutputSignal",
+                        1,
+                    ));
+                    extras.block_entities.push(raw(
+                        "minecraft:comparator",
+                        (15, 64, 15),
+                        "OutputSignal",
+                        2,
+                    ));
+                    extras.block_entities.push(unknown((2, 60, 2), "kept"));
                     extras
                         .block_entities
-                        .push(raw("minecraft:comparator", (14, 64, 15), "OutputSignal", 1));
-                    extras
-                        .block_entities
-                        .push(raw("minecraft:comparator", (15, 64, 15), "OutputSignal", 2));
-                    extras
-                        .block_entities
-                        .push(unknown((2, 60, 2), "kept"));
-                    extras.block_entities.push(unknown((14, 66, 15), "piston replaced"));
+                        .push(unknown((14, 66, 15), "piston replaced"));
                     extras.block_entity_sources.push((
                         (15, 65, 15),
                         raw("minecraft:hopper", (15, 65, 15), "TransferCooldown", 30),
@@ -1533,9 +1539,12 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
                         set(&mut chunk, hopper, p);
                     }
                     let mut extras = ChunkExtras::default();
-                    extras
-                        .block_entities
-                        .push(raw("minecraft:comparator", (17, 64, 15), "OutputSignal", 4));
+                    extras.block_entities.push(raw(
+                        "minecraft:comparator",
+                        (17, 64, 15),
+                        "OutputSignal",
+                        4,
+                    ));
                     extras.block_entities.push(unknown((1, 62, 2), "kept"));
                     extras.block_entity_sources.push((
                         (17, 65, 15),
@@ -1564,9 +1573,12 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
                     set(&mut chunk, comparator, (16, 64, 16));
                     set(&mut chunk, hopper, (16, 65, 16));
                     let mut extras = ChunkExtras::default();
-                    extras
-                        .block_entities
-                        .push(raw("minecraft:comparator", (16, 64, 16), "OutputSignal", 6));
+                    extras.block_entities.push(raw(
+                        "minecraft:comparator",
+                        (16, 64, 16),
+                        "OutputSignal",
+                        6,
+                    ));
                     extras.block_entity_sources.push((
                         (16, 65, 16),
                         raw("minecraft:hopper", (16, 65, 16), "TransferCooldown", 34),
@@ -1627,10 +1639,8 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
                 .insert(BlockPos::new(x, y, z), output);
         }
         for (index, &(x, y, z)) in hopper_positions.iter().enumerate() {
-            game.hoppers.insert(
-                (x, y, z),
-                HopperState::with_cooldown(index as i32 * 5 + 1),
-            );
+            game.hoppers
+                .insert((x, y, z), HopperState::with_cooldown(index as i32 * 5 + 1));
         }
         let pistons = [
             ((16, 66, 15), Direction::East, 1),

@@ -1874,9 +1874,11 @@ impl Game<'_> {
     pub(in crate::game) fn region_game_test_passed(&self) -> bool {
         self.game_tests.ticker.is_empty()
             && self.game_tests.failed.is_empty()
-            && self.game_tests.runner.as_ref().is_some_and(|r| {
-                r.tracked.len() == 1 && r.tracked[0].done && !r.tracked[0].failed
-            })
+            && self
+                .game_tests
+                .runner
+                .as_ref()
+                .is_some_and(|r| r.tracked.len() == 1 && r.tracked[0].done && !r.tracked[0].failed)
     }
 
     /// Whether tests are still running or waiting to run.

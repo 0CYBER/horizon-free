@@ -418,7 +418,15 @@ fn only_the_highest_resource_and_replaced_tag_entries_are_admitted() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, None, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
+        check(
+            packs,
+            None,
+            Registries::default(),
+            &conditions,
+            &mod_data,
+            &none,
+            &mut Default::default(),
+        )
     };
     assert!(check(&[&low, &high]).is_ok());
     assert!(check(&[&high, &low]).is_err());
@@ -566,7 +574,15 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, None, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
+        check(
+            packs,
+            None,
+            Registries::default(),
+            &conditions,
+            &mod_data,
+            &none,
+            &mut Default::default(),
+        )
     };
     let user = || json!({"type":"minecraft:any_of","terms":"#minecraft:t"});
     let (tags, skipped) = check(&[&content]).unwrap();

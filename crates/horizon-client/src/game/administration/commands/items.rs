@@ -3951,7 +3951,8 @@ mod registered_slot_source_preservation_tests {
                 "summon minecraft:armor_stand {x} 101 0 {{NoGravity:1b,Tags:[\"limited\"]}}"
             )));
         }
-        let feet = r#"{type:"limit_slots",limit:1,slot_source:{type:"slot_range",slots:"armor.feet"}}"#;
+        let feet =
+            r#"{type:"limit_slots",limit:1,slot_source:{type:"slot_range",slots:"armor.feet"}}"#;
         assert!(game.run_command(&format!(
             "item fill entity @e[tag=limited] {feet} with minecraft:iron_boots"
         )));

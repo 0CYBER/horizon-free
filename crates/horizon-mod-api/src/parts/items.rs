@@ -888,20 +888,10 @@ pub mod tests {
         ) -> Result<u64, StorageError> {
             Ok(if resource.matches(&stick()) { 999 } else { 0 })
         }
-        fn space_for(
-            &self,
-            _: &mut dyn ServerHost,
-            _: &ItemResource,
-        ) -> Result<u64, StorageError> {
+        fn space_for(&self, _: &mut dyn ServerHost, _: &ItemResource) -> Result<u64, StorageError> {
             Ok(0)
         }
-        fn insert(
-            &self,
-            _: &mut dyn ServerHost,
-            _: &Transaction,
-            _: &ItemResource,
-            _: u64,
-        ) -> u64 {
+        fn insert(&self, _: &mut dyn ServerHost, _: &Transaction, _: &ItemResource, _: u64) -> u64 {
             0
         }
         fn extract(
@@ -974,10 +964,7 @@ pub mod tests {
     fn item_storage_wraps_item_items_slots_and_moves_by_kind() {
         start_item_test();
         let mut player = player_world(Some(stack("test:case", 1, 103)));
-        player
-            .level
-            .block_entity([0, 64, 0])
-            .with_items(3);
+        player.level.block_entity([0, 64, 0]).with_items(3);
         let host: &mut dyn ServerHost = &mut player;
         let storage = HAND.capability(host, &ITEM_STORAGE).unwrap();
         let diamond = ItemResource::of(&stack("minecraft:diamond", 1, 0));
@@ -1002,9 +989,7 @@ pub mod tests {
         let into = {
             let level = player.level.level();
             let host: &mut dyn ServerHost = &mut player;
-            level
-                .capability(host, &STORAGE, [0, 64, 0], None)
-                .unwrap()
+            level.capability(host, &STORAGE, [0, 64, 0], None).unwrap()
         };
         let host: &mut dyn ServerHost = &mut player;
         let from = HAND.capability(host, &ITEM_STORAGE).unwrap();

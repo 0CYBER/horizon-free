@@ -675,7 +675,10 @@ pub(super) fn item_view(
     defaults: &std::collections::HashMap<String, horizon_core::nbt::Compound>,
 ) -> ItemView {
     let prototype = defaults.get(&*s.item);
-    ItemView::of(s, prototype.map(|c| horizon_core::nbt::Tag::Compound(c.clone())))
+    ItemView::of(
+        s,
+        prototype.map(|c| horizon_core::nbt::Tag::Compound(c.clone())),
+    )
 }
 /// An item in a numbered slot, with the stack's custom data so
 /// `ItemPredicate`'s `custom_data` tests as it does on mob equipment.
@@ -749,7 +752,10 @@ fn worn_views(
 ) -> [Option<ItemView>; 7] {
     let mut views: [Option<ItemView>; 7] = Default::default();
     let worn = armor.iter().map(Option::as_ref);
-    for (view, stack) in views.iter_mut().zip([held, offhand].into_iter().chain(worn)) {
+    for (view, stack) in views
+        .iter_mut()
+        .zip([held, offhand].into_iter().chain(worn))
+    {
         let stack = stack.map_or_else(empty_item_view, |s| item_view(s, defaults));
         *view = Some(stack);
     }
@@ -3397,8 +3403,7 @@ impl Game<'_> {
                 tool: None,
                 block_pos: None,
             };
-            adv::conditions(&c["player"], &pctx, w)
-                && adv::recipe_crafted(c, &recipe, &used, w)
+            adv::conditions(&c["player"], &pctx, w) && adv::recipe_crafted(c, &recipe, &used, w)
         });
     }
     /// `LootTableTrigger`: a container's loot table unpacked for this player
@@ -4323,7 +4328,8 @@ mod tests {
         use super::super::minecarts::{CartKind, Minecart};
         super::super::native_entity_refs::tests::with_game(|game| {
             let at = Vec3::new(0.5, 64.0, 5.5);
-            game.carts.push(Minecart::new(32440, CartKind::Rideable, at));
+            game.carts
+                .push(Minecart::new(32440, CartKind::Rideable, at));
             game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
             let rides = |game: &Game<'_>, kind: &str| {
                 let player = game.player_entity_looking(true, true);

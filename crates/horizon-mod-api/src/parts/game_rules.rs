@@ -135,8 +135,8 @@ pub mod tests {
     pub(crate) fn game_rule_keys_validate_only_as_their_declared_kind() {
         use super::Registrar;
         use mod_vocab::__private::parts_installation::{
-            bool_game_rule_key, bool_game_rule_key_slot, int_game_rule_key,
-            int_game_rule_key_slot, validate_bool_game_rule_key, validate_int_game_rule_key,
+            bool_game_rule_key, bool_game_rule_key_slot, int_game_rule_key, int_game_rule_key_slot,
+            validate_bool_game_rule_key, validate_int_game_rule_key,
         };
         struct Rule(std::sync::Arc<std::sync::Mutex<Option<(u32, u32)>>>);
         #[mod_api::__subscriptions]

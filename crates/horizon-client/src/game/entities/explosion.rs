@@ -1455,9 +1455,10 @@ impl Game<'_> {
                 }
             }
         }
-        let recorded = self.player.as_ref().is_some_and(|p| {
-            super::combat::hit_recorded(p.events.get(events_before..), source_id)
-        });
+        let recorded = self
+            .player
+            .as_ref()
+            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), source_id));
         self.combat.finish_hit(damage_type, recorded);
         // The blast's `hurtServer` attempt reached `removeEntitiesOnShoulder`
         // (offset 48) before any refusal, peaceful scaling included.

@@ -219,7 +219,9 @@ impl Game<'_> {
             && transferred.is_none()
             && let Some(rest) = self.rest_of_general_tree(&tag)
         {
-            log::warn!("loading the saved {kind} in chunk {key:?} without those of it that are live");
+            log::warn!(
+                "loading the saved {kind} in chunk {key:?} without those of it that are live"
+            );
             for tree in rest {
                 self.spawn_loaded_entity_inner(key, tree, None, reason, disk_provenance);
             }

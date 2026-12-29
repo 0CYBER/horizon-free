@@ -196,11 +196,7 @@ impl Game<'_> {
             self.position_riders();
         }
         for stack in drops {
-            self.spawn_item_own(
-                stack,
-                [old.position.x, old.position.y, old.position.z],
-                10,
-            );
+            self.spawn_item_own(stack, [old.position.x, old.position.y, old.position.z], 10);
         }
         // `level.getPlayerByUUID(conversionStarter)`: the player who fed the
         // apple, if still in this level (the host or a server's guest).

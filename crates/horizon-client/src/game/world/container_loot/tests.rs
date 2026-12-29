@@ -617,7 +617,11 @@ fn containers_keep_their_items_and_the_loot_of_a_missing_table() {
         g.server_loot.set(Some(Arc::new(without)));
         let unpack = |g: &mut Game<'_>| {
             let (cart, boat) = (g.carts[0].id, g.boats[0].id);
-            for target in [LootTarget::Cart(cart), LootTarget::Boat(boat), LootTarget::Block(POS)] {
+            for target in [
+                LootTarget::Cart(cart),
+                LootTarget::Boat(boat),
+                LootTarget::Block(POS),
+            ] {
                 g.unpack_loot(target, None);
             }
             // The world's own access, as a comparator's.

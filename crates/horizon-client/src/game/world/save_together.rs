@@ -147,7 +147,8 @@ impl Game<'_> {
                 out.push(Holder { id, chunk, holds });
             }
         };
-        let middle = |(lo, hi): ([f64; 3], [f64; 3])| ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0);
+        let middle =
+            |(lo, hi): ([f64; 3], [f64; 3])| ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0);
         for d in &self.dropped {
             if d.stack.count > 0 && (d.pickup_delay != 32767 || d.age != 5999) {
                 add(d.id, d.position.x, d.position.z, true);
@@ -267,7 +268,11 @@ impl Game<'_> {
             done: Some(Box::new(move |result| drop(tell.send(result)))),
         };
         // Refused, nothing has changed: the next save finds the same.
-        if (self.save.save_together(job, self.regions.abandoned.as_deref())).is_ok() {
+        if (self
+            .save
+            .save_together(job, self.regions.abandoned.as_deref()))
+        .is_ok()
+        {
             let stored = &mut self.persist.stored_items;
             stored.entities.extend(now);
             stored.writing.push_back(done);

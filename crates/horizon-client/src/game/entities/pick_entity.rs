@@ -198,14 +198,19 @@ impl Game<'_> {
             .text_displays
             .iter()
             .filter_map(|(&id, d)| Some((u32::try_from(id).ok()?, d.vehicle?)));
-        let rows = self.resident_entities.general.rows.iter().filter_map(|row| {
-            let vehicle = row.mount?;
-            let removed = self
-                .persist
-                .removals
-                .contains(&crate::game::commands::Target::General(row.id));
-            (!removed).then_some((row.id, vehicle))
-        });
+        let rows = self
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let vehicle = row.mount?;
+                let removed = self
+                    .persist
+                    .removals
+                    .contains(&crate::game::commands::Target::General(row.id));
+                (!removed).then_some((row.id, vehicle))
+            });
         own.into_iter()
             .chain(seats)
             .chain(mobs)

@@ -86,7 +86,9 @@ fn publish_once<E>(
     match table.set(next) {
         Ok(()) => Ok(()),
         Err(next) => {
-            let published = table.get().expect("set fails only once a table is published");
+            let published = table
+                .get()
+                .expect("set fails only once a table is published");
             let missing = uncovered_ids(published, &next);
             if missing.is_empty() {
                 Ok(())
@@ -103,38 +105,40 @@ pub fn resolve_items<'a>(
     ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), Vec<crate::parts::ItemKeyError>> {
     let ids: Vec<&str> = ids.into_iter().collect();
-    let names = match crate::parts::requested_keys().items.complete(
-        ids.iter().copied(),
-        |mod_id, id| crate::parts::ItemKeyError {
-            mod_id,
-            id: id.to_owned(),
-        },
-    ) {
-        Ok(names) => names,
-        Err(errors) => {
-            // A repeat resolution checks the supplied ids against the
-            // published table: a shorter covered list is accepted even when
-            // it omits a mod-requested item, and a supplied id the first
-            // table does not cover is named instead of the omitted request.
-            let Some(published) = resolved_items().get() else {
-                return Err(errors);
-            };
-            let missing: Vec<crate::parts::ItemKeyError> = ids
-                .iter()
-                .copied()
-                .filter(|id| !published.slots.contains_key(*id))
-                .map(|id| crate::parts::ItemKeyError {
-                    mod_id: "horizon",
+    let names =
+        match crate::parts::requested_keys()
+            .items
+            .complete(ids.iter().copied(), |mod_id, id| {
+                crate::parts::ItemKeyError {
+                    mod_id,
                     id: id.to_owned(),
-                })
-                .collect();
-            return if missing.is_empty() {
-                Ok(())
-            } else {
-                Err(missing)
-            };
-        }
-    };
+                }
+            }) {
+            Ok(names) => names,
+            Err(errors) => {
+                // A repeat resolution checks the supplied ids against the
+                // published table: a shorter covered list is accepted even when
+                // it omits a mod-requested item, and a supplied id the first
+                // table does not cover is named instead of the omitted request.
+                let Some(published) = resolved_items().get() else {
+                    return Err(errors);
+                };
+                let missing: Vec<crate::parts::ItemKeyError> = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !published.slots.contains_key(*id))
+                    .map(|id| crate::parts::ItemKeyError {
+                        mod_id: "horizon",
+                        id: id.to_owned(),
+                    })
+                    .collect();
+                return if missing.is_empty() {
+                    Ok(())
+                } else {
+                    Err(missing)
+                };
+            }
+        };
     publish_once(resolved_items(), names, |id| crate::parts::ItemKeyError {
         mod_id: "horizon",
         id: id.to_owned(),
@@ -901,10 +905,8 @@ impl crate::BoolGameRuleKey {
             slot,
         )
         .unwrap_or_else(|| {
-            crate::parts::requested_keys().is_game_rule(
-                slot,
-                horizon_mod_runtime::registry_keys::GameRuleKind::Bool,
-            )
+            crate::parts::requested_keys()
+                .is_game_rule(slot, horizon_mod_runtime::registry_keys::GameRuleKind::Bool)
         });
         known.then_some(Self(slot)).ok_or("unknown bool rule slot")
     }
@@ -920,10 +922,8 @@ impl crate::IntGameRuleKey {
             slot,
         )
         .unwrap_or_else(|| {
-            crate::parts::requested_keys().is_game_rule(
-                slot,
-                horizon_mod_runtime::registry_keys::GameRuleKind::Int,
-            )
+            crate::parts::requested_keys()
+                .is_game_rule(slot, horizon_mod_runtime::registry_keys::GameRuleKind::Int)
         });
         known.then_some(Self(slot)).ok_or("unknown int rule slot")
     }
@@ -952,14 +952,8 @@ pub fn game_event_key(id: &str) -> Option<crate::GameEventKey> {
 }
 /// Read an installed slot without trusting a retained mod key.
 pub fn game_event_key_id(key: crate::GameEventKey) -> Option<String> {
-    crate::parts::registration_name(crate::parts::RegistrationKeyKind::GameEvent, key.0).or_else(
-        || {
-            resolved_game_events()
-                .get()?
-                .id(key.0)
-                .map(str::to_owned)
-        },
-    )
+    crate::parts::registration_name(crate::parts::RegistrationKeyKind::GameEvent, key.0)
+        .or_else(|| resolved_game_events().get()?.id(key.0).map(str::to_owned))
 }
 impl crate::GameEventKey {
     #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -1007,9 +1001,8 @@ mod tests {
         let int_slot = requests
             .request_game_rule("example", "example:cap", GameRuleKind::Int)
             .unwrap();
-        let previous = crate::parts::REGISTERING_KEYS.with(|keys| {
-            keys.replace(Some(std::rc::Rc::new(std::cell::RefCell::new(requests))))
-        });
+        let previous = crate::parts::REGISTERING_KEYS
+            .with(|keys| keys.replace(Some(std::rc::Rc::new(std::cell::RefCell::new(requests)))));
         let decoded_bool =
             crate::wire::Reader::decode::<crate::BoolGameRuleKey>(&bool_slot.to_le_bytes());
         let cross_bool =
@@ -1137,12 +1130,10 @@ mod tests {
         crate::testing::with_parts_scope(|| {
             let mut requests = horizon_mod_runtime::registry_keys::Requests::default();
             requests.items.request("fixture", "fixture:beta").unwrap();
-            crate::parts::install_input(
-                crate::__private::parts_installation::InstalledInput {
-                    registry_keys: requests,
-                    ..Default::default()
-                },
-            );
+            crate::parts::install_input(crate::__private::parts_installation::InstalledInput {
+                registry_keys: requests,
+                ..Default::default()
+            });
             resolve_items(["fixture:alpha", "fixture:beta"]).unwrap();
             let alpha = item_key("fixture:alpha").unwrap();
             let beta = item_key("fixture:beta").unwrap();
@@ -1173,11 +1164,11 @@ mod tests {
             })
             .unwrap();
             assert_eq!(block_keys(), [alpha, beta]);
-            let errors = resolve_block_keys(
-                ["fixture:alpha", "fixture:beta", "fixture:gamma"],
-                |_| Err("must not prepare".to_owned()),
-            )
-            .unwrap_err();
+            let errors =
+                resolve_block_keys(["fixture:alpha", "fixture:beta", "fixture:gamma"], |_| {
+                    Err("must not prepare".to_owned())
+                })
+                .unwrap_err();
             assert_eq!(
                 errors,
                 ["block registry already resolved without fixture:gamma"]
@@ -1197,9 +1188,8 @@ mod tests {
             // A shorter second list keeps every key.
             resolve_entity_types(["fixture:alpha"]).unwrap();
             assert_eq!(entity_type_keys(), keys);
-            let errors =
-                resolve_entity_types(["fixture:alpha", "fixture:beta", "fixture:gamma"])
-                    .unwrap_err();
+            let errors = resolve_entity_types(["fixture:alpha", "fixture:beta", "fixture:gamma"])
+                .unwrap_err();
             assert_eq!(
                 errors,
                 ["entity type registry already resolved without fixture:gamma"]
@@ -1228,8 +1218,7 @@ mod tests {
             assert!(fluid_key("fixture:gamma").is_none());
             // A world-fluid mapping the first table would drop is named too.
             let errors =
-                resolve_fluids(&["fixture:alpha", "fixture:beta"], &["fixture:beta"])
-                    .unwrap_err();
+                resolve_fluids(&["fixture:alpha", "fixture:beta"], &["fixture:beta"]).unwrap_err();
             assert_eq!(errors.len(), 1);
             assert_eq!(errors[0].id, "fixture:beta");
             assert_eq!(fluid_key("fixture:beta"), Some(beta));
@@ -1276,9 +1265,8 @@ mod tests {
             assert_eq!(effect_index(alpha), Some(0));
             assert_eq!(effect_id(alpha), Some("fixture:alpha"));
             assert_eq!(effect_id(EffectKey(u32::MAX)), None);
-            let errors =
-                resolve_effects(["fixture:alpha", "fixture:beta", "fixture:gamma"], index)
-                    .unwrap_err();
+            let errors = resolve_effects(["fixture:alpha", "fixture:beta", "fixture:gamma"], index)
+                .unwrap_err();
             assert_eq!(
                 errors,
                 ["effect registry already resolved without fixture:gamma"]
@@ -1310,9 +1298,8 @@ mod tests {
             let beta = game_event_key("fixture:beta").unwrap();
             resolve_game_events(["fixture:beta", "fixture:alpha"]).unwrap();
             assert_eq!(game_event_key("fixture:alpha"), Some(alpha));
-            let errors =
-                resolve_game_events(["fixture:alpha", "fixture:beta", "fixture:gamma"])
-                    .unwrap_err();
+            let errors = resolve_game_events(["fixture:alpha", "fixture:beta", "fixture:gamma"])
+                .unwrap_err();
             assert_eq!(
                 errors,
                 ["game event registry already resolved without fixture:gamma"]
@@ -1358,16 +1345,15 @@ mod tests {
             .unwrap();
         // An invalid id in the middle refuses the whole list: none of its new
         // ids gains a live slot and the listed order is unchanged.
-        let errors = resolve_enchantments([
-            "fixture:ench_gamma",
-            "Not Valid!",
-            "fixture:ench_delta",
-        ])
-        .unwrap_err();
+        let errors =
+            resolve_enchantments(["fixture:ench_gamma", "Not Valid!", "fixture:ench_delta"])
+                .unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(enchantment_keys(), before);
         {
-            let table = ENCHANTMENTS.read().unwrap_or_else(|error| error.into_inner());
+            let table = ENCHANTMENTS
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
             let names = table.as_ref().expect("enchantments are resolved");
             assert!(!names.slots.contains_key("fixture:ench_gamma"));
             let gamma = crate::Identifier::parse("fixture:ench_gamma").unwrap();
@@ -1392,5 +1378,4 @@ mod tests {
         );
         assert_eq!(EnchantmentKey::from_slot(alpha.0), Ok(alpha));
     }
-
 }

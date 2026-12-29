@@ -11,7 +11,10 @@ fn test_layout(width_cols: usize, search_y: f32) -> Layout {
     Layout::for_test(width_cols, search_y)
 }
 
-#[expect(clippy::too_many_arguments, reason = "test helper mirrors the Shown fields")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test helper mirrors the Shown fields"
+)]
 fn shown(
     layout: BrowserLayout,
     width: usize,
@@ -42,10 +45,7 @@ fn shown(
                 chance: None,
             })
             .collect(),
-        fluid_inputs: fluid_inputs
-            .iter()
-            .map(|well| well.stack.clone())
-            .collect(),
+        fluid_inputs: fluid_inputs.iter().map(|well| well.stack.clone()).collect(),
         fluid_outputs: fluid_outputs
             .iter()
             .map(|well| well.stack.clone())
@@ -972,7 +972,10 @@ fn fluid_well_clicks_use_appended_slot_indices() {
     }
     for right in [false, true] {
         assert_eq!(
-            recipe_hover_click(hover_mid(&pages, &layout, wells.fluid_input_pos(0), top), right),
+            recipe_hover_click(
+                hover_mid(&pages, &layout, wells.fluid_input_pos(0), top),
+                right
+            ),
             Some(BrowserEvent::SlotClicked {
                 recipe: 0,
                 slot: 2,
@@ -1644,10 +1647,7 @@ fn tooltip_lines_are_capped_by_count_and_encoded_bytes() {
     let mut recipe = dummy_view(0);
     recipe.extra_inputs = vec![recipe_well("s", "").with_tooltip(many_lines)];
     let page = RecipePage::new("T", Vec::new(), 0, vec![recipe]).unwrap();
-    assert_eq!(
-        page.recipes[0].extra_inputs[0].tooltip.len(),
-        TOOLTIP_LINES
-    );
+    assert_eq!(page.recipes[0].extra_inputs[0].tooltip.len(), TOOLTIP_LINES);
 
     let line = "a".repeat(1024);
     let big_lines: Vec<_> = (0..10)
@@ -1721,10 +1721,7 @@ fn page_stack_budget_keeps_first_stacks_and_drops_last_recipes_alternatives() {
     ];
     r0.results[0].stacks = vec![s.clone(), s.clone()];
     let mut r1 = dummy_view(1);
-    r1.slots = vec![
-        vec![s.clone(), s.clone()],
-        vec![s.clone(), s.clone()],
-    ];
+    r1.slots = vec![vec![s.clone(), s.clone()], vec![s.clone(), s.clone()]];
     r1.results[0].stacks = vec![s.clone(), s.clone()];
     let mut recipes = vec![r0, r1];
     let mut tabs = Vec::new();

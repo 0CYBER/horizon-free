@@ -2524,8 +2524,8 @@ impl Game<'_> {
             e.vertical_collision = d.vertical_collision;
             e.horizontal_collision = d.horizontal_collision;
             // Entity.DATA_SHARED_FLAGS_ID: on fire 1, glowing 0x40 (the Glowing tag).
-            let flags = i8::from(d.fire_ticks > 0)
-                | i8::from(self.tracked_entity_glowing(d.id)) << 6;
+            let flags =
+                i8::from(d.fire_ticks > 0) | i8::from(self.tracked_entity_glowing(d.id)) << 6;
             if flags != 0 {
                 e.meta.push((0, serializer::BYTE, Value::Byte(flags)));
             }
