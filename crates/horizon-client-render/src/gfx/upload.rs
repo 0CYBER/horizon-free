@@ -720,6 +720,57 @@ mod tests {
         );
     }
 
+    /// Reusing the same upload allocation for a different subrange must
+    /// preserve the bytes outside that range across GPU submissions.
+    #[test]
+    fn remapped_upload_writes_only_the_requested_range() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = device() else {
+            return;
+        };
+        let upload = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 32,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 32,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        upload
+            .slice(..)
+            .get_mapped_range_mut()
+            .unwrap()
+            .slice(..)
+            .fill(7);
+        upload.unmap();
+        let mut expected = [7u8; 32];
+        for (start, value) in [(16, 11), (8, 23), (16, 42)] {
+            let range = upload.slice(start..start + 8);
+            range.map_async(wgpu::MapMode::Write, |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            range.get_mapped_range_mut().unwrap().slice(..).fill(value);
+            upload.unmap();
+            expected[start as usize..][..8].fill(value);
+
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_buffer_to_buffer(&upload, 0, &readback, 0, 32);
+            queue.submit([encoder.finish()]);
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_eq!(
+                *readback.slice(..).get_mapped_range().unwrap(),
+                expected[..]
+            );
+            readback.unmap();
+        }
+    }
+
     #[test]
     fn belt_buffer_writes_land_in_order_at_their_offsets() {
         let _gpu = crate::gfx::test_gpu::lock();

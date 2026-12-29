@@ -36,6 +36,17 @@ const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 1;
 const CONTEXT_RELEASE_BEHAVIOR_ARB: c_int = 0x2097;
 const CONTEXT_RELEASE_BEHAVIOR_NONE_ARB: c_int = 0;
 
+/// A coherent, persistently mapped upload buffer. The GL allocation owns
+/// the pointer until deletion. Only a HAL map grants access to the bytes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PersistentUpload(pub(super) ptr::NonNull<u8>);
+
+// SAFETY: the address is independent of the thread holding the WGL context.
+// The HAL mapping contract orders CPU writes after the previous submission
+// has completed and forbids concurrent use of the mapped range.
+unsafe impl Send for PersistentUpload {}
+unsafe impl Sync for PersistentUpload {}
+
 /// A wrapper around a `[`glow::Context`]` and the required WGL context that uses locking to
 /// guarantee exclusive access when shared with multiple threads.
 pub struct AdapterContext {

@@ -590,6 +590,8 @@ impl super::Device {
 
         super::Buffer {
             raw: Some(glow::NativeBuffer(name)),
+            #[cfg(all(windows, not(webgl), not(windows_angle)))]
+            persistent_upload: None,
             target,
             map_flags,
             map_state: Arc::new(Mutex::new(super::BufferMapState {
@@ -994,6 +996,8 @@ impl crate::Device for super::Device {
             return Ok((
                 super::Buffer {
                     raw: None,
+                    #[cfg(all(windows, not(webgl), not(windows_angle)))]
+                    persistent_upload: None,
                     target,
                     map_flags: 0,
                     map_state: Arc::new(Mutex::new(super::BufferMapState {
@@ -1015,12 +1019,21 @@ impl crate::Device for super::Device {
             glow::ARRAY_BUFFER
         };
 
+        // The staging belt remaps whole chunks on every completed submission.
+        // Only use a permanent mapping for write-only copy sources with real
+        // fences. The emulated path above handles drivers without buffer storage.
+        #[cfg(all(windows, not(webgl), not(windows_angle)))]
+        let keep_mapped = desc.usage == (wgt::BufferUses::MAP_WRITE | wgt::BufferUses::COPY_SRC)
+            && desc.size > 0
+            && self.shared.options.fence_behavior.is_normal();
         let is_host_visible = desc
             .usage
             .intersects(wgt::BufferUses::MAP_READ | wgt::BufferUses::MAP_WRITE);
         let is_coherent = desc
             .memory_flags
             .contains(crate::MemoryFlags::PREFER_COHERENT);
+        #[cfg(all(windows, not(webgl), not(windows_angle)))]
+        let is_coherent = is_coherent || keep_mapped;
 
         let mut map_flags = 0;
         if desc.usage.contains(wgt::BufferUses::MAP_READ) {
@@ -1070,6 +1083,15 @@ impl crate::Device for super::Device {
             unsafe { gl.buffer_data_size(target, raw_size, usage) };
         }
 
+        #[cfg(all(windows, not(webgl), not(windows_angle)))]
+        let persistent_upload = if keep_mapped {
+            // SAFETY: this new, bound buffer has immutable storage with
+            // MAP_WRITE | MAP_PERSISTENT | MAP_COHERENT. Deletion unmaps it.
+            let ptr = unsafe { gl.map_buffer_range(target, 0, raw_size, map_flags) };
+            ptr::NonNull::new(ptr).map(super::wgl::PersistentUpload)
+        } else {
+            None
+        };
         unsafe { gl.bind_buffer(target, None) };
 
         if !is_coherent && desc.usage.contains(wgt::BufferUses::MAP_WRITE) {
@@ -1100,6 +1122,8 @@ impl crate::Device for super::Device {
         Ok((
             super::Buffer {
                 raw,
+                #[cfg(all(windows, not(webgl), not(windows_angle)))]
+                persistent_upload,
                 target,
                 map_flags,
                 map_state: Arc::new(Mutex::new(super::BufferMapState {
@@ -1137,6 +1161,15 @@ impl crate::Device for super::Device {
         buffer: &super::Buffer,
         range: crate::MemoryRange,
     ) -> Result<crate::BufferMapping, crate::DeviceError> {
+        #[cfg(all(windows, not(webgl), not(windows_angle)))]
+        if let Some(upload) = buffer.persistent_upload {
+            // SAFETY: the caller supplies a range in this live allocation
+            // and has waited for any conflicting GPU use to finish.
+            return Ok(crate::BufferMapping {
+                ptr: unsafe { upload.0.add(range.start as usize) },
+                is_coherent: true,
+            });
+        }
         let is_coherent = buffer.map_flags & glow::MAP_COHERENT_BIT != 0;
         let ptr = match buffer.raw {
             None => {
@@ -1189,6 +1222,10 @@ impl crate::Device for super::Device {
         })
     }
     unsafe fn unmap_buffer(&self, buffer: &super::Buffer) {
+        #[cfg(all(windows, not(webgl), not(windows_angle)))]
+        if buffer.persistent_upload.is_some() {
+            return;
+        }
         let gl = &self.shared.context.lock();
         let mut map_state = buffer.map_state.lock();
         if core::mem::replace(&mut map_state.mapped, false) {
