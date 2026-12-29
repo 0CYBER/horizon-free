@@ -17,7 +17,7 @@
 set -euo pipefail
 kc=${MACOS_SIGN_KEYCHAIN:-$HOME/Library/Keychains/horizon-signing.keychain-db}
 profile=${MACOS_NOTARY_PROFILE:-horizon-notary}
-identity=${MACOS_SIGN_IDENTITY:-Developer ID Application: Ludovic Marie (YYJU63HSD4)}
+identity=${MACOS_SIGN_IDENTITY:-}
 # The 1Password CLI, signed in as the fleet's agents (`op` elsewhere), and the items it reads.
 op=${OP:-$HOME/fleet/op}
 [[ -x "$op" ]] || op=op
@@ -37,6 +37,7 @@ password() {
 
 case "${1:-}" in
   unlock)
+    : "${identity:?set MACOS_SIGN_IDENTITY to the Developer ID Application identity}"
     security unlock-keychain -p "$(password)" "$kc"
     security find-identity -v -p codesigning "$kc" | grep -F "\"$identity\"" > /dev/null ||
       { echo "::error::$kc has no valid \"$identity\" (packaging/macos/keychain.sh import)"; exit 1; }
@@ -58,6 +59,7 @@ case "${1:-}" in
     echo "Created $kc"
     ;;
   import)
+    : "${identity:?set MACOS_SIGN_IDENTITY to the Developer ID Application identity}"
     p12=${2:?usage: keychain.sh import IDENTITY.p12}
     pass=$(password)
     security unlock-keychain -p "$pass" "$kc"

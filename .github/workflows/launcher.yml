@@ -222,7 +222,7 @@ jobs:
             rustflags: -C target-feature=+crt-static
     runs-on: >-
       ${{ matrix.mac && (needs.decide.outputs.main == 'true' && needs.decide.outputs.hosted_macos != 'true'
-          && (vars.MAC_RUNNER || 'ludovics-mac-mini')
+          && (vars.MAC_RUNNER || 'horizon-release')
           || needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || 'macos-15')
           || matrix.os }}
     # Notarizing the app and then the .dmg can take a few minutes each. The Mac mini's builds (main) may first wait

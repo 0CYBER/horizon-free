@@ -360,6 +360,12 @@ class BranchBuilds(unittest.TestCase):
                         else:
                             self.assert_safe(jobs)
 
+    def test_manual_signing_without_a_runner_override_uses_the_release_label(self):
+        inputs = {"dry_run": False, "force": True, "hosted_macos": False}
+        _, jobs = run("workflow_dispatch", "refs/heads/main", inputs, {**VARS, "MAC_RUNNER": ""})
+        macs = [job["runs_on"] for job in jobs if job["job"].startswith("build macos")]
+        self.assertEqual(macs, ["horizon-release", "horizon-release"])
+
     def test_main_keeps_its_runner_signing_cache_and_release(self):
         for event, inputs in self.MAIN_RELEASES:
             with self.subTest(event=event):

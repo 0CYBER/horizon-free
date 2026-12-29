@@ -1,7 +1,6 @@
 # Operations: running Horizon by hand
 
-How the Horizon Team and the council keep Horizon working when no AI agent is running and the maintainer's machines
-are off. Each section says what normally happens by itself, who can do it by hand, and what to do when it breaks.
+How the Horizon Team and the council keep Horizon working when agents and self-hosted runners are offline. Each section says what normally happens by itself, who can do it by hand, and what to do when it breaks.
 How decisions are made is in [GOVERNANCE.md](../GOVERNANCE.md); how a change reaches players is in
 [release-flow.md](release-flow.md). This page only says how to operate them.
 
@@ -13,10 +12,12 @@ How decisions are made is in [GOVERNANCE.md](../GOVERNANCE.md); how a change rea
 | **Trusted reviewers** (`.github/trusted-reviewers.txt`) | `/nightly`, `/close`, `/reopen`, `/label`, `/unlabel`, `/unclaim` by comment ([release-flow.md](release-flow.md#trusted-reviewers)) |
 | **Merge reviewers** (`.github/merge-reviewers.txt`) | `/merge` by comment on someone else's pull request, inside the folders and until the day their line names ([release-flow.md](release-flow.md#merge-reviewers)) |
 | **Council** (🏛️ Council on Discord) | Decide by poll (`/vote`, `/poll start`); emergency actions (GOVERNANCE.md 4.6) |
-| **Organisation owners** (Ludovic and rdbtCVS since 2026-11-11, council poll P28) | Repository variables and secrets (`SELF_HOSTED_CI`, `RELEASES_PAUSED`), branch protection, adding people to GitHub teams, merging past a missing review, the security advisories |
+| **Organisation owners** | Repository variables and secrets (`SELF_HOSTED_CI`, `RELEASES_PAUSED`), branch protection, adding people to GitHub teams, merging past a missing review, the security advisories |
 | **Code owners** (`.github/CODEOWNERS`: the team `horizon-rust/council`, P35) | Approve pull requests that touch `.github/`, `tools/ci/`, the release, signing and update code; share `bypass_pull_request_allowances` for consistency across council members (#24117) |
 
-The organisation has two owners since the council's poll P28, so the last two rows no longer wait for one person.
+All current council members are organisation owners. For shared project accounts the council approved
+admin access for every member (P53 and P58, [decisions D27 and D32](https://mcp.playhorizon.dev/decisions.json)).
+Check the service's own access list before relying on a particular member to act.
 
 ## Merging a pull request
 
@@ -37,10 +38,7 @@ single-player paths, a LAN guest, a screenshot for anything visible. The list is
 A pull request that touches a CODEOWNERS path needs a code owner's approving review: GitHub keeps its merge button
 locked until then. Leave it open and say in the thread that it waits for a code owner.
 
-Pull requests opened by the maintainer's agents (author `ludovic111`, body starting "Opened by Ludovic's AI agent"
-or ending with a "🤖 Agent:" line)
-are ordinary pull requests: review and merge them like any other, or close them if they went stale. Closing keeps
-the branch.
+Review agent-authored pull requests like any other. Close stale ones without deleting the branch.
 
 ## Releases
 
@@ -49,8 +47,8 @@ Everything below runs by itself on GitHub; you only step in when something is wr
 - **The Nightly** is the only build players get. The train (`release.yml`, every 10 minutes) starts one after 5
   player-facing merges, or when the oldest has waited 6 hours, or at once for a pull request labelled
   `release-now`. Only a commit where both `checks` and [hosted parity's full run](ci-runners.md#the-nightlys-gate) passed ships. Its build also builds and
-  publishes the mod SDK of that commit ([release-flow](release-flow.md#mod-sdk)). Who may add `release-now` is the
-  council's choice; until it decides, leave the label to the maintainer.
+  publishes the mod SDK of that commit ([release-flow](release-flow.md#mod-sdk)). Any Horizon Team member may add `release-now`
+  for an urgent fix (P33, [decision D6](https://mcp.playhorizon.dev/decisions.json)).
 - **Stopping Nightlies:** open an issue about the problem and label it `release-blocker`. Nothing is published
   while it is open, forced builds included. Close it when the fix is on main.
 - **Rolling back:** revert the pull request and merge the revert. Players can pick an earlier build on the
@@ -64,7 +62,7 @@ described below; no Nightly waits for it.
 
 ## Self-hosted runners are offline
 
-Some jobs run only on the maintainer's machines, because they need his own copy of Minecraft or a Mac
+Some jobs require a dedicated runner with Minecraft files or a signing Mac
 ([ci-runners.md](ci-runners.md)). When those machines are off, those jobs wait up to a day and then fail. The
 **runner watch** opens one issue, "CI: self-hosted runners are not taking jobs", within about 2 hours, listing what
 is waiting, and closes it once the runners are back.
@@ -75,7 +73,7 @@ is waiting, and closes it once the runners are back.
 | `horizon-checks` | `verify` of pull requests ending in 0, approved forks' included | Same switch (`off` or `light`), then re-run the waiting checks. Forks' pull requests see no repository variable, so they wait for these runners |
 | `horizon-game` | A deliberately requested parity job (a `run-parity` label) or a hand-started nightly/JFR run | No current repository runner advertises this label, and automatic pull-request parity no longer queues for one (`SELF_HOSTED_PARITY` unset, #21695). It isn't required: merge on `verify`, label pull requests that touch gameplay `needs-proof`, and cancel a labelled run still waiting. Once a `horizon-game` runner is registered, set `SELF_HOSTED_PARITY=true` to restore automatic pull-request parity |
 | `horizon-parity-main` | parity-main's nightly run on main; no Nightly waits for it | Check the `z2-parity-main` service on z2-mini. Do not route pull requests or fork jobs to this label |
-| `horizon-release` | The launcher's macOS release builds | Nothing can be done on GitHub. No launcher release until a Mac is back (the game's macOS builds run on GitHub's `macos-15`) |
+| `horizon-release` | Manual launcher builds that request the signing Mac | Use the default hosted macOS build unless Developer ID signing is required |
 
 What keeps working without them: `verify` and merging, triage and labels (once `SELF_HOSTED_CI=off`), Kira, the
 website, the mods registry and its checks, the official server.
@@ -105,7 +103,7 @@ is out, so label that pull request `release-now` (or ask the council to) once it
 
 ## The mods registry (horizon-rust/horizon-mods)
 
-- **Submissions from the website** arrive as pull requests authored by `ludovic111` (the registry's account). A
+- **Submissions from the website** arrive as pull requests from the [registry service](../crates/horizon-mod-registry/README.md). A
   Team member reviews the mod (what it does, its licence, no sign-in or token handling, no Mojang files; see
   `MOD-POLICY.md` there), approves, and squash-merges once `check` passed. Publishing to the registry is hourly
   (`publish.yml`).

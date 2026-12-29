@@ -1,5 +1,5 @@
 {
-  "$comment": "How the host (ludothinkpad, ludovic111/LifeOS nixos/ludothinkpad/horizon.nix) deploys this service: it rebuilds when main changes a path in watchPatterns, then checks healthcheckPath.",
+  "$comment": "watchPatterns lists build inputs. Check healthcheckPath after deploying.",
   "watchPatterns": [
     "/crates/horizon-telemetry/**",
     "/crates/horizon-addresses/**",

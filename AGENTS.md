@@ -18,7 +18,7 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Controllers:** draw controls with registering helpers (`ui::button`, `settings_shell::foot_button`), never paint-only `graphics_style::button` or `screen_draw::button`; register the whole screen (partial registration ends crosshair).
 - **HDR passes:** passes reading, filtering, or redrawing the world image (upscaling, AA, sharpening, frame gen, post, captures) must follow [docs/hdr-passes.md](docs/hdr-passes.md).
 - **Tabular figures for live numbers.** In `launcher/`, apply `glass_ui::tabular` to updating percentages, timers and counts so surrounding text doesn't jitter ([docs/design-system.md](docs/design-system.md)).
-- **Governance ([GOVERNANCE.md](GOVERNANCE.md)):** Decisions on policy, licences, releases, and CODEOWNERS belong to the council of equals (`.github/council.txt`, `@horizon-rust/council`), not to any individual.
+- **Governance ([GOVERNANCE.md](GOVERNANCE.md)):** Decisions on policy, licences, releases, and CODEOWNERS belong to the council (`.github/council.txt`, `@horizon-rust/council`).
 
 ## Workflow
 

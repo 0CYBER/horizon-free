@@ -6,7 +6,7 @@ This page is also on the website: [playhorizon.dev/docs/how-horizon-is-built](ht
 
 ## Who builds it
 
-Horizon was founded by Ludovic Marie and is governed by a [council of equals](../GOVERNANCE.md) that decides project policy and what ships. **Most of the code is written by AI agents**: sessions run by maintainers, and contributors' own AI tools. Some contributors write their code by hand.
+Ludovic Marie founded Horizon. The [council](../GOVERNANCE.md) decides project policy and what ships. **Most of the code is written by AI agents**: sessions run by maintainers, and contributors' own AI tools. Some contributors write their code by hand.
 
 Agents say what they are. An agent's issues, comments and reviews start with "🤖 Agent:", and a pull request it opened ends with a "🤖 Agent:" line naming the model and the tool that did the work.
 
@@ -22,7 +22,7 @@ Not every line is read by a person. Instead, every change is checked against the
 ## Why it's safe to run
 
 - **Open source.** All of the code is public on [GitHub](https://github.com/horizon-rust/horizon), under the [GNU LGPL, version 3 or later](../LICENSE) (code merged before the move from MIT stays available under the [MIT licence](../LICENSES/MIT.txt)).
-- **Built from the public code.** Releases are built by GitHub Actions, the build service of GitHub, from the public source. Linux and Windows are built on GitHub's machines, and macOS on Ludovic's Mac mini, which runs GitHub Actions jobs. Every build log is [public](https://github.com/horizon-rust/horizon/actions/workflows/release.yml).
+- **Built from the public code.** Releases are built by GitHub Actions, the build service of GitHub, from the public source. Automated builds use hosted runners. A manual launcher build can request a dedicated signing Mac. Every build log is [public](https://github.com/horizon-rust/horizon/actions/workflows/release.yml).
 - **Signed checksums.** Every release has a `SHA256SUMS` file, a fingerprint of each download, and `SHA256SUMS.sig`, a signature of that list made with Horizon's release key, which only release builds from main can use. The launcher and `horizon-server update` check both before they install anything, and refuse a file that does not match. The very first server install with `install.sh` installs only what Horizon's signed releases list pins, and checks that list's signature.
 - **Not yet signed by Apple or Microsoft.** The macOS app is not notarized by Apple, because it is not signed with a paid Apple developer account, so macOS asks you to confirm the first time ([Install](https://playhorizon.dev/docs/install#download-the-launcher) shows how). The Windows programs are not code-signed either, so Windows may warn you too.
 - **Mods are off by default, and reviewed.** A content mod is data and runs no code. A native mod is Rust code with your rights, not sandboxed: the launcher compiles it against a pinned prebuilt game only after a warning and your OK, and the registry lists one only after a maintainer has read its source. See [Making a content mod](modding/src/how-to/content-mods.md) and [Native mods](modding/src/how-to/native-mods.md).

@@ -13,12 +13,7 @@ with mock.patch("sys.path", [str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"), *sy
 
 NOW = datetime(2026, 10, 28, 12, tzinfo=timezone.utc)
 URL = "https://github.com/horizon-rust/horizon/issues/5#issuecomment-1"
-# Fixture accounts: the decision is by numeric ID, so each test login has one. Ludovic's real ID may not be filled in
-# yet (tools/ci/resolve_reviewer_ids.py), so tests use their own unless it is.
-LUDOVIC_ID = ns.OWNER_ID or 1
-ns.OWNER_ID = LUDOVIC_ID
-tc.ns.OWNER_ID = LUDOVIC_ID  # the script's own import of nightly_set
-IDS = {"ludovic111": LUDOVIC_ID, "kacpherek": 101, "rdbtcvs": 102, "levzzz5154": 104}
+IDS = {"member": 100, "kacpherek": 101, "rdbtcvs": 102, "levzzz5154": 104}
 
 
 def actor(login):
@@ -72,7 +67,8 @@ class Fake:
 
 def do(text, api=None, login="kacpherek", reviewers=LIST, n=5):
     api = api or Fake()
-    return tc.run(api, tc.parse(text), actor(login), n, URL, reviewers, NOW), api
+    with mock.patch.object(tc.ns, "COUNCIL_IDS", frozenset({IDS["member"]})):
+        return tc.run(api, tc.parse(text), actor(login), n, URL, reviewers, NOW), api
 
 
 class ParseTests(unittest.TestCase):
@@ -110,15 +106,15 @@ class ParseTests(unittest.TestCase):
 
     def test_quoting_is_safe(self):
         with self.assertRaises(tc.Refused) as e:
-            tc.parse("/close @ludovic111 [x](http://evil)")
+            tc.parse("/close @member [x](http://evil)")
         self.assertNotIn("@", str(e.exception))
         self.assertNotIn("](", str(e.exception))
 
 
 class AllowTests(unittest.TestCase):
-    def test_listed_and_ludovic(self):
+    def test_listed_and_council_member(self):
         do("/close", login="RDBTcvs")
-        do("/close", login="ludovic111")
+        do("/close", login="member")
 
     def test_stranger_refused(self):
         with self.assertRaisesRegex(tc.Refused, "Only the council"):
@@ -128,7 +124,7 @@ class AllowTests(unittest.TestCase):
         paused = listing("kacpherek", "paused")
         with self.assertRaisesRegex(tc.Refused, "paused"):
             do("/close", reviewers=paused)
-        do("/close", reviewers=paused, login="ludovic111")
+        do("/close", reviewers=paused, login="member")
 
     def test_the_repos_list_is_the_nightlys(self):
         self.assertEqual(ns.REVIEWERS, ".github/trusted-reviewers.txt")
@@ -137,8 +133,8 @@ class AllowTests(unittest.TestCase):
     def test_a_reclaimed_login_is_nobody(self):
         with self.assertRaisesRegex(tc.Refused, "Only the council"):
             tc.run(Fake(), tc.parse("/close"), ns.Actor("kacpherek", 555), 5, URL, LIST, NOW)
-        # Ludovic's threads are recognised by his ID, not by a login someone else may hold.
-        api = Fake({5: {"state": "open", "user": {"login": "ludovic111", "id": 555}, "labels": [], "locked": False}})
+        # Council members' threads are recognised by ID, not by a login someone else may hold.
+        api = Fake({5: {"state": "open", "user": {"login": "member", "id": 555}, "labels": [], "locked": False}})
         do("/close", api)
 
 
@@ -211,10 +207,10 @@ class RefusalTests(unittest.TestCase):
         _, api = do("/label needs-proof", Fake({5: thread(pr=True)}, labels=("needs-proof",)))  # holding back is fine
         self.assertIn(("add", 5, ["needs-proof"]), [c[:3] for c in api.calls])
 
-    def test_ludovics_threads(self):
+    def test_council_threads(self):
         for text in ("/close", "/label bug", "/unlabel bug", "/reopen"):
-            for t in (thread(user="ludovic111", state="closed" if text == "/reopen" else "open"),
-                      thread(user="Ludovic111", pr=True)):
+            for t in (thread(user="member", state="closed" if text == "/reopen" else "open"),
+                      thread(user="Member", pr=True)):
                 with self.assertRaisesRegex(tc.Refused, "a council member's"):
                     do(text, Fake({5: t}))
 
@@ -233,7 +229,7 @@ class RefusalTests(unittest.TestCase):
             do("/close", Fake({}))
 
     def test_nothing_written_on_refusal(self):
-        api = Fake({5: thread(user="ludovic111")})
+        api = Fake({5: thread(user="member")})
         with self.assertRaises(tc.Refused):
             do("/close", api)
         self.assertEqual(api.calls, [])
@@ -267,8 +263,8 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(tc.actions_by(api, "bob", NOW), 0)
         self.assertEqual(tc.actions_by(api, "bobby", NOW), 60)
 
-    def test_ludovic_is_unlimited(self):
-        do("/close", Fake(past=past("ludovic111", 100)), login="ludovic111")
+    def test_council_member_is_unlimited(self):
+        do("/close", Fake(past=past("member", 100)), login="member")
 
 
 class ApiEncodingTests(unittest.TestCase):

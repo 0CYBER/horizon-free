@@ -9,7 +9,7 @@
 #
 # The token is made on a machine whose gh has admin on the repository, never printed or stored here:
 #   gh api -X POST repos/horizon-rust/horizon/actions/runners/registration-token --jq .token |
-#     ssh ludovic@playhorizon 'bash ~/horizon-install/checks-runners.sh install'   # git-slim.sh beside it
+#     ssh playhorizon 'bash ~/horizon-install/checks-runners.sh install'   # git-slim.sh beside it
 #
 # Two kinds of runner, each a systemd user service in ~/.actions-runners/<name>:
 # - horizon-ci-<n> (label playhorizon-ci, CI_RUNNERS of them, default 2): this repository's own verify and launcher

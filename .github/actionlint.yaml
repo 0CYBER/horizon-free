@@ -2,7 +2,7 @@ self-hosted-runner:
   labels:
     - horizon-game
     - horizon-parity-main
-    - ludovics-mac-mini
+    - horizon-release
     # GitHub's Windows ARM64 image (2026-08) is newer than actionlint's label list.
     - windows-11-vs2026-arm
     # Blacksmith runners (docs/ci-runners.md).

@@ -109,11 +109,10 @@ All are environment variables:
 
 `Dockerfile` builds it from the repository root (`docker build -f crates/horizon-telemetry-server/Dockerfile .`). The database goes on a volume mounted at `/data`.
 
-Production runs on Ludovic's home server **ludothinkpad** (NixOS, in Switzerland) since 2026-11-22, declared in `nixos/ludothinkpad/horizon.nix` of ludovic111/LifeOS:
+The project's hosting team runs `horizon-telemetry` on the shared server. See the council's deployment
+runbook for access, backups and rollbacks. Check service health with
+`curl https://telemetry.playhorizon.dev/healthz`.
 
-- The system service `horizon-telemetry` (user `horizon`, a low-priority slice with capped CPU and memory) listens on `127.0.0.1:8182` (`HOST`, `PORT`); a Cloudflare Tunnel publishes it at `telemetry.playhorizon.dev`, so `HORIZON_TELEMETRY_TRUST_PROXY=1` with `HORIZON_TELEMETRY_CLIENT_IP_HEADER=cf-connecting-ip`. No port is open.
-- The database is `/var/lib/horizon/telemetry/telemetry.sqlite3`; the host's nightly `horizon-backup` copies it to the Mac mini.
-- **A push to `main` goes live** when it changes a path in `deploy.json` (`watchPatterns`): the host's `horizon-deploy` timer builds `cargo build --release --locked --manifest-path crates/horizon-telemetry-server/Cargo.toml`, restarts the service, checks `/healthz` and rolls back to the previous build if it fails.
-- Secrets (`TELEMETRY_EXPORT_TOKEN`, `HORIZON_TELEMETRY_GITHUB_TOKEN`, …) are one environment file kept in 1Password (Agents, `Horizon host env telemetry`), written to the host by `horizon-secrets telemetry`.
-
-Check it with `curl https://telemetry.playhorizon.dev/healthz`. It costs nothing beyond the home server's power: about 15 MB of RAM and nearly no CPU; crash reports are a few KB compressed and live in the same file.
+The service listens on `127.0.0.1:8182` behind a Cloudflare Tunnel. The deployment uses
+`HORIZON_TELEMETRY_TRUST_PROXY=1` with `HORIZON_TELEMETRY_CLIENT_IP_HEADER=cf-connecting-ip`.
+Keep the service port private when trusting the proxy header.

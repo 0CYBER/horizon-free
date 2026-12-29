@@ -456,7 +456,7 @@ they can wait: telling post stages which
 pixels are light sources, and a full-screen peak for displays that dim large bright areas below `peak` (Windows
 reports it, DXGI's `MaxFullFrameLuminance`; other systems mostly don't).
 
-## Decisions for Ludovic
+## Decisions for the council
 
 Each has a recommendation; the step it blocks says when it's needed.
 

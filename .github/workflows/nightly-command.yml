@@ -1,7 +1,6 @@
 name: nightly command
-# `/nightly …` comments: the trusted reviewers in .github/trusted-reviewers.txt (and Ludovic) pick the pull requests
-# the Nightly holds (docs/release-flow.md "Nightly channel", tools/ci/nightly_set.py). This job only checks who asked,
-# saves the set on the nightly-state branch, starts `nightly build` and answers in the thread.
+# The council and trusted reviewers can use /nightly (docs/release-flow.md "Nightly channel").
+# This job checks the sender, then tools/ci/nightly_set.py saves the set on the nightly-state branch, starts `nightly build` and answers in the thread.
 #
 # Why no pull request's code runs here, though the token can write:
 # - `issue_comment` always runs this file from main, whoever comments and wherever; a pull request's own copy of it

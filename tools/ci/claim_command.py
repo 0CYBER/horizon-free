@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import nightly_set as ns  # noqa: E402  (the same trusted reviewers and owner)
+import nightly_set as ns  # noqa: E402  (the same trusted reviewers and council)
 
 PREFIX = "🤖 Claims: "
 MAX_CLAIMS = 8
@@ -85,7 +85,7 @@ def parse(body: str) -> Command | None:
 
 def is_team(actor: ns.Actor, reviewers: ns.Reviewers) -> bool:
     """A council member, or a listed reviewer while the list isn't paused. By numeric ID, never by login."""
-    return ns.is_owner(actor) or (reviewers.listed(actor.id) and not reviewers.paused)
+    return ns.on_council(actor.id) or (reviewers.listed(actor.id) and not reviewers.paused)
 
 
 def assignees(issue: dict) -> list[str]:

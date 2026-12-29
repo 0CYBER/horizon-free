@@ -6,7 +6,7 @@
     nightly.py not-superseded <sha>  fails when the published nightly is not an ancestor of <sha>
     nightly.py prune [--days 7]    deletes the nightly-<date> pre-releases and tags older than that, nothing else
     nightly.py prune-builds [--days 7]   deletes the nightly/build-<date>-<n> branches older than that, but the
-                                   newest and any a published nightly points to (Ludovic, 2026-10-27)
+                                   newest and any a published nightly points to
     nightly.py keep-source <sha> <date>  tags the nightly's commit nightly-source/<date>-<short>, for good
     nightly.py sdk-archives        the assets the SDK's packing legs make (tools/prebuilt_game.py gather), one per line
     nightly.py sdk-assets          every asset a complete sdk-<sha> release holds: those, sdk.json and the signed sums
@@ -128,7 +128,7 @@ def notes(today: str, chosen: Ref, main: Ref, picked: list[dict], left_out: list
         parts.append(f"### Left out ({len(left_out)})\n" + "\n".join(f"- {ns.plain(why, None)}" for why in left_out))
     if issues:
         parts.append("### Known issues\n" + "\n".join(issues))
-    contributors = sorted({pr["author"] for pr in shown if pr["author"] and pr["author"] != train.MAINTAINER})
+    contributors = sorted({pr["author"] for pr in shown if pr["author"]})
     if contributors:
         parts.append("Thanks to " + ", ".join(f"@{name}" for name in contributors) + ".")
     parts.append(train.DISCLAIMER)

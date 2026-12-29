@@ -115,19 +115,12 @@ App installation token read a public repository outside the ones they were given
 access to it, nor the App an installation there. If the comparison cannot be read, the registry
 does not dispatch the build.
 
-Production runs on Ludovic's home server **ludothinkpad** (NixOS) since 2026-11-22, next to the website, declared in
-`nixos/ludothinkpad/horizon.nix` of ludovic111/LifeOS: the system service `horizon-registry` (user `horizon`, a
-low-priority slice with capped CPU and memory) on `127.0.0.1:8183`, no public domain; the website sends `/api/mods/*`
-to it locally (`REGISTRY_UPSTREAM=http://127.0.0.1:8183` on the website). The ratings are in
-`/var/lib/horizon/registry/registry.sqlite3`, copied nightly to the Mac mini by `horizon-backup`. **A push to `main`
-goes live** when it changes a path in `deploy.json` (`watchPatterns`): the host's `horizon-deploy` timer builds
-`cargo build --release --locked --manifest-path crates/horizon-mod-registry/Cargo.toml` (the build reads all of
-`crates/` and `tools/layering/mod_vocab_state.json`: `horizon-mod-vocab`'s
-build script reads the game's hook sources and that inventory),
-restarts the service, checks `/healthz` and rolls back if it fails. The `Dockerfile` builds the same thing as an image
-(the `mod-registry` workflow checks it). Secrets are one environment file in 1Password (Agents, `Horizon host env
-registry`), written to the host by `horizon-secrets registry`. The service sets `REGISTRY_TRUST_PROXY=1`, so the client
-address for limits is Cloudflare's `CF-Connecting-IP`.
+The registry runs on the shared server alongside the website. The website proxies `/api/mods/*` to
+`horizon-registry` at `REGISTRY_UPSTREAM=http://127.0.0.1:8183`. The service has no public domain.
+Keep the port private when using `REGISTRY_TRUST_PROXY=1` to read Cloudflare's `CF-Connecting-IP` header.
+
+See the council's deployment runbook for access, backups and rollbacks. Check `/healthz` after deployment.
+The `Dockerfile` builds the service as an image (checked by the `mod-registry` workflow).
 
 ### Catalogue backup and recovery
 

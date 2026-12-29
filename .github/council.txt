@@ -1,4 +1,4 @@
-# The council (GOVERNANCE.md): each member holds the release tools' owner powers (tools/ci/nightly_set.py COUNCIL):
+# Council command permissions (GOVERNANCE.md, tools/ci/nightly_set.py):
 # `/nightly clear` and `remove` that stick, commands while the trusted reviewers are paused, triage without a limit.
 # One member per line: `<numeric GitHub ID> <login>`. The ID decides; a line in any other form grants nothing.
 # A council poll changes this list (GOVERNANCE.md 4.3). An ID: `gh api users/<login> --jq .id`.

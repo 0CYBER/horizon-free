@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Fills in the numeric GitHub IDs the comment commands decide by (tools/ci/nightly_set.py).
 
-    resolve_reviewer_ids.py           every `<login>` line of .github/trusted-reviewers.txt becomes `<id> <login>`,
-                                      and OWNER_ID in tools/ci/nightly_set.py gets ludovic111's ID
+    resolve_reviewer_ids.py           every `<login>` line of .github/trusted-reviewers.txt becomes `<id> <login>`
     resolve_reviewer_ids.py --check   changes nothing: fails if a listed ID's account now has another login (a rename:
                                       look at it before keeping the line) or no longer exists
 
@@ -19,10 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / ".github/trusted-reviewers.txt"
-NIGHTLY_SET = ROOT / "tools/ci/nightly_set.py"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 USER_ID = re.compile(r"^[1-9][0-9]{0,11}$")
-OWNER_LINE = re.compile(r"^OWNER_ID: int \| None = .*$", re.M)
 
 
 def user(ref: str) -> dict | None:
@@ -33,13 +30,6 @@ def user(ref: str) -> dict | None:
     if r.returncode != 0:
         return None
     return json.loads(r.stdout)
-
-
-def owner_login() -> str:
-    m = re.search(r'^OWNER = "([^"]+)"', NIGHTLY_SET.read_text(), re.M)
-    if not m:
-        sys.exit("tools/ci/nightly_set.py has no OWNER")
-    return m.group(1)
 
 
 def resolve() -> int:
@@ -60,13 +50,6 @@ def resolve() -> int:
         else:
             out.append(raw)
     LIST.write_text("\n".join(out) + "\n")
-    owner = user(owner_login())
-    if not owner or owner["type"] != "User":
-        problems.append(f"{owner_login()}: GitHub has no such user; OWNER_ID left as it is")
-    else:
-        text = NIGHTLY_SET.read_text()
-        NIGHTLY_SET.write_text(OWNER_LINE.sub(f"OWNER_ID: int | None = {owner['id']}", text, count=1))
-        print(f"OWNER_ID ({owner_login()}) -> {owner['id']}")
     for p in problems:
         print(p, file=sys.stderr)
     return 1 if problems else 0
@@ -81,11 +64,6 @@ def check() -> int:
             entries.append((int(words[0]), words[1]))
         elif words and words != ["paused"]:
             problems.append(f"{raw.strip()!r}: not `<id> <login>`, so it grants nothing")
-    m = re.search(r"^OWNER_ID: int \| None = (\d+)$", NIGHTLY_SET.read_text(), re.M)
-    if m:
-        entries.append((int(m.group(1)), owner_login()))
-    else:
-        problems.append("OWNER_ID in tools/ci/nightly_set.py isn't set")
     for uid, login in entries:
         found = user(f"user/{uid}")
         if not found:

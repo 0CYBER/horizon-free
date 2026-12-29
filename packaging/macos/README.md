@@ -55,7 +55,7 @@ skips notarization in this case. Developer ID signing and zip notarization requi
 
 ### The signing keychain on the Mac mini
 
-The release runner (`ludovics-mac-mini-release`, label `horizon-release`, `MAC_RUNNER`) is a
+The signing runner (`MAC_RUNNER`, default label `horizon-release`) is a
 LaunchAgent whose jobs run in their own security session, where the login keychain is locked.
 So signing uses a keychain of its own, `~/Library/Keychains/horizon-signing.keychain-db`,
 holding only the Developer ID identity, Apple's "Developer ID Certification Authority" and the
@@ -69,8 +69,8 @@ GitHub, and nothing is printed.
 Setting it up again (a new Mac, a renewed certificate):
 
 1. `packaging/macos/keychain.sh create`: the keychain, locked after two hours idle and on sleep.
-2. In Keychain Access on the Mac (the login keychain, *My Certificates*), right-click
-   "Developer ID Application: Ludovic Marie (YYJU63HSD4)", *Export…*, save it as a .p12 with a
+2. Set `MACOS_SIGN_IDENTITY` to the full certificate name before importing it. In Keychain Access on the Mac (the login keychain, *My Certificates*), right-click
+   "Developer ID Application: <certificate holder> (YYJU63HSD4)", *Export…*, save it as a .p12 with a
    password; then in the Mac's Terminal `packaging/macos/keychain.sh import FILE.p12`. It asks for
    that password, imports the identity and its intermediate, removes any other identity, lets
    `codesign` use the key without a prompt and deletes the .p12. (The login keychain also holds
@@ -79,7 +79,7 @@ Setting it up again (a new Mac, a renewed certificate):
    Connect API key in the Agents vault (written to a private temporary file and deleted). Name its
    1Password item with `MACOS_NOTARY_ITEM`: the script's default still points at another team's key,
    which Horizon must never use.
-4. The repository variable `MACOS_SIGN_IDENTITY`.
+4. Set the repository variable `MACOS_SIGN_IDENTITY` to that same full name.
 
 The certificate and its intermediate expire on 1 February 2027: renew the certificate in the
 Apple Developer account before then and repeat step 2.
@@ -87,7 +87,7 @@ Apple Developer account before then and repeat step 2.
 Signing by hand, as the workflow does:
 
 ```sh
-export MACOS_SIGN_IDENTITY="Developer ID Application: Ludovic Marie (YYJU63HSD4)"
+export MACOS_SIGN_IDENTITY="Developer ID Application: <certificate holder> (YYJU63HSD4)"
 export MACOS_SIGN_KEYCHAIN=~/Library/Keychains/horizon-signing.keychain-db MACOS_NOTARY_PROFILE=horizon-notary
 packaging/macos/keychain.sh unlock
 packaging/macos/package.sh target/release/horizon-launcher 0.0.0 out

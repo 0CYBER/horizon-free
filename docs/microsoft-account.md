@@ -4,11 +4,11 @@ Horizon signs players in with their Microsoft account in the launcher and joins 
 (authenticated) servers like vanilla 26.4.1 does. The launcher plays only with an account that owns
 Minecraft: Java Edition ([the owner gate](#the-owner-gate)), as that account, on LAN and
 offline-mode servers too. There are no offline names. This note is the design, the status of each
-part and what Ludovic has to register.
+part and the required app registration.
 
-## What Ludovic registers (needs his accounts)
+## App registration
 
-Nothing below can be done by an agent: the app registrations belong to Ludovic. A build without
+The app registration owner performs these steps. A build without
 the client ID can't sign in, so its launcher can't start the game ("This build of the launcher has
 no Microsoft sign-in"); release builds have it.
 
@@ -82,7 +82,7 @@ All requests use HTTPS and JSON except the two OAuth calls (form-encoded):
 
 ## The owner gate
 
-Decided 2026-10-27 (Ludovic, after a modder's suggestion): like other launchers, Horizon's
+Like other launchers, Horizon's
 launcher starts the game only while an account in it owns Java Edition. Offline play stays
 possible; the launcher just doesn't offer it on its own.
 

@@ -37,14 +37,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-OWNER = "ludovic111"  # for messages only: who is Ludovic is decided by OWNER_ID
-# ludovic111's numeric GitHub ID (`gh api users/ludovic111 --jq .id`). None fails closed: nobody is the owner until
-# tools/ci/resolve_reviewer_ids.py has filled it in.
-OWNER_ID: int | None = 136255825
 REVIEWERS = ".github/trusted-reviewers.txt"
-# The council (GOVERNANCE.md, section 11 step 2): every member has the owner's powers here (`/nightly clear` and
-# `remove` that stick, commands while the reviewers are paused, no triage limit). Same `<id> <login>` lines as the
-# reviewers' file, read from main's copy beside this script; a missing file or a line in another form grants nothing.
+# The command workflows check out both rosters from main. Only the council roster grants
+# council permissions, including when the separate trusted reviewer list is paused.
 COUNCIL = ".github/council.txt"
 CODEOWNERS = ".github/CODEOWNERS"
 # What CODEOWNERS guards today, refused even if the file moved: what builds, signs and checks releases.
@@ -182,18 +177,13 @@ _COUNCIL_PATH = Path(__file__).resolve().parents[2] / COUNCIL
 COUNCIL_IDS: frozenset[int] = read_council(_COUNCIL_PATH.read_text()) if _COUNCIL_PATH.exists() else frozenset()
 
 
-def is_owner_id(user_id: int | None) -> bool:
-    """The founder (OWNER_ID) or a council member: the same powers, by numeric ID."""
-    return user_id is not None and ((OWNER_ID is not None and user_id == OWNER_ID) or user_id in COUNCIL_IDS)
-
-
-def is_owner(actor: Actor) -> bool:
-    return is_owner_id(actor.id)
+def on_council(user_id: int | None) -> bool:
+    return user_id in COUNCIL_IDS
 
 
 def authorize(actor: Actor, reviewers: Reviewers) -> None:
     """The council always; a listed reviewer unless the list is paused; nobody else."""
-    if is_owner(actor):
+    if on_council(actor.id):
         return
     if not reviewers.listed(actor.id):
         raise Refused(f"Only the council and the trusted reviewers listed in `{REVIEWERS}` can pick the Nightly.")
@@ -275,9 +265,7 @@ class PullRequest:
 
 
 def check(pr: PullRequest | None, number: int, patterns: list[str]) -> str | None:
-    """Why `pr` can't go in a Nightly, or None. No review is needed (Ludovic, 2026-10-30, at the Team's request; it
-    needed an approving review at its head from 2026-10-28): a trusted reviewer or Ludovic picks any open pull
-    request to main, unreviewed or not, as long as it leaves the files CODEOWNERS guards alone."""
+    """Any open pull request to main is eligible if it leaves CODEOWNERS paths alone."""
     if pr is None:
         return f"#{number} isn't a pull request here"
     if pr.state != "open":
@@ -328,7 +316,7 @@ def apply(state: dict, cmd: Command, actor: Actor, now: str, lookup: Callable[[i
     st = copy.deepcopy(state)
     prs: list[dict] = st.setdefault("prs", [])
     blocked: list[int] = st.setdefault("blocked", [])
-    owner = is_owner(actor)
+    council = on_council(actor.id)
     if cmd.verb == "status":
         extra = f"\nOnly the council can add these back: {', '.join(f'#{n}' for n in blocked)}." if blocked else ""
         return Result(state, describe(prs) + extra, False)
@@ -336,13 +324,13 @@ def apply(state: dict, cmd: Command, actor: Actor, now: str, lookup: Callable[[i
         st["prs"] = []
     elif cmd.verb == "remove":
         absent = [n for n in cmd.prs if n not in [e["number"] for e in prs]]
-        if absent and len(absent) == len(cmd.prs) and not owner:
+        if absent and len(absent) == len(cmd.prs) and not council:
             raise Refused(f"{', '.join(f'#{n}' for n in absent)} isn't in the set. " + describe(prs))
         st["prs"] = [e for e in prs if e["number"] not in cmd.prs]
-        if owner:
+        if council:
             st["blocked"] = blocked + [n for n in cmd.prs if n not in blocked]
     else:  # set, add, dry-run
-        if not owner and (held := [n for n in cmd.prs if n in blocked]):
+        if not council and (held := [n for n in cmd.prs if n in blocked]):
             raise Refused(f"The council took {', '.join(f'#{n}' for n in held)} out of the Nightly; only a council "
                           "member can put it back.")
         problems, asked = [], []
@@ -364,7 +352,7 @@ def apply(state: dict, cmd: Command, actor: Actor, now: str, lookup: Callable[[i
         if cmd.verb == "dry-run":
             return Result(state, describe(new, "Dry run, the saved set stays as it is. It builds"), True,
                           dry_run=new)
-        if owner:
+        if council:
             st["blocked"] = [n for n in blocked if n not in cmd.prs]
         st["prs"] = new
     return Result(st, describe(st["prs"]), True)
@@ -695,7 +683,7 @@ def command() -> None:
                 if total >= MAX_BUILDS_PER_DAY:
                     capped = f"{total} Nightly builds today already, with the dry runs and the ones about to start, the most a day takes"
                     # The council can always take something out, or the next build would still ship it.
-                    if cmd.verb not in ("clear", "remove") or not is_owner(actor):
+                    if cmd.verb not in ("clear", "remove") or not on_council(actor.id):
                         raise Refused(f"{capped}: the next scheduled one (20:17 UTC) builds the set.")
             result = apply(state, cmd, actor, now, lookup(repo), patterns)
             results.append(result)
