@@ -201,6 +201,80 @@ fn a_refused_batch_is_dropped() {
     assert!(outbox::pending(&home).is_empty());
 }
 
+/// A benchmark report of 120,000 random hexadecimal digits, which compresses to about half.
+fn noisy(seed: u64) -> Item {
+    let mut state = seed;
+    let digits = std::iter::repeat_with(|| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        format!("{:016x}", state ^ (state >> 29))
+    });
+    let mut pad: String = digits.take(120_000 / 16).collect();
+    pad.shrink_to_fit();
+    let report = serde_json::json!({ "pad": pad });
+    Item::new(Source::Launcher, "0.1.5", Payload::Benchmark(report))
+}
+
+fn noisy_outbox(name: &str) -> PathBuf {
+    let home = home(name);
+    answer(&home, Choices::ALL);
+    for seed in 0..6 {
+        leftover(
+            &home,
+            &noisy(seed),
+            &format!("00000{seed}-benchmark-a.json"),
+        );
+    }
+    home
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_batch_too_large_once_compressed_is_sent_in_halves() {
+    let (url, seen) = mock_server(204);
+    let home = noisy_outbox("compressed");
+    assert_eq!(
+        upload::flush(&home, &url),
+        Flush::Sent {
+            items: 6,
+            batches: 2
+        }
+    );
+    for (_, body) in seen.lock().unwrap().iter() {
+        assert_eq!(batch::decode(body).unwrap().items.len(), 3);
+    }
+    assert!(outbox::pending(&home).is_empty());
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_batch_refused_as_too_large_is_tried_smaller() {
+    let (url, seen) = mock_server(413);
+    let home = home("too-large");
+    answer(&home, Choices::ALL);
+    leftover(&home, &crash(), "000001-crash-a.json");
+    leftover(&home, &crash(), "000002-crash-b.json");
+    assert_eq!(upload::flush(&home, &url), Flush::Later);
+    let sizes: Vec<usize> = (seen.lock().unwrap().iter())
+        .map(|(_, body)| batch::decode(body).unwrap().items.len())
+        .collect();
+    assert_eq!(sizes, [2, 1, 1]);
+    // Refused on their own too: they can't be sent.
+    assert!(outbox::pending(&home).is_empty());
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_refusal_that_is_not_about_the_items_keeps_them() {
+    for status in [401, 404, 408, 415, 425] {
+        let (url, _) = mock_server(status);
+        let home = home("not-the-items");
+        answer(&home, Choices::ALL);
+        assert!(outbox::push(&home, &crash()).unwrap());
+        assert!(matches!(upload::flush(&home, &url), Flush::Failed(_)));
+        assert_eq!(outbox::pending(&home).len(), 1, "{status}");
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn the_preview_is_what_would_be_sent_and_deletion_names_the_install() {

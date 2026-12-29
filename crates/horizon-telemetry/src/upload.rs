@@ -2,6 +2,7 @@
 //! consent again and deletes what the player no longer allows, so with everything off it
 //! returns without opening a connection. Failures back off (a minute, doubling, at most a day)
 //! and at most [`MAX_BATCHES_A_DAY`] batches leave a day.
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -91,15 +92,28 @@ pub fn flush(home: &Path, endpoint: &str) -> Flush {
     let agent = agent();
     let url = format!("{endpoint}/v1/batch");
     let (mut items, mut batches) = (0, 0);
-    for group in batch::split(allowed) {
+    let mut groups = VecDeque::from(batch::split(allowed));
+    while let Some(mut group) = groups.pop_front() {
         if state.batches >= MAX_BATCHES_A_DAY {
             break;
         }
-        let (paths, list): (Vec<PathBuf>, Vec<crate::Item>) = group.into_iter().unzip();
+        let list = group.iter().map(|(_, item)| item.clone()).collect();
         let mut batch = Batch::new(&consent.install_id, list);
         // Only the hash rides along: the server stores it and asks for the secret to delete.
         batch.delete_hash = delete_hash.clone();
         let body = batch::encode(&batch);
+        // Too large for the server once compressed: its halves, unless it is a single item.
+        if body.len() > batch::MAX_COMPRESSED && group.len() > 1 {
+            let rest = group.split_off(group.len() / 2);
+            groups.push_front(rest);
+            groups.push_front(group);
+            continue;
+        }
+        let remove = |group: &[(PathBuf, crate::Item)]| {
+            group
+                .iter()
+                .for_each(|(path, _)| drop(std::fs::remove_file(path)));
+        };
         let sent = agent
             .post(&url)
             .set("Content-Type", "application/json")
@@ -109,14 +123,22 @@ pub fn flush(home: &Path, endpoint: &str) -> Flush {
             Ok(_) => {
                 state.batches += 1;
                 state.failures = 0;
-                items += paths.len();
+                items += group.len();
                 batches += 1;
-                paths.iter().for_each(|p| drop(std::fs::remove_file(p)));
+                remove(&group);
             }
-            // Refused for what it is (not for load): sending it again would not help.
-            Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) && code != 429 => {
+            // Too large for what is in front of the server: a smaller one may pass.
+            Err(ureq::Error::Status(413, _)) if group.len() > 1 => {
                 state.batches += 1;
-                paths.iter().for_each(|p| drop(std::fs::remove_file(p)));
+                let rest = group.split_off(group.len() / 2);
+                groups.push_front(rest);
+                groups.push_front(group);
+            }
+            // Refused for what it holds: sending it again would not help. Any other refusal (a
+            // wrong address, a timeout, a proxy's) says nothing about the items, so they are kept.
+            Err(ureq::Error::Status(400 | 413 | 422, _)) => {
+                state.batches += 1;
+                remove(&group);
             }
             Err(e) => {
                 state.failures = (state.failures + 1).min(16);
