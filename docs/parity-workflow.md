@@ -42,10 +42,10 @@ on `PATH`, rather than copying Java to each fixture directory. Keep the firewall
 python3 tools/parity.py              # harnesses whose inputs changed, or that never passed
 python3 tools/parity.py food light   # these harnesses, whatever their state
 python3 tools/parity.py --failed     # the ones that failed last time
-python3 tools/parity.py --all        # everything, from scratch: the audit (26 minutes on the Mac mini alone)
+python3 tools/parity.py --all        # everything, from scratch: the audit
 python3 tools/parity.py --fresh food # don't reuse vanilla oracle results
 python3 tools/parity.py --repeat 3 food   # run it three times; the runs must agree
-python3 tools/parity.py --hosts macmini,playhorizon   # with other machines (default: tools/parity_hosts.json's default list, empty)
+python3 tools/parity.py --hosts playhorizon   # if that configured worker is available; default: no remote hosts
 python3 tools/parity.py --list       # what would run
 python3 tools/parity.py --status     # last result of each harness
 python3 tools/parity.py --changed origin/main      # those a branch's changes can affect (CI's parity job)
@@ -97,9 +97,9 @@ The game logs into `HORIZON_HOME` and falls back to the player's own game folder
 
 ### Other machines
 
-Harnesses can also run on the Mac mini and playhorizon (`tools/parity_hosts.json` describes them; `playhorizon` uses its CI runner's environment and vanilla data; its `default` list is empty, so pass `--hosts macmini,playhorizon` or set `PARITY_HOSTS`, after copying `shared-local/` to `~/code/horizon-parity/shared-local` on each host). The runner mirrors the worktree there with rsync (not `.git`, `.local`, `target` or ignored files) into `~/code/horizon-parity/remote/<host><path>`, whose `.local` links to the vanilla data in `~/code/horizon-parity/shared-local`, and starts `tools/parity.py --worker` over ssh. The worker builds the probes (about 80 s the first time) and runs what it is sent under the same tracer, admitting harnesses against its own free memory. One queue, longest first, feeds every machine, remote ones first: the Mac takes up to 14 harnesses, playhorizon 3 (on CPUs 0-3: its CI runner has 4-7). Each pass comes back with the content hash of every file it depended on, so it is keyed on exactly what ran, and logs come back to `.local/parity-runner/logs/`; state, sharing and `gate.py` work as before. If a host can't be reached, or drops out, its harnesses run here.
+Remote workers are configured in `tools/parity_hosts.json` and are disabled by default. Pass `--hosts <names>` or set `PARITY_HOSTS` only when the configured hosts are available and their shared vanilla data has been prepared. The old Mac mini is no longer available. The runner mirrors the worktree and starts workers over SSH; results and logs return to the local parity state. If a host cannot be reached, its harnesses run locally.
 
-Harnesses a host can't run are listed in the file: `local_only` (none today) and each host's `exclude`. A host's `exclude` also holds when `parity.py` runs on that host itself, as its CI runner does: the harness is skipped there with its reason (playhorizon skips `remote_fireball` and `remote_fireworks`, which its CPU-starved CI slice fails even on bare main), unless named on the command line. The Mac mini's runner and the nightly audit still run them. The Mac excludes nothing: vanilla's `Math.sin`, `pow`, `log` and the like don't round the same on an Apple silicon Mac as on Linux (HotSpot uses fdlibm there, Intel's stubs on x86-64), and Rust's float functions round like neither (they call the platform libm), so code that mirrors a vanilla `Math` call uses `horizon_core::jmath`, which computes what HotSpot computes on the host architecture. The ThinkPad no longer runs harnesses (2026-10-26): playhorizon is the Linux host that is always on.
+Each host's exclusions also apply when the runner is invoked on that host; explicitly named harnesses can still run. Consult `tools/parity_hosts.json` for the current exclusions. Vanilla and Rust floating-point functions can round differently across platforms, so code mirroring vanilla `Math` uses `horizon_core::jmath`.
 
 The file's `solo` list names harnesses that drive game windows (`remote_fireworks`, `server_player_sculk`, `world_reopen`, ...). On a machine where `parity.py` has 4 CPUs or fewer, such as playhorizon's CI runner, each of them runs alone, after the others: there frames are drawn on the CPU, and beside other harnesses a screenshot or a control request took more ticks than the check allows. `PARITY_SOLO=1` or `0` forces this on or off.
 

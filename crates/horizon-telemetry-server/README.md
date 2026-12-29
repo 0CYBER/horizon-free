@@ -109,8 +109,9 @@ All are environment variables:
 
 `Dockerfile` builds it from the repository root (`docker build -f crates/horizon-telemetry-server/Dockerfile .`). The database goes on a volume mounted at `/data`.
 
-The project's hosting team runs `horizon-telemetry` on the shared server. See the council's deployment
-runbook for access, backups and rollbacks. Check service health with
+The hosting team deploys `horizon-telemetry` manually after a merge. See the council’s
+[Horizon VPS runbook](https://github.com/horizon-rust/horizon-vps) for deployment, access, backups and rollbacks.
+Check service health with
 `curl https://telemetry.playhorizon.dev/healthz`.
 
 The service listens on `127.0.0.1:8182` behind a Cloudflare Tunnel. The deployment uses

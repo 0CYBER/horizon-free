@@ -119,7 +119,8 @@ The registry runs on the shared server alongside the website. The website proxie
 `horizon-registry` at `REGISTRY_UPSTREAM=http://127.0.0.1:8183`. The service has no public domain.
 Keep the port private when using `REGISTRY_TRUST_PROXY=1` to read Cloudflare's `CF-Connecting-IP` header.
 
-See the council's deployment runbook for access, backups and rollbacks. Check `/healthz` after deployment.
+Deployment is manual after a merge. See the council’s [Horizon VPS runbook](https://github.com/horizon-rust/horizon-vps)
+for deployment, access, backups and rollbacks. Check `/healthz` after deployment.
 The `Dockerfile` builds the service as an image (checked by the `mod-registry` workflow).
 
 ### Catalogue backup and recovery
