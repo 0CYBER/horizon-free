@@ -148,6 +148,10 @@ def items(e, version=None):
 
 # Items era A worlds older than each DataVersion do not have.
 ITEM_SINCE = {
+    'minecraft:suspicious_stew': 1900,
+    'minecraft:crossbow': 1900,
+    'minecraft:beehive': 2100,
+    'minecraft:chain': 2514,
     'minecraft:goat_horn': 3105,
     'minecraft:decorated_pot': 3327,
     'minecraft:axolotl_bucket': 2686,
@@ -160,6 +164,14 @@ def available(stack, version):
 
 def versioned(stack, version):
     """Rewrite the components whose format changed inside an era."""
+    if version < 1900:
+        import datafix_scene_old
+        stack = datafix_scene_old.double_quoted(stack)
+    if version >= 2700 and era(version) == A:
+        # From 1.17 a string SkullOwner triggers an asynchronous skin lookup
+        # even offline. Supply the name and offline UUID those servers save.
+        stack = stack.replace('SkullOwner:"jeb_"',
+                              'SkullOwner:{Name:"jeb_",Id:[I;-1486686880,1338913334,-2127906802,-1001941]}')
     if version < 3448:  # 1.19.4: pots hold shards, sherds were pottery_shard_*
         stack = (stack.replace('sherds:', 'shards:')
                  .replace('"minecraft:angler_pottery_sherd"', '"minecraft:pottery_shard_prize"')
@@ -223,7 +235,8 @@ def block_entities(e, version):
     if e == A:
         out += [
             ('white_banner', '{Patterns:[{Pattern:"cre",Color:15}],CustomName:\'{"translate":"block.minecraft.ominous_banner"}\'}'),
-            ('player_head', '{SkullOwner:{Name:"Notch",Id:[I;1,2,3,4]}}'),
+            # A profile without textures makes the offline server contact the session server.
+            ('player_head', '{SkullOwner:{Name:"Notch",Id:[I;1,2,3,4],Properties:{textures:[{Value:"eyJ0ZXh0dXJlcyI6e319"}]}}}'),
             ('decorated_pot', '{sherds:["minecraft:brick","minecraft:skull_pottery_sherd","minecraft:brick","minecraft:brick"]}'),
             ('beehive', '{Bees:[{EntityData:{id:"minecraft:bee",CustomName:\'"Bz"\'},TicksInHive:2,MinOccupationTicks:400}],'
                         'FlowerPos:{X:1,Y:2,Z:3}}'),
@@ -251,8 +264,10 @@ def block_entities(e, version):
             out += datafix_scene_old.block_entities(version)
         if version >= 3682:
             out.append(('crafter', '{Items:[{Slot:0b,id:"minecraft:stone",Count:1b}],triggered:1,crafting_ticks_remaining:2}'))
-        # Blocks the 1.20 experiment brought in 1.19.3 and 1.19.4.
-        since = {'decorated_pot': 3327, 'suspicious_sand': 3327, 'chiseled_bookshelf': 3218}
+        if version < 1900:  # 1.13 has one wood type for signs.
+            out = [('sign' if b == 'oak_sign' else b, nbt) for b, nbt in out]
+        since = {'campfire': 1900, 'lectern': 1900, 'beehive': 2100,
+                 'decorated_pot': 3327, 'suspicious_sand': 3327, 'chiseled_bookshelf': 3218}
         out = [(b, versioned(nbt, version)) for b, nbt in out if version >= since.get(b, 0)]
     else:
         out += [
@@ -288,6 +303,12 @@ def entities(e, version):
     if e == A:
         sword = '{id:"minecraft:iron_sword",Count:1b,tag:{display:{Name:\'"S"\'}}}'
         helmet = '{id:"minecraft:iron_helmet",Count:1b}'
+        horse_attributes = ('[{Name:"minecraft:horse.jump_strength",Base:0.7d},{Name:"minecraft:generic.max_health",Base:20.0d,'
+                            'Modifiers:[{Name:"m",Amount:1.0d,Operation:0,UUID:[I;5,6,7,8]}]}]')
+        if version < 2514:
+            import datafix_scene_old
+            horse_attributes = datafix_scene_old.HORSE_ATTRIBUTES
+        potion_stack = 'Potion' if version < 2514 else 'Item'
         out = [
             ('zombie', f'ArmorItems:[{{}},{{}},{{}},{helmet}],HandItems:[{sword},{{}}],ArmorDropChances:[0.1f,0.1f,0.1f,2.0f],'
                        'HandDropChances:[1.0f,0.085f],CustomName:\'"Zed"\''),
@@ -295,8 +316,7 @@ def entities(e, version):
                          'Offers:{Recipes:[{buy:{id:"minecraft:wheat",Count:20b},buyB:{id:"minecraft:air",Count:1b},'
                          'sell:{id:"minecraft:emerald",Count:1b},maxUses:16,uses:1}]},Inventory:[{id:"minecraft:bread",Count:3b}]'),
             ('horse', 'Tame:1b,SaddleItem:{id:"minecraft:saddle",Count:1b},ArmorItem:{id:"minecraft:iron_horse_armor",Count:1b},'
-                      'Attributes:[{Name:"minecraft:horse.jump_strength",Base:0.7d},{Name:"minecraft:generic.max_health",Base:20.0d,'
-                      'Modifiers:[{Name:"m",Amount:1.0d,Operation:0,UUID:[I;5,6,7,8]}]}]'),
+                      f'Attributes:{horse_attributes}'),
             ('llama', 'ChestedHorse:1b,Items:[{Slot:2b,id:"minecraft:apple",Count:1b}],DecorItem:{id:"minecraft:red_carpet",Count:1b}'),
             ('donkey', 'ChestedHorse:1b,Items:[{Slot:2b,id:"minecraft:apple",Count:1b}],SaddleItem:{id:"minecraft:saddle",Count:1b}'),
             ('wolf', 'Health:15.0f,Owner:[I;1,2,3,4],CollarColor:3b'),
@@ -307,7 +327,7 @@ def entities(e, version):
             ('arrow', 'inGround:1b,Potion:"minecraft:poison",CustomPotionEffects:[{Id:19b,Duration:100}]'),
             ('trident', 'Trident:{id:"minecraft:trident",Count:1b},inGround:1b'),
             ('area_effect_cloud', 'Potion:"minecraft:healing",Particle:"entity_effect",Radius:2.0f,Duration:600'),
-            ('potion', 'Item:{id:"minecraft:splash_potion",Count:1b,tag:{Potion:"minecraft:swiftness"}}'),
+            ('potion', potion_stack + ':{id:"minecraft:splash_potion",Count:1b,tag:{Potion:"minecraft:swiftness"}}'),
             ('falling_block', 'BlockState:{Name:"minecraft:sand"},Time:-1000,NoGravity:1b'),
             ('tnt', 'Fuse:80s'),
             ('tnt_minecart', 'TNTFuse:40'),
@@ -326,11 +346,13 @@ def entities(e, version):
             ('allay', 'Inventory:[{id:"minecraft:diamond",Count:1b}]'),
             ('goat', ''),
         ]
-        since = {'allay': 3105, 'chest_boat': 3105, 'text_display': 3325, 'item_display': 3325, 'goat': 2700}
+        since = {'cat': 1900, 'fox': 1900, 'wandering_trader': 1900, 'piglin': 2514,
+                 'allay': 3105, 'chest_boat': 3105, 'text_display': 3325, 'item_display': 3325, 'goat': 2700}
         out = [(k, x) for k, x in out if version >= since.get(k, 0)]
         if version < 2514:  # 1.13.2 to 1.15: entities in the formats those versions write
-            import datafix_scene_old
             out += datafix_scene_old.entities(version)
+        if version < 1900:
+            out = [(k, datafix_scene_old.double_quoted(x)) for k, x in out]
         if version < 3086:  # cats before 1.19 have a numeric CatType
             out = [(k, 'CatType:1' if k == 'cat' else x) for k, x in out]
         if 3105 <= version < 3322:  # darkness counts its factor from a timestamp before 1.19.4
@@ -400,6 +422,8 @@ def world_commands(version):
         ('team modify red prefix {"text":"[R]"}', 0),
         ('team join red Upgrader', 0),
         ('advancement grant @a only minecraft:story/root', 0),
+        # A ghast can kill the idle bot even between save-all and logout.
+        ('gamemode creative Upgrader', 0),
         ('execute in minecraft:the_end run tp Upgrader 100 60 0', 20),
         ('execute in minecraft:the_nether run tp Upgrader 0 80 0', 15),
     ]

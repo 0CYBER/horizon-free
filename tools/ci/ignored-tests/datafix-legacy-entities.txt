@@ -1,1 +1,2 @@
 horizon-world datafix::tests::legacy_entities_follow_the_26_4_fixers lib daily resources
+horizon-world datafix::tests::legacy_spawn_eggs_infer_the_entity_before_upgrading_its_name lib daily resources

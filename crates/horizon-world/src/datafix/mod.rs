@@ -273,7 +273,6 @@ pub fn update(root: Ty, data: &mut Tag, from: i32, to: i32) {
     // The data is read once with the schema of its version (its read hooks)...
     walk(root, data, from_key, Ty::BlockEntity, &mut mark_read);
     walk(root, data, from_key, Ty::Entity, &mut mark_read);
-    schema::flat::mark_untyped(root, data, from_key);
     read_hooks(root, data, from_key);
     // ...then every fix above that key, up to the target version...
     let mut refreshed = from_key >= schema::flat::END;
@@ -307,14 +306,18 @@ pub fn update(root: Ty, data: &mut Tag, from: i32, to: i32) {
 
 /// The read hooks of the schema the data was saved with.
 fn read_hooks(root: Ty, data: &mut Tag, k: Key) {
-    walk(root, data, k, Ty::ItemStack, &mut |stack| {
-        if k < key(3818, 5) {
-            items::add_names_at(stack, k);
-        } else if let Tag::String(_) = stack {
-            // V3818_5 UNPACK_PLAIN_ID: a bare item id is a stack of one.
-            *stack = Tag::compound([("id", stack.clone()), ("count", Tag::Int(1))]);
-        }
-    });
+    if k < schema::flat::END {
+        schema::flat::mark_untyped(root, data, k);
+    } else if k < key(3818, 5) {
+        walk(root, data, k, Ty::ItemStack, &mut items::add_names);
+    } else {
+        walk(root, data, k, Ty::ItemStack, &mut |stack| {
+            if let Tag::String(_) = stack {
+                // V3818_5 UNPACK_PLAIN_ID: a bare item id is a stack of one.
+                *stack = Tag::compound([("id", stack.clone()), ("count", Tag::Int(1))]);
+            }
+        });
+    }
     if k >= key(1451, 6) {
         walk(root, data, k, Ty::Objective, &mut fixes_a::unpack_objective);
     }

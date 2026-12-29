@@ -1,4 +1,4 @@
-"""Pure-Python tests for tools/datafix_worlds.py's decoder and configuration loop.
+"""Pure-Python tests for tools/datafix_worlds.py and its generated scenes.
 
 No server, network, JVM or Mojang data is needed: packet buffers and a
 byte-recording socket stand-in exercise the actual Bot methods.
@@ -145,6 +145,132 @@ class BotConfiguration(unittest.TestCase):
         # Actual wire frames: no response to the unrelated payload, then an empty
         # known-packs selection and the finish-configuration acknowledgment.
         self.assertEqual(sent, [b'\x02\x07\x00', b'\x01\x03'])
+
+    def test_legacy_play_echoes_only_keep_alive_for_the_server_protocol(self):
+        token = bytes.fromhex('ffeeddcc00112233')
+        for protocol, incoming, reply in ((404, 0x21, 0x0E), (498, 0x20, 0x0F), (578, 0x21, 0x0F),
+                                          (736, 0x20, 0x10), (754, 0x1F, 0x10)):
+            with self.subTest(protocol=protocol):
+                bot = datafix_worlds.Bot.__new__(datafix_worlds.Bot)
+                bot.protocol = protocol
+                bot.threshold = -1
+                bot.stop = threading.Event()
+                bot.buffer = b'\x01\x12' + bytes([9, incoming]) + token
+                sent = []
+                bot.sock = SimpleNamespace(settimeout=lambda _: None, recv=lambda _: b'', sendall=sent.append)
+                bot.idle()
+                self.assertEqual(sent, [bytes([9, reply]) + token])
+
+
+class LegacyScenes(unittest.TestCase):
+    def test_1_13_double_quoted_strings_round_trip_nested_json(self):
+        scene = datafix_worlds.scene
+
+        def component(snbt, field):
+            # In 1.13 the outer string and the text it carries both use JSON quoting.
+            text, _ = json.JSONDecoder().raw_decode(snbt.split(field + ':', 1)[1])
+            return json.loads(text)
+
+        blocks = scene.block_entities('A', 1631)
+        chest = next(nbt for kind, nbt in blocks if kind == 'chest' and 'diamond_sword' in nbt)
+        inventory = scene.player_commands('A', 'Upgrader', 1631)
+        for sword in (chest, next(cmd for cmd in inventory if 'diamond_sword' in cmd)):
+            self.assertEqual(component(sword, 'Name'), {'text': 'Blade', 'color': 'red', 'italic': False})
+        self.assertEqual(component(dict(blocks)['sign'], 'Text1'), {'text': 'one'})
+        self.assertEqual(component(dict(scene.entities('A', 1631))['zombie'], 'CustomName'), 'Zed')
+
+    def test_historical_commands_include_new_content_only_from_its_release(self):
+        scene = datafix_worlds.scene
+        village = {'crossbow', 'suspicious_stew', 'campfire', 'lectern', 'cat', 'fox', 'wandering_trader'}
+        bees = {'beehive'}
+        nether = {'piglin', 'chain'}
+        for version, expected in ((1631, set()), (1976, village), (2230, village | bees),
+                                  (2567, village | bees | nether)):
+            with self.subTest(version=version):
+                blocks = dict(scene.block_entities('A', version))
+                entities = dict(scene.entities('A', version))
+                stacks = {stack.split('"')[1].removeprefix('minecraft:') for stack in scene.items('A', version)}
+                found = (set(blocks) | set(entities) | stacks) & (village | bees | nether)
+                self.assertEqual(found, expected)
+                self.assertEqual('beehive' in blocks, 'beehive' in stacks)
+                sign = 'sign' if version == 1631 else 'oak_sign'
+                self.assertEqual(set(blocks) & {'sign', 'oak_sign'}, {sign})
+                if version != 2567:
+                    self.assertIn(sign + '[rotation=3]', scene.blocks(version))
+
+    def test_summoned_entities_use_their_own_attributes_and_potion_stack_format(self):
+        scene = datafix_worlds.scene
+        for version, jump, potion in ((1631, 'horse.jumpStrength', 'Potion'),
+                                      (2230, 'horse.jumpStrength', 'Potion'),
+                                      (2567, 'minecraft:horse.jump_strength', 'Item')):
+            with self.subTest(version=version):
+                entities = scene.entities('A', version)
+                self.assertLessEqual({'horse', 'armor_stand', 'potion'}, dict(entities).keys())
+                for kind, fields in entities:
+                    if kind == 'horse':
+                        self.assertIn(f'Name:"{jump}"', fields)
+                    if kind == 'armor_stand':
+                        self.assertNotIn('horse.jump', fields)
+                    if kind == 'potion':
+                        self.assertIn(potion + ':{id:"minecraft:splash_potion"', fields)
+
+    def test_skulls_have_a_complete_profile_without_an_online_lookup(self):
+        for version, key in ((1631, 'Owner'), (2567, 'SkullOwner'), (3700, 'SkullOwner')):
+            with self.subTest(version=version):
+                heads = [nbt for kind, nbt in datafix_worlds.scene.block_entities('A', version)
+                         if kind == 'player_head' and nbt.startswith('{' + key + ':{')]
+                self.assertTrue(heads)
+                for head in heads:
+                    self.assertIn('Name:"Notch"', head)
+                    self.assertIn('Id:', head)
+                    self.assertIn('Properties:{textures:[{Value:', head)
+
+    def test_named_heads_keep_the_offline_identity_in_chest_and_player(self):
+        scene = datafix_worlds.scene
+        for version in (2586, 2730, 3700):
+            with self.subTest(version=version):
+                chests = [nbt for kind, nbt in scene.block_entities('A', version) if kind == 'chest']
+                for items in (chests, scene.player_commands('A', 'Upgrader', version)):
+                    head = next(item for item in items if '"jeb_"' in item)
+                    if version == 2586:
+                        self.assertIn('SkullOwner:"jeb_"', head)
+                    else:
+                        self.assertIn('Name:"jeb_"', head)
+                        # The offline profile a762f560-4fce-3236-812a-b80efff0b62b.
+                        self.assertIn('Id:[I;-1486686880,1338913334,-2127906802,-1001941]', head)
+
+    def test_unfinished_debug_spawn_blocks_scene_generation(self):
+        import anvil_dump
+
+        world = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (world / 'region').mkdir()
+        (world / 'region' / 'r.0.0.mca').touch()
+        level = {'Data': {'generatorName': 'debug_all_block_states', 'DataVersion': 1631}}
+        chunks = {(x, z): {'DataVersion': 1631, 'Level': {'xPos': x, 'zPos': z, 'Status': 'postprocessed'}}
+                  for x in range(-12, 13) for z in range(-12, 13)}
+        with (mock.patch.object(anvil_dump, 'read_dat', return_value=level),
+              mock.patch.object(anvil_dump, 'region_chunks', return_value=chunks)):
+            chunks[12, 12]['Level']['Status'] = 'fullchunk'
+            datafix_worlds.check_debug_spawn(world)
+            chunks[0, 0]['Level']['Status'] = 'decorated'
+            with self.assertRaisesRegex(ValueError, 'missing 1 full debug spawn chunk'):
+                datafix_worlds.check_debug_spawn(world)
+
+    def test_final_player_save_must_have_a_living_bot_with_inventory_in_the_nether(self):
+        import anvil_dump
+
+        world = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        player = {'Dimension': -1, 'Health': ('f', 0.75), 'Inventory': [{'id': 'minecraft:diamond_sword'}]}
+        with mock.patch.object(anvil_dump, 'read_dat', return_value=player):
+            datafix_worlds.check_dimension_visit(world)
+            player['Dimension'] = 'minecraft:the_nether'
+            datafix_worlds.check_dimension_visit(world)
+            for change in ({'Dimension': 1}, {'Health': ('f', 0.0)}, {'Inventory': []}):
+                with self.subTest(change=change), mock.patch.dict(player, change), self.assertRaises(ValueError):
+                    datafix_worlds.check_dimension_visit(world)
+
+    def test_missing_teleport_target_is_a_failed_command(self):
+        self.assertEqual(datafix_worlds.failed(['No entity was found']), ['No entity was found'])
 
 
 class SourcePublication(unittest.TestCase):

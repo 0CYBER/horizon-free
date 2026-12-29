@@ -35,6 +35,54 @@ fn item_stacks_of_1_20_take_components() {
 }
 
 #[test]
+#[ignore = "daily"]
+fn legacy_spawn_eggs_infer_the_entity_before_upgrading_its_name() {
+    fn entity_data(stack: &Tag) -> &Tag {
+        stack
+            .get("components")
+            .and_then(|c| c.get("minecraft:entity_data"))
+            .expect("entity data")
+    }
+
+    set_resources(std::path::Path::new(
+        &std::env::var_os("HORIZON_TEST_RESOURCES").expect("resources"),
+    ));
+    // The 1.13.2 and 1.14.4 saves carry the same id-less EntityTag. Only
+    // UnflattenTextComponentFix (4290) should decode its JSON name.
+    let egg = snbt(
+        r#"{id:"minecraft:pig_spawn_egg",Count:1b,tag:{EntityTag:{CustomName:'"Babe"',Age:-24000}}}"#,
+    );
+    let before = snbt(r#"{id:"minecraft:pig",CustomName:'"Babe"',Age:-24000}"#);
+    let after = snbt(r#"{id:"minecraft:pig",CustomName:"Babe",Age:-24000}"#);
+    for (from, to, expected) in [
+        (1631, 4289, &before),
+        (1631, 4290, &after),
+        (1631, CURRENT, &after),
+        (1976, CURRENT, &after),
+    ] {
+        let mut stack = egg.clone();
+        update(Ty::ItemStack, &mut stack, from, to);
+        assert_eq!(entity_data(&stack), expected, "{from} to {to}");
+    }
+
+    // The cart's own id has to be inferred before reading the stacks inside it.
+    // An explicit unknown id still keeps the entity's fields opaque.
+    let mut cart = snbt(
+        r#"{id:"minecraft:chest_minecart",Count:1b,tag:{EntityTag:{Items:[
+            {id:"minecraft:pig_spawn_egg",Count:1b,tag:{EntityTag:{CustomName:'"Babe"',Age:-24000}}},
+            {id:"minecraft:pig_spawn_egg",Count:1b,tag:{EntityTag:{id:"mod:pet",CustomName:'"Babe"'}}}
+        ]}}}"#,
+    );
+    update(Ty::ItemStack, &mut cart, 1631, CURRENT);
+    let items = dynamic::stream(entity_data(&cart).get("Items"));
+    assert_eq!(entity_data(&items[0]), &after);
+    assert_eq!(
+        entity_data(&items[1]),
+        &snbt(r#"{id:"mod:pet",CustomName:'"Babe"'}"#)
+    );
+}
+
+#[test]
 fn level_data_of_1_20_moves_to_the_new_fields() {
     let mut level = snbt(
         "{DataVersion: 3465, Difficulty: 3b, DifficultyLocked: 1b, hardcore: 0b, SpawnX: 1, SpawnY: 64, SpawnZ: -3, \

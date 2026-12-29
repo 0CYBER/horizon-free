@@ -6,10 +6,15 @@ Every entry is (minimum DataVersion, maximum DataVersion exclusive, value); data
 ones valid for the world's version to its general scene.
 """
 
+import json
+import re
+
+
 U1 = '11111111-2222-3333-4444-555555555555'
 U2 = '66666666-7777-8888-9999-aaaaaaaaaaaa'
-MODIFIERS = ('[{Name:"horse.jumpStrength",Base:0.7d},{Name:"generic.maxHealth",Base:20.0d,'
-             'Modifiers:[{Name:"m",Amount:1.0d,Operation:0,UUIDMost:5L,UUIDLeast:6L}]}]')
+MAX_HEALTH = ('{Name:"generic.maxHealth",Base:20.0d,'
+              'Modifiers:[{Name:"m",Amount:1.0d,Operation:0,UUIDMost:5L,UUIDLeast:6L}]}')
+HORSE_ATTRIBUTES = '[{Name:"horse.jumpStrength",Base:0.7d},' + MAX_HEALTH + ']'
 TRADES = ('{buy:{id:"minecraft:wheat",Count:20b},sell:{id:"minecraft:emerald",Count:1b},maxUses:16,uses:1,rewardExp:1b},'
           '{buy:{id:"minecraft:paper",Count:24b},sell:{id:"minecraft:emerald",Count:1b},maxUses:16,uses:0},'
           '{buy:{id:"minecraft:book",Count:4b},sell:{id:"minecraft:emerald",Count:1b},maxUses:12,uses:0},'
@@ -35,8 +40,8 @@ ENTITIES = [
     (1900, 2100, 'fox', 'Type:"red",TrustedUUIDs:[{M:3L,L:4L}]'),
     (1631, 2514, 'wolf', 'Owner:"%s",OwnerUUID:"%s",CollarColor:3b,Health:15.0f' % ('Steve', U1)),
     (1631, 2514, 'horse', 'Tame:1b,OwnerUUID:"%s",SaddleItem:{id:"minecraft:saddle",Count:1b},'
-                          'ArmorItem:{id:"minecraft:iron_horse_armor",Count:1b},Attributes:%s' % (U2, MODIFIERS)),
-    (1631, 2514, 'armor_stand', 'Attributes:%s' % MODIFIERS),
+                          'ArmorItem:{id:"minecraft:iron_horse_armor",Count:1b},Attributes:%s' % (U2, HORSE_ATTRIBUTES)),
+    (1631, 2514, 'armor_stand', 'Attributes:[%s]' % MAX_HEALTH),
     (1631, 2514, 'cow', 'Leash:{UUIDMost:7L,UUIDLeast:8L}'),
     (1631, 2509, 'zombie_pigman', 'Anger:100s,HurtBy:"%s"' % U1),
     (1631, 2514, 'item', 'Item:{id:"minecraft:diamond",Count:3b},Owner:{M:9L,L:10L},Thrower:{M:11L,L:12L}'),
@@ -66,7 +71,8 @@ BLOCK_ENTITIES = [
     (1631, 2514, 'furnace', '{BurnTime:100s,CookTime:20s,CookTimeTotal:200s,RecipesUsedSize:2,RecipeLocation0:"minecraft:iron_ingot",'
                             'RecipeAmount0:3,RecipeLocation1:"minecraft:glass",RecipeAmount1:1}'),
     (1631, 2514, 'blast_furnace', '{RecipesUsedSize:1,RecipeLocation0:"minecraft:iron_ingot",RecipeAmount0:2}') if False else None,
-    (1631, 2514, 'player_head', '{Owner:{Id:"%s",Name:"Notch"}}' % U1),
+    # Give the offline server a complete profile so it needn't fetch the skin.
+    (1631, 2514, 'player_head', '{Owner:{Id:"%s",Name:"Notch",Properties:{textures:[{Value:"eyJ0ZXh0dXJlcyI6e319"}]}}}' % U1),
     (1631, 2514, 'conduit', '{target_uuid:{M:5L,L:6L},Target:{M:5L,L:6L}}'),
     (1631, 2514, 'oak_sign', '{Text1:\'{"text":"one"}\',Text2:\'{"text":"two"}\'}'),
     (1900, 2514, 'jigsaw[facing=up]', '{attachement_type:"minecraft:bottom",target_pool:"minecraft:village/plains/houses",'
@@ -84,7 +90,8 @@ BLOCKS = [
     (1631, 2500, 'redstone_wire[east=none,west=none,north=none,south=none,power=0]'),
     (1631, 2500, 'redstone_wire[east=up,west=none,north=none,south=none,power=3]'),
     (1631, 2500, 'redstone_wire[east=none,west=none,north=side,south=none,power=1]'),
-    (1631, 2500, 'oak_sign[rotation=3]'),
+    (1631, 1900, 'sign[rotation=3]'),
+    (1900, 2500, 'oak_sign[rotation=3]'),
     (1631, 1900, 'stone_slab[type=bottom]'),
     (1631, 2100, 'bee_nest') if False else None,
 ]
@@ -101,6 +108,11 @@ ITEMS = [
     (1631, 2514, '{id:"minecraft:stone_slab",Count:2b}') if False else None,
 ]
 ITEMS = [i for i in ITEMS if i]
+
+
+def double_quoted(snbt):
+    """1.13.2 only accepts double-quoted SNBT strings. Keep the JSON text inside intact."""
+    return re.sub(r"'([^']*)'", lambda m: json.dumps(m[1], ensure_ascii=False), snbt)
 
 
 def entities(version):

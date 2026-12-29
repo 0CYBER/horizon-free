@@ -17,7 +17,7 @@ thread_local! {
     static MARKING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Mark the untyped entity trees of data read with the schema at `k`.
+/// Run the legacy item read hook and mark entity trees unknown to the schema at `k`.
 pub(in crate::datafix) fn mark_untyped(root: Ty, data: &mut Tag, k: Key) {
     if k >= END {
         return;
@@ -63,6 +63,12 @@ impl Walker<'_> {
     pub(super) fn legacy_children(&mut self, ty: Ty, v: &mut Tag) -> bool {
         let k = self.k;
         match ty {
+            // V99.addNames runs before the stack's fields are read. In particular an
+            // egg's EntityTag can omit its id, including on stacks nested in another entity.
+            Ty::ItemStack if MARKING.with(Cell::get) => {
+                crate::datafix::items::add_names_at(v, k);
+                false
+            }
             Ty::Entity => {
                 if k < key(705, 0) {
                     self.legacy_entity_old(v);
