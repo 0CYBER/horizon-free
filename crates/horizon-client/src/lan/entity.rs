@@ -2089,9 +2089,11 @@ impl Entities {
             // A cell met whole judges distance by its corner at one alias: off with an alias.
             let (cells_on, stats) = (self.cells.on() && !self.alias.is_some(), self.cells.stats());
             let alias = &self.alias;
+            let chunk_index = &self.chunk_index;
             crate::parallel::par_chunks_mut(&mut players, 16, |players| {
                 let mut held: Vec<u8> = Vec::new();
                 let mut touched: Vec<usize> = Vec::new();
+                let mut nearby = Vec::new();
                 held.resize(chunks.len(), 0);
                 for (v, flags, starts) in players {
                     flags.clear();
@@ -2121,49 +2123,84 @@ impl Entities {
                             (v.position[0].floor() as i32) >> 4,
                             (v.position[2].floor() as i32) >> 4,
                         );
-                        for ((&(cx, cz), members), stat) in chunks.iter().zip(members).zip(stats) {
-                            // The chunk's alias nearest the client.
-                            let (ax, az) = alias.nearest_block(
-                                cx * 16 + 8,
-                                cz * 16 + 8,
-                                &[[v.position[0], v.position[2]]],
-                            );
-                            let (cx, cz) = (ax >> 4, az >> 4);
-                            if v.sources.is_none()
-                                && ((cx - vx).abs() > reach || (cz - vz).abs() > reach)
-                            {
-                                cells::drop_cell(v, (cx, cz));
-                                continue;
+                        let width = 2 * i64::from(reach) + 1;
+                        // A hash lookup and sorting cost more than walking one
+                        // slot in the contiguous chunk list.
+                        let indexed = !alias.is_some()
+                            && v.sources.is_none()
+                            && reach >= 0
+                            && width
+                                .checked_mul(width)
+                                .is_some_and(|area| (area as u64) < chunks.len() as u64 / 12);
+                        nearby.clear();
+                        if indexed {
+                            for cx in vx - reach..=vx + reach {
+                                for cz in vz - reach..=vz + reach {
+                                    if let Some(&index) = chunk_index.get(&(cx, cz)) {
+                                        nearby.push(index as usize);
+                                    }
+                                }
                             }
-                            if cells_on
-                                && let Some(tracked) =
-                                    cells::skip(v, (cx, cz), stat, members, probes, flags)
-                            {
-                                kept += tracked;
-                                continue;
-                            }
-                            let (kept_before, starts_before) = (kept, starts.len());
-                            for &index in members {
-                                let index = index as usize;
-                                let p = &probes[index];
-                                if p.id == v.entity_id
-                                    || !sees(v, p, chunks, held, alias, Some(&mut touched))
+                            // Keep the same chunk order as the full sweep.
+                            nearby.sort_unstable();
+                            v.tracker.verified.retain(|&(cx, cz), _| {
+                                ((cx - vx).abs() <= reach && (cz - vz).abs() <= reach)
+                                    || !chunk_index.contains_key(&(cx, cz))
+                            });
+                        }
+                        let mut visit =
+                            |&(cx, cz): &(i32, i32), members: &[u32], stat: &cells::Stat| {
+                                // The chunk's alias nearest the client.
+                                let (ax, az) = alias.nearest_block(
+                                    cx * 16 + 8,
+                                    cz * 16 + 8,
+                                    &[[v.position[0], v.position[2]]],
+                                );
+                                let (cx, cz) = (ax >> 4, az >> 4);
+                                if v.sources.is_none()
+                                    && ((cx - vx).abs() > reach || (cz - vz).abs() > reach)
                                 {
-                                    continue;
+                                    cells::drop_cell(v, (cx, cz));
+                                    return;
                                 }
-                                if v.tracker.seen.contains_key(&p.id) {
-                                    flags[index] = SEES | TRACKS;
-                                    kept += 1;
-                                } else if v.sources.is_none() || starts.len() + kept < room {
-                                    // A viewing client collects no more starts than its world
-                                    // could take with what it keeps so far; the cut below is exact.
-                                    flags[index] = SEES;
-                                    starts.push(index);
+                                if cells_on
+                                    && let Some(tracked) =
+                                        cells::skip(v, (cx, cz), stat, members, probes, flags)
+                                {
+                                    kept += tracked;
+                                    return;
                                 }
+                                let (kept_before, starts_before) = (kept, starts.len());
+                                for &index in members {
+                                    let index = index as usize;
+                                    let p = &probes[index];
+                                    if p.id == v.entity_id
+                                        || !sees(v, p, chunks, held, alias, Some(&mut touched))
+                                    {
+                                        continue;
+                                    }
+                                    if v.tracker.seen.contains_key(&p.id) {
+                                        flags[index] = SEES | TRACKS;
+                                        kept += 1;
+                                    } else if v.sources.is_none() || starts.len() + kept < room {
+                                        // A viewing client collects no more starts than its world
+                                        // could take with what it keeps so far; the cut below is exact.
+                                        flags[index] = SEES;
+                                        starts.push(index);
+                                    }
+                                }
+                                if cells_on {
+                                    let met = (kept - kept_before, starts.len() != starts_before);
+                                    cells::record(v, (cx, cz), stat, members, probes, met);
+                                }
+                            };
+                        if indexed {
+                            for &index in &nearby {
+                                visit(&chunks[index], &members[index], &stats[index]);
                             }
-                            if cells_on {
-                                let met = (kept - kept_before, starts.len() != starts_before);
-                                cells::record(v, (cx, cz), stat, members, probes, met);
+                        } else {
+                            for ((chunk, members), stat) in chunks.iter().zip(members).zip(stats) {
+                                visit(chunk, members, stat);
                             }
                         }
                     } else if v.tracker.seen.len() * 4 > probes.len() {
@@ -4074,6 +4111,51 @@ mod tests {
         assert!(!c.trackers[0].is_tracking(7) && !c.trackers[1].is_tracking(7));
         assert_eq!(c.out[0].first(), Some(&removed));
         assert_eq!(level.len(), 1);
+    }
+
+    #[test]
+    fn moving_viewers_track_in_the_same_order_with_distant_occupied_chunks() {
+        let first = state(36.0);
+        let mut second = state(-20.0);
+        (second.id, second.uuid) = (8, 8);
+        let near = [&first, &second];
+        // A spread-out level with many more occupied chunks than either view.
+        let far: Vec<_> = (100..7100)
+            .map(|chunk| {
+                let mut entity = state(f64::from(chunk * 16));
+                (entity.id, entity.uuid) = (chunk, chunk as u128);
+                entity
+            })
+            .collect();
+        let spread: Vec<_> = near.into_iter().chain(&far).collect();
+        let mut small = Entities::default();
+        let mut large = Entities::default();
+        let mut a = Clients::new();
+        let mut b = Clients::new();
+
+        let both_cells = [(-2, 0), (2, 0)];
+        for (x, tracking, verified) in [
+            (0.0, true, &[][..]),
+            (0.0, true, &both_cells[..]),
+            (240.0, false, &[][..]),
+            (0.0, true, &[][..]),
+        ] {
+            a.positions[0][0] = x;
+            b.positions[0][0] = x;
+            a.moved[0] = true;
+            b.moved[0] = true;
+            a.tick(&mut small, &near);
+            b.tick(&mut large, &spread);
+            assert_eq!(b.out, a.out);
+            for clients in [&a, &b] {
+                let mut cells: Vec<_> = clients.trackers[0].verified.keys().copied().collect();
+                cells.sort_unstable();
+                assert_eq!(cells, verified, "verified cells at x={x}");
+            }
+            for entity in near {
+                assert_eq!(b.trackers[0].is_tracking(entity.id), tracking);
+            }
+        }
     }
 
     /// With a chunk alias a zombie 1024 blocks on (the same place at the next alias, X repeating
