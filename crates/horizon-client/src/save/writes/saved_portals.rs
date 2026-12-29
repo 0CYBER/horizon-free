@@ -77,7 +77,7 @@ impl SaveDir {
                     )
                 }
                 Ok(None) => (none(), true),
-                Err(()) => (none(), false),
+                Err(_) => (none(), false),
             };
         if confirmed
             && let Ok(mut kept) = self.outstanding.portals.0.lock()

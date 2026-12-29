@@ -1284,6 +1284,90 @@ mod styled_name_model_tests {
         });
     }
 
+    /// The record of (0, 0) holds 24 diamonds but did not read, so an empty chest stands in for
+    /// it. Saving that one with a readable neighbour keeps the record and what was last told of it,
+    /// and saves and tells the neighbour's 24. A sword put in the stand-in is gone once it unloads.
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_a_stand_in_is_not_told_as_saved_but_its_neighbour_is() {
+        for departing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+                "[antidupe]\nenabled=true\ntrack='valuables'\nlog=''",
+                dir.path(),
+            ) else {
+                panic!("expected ledger")
+            };
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                game.world_root = dir.path().to_path_buf();
+                game.save.set_provenance(true);
+                (game.lan.as_mut().unwrap().hub).set_provenance(Some(sink.clone()));
+                let registry = game.pack.assets.registry;
+                let chest = registry.default_state("minecraft:chest").unwrap();
+                let keys = [(0, 0), (1, 0)];
+                let at = |(x, _): (i32, i32)| (x * 16 + 2, 64, 2);
+                let put = |game: &mut Game<'_>, key, count| {
+                    let mut entity = BlockEntity::for_block("minecraft:chest").unwrap();
+                    entity.slots_mut()[0] =
+                        (count > 0).then(|| ItemStack::new("minecraft:diamond", count));
+                    game.world.block_entities.insert(at(key), entity);
+                    game.world.mark_dirty(key);
+                };
+                for key in keys {
+                    let mut chunk = horizon_client::chunk::Chunk::empty(key.0, key.1);
+                    chunk.lit = true;
+                    game.world.chunks.insert(key, Arc::new(chunk));
+                    let (x, y, z) = at(key);
+                    game.world.set(x, y, z, chest).unwrap();
+                }
+                put(game, (0, 0), 24);
+                put(game, (1, 0), 0);
+                game.save_level(true).unwrap();
+
+                Arc::make_mut(game.world.chunks.get_mut(&(0, 0)).unwrap()).stand_in = true;
+                put(game, (0, 0), 0);
+                put(game, (1, 0), 24);
+                if departing {
+                    let chest = game.world.block_entities.get_mut(&at((0, 0))).unwrap();
+                    chest.slots_mut()[1] = Some(ItemStack::new("minecraft:diamond_sword", 1));
+                    let held = game.collect_chunk_provenance(keys).unwrap();
+                    game.publish_provenance_census(Pass::Load, &held);
+                    let sword = (held[0].1.iter())
+                        .find(|held| held.item.as_ref() == "minecraft:diamond_sword")
+                        .unwrap();
+                    let live = |sink: &dyn horizon_core::provenance::Sink| {
+                        let trace = horizon_core::provenance::Query::Trace(sword.id);
+                        sink.query(0, &trace).lines[0].contains("missing=None")
+                    };
+                    assert!(live(&*sink));
+                    assert!(game.save_departing_chunk_keys(&keys));
+                    assert!(!live(&*sink), "still told as kept");
+                } else {
+                    game.save_level(true).unwrap();
+                    let held = game.collect_chunk_provenance(keys).unwrap();
+                    game.publish_provenance_census(Pass::Unload, &held);
+                }
+                game.save.flush().unwrap();
+
+                for key in keys {
+                    let mut loaded = (game.save)
+                        .load(key.0, key.1, registry, game.res.biomes())
+                        .unwrap();
+                    game.world.install_chunk_block_entities(&mut loaded);
+                    game.world.chunks.insert(key, Arc::new(loaded));
+                    let entity = game.world.block_entities.get(&at(key)).unwrap();
+                    let count = entity.slots()[0].as_ref().map(|stack| stack.count);
+                    assert_eq!(count, Some(24), "{key:?} on the disk");
+                }
+                let loaded = game.collect_chunk_provenance(keys).unwrap();
+                game.publish_provenance_census(Pass::Load, &loaded);
+                let mut alerts = Vec::new();
+                sink.alerts(&mut alerts);
+                assert!(alerts.is_empty(), "departing {departing}: {alerts:?}");
+            });
+        }
+    }
+
     #[test]
     #[ignore = "daily"]
     fn provenance_eager_save_defers_seal_until_write_persists_and_skips_failed_write() {

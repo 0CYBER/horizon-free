@@ -2538,6 +2538,7 @@ impl Game<'_> {
         let census = self
             .collect_chunk_provenance(chunks.iter().map(|c| (c.x, c.z)))
             .map(|mut census| {
+                self.empty_stand_ins(&mut census);
                 let keys = chunks.iter().map(|c| (c.x, c.z)).collect();
                 census.extend(self.collect_entity_provenance(&keys).into_iter().flatten());
                 census

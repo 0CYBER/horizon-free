@@ -2912,6 +2912,56 @@ mod tests {
         });
     }
 
+    /// A chunk made in place of a saved one that did not read gets no animals of its own: the
+    /// saved ones are stored beside it, and a pack would join them on every visit.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stand_in_chunk_gets_no_generation_animals() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let root =
+                std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+            let terrain = VanillaTerrain::new(
+                horizon_client::vanillagen::TerrainResources {
+                    dir: &root.join("worldgen"),
+                    data: Some(&game.pack.data_changes),
+                    registry: game.pack.assets.registry,
+                    biomes: &game.res.core.biomes,
+                    item_data: &game.res.core.item_data,
+                },
+                42,
+            )
+            .unwrap();
+            game.end.set_locator(Some(Arc::new(terrain)));
+            let registry = game.pack.assets.registry;
+            let grass = registry.default_state("minecraft:grass_block").unwrap().0;
+            let plains = u32::from(game.res.biomes().id("minecraft:plains"));
+            game.install_live_features();
+            let mut animals = |stand_in: bool| {
+                for key in (0..64).map(|i| (i % 8, i / 8)) {
+                    let mut chunk = Chunk::empty(key.0, key.1);
+                    for (x, z) in (0..256).map(|i| (i % 16, i / 16)) {
+                        chunk.set(x, 63, z, grass);
+                    }
+                    for section in &mut chunk.sections {
+                        let section = Arc::make_mut(section);
+                        section.light = horizon_client::chunk::Light::Uniform(0xf0);
+                        for i in 0..64 {
+                            section.biomes.set(i, plains);
+                        }
+                    }
+                    (chunk.lit, chunk.fresh, chunk.stand_in) = (true, true, stand_in);
+                    game.world.chunks.insert(key, Arc::new(chunk));
+                }
+                let before = game.mobs.len();
+                game.spawn_fresh_chunks();
+                assert!(!game.world.chunks.has_fresh());
+                game.mobs.len() - before
+            };
+            assert_eq!(animals(true), 0);
+            assert_ne!(animals(false), 0);
+        });
+    }
+
     /// #11375: `advance_spawning_chunks` interleaves each random-ticking
     /// chunk's thunder roll with that chunk's spawn draws on the shared level
     /// random stream, yields on a hit so the caller can strike before the

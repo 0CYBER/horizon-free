@@ -20,7 +20,7 @@ The codec returns NBT unchanged to `SaveDir`, which owns data fixes and status d
 
 The default codec is zstd level 1. The level affects only encoding. The encoder writes the content
 size and checksum in the frame; there is no separate size prefix. The decoder limits decompressed
-output to 64 MiB. Any compliant zstd decoder can read the frames, independent of the zrip library.
+output to 1 GiB. Any compliant zstd decoder can read the frames, independent of the zrip library.
 
 ## Native payload version 1
 
@@ -131,5 +131,5 @@ independently must leave `D1` alone until `B2` is durable. Recovery can then see
 without its last synced changes. Every individual record replacement must itself recover
 as the old or new record, not a torn record.
 
-Compressed and uncompressed records are capped at 64 MiB, as is embedded NBT. Each tick list is
-capped at 1,048,576 entries. NBT uses the saved-file limits of 33,554,432 nodes and depth 512.
+Compressed and uncompressed records are capped at 1 GiB, as is embedded NBT. Each tick list is
+capped at 1,048,576 entries. NBT uses the chunk limits of 134,217,728 nodes and depth 512.

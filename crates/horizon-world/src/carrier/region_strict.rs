@@ -24,7 +24,7 @@ const SECTOR: u64 = 4096;
 const HEADER: usize = 8192;
 /// The most an external `.mcc` stream may hold, as the region writer
 /// caps it.
-const MAX_COMPRESSED: usize = 64 * 1024 * 1024;
+const MAX_COMPRESSED: usize = 1 << 30;
 
 /// Why a strictly read chunk did not read. `Missing` is a well-formed
 /// region without the chunk; every other variant is damage.
@@ -123,12 +123,19 @@ pub fn read_chunk(directory: &Path, chunk: ChunkPos) -> Result<Option<NamedTag>,
         // The stub says nothing about the stream's size; the external file
         // must exist and hold at most what the writer caps.
         let external = directory.join(format!("c.{}.{}.mcc", chunk.x, chunk.z));
+        let external = fs::File::open(&external).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => Strict::ExternalMissing,
+            _ => Strict::Io(error.to_string()),
+        })?;
+        // Refused by its size, before any of it is read into memory.
+        if external
+            .metadata()
+            .is_ok_and(|meta| meta.len() > MAX_COMPRESSED as u64)
+        {
+            return Err(Strict::TruncatedPayload);
+        }
         let mut data = Vec::new();
-        fs::File::open(&external)
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => Strict::ExternalMissing,
-                _ => Strict::Io(error.to_string()),
-            })?
+        external
             .take((MAX_COMPRESSED + 1) as u64)
             .read_to_end(&mut data)
             .map_err(|e| Strict::Io(e.to_string()))?;
@@ -143,10 +150,10 @@ pub fn read_chunk(directory: &Path, chunk: ChunkPos) -> Result<Option<NamedTag>,
         data
     };
     let raw = compression
-        .decode(&compressed, MAX_COMPRESSED)
+        .decode(&compressed, Limits::chunks().max_bytes)
         .map_err(|e| Strict::Undecodable(e.to_string()))?;
     let (root, used) =
-        nbt::read_named(&raw, Limits::saved()).map_err(|e| Strict::Undecodable(e.to_string()))?;
+        nbt::read_named(&raw, Limits::chunks()).map_err(|e| Strict::Undecodable(e.to_string()))?;
     if used != raw.len() {
         return Err(Strict::Undecodable("bytes follow the chunk root".into()));
     }

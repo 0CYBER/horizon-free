@@ -252,7 +252,7 @@ fn a_record_that_grew_past_the_limit_after_it_was_read_stays() {
     let save = open(&dir);
     assert!(save.try_load_entities(0, 0).unwrap().is_empty());
     let external = fs::File::create(path.with_file_name("c.0.0.mcc")).unwrap();
-    external.set_len((64 << 20) + 1).unwrap();
+    external.set_len((1 << 30) + 1).unwrap();
     let error = save.save_entities(vec![((0, 0), vec![cow()])]).unwrap_err();
     assert!(error.to_string().contains("limit exceeded"), "{error}");
     assert!(fs::read(&path).unwrap() == before);

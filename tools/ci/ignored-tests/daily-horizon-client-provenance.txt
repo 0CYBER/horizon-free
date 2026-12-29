@@ -59,3 +59,4 @@ horizon-client game::lan_actions::interaction::display_provenance_tests::provena
 horizon-client game::lan_actions::interaction::display_provenance_tests::provenance_quarantine_keeps_a_held_payment_in_its_slot_when_a_trade_is_chosen lib daily resources
 horizon-client game::lan_actions::interaction::display_provenance_tests::provenance_a_chosen_trade_takes_part_of_a_stack_without_the_stack_identity lib daily resources
 horizon-client game::trident::tests::provenance_a_guest_cannot_take_a_spawners_trident_but_can_take_an_ownerless_one lib daily resources
+horizon-client game::block_items::styled_name_model_tests::provenance_a_stand_in_is_not_told_as_saved_but_its_neighbour_is lib daily resources

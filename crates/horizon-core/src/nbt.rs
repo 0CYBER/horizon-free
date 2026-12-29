@@ -371,16 +371,12 @@ impl Limits {
         }
     }
 
-    /// Chunks, entities, POI and the world's `.dat` files: vanilla reads and
-    /// writes them with `NbtAccounter.unlimitedHeap()` (`NbtIo.read`), so a
-    /// chunk past the default node cap (a few thousand full containers) still
-    /// loads. The byte cap is the launcher's level.dat cap (32 MiB): real
-    /// `.dat` files are kilobytes, a full-height chunk's sections are well
-    /// under a megabyte decoded, and even an entity- or block-entity-dense
-    /// chunk (tens of thousands of entries at tens of tags each) stays far
-    /// inside both caps. Past them, [`MAX_SAVED_NODES`] bounds what the tree
-    /// takes in memory, so a crafted chunk that expands ~1000:1 is refused
-    /// after a bounded allocation instead of exhausting the process.
+    /// The world's `.dat` files and other single trees saved with them (region records take
+    /// [`Limits::chunks`]): vanilla reads and writes them with `NbtAccounter.unlimitedHeap()`
+    /// (`NbtIo.read`), so one past the default node cap still loads. The byte cap is the
+    /// launcher's level.dat cap (32 MiB): real `.dat` files are kilobytes. Past the caps,
+    /// [`MAX_SAVED_NODES`] bounds what the tree takes in memory, so a crafted file that expands
+    /// ~1000:1 is refused after a bounded allocation instead of exhausting the process.
     pub fn saved() -> Self {
         Self {
             max_bytes: 32 << 20,
@@ -389,11 +385,12 @@ impl Limits {
         }
     }
 
-    /// Chunk records an eager world upgrade reads and writes again: vanilla's `RegionFileStorage` reads
-    /// them with `NbtAccounter.unlimitedHeap()`, and a world can hold a chunk well past [`Limits::saved`]'s
-    /// 32 MiB (seen: 147 MB unpacked, an oversized `c.X.Z.mcc` record) that opens in vanilla. These are the
-    /// server's own world files, not network or mod input: 1 GiB of decoded bytes and 2^27 tags bound what
-    /// a damaged or crafted record takes in memory.
+    /// Region records (chunks, proto chunks, entities and POI), in play and in world upgrades and
+    /// conversions: vanilla's `RegionFileStorage.read` reads them with `NbtAccounter.unlimitedHeap()`,
+    /// and a world can hold a chunk well past [`Limits::saved`]'s 32 MiB (seen: 147 MB unpacked, an
+    /// oversized `c.X.Z.mcc` record) that opens in vanilla. These are the server's own world files, not
+    /// network or mod input: 1 GiB of decoded bytes (seven times that chunk) and 2^27 tags only bound
+    /// what a damaged or crafted record takes in memory, and a record past them is kept as it is.
     pub fn chunks() -> Self {
         Self {
             max_bytes: 1 << 30,

@@ -344,6 +344,17 @@ fn reads_c_zstd_frame() {
     );
 }
 
+/// A chunk Anvil holds far past 32 MiB unpacked is one the native store holds too.
+#[test]
+fn a_record_past_64_mib_is_written_and_read() {
+    let tag = horizon_core::nbt::NamedTag {
+        name: Default::default(),
+        tag: Tag::compound([("data", Tag::ByteArray(vec![0; 70 << 20]))]),
+    };
+    let record = encode_tag(&tag, Codec::default()).unwrap();
+    assert!(read_tag(&record).unwrap() == tag);
+}
+
 #[test]
 fn zstd_content_size_over_limit_is_rejected() {
     let size = (MAX_BYTES as u32 + 1).to_le_bytes();

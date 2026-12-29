@@ -1395,7 +1395,7 @@ fn write_chunk_back(
         &root,
         Compression::Zlib,
         0,
-        horizon_core::nbt::Limits::saved(),
+        horizon_core::nbt::Limits::chunks(),
     )
     .map_err(|e| RecoveryRefused::Chunk(e.to_string()))?;
     let path = region_dir.join(format!("r.{}.{}.mca", position.x >> 5, position.z >> 5));

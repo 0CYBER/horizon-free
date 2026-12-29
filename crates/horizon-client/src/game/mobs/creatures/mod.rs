@@ -1502,7 +1502,9 @@ impl Game<'_> {
                 Arc::make_mut(c).fresh = false;
             });
             self.world.chunks.remove_fresh(&key);
-            if spawn {
+            // A stand-in's saved chunk had its own, which are stored beside it: more would join
+            // them on every visit.
+            if spawn && !self.is_stand_in(key) {
                 self.spawn_generation_creatures(key.0, key.1);
             }
         }

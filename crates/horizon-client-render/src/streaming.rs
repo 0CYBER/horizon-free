@@ -101,6 +101,11 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn load(&self, _x: i32, _z: i32) -> Option<Chunk> {
         None
     }
+    /// `load` for a chunk that is generated already, and whether one may be saved that did not
+    /// read: the generated one is then a stand-in for it ([`Chunk::stand_in`]).
+    fn load_again(&self, x: i32, z: i32) -> (Option<Chunk>, bool) {
+        (self.load(x, z), false)
+    }
     /// The entities saved for a chunk apart from its terrain, for one that is generated: `load`
     /// returns a saved chunk's with it.
     fn read_entities(&self, _chunk: &mut Chunk) {}
@@ -213,6 +218,13 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     }
     /// Put a saved proto chunk's state back onto `proto`.
     fn restore_proto(&self, _proto: &mut Proto, _saved: crate::chunk::SavedProto) {}
+    /// Marks `proto` as made because its saved chunk did not read ([`Chunk::stand_in`]): the chunk
+    /// it finishes as, and what is saved of it before, keep the mark.
+    fn mark_stand_in(&self, proto: &mut Proto) {
+        if let Some(chunk) = proto.downcast_mut::<Chunk>() {
+            chunk.stand_in = true;
+        }
+    }
     /// Save proto chunks decoration wrote to, so that they come back as they
     /// were: generating them again would lose those writes.
     fn save_protos(&self, _protos: &[&Proto]) {}
@@ -2072,7 +2084,11 @@ impl<G: ChunkGenerator> Jobs<G> {
                 Done::Decorated(x, z, region, finals, writes)
             }
             Job::Finish(proto, (x, z), read, shared) => {
-                let saved = shared.then(|| generator.load(x, z)).flatten();
+                let (saved, unread) = if shared {
+                    generator.load_again(x, z)
+                } else {
+                    (None, false)
+                };
                 let chunk = if let Some(chunk) = saved {
                     generator.prepare_loaded(&mut *worker, &chunk);
                     chunk
@@ -2080,16 +2096,19 @@ impl<G: ChunkGenerator> Jobs<G> {
                     let mut chunk = generator.finish(proto);
                     chunk.generated = true;
                     chunk.generated_entities = chunk.entities.len();
+                    chunk.stand_in |= unread;
                     add_stored_entities(generator.as_ref(), &mut chunk);
                     chunk
                 };
                 Done::Generated(chunk, read)
             }
             Job::Recheck(mut chunk, read) => {
-                let chunk = if let Some(saved) = generator.load(chunk.x, chunk.z) {
+                let (saved, unread) = generator.load_again(chunk.x, chunk.z);
+                let chunk = if let Some(saved) = saved {
                     generator.prepare_loaded(&mut *worker, &saved);
                     saved
                 } else {
+                    chunk.stand_in |= unread;
                     // Another holder may have saved entities here without the terrain.
                     add_stored_entities(generator.as_ref(), &mut chunk);
                     chunk
@@ -2138,7 +2157,13 @@ impl<G: ChunkGenerator> Jobs<G> {
 /// place of any an earlier read gave it. `PersistentEntitySectionManager.updateChunkStatus` asks
 /// for the stored entities of every chunk that becomes accessible, whether its terrain was read
 /// or generated: an entity can be saved in a chunk that has never been generated.
+///
+/// A stand-in ([`Chunk::stand_in`]) places none of its own: the saved chunk's are stored already, and
+/// these would be saved beside them on every visit.
 fn add_stored_entities<G: ChunkGenerator>(generator: &G, chunk: &mut Chunk) {
+    if chunk.stand_in {
+        chunk.generated_entities = 0;
+    }
     chunk.entities.truncate(chunk.generated_entities);
     generator.read_entities(chunk);
 }
@@ -10293,6 +10318,8 @@ mod reload_tests {
         /// How often (1, 0) was finished from its proto chunk, which waits while `finish_closed`.
         finished: std::sync::atomic::AtomicUsize,
         finish_closed: std::sync::atomic::AtomicBool,
+        /// Whether a look for what somebody saved in (1, 0) fails.
+        unreadable: std::sync::atomic::AtomicBool,
         /// The thread that ticks: it reads nothing from the save.
         tick: std::thread::ThreadId,
     }
@@ -10306,6 +10333,7 @@ mod reload_tests {
                 closed: std::sync::atomic::AtomicBool::new(closed),
                 finished: Default::default(),
                 finish_closed: Default::default(),
+                unreadable: Default::default(),
                 tick: std::thread::current().id(),
             }
         }
@@ -10363,6 +10391,10 @@ mod reload_tests {
                 chunk.set(0, 64, 0, block?);
             }
             Some(chunk)
+        }
+        fn load_again(&self, x: i32, z: i32) -> (Option<Chunk>, bool) {
+            let unread = (x, z) == (1, 0) && self.unreadable.load(Ordering::SeqCst);
+            (self.load(x, z).filter(|_| !unread), unread)
         }
         /// As high as its X.
         fn lod_surface(&self, _: &mut (), x: i32, _z: i32) -> Option<crate::lod::Surface> {
@@ -10558,6 +10590,50 @@ mod reload_tests {
                 .map(|e| e.into_parts().0)
                 .collect();
             assert_eq!(got, expected, "{name}");
+        }
+    }
+
+    /// A chunk is a stand-in when the look for what another holder saved in it fails: as it is
+    /// finished from its proto chunk, and as it is checked after changing hands once finished. It
+    /// brings only the entities stored for it, not the ones generation placed.
+    #[test]
+    fn a_generated_chunk_is_a_stand_in_when_the_look_for_a_saved_one_fails() {
+        let held = |since| Some(Tenure { since, open: true });
+        for (name, fails_finishing, expected) in [
+            ("both read", None, false),
+            ("finishing", Some(true), true),
+            ("checked after", Some(false), true),
+        ] {
+            let level = Arc::new(SharedLevel::new(None, held(2), false));
+            level.finish_closed.store(true, Ordering::SeqCst);
+            level
+                .unreadable
+                .store(fails_finishing == Some(true), Ordering::SeqCst);
+            *level.entities.lock().unwrap() = vec![entity("stored")];
+            let mut streaming = streamer_of(&level);
+            let mut world = World::new(BlockStateId(0), 0);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut run = |until: &dyn Fn(&World) -> bool| {
+                while !until(&world) {
+                    assert!(Instant::now() < deadline, "{name}: it never came");
+                    let _ = streaming.update(&mut world);
+                    streaming.wait(Duration::from_millis(5));
+                }
+                world.chunks.get(&(1, 0)).map(|chunk| chunk.stand_in)
+            };
+            run(&|_| level.finished.load(Ordering::SeqCst) == 1);
+            level
+                .unreadable
+                .store(fails_finishing == Some(false), Ordering::SeqCst);
+            // It changes hands while it is finished, so it is looked for once more.
+            *level.hold.lock().unwrap() = held(4);
+            level.finish_closed.store(false, Ordering::SeqCst);
+            let got = run(&|w| w.chunks.contains_key(&(1, 0)));
+            assert_eq!(got, Some(expected), "{name}");
+            let (_, entities) = (world.loaded_entities.iter())
+                .find(|(key, _)| *key == (1, 0))
+                .unwrap();
+            assert_eq!(entities.len(), if expected { 1 } else { 2 }, "{name}");
         }
     }
 

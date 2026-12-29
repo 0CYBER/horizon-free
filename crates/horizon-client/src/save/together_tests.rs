@@ -205,7 +205,9 @@ fn overtaken_read(fail: bool, edit: bool) {
         None
     });
     let loaded = save.load_entities_from(key.0, key.1, None, |_| {
-        let read = save.try_read_record("entities", key.0, key.1);
+        let read = save
+            .try_read_record("entities", key.0, key.1)
+            .map_err(|_| ());
         let Some(job) = write.take() else { return read };
         if let Some((registered, entities)) = job {
             submit_job(&save, entities, false, registered);

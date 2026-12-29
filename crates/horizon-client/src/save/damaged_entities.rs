@@ -54,7 +54,7 @@ fn damage(region: &mut RegionFile, chunk: ChunkPos) -> Result<Option<String>> {
     if region.timestamp(chunk).is_none() {
         return Ok(None);
     }
-    let read = region.read(chunk)?.map(|r| r.nbt(Limits::saved()));
+    let read = region.read(chunk)?.map(|r| r.nbt(Limits::chunks()));
     let why = match read.transpose() {
         Ok(None) => "the record is cut off".into(),
         // Too large for this reader says nothing against the record.

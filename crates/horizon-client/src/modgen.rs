@@ -376,6 +376,11 @@ impl ChunkGenerator for ModTerrain {
             _ => None,
         }
     }
+    fn mark_stand_in(&self, proto: &mut crate::streaming::Proto) {
+        if let Some(ModProto::Ready(chunk)) = proto.downcast_mut() {
+            chunk.stand_in = true;
+        }
+    }
     fn finish(&self, proto: crate::streaming::Proto) -> Chunk {
         match *proto.downcast::<ModProto>().expect("mod terrain proto") {
             ModProto::Ready(chunk) => chunk,

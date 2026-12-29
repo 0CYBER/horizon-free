@@ -1184,7 +1184,7 @@ fn may_install(
     let Ok(Some(record)) = region.read_external_from(chunk, staging) else {
         return Ok(false);
     };
-    let Ok(root) = record.nbt(Limits::saved()) else {
+    let Ok(root) = record.nbt(Limits::chunks()) else {
         return Ok(false);
     };
     let version = data_version(&root.tag, -1);
@@ -1215,7 +1215,7 @@ fn holds_inline_chunk_at(region: &mut RegionFile, target: i32) -> bool {
             && matches!(
                 region.read(pos),
                 Ok(Some(record)) if record
-                    .nbt(Limits::saved())
+                    .nbt(Limits::chunks())
                     .is_ok_and(|root| data_version(&root.tag, -1) == target)
             )
     })

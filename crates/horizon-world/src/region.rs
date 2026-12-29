@@ -26,7 +26,8 @@ const SECTOR: usize = 4096;
 /// Zero padding for a chunk's last sector: streamed from this instead of a resized Vec.
 const ZERO_PAD: [u8; SECTOR] = [0; SECTOR];
 const HEADER: usize = SECTOR * 2;
-const MAX_COMPRESSED: usize = 64 * 1024 * 1024;
+/// The most stored bytes of one chunk. Vanilla has no cap; this is [`Limits::chunks`]'s byte cap.
+const MAX_COMPRESSED: usize = 1 << 30;
 /// The `.mcc` removals one handle tries before it lists its folder to learn
 /// which of them have a file: a few cost less than a listing.
 const REMOVALS_BEFORE_LISTING: u32 = 16;
@@ -60,7 +61,7 @@ pub fn sync_chunk_writes() -> bool {
 
 /// The most decode buffer a region-reading worker retains between chunks: a
 /// normal chunk decodes to well under this, and a crafted one that expands
-/// toward [`Limits::saved`]'s byte cap must not pin that much per thread for
+/// toward [`Limits::chunks`]'s byte cap must not pin that much per thread for
 /// the thread's life.
 pub const RETAINED_DECODE_BYTES: usize = 1 << 20;
 
@@ -675,6 +676,10 @@ fn read_record(
         let path = external_path(directory, chunk);
         match fs::metadata(&path) {
             Ok(meta) if !meta.is_file() => return Ok(None),
+            // Refused by its size, before any of it is read into memory.
+            Ok(meta) if meta.len() > MAX_COMPRESSED as u64 => {
+                return Err(invalid("external chunk compressed limit exceeded"));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
             Ok(_) => {}
@@ -987,7 +992,7 @@ impl RegionFile {
             Some(codec) if codec != record.compression => {
                 let bytes = record
                     .compression
-                    .decode(&record.compressed, Limits::saved().max_bytes)?;
+                    .decode(&record.compressed, Limits::chunks().max_bytes)?;
                 converted = ChunkRecord {
                     compression: codec,
                     compressed: codec.encode(&bytes)?,
@@ -1471,6 +1476,9 @@ impl RegionFile {
                     external.display()
                 )));
             }
+            Ok(meta) if meta.len() > MAX_COMPRESSED as u64 => {
+                return Err(invalid("external chunk compressed limit exceeded"));
+            }
             Ok(_) => {
                 bytes.truncate(5);
                 let limit = MAX_COMPRESSED + 1;
@@ -1485,7 +1493,7 @@ impl RegionFile {
 
     pub fn read_nbt(&mut self, chunk: ChunkPos) -> io::Result<Option<NamedTag>> {
         self.read(chunk)?
-            .map(|record| record.nbt(Limits::saved()))
+            .map(|record| record.nbt(Limits::chunks()))
             .transpose()
     }
 

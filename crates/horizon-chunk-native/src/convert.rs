@@ -783,7 +783,7 @@ impl Reader<'_> {
             Input::Anvil(file) if self.folder == Folder::Entities => {
                 let record = file.read(pos)?.ok_or("unreadable Anvil entity record")?;
                 let (root, order) = record.nbt_with_field_order(
-                    Limits::saved(),
+                    Limits::chunks(),
                     horizon_client_lib::entity_nbt::CUSTOM_DATA_NAME,
                 )?;
                 data = EntityData::capture(&root.tag, &order);
@@ -1087,7 +1087,7 @@ impl<'a> Output<'a> {
                         horizon_client_lib::entity_nbt::write_entity_chunk_with_data(
                             &tag,
                             &data,
-                            Limits::saved(),
+                            Limits::chunks(),
                             &mut bytes,
                         )
                         .map_err(|err| {
@@ -1096,7 +1096,7 @@ impl<'a> Output<'a> {
                         ChunkRecord::from_bytes(&bytes, Compression::Zlib, 0)?
                     } else {
                         let tag = payload.export(context);
-                        ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved())?
+                        ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::chunks())?
                     };
                     writer.write(pos, &record)?;
                     progress(1);

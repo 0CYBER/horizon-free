@@ -254,6 +254,10 @@ impl SaveDir {
         if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
             return Err(WriteFenced.into());
         }
+        let (mut records, mut poi) = (records, poi);
+        if folder == Folder::Region {
+            self.hold_back_unread(&mut records, &mut poi);
+        }
         let wait = wait.into();
         let barrier = || match wait {
             Wait::Async => Ok(()),
@@ -290,6 +294,39 @@ impl SaveDir {
         } else {
             Err(errors.join("; ").into())
         }
+    }
+    /// Takes out the stand-ins ([`Chunk::stand_in`]) that would go over a record that did not
+    /// read, with their POI.
+    fn hold_back_unread(
+        &self,
+        records: &mut Vec<((i32, i32), Record, Option<PersistCallback>)>,
+        poi: &mut Vec<Record>,
+    ) {
+        let mut snapshots = std::mem::take(poi).into_iter();
+        let mut kept = Vec::new();
+        records.retain(|((x, z), record, _)| {
+            let snapshot = snapshots.next();
+            // It tells for itself: a chunk that was there before a failed read is the player's
+            // own, and a stand-in stays one when a later read gets the record.
+            let keep = match record {
+                Record::Chunk(chunk, ..) => !chunk.stand_in,
+                Record::Proto(proto, _) => !proto.column.stand_in,
+                _ => true,
+            };
+            if keep {
+                poi.extend(snapshot);
+            } else {
+                kept.push((*x, *z));
+            }
+            keep
+        });
+        for (x, z) in kept {
+            self.report_held_back(x, z);
+        }
+    }
+    pub(super) fn report_held_back(&self, x: i32, z: i32) {
+        let why = "its saved record did not read and is kept";
+        crate::chunk_io::report_save_failure(&self.root, x, z, &why);
     }
     #[cfg(test)]
     pub(super) fn register(

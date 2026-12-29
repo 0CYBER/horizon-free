@@ -28,7 +28,8 @@ const NATIVE_ZSTD: u8 = 0x42;
 const NBT_ZSTD: u8 = 0x20;
 const NBT_LZ4: u8 = 0x22;
 const NBT_NONE: u8 = 0x23;
-const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// [`Limits::chunks`]'s byte cap: a record converted from Anvil keeps what Anvil held.
+const MAX_BYTES: usize = 1 << 30;
 const DEFAULT_ZSTD_LEVEL: i32 = 1;
 
 /// Whether a record uses the native chunk frame rather than the NBT frame.
@@ -107,11 +108,11 @@ pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// The Anvil path's saved-chunk node and depth bounds under the record byte cap.
+/// The Anvil path's chunk node and depth bounds under the record byte cap.
 fn nbt_limits() -> Limits {
     Limits {
         max_bytes: MAX_BYTES,
-        ..Limits::saved()
+        ..Limits::chunks()
     }
 }
 
