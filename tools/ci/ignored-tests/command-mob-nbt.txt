@@ -1,0 +1,1 @@
+horizon-client game::commands::data::residency_tests::mob_nbt_follows_the_id_after_a_swap_and_removal lib daily resources

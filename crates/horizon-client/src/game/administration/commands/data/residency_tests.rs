@@ -136,6 +136,27 @@ fn reload_preserves_runtime_identity(kind: &str) {
 
 #[test]
 #[ignore = "daily"]
+fn mob_nbt_follows_the_id_after_a_swap_and_removal() {
+    with_game(|game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("summon pig 8.5 65 8.5"));
+        assert!(game.run_command("summon cow 9.5 65 8.5"));
+        let pig = Target::Mob(game.mobs[0].id);
+        game.mob_index.rebuild(&game.mobs);
+        let saved = game.entity_nbt_in_level(pig).unwrap();
+        assert_eq!(saved.get("id"), Some(&Tag::String("minecraft:pig".into())));
+
+        // The cached slot now holds the cow, and the IDs are out of order.
+        game.mobs.swap(0, 1);
+        assert_eq!(game.entity_nbt_in_level(pig), Some(saved));
+        game.mobs.remove(1);
+        assert_eq!(game.entity_nbt_in_level(pig), None);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn mob_data_load_keeps_runtime_identity() {
     reload_preserves_runtime_identity("minecraft:pig");
 }

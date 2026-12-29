@@ -294,7 +294,10 @@ impl Game<'_> {
             Target::Mob(id) => {
                 // `saveWithoutId` writes the entity as saved, riders under
                 // `Passengers`: `/data get` reads the same tree persistence does (arismoko/horizon#1519).
-                let i = self.mobs.iter().position(|m| m.id == id)?;
+                let i = self
+                    .mob_index
+                    .cached(&self.mobs, id)
+                    .or_else(|| horizon_client::mobs::position_by_id(&self.mobs, id))?;
                 let mut tag = self.mob_tree_nbt(i);
                 let session = self
                     .lan_trade_conn(id)
