@@ -1,0 +1,4 @@
+# Per-chunk generator ownership's border rule (#19416): a neighbour's features and structure
+# pieces write nothing into an owned chunk that asked for none. It generates chunks from the
+# worldgen bundle, so it runs with the daily resources. Rows: PACKAGE TEST TARGET daily REASON.
+horizon-world worldgen::generator::mod_terrain::tests::an_owned_chunk_keeps_no_writes_from_its_neighbours lib daily resources

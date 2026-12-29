@@ -2777,19 +2777,37 @@ where
     ) -> Result<DecorateStats, GeneratorError> {
         // A chunk a declining generator owns that asks for no features places no biome features:
         // its structure pieces alone, or nothing.
-        let owned_without_features = self.mod_terrain.as_ref().and_then(|terrain| {
-            terrain
-                .owned_without_features(region[4].position())
-                .then_some(terrain.stages_at(region[4].position()).structures)
-        });
-        let decoration = match owned_without_features {
-            Some(true) => &self.decoration_pieces,
-            Some(false) => &None,
+        let center = region[4].position();
+        let stages = self
+            .mod_terrain
+            .as_ref()
+            .and_then(|terrain| terrain.decoration_stages(&worker.alias, center));
+        let decoration = match stages.filter(|s| !s.features) {
+            Some(s) if s.structures => &self.decoration_pieces,
+            Some(_) => &None,
             None => &self.decoration,
         };
         match decoration {
             Some(decoration) => {
-                let mut random = self.region_random_at(region[4].position());
+                // The center's stages already selected the pass. A neighbouring chunk may
+                // keep different stages, even if the generator declined the center.
+                let mut clip = super::generator_decoration::DecorationClip::default();
+                if let Some(terrain) = &self.mod_terrain {
+                    for (slot, chunk) in region.iter().enumerate() {
+                        if slot != 4
+                            && let Some(stages) =
+                                terrain.decoration_stages(&worker.alias, chunk.position())
+                        {
+                            clip.restrict(slot, stages);
+                        }
+                    }
+                }
+                // An aliased edge can supply extra references for a structures-only pass.
+                let structures = self
+                    .structures
+                    .as_ref()
+                    .filter(|_| stages.is_none_or(|s| s.structures));
+                let mut random = self.region_random_at(center);
                 decoration.decorate(
                     &self.data,
                     self.seed,
@@ -2798,8 +2816,9 @@ where
                     self.generation(),
                     worker,
                     region,
+                    clip,
                     &mut random,
-                    self.structures.as_ref(),
+                    structures,
                 )
             }
             // A mod's level that asks for neither structures nor features has nothing to place.
@@ -6893,7 +6912,7 @@ mod tests {
             )
         }
 
-        fn set_features(
+        pub(super) fn set_features(
             &mut self,
             name: &str,
             steps: Value,

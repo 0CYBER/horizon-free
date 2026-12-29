@@ -379,6 +379,12 @@ keep it pure, cheap and a function of the level, seed and position only. The lev
 `noise_settings` and resources the stages need, as with `vanilla_stages`, because it runs all of
 them. Chunks generated before a change in the answer keep the terrain they have.
 
+The destination chunk's stages also govern decoration from its neighbours. With `features` off,
+trees, ores and lakes stop at its border. With `structures` off, structure pieces stop there
+too, so a structure can be cut in half. Entities and block entities follow the feature or
+structure that places them. At an aliased edge the stored chunk's stages apply. A chunk the
+generator declines keeps vanilla decoration.
+
 `ChunkAccess::set_block_entity_nbt(nbt)` attaches pending block-entity NBT to the chunk being
 built (`ChunkAccess.setBlockEntityNbt`), promoted when the chunk becomes full
 (`LevelChunk.promotePendingBlockEntity`). The position comes from the tag's `x`, `y` and `z`
