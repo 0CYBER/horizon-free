@@ -105,7 +105,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .sample_prepared(&mut context, volume.as_ref(), quart)
                         .map(str::to_owned)
                 },
-                |name| Some(name),
+                |name: &String| Some(name.clone()),
             )?;
             writeln!(out, "fill {repeat}")?;
             for section in 0..height as usize / 16 {

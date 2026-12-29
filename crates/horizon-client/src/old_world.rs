@@ -10,6 +10,7 @@ use std::{
 use {
     horizon_core::nbt::Tag,
     horizon_world::{
+        chunk_status::ChunkStatus,
         registry::BlockStateId,
         worldgen::{
             biome::BiomeId,
@@ -30,7 +31,7 @@ pub struct SavedOldWorld {
     regions: Mutex<HashMap<(i32, i32), Arc<OnceLock<[u64; 16]>>>>,
     /// Each old chunk's blending data, its border columns calculated.
     blending: Mutex<HashMap<(i32, i32), Option<Arc<BlendingData>>>>,
-    kept_biomes: Mutex<HashMap<(i32, i32), Option<Arc<BiomeChunk<BiomeId>>>>>,
+    kept_biomes: Mutex<HashMap<(i32, i32), Arc<BiomeChunk<BiomeId>>>>,
 }
 impl SavedOldWorld {
     pub fn new(
@@ -71,15 +72,21 @@ impl SavedOldWorld {
         let index = ((x & 31) + (z & 31) * 32) as usize;
         bits[index / 64] & (1 << (index % 64)) != 0
     }
-    /// The saved chunk, decoded, if it is old and complete.
-    fn old_chunk(&self, x: i32, z: i32) -> Option<Chunk> {
+    /// The saved chunk, decoded, if it is old: complete, or with `proto`, one still to be
+    /// upgraded, such as a chunk from before 1.18, which the datafixer leaves `empty` with its
+    /// blocks under a `retrogen`. Vanilla blends beside, and limits carving around, either.
+    fn old_chunk(&self, x: i32, z: i32, proto: bool) -> Option<Chunk> {
         if !self.is_old(x, z) {
             return None;
         }
         self.save
             .tables
             .get_or_init(|| Arc::new(crate::save::SaveTables::new(&self.assets)));
-        self.save.load(x, z, self.assets.registry, &self.biomes)
+        let registry = self.assets.registry;
+        self.save.load(x, z, registry, &self.biomes).or_else(|| {
+            let load = || self.save.load_proto(x, z, registry, &self.biomes);
+            proto.then(load).flatten().map(|proto| proto.column)
+        })
     }
     fn client_to_generator_biome(&self, id: u16) -> BiomeId {
         let name = &self.biomes.get(id).name;
@@ -191,7 +198,7 @@ impl OldWorld for SavedOldWorld {
         }
         let made = (|| {
             let packed = self.packed(x, z)?;
-            let chunk = self.old_chunk(x, z)?;
+            let chunk = self.old_chunk(x, z, true)?;
             let mut sides = Sides::default();
             for side in Direction8::ALL {
                 let (dx, dz) = side.step();
@@ -214,10 +221,29 @@ impl OldWorld for SavedOldWorld {
             return None;
         }
         if let Some(found) = self.kept_biomes.lock().unwrap().get(&(x, z)) {
-            return found.clone();
+            return Some(found.clone());
         }
-        let made = (|| {
-            let chunk = self.old_chunk(x, z)?;
+        // Once its noise biomes are made they are never sampled again.
+        let kept = self
+            .save
+            .saved_noise_biomes(x, z, self.assets.registry, &self.biomes);
+        let kept = kept.filter(|kept| kept.status >= ChunkStatus::NoiseBiomes);
+        let kept = kept.and_then(|kept| {
+            let (min, height) = (kept.layout.min_y(), kept.layout.height());
+            let mut noise = BiomeChunk::new(ChunkPos::new(x, z), min, height, BiomeId(0)).ok()?;
+            noise
+                .fill(min, min + height - 1, |[qx, qy, qz]| {
+                    let section = &kept.sections[(qy - (min >> 2)) as usize / 4];
+                    let at = (qy & 3) << 4 | (qz & 3) << 2 | (qx & 3);
+                    let id = section.get(at as usize) as u16;
+                    Ok::<_, ()>(self.client_to_generator_biome(id))
+                })
+                .ok()?;
+            Some(Arc::new(noise))
+        });
+        let made = kept.or_else(|| {
+            // A chunk still to be upgraded runs the biome step again (`upgrading_biomes`).
+            let chunk = self.old_chunk(x, z, false)?;
             let (min, height) = (chunk.min_y(), chunk.sections.len() as i32 * 16);
             let mut biomes = BiomeChunk::new(ChunkPos::new(x, z), min, height, BiomeId(0)).ok()?;
             biomes
@@ -226,13 +252,30 @@ impl OldWorld for SavedOldWorld {
                 })
                 .ok()?;
             Some(Arc::new(biomes))
-        })();
+        })?;
+        // A chunk still to be upgraded has none yet, but will once it is saved: not kept.
         let mut cache = self.kept_biomes.lock().unwrap();
         if cache.len() > 4096 {
             cache.clear();
         }
         cache.insert((x, z), made.clone());
-        made
+        Some(made)
+    }
+    fn upgrading_biomes(&self, x: i32, z: i32) -> Option<Vec<[Option<BiomeId>; 64]>> {
+        if !self.is_old(x, z) {
+            return None;
+        }
+        let saved = self
+            .save
+            .saved_noise_biomes(x, z, self.assets.registry, &self.biomes)?;
+        (saved.upgrading && saved.status < ChunkStatus::NoiseBiomes).then(|| {
+            let known = |id: u32| self.data.biome_id(&self.biomes.get(id as u16).name);
+            saved
+                .sections
+                .iter()
+                .map(|section| std::array::from_fn(|i| known(section.get(i))))
+                .collect()
+        })
     }
 }
 

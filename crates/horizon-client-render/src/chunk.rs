@@ -1167,6 +1167,9 @@ pub struct Chunk {
     pub light_loaded: bool,
     /// Newly generated (not loaded from a save): eligible for generation-time spawns.
     pub fresh: bool,
+    /// A generated chunk that gets no original mobs: one still upgrading
+    /// (`ChunkStatusTasks.generateSpawn`). It is new, and saved, all the same.
+    pub no_original_mobs: bool,
     /// Finished from a proto chunk just now, in any kind of world, not read
     /// from a save (`ChunkEvent.Load`'s `isNewChunk`).
     pub generated: bool,
@@ -1325,6 +1328,7 @@ impl Chunk {
             lit: false,
             light_loaded: false,
             fresh: false,
+            no_original_mobs: false,
             generated: false,
             generated_entities: 0,
             entity_read: EntityRead::Ready,
@@ -1961,6 +1965,8 @@ pub struct SavedProto {
     pub noise_biomes: Option<Vec<PalettedContainer>>,
     /// Below-zero retrogen metadata retained while the saved chunk resumes.
     pub retrogen: Option<horizon_world::retrogen::BelowZeroRetrogen>,
+    /// Saved before the retrogen ran its terrain step, so nothing below y 0 is generated yet.
+    pub terrain_pending: bool,
 }
 
 /// Original metadata for a container whose loot has not been accessed.

@@ -7,6 +7,7 @@ use crate::{
     streaming::{ChunkGenerator, LodSampler, Proto},
 };
 use horizon_core::{
+    nbt::Compound,
     paletted::PalettedContainer,
     position::ChunkPos,
     ticks::{ProtoChunkTicks, SavedTick, TickTypeId},
@@ -18,6 +19,7 @@ use {
         heightmap::HeightmapType,
         item_defaults::ItemData,
         registry::BlockRegistry,
+        retrogen::BelowZeroRetrogen,
         worldgen::{
             biome_source::regions::RegionLayout,
             generator::{
@@ -136,7 +138,10 @@ struct ResidentProto {
     terrain_chunk: ProtoChunk,
     saved_biomes: Option<SavedBiomeCells>,
     saved_noise_biomes: Option<Vec<PalettedContainer>>,
+    /// A saved chunk under upgrade: the structures it references as saved, which stay.
+    old_structures: Option<StructureRefs>,
 }
+type StructureRefs = Vec<(Arc<str>, (i32, i32))>;
 struct SavedBiomeCells {
     min_y: i32,
     sections: Vec<PalettedContainer>,
@@ -174,7 +179,65 @@ impl ResidentProto {
         if let Some(saved) = &self.saved_biomes {
             saved.apply(&mut column);
         }
+        if let Some(saved) = &self.old_structures {
+            keep_old_structures(&mut column, saved);
+        }
         column
+    }
+}
+/// Puts the pieces of `start` in the `saved` start they were loaded from.
+fn update_pieces(saved: &mut Compound, start: Tag) {
+    let (Some(Tag::List(old)), Tag::Compound(mut start)) = (saved.get(&"Children".into()), start)
+    else {
+        return;
+    };
+    // Fewer pieces: a start that did not load whole, which only its saved form still has.
+    if let Some(new @ Tag::List(_)) = start.remove(&"Children".into())
+        && matches!(&new, Tag::List(new) if new.len() == old.len())
+    {
+        saved.insert("Children".into(), new);
+    }
+}
+/// An upgrading chunk keeps the structure data it was saved with, and takes a new start only
+/// when that lies in the upgrade's height (`ProtoChunk.setStartForStructure`). The saved starts
+/// take what decoration changed in their pieces, such as a mineshaft's placed spawner.
+fn keep_old_structures(column: &mut Chunk, saved: &[(Arc<str>, (i32, i32))]) {
+    for reference in saved {
+        if !column.structure_refs.contains(reference) {
+            column.structure_refs.push(reference.clone());
+        }
+    }
+    let starts = std::mem::take(&mut column.structure_starts);
+    let starts: Vec<_> = starts
+        .iter()
+        .filter_map(|s| {
+            let fits = s.bounding_box.min[1] >= -64 && s.bounding_box.max[1] <= -1;
+            Some((s.name.as_str(), fits, s.save()?))
+        })
+        .collect();
+    if starts.is_empty() {
+        return;
+    }
+    let extras = Arc::make_mut(column.saved.get_or_insert_default());
+    let compound = |tag: &mut Compound, key: &str| {
+        tag.entry(key.into())
+            .or_insert_with(|| Tag::Compound(Compound::new()));
+    };
+    compound(&mut extras.root, "structures");
+    if let Some(Tag::Compound(structures)) = extras.root.get_mut(&"structures".into()) {
+        compound(structures, "starts");
+        if let Some(Tag::Compound(kept)) = structures.get_mut(&"starts".into()) {
+            for (name, fits, start) in starts {
+                match kept.get_mut(&name.into()) {
+                    Some(Tag::Compound(saved)) => update_pieces(saved, start),
+                    Some(_) => {}
+                    None if fits => {
+                        kept.insert(name.into(), start);
+                    }
+                    None => {}
+                }
+            }
+        }
     }
 }
 /// WorldGenRegion.setBlock gives every block with a block entity a new
@@ -223,6 +286,34 @@ fn add_default_block_entities(kinds: &[Option<&str>], out: &mut Chunk, raw: &mut
 }
 
 impl VanillaTerrain {
+    /// Saved quart biomes as the generator's ids, by section; `None` for one it doesn't know.
+    /// Saved ids belong to the client's biome table. The generator has its own ordering and
+    /// cannot index biomes removed with a mod.
+    fn generator_biomes(
+        &self,
+        saved: &[PalettedContainer],
+    ) -> Vec<[Option<horizon_world::worldgen::biome::BiomeId>; 64]> {
+        let by_saved_id: std::collections::HashMap<_, _> = self
+            .biome_map
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(index, &id)| {
+                (
+                    u32::from(id),
+                    horizon_world::worldgen::biome::BiomeId(index as u32),
+                )
+            })
+            .collect();
+        saved
+            .iter()
+            .map(|container| {
+                let mut values = [0u32; 64];
+                container.unpack(&mut values);
+                std::array::from_fn(|i| by_saved_id.get(&values[i]).copied())
+            })
+            .collect()
+    }
     /// Generated native entities use their declared type; undeclared signs
     /// keep their template's vanilla type and start with editable text.
     pub fn add_mod_signs(&mut self, facts: &crate::blocks::BlockFacts) {
@@ -1353,6 +1444,7 @@ impl ChunkGenerator for VanillaTerrain {
                     terrain_chunk: chunk,
                     saved_biomes: None,
                     saved_noise_biomes: None,
+                    old_structures: None,
                 })))
             }
             Err(e) => {
@@ -1381,6 +1473,7 @@ impl ChunkGenerator for VanillaTerrain {
                 entities: Vec::new(),
                 noise_biomes: None,
                 retrogen: None,
+                terrain_pending: false,
             },
         );
         // ChunkStatusTasks.full / SerializableChunkData.read: a full chunk stands in
@@ -1476,15 +1569,20 @@ impl ChunkGenerator for VanillaTerrain {
             let values: Vec<_> = taken
                 .into_iter()
                 .map(|p| match *p {
-                    VanillaProto::Ready(c) => {
-                        (c.terrain_chunk, c.saved_biomes, c.saved_noise_biomes)
-                    }
+                    VanillaProto::Ready(c) => (
+                        c.terrain_chunk,
+                        c.saved_biomes,
+                        c.saved_noise_biomes,
+                        c.old_structures,
+                    ),
                     VanillaProto::Failed(..) => unreachable!(),
                 })
                 .collect();
             let (mut chunks, mut saved_biomes, mut saved_noise_biomes) =
                 (Vec::new(), Vec::new(), Vec::new());
-            for (chunk, biomes, noise) in values {
+            let mut old_structures = Vec::new();
+            for (chunk, biomes, noise, old) in values {
+                old_structures.push(old);
                 chunks.push(chunk);
                 saved_biomes.push(biomes);
                 saved_noise_biomes.push(noise);
@@ -1515,16 +1613,18 @@ impl ChunkGenerator for VanillaTerrain {
             for (chunk, &[dx, dz]) in array.iter_mut().zip(&shifts) {
                 chunk.shift_chunks([-dx, -dz]);
             }
-            for (((slot, chunk), saved_biomes), saved_noise_biomes) in region
+            for ((((slot, chunk), saved_biomes), saved_noise_biomes), old_structures) in region
                 .iter_mut()
                 .zip(array)
                 .zip(saved_biomes)
                 .zip(saved_noise_biomes)
+                .zip(old_structures)
             {
                 *slot = Box::new(VanillaProto::Ready(Box::new(ResidentProto {
                     terrain_chunk: chunk,
                     saved_biomes,
                     saved_noise_biomes,
+                    old_structures,
                 })));
             }
         } else {
@@ -1647,16 +1747,15 @@ impl ChunkGenerator for VanillaTerrain {
                     .collect()
             })),
             retrogen: chunk.terrain.below_zero_retrogen().cloned(),
+            // A restored chunk has had its terrain step.
+            terrain_pending: false,
         })
     }
     fn resume_proto(&self, worker: &mut GeneratorWorker, saved: &SavedProto) -> Option<Proto> {
-        // Retrogen runs generation over the saved chunk, and a mod's shape is laid on new terrain.
+        // A mod's shape is laid on new terrain.
         // A record must cover the level and hold the tick lists, which generation would else keep.
         let column = &saved.column;
-        if saved.retrogen.is_some()
-            || self.generator.chunk_shaper().is_some()
-            || column.saved.is_none()
-        {
+        if self.generator.chunk_shaper().is_some() || column.saved.is_none() {
             return None;
         }
         worker.set_alias(self.alias());
@@ -1664,9 +1763,16 @@ impl ChunkGenerator for VanillaTerrain {
             self.elapsed_ms().max(1),
             std::sync::atomic::Ordering::Relaxed,
         );
-        let terrain_chunk = worker
-            .resume_proto(ChunkPos::new(column.x, column.z))
-            .ok()?;
+        let pos = ChunkPos::new(column.x, column.z);
+        // An upgrading chunk saved before its terrain step still needs what lies below y 0.
+        let terrain_chunk = match saved.retrogen.as_ref().filter(|_| saved.terrain_pending) {
+            Some(retrogen) => {
+                let biomes = saved.noise_biomes.as_deref().unwrap_or_default();
+                worker.upgrade_proto(pos, retrogen.clone(), self.generator_biomes(biomes))
+            }
+            None => worker.resume_proto(pos),
+        }
+        .ok()?;
         let terrain = &terrain_chunk.terrain;
         if column.min_y() > terrain.min_y() || column.max_y() < terrain.min_y() + terrain.height() {
             return None;
@@ -1675,6 +1781,7 @@ impl ChunkGenerator for VanillaTerrain {
             terrain_chunk,
             saved_biomes: None,
             saved_noise_biomes: None,
+            old_structures: None,
         }))))
     }
     /// Restore saved blocks, biome cells and decoration state. Structure lookups
@@ -1690,45 +1797,40 @@ impl ChunkGenerator for VanillaTerrain {
             entities,
             noise_biomes,
             retrogen,
+            terrain_pending,
         } = saved;
         let column = &column;
-        chunk.saved_biomes = Some(SavedBiomeCells::capture(column));
-        // SaveDir already baked biome-only upgrades. For remaining below-zero
-        // retrogen use the generated cells, otherwise resume the saved palette.
-        let rerun_biomes = retrogen.is_some();
-        chunk.terrain.set_below_zero_retrogen(retrogen);
-        if !rerun_biomes && let Some(noise_biomes) = noise_biomes {
-            // Saved ids belong to the client's biome table. The generator has
-            // its own ordering and cannot index biomes removed with a mod.
-            let by_saved_id: std::collections::HashMap<_, _> = self
-                .biome_map
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(index, &id)| {
-                    (
-                        u32::from(id),
-                        horizon_world::worldgen::biome::BiomeId(index as u32),
-                    )
-                })
-                .collect();
-            let sections = noise_biomes
+        // SaveDir already baked biome-only upgrades. A chunk still to get its terrain below
+        // y 0 has no block biomes yet: its noise biomes were resolved while generating. Until
+        // an upgrading chunk is decorated they are baked again there, beside its neighbours.
+        if !terrain_pending && (retrogen.is_none() || decorated) {
+            chunk.saved_biomes = Some(SavedBiomeCells::capture(column));
+        }
+        // `blending_data` marks an old chunk whose retrogen already finished, at its target,
+        // before it was decorated: its saved structures still stand.
+        let upgraded = retrogen.is_some()
+            || (column.saved.as_deref())
+                .is_some_and(|extras| extras.root.contains_key(&"blending_data".into()));
+        chunk.old_structures = upgraded.then(|| column.structure_refs.clone());
+        chunk.terrain.set_below_zero_retrogen(retrogen.clone());
+        if !terrain_pending && let Some(noise_biomes) = noise_biomes {
+            let sections = self
+                .generator_biomes(&noise_biomes)
                 .iter()
                 .zip(chunk.noise_biome_sections())
-                .map(|(container, generated)| {
-                    let mut values = [0u32; 64];
-                    container.unpack(&mut values);
-                    std::array::from_fn(|i| {
-                        by_saved_id.get(&values[i]).copied().unwrap_or(generated[i])
-                    })
-                })
+                .map(|(saved, generated)| std::array::from_fn(|i| saved[i].unwrap_or(generated[i])))
                 .collect();
             chunk.replace_noise_biomes(sections);
             chunk.saved_noise_biomes = Some(noise_biomes);
         }
         let (bx, bz) = (column.x * 16, column.z * 16);
+        // Below y 0 a pending upgrade keeps the new terrain under the old, all-air sections.
         let (lo, hi) = (
-            chunk.terrain.min_y().max(column.min_y()),
+            chunk
+                .terrain
+                .min_y()
+                .max(column.min_y())
+                .max(if terrain_pending { 0 } else { i32::MIN }),
             (chunk.terrain.min_y() + chunk.terrain.height()).min(column.max_y()),
         );
         let mut states = [0u32; 4096];
@@ -1752,11 +1854,27 @@ impl ChunkGenerator for VanillaTerrain {
                 }
             }
         }
+        // `ChunkStatusTasks.buildTerrain` after the terrain: the old bedrock floor becomes
+        // deepslate, then the columns that had none are emptied below y 0.
+        if terrain_pending && let Some(retrogen) = &retrogen {
+            if let Err(e) = BelowZeroRetrogen::replace_old_bedrock(&mut chunk.terrain)
+                .and_then(|()| retrogen.apply_bedrock_mask(&mut chunk.terrain))
+            {
+                log::warn!("Horizon: upgrading chunk {} {}: {e:?}", column.x, column.z);
+            }
+            chunk
+                .terrain
+                .update_retro_gen_status(horizon_world::chunk_status::ChunkStatus::Terrain);
+        }
         if decorated {
             chunk
                 .terrain
                 .set_generation_stage(PreLightChunkStage::Features);
             chunk.set_decorated();
+            // `ChunkStep.completeChunkGeneration`: an upgrade that ends at features is done.
+            chunk
+                .terrain
+                .update_retro_gen_status(horizon_world::chunk_status::ChunkStatus::Features);
         }
         // Heightmaps follow the blocks (ProtoChunk primes missing ones on read).
         let stage = chunk.terrain.generation_stage().heightmaps();
@@ -1783,7 +1901,10 @@ impl ChunkGenerator for VanillaTerrain {
             });
             *chunk.terrain.fluid_ticks_mut() = ticks(&extras.fluid_ticks, &Some);
         }
-        chunk.terrain.clear_postprocessing();
+        // A pending upgrade keeps the marks of the terrain just generated.
+        if !terrain_pending {
+            chunk.terrain.clear_postprocessing();
+        }
         for &[x, y, z] in &column.postprocess {
             chunk.terrain.mark_postprocessing(x, y, z);
         }
@@ -1820,7 +1941,10 @@ impl ChunkGenerator for VanillaTerrain {
             VanillaProto::Failed(x, z) => return Chunk::with_layout(x, z, self.layout()),
         };
         // A mod's shape goes on before the chunk is lit, saved or sent: nobody sees it without.
-        if let Some(shaper) = self.generator.chunk_shaper() {
+        // Not over a chunk from before an upgrade, whose blocks are the player's.
+        if let Some(shaper) = self.generator.chunk_shaper()
+            && chunk.old_structures.is_none()
+        {
             chunk.shape(&**shaper);
         }
         let mut out = chunk.column(self);
@@ -1857,7 +1981,12 @@ impl ChunkGenerator for VanillaTerrain {
         for s in &mut out.sections {
             Arc::make_mut(s).compact();
         }
+        // `fresh` is what gets the chunk saved; only the mobs are left out while upgrading.
         out.fresh = true;
+        // An upgrade that ends with the light is over by then (`ProtoChunk.updateRetroGenStatus`).
+        out.no_original_mobs = (chunk.terrain.below_zero_retrogen()).is_some_and(|data| {
+            data.next_status(horizon_world::chunk_status::ChunkStatus::Light) < data.target_status()
+        });
         out
     }
 }

@@ -52,7 +52,7 @@ fn candidates_precede_old_columns_and_errors_short_circuit() {
             Ok(name)
         );
         assert_eq!(
-            resolver.sample([0, -1, 0], |_| None, |_| Ok("old")),
+            resolver.sample([0, -1, 0], |_| None::<&str>, |_| Ok("old")),
             Ok("old")
         );
     }
@@ -60,7 +60,7 @@ fn candidates_precede_old_columns_and_errors_short_circuit() {
     assert_eq!(
         normal.sample(
             [0, 0, 0],
-            |_| panic!("normal resolver must not inspect keys"),
+            |_| -> Option<&str> { panic!("normal resolver must not inspect keys") },
             |_| panic!("normal resolver must not read old columns")
         ),
         Ok("candidate")
@@ -87,7 +87,7 @@ fn upgrade_fill_preserves_columns_and_section_atomicity() {
                 Ok("minecraft:plains".to_owned())
             }
         },
-        |name| Some(name),
+        |name: &String| Some(name.clone()),
     );
     assert_eq!(result, Err(BiomeFillError::Resolve("failure")));
     for y in -16..-12 {
@@ -109,7 +109,7 @@ fn upgrade_fill_preserves_columns_and_section_atomicity() {
             -1,
             true,
             |_| Ok::<_, ()>("minecraft:lush_caves".to_owned()),
-            |name| Some(name),
+            |name: &String| Some(name.clone()),
         )
         .unwrap();
     assert_eq!(chunk.noise_biome([-4, -16, 8]), "minecraft:lush_caves");

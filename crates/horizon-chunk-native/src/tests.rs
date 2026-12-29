@@ -141,6 +141,7 @@ fn proto(chunk: Chunk) -> NamedTag {
             entities: Vec::new(),
             noise_biomes: None,
             retrogen: None,
+            terrain_pending: false,
         },
         context.registry,
         context.biomes,

@@ -10,7 +10,7 @@ use std::{
 fn n(v: &Value) -> i32 {
     v.as_i64().unwrap() as i32
 }
-fn biome_key(id: &i32) -> Option<&str> {
+fn biome_key(id: &i32) -> Option<&'static str> {
     match *id {
         0 => Some("minecraft:lush_caves"),
         1 => Some("minecraft:dripstone_caves"),

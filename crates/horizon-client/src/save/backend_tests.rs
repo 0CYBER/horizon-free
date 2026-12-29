@@ -688,6 +688,7 @@ fn a_generated_chunk_takes_the_entities_saved_in_it_once() {
             entities: Vec::new(),
             noise_biomes: None,
             retrogen: None,
+            terrain_pending: false,
         }],
         registry(),
         biomes(),

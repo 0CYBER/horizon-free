@@ -424,6 +424,12 @@ pub trait OldWorld: Send + Sync {
     /// The biomes an old chunk keeps (what the chunk stores, not what the
     /// generator would make there), which its neighbours' surfaces read.
     fn old_biomes(&self, x: i32, z: i32) -> Option<Arc<super::biome_chunk::BiomeChunk<BiomeId>>>;
+    /// The noise biomes saved in an old chunk whose upgrade has yet to sample those below y 0,
+    /// by section; `None` for one the generator doesn't know. A chunk with no upgrade to do
+    /// keeps none.
+    fn upgrading_biomes(&self, _x: i32, _z: i32) -> Option<Vec<[Option<BiomeId>; 64]>> {
+        None
+    }
     /// The structure starts an old chunk saved (`structures.starts`): each
     /// structure's name and the union of its pieces' bounding boxes
     /// (`[min x, min y, min z, max x, max y, max z]`). What the chunk saved

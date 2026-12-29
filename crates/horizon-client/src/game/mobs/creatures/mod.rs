@@ -1497,11 +1497,14 @@ impl Game<'_> {
             .filter(|k| self.world.chunks.get(k).is_some_and(|c| c.fresh && c.lit))
             .collect();
         for key in fresh {
+            let spawn = (self.world.chunks.get(&key)).is_some_and(|c| !c.no_original_mobs);
             self.world.chunks.mutate_chunk(key, |c| {
                 Arc::make_mut(c).fresh = false;
             });
             self.world.chunks.remove_fresh(&key);
-            self.spawn_generation_creatures(key.0, key.1);
+            if spawn {
+                self.spawn_generation_creatures(key.0, key.1);
+            }
         }
     }
     /// Advance every mob one tick, then apply their events.

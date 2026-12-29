@@ -281,13 +281,13 @@ impl<T: Clone> BiomeChunk<T> {
     /// Decorate candidate sampling with the pinned below-zero biome policy.
     /// `upgrading` is captured once for this fill, as at native resolver creation.
     /// Keys describe holder identity; unkeyed/direct values must return `None`.
-    pub fn fill_with_retrogen<E>(
+    pub fn fill_with_retrogen<E, K: AsRef<str>>(
         &mut self,
         min_y: i32,
         max_y: i32,
         upgrading: bool,
         resolve: impl FnMut([i32; 3]) -> Result<T, E>,
-        biome_key: impl Fn(&T) -> Option<&str>,
+        biome_key: impl Fn(&T) -> Option<K>,
     ) -> Result<(), BiomeFillError<E>>
     where
         T: PartialEq,
