@@ -207,6 +207,88 @@ fn registered_crafting_remainder_drops_through_server_item_toss() {
 
 #[test]
 #[ignore = "daily"]
+fn bulk_recipe_grants_skip_special_machines_but_keep_hidden_crafting() {
+    struct BookRecipes;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for BookRecipes {
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            r.register_recipe_type("press");
+            r.register_raw_recipe_serializer("normal", "book_test:press");
+            r.register_special_raw_recipe_serializer("automatic", "book_test:press");
+            let kind = Kind {
+                stick: r.item_key("minecraft:stick"),
+                diamond: r.item_key("minecraft:diamond"),
+                bucket: r.item_key("minecraft:bucket"),
+            };
+            r.register_crafting_recipe_serializer("grid", kind);
+        }
+        fn data_pack_files(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::DataPackFilesEvent<'_>,
+        ) {
+            for (id, serializer) in [("a", "automatic"), ("b", "normal"), ("c", "grid")] {
+                event.files.push((
+                    format!("recipe/book_test:{id}"),
+                    format!(r#"{{"type":"book_test:{serializer}"}}"#).into_bytes(),
+                ));
+            }
+        }
+    }
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("book_test", Box::new(BookRecipes))].into();
+    mod_platform::testing::with_mods(mods, || {
+        super::native_guest_turn_tests::with_guests(|game| {
+            let scratch = tempfile::tempdir().unwrap();
+            game.world_root = scratch.path().to_owned();
+            game.build_registries();
+            let stack = game.reload_datapacks(false, &[]).unwrap();
+            let resources = game.options.resources.clone();
+            game.world_tables = game
+                .stage_world_tables(&stack, false, &resources)
+                .unwrap()
+                .0;
+            game.build_registries();
+            game.set_allow_commands(true);
+
+            let player = game.player(12).unwrap();
+            let machine = ["book_test:a", "book_test:b"];
+            assert_eq!(game.player_award_recipes(player, &machine), Some(1));
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:a"),
+                Some(false)
+            );
+            assert_eq!(game.player_reset_recipes(player, &machine), Some(1));
+
+            assert!(game.run_command("recipe give @a *"));
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:a"),
+                Some(false)
+            );
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:b"),
+                Some(true)
+            );
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:c"),
+                Some(true)
+            );
+            assert_eq!(game.player_reset_recipes(player, &["book_test:a"]), Some(0));
+            assert!(game.run_command("recipe take @a *"));
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:b"),
+                Some(false)
+            );
+            assert_eq!(
+                game.player_has_discovered_recipe(player, "book_test:c"),
+                Some(false)
+            );
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn unregistered_serializer_failed_reload_preserves_previous_recipes() {
     let bad_recipe = Arc::new(AtomicBool::new(false));
     let mods: mod_api::Mods = vec![mod_api::ModEntry::new(

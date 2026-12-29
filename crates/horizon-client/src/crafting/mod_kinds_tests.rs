@@ -126,6 +126,18 @@ pub(crate) fn with_shape_recipe(
     });
 }
 #[test]
+fn context_crafting_kinds_still_have_no_numbered_display() {
+    with_recipe(0, |_, _| {
+        let index = crate::recipe_book::RecipeIndex::load_from_sources(&[(
+            "test:literal".into(),
+            serde_json::json!({"type":"test:literal", "rest":0}),
+        )]);
+        assert!(index.special("test:literal"));
+        assert_eq!(index.first_display("test:literal"), None);
+    });
+}
+
+#[test]
 fn serializer_refusal_skips_known_recipe_and_unknown_refuses_load() {
     with_recipe(0, |_, _| {
         let mut errors = Vec::new();

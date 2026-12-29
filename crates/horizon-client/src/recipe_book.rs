@@ -1321,7 +1321,7 @@ impl RecipeIndex {
         let mut recipes = std::collections::BTreeMap::new();
         let mut insert = |id: String, v: &serde_json::Value| {
             let kind = v["type"].as_str().unwrap_or_default();
-            let special = mod_api::__private::parts_installation::recipe_owner(kind).is_some_and(|(ty, _)| ty == "minecraft:crafting")
+            let special = mod_api::__private::parts_installation::recipe_special(kind)
                 || kind.starts_with("minecraft:crafting_special_")
                 || kind == "minecraft:crafting_decorated_pot"
                 // A brewing recipe has no recipe book display of its own

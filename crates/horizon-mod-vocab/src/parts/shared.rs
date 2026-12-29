@@ -52,6 +52,15 @@ impl<P: ?Sized> Clone for Attached<P> {
 }
 
 // no wire: process-local registration and dispatch storage contains trait objects and owning-mod identities.
+#[derive(Clone)]
+pub(crate) struct RegisteredRecipeSerializer {
+    pub(crate) owner: usize,
+    pub(crate) recipe_type: String,
+    pub(crate) handler: crate::RecipeOwner,
+    pub(crate) special: bool,
+}
+
+// no wire: process-local registration and dispatch storage contains trait objects and owning-mod identities.
 /// Every mod's parts, by the id of the thing they are attached to, in dispatch order.
 #[derive(Clone, Default)]
 // exhaustive: its fields are private, so mods cannot build or destructure it
@@ -141,7 +150,7 @@ pub struct Parts {
     /// Separately declared mod recipe types.
     pub(crate) recipe_types: HashMap<Box<str>, usize>,
     /// Serializer IDs, their produced recipe types and retained owners.
-    pub(crate) recipe_serializers: HashMap<Box<str>, (usize, String, crate::RecipeOwner)>,
+    pub(crate) recipe_serializers: HashMap<Box<str>, RegisteredRecipeSerializer>,
     /// Entity selector tokens the mods registered, by name, in registration order.
     pub(crate) entity_selectors: Vec<EntitySelectorInfo>,
     /// Frozen raw payload declarations and their sole receiving owners.

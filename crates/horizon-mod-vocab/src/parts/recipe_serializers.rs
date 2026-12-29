@@ -5,6 +5,12 @@ use super::*;
 pub trait RecipeSerializer: Send + Sync + 'static {
     /// Mod-owned portable value.
     type Value: Send + Sync + 'static;
+    /// Whether all recipes of this serializer are special: the vanilla recipe book
+    /// neither learns them nor assigns them display IDs. Read once at registration.
+    /// They remain available through `recipes_of_type` and datapack synchronization.
+    fn is_special(&self) -> bool {
+        false
+    }
     /// Missing Wire support refuses registration by serializer name.
     fn codec(&self) -> Option<crate::CraftingRecipeCodec<Self::Value>> {
         None
@@ -33,9 +39,14 @@ impl<S: RecipeSerializer> crate::CraftingRecipeKind for ReadOnly<S> {
         None
     }
 }
-struct Raw;
+struct Raw {
+    special: bool,
+}
 impl RecipeSerializer for Raw {
     type Value = String;
+    fn is_special(&self) -> bool {
+        self.special
+    }
     fn codec(&self) -> Option<crate::CraftingRecipeCodec<String>> {
         Some(crate::CraftingRecipeCodec::wire())
     }
@@ -58,13 +69,21 @@ impl dyn Registrar + '_ {
         recipe_type: &str,
         serializer: S,
     ) {
-        let kind = ReadOnly(serializer);
-        let handler = crate::parts::crafting_recipes::typed_handler(kind);
-        self.add_recipe_serializer(name, recipe_type, handler);
+        let special = serializer.is_special();
+        let handler = crate::parts::crafting_recipes::typed_handler(ReadOnly(serializer));
+        if special {
+            self.add_special_recipe_serializer(name, recipe_type, handler);
+        } else {
+            self.add_recipe_serializer(name, recipe_type, handler);
+        }
     }
     /// Register an object-preserving JSON serializer for a mod-read machine recipe type.
     /// Declare recipe_type with register_recipe_type first (or elsewhere at startup).
     pub fn register_raw_recipe_serializer(&mut self, name: &str, recipe_type: &str) {
-        self.register_read_only_recipe_serializer(name, recipe_type, Raw);
+        self.register_read_only_recipe_serializer(name, recipe_type, Raw { special: false });
+    }
+    /// Like `register_raw_recipe_serializer`, but without recipe-book learning or display IDs.
+    pub fn register_special_raw_recipe_serializer(&mut self, name: &str, recipe_type: &str) {
+        self.register_read_only_recipe_serializer(name, recipe_type, Raw { special: true });
     }
 }

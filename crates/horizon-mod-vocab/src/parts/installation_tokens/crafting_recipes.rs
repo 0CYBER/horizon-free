@@ -20,6 +20,11 @@ pub fn recipe_serializers() -> Vec<(String, String)> {
     crate::parts::installed_recipe_serializers()
 }
 
+/// Whether this enabled serializer opts out of vanilla recipe-book learning and numbering.
+pub fn recipe_special(name: &str) -> bool {
+    crate::parts::installed_recipe_special(name)
+}
+
 /// Either supported serializer ABI, for engine dispatch.
 pub fn recipe_owner(name: &str) -> Option<(String, crate::RecipeOwner)> {
     crate::parts::installed_recipe_owner(name)

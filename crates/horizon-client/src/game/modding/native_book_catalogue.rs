@@ -124,17 +124,10 @@ impl Game<'_> {
             .declaration()
             .clone();
         let generation = index.generation();
-        let mut declarations: Vec<_> = index
-            .categories()
-            .filter(|category| {
-                category.target_menu == menu.as_str() && category.book.as_str() == book.as_str()
-            })
-            .cloned()
-            .collect();
+        let mut declarations = index
+            .panel(menu.as_str(), &bound_book)
+            .map_or_else(Vec::new, |panel| panel.known_catalogue(&before.known));
         for category in &mut declarations {
-            category
-                .displays
-                .retain(|entry| before.known.contains(&entry.recipe));
             for entry in &mut category.displays {
                 for display in &mut entry.displays {
                     self.concretize_mod_book_display(display)?;

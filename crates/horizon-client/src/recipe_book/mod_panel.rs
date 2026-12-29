@@ -32,6 +32,23 @@ impl<'a> ModBookPanel<'a> {
             .filter_map(|id| self.index.category(id))
     }
 
+    /// The server sends every tab in panel order, with only the player's known recipes.
+    /// Keep a tab even when the player has not learned any of its recipes yet.
+    pub fn known_catalogue(
+        &self,
+        known: &std::collections::BTreeSet<String>,
+    ) -> Vec<RecipeBookCategory> {
+        self.categories()
+            .cloned()
+            .map(|mut category| {
+                category
+                    .displays
+                    .retain(|entry| known.contains(&entry.recipe));
+                category
+            })
+            .collect()
+    }
+
     /// The search category declared for this book, never a global search union.
     pub fn search_group(&self) -> &'a str {
         &self.index.books[self.book.as_str()].1

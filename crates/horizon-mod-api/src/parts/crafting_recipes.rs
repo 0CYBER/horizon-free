@@ -23,7 +23,25 @@ impl RecipeSerializersRegistrar for PartRegistrar {
         recipe_type: &str,
         handler: Option<Arc<dyn crate::CraftingRecipeHandler>>,
     ) {
-        self.install_recipe(name, recipe_type, handler.map(crate::RecipeOwner::Legacy));
+        self.install_recipe(
+            name,
+            recipe_type,
+            handler.map(crate::RecipeOwner::Legacy),
+            false,
+        );
+    }
+    fn add_special_recipe_serializer(
+        &mut self,
+        name: &str,
+        recipe_type: &str,
+        handler: Option<Arc<dyn crate::CraftingRecipeHandler>>,
+    ) {
+        self.install_recipe(
+            name,
+            recipe_type,
+            handler.map(crate::RecipeOwner::Legacy),
+            true,
+        );
     }
     fn add_recipe_serializer_v2(
         &mut self,
@@ -34,6 +52,7 @@ impl RecipeSerializersRegistrar for PartRegistrar {
             name,
             "minecraft:crafting",
             handler.map(crate::RecipeOwner::Context),
+            true,
         );
     }
 }
@@ -43,6 +62,7 @@ impl PartRegistrar {
         name: &str,
         recipe_type: &str,
         handler: Option<crate::RecipeOwner>,
+        special: bool,
     ) {
         let id = match self.owned_declaration_id(name) {
             Ok(id) => id,
@@ -65,9 +85,15 @@ impl PartRegistrar {
             ));
             return;
         }
-        self.parts
-            .recipe_serializers
-            .insert(id.into(), (self.mod_index, recipe_type.into(), handler));
+        self.parts.recipe_serializers.insert(
+            id.into(),
+            RegisteredRecipeSerializer {
+                owner: self.mod_index,
+                recipe_type: recipe_type.into(),
+                handler,
+                special: special || recipe_type == "minecraft:crafting",
+            },
+        );
     }
 }
 
@@ -132,6 +158,9 @@ mod tests {
         )])
         .unwrap();
         mod_vocab::__private::resolve_items(["test:result"]).unwrap();
+        assert!(mod_vocab::__private::parts_installation::recipe_special(
+            "test:diagonal"
+        ));
         let handler =
             mod_vocab::__private::parts_installation::crafting_recipe("test:diagonal").unwrap();
         let value = handler.decode(r#"{"count":3}"#).unwrap();
@@ -162,6 +191,48 @@ mod tests {
         assert!(handler.decode("{").is_err());
         assert!(handler.decode(r#"{"count":2}"#).is_err());
     }
+    #[test]
+    fn typed_machine_defaults_to_learnable_beside_special_json_of_the_same_type() {
+        struct Duration;
+        impl crate::RecipeSerializer for Duration {
+            type Value = u32;
+            fn codec(&self) -> Option<crate::CraftingRecipeCodec<u32>> {
+                Some(crate::CraftingRecipeCodec::wire())
+            }
+            fn decode(&self, json: &str) -> Result<u32, String> {
+                let object: serde_json::Value =
+                    serde_json::from_str(json).map_err(|error| error.to_string())?;
+                serde_json::from_value(object["ticks"].clone()).map_err(|error| error.to_string())
+            }
+            fn write(&self, ticks: &u32) -> Result<String, String> {
+                Ok(format!(r#"{{"ticks":{ticks}}}"#))
+            }
+        }
+        struct Machine;
+        #[mod_api::__subscriptions]
+        impl crate::Hooks for Machine {
+            fn register(&self, r: &mut dyn crate::Registrar, _: &crate::RegistrationContext) {
+                r.register_recipe_type("press");
+                r.register_read_only_recipe_serializer("timed", "test:press", Duration);
+                r.register_special_raw_recipe_serializer("automatic", "test:press");
+            }
+        }
+        use mod_vocab::__private::parts_installation::{recipe_serializer, recipe_special};
+        crate::parts::tests::install_parts_fixture(&[crate::ModEntry::new(
+            "test",
+            Box::new(Machine),
+        )])
+        .unwrap();
+        for (name, special) in [("test:timed", false), ("test:automatic", true)] {
+            let (kind, handler) = recipe_serializer(name).unwrap();
+            assert_eq!(kind, "test:press");
+            assert_eq!(recipe_special(name), special);
+            let input = r#"{"ticks":23}"#;
+            let value = handler.decode(input).unwrap();
+            assert_eq!(handler.write(&value).unwrap(), input);
+        }
+    }
+
     struct NoWire;
     impl crate::CraftingRecipeKind for NoWire {
         type Value = std::sync::Mutex<()>;
@@ -212,7 +283,8 @@ mod tests {
 
 impl PartRegistrar {
     pub(super) fn validate_recipe_types(&mut self) {
-        for (serializer, (_, recipe_type, _)) in &self.parts.recipe_serializers {
+        for (serializer, registration) in &self.parts.recipe_serializers {
+            let recipe_type = &registration.recipe_type;
             if recipe_type != "minecraft:crafting"
                 && !self.parts.recipe_types.contains_key(recipe_type.as_str())
             {
@@ -233,7 +305,7 @@ mod identity_tests {
             r.register_recipe_type("machine:grinding");
             r.register_recipe_type("machine:grinding");
             r.register_raw_recipe_serializer("machine:grinder_json", "machine:grinding");
-            r.register_raw_recipe_serializer("machine:grinder_json", "machine:grinding");
+            r.register_special_raw_recipe_serializer("machine:grinder_json", "machine:grinding");
         }
     }
     #[test]

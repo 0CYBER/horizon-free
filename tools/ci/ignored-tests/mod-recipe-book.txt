@@ -1,0 +1,1 @@
+horizon-client game::crafting_recipe_kind_tests::bulk_recipe_grants_skip_special_machines_but_keep_hidden_crafting lib daily resources

@@ -133,6 +133,103 @@ fn five_layouts_have_independent_expected_cells() {
     }
 }
 #[test]
+fn declared_tab_order_survives_panel_preparation_and_search() {
+    struct Kitchen;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Kitchen {
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            r.recipe_book_type("demo:kitchen").unwrap();
+            r.recipe_book_type("demo:oven").unwrap();
+        }
+        fn recipe_book_categories(
+            &self,
+            _: mod_api::HostSide,
+            event: &mut mod_api::RecipeBookCategoriesEvent<'_>,
+        ) {
+            let books = RecipeBookTypeKey::registered();
+            for (book, name) in [
+                ("demo:kitchen", "soups"),
+                ("demo:oven", "cakes"),
+                ("demo:kitchen", "breads"),
+            ] {
+                event.categories.push(RecipeBookCategory {
+                    id: format!("demo:{name}"),
+                    book: books
+                        .iter()
+                        .find(|key| key.as_str() == book)
+                        .unwrap()
+                        .clone(),
+                    target_menu: "demo:menu".into(),
+                    search_group: format!("{book}_search"),
+                    icon: format!("demo:{name}_icon"),
+                    recipe_type: "demo:type".into(),
+                    displays: vec![mod_api::RecipeBookDisplayEntry {
+                        recipe: format!("demo:{name}_recipe"),
+                        displays: vec![Display::Stonecutter {
+                            input: item("input"),
+                            result: item(name),
+                            station: item("station"),
+                        }],
+                        placement: None,
+                    }],
+                });
+            }
+        }
+    }
+
+    let entry = || mod_api::ModEntry::new("demo", Box::new(Kitchen));
+    mod_platform::testing::with_mods(vec![entry()].into(), || {
+        mod_platform::__private::part_tests::install_parts_fixture(&[entry()]).unwrap();
+        let mut declarations = Vec::new();
+        mod_api::dispatch_recipe_book_categories(
+            mod_api::HostSide::Server(&mut mod_platform::testing::FakeHost::new()),
+            &mut declarations,
+        );
+        let book = declarations[0].book.clone();
+        let index = ModBookIndex::build(declarations, &Resources).unwrap();
+        let panel = index.panel("demo:menu", &book).unwrap();
+        let prepared = panel.prepare(&Resolver);
+        let all = prepared.presentation(None, "", false, 0, &Resolver);
+        assert_eq!(
+            all.tab_ids,
+            ["demo:kitchen_search", "demo:soups", "demo:breads"]
+        );
+        assert!(all.tabs[0].selected);
+        assert_eq!(all.tabs[1].icons.0, "demo:soups_icon");
+        assert_eq!(all.tabs[2].icons.0, "demo:breads_icon");
+        assert_eq!(
+            all.recipes
+                .iter()
+                .map(|r| r.recipe.as_str())
+                .collect::<Vec<_>>(),
+            ["demo:soups_recipe", "demo:breads_recipe"]
+        );
+        let search = prepared.presentation(None, "BREAD", false, 0, &Resolver);
+        assert_eq!(search.recipes.len(), 1);
+        assert_eq!(search.recipes[0].recipe, "demo:breads_recipe");
+        let selected = prepared.presentation(Some("demo:soups"), "", false, 0, &Resolver);
+        assert!(selected.tabs[1].selected);
+        assert_eq!(selected.recipes.len(), 1);
+        assert_eq!(selected.recipes[0].recipe, "demo:soups_recipe");
+
+        // The guest knows only bread. The server still sends the earlier, empty soups tab.
+        let known = ["demo:breads_recipe".to_owned()].into_iter().collect();
+        let mut writer = mod_api::wire::Writer::new();
+        writer.put(&panel.known_catalogue(&known));
+        let received = mod_api::wire::Reader::decode(writer.bytes()).unwrap();
+        let guest = ModBookIndex::build(received, &Resources).unwrap();
+        let guest = guest.panel("demo:menu", &book).unwrap().prepare(&Resolver);
+        let remote = guest.presentation(None, "", false, 0, &Resolver);
+        assert_eq!(
+            remote.tab_ids,
+            ["demo:kitchen_search", "demo:soups", "demo:breads"]
+        );
+        assert_eq!(remote.recipes.len(), 1);
+        assert_eq!(remote.recipes[0].recipe, "demo:breads_recipe");
+    });
+}
+
+#[test]
 fn panel_search_selection_and_inventory_filter_are_isolated() {
     let index = ModBookIndex::build(
         vec![

@@ -177,6 +177,13 @@ pub trait RecipeSerializersRegistrar {
         recipe_type: &str,
         handler: Option<Arc<dyn CraftingRecipeHandler>>,
     );
+    /// Register a special serializer without changing the existing registration call's Wire ABI.
+    fn add_special_recipe_serializer(
+        &mut self,
+        name: &str,
+        recipe_type: &str,
+        handler: Option<Arc<dyn CraftingRecipeHandler>>,
+    );
     /// Register a context-aware crafting serializer.
     fn add_recipe_serializer_v2(
         &mut self,
@@ -186,16 +193,32 @@ pub trait RecipeSerializersRegistrar {
     /// Declare a namespaced read-only recipe type.
     fn register_recipe_type(&mut self, name: &str);
 }
+impl Parts {
+    fn recipe_registration(&self, name: &str) -> Option<&RegisteredRecipeSerializer> {
+        let registration = self.recipe_serializers.get(name)?;
+        (crate::mod_index_on(registration.owner)
+            && (registration.recipe_type == "minecraft:crafting"
+                || self
+                    .recipe_types
+                    .contains_key(registration.recipe_type.as_str())))
+        .then_some(registration)
+    }
+}
+
 /// Resolve an installed owner without scanning mods.
 pub(crate) fn installed_crafting_recipe(name: &str) -> Option<Arc<dyn CraftingRecipeHandler>> {
-    let (owner, recipe_type, handler) = installed()?.keys.recipe_serializers.get(name)?;
-    if recipe_type != "minecraft:crafting" {
-        return None;
-    }
-    let RecipeOwner::Legacy(handler) = handler else {
+    let registration = installed()?.keys.recipe_registration(name)?;
+    let RecipeOwner::Legacy(handler) = &registration.handler else {
         return None;
     };
-    crate::mod_index_on(*owner).then(|| handler.clone())
+    (registration.recipe_type == "minecraft:crafting").then(|| handler.clone())
+}
+
+/// The book needs no callback or owned copy of the handler when numbering displays.
+pub(crate) fn installed_recipe_special(name: &str) -> bool {
+    installed()
+        .and_then(|installed| installed.keys.recipe_registration(name))
+        .is_some_and(|registration| registration.special)
 }
 
 /// Enumerate enabled kinds at the cold synchronization boundary, including empty kinds.
@@ -207,8 +230,9 @@ pub(crate) fn installed_crafting_recipe_kinds() -> Vec<String> {
         .keys
         .recipe_serializers
         .iter()
-        .filter(|(_, (owner, recipe_type, _))| {
-            crate::mod_index_on(*owner) && recipe_type == "minecraft:crafting"
+        .filter(|(_, registration)| {
+            crate::mod_index_on(registration.owner)
+                && registration.recipe_type == "minecraft:crafting"
         })
         .map(|(kind, _)| kind.to_string())
         .collect();
@@ -228,14 +252,11 @@ pub(crate) fn installed_recipe_serializer(
 
 /// Resolve either ABI at the engine boundary.
 pub(crate) fn installed_recipe_owner(name: &str) -> Option<(String, RecipeOwner)> {
-    let (owner, recipe_type, handler) = installed()?.keys.recipe_serializers.get(name)?;
-    (crate::mod_index_on(*owner)
-        && (recipe_type == "minecraft:crafting"
-            || installed()?
-                .keys
-                .recipe_types
-                .contains_key(recipe_type.as_str())))
-    .then(|| (recipe_type.clone(), handler.clone()))
+    let registration = installed()?.keys.recipe_registration(name)?;
+    Some((
+        registration.recipe_type.clone(),
+        registration.handler.clone(),
+    ))
 }
 
 pub(super) fn typed_handler<K: CraftingRecipeKind>(
@@ -251,8 +272,8 @@ pub(crate) fn installed_recipe_serializers() -> Vec<(String, String)> {
             .keys
             .recipe_serializers
             .iter()
-            .filter(|(_, (owner, _, _))| crate::mod_index_on(*owner))
-            .map(|(id, (_, kind, _))| (id.to_string(), kind.clone()))
+            .filter(|(_, registration)| crate::mod_index_on(registration.owner))
+            .map(|(id, registration)| (id.to_string(), registration.recipe_type.clone()))
             .collect()
     })
 }

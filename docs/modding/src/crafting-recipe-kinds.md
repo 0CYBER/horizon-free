@@ -58,6 +58,13 @@ For custom decode/write logic, implement `RecipeSerializer` and use
 Its value follows the same explicit Wire codec rule. Type declarations may be
 forward references; startup validates them after all mods register.
 
+Machine recipes are learnable by default. To keep a serializer's recipes out of `/recipe give`
+and vanilla recipe-book display numbering, implement `fn is_special(&self) -> bool { true }`
+on its `RecipeSerializer`, or use `register_special_raw_recipe_serializer` instead of
+`register_raw_recipe_serializer` for raw JSON. This choice applies at registration to that
+serializer only. Another serializer for the same machine can still produce ordinary recipes.
+Special recipes remain available through `recipes_of_type` and sync normally.
+
 Every engine serializer is registered too, including serializers in the
 `minecraft:` namespace. An **unregistered serializer refuses the entire recipe
 load**, naming the file and ID. Dedicated startup stops; a failed `/reload`

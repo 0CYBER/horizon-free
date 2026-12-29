@@ -78,6 +78,6 @@ The diagnostic begins `recipe book declarations refused:` and includes the typed
 `InvalidLayout` or `InvalidPlacement`.
 
 Both successful and refused generations are cached until the recipe table changes. A recipe-table
-replacement, new session or server `/reload` rebuilds declarations. Categories are ordered by
-category identifier; a book's search group includes only its own categories, not categories from
-other books sharing a menu.
+replacement, new session or server `/reload` rebuilds declarations. Each book shows search first,
+then its tabs in the order you append them to `event.categories`. Search includes only that book's
+categories, in the same order, even when other books share its menu.

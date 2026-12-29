@@ -176,9 +176,6 @@ impl ModBookIndex {
         {
             return Err(DisplayLoadError::DuplicateCategory(id.clone()));
         }
-        for (_, _, categories) in index.books.values_mut() {
-            categories.sort();
-        }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         index.generation = NEXT
             .try_update(
@@ -214,7 +211,7 @@ impl ModBookIndex {
     pub fn layout(&self, menu: &str) -> Option<&super::slot_layout::CheckedSlotLayout> {
         self.layouts.get(menu)
     }
-    /// Search tab's exact membership. Unknown (including vanilla) books are empty.
+    /// A book's tabs in declaration order. Unknown (including vanilla) books are empty.
     pub fn search_categories(&self, book: &str) -> &[String] {
         self.books
             .get(book)
