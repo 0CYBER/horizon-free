@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 mod budget;
+mod entity_shadow;
 mod shadow;
 
 /// naga expressions a stage may hold, over all its functions: a traced material stage holds
@@ -414,6 +415,8 @@ pub struct Report {
     pub shadow: Option<crate::manifest::Shadow>,
     /// Validated, self-contained terrain shadow function and input declaration.
     pub shadow_source: Option<String>,
+    /// Validated entity caster function and input.
+    pub entity_shadow_source: Option<String>,
     /// The caster may change coverage every frame.
     pub shadow_animated: bool,
     /// Whether Horizon fogs the material's colour: not under `[frame] fog = "pack"`.
@@ -591,6 +594,19 @@ fn check_pack(
                 }
             }
         });
+    let entity_shadow_source = m
+        .shadow
+        .as_ref()
+        .and_then(|s| s.entity_file.as_deref())
+        .and_then(
+            |file| match entity_shadow::checked(pack.source(file).unwrap_or_default()) {
+                Ok(source) => Some(source),
+                Err(why) => {
+                    problems.push(problem(file, why));
+                    None
+                }
+            },
+        );
     for (kind, stage, at) in stages {
         match check_entry(pack, kind, &stage.file, at, warnings.as_deref_mut()) {
             Ok(mut c) => {
@@ -700,6 +716,7 @@ fn check_pack(
             reflection: m.reflection.clone(),
             shadow: m.shadow.clone(),
             shadow_source,
+            entity_shadow_source,
             shadow_animated,
             material_fog: m.fog == crate::Fog::Engine,
             manifest,

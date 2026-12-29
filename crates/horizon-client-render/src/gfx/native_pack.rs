@@ -644,7 +644,11 @@ impl NativePack {
                     device,
                     terrain,
                     &frame,
-                    (&s.solid_materials, report.shadow_source.as_deref()),
+                    (
+                        &s.solid_materials,
+                        report.shadow_source.as_deref(),
+                        report.entity_shadow_source.as_deref(),
+                    ),
                     vertex,
                     constants,
                     grid,

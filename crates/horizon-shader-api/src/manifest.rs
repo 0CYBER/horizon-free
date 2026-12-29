@@ -429,6 +429,9 @@ pub struct Shadow {
     /// Standalone terrain shadow fragment function. Absent keeps engine coverage.
     #[serde(default)]
     pub file: Option<String>,
+    /// Optional coverage function shared by opaque and retained entity casters.
+    #[serde(default)]
+    pub entity_file: Option<String>,
     /// The map's side, in texels.
     #[serde(default = "default_shadow_resolution")]
     pub resolution: u32,
@@ -465,6 +468,7 @@ impl Default for Shadow {
     fn default() -> Self {
         Shadow {
             file: None,
+            entity_file: None,
             resolution: default_shadow_resolution(),
             distance: default_shadow_distance(),
             solid_materials: Vec::new(),
@@ -1544,6 +1548,7 @@ impl Manifest {
             .shared
             .iter()
             .chain(raw.shadow.iter().filter_map(|s| s.file.as_ref()))
+            .chain(raw.shadow.iter().filter_map(|s| s.entity_file.as_ref()))
             .chain(stages.flat_map(|s| s.files.iter().chain(std::iter::once(&s.file))))
         {
             if !crate::package::plain_path(file) || !file.ends_with(".wgsl") {
@@ -2367,6 +2372,7 @@ impl Manifest {
             .shared
             .iter()
             .chain(self.shadow.iter().filter_map(|s| s.file.as_ref()))
+            .chain(self.shadow.iter().filter_map(|s| s.entity_file.as_ref()))
             .chain(stages.flat_map(|s| s.files.iter().chain(std::iter::once(&s.file))))
         {
             if !files.contains(&file.as_str()) {

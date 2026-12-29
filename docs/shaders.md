@@ -655,6 +655,17 @@ at the new size. These two need no `override` in your WGSL: the frame has the ma
 names a `bool` option that lets entities cast into the map while it is on (a "mob shadows" switch): while it is off the
 map holds the terrain alone and entities get vanilla's round shadows back. It needs no `override` either.
 
+Set `entity_file = "caster.wgsl"` in `[shadow]` to choose which opaque entity fragments cast,
+including retained block entities. The standalone file declares only one function. Its atlas
+sample and UV, vertex alpha and default decision (`sprite.a * alpha >= 0.5`) are available
+before depth is written. Unlit overlays stay excluded. The entities switch still applies.
+
+```wgsl
+fn entity_shadow(input: EntityShadowInput) -> bool {
+    return input.covered && input.uv.y > 0.25;
+}
+```
+
 ```toml
 [shadow]
 option = "shadows"                        # a bool: no shadow pass while it is off
