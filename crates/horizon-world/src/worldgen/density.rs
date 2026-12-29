@@ -256,6 +256,21 @@ impl Loader<'_> {
             None => Ok(self.graph.insert(GraphNode::Constant(fallback))?),
         }
     }
+    /// `DomainWarpFunction.validate` compares the definitions to literal +0.
+    /// A named holder of zero and -0 are distinct.
+    fn domain_warp(&mut self, object: &Fields<'_>, depth: usize) -> Result<GraphNode, DecodeError> {
+        let input = self.input(object, "input", depth)?;
+        let offsets = [
+            self.optional_input(object, "offset_x", 0.0, depth)?,
+            self.optional_input(object, "offset_y", 0.0, depth)?,
+            self.optional_input(object, "offset_z", 0.0, depth)?,
+        ];
+        let zero = self.graph.insert(GraphNode::Constant(0.0))?;
+        if offsets == [zero; 3] {
+            return Err(DecodeError::Field("domain_warp offsets"));
+        }
+        Ok(GraphNode::DomainWarp { input, offsets })
+    }
     fn noise(&self, object: &Fields<'_>) -> Result<NoiseId, DecodeError> {
         let raw = req(object, "noise")?;
         if !raw.get().starts_with('"') {
@@ -405,6 +420,7 @@ impl Loader<'_> {
                     coordinate: integer(req(&object, "coordinate")?)?,
                     input: self.input(&object, "input", depth)?,
                 },
+                "minecraft:domain_warp" => self.domain_warp(&object, depth)?,
                 "minecraft:interpolated" => GraphNode::Interpolated {
                     input: self.input(&object, "input", depth)?,
                     xz: int_range(req(&object, "cell_size_xz")?, "cell_size_xz", 1, i32::MAX)?,
@@ -754,8 +770,48 @@ mod tests {
     }
 
     #[test]
+    fn domain_warp_gathers_at_the_dense_limit_then_samples_points() {
+        use horizon_core::noise::DensityVolume;
+
+        // The shifted pair spans 32 or 33 blocks. At x=0 a bulk multiply
+        // writes -0, while scalar multiplication short-circuits to +0.
+        for (shift, zero) in [(30, -0.0_f32), (31, 0.0)] {
+            let root = serde_json::json!({
+                "type": "minecraft:domain_warp",
+                "input": {
+                    "type": "mul",
+                    "left": {"type":"gradient", "axis":"x", "from_coordinate":0,
+                             "to_coordinate":1, "from_value":0, "to_value":1},
+                    "right": {"type":"gradient", "axis":"y", "from_coordinate":0,
+                              "to_coordinate":1, "from_value":-1, "to_value":-2}
+                },
+                "offset_x": {"type":"gradient", "axis":"x", "from_coordinate":0,
+                             "to_coordinate":1, "from_value":0, "to_value":shift}
+            });
+            let mut registry =
+                DensityRegistry::from_json(&BTreeMap::new(), &BTreeMap::new()).unwrap();
+            let id = registry.decode_functions(&[&root.to_string()]).unwrap()[0];
+            let mut compiler = DensityCompiler::new(registry.into_graph());
+            let sampler = compiler.get_sampler(id).unwrap();
+            let mut values = [1.0; 2];
+            let volume = DensityVolume::new([2, 1, 1], [0; 3], [1; 3]).unwrap();
+            sampler
+                .sample_volume(&mut SamplerContext::cached(), &mut values, volume)
+                .unwrap();
+            assert_eq!(
+                values.map(f32::to_bits),
+                [zero.to_bits(), (-1.0_f32).to_bits()]
+            );
+        }
+    }
+
+    #[test]
     fn codec_validation_rejects_invalid_gradients_intervals_and_splines() {
         for json in [
+            r#"{"type":"domain_warp","offset_x":1}"#,
+            r#"{"type":"domain_warp","input":1}"#,
+            r#"{"type":"domain_warp","input":1,"offset_y":0,"offset_z":{"type":"constant","value":0}}"#,
+            r#"{"type":"domain_warp","input":1,"offset_x":1,"offset_y":[]}"#,
             r#"{"type":"gradient","axis":"y","from_coordinate":0,"to_coordinate":0,"from_value":0,"to_value":1}"#,
             r#"{"type":"interval_select","input":0,"thresholds":[0,-0],"functions":[0,1,2]}"#,
             r#"{"type":"interpolated","input":0,"cell_size_xz":0,"cell_size_y":8}"#,

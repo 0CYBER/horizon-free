@@ -12,7 +12,7 @@
   "cube": ["skip", {"input": 1}],
   "distance_to_point": ["skip", {"metric": "euclidean", "point": [0, 0, 0]}],
   "div": ["full", {"left": 1, "right": 0}],
-  "domain_warp": ["unsupported", {}],
+  "domain_warp": ["full", {"input": 1, "offset_x": 2}],
   "end_outer_islands": ["skip", {}],
   "find_top_surface": ["skip", {"density": 1, "upper_bound": 2, "lower_bound": 0, "cell_height": 1}],
   "floor": ["full", {"input": 1}],

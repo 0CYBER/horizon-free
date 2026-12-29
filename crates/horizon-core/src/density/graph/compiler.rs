@@ -83,6 +83,7 @@ fn graph_node_name(node: &GraphNode) -> &'static str {
         GraphNode::Choice { .. } => "Choice",
         GraphNode::Lerp { .. } => "Lerp",
         GraphNode::Slice { .. } => "Slice",
+        GraphNode::DomainWarp { .. } => "DomainWarp",
         GraphNode::Cache(_) => "Cache",
         GraphNode::Interpolated { .. } => "Interpolated",
         GraphNode::Upscale { .. } => "Upscale",
@@ -114,6 +115,7 @@ fn rung2_blocker(node: &GraphNode) -> Option<ProgramExportError> {
         GraphNode::WorldField(_)
         | GraphNode::BlendDensity(_)
         | GraphNode::Slice { .. }
+        | GraphNode::DomainWarp { .. }
         | GraphNode::Interpolated { .. }
         | GraphNode::Upscale { .. }
         | GraphNode::Surface { .. } => NeedsContext,
@@ -584,6 +586,28 @@ impl DensityCompiler {
                     axes,
                     input: self.compile_raw(child)?,
                 })
+            }
+            GraphNode::DomainWarp { input, offsets } => {
+                let sampler = self.compile_raw(input)?;
+                if let [Some(x), Some(y), Some(z)] = offsets.map(|id| self.constant(id)) {
+                    Arc::new(domain_warp::ConstantWarpSampler {
+                        input: sampler,
+                        offsets: [x as i32, y as i32, z as i32],
+                    })
+                } else {
+                    let [x, y, z] = offsets;
+                    let x = self.compile_raw(x)?;
+                    let z = self.compile_raw(z)?;
+                    let y = if self.domain_axes(input)? & 2 == 0 {
+                        None
+                    } else {
+                        Some(self.compile_raw(y)?)
+                    };
+                    Arc::new(domain_warp::DomainWarpSampler {
+                        input: sampler,
+                        offsets: [Some(x), y, Some(z)],
+                    })
+                }
             }
             GraphNode::Cache(_) => return Err(CompileError::UnpreparedCache),
             GraphNode::Interpolated { input, xz, y } => Arc::new(

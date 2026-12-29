@@ -51,6 +51,33 @@ def corpus(resources):
         yield f"noise {rng.randrange(-2**63,2**63)} {(scenario//2)%2} {scenario%2} "+json.dumps(parameters,separators=(",",":"))
 
 
+def domain_warp_densities():
+    # Data packs can use domain_warp even though no bundled density does.
+    def gradient(axis, start, end):
+        return {"type": "gradient", "axis": axis, "from_coordinate": start,
+                "to_coordinate": end, "from_value": -2.75, "to_value": 3.5}
+
+    def warp(source, **offsets):
+        return {"type": "minecraft:domain_warp", "input": source, **offsets}
+
+    x, y, z = gradient("x", -17, -12), gradient("y", -64, 0), gradient("z", 32, 36)
+    distance = {"type": "distance_to_point", "metric": "manhattan", "point": [-16, -64, 32]}
+    roots = {
+        # The first number rounds to -3 as a float, before the cast to int.
+        "constant": warp(distance, offset_x=-2.99999997, offset_z={"type": "constant", "value": 1.875}),
+        "xyz": warp(distance, offset_x=y, offset_y=z, offset_z=x),
+        # Y contributes to the declared axes, but its cache must never be
+        # compiled by the raw flat sampler or sampled at any position.
+        "flat": warp({"type": "add", "left": x, "right": z},
+                     offset_x=z, offset_y={"type": "cache", "input": y}, offset_z=x),
+        "cached": warp({"type": "cache", "input": "test:xyz"}, offset_x="test:flat", offset_z=y),
+        "zero": 0,
+        "named_zero": warp(distance, offset_y="test:zero"),
+        "signed_zero": warp(distance, offset_y=-0.0),
+    }
+    return {"test:" + key: json.dumps(value, separators=(",", ":")) for key, value in roots.items()}
+
+
 def registry_resources(jar, kind):
     prefix = f"data/minecraft/worldgen/{kind}/"
     with zipfile.ZipFile(jar) as archive:
@@ -350,6 +377,11 @@ def main():
         tag_export_files[side] = exported
     bundle.write_text(json.dumps({"tags":tags,"block_elements":block_elements,"noises":named(resources,"noise"),"densities":named(densities,"density_function"),"settings":named_settings,"presets":preset_tables},separators=(",",":")),encoding="utf-8")
     commands = list(corpus(resources))
+    warps = build / "domain-warp.json"
+    warps.write_text(json.dumps({"noises": named(resources, "noise"),
+                                 "densities": domain_warp_densities()}), encoding="utf-8")
+    for optimized in [0, 1]:
+        commands.append(f"registry 0 0 {optimized} {warps}")
     commands.extend(climate_corpus())
     commands.extend(index_corpus())
     commands.extend(climate_codec_corpus())
@@ -366,7 +398,7 @@ def main():
                     commands.append(f"router {seed} {legacy} {optimized} {bundle} {name}")
     inputs = build/"inputs.txt"
     inputs.write_text("\n".join(commands)+"\n",encoding="utf-8")
-    fixture_paths = [bundle,inputs,*preset_files.values(),*tag_export_files.values()]
+    fixture_paths = [bundle,warps,inputs,*preset_files.values(),*tag_export_files.values()]
     tested_fixtures = base.source_hashes(fixture_paths)
     base.run(["cargo","build","--profile","fast","--bin","horizon-worldgen-parity"])
     metadata = json.loads(subprocess.check_output(["cargo","metadata","--no-deps","--format-version","1"],cwd=lab.ROOT,text=True))

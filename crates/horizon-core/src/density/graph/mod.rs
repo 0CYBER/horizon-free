@@ -197,6 +197,10 @@ pub enum GraphNode {
         coordinate: i32,
         input: FunctionId,
     },
+    DomainWarp {
+        input: FunctionId,
+        offsets: [FunctionId; 3],
+    },
     Cache(FunctionId),
     Interpolated {
         input: FunctionId,
@@ -248,6 +252,10 @@ impl GraphNode {
             | Self::BlendDensity(input)
             | Self::Interpolated { input, .. }
             | Self::Upscale { input, .. } => vec![input],
+            Self::DomainWarp {
+                input,
+                offsets: [x, y, z],
+            } => vec![input, x, y, z],
             Self::Binary { left, right, .. } => vec![left, right],
             Self::Round {
                 input, multiple, ..
@@ -376,6 +384,10 @@ impl GraphNode {
                 coordinate,
                 input,
             } => vec![7, axis as u64, i(coordinate), id(input)],
+            Self::DomainWarp {
+                input,
+                offsets: [x, y, z],
+            } => vec![24, id(input), id(x), id(y), id(z)],
             Self::Cache(input) => vec![8, id(input)],
             Self::Interpolated { input, xz, y } => vec![9, id(input), i(xz), i(y)],
             Self::Upscale { input, axes } => {
@@ -650,6 +662,9 @@ impl DensityGraph {
                 kind: GraphUnary::Reciprocal | GraphUnary::Log | GraphUnary::Sqrt | GraphUnary::Sign,
                 ..
             }
+            // A warp can read a shared cache at a different position, or
+            // switch from a bulk fill to scalar reads as the bounds grow.
+            | DomainWarp { .. }
             | Round { .. }
             | Power { .. } => return None,
         };
@@ -982,6 +997,7 @@ impl DensityGraph {
                 ],
             )?,
             GraphNode::Slice { input, .. }
+            | GraphNode::DomainWarp { input, .. }
             | GraphNode::Cache(input)
             | GraphNode::BlendDensity(input)
             | GraphNode::Reference { input, .. } => range(input)?,

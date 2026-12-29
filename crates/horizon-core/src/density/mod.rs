@@ -43,6 +43,7 @@ mod selection;
 pub use rounding::{RoundMode, RoundSampler};
 mod power;
 pub use power::{PowerSampler, compile_constant_exponent};
+mod domain_warp;
 mod slice;
 pub use slice::{SliceAxes, SliceSampler};
 mod spline;

@@ -96,6 +96,21 @@ ScopedDensityBuffer.restore	skip:java		reuse of a pooled buffer's size and flags
 DistanceToPointFunction.compileSampler	port	crates/horizon-core/src/density/graph/compiler.rs::DensityCompiler::compile_raw	DistanceToPoint arm
 DistanceToPointFunction.Sampler.sampleValue	port	crates/horizon-core/src/density/terrain_noise.rs::DistanceToPointSampler::sample_value
 DistanceToPointFunction.Sampler.sampleVolume	port	crates/horizon-core/src/density/mod.rs::visit	the trait default sample_volume, which visits each position
+DomainWarpFunction.<clinit>	port	crates/horizon-world/src/worldgen/density.rs::Loader::domain_warp	input and the three optional offset density fields
+DomainWarpFunction.compileSampler	port	crates/horizon-core/src/density/graph/compiler.rs::DensityCompiler::compile_raw	literal offsets, flat XZ or XYZ
+DomainWarpFunction.domainAxes	port	crates/horizon-core/src/density/graph/mod.rs::node_axes	union of the input and all three offsets
+DomainWarpFunction.range	port	crates/horizon-core/src/density/graph/mod.rs::DensityGraph::node_range	input range
+DomainWarpFunction.rewriteChildren	port	crates/horizon-core/src/density/graph/compiler.rs::DensityCompiler::rewrite_children	input then X, Y and Z
+DomainWarpFunction.shouldSampleNaively	port	crates/horizon-core/src/density/domain_warp.rs::input_volume
+DomainWarpFunction.validate	port	crates/horizon-world/src/worldgen/density.rs::Loader::domain_warp	rejects three literal zero offsets
+DomainWarpFunction.ConstOffsetSampler.sampleValue	port	crates/horizon-core/src/density/domain_warp.rs::ConstantWarpSampler::sample_value
+DomainWarpFunction.ConstOffsetSampler.sampleVolume	port	crates/horizon-core/src/density/domain_warp.rs::ConstantWarpSampler::sample_volume
+DomainWarpFunction.FlatXzSampler.sampleValue	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_value	absent Y sampler
+DomainWarpFunction.FlatXzSampler.sampleVolume	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_volume	absent Y sampler
+DomainWarpFunction.FlatXzSampler.sampleShiftedNaive	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_volume	sparse XZ reads
+DomainWarpFunction.Sampler.sampleValue	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_value
+DomainWarpFunction.Sampler.sampleVolume	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_volume
+DomainWarpFunction.Sampler.sampleShiftedNaive	port	crates/horizon-core/src/density/domain_warp.rs::DomainWarpSampler::sample_volume	sparse XYZ reads
 EndIslandFunction.compileSampler	port	crates/horizon-core/src/density/graph/compiler.rs::DensityCompiler::compile_raw	EndIslands arm, islands from the seeded context
 EndIslandFunction.getHeightValue	port	crates/horizon-core/src/density/end_islands.rs::EndIslandSampler::height
 EndIslandFunction.Sampler.sampleValue	port	crates/horizon-core/src/density/end_islands.rs::EndIslandSampler::sample_value
