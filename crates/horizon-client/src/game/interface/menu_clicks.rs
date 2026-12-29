@@ -699,7 +699,13 @@ impl Game<'_> {
             menu.anvil.name = self.station.as_ref().map(|s| self.anvil_item_name(s));
         }
         for (i, stack) in before.iter().enumerate() {
-            menu.set_slot(&env, i, stack.clone());
+            // Restoring an open anvil is not an input change. Only the
+            // operation below can run `AnvilMenu.createResult`.
+            if anvil_open {
+                menu.load_slot(i, stack.clone());
+            } else {
+                menu.set_slot(&env, i, stack.clone());
+            }
         }
         // The off hand is part of the inventory even when the menu has no slot for it.
         let offhand_mapped = game_of.contains(&Some(564));
@@ -892,7 +898,9 @@ impl Game<'_> {
         {
             self.grindstone_taken(pos, amount);
         }
-        if kind == Kind::Anvil || kind == Kind::Smithing {
+        // `ItemCombinerMenu.slotsChanged`: changing a player slot does not
+        // recreate the anvil result, even if a reload changed its eligibility.
+        if kind == Kind::Smithing || (anvil_open && menu.anvil_created()) {
             self.combiner_session_end(&menu, predicting);
         }
         if kind == Kind::Enchanting && (menu.enchant_changed || before[0] != menu.slot(0).cloned())

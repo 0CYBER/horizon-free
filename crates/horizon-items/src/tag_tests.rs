@@ -455,6 +455,21 @@ fn load_enchantments(fixture: &str, files: &[(String, Vec<Vec<u8>>)]) -> Enchant
     ));
     fs::create_dir(&root).unwrap();
     fs::write(root.join("items.json"), "{}").unwrap();
+    // Register the vanilla entries independently of the tags so all
+    // required references in the cycle and ordering fixtures exist.
+    let registry = root.join("data/minecraft/enchantment");
+    fs::create_dir_all(&registry).unwrap();
+    for id in [
+        "efficiency",
+        "fortune",
+        "mending",
+        "protection",
+        "sharpness",
+        "silk_touch",
+        "unbreaking",
+    ] {
+        fs::write(registry.join(format!("{id}.json")), "{}").unwrap();
+    }
     let defaults = item_defaults::read(&root).unwrap();
     let enchantments = Enchantments::load_with(&root, &PackOverlay::new(files), &defaults);
     fs::remove_dir_all(root).unwrap();
@@ -464,6 +479,11 @@ fn load_enchantments(fixture: &str, files: &[(String, Vec<Vec<u8>>)]) -> Enchant
 #[test]
 fn enchantment_tag_cycle_rejects_its_dependent_tooltip_order() {
     let files = [
+        tag(
+            "enchantment",
+            "test:acyclic",
+            vec![json!({"values": ["sharpness", "unbreaking", "mending", "protection"]})],
+        ),
         tag(
             "enchantment",
             "test:a",
@@ -486,6 +506,7 @@ fn enchantment_tag_cycle_rejects_its_dependent_tooltip_order() {
         ),
     ];
     let enchantments = load_enchantments("cycle", &files);
+    assert_eq!(enchantments.tag("test:acyclic").len(), 4);
     for id in ["test:a", "test:b", "test:c", "minecraft:tooltip_order"] {
         assert!(enchantments.tag(id).is_empty(), "{id}");
     }

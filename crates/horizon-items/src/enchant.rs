@@ -255,8 +255,52 @@ fn vanilla_providers() -> HashMap<String, EnchantmentProvider> {
         ),
     ])
 }
+/// `RegistryDataLoader.WORLD_REGISTRIES`: the entries selected at world open.
+/// Keep their named holder sets so a reload can bind exclusive sets and
+/// provider pools to new tags without reading replacement definitions.
+#[derive(Default)]
+struct Definitions {
+    entries: BTreeMap<String, Value>,
+    providers: HashMap<String, Value>,
+}
+
+impl Definitions {
+    fn load(
+        root: &Path,
+        overlay: &horizon_world::loot::PackOverlay,
+        custom_damage: &mut HashMap<Arc<str>, Vec<DamageValueEffect>>,
+    ) -> Self {
+        let mut entries: BTreeMap<_, _> = crate::items::data_files(root, "enchantment", overlay)
+            .into_iter()
+            .collect();
+        // An entry rejected during registration must not become a valid
+        // tag member or a loot option just because its file was present.
+        entries.retain(|id, v| {
+            match resolve_damage_effects(
+                &enchantment_ids::effects(&v["effects"]),
+                DAMAGE_EFFECT_IDS.get().map_or(&[], Vec::as_slice),
+            ) {
+                Ok(Some(nodes)) => {
+                    custom_damage.insert(Arc::from(id.as_str()), nodes);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("enchantment {id}: {error}");
+                    return false;
+                }
+            }
+            true
+        });
+        Self {
+            entries,
+            providers: crate::items::data_files(root, "enchantment_provider", overlay),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Enchantments {
+    definitions: Arc<Definitions>,
     pub list: Vec<Enchantment>,
     index: HashMap<Arc<str>, usize>,
     custom_damage: HashMap<Arc<str>, Vec<DamageValueEffect>>,
@@ -276,6 +320,7 @@ pub struct Enchantments {
 impl Default for Enchantments {
     fn default() -> Self {
         Self {
+            definitions: Default::default(),
             list: Vec::new(),
             index: HashMap::new(),
             custom_damage: HashMap::new(),
@@ -507,13 +552,45 @@ impl Enchantments {
         overlay: &horizon_world::loot::PackOverlay,
         defaults: &horizon_world::item_defaults::ItemDefaults,
     ) -> crate::Result<Self> {
+        Self::load_with_kept(root, overlay, defaults, None)
+    }
+
+    pub(crate) fn load_with_kept(
+        root: &Path,
+        overlay: &horizon_world::loot::PackOverlay,
+        defaults: &horizon_world::item_defaults::ItemDefaults,
+        kept: Option<&Self>,
+    ) -> crate::Result<Self> {
         let data = root.join("data/minecraft");
         let namespaces = other_namespaces(root);
-        let tags: HashMap<String, Vec<Arc<str>>> =
-            crate::items::load_tag_lists(root, "enchantment", overlay)?
-                .into_iter()
-                .map(|(id, members)| (id, members.into_iter().map(Arc::from).collect()))
-                .collect();
+        let (definitions, custom_damage) = if let Some(open) = kept {
+            (open.definitions.clone(), open.custom_damage.clone())
+        } else {
+            let mut custom_damage = HashMap::new();
+            let definitions = Definitions::load(root, overlay, &mut custom_damage);
+            (Arc::new(definitions), custom_damage)
+        };
+        let entries = &definitions.entries;
+        let tags = crate::items::load_tag_lists_matching(root, "enchantment", overlay, |id| {
+            entries.contains_key(id)
+        });
+        let binding = entries
+            .values()
+            .any(HolderSetBinding::needed)
+            .then(|| {
+                HolderSetBinding::with_tags(
+                    root,
+                    overlay,
+                    defaults,
+                    entries.keys().cloned().collect(),
+                    tags.clone(),
+                )
+            })
+            .transpose()?;
+        let tags: HashMap<String, Vec<Arc<str>>> = tags
+            .into_iter()
+            .map(|(id, members)| (id, members.into_iter().map(Arc::from).collect()))
+            .collect();
         let unordered = |raw| {
             TagLayers::resolve_all(raw, |_| true)
                 .into_iter()
@@ -535,18 +612,6 @@ impl Enchantments {
             // Small tools/fixtures may not carry the prepared catalog.
             Err(_) => unordered(read_tag_dir(&data, "damage_type", overlay)),
         };
-        // The registry lists entries sorted by id, like the data-pack loader.
-        let mut files: BTreeMap<String, Value> =
-            crate::items::data_files(root, "enchantment", overlay)
-                .into_iter()
-                .collect();
-        if files.values().any(HolderSetBinding::needed) {
-            let binding =
-                HolderSetBinding::load(root, overlay, defaults, files.keys().cloned().collect())?;
-            for (id, value) in &mut files {
-                binding.bind(id, value)?;
-            }
-        }
         let read_lang = |path: &Path| {
             let mut map = HashMap::new();
             if let Ok(b) = horizon_core::prepared_files::read(path) {
@@ -586,26 +651,17 @@ impl Enchantments {
                 }
             }
         }
-        let mut custom_damage = HashMap::new();
-        let list = files
-            .iter()
-            .filter_map(|(id, v)| {
-                match resolve_damage_effects(
-                    &enchantment_ids::effects(&v["effects"]),
-                    DAMAGE_EFFECT_IDS.get().map_or(&[], Vec::as_slice),
-                ) {
-                    Ok(Some(nodes)) => {
-                        custom_damage.insert(Arc::from(id.as_str()), nodes);
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        eprintln!("enchantment {id}: {error}");
-                        return None;
-                    }
-                }
-                Some(parse_entry(id, v, &tags, &lang))
-            })
-            .collect::<crate::Result<Vec<_>>>()?;
+        let mut list = Vec::with_capacity(entries.len());
+        for (id, value) in entries {
+            // Keep the original holder-set expressions for the next tag reload.
+            let mut v = std::borrow::Cow::Borrowed(value);
+            if let Some(binding) = &binding
+                && HolderSetBinding::needed(value)
+            {
+                binding.bind(id, v.to_mut())?;
+            }
+            list.push(parse_entry(id, &v, &tags, &lang)?);
+        }
         let index = list
             .iter()
             .enumerate()
@@ -633,12 +689,13 @@ impl Enchantments {
         // `enchantment_provider` files over vanilla's code registrations,
         // their holder sets resolved against the tags loaded above.
         let mut providers = vanilla_providers();
-        for (id, v) in crate::items::data_files(root, "enchantment_provider", overlay) {
-            if let Some(provider) = parse_provider(&v, &tags) {
-                providers.insert(id, provider);
+        for (id, v) in &definitions.providers {
+            if let Some(provider) = parse_provider(v, &tags) {
+                providers.insert(id.clone(), provider);
             }
         }
         Ok(Self {
+            definitions,
             list,
             index,
             custom_damage,
@@ -652,6 +709,12 @@ impl Enchantments {
             providers,
         })
     }
+    /// The world's original entries, before resolving any holder sets.
+    /// Loot binds these same definitions to the current tag snapshot.
+    pub fn definitions(&self) -> &BTreeMap<String, Value> {
+        &self.definitions.entries
+    }
+
     pub fn get(&self, id: &str) -> Option<&Enchantment> {
         self.index.get(id).map(|&i| &self.list[i])
     }
@@ -2739,6 +2802,7 @@ pub mod tests {
             );
         }
         Enchantments {
+            definitions: Default::default(),
             list,
             index,
             custom_damage: HashMap::new(),
@@ -3287,6 +3351,11 @@ mod ignite_tests {
             std::process::id()
         ));
         std::fs::create_dir_all(root.join("data/minecraft/tags/enchantment")).unwrap();
+        let registry = root.join("data/minecraft/enchantment");
+        std::fs::create_dir_all(&registry).unwrap();
+        for name in ["sharpness", "smite"] {
+            std::fs::write(registry.join(format!("{name}.json")), "{}").unwrap();
+        }
         std::fs::write(root.join("items.json"), "{}").unwrap();
         std::fs::write(root.join("data/minecraft/tags/enchantment/conditional.json"), json!({"neoforge:conditions":[{"type":"neoforge:false"}],"values":["minecraft:sharpness"]}).to_string()).unwrap();
         let files = vec![("tags/minecraft:enchantment/conditional".into(), vec![json!({"neoforge:conditions":[{"type":"neoforge:false"}],"values":["minecraft:smite"],"remove":["minecraft:sharpness"]}).to_string().into_bytes()])];

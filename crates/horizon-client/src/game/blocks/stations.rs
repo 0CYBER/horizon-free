@@ -720,10 +720,8 @@ impl Game<'_> {
         }
         s.result = result;
     }
-    /// The server's tags changed under an open anvil (`/reload`): its preview
-    /// follows the received tags at once, not on the next input change. The
-    /// cached `AnvilUpdateEvent` answer was computed under the old tags, so
-    /// forget it or unchanged inputs would restore the stale result.
+    /// Recreate the result on a rename, discarding the mod's answer for
+    /// the previous name (`AnvilMenu.setItemName`).
     pub(super) fn refresh_open_anvil(&mut self) {
         if let Some(s) = self.station.as_mut().filter(|s| s.kind == Kind::Anvil) {
             s.anvil_answer = None;
@@ -780,9 +778,8 @@ impl Game<'_> {
                     &hover,
                     creative,
                 );
-                // AnvilUpdateEvent on a server's client menu, as on the
-                // server: asked when an input or the name changed (this
-                // recomputes on every click), its answer kept until then.
+                // AnvilUpdateEvent keeps its answer until an input or the
+                // name changes, just as on the server.
                 // An empty left slot has no result and forgets the answer.
                 if s.inputs[0].is_none() {
                     s.anvil_answer = None;
@@ -1102,6 +1099,9 @@ impl Game<'_> {
         };
         let (pos, kind) = (s.pos, s.kind);
         if kind == Kind::Anvil {
+            // `createResult` ran even if a swap left identical inputs.
+            // Ask the hook again using the current tags, as the server does.
+            s.anvil_answer = None;
             s.anvil.cost = menu.data[0];
             s.anvil.repair_item_count_cost = menu.anvil.repair_count;
             s.anvil.only_renaming = menu.anvil.only_renaming;
@@ -1558,9 +1558,7 @@ impl Game<'_> {
         } else if let Some(t) = text {
             s.rename.insert_text(t);
         }
-        s.name.clone_from(&s.rename.value);
-        self.station_changed();
-        self.remote_anvil_rename();
+        self.anvil_name_edited();
     }
     /// `AnvilScreen.keyPressed`: the rename box handles the key.
     pub(super) fn station_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
@@ -1573,9 +1571,7 @@ impl Game<'_> {
         if !s.rename.key(key, ctrl, shift) {
             return false;
         }
-        s.name.clone_from(&s.rename.value);
-        self.station_changed();
-        self.remote_anvil_rename();
+        self.anvil_name_edited();
         true
     }
     /// Ctrl+A/C/V/X in the anvil's rename box (an `EditBox` of 50) or the
@@ -1589,8 +1585,25 @@ impl Game<'_> {
             return;
         };
         if s.rename.shortcut(shortcut, &mut self.clipboard) {
-            s.name.clone_from(&s.rename.value);
-            self.station_changed();
+            self.anvil_name_edited();
+        }
+    }
+    /// `AnvilScreen.onNameChanged`: caret movement and selection leave
+    /// the result alone. The item's default name is sent as an empty name.
+    fn anvil_name_edited(&mut self) {
+        let Some(mut s) = self
+            .station
+            .take_if(|s| s.kind == Kind::Anvil && s.name != s.rename.value)
+        else {
+            return;
+        };
+        // A predicted input change can reset the box before its name is sent.
+        let previous = self.anvil_item_name(&s);
+        s.name.clone_from(&s.rename.value);
+        let changed = self.anvil_item_name(&s) != previous;
+        self.station = Some(s);
+        if changed {
+            self.refresh_open_anvil();
             self.remote_anvil_rename();
         }
     }

@@ -1,4 +1,6 @@
-# The server-host enchantment test boots a client Game with prepared resources.
+# The enchantment tests boot a client Game with prepared resources.
 horizon-client game::native_hooks::enchantments::tests::server_enchantment_facts_match_vanilla lib daily resources
 horizon-client game::remote_tags::tests::integrated_enchantment_support_reads_the_received_item_tags lib daily resources
 horizon-client game::stations::anvil::remote_anvil_tests::integrated_owner_anvil_preview_reads_the_received_item_tags lib daily resources
+horizon-client game::native_hooks::enchantments::tests::server_reload_keeps_enchantment_definitions_and_rebinds_tags lib daily resources
+horizon-client game::stations::anvil::remote_anvil_tests::a_previously_sent_name_renames_the_new_anvil_input lib daily resources

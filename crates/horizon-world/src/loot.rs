@@ -1856,6 +1856,18 @@ impl LootData {
         defaults: &crate::item_defaults::ItemDefaults,
         damage_types: Option<crate::damage_source::Catalog>,
     ) -> io::Result<Self> {
+        Self::load_with_registries(root, overlay, defaults, damage_types, None)
+    }
+
+    /// `MinecraftServer.reloadResources` replaces loot tables and tags while
+    /// enchantments keep the definitions selected when the world opened.
+    pub fn load_with_registries(
+        root: &Path,
+        overlay: &PackOverlay,
+        defaults: &crate::item_defaults::ItemDefaults,
+        damage_types: Option<crate::damage_source::Catalog>,
+        enchantment_entries: Option<&BTreeMap<String, Value>>,
+    ) -> io::Result<Self> {
         let all = root.join("data");
         let tables = shared_tables(root, overlay)?;
         let global_loot_modifiers = modifiers::load(root, overlay, &tables);
@@ -1882,35 +1894,37 @@ impl LootData {
                 )
             })
             .collect();
-        // Every namespace's, as the item tables read them: a content mod's
-        // `data/<ns>/enchantment/` lands in the root beside vanilla's.
-        let mut raw_enchantments = HashMap::new();
-        load_kind(&all, "enchantment", &mut raw_enchantments, overlay)?;
-        overlay_map(overlay, "enchantment", &mut raw_enchantments);
-        let mut names: Vec<&String> = raw_enchantments.keys().collect();
-        names.sort();
-        let enchantments: Vec<Enchantment> = names
-            .into_iter()
-            .map(|name| {
-                let e = &raw_enchantments[name];
-                Enchantment {
-                    name: name.clone(),
-                    supported: e["supported_items"].clone(),
-                    primary: e.get("primary_items").cloned(),
-                    exclusive: e.get("exclusive_set").cloned().unwrap_or(Value::Null),
-                    max_level: e["max_level"].as_i64().unwrap_or(1) as i32,
-                    weight: e["weight"].as_i64().unwrap_or(1) as i32,
-                    min_cost: cost(&e["min_cost"]),
-                    max_cost: cost(&e["max_cost"]),
-                    slots: e["slots"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect(),
-                    effects: crate::enchantment_ids::effects(&e["effects"]),
-                }
+        // Standalone loads have no owning world. Read all namespaces in
+        // the same identifier order as the world's enchantment registry.
+        let loaded;
+        let entries = if let Some(entries) = enchantment_entries {
+            entries
+        } else {
+            let mut raw = HashMap::new();
+            load_kind(&all, "enchantment", &mut raw, overlay)?;
+            overlay_map(overlay, "enchantment", &mut raw);
+            loaded = raw.into_iter().collect::<BTreeMap<_, _>>();
+            &loaded
+        };
+        let enchantments: Vec<Enchantment> = entries
+            .iter()
+            .map(|(name, e)| Enchantment {
+                name: name.clone(),
+                supported: e["supported_items"].clone(),
+                primary: e.get("primary_items").cloned(),
+                exclusive: e.get("exclusive_set").cloned().unwrap_or(Value::Null),
+                max_level: e["max_level"].as_i64().unwrap_or(1) as i32,
+                weight: e["weight"].as_i64().unwrap_or(1) as i32,
+                min_cost: cost(&e["min_cost"]),
+                max_cost: cost(&e["max_cost"]),
+                slots: e["slots"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                effects: crate::enchantment_ids::effects(&e["effects"]),
             })
             .collect();
         let mut binding = holder_sets::Binding::load(root, overlay, &items, &enchantments)?;

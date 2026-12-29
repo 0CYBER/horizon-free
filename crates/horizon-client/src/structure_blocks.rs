@@ -110,7 +110,10 @@ pub fn load_thread_loot_data(
     overlay: &horizon_world::loot::PackOverlay,
     defaults: &ItemDefaults,
 ) -> Option<Arc<LootData>> {
-    let data = load_loot(root, overlay, defaults).data;
+    let data = load_loot(root, overlay, defaults, || {
+        LootData::load(root, overlay, defaults)
+    })
+    .data;
     THREAD_LOOT.with(|own| *own.borrow_mut() = data.clone());
     data
 }
@@ -130,9 +133,10 @@ fn load_loot(
     root: &Path,
     overlay: &horizon_world::loot::PackOverlay,
     defaults: &ItemDefaults,
+    build: impl FnOnce() -> std::io::Result<LootData>,
 ) -> LoadedLoot {
     let _step = crate::spans::startup::step("loot.data");
-    let data = match LootData::load(root, overlay, defaults) {
+    let data = match build() {
         Ok(data) => Some(Arc::new(data)),
         Err(e) => {
             log::warn!("Horizon: loot tables unavailable, structure containers stay empty: {e}");
@@ -162,7 +166,9 @@ pub fn loot_data(
         .as_ref()
         .is_none_or(|loaded| loaded.defaults_generation != defaults.generation())
     {
-        *loot = Some(load_loot(root, overlay, defaults));
+        *loot = Some(load_loot(root, overlay, defaults, || {
+            LootData::load(root, overlay, defaults)
+        }));
     }
     loot.as_ref().and_then(|loaded| loaded.data.clone())
 }
@@ -175,11 +181,25 @@ pub fn world_loot_data(
     overlay: &horizon_world::loot::PackOverlay,
     defaults: &ItemDefaults,
 ) -> Option<Arc<LootData>> {
+    world_loot_data_with(root, overlay, defaults, || {
+        LootData::load(root, overlay, defaults)
+    })
+}
+
+/// Share the world's loot with structure containers. On a cache miss the
+/// server can supply a load using the registries it already opened.
+pub fn world_loot_data_with(
+    root: &Path,
+    overlay: &horizon_world::loot::PackOverlay,
+    defaults: &ItemDefaults,
+    build: impl FnOnce() -> std::io::Result<LootData>,
+) -> Option<Arc<LootData>> {
     reuse_or_load(
         &mut LOOT.lock().unwrap_or_else(|e| e.into_inner()),
         root,
         overlay,
         defaults,
+        build,
     )
 }
 
@@ -188,12 +208,13 @@ fn reuse_or_load(
     root: &Path,
     overlay: &horizon_world::loot::PackOverlay,
     defaults: &ItemDefaults,
+    build: impl FnOnce() -> std::io::Result<LootData>,
 ) -> Option<Arc<LootData>> {
     let key = loot_key(root, overlay);
     if loot.as_ref().is_none_or(|loaded| {
         loaded.key != key || loaded.defaults_generation != defaults.generation()
     }) {
-        *loot = Some(load_loot(root, overlay, defaults));
+        *loot = Some(load_loot(root, overlay, defaults, build));
     }
     loot.as_ref().and_then(|loaded| loaded.data.clone())
 }
@@ -466,19 +487,24 @@ mod tests {
         std::fs::write(root.join("items.json"), "{}").unwrap();
         let defaults = horizon_world::item_defaults::read(&root).unwrap();
         let mut slot = None;
-        let first =
-            reuse_or_load(&mut slot, &root, &PackOverlay::NONE, &defaults).expect("loot data");
-        let again = reuse_or_load(&mut slot, &root, &PackOverlay::NONE, &defaults).unwrap();
+        let mut load = |overlay: &PackOverlay, defaults: &ItemDefaults| {
+            reuse_or_load(&mut slot, &root, overlay, defaults, || {
+                LootData::load(&root, overlay, defaults)
+            })
+            .unwrap()
+        };
+        let first = load(&PackOverlay::NONE, &defaults);
+        let again = load(&PackOverlay::NONE, &defaults);
         assert!(Arc::ptr_eq(&first, &again));
         let files = [(
             "loot_table/chests/x".to_owned(),
             vec![br#"{"pools": []}"#.to_vec()],
         )];
         let packs = PackOverlay::new(&files);
-        let other = reuse_or_load(&mut slot, &root, &packs, &defaults).unwrap();
+        let other = load(&packs, &defaults);
         assert!(!Arc::ptr_eq(&first, &other));
         let next_defaults = horizon_world::item_defaults::read(&root).unwrap();
-        let next = reuse_or_load(&mut slot, &root, &packs, &next_defaults).unwrap();
+        let next = load(&packs, &next_defaults);
         assert!(!Arc::ptr_eq(&other, &next));
 
         let snapshot = LootSnapshot::default();

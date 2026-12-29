@@ -799,12 +799,16 @@ impl Game<'_> {
             let mut items = if let Some(rest) = shared {
                 (*rest.items).clone()
             } else {
-                Items::load(
+                Items::load_with_enchantments(
                     root,
                     self.pack.assets.registry,
                     self.res.facts(),
                     &overlay,
                     self.res.item_defaults(),
+                    self.world_tables
+                        .as_ref()
+                        .filter(|_| reload)
+                        .map(|tables| tables.items.enchantments.as_ref()),
                 )?
             };
             class_tags::install(&mut items, self.res.facts());
@@ -1328,19 +1332,26 @@ impl Game<'_> {
     pub(super) fn load_server_loot(&mut self) {
         self.set_server_items(None);
         let overlay = pack_files(&self.world_tables);
-        let loot = if mod_api::__private::mods().is_empty() {
-            horizon_client::structure_blocks::world_loot_data(
-                &self.options.resources,
-                &overlay,
-                self.res.item_defaults(),
-            )
-        } else {
-            match horizon_world::loot::LootData::load_with_damage(
+        let load = || {
+            horizon_world::loot::LootData::load_with_registries(
                 &self.options.resources,
                 &overlay,
                 self.res.item_defaults(),
                 Some(self.health_resources.damage.clone()),
-            ) {
+                self.world_tables
+                    .as_ref()
+                    .map(|tables| tables.items.enchantments.definitions()),
+            )
+        };
+        let loot = if mod_api::__private::mods().is_empty() {
+            horizon_client::structure_blocks::world_loot_data_with(
+                &self.options.resources,
+                &overlay,
+                self.res.item_defaults(),
+                load,
+            )
+        } else {
+            match load() {
                 Ok(mut loot) => {
                     let context = match lan::sync::server_data_load(
                         &self.options.resources,

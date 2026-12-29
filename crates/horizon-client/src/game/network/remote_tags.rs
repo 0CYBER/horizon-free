@@ -45,7 +45,8 @@ impl Game<'_> {
         std::borrow::Cow::Owned(self.items().with_tags(None, Some(resolved), None, None))
     }
 
-    /// `ClientboundUpdateTagsPacket` in play.
+    /// `ClientPacketListener.handleUpdateTags` in play. An open anvil keeps
+    /// its result and cost until an input or its name changes, as on the server.
     pub(super) fn remote_update_tags(&mut self, tags: &UpdateTags) {
         if let Some(r) = self.remote.as_mut() {
             Arc::make_mut(&mut r.registries).add_tags(tags);
@@ -99,7 +100,6 @@ impl Game<'_> {
         self.invalidate_tagged_shader_ids();
         self.refresh_infiniburn();
         self.install_remote_tags();
-        self.refresh_open_anvil();
     }
 
     /// Make the server's tags what native mods read, then tell them. Snapshot client

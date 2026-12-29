@@ -197,4 +197,91 @@ mod tests {
             assert!(!server.enchantment_supports("minecraft:sharpness", stick));
         });
     }
+
+    /// `MinecraftServer.reloadResources` rebinds the world's tags. Only
+    /// reopening the world reads a replacement enchantment definition.
+    #[test]
+    #[ignore = "daily"]
+    fn server_reload_keeps_enchantment_definitions_and_rebinds_tags() {
+        use serde_json::json;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let world = tempfile::tempdir().unwrap();
+            game.world_root = world.path().to_owned();
+            let pack = game.world_root.join("datapacks/eligibility");
+            let write = |path: &str, data: serde_json::Value| {
+                let path = pack.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, data.to_string()).unwrap();
+            };
+            let format = horizon_core::version::DATA_PACK_FORMAT;
+            write(
+                "pack.mcmeta",
+                json!({"pack": {
+                    "description": "Eligibility", "min_format": format, "max_format": format
+                }}),
+            );
+            let definition = |items: &str| {
+                json!({
+                    "description": "Test", "supported_items": items,
+                    "exclusive_set": "#fixture:conflicts",
+                    "weight": 1, "max_level": 1, "anvil_cost": 1,
+                    "min_cost": {"base": 1, "per_level_above_first": 0},
+                    "max_cost": {"base": 10, "per_level_above_first": 0},
+                    "slots": ["mainhand"], "effects": {}
+                })
+            };
+            let data = "data/fixture/enchantment/test.json";
+            let eligible = "data/fixture/tags/item/eligible.json";
+            let conflicts = "data/fixture/tags/enchantment/conflicts.json";
+            write(data, definition("#fixture:eligible"));
+            write(eligible, json!({"values": ["minecraft:diamond_sword"]}));
+            write(conflicts, json!({"values": ["minecraft:mending"]}));
+            let facts = |host: &dyn ServerHost| {
+                let supported = [
+                    "minecraft:diamond_sword",
+                    "minecraft:diamond_pickaxe",
+                    "minecraft:stick",
+                ]
+                .map(|item| {
+                    host.enchantment_supports(
+                        "fixture:test",
+                        mod_api::__private::item_key(item).unwrap(),
+                    )
+                });
+                (
+                    supported,
+                    host.enchantments_compatible("fixture:test", "minecraft:mending"),
+                )
+            };
+
+            let features = game.level.enabled_features.clone();
+            game.open_world_datapacks(&features).unwrap();
+            assert_eq!(facts(game), ([true, false, false], false));
+
+            write(data, definition("minecraft:diamond_pickaxe"));
+            write(eligible, json!({"values": ["minecraft:stick"]}));
+            write(conflicts, json!({"values": ["minecraft:unbreaking"]}));
+            // A new loot table sees the *original* supported_items entry
+            // and the new contents of its tag.
+            write(
+                "data/fixture/loot_table/gear.json",
+                json!({"pools": [{"rolls": 1, "entries": [{
+                    "type": "minecraft:item", "name": "minecraft:stick",
+                    "modifier": [{"type": "minecraft:enchant_randomly", "options": "fixture:test"}]
+                }]}]}),
+            );
+            game.reload_datapacks(true, &features).unwrap();
+            assert_eq!(facts(game), ([false, false, true], true));
+            let loot = game.server_loot.get().unwrap();
+            let drops = loot.roll_split(
+                "fixture:gear",
+                &mut horizon_core::random::LegacyRandom::new(1),
+            );
+            assert_eq!(drops.len(), 1);
+            assert_eq!(drops[0].enchantments, [("fixture:test".to_owned(), 1)]);
+
+            game.open_world_datapacks(&features).unwrap();
+            assert_eq!(facts(game), ([false, true, false], true));
+        });
+    }
 }
