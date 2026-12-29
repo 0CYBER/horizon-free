@@ -50,6 +50,8 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+# The browser status example uses the same WebSocket codec as the game.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
 
 [lints]
